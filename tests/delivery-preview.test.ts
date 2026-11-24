@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, lstatSync, readlinkSy
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { Keis, Keiyaku, Repo, Settings, World, type ExecutionObservation } from "../src/index.js";
-import { assertWireRoundTrip } from "./support/schema-parity.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { verificationRequirement } from "../src/verification/declaration.js";
 import type { DeliveryPreviewOutcome } from "../src/index.js";
@@ -116,7 +115,6 @@ test("native, invocation and CLI preview preserve authority, refs, real indexes 
   const observations: ExecutionObservation[] = [];
   assert.deepEqual(await facet.deliver(input, { observe: (event) => { observations.push(event); } }), preview);
   assert.deepEqual(observations, [], "a preview emits no admission or mutation progress");
-  assertWireRoundTrip(Keiyaku.verbs.deliver.output, preview);
   assert.deepEqual(await native.history(), history);
   assert.deepEqual(custodySnapshot(repository, worktree), before);
   assert.equal(existsSync(verificationMarker), false);

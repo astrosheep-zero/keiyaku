@@ -285,7 +285,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
           ? (await native.run(`text(await tools.keiyaku_spawn(${JSON.stringify(args)}));`), resultFor(native.results, "keiyaku_spawn"))
           : CallToolResultSchema.parse(await client.callTool({ name: "spawn", arguments: args }));
         assert.equal(reply.isError, false, text(reply));
-        const receipt = Keiyaku.verbs.spawn.output.parse(reply.structuredContent);
+        const receipt = Keiyaku.verbs.spawn.normal.parse(reply.structuredContent);
         const schema = native.session.getToolDefinition("keiyaku_spawn")?.outputSchema;
         assert.ok(schema);
         const validation = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)))(reply.structuredContent);

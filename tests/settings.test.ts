@@ -9,7 +9,7 @@ import { decodeAcpConfig } from "../src/akuma/providers/acp/index.js";
 import { resolveProviderExecution } from "../src/akuma/providers/index.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
 import { renderSettingsText } from "../src/cli/render/settings.js";
-import { projectSettings, Settings, settingsSchema } from "../src/settings.js";
+import { projectSettings, Settings } from "../src/settings.js";
 import { Keis, Repo, type ContractId } from "../src/index.js";
 import { KeiyakuError } from "../src/library/outcome.js";
 import { accepted, present } from "./support/library-verbs.js";
@@ -195,15 +195,11 @@ test("user Settings entries named like object properties retain their values and
       ]),
     });
     assert.match(renderSettingsText(loaded), /entry  constructor · user/u);
-    const wire = JSON.parse(JSON.stringify(loaded));
-    assert.deepEqual(settingsSchema.parse(wire), wire, "namespace, entry, and nested JSON names survive native schema parsing");
-    const invalid = {
-      ...wire,
-      namespaces: Object.fromEntries([["__proto__", { kind: "read", entries: Object.fromEntries([
-        ["__proto__", { value: undefined, source: "user" }],
-      ]) }]]),
+    const wire = JSON.parse(JSON.stringify(loaded)) as {
+      namespaces: { future: { entries: Record<string, unknown> } };
     };
-    assert.equal(settingsSchema.safeParse(invalid).success, false, "prototype-named entries still validate their value");
+    assert.deepEqual(wire.namespaces.future.entries["constructor"], { value: 7, source: "user" });
+    assert.deepEqual(wire.namespaces.future.entries["__proto__"], { value: { local: true }, source: "user" });
 
   } finally {
     value.close();

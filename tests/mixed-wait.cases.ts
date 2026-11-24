@@ -245,7 +245,6 @@ test("a failed peer observation remains identified failure, not group completion
     assert.equal(peer.akuma, f.worker.allocated.id);
     assert.match(peer.reason ?? "", /not a database/u);
     assert.equal(classifyVerb("wait", input, { kind: "returned", value: result }), "failed");
-    assertWireConformance(Keiyaku.verbs.wait.output, result);
     assertWireConformance(Keiyaku.verbs.wait.normal, result, false);
   });
 });

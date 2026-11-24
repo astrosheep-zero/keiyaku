@@ -143,6 +143,7 @@ export const placementStopSchema = z
     normalContinuationStopSchema.options[3],
   ])
   .meta({ id: "contractStop" });
+export type PlacementReason = z.output<typeof placementReasonSchema>;
 export type CompactPlacementStop = z.output<typeof placementStopSchema>;
 export const compactScopeSchema = z
   .strictObject({

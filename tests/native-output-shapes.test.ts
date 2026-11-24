@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { Keiyaku } from "../src/index.js";
+import { modelOutputSchemas } from "../src/library/model-tools.js";
 
 type Schema = Readonly<Record<string, unknown>>;
 const node = (value: unknown): Schema | undefined =>
@@ -23,18 +23,19 @@ function resolve(schema: Schema, root: Schema): Schema {
 function objects(schema: Schema, root: Schema): boolean {
   const resolved = resolve(schema, root);
   const alternatives = resolved.oneOf ?? resolved.anyOf;
-  return Array.isArray(alternatives)
-    ? alternatives.every((value) => {
-        const branch = node(value);
-        assert.ok(branch, "owner union branch must be a schema");
-        return objects(branch, root);
-      })
-    : resolved.type === "object";
+  if (resolved.type !== undefined && resolved.type !== "object") return false;
+  if (!Array.isArray(alternatives)) return resolved.type === "object";
+  return alternatives.every((value) => {
+    const branch = node(value);
+    assert.ok(branch, "owner union branch must be a schema");
+    // Constraint fragments annotate an object root; concrete branches must be objects.
+    return branch.type === undefined || objects(branch, root);
+  });
 }
 
-for (const [name, verb] of Object.entries(Keiyaku.verbs)) {
-  test(`${name}: published root and every root alternative are objects`, () => {
-    const schema = z.toJSONSchema(verb.output, { io: "input" });
-    assert.equal(objects(schema, schema), true, `${name} has a non-object root alternative`);
+for (const [name, schema] of Object.entries(modelOutputSchemas)) {
+  test(`${name}: published wire answer root and every root alternative are objects`, () => {
+    const json = z.toJSONSchema(schema, { io: "input" });
+    assert.equal(objects(json, json), true, `${name} has a non-object root alternative`);
   });
 }

@@ -37,7 +37,6 @@ import { Akumas, Keis, Repo } from "../src/index.js";
 import { akumaCatalogueSchema } from "../src/akuma/selection-observation.js";
 import { Kanshi } from "../src/kanshi/index.js";
 import { observeKanshi } from "../src/kanshi/read.js";
-import { kanshiReportSchema } from "../src/kanshi/report.js";
 import type { AkumaKanshiRow, ContractKanshiDetail, KanshiContractReport, KanshiReport } from "../src/kanshi/index.js";
 
 function worldReport(report: KanshiReport | KanshiContractReport): KanshiReport {
@@ -489,7 +488,6 @@ test("catalogue Alias failures survive empty and readable membership; source fai
   assert.equal(report.akumas.aliasesError, nonempty.aliasesError);
   assert.deepEqual(report.contracts, { kind: "absent" });
   assert.deepEqual(report.debts, {});
-  assertWireRoundTrip(kanshiReportSchema, report);
   const text = renderKanshiText(report);
   assert.ok(text.includes(report.akumas.diagnostic));
   assert.ok(text.includes(nonempty.aliasesError));

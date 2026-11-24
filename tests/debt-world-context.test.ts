@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { Keiyaku } from "../src/index.js";
 import { cliJson } from "./support/cli-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
 import { accepted, document } from "./support/library-verbs.js";
+import type { DebtMutationResult, DebtShowResult, DebtUpdateResult } from "../src/debt/index.js";
 
 test("real CLI shares one flat ledger across managed worktrees and nested invocation directories", async (t) => {
   const repository = makeGitRepository();
@@ -22,24 +22,24 @@ test("real CLI shares one flat ledger across managed worktrees and nested invoca
   const nested = join(worktree, "src");
   mkdirSync(nested, { recursive: true });
   const cli = resolve("build/src/cli/index.js");
-  const added = accepted(Keiyaku.verbs["debt.add"].output.parse(JSON.parse(execFileSync(
+  const added = accepted(JSON.parse(execFileSync(
     process.execPath, [cli, "-C", nested, "debt", "add", "Shared work", "--json"],
     { env: environment, encoding: "utf8" },
-  ))));
+  )) as DebtMutationResult);
   assert.match(added.id, /^debt\/shared-work-[0-9a-f]+$/u);
-  const child = accepted(Keiyaku.verbs["debt.add"].output.parse(JSON.parse(execFileSync(
+  const child = accepted(JSON.parse(execFileSync(
     process.execPath, [cli, "-C", nested, "debt", "add", "Check shared work", "--needs", added.id, "--json"],
     { env: environment, encoding: "utf8" },
-  ))));
-  const update = Keiyaku.verbs["debt.update"].output.parse(JSON.parse(execFileSync(
+  )) as DebtMutationResult);
+  const update = JSON.parse(execFileSync(
     process.execPath, [cli, "-C", repository.path, "debt", "update", added.id, "--state", "done", "--note", "finished", "--json"],
     { env: environment, encoding: "utf8" },
-  )));
+  )) as DebtUpdateResult;
   assert.equal(update.kind, "accepted");
-  const shown = Keiyaku.verbs.show.output.parse(JSON.parse(execFileSync(
+  const shown = JSON.parse(execFileSync(
     process.execPath, [cli, "-C", nested, "show", child.id, "--json"],
     { env: environment, encoding: "utf8" },
-  )));
+  )) as DebtShowResult;
   assert.ok(shown.kind === "debt-complete" && shown.items[0]?.kind === "found");
   assert.deepEqual(shown.items[0].needs, [{ id: added.id, state: "done" }]);
   assert.ok(existsSync(join(repository.path, ".keiyaku", "debts", `${added.id.slice(5)}.md`)));

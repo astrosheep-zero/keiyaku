@@ -204,7 +204,7 @@ test("MCP publishes the one verb table and carries native text and structured an
   ].join("\n");
   const added = await client.callTool({ name: "debt_add", arguments: { title: "Fix the roof", body } });
   assert.equal(added.isError, false);
-  const addedValue = Keiyaku.verbs["debt.add"].output.parse(added.structuredContent);
+  const addedValue = Keiyaku.verbs["debt.add"].normal.parse(added.structuredContent);
   assert.ok(addedValue.kind === "accepted");
   const facet = Keiyaku.for({ cwd, environment, home: cwd });
   const listed = await client.callTool({ name: "ls", arguments: { selector: "debt/" } });
@@ -388,7 +388,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and 
     const reply = await client.callTool({ name: "spawn", arguments: { akumaName: "acp-worker", alias: "lane", bare: true } });
     assert.equal(reply.isError, false);
     assert.equal(reply._meta?.["keiyaku/disposition"], "failed");
-    const value = Keiyaku.verbs.spawn.output.parse(reply.structuredContent);
+    const value = Keiyaku.verbs.spawn.normal.parse(reply.structuredContent);
     assert.ok(value.kind === "failed");
     assert.equal(value.requestedAlias, "@lane");
     assert.deepEqual(value.failures.map(({ stage }) => stage), ["alias"]);

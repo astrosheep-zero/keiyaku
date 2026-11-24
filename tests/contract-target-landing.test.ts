@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { Keis, Keiyaku, Repo, Settings } from "../src/index.js";
-import { assertWireRoundTrip } from "./support/schema-parity.js";
+import { Keis, Repo, Settings } from "../src/index.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import { withGitShim } from "./support/git.js";
 import { cliJson } from "./support/cli-fixtures.js";
@@ -228,7 +227,6 @@ test("fork inherits the exact target incarnation and refuses a replacement", asy
     kind: "refused",
     reason: { kind: "target-workspace-unavailable", targetContractId: parentId, reason: "replaced" },
   });
-  assertWireRoundTrip(Keiyaku.verbs.bind.output, refused);
 });
 
 test("explicit retarget recovers a child of an accepted or abandoned parent with fresh verification", async (t) => {

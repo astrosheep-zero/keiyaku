@@ -12,28 +12,7 @@ import {
   nuke as nukeWorld,
   Kanshi,
 } from "../src/index.js";
-import {
-  debtMutationResultSchema as mutationSchema,
-  debtListSchema as listSchema,
-  debtReadyListSchema as readySchema,
-  blockedDebtListSchema as blockedSchema,
-  debtDoctorReportSchema as doctorSchema,
-  debtReadResultSchema as readSchema,
-  debtUpdateResultSchema as updateSchema,
-} from "../src/debt/index.js";
-import { kanshiCountsReportSchema as countsSchema } from "../src/kanshi/counts.js";
-import {
-  settingsSchema as settingsResultSchema,
-  settingsNamespaceViewSchema as namespaceSchema,
-} from "../src/settings.js";
-import {
-  worldResolutionSchema as resolutionSchema,
-  worldLocationSchema as locationSchema,
-  worldRootSchema as rootSchema,
-  worldEstablishedSchema as establishedSchema,
-} from "../src/world.js";
-import { regionReadSchema as regionSchema } from "../src/kanshi/report.js";
-import { nukeResultSchema as resetSchema } from "../src/library/nuke.js";
+import { debtListSchema, debtMutationNormalResultSchema } from "../src/debt/index.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
 import { makeGitRepository } from "./support/git.js";
 import { contractMarkdown } from "./support/markdown.js";
@@ -41,18 +20,9 @@ import { bornDirectAkuma } from "./support/akuma-fixtures.js";
 import { breakBody } from "../src/akuma/heart/index.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import {
-  Keis,
-  Repo,
-} from "../src/index.js";
-import {
-  kanshiReportSchema as reportSchema,
-  kanshiContractReportSchema as contractReportSchema,
-  kanshiResultSchema as resultSchema,
-  kanshiObservationSchema as observationSchema,
-} from "../src/kanshi/index.js";
+import { Keis, Repo } from "../src/index.js";
 
-test("Debt, Settings, World, region and reset schemas describe real wire results", async (t) => {
+test("Debt, Settings, World, region and reset results remain plain runtime values", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ambient-wire-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const project = join(dir, "project"),
@@ -60,66 +30,70 @@ test("Debt, Settings, World, region and reset schemas describe real wire results
   mkdirSync(project);
   mkdirSync(home);
   const resolution = await WorldValue.resolve(project);
-  assertWireRoundTrip(resolutionSchema, resolution);
-  assertWireRoundTrip(locationSchema, await WorldValue.locate(project));
+  assert.equal(resolution.root, null);
   const world = await resolution.establish();
-  assertWireRoundTrip(rootSchema, world);
-  assertWireRoundTrip(rootSchema, await WorldValue.prove(world));
-  assertWireRoundTrip(establishedSchema, await WorldValue.established(world));
-  assertWireRoundTrip(resolutionSchema, await WorldValue.resolve(project));
+  assert.equal(await WorldValue.locate(project), world);
+  assert.equal(await WorldValue.prove(world), world);
+  assert.equal(await WorldValue.established(world), true);
   const emptySettings = await Settings.load({ cwd: world, home });
-  assertWireRoundTrip(settingsResultSchema, emptySettings);
-  assertWireRoundTrip(namespaceSchema, emptySettings.namespace("agents"));
+  assert.deepEqual(emptySettings.namespace("agents"), { kind: "read" });
   writeFileSync(join(home, "settings.json"), JSON.stringify({ agents: { one: { model: "x" } } }));
   const loaded = await Settings.load({ cwd: world, home });
-  assertWireRoundTrip(settingsResultSchema, loaded);
-  assertWireRoundTrip(namespaceSchema, loaded.namespace("agents"));
+  assert.deepEqual(loaded.namespace("agents"), {
+    kind: "read",
+    entries: { one: { value: { model: "x" }, source: "user" } },
+  });
   writeFileSync(join(world, ".keiyaku", "settings.json"), "{");
-  assertWireRoundTrip(namespaceSchema, (await Settings.load({ cwd: world, home })).namespace("agents"));
-  assertWireRoundTrip(countsSchema, await Kanshi.of({ world: null }).counts());
-  assertWireRoundTrip(countsSchema, await Kanshi.of({ world }).counts());
+  assert.equal((await Settings.load({ cwd: world, home })).namespace("agents").kind, "failed");
+  const emptyCounts = await Kanshi.of({ world: null }).counts();
+  assert.equal(emptyCounts.root, null);
+  assert.deepEqual(emptyCounts.debts, { kind: "absent" });
+  const counts = await Kanshi.of({ world }).counts();
+  assert.equal(counts.root, world);
+  assert.equal(counts.debts, 0);
   const debts = DebtCollection.of(world);
   const emptyCatalogue = await debts.list();
   assert.deepEqual(emptyCatalogue, { kind: "debt-catalogue", rows: [] });
-  assertWireRoundTrip(listSchema, emptyCatalogue);
+  assertWireRoundTrip(debtListSchema, emptyCatalogue);
   const first = await debts.add({ title: "First" });
   assert.equal(first.kind, "accepted");
-  assertWireRoundTrip(mutationSchema, first);
+  assertWireRoundTrip(debtMutationNormalResultSchema, first);
   if (first.kind !== "accepted") throw new Error("creation failed");
   const second = await debts.addDocument({ markdown: "---\ntitle: Second\n---\n" });
-  assertWireRoundTrip(mutationSchema, second);
   assert.equal(second.kind, "accepted");
+  assertWireRoundTrip(debtMutationNormalResultSchema, second);
   if (second.kind !== "accepted") throw new Error("document creation failed");
   const refused = await debts.add({ title: "Blocked by absent debt", needs: ["debt/missing"] });
   assert.equal(refused.kind, "refused");
-  assertWireRoundTrip(mutationSchema, refused);
   const dependent = await debts.add({ title: "Dependent", needs: [first.id] });
   assert.equal(dependent.kind, "accepted");
-  assertWireRoundTrip(mutationSchema, dependent);
+  assertWireRoundTrip(debtMutationNormalResultSchema, dependent);
   const debt = debts.debt({ id: first.id });
   const missing = debts.debt({ id: "debt/missing" });
-  assertWireRoundTrip(readSchema, await debt.read());
-  assertWireRoundTrip(readSchema, await missing.read());
-  assertWireRoundTrip(updateSchema, await debt.update({ note: "updated" }));
-  assertWireRoundTrip(updateSchema, await missing.update({ note: "missing" }));
-  assertWireRoundTrip(listSchema, await debts.list());
-  assertWireRoundTrip(readySchema, await debts.ready());
-  assertWireRoundTrip(blockedSchema, await debts.blocked());
-  assertWireRoundTrip(doctorSchema, await debts.doctor());
-  assertWireRoundTrip(updateSchema, await debt.update({ state: "done" }));
-  assertWireRoundTrip(updateSchema, await debt.update({ state: "drop" }));
-  assertWireRoundTrip(updateSchema, await debt.update({ state: "open" }));
-  assertWireRoundTrip(updateSchema, await debts.debt({ id: second.id }).update({ state: "drop" }));
-  assertWireRoundTrip(regionSchema, selectRegionValue({ declarations: [], selection: { kind: "declarations" } }));
-  assertWireRoundTrip(
-    regionSchema,
-    selectRegionValue({ declarations: [], selection: { kind: "path", patterns: ["src/**"] } }),
-  );
-  assertWireRoundTrip(resetSchema, await nukeWorld({ world }));
-  assertWireRoundTrip(resetSchema, await nukeWorld({ world, confirm: world }));
+  assert.deepEqual((await debt.read()).kind, "present");
+  assert.deepEqual(await missing.read(), { kind: "missing" });
+  const updated = await debt.update({ note: "updated" });
+  assert.deepEqual(updated, { kind: "accepted", changes: ["note"] });
+  assert.deepEqual(await missing.update({ note: "missing" }), { kind: "refused", reason: "debt-missing" });
+  assert.equal((await debts.list()).rows.length, 3);
+  assert.equal((await debts.ready()).kind, "present");
+  assert.equal((await debts.blocked()).kind, "present");
+  assert.deepEqual(await debts.doctor(), { kind: "present" });
+  await debt.update({ state: "done" });
+  await debt.update({ state: "drop" });
+  await debt.update({ state: "open" });
+  await debts.debt({ id: second.id }).update({ state: "drop" });
+  assert.deepEqual(selectRegionValue({ declarations: [], selection: { kind: "declarations" } }), {
+    kind: "present",
+  });
+  assert.deepEqual(selectRegionValue({ declarations: [], selection: { kind: "path", patterns: ["src/**"] } }), {
+    kind: "present",
+  });
+  assert.deepEqual(await nukeWorld({ world }), { kind: "refused", world });
+  assert.equal((await nukeWorld({ world, confirm: world })).kind, "accepted");
 });
 
-test("Kanshi schemas cover live Contract, Debt, Akuma, Alias, region and absent sections", async (t) => {
+test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and absent sections", async (t) => {
   const repository = makeGitRepository();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
@@ -151,25 +125,37 @@ test("Kanshi schemas cover live Contract, Debt, Akuma, Alias, region and absent 
   born.leash.release();
   await moveAlias({ world, alias: parseAkumaAlias("@wire"), akumaId: born.id });
   const empty = await Kanshi.of({ world: null }).board();
-  assertWireRoundTrip(reportSchema, empty);
-  assertWireRoundTrip(observationSchema, await observeComposite({ world: null }));
+  assert.equal(empty.kind, "world");
+  assert.deepEqual(empty.contracts, { kind: "absent" });
+  assert.deepEqual(empty.debts, { kind: "absent" });
+  assert.deepEqual(empty.akumas, { kind: "absent" });
+  const emptyObservation = await observeComposite({ world: null });
+  assert.equal(emptyObservation.report.kind, "world");
+  assert.deepEqual(emptyObservation.aliases, { kind: "absent" });
   const report = await Kanshi.of({ world, repo }).board();
-  assertWireRoundTrip(resultSchema, report);
-  assertWireRoundTrip(reportSchema, report);
+  assert.equal(report.kind, "world");
+  assert.ok(!("kind" in report.contracts));
+  assert.equal(report.contracts.rows?.[0]?.id, bound.contractId);
+  assert.ok(!("kind" in report.debts));
+  assert.equal(report.debts.rows?.[0]?.id, added.kind === "accepted" ? added.id : undefined);
+  assert.ok(!("kind" in report.akumas));
+  assert.equal(report.akumas.rows?.[0]?.id, born.id);
   const selected = await Kanshi.of({ world, repo }).contract(bound.contractId);
-  assertWireRoundTrip(contractReportSchema, selected);
   const native = await Keis.of(repo).observe({ id: bound.contractId });
   assert.ok(selected.kind === "contract" && native.kind === "contract");
   assert.ok(native.gates?.length);
   assert.deepEqual(selected.gates, native.gates);
-  assertWireRoundTrip(observationSchema, await observeComposite({ world, repo }));
+  assert.equal((await observeComposite({ world, repo })).aliases.kind, "present");
   const declarations = [{ id: bound.contractId, patterns: ["src/**"] }];
-  assertWireRoundTrip(
-    regionSchema,
-    selectRegionValue({ declarations, selection: { kind: "contract", contract: bound.contractId } }),
-  );
-  assertWireRoundTrip(
-    regionSchema,
-    selectRegionValue({ declarations, selection: { kind: "path", patterns: ["src/file.ts"] } }),
-  );
+  const selectedRegion = selectRegionValue({
+    declarations,
+    selection: { kind: "contract", contract: bound.contractId },
+  });
+  assert.ok(selectedRegion.kind === "present" && "id" in selectedRegion && selectedRegion.id === bound.contractId);
+  const overlapRegion = selectRegionValue({
+    declarations,
+    selection: { kind: "path", patterns: ["src/file.ts"] },
+  });
+  assert.ok(overlapRegion.kind === "present" && "overlaps" in overlapRegion);
+  assert.equal(overlapRegion.overlaps?.[0]?.contractId, bound.contractId);
 });

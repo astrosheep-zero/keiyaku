@@ -21,27 +21,24 @@ import {
   readActiveContractSummary,
   readContractCount,
 } from "../protocol/read/status.js";
-import { World, worldRootSchema, type WorldRoot } from "../world.js";
+import { World, type WorldRoot } from "../world.js";
 import { observationSectionSchema, type ObservationSection } from "./report.js";
 import type { KanshiCoordinates } from "./read.js";
 
-export type KanshiCountsReport = z.output<typeof kanshiCountsReportSchema>;
+export type KanshiCountsReport = Readonly<{
+  root: WorldRoot | null;
+  observedAt: string;
+  akuma: ObservationSection<number>;
+  contracts: ObservationSection<number>;
+  debts: ObservationSection<number>;
+}>;
 
 const countsOptionsSchema = z.strictObject({ akumaCaller: akumaCallerSchema.nullable().exactOptional() }).readonly();
 /** Omit akumaCaller for exact World totals; null marks only that section unavailable. */
 export type KanshiCountsOptions = z.output<typeof countsOptionsSchema>;
 
+type ActiveDebtCounts = Readonly<{ total: number; ready: number; blocked: number }>;
 const count = z.number().int().nonnegative();
-export const kanshiCountsReportSchema = z
-  .strictObject({
-    root: worldRootSchema.nullable(),
-    observedAt: z.string(),
-    akuma: observationSectionSchema(count),
-    contracts: observationSectionSchema(count),
-    debts: observationSectionSchema(count),
-  })
-  .readonly();
-
 const activeDebtCountsSchema = z.strictObject({ total: count, ready: count, blocked: count }).readonly();
 export const kanshiStatusSummarySchema = z
   .strictObject({
@@ -102,7 +99,7 @@ async function worldSections<A, D>(
   return Promise.all([section(() => akumas(world)), section(() => debts(world))]);
 }
 
-async function activeDebtCounts(world: WorldRoot): Promise<z.output<typeof activeDebtCountsSchema>> {
+async function activeDebtCounts(world: WorldRoot): Promise<ActiveDebtCounts> {
   let ready = 0;
   let blocked = 0;
   for (const { disposition } of await observeDebtBoard(world)) {

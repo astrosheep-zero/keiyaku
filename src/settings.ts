@@ -1,85 +1,34 @@
 import { KeiyakuError } from "./errors.js";
-import { z } from "zod";
 import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 export type SettingsScope = "project" | "user";
-
-export type SettingsScopeState = z.output<typeof settingsScopeStateSchema>;
-
-export type SettingsEntry = z.output<typeof settingsEntrySchema>;
-export type SettingsNamespaceFailure = z.output<typeof settingsNamespaceFailureSchema>;
-export type SettingsNamespaceView = z.output<typeof settingsNamespaceViewSchema>;
-
-export type Settings = z.output<typeof settingsSchema> & Readonly<{ namespace(name: string): SettingsNamespaceView }>;
-
-export const settingsScopeStateSchema = z.union([
-  z.strictObject({ kind: z.literal("absent"), path: z.string().exactOptional() }).readonly(),
-  z.strictObject({ kind: z.literal("failed"), path: z.string(), diagnostic: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("read"), path: z.string() }).readonly(),
-]);
-type SettingsJsonValue = z.output<ReturnType<typeof z.json>>;
-
-/** Zod's ordinary record parser discards __proto__; Settings names are opaque own keys. */
-function keyedValues<Value extends z.ZodType>(valueSchema: Value) {
-  const record = z.record(z.string(), valueSchema);
-  const schema = z.custom<Record<string, z.output<Value>>>(
-    (input) =>
-      z.core.util.isPlainObject(input) &&
-      Object.entries(input).every(([, value]) => valueSchema.safeParse(value).success),
-  );
-  schema._zod.processJSONSchema = (context, _json, params) => {
-    z.core.processSchema(record, context, params);
-    const seen = context.seen.get(schema);
-    if (seen === undefined) throw new Error("Settings keyed schema was not registered for JSON Schema traversal");
-    seen.ref = record;
-  };
-  return schema.readonly();
-}
-
-const settingsJsonValueSchema: z.ZodType<SettingsJsonValue> = z.lazy(() =>
-  z.union([
-    z.null(),
-    z.boolean(),
-    z.number(),
-    z.string(),
-    z.array(settingsJsonValueSchema),
-    keyedValues(settingsJsonValueSchema),
-  ]),
-);
-
-export const settingsEntrySchema = z
-  .strictObject({
-    value: settingsJsonValueSchema,
-    source: z.enum(["project", "user"]),
-    shadows: z.literal(true).exactOptional(),
-  })
-  .readonly();
-const settingsNamespaceFailureSchema = z
-  .strictObject({ scope: z.enum(["project", "user"]), diagnostic: z.string().exactOptional() })
-  .readonly();
-export const settingsNamespaceViewSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("read"),
-      entries: keyedValues(settingsEntrySchema).exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("failed"),
-      entries: keyedValues(settingsEntrySchema).exactOptional(),
-      failures: z.array(settingsNamespaceFailureSchema).readonly(),
-    })
-    .readonly(),
-]);
-export const settingsSchema = z
-  .strictObject({
-    scopes: z.strictObject({ project: settingsScopeStateSchema, user: settingsScopeStateSchema }).readonly(),
-    namespaces: keyedValues(settingsNamespaceViewSchema).exactOptional(),
-  })
-  .readonly();
+type SettingsJsonObject = { readonly [key: string]: SettingsJsonValue };
+type SettingsJsonArray = readonly SettingsJsonValue[];
+export type SettingsJsonValue = null | boolean | number | string | SettingsJsonArray | SettingsJsonObject;
+export type SettingsScopeState =
+  | Readonly<{ kind: "absent"; path?: string }>
+  | Readonly<{ kind: "failed"; path: string; diagnostic: string }>
+  | Readonly<{ kind: "read"; path: string }>;
+export type SettingsEntry = Readonly<{
+  value: SettingsJsonValue;
+  source: SettingsScope;
+  shadows?: true;
+}>;
+export type SettingsNamespaceFailure = Readonly<{ scope: SettingsScope; diagnostic?: string }>;
+export type SettingsNamespaceView =
+  | Readonly<{ kind: "read"; entries?: Readonly<Record<string, SettingsEntry>> }>
+  | Readonly<{
+      kind: "failed";
+      entries?: Readonly<Record<string, SettingsEntry>>;
+      failures: readonly SettingsNamespaceFailure[];
+    }>;
+export type Settings = Readonly<{
+  scopes: Readonly<{ project: SettingsScopeState; user: SettingsScopeState }>;
+  namespaces?: Readonly<Record<string, SettingsNamespaceView>>;
+  namespace(name: string): SettingsNamespaceView;
+}>;
 
 export type SettingsInput = Readonly<{ cwd?: string; home?: string }>;
 
@@ -132,7 +81,7 @@ async function readScope(path: string): Promise<LoadedScope> {
     const decoded: SettingsEntry["value"] = JSON.parse(bytes);
     if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded))
       throw new TypeError("settings root must be an object");
-    const root = freezeJson(decoded);
+    const root = freezeJson(decoded as SettingsJsonObject);
     return { state: { kind: "read", path }, root };
   } catch (error) {
     return { state: { kind: "failed", path, diagnostic: boundedDiagnostic(error) } };
@@ -152,14 +101,15 @@ function namespaceEntries(
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return { entries: {}, failure: { scope, diagnostic: `${name} must be an object of named values` } };
   }
+  const record = value as SettingsJsonObject;
   return {
     entries: Object.fromEntries(
-      Object.keys(value)
+      Object.keys(record)
         .sort()
         .map((entryName) => [
           entryName,
           Object.freeze({
-            value: value[entryName]!,
+            value: record[entryName]!,
             source: scope,
           }),
         ]),

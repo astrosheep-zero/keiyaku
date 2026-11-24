@@ -2,13 +2,8 @@ import { KeiyakuError } from "../errors.js";
 import { lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
 import { z } from "zod";
 import {
-  debtRefSchema,
-  blockedDebtRowSchema,
-  readyDebtRowSchema,
-  debtDoctorIssueSchema,
   debtSummarySchema,
   debtDispositionSchema,
-  debtDetailSchema,
   diagnoseBoard,
   projectDebtDetail,
   type BlockedDebtRow,
@@ -19,16 +14,8 @@ import {
   type ReadyDebtRow,
 } from "./board.js";
 import {
-  debtWarningSchema,
-  debtRefusalSchema,
-  debtRetrySchema,
-  debtReadPageSchema,
   nonEmptyDebtValues,
-  nonEmptyDebtArraySchema,
-  debtMutationResultSchema,
   debtMutationNormalResultSchema,
-  debtUpdateResultSchema,
-  debtChangeSchema,
   type DebtWarning,
   type DebtRefusal,
   type DebtRetry,
@@ -39,7 +26,7 @@ import {
 } from "./operation-types.js";
 import type { WorldRoot } from "../world.js";
 import { DebtAuthorityCorruptionError, type DebtPriority, type DebtState } from "./document.js";
-import { debtIdSchema, type DebtId } from "./identity.js";
+import type { DebtId } from "./identity.js";
 import {
   addDebt,
   addDebtDocument,
@@ -56,42 +43,20 @@ import { boundedListLimit } from "../bounded-list.js";
 import { readBoard } from "./store.js";
 import { addDocumentInput, addInput, fields, debtId as id, updateInput } from "./input.js";
 
-export const debtAbsentSchema = z.strictObject({ kind: z.literal("absent") }).readonly();
-export type DebtAbsent = z.output<typeof debtAbsentSchema>;
-export const debtReadResultSchema = z.union([
-  z.strictObject({ kind: z.literal("present"), ...debtDetailSchema.unwrap().shape }).readonly(),
-  z.strictObject({ kind: z.literal("missing") }).readonly(),
-]);
-export type DebtReadResult = z.output<typeof debtReadResultSchema>;
-export const debtShowItemSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("found"),
-      id: debtIdSchema,
-      ...debtDetailSchema.unwrap().shape,
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("missing"), id: debtIdSchema }).readonly(),
-]);
-export type DebtShowItem = z.output<typeof debtShowItemSchema>;
-export const debtShowNormalResultSchema = z
-  .strictObject({ kind: z.literal("debt-complete"), items: nonEmptyDebtArraySchema(debtShowItemSchema.options[0]) })
-  .readonly();
-export const debtShowResultSchema = z.union([
-  debtShowNormalResultSchema,
-  z.strictObject({ kind: z.literal("debt-partial"), items: nonEmptyDebtArraySchema(debtShowItemSchema) }).readonly(),
-  z
-    .strictObject({ kind: z.literal("debt-missing"), items: nonEmptyDebtArraySchema(debtShowItemSchema.options[1]) })
-    .readonly(),
-]);
-export type DebtShowResult = z.output<typeof debtShowResultSchema>;
-export const debtDoctorReportSchema = z
-  .strictObject({
-    kind: z.literal("present"),
-    issues: nonEmptyDebtArraySchema(debtDoctorIssueSchema).exactOptional(),
-  })
-  .readonly();
-export type DebtDoctorReport = z.output<typeof debtDoctorReportSchema>;
+export type DebtAbsent = Readonly<{ kind: "absent" }>;
+export type DebtReadResult = Readonly<{ kind: "present" } & DebtDetail> | Readonly<{ kind: "missing" }>;
+export type DebtShowItem =
+  | Readonly<{ kind: "found"; id: DebtId } & DebtDetail>
+  | Readonly<{ kind: "missing"; id: DebtId }>;
+export type DebtShowNormalResult = Readonly<{
+  kind: "debt-complete";
+  items: readonly Extract<DebtShowItem, { kind: "found" }>[];
+}>;
+export type DebtShowResult =
+  | DebtShowNormalResult
+  | Readonly<{ kind: "debt-partial"; items: readonly DebtShowItem[] }>
+  | Readonly<{ kind: "debt-missing"; items: readonly Extract<DebtShowItem, { kind: "missing" }>[] }>;
+export type DebtDoctorReport = Readonly<{ kind: "present"; issues?: readonly DebtDoctorIssue[] }>;
 export const debtListSchema = z
   .strictObject({
     kind: z.literal("debt-catalogue"),
@@ -99,8 +64,6 @@ export const debtListSchema = z
     more: z.literal(true).exactOptional(),
   })
   .readonly();
-export const debtReadyListSchema = z.union([debtReadPageSchema(readyDebtRowSchema).options[0], debtAbsentSchema]);
-export const blockedDebtListSchema = z.union([debtReadPageSchema(blockedDebtRowSchema).options[0], debtAbsentSchema]);
 export const debtCatalogueSchema = z.union([
   debtListSchema,
   z.strictObject({ kind: z.literal("debt-catalogue"), absent: z.literal(true) }).readonly(),
@@ -109,20 +72,7 @@ export type DebtCatalogue = z.output<typeof debtCatalogueSchema>;
 export type DebtList = z.output<typeof debtListSchema>;
 export type DebtReadyList = DebtReadPage<ReadyDebtRow>;
 export type BlockedDebtList = DebtReadPage<BlockedDebtRow>;
-export { debtWarningSchema, debtRefusalSchema, debtRetrySchema, debtReadPageSchema };
-export {
-  readyDebtRowSchema,
-  debtMutationResultSchema,
-  debtMutationNormalResultSchema,
-  debtUpdateResultSchema,
-  debtChangeSchema,
-  debtDetailSchema,
-  debtSummarySchema,
-  debtDispositionSchema,
-  blockedDebtRowSchema,
-  debtRefSchema,
-  debtDoctorIssueSchema,
-};
+export { debtMutationNormalResultSchema, debtSummarySchema, debtDispositionSchema };
 export type {
   AddDebtDocumentInput,
   AddDebtInput,

@@ -1,43 +1,33 @@
 /** @architectureCompositionRoot */
 import { rmdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { z } from "zod";
 import { AkumaResetStopError, stopAkuma } from "../akuma/nuke.js";
 import { GitResetStopError, nukeGit } from "../git/nuke.js";
 import type { GitRepository } from "../git/process.js";
 import { isOperationalFailure } from "../protocol/progress.js";
 import { nukeDebt } from "../debt/operations.js";
-import { World, worldRootSchema, type WorldRoot } from "../world.js";
+import { World, type WorldRoot } from "../world.js";
 import { requireInput, requireMarkdown } from "./input.js";
 import { validated, withOutcomeReceipt } from "./outcome.js";
 
-const resetOwnerSchema = z.enum(["akuma", "git", "debt", "world"]);
-type ResetOwner = z.output<typeof resetOwnerSchema>;
-export const resetIssueSchema = z.union([
-  z
-    .strictObject({ kind: z.literal("reset-owner-stopped"), owner: resetOwnerSchema, diagnostic: z.string().min(1) })
-    .readonly(),
-  z.strictObject({ kind: z.literal("reset-residue"), diagnostic: z.string().min(1) }).readonly(),
-]);
-export type ResetIssue = z.output<typeof resetIssueSchema>;
+type ResetOwner = "akuma" | "git" | "debt" | "world";
+export type ResetIssue =
+  | Readonly<{ kind: "reset-owner-stopped"; owner: ResetOwner; diagnostic: string }>
+  | Readonly<{ kind: "reset-residue"; diagnostic: string }>;
 export function resetIssueIsRequired(issue: ResetIssue): boolean {
   return issue.kind === "reset-owner-stopped";
 }
 export type ResetCounts = Readonly<{ refs: number; worktrees: number; debts: number }>;
-export const nukeResultSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("accepted"),
-      refsRemoved: z.number().int().nonnegative().exactOptional(),
-      worktreesRemoved: z.number().int().nonnegative().exactOptional(),
-      debtsRemoved: z.number().int().nonnegative().exactOptional(),
-      issues: z.array(resetIssueSchema).min(1).readonly().exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("refused"), world: worldRootSchema }).readonly(),
-]);
 export type NukeInput = Readonly<{ world: WorldRoot; confirm?: string }>;
-export type NukeResult = z.output<typeof nukeResultSchema>;
+export type NukeResult =
+  | Readonly<{
+      kind: "accepted";
+      refsRemoved?: number;
+      worktreesRemoved?: number;
+      debtsRemoved?: number;
+      issues?: readonly ResetIssue[];
+    }>
+  | Readonly<{ kind: "refused"; world: WorldRoot }>;
 type NukeGitOptions = Readonly<Pick<GitRepository, "onPrivateStateSeatContention" | "onPrivateStateSeatClose">>;
 
 function operational(error: unknown): error is Error {

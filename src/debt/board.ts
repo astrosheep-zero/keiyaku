@@ -1,87 +1,52 @@
 import {
   debtNonblankTextSchema,
-  debtStateSchema,
-  debtLifecycle,
   debtPrioritySchema,
+  debtLifecycle,
+  type DebtPriority,
   type DebtDocument,
   type DebtState,
 } from "./document.js";
 import { debtIdSchema, type DebtId } from "./identity.js";
-import { nonEmptyDebtValues, nonEmptyDebtArraySchema } from "./operation-types.js";
+import { nonEmptyDebtValues } from "./operation-types.js";
 import { z } from "zod";
 import type { LifecycleSelection } from "../bounded-list.js";
 
-export const debtRefSchema = z
-  .strictObject({
-    id: debtIdSchema,
-    state: z.union([debtStateSchema, z.literal("missing")]),
-  })
-  .readonly();
-export type DebtRef = z.output<typeof debtRefSchema>;
-const debtRowTimestampSchema = z.string().refine((value) => {
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}, "expected canonical UTC ISO timestamp");
+export type DebtRef = Readonly<{ id: DebtId; state: DebtState | "missing" }>;
 export const debtDispositionSchema = z.enum(["ready", "blocked", "done", "drop"]);
 export type DebtDisposition = z.output<typeof debtDispositionSchema>;
-export const readyDebtRowSchema = z
+export type ReadyDebtRow = Readonly<{ id: DebtId; title: string; priority: DebtPriority }>;
+export const debtSummarySchema = z
   .strictObject({
     id: debtIdSchema,
     title: debtNonblankTextSchema,
     priority: debtPrioritySchema,
+    disposition: debtDispositionSchema,
   })
   .readonly();
-export type ReadyDebtRow = z.output<typeof readyDebtRowSchema>;
-export const debtSummarySchema = readyDebtRowSchema.unwrap().extend({ disposition: debtDispositionSchema }).readonly();
 export type DebtSummary = z.output<typeof debtSummarySchema>;
-const debtBlockerSchema = z.strictObject({ id: debtIdSchema, missing: z.literal(true).exactOptional() }).readonly();
-export const blockedDebtRowSchema = readyDebtRowSchema
-  .unwrap()
-  .extend({
-    blockers: nonEmptyDebtArraySchema(debtBlockerSchema),
-  })
-  .readonly();
-export type BlockedDebtRow = z.output<typeof blockedDebtRowSchema>;
-export const debtDetailSchema = z
-  .strictObject({
-    title: debtNonblankTextSchema,
-    state: debtStateSchema,
-    priority: debtPrioritySchema,
-    createdAt: debtRowTimestampSchema,
-    updatedAt: debtRowTimestampSchema,
-    body: z.string().min(1).exactOptional(),
-    note: z.string().min(1).exactOptional(),
-    needs: nonEmptyDebtArraySchema(debtRefSchema).exactOptional(),
-  })
-  .readonly();
-export type DebtDetail = z.output<typeof debtDetailSchema>;
+export type DebtBlocker = Readonly<{ id: DebtId; missing?: true }>;
+export type BlockedDebtRow = Readonly<{
+  id: DebtId;
+  title: string;
+  priority: DebtPriority;
+  blockers: readonly DebtBlocker[];
+}>;
+export type DebtDetail = Readonly<{
+  title: string;
+  state: DebtState;
+  priority: DebtPriority;
+  createdAt: string;
+  updatedAt: string;
+  body?: string;
+  note?: string;
+  needs?: readonly DebtRef[];
+}>;
 export type DebtBoard = Readonly<{ debts: ReadonlyMap<DebtId, DebtDocument> }>;
 
-export const debtDoctorIssueSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("missing-target"),
-      debtId: debtIdSchema,
-      relation: z.literal("needs"),
-      target: debtIdSchema,
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("self-relation"),
-      debtId: debtIdSchema,
-      relation: z.literal("needs"),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("cycle"),
-      relation: z.literal("needs"),
-      debts: z.array(debtIdSchema).min(2).readonly(),
-    })
-    .readonly(),
-]);
-export type DebtDoctorIssue = z.output<typeof debtDoctorIssueSchema>;
+export type DebtDoctorIssue =
+  | Readonly<{ kind: "missing-target"; debtId: DebtId; relation: "needs"; target: DebtId }>
+  | Readonly<{ kind: "self-relation"; debtId: DebtId; relation: "needs" }>
+  | Readonly<{ kind: "cycle"; relation: "needs"; debts: readonly DebtId[] }>;
 
 const terminal = (state: DebtState): boolean => debtLifecycle(state) === "settled";
 const sorted = <T extends { id: string }>(values: Iterable<T>): readonly T[] =>

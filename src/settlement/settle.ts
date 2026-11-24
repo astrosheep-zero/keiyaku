@@ -1,11 +1,8 @@
-import { contractIdSchema } from "../git/identity.js";
-import { z } from "zod";
-import { debtIdSchema, type DebtId } from "../debt/identity.js";
+import type { DebtId } from "../debt/identity.js";
 import type { ContractId, ContractState } from "../core/facts/types.js";
 import {
   withPrivateStatePublicationSeat,
   isPrivateStateSeatContention,
-  privateStateSeatCloseLagSchema,
   type PrivateStateSeatCloseLag,
 } from "../git/private-state-seat.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
@@ -17,34 +14,20 @@ import { observeDebtHolder, publishDebtHolderRelease, type DebtHolder } from "./
 import { acquireDebtSettlementFence } from "./fence.js";
 import { World } from "../world.js";
 
-export const settlementActionSchema = z
-  .object({ kind: z.literal("debt"), debtId: debtIdSchema, action: z.literal("done") })
-  .strict()
-  .readonly();
-export type SettlementAction = z.infer<typeof settlementActionSchema>;
-export const settlementLagSchema = z
-  .object({
-    kind: z.literal("settlement-failed"),
-    surface: z.enum(["debt-holder", "debt"]),
-    contractId: contractIdSchema,
-    debtId: debtIdSchema.exactOptional(),
-    path: z
-      .string()
-      .refine((value) => value.trim() !== "")
-      .exactOptional(),
-    diagnostic: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-export type SettlementLag = z.infer<typeof settlementLagSchema>;
-export const settlementReportSchema = z
-  .strictObject({
-    actions: z.array(settlementActionSchema).readonly(),
-    lags: z.array(settlementLagSchema).readonly(),
-    seatClose: z.array(privateStateSeatCloseLagSchema).readonly().exactOptional(),
-  })
-  .readonly();
-export type SettlementReport = z.output<typeof settlementReportSchema>;
+export type SettlementAction = Readonly<{ kind: "debt"; debtId: DebtId; action: "done" }>;
+export type SettlementLag = Readonly<{
+  kind: "settlement-failed";
+  surface: "debt-holder" | "debt";
+  contractId: ContractId;
+  debtId?: DebtId;
+  path?: string;
+  diagnostic: string;
+}>;
+export type SettlementReport = Readonly<{
+  actions: readonly SettlementAction[];
+  lags: readonly SettlementLag[];
+  seatClose?: readonly PrivateStateSeatCloseLag[];
+}>;
 
 type SettlementProgress = Readonly<{
   recordSettlement(contractId: ContractId, report: SettlementReport): void;

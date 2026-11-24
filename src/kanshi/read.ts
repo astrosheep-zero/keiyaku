@@ -1,8 +1,7 @@
 import { KeiyakuError } from "../errors.js";
-import { z } from "zod";
 import { boundedListLimit } from "../bounded-list.js";
 import { akumaRowsAt, joinedAkumas, aliasesAt, dispatchesAt, diagnostic } from "../library/akumas.js";
-import { aliasBindingSchema, type AliasBinding } from "../alias/index.js";
+import { type AliasBinding } from "../alias/index.js";
 import { decodeContractDocument } from "../document/decode.js";
 import { assertRegionPattern } from "../document/region.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
@@ -28,7 +27,6 @@ import type {
   RegionRead,
   Section,
 } from "./report.js";
-import { kanshiReportSchema, kanshiContractReportSchema, sectionSchema } from "./report.js";
 import { selectRegion } from "./select.js";
 
 const ROSTER_VISIBLE_ROWS = 10;
@@ -43,12 +41,6 @@ export type KanshiObservation = Readonly<{
   report: KanshiReport | KanshiContractReport;
   aliases: Section<readonly AliasBinding[]>;
 }>;
-export const kanshiObservationSchema = z
-  .strictObject({
-    report: z.union([kanshiReportSchema, kanshiContractReportSchema]),
-    aliases: sectionSchema(z.array(aliasBindingSchema).readonly()),
-  })
-  .readonly();
 type Holders = Section<DebtHolderProjection>;
 type Dispatches = Section<readonly Dispatch[]>;
 type AssociationSources = Readonly<{

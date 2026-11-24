@@ -95,6 +95,8 @@ export type {
   KanshiCountsReport,
   KanshiCountsOptions,
   KanshiStatusSummary,
+  ContractStatus,
+  RegionResult,
   AkumaKanshiRow,
   AkumaKanshiWorld,
   ContractEndpointObservation,
@@ -237,6 +239,7 @@ export type {
   SettingsNamespaceView,
   SettingsScope,
   SettingsScopeState,
+  SettingsJsonValue,
 } from "./settings.js";
 export type { SettlementAction, SettlementLag, SettlementReport } from "./settlement/settle.js";
 export { DebtAuthorityCorruptionError, Debts } from "./debt/index.js";

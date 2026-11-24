@@ -14,8 +14,7 @@ import {
   readBlob,
   readRef,
 } from "../src/git/repository.js";
-import { Kei, Keis, Keiyaku, Repo } from "../src/index.js";
-import { assertWireRoundTrip } from "./support/schema-parity.js";
+import { Kei, Keis, Repo } from "../src/index.js";
 import {
   appointedWorktreePath,
   cachedRepoAt,
@@ -222,7 +221,6 @@ describe("library-contract-operations isolated repositories", { concurrency: 4 }
       contractId: contract.id,
       reason: { kind: "integration-conflict", targetHead, conflictPaths: ["a.txt", "z.txt"] },
     });
-    assertWireRoundTrip(Keiyaku.verbs.deliver.output, refused);
     const state = present(await contract.state());
     assert.equal(state.delivery, null);
     assert.equal(state.terminal, null);

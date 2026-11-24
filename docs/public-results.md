@@ -7,10 +7,14 @@ belong to the producing owners and executable specifications.
 
 ## Structural Boundary
 
-Every described verb retains its complete structural schema beside its producing
-native owner. An owner also declares the wire answer used by structured
-invocation consumers, sharing the same structural leaves with the complete
-answer. Normality constrains nested required work as well as the outer decision;
+Runtime structural schemas live only at validation boundaries: caller input
+admission, persistence and wire decoding, and the published structured wire
+answers used by invocation consumers (`modelOutputSchemas`). A native-only verb
+answer, progress observation, or standalone product result is described
+directly by its producing owner's TypeScript domain type, with no
+zero-runtime-use schema mirror. A published wire answer shares the native
+answer's semantic leaves.
+Normality constrains nested required work as well as the outer decision;
 it is a description of the owner's existing judgment, never a second classifier
 or a runtime parse of trusted results. Observation declarations preserve the
 availability and native state without proving completion over a selected set;
@@ -64,15 +68,16 @@ adapter projection or hidden receipt store. An unborn Akuma publication
 preserves its allocation, custody verdict, and leading cause as failure
 evidence, not as a child receipt. Once birth or input admission is confirmed,
 later failure retains those known effects; cleanup does not replace the leading
-cause. Schemas describe the JSON wire form:
-round-tripping a native result through JSON and its owner schema preserves that
-form. Native Contract capabilities retain their process-local custody
-without serializing it or reconstructing capabilities from JSON. Schema parity
-is against their wire projection.
+cause. Published wire schemas describe the JSON form:
+round-tripping a published answer through JSON and its owner schema preserves
+that form. A native-only result is described by its TypeScript domain type and
+needs no wire round trip. Native Contract capabilities retain their
+process-local custody without serializing it or reconstructing capabilities
+from JSON. Schema parity is against their wire projection.
 
-Schemas stay beside their producing owners for internal descriptions and transport
-adaptation. The package root publishes native values and named domain types rather
-than validators or a schema implementation. Transports consuming untrusted wire
+Schemas stay beside their producing owners for runtime validation boundaries
+and published wire answers. The package root publishes native values and named
+domain types rather than validators or a schema implementation. Transports consuming untrusted wire
 values own their local structural admission without acquiring product authority.
 Trusted local results are not parsed again. Shared semantic declarations remain
 shared in composed answers rather than expanding a separate vocabulary for each

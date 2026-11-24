@@ -6,78 +6,76 @@ export { classifyVerb, verbDispositionIsError, type VerbCompletion, type VerbDis
 import { parseDuration } from "../duration.js";
 import { addDebtInputSchema, updateDebtInputSchema } from "../debt/input.js";
 import { amendInputSchema } from "./input.js";
-import { askProgressSchema } from "../akuma/akuma-selection-execution.js";
-import { akumaReportResultSchema } from "../akuma/akuma-instance.js";
-import { akumaSurveillanceResultSchema } from "../akuma/akuma-owner.js";
+import type { AskProgress } from "../akuma/akuma-selection-execution.js";
+import type { AkumaReportResult } from "../akuma/akuma-instance.js";
+import { akumaSurveillanceResultSchema, type AkumaSurveillanceResult } from "../akuma/akuma-owner.js";
 import { akumaIdSchema } from "../akuma/identity.js";
 import { contractIdSchema } from "../git/identity.js";
-import { akumaNameCatalogSchema } from "../akuma/archetype.js";
+import { akumaNameCatalogSchema, type AkumaNameCatalog } from "../akuma/archetype.js";
 import {
   akumaCatalogueSchema,
   akumaObservationSchema,
-  akumaAskResultSchema,
   akumaAskNormalResultSchema,
-  akumaKillResultSchema,
-  akumaTellResultSchema,
-  akumaTellNormalResultSchema,
+  type AkumaAskResult,
+  type AkumaKillResult,
+  type AkumaObservation,
+  type AkumaTellResult,
 } from "../akuma/selection-observation.js";
 import {
-  regionResultSchema,
-  kanshiReportSchema,
-  contractStatusSchema,
   contractNormalStatusSchema,
+  type ContractStatus,
+  type KanshiReport,
+  type RegionResult,
 } from "../kanshi/report.js";
-import { kanshiStatusSummarySchema } from "../kanshi/counts.js";
-import { settingsSchema } from "../settings.js";
-import { contractCatalogueSchema } from "../protocol/read/status.js";
-import { executionObservationSchema } from "../protocol/execution-observation.js";
+import { kanshiStatusSummarySchema, type KanshiStatusSummary } from "../kanshi/counts.js";
+import type { Settings } from "../settings.js";
+import { contractCatalogueSchema, type ContractCatalogue } from "../protocol/read/status.js";
+import type { ExecutionObservation } from "../protocol/execution-observation.js";
 import {
-  spawnResultSchema,
   spawnNormalResultSchema,
-  forkResultSchema,
   forkNormalResultSchema,
+  type ForkResult,
+  type SpawnResult,
 } from "./akuma-creation.js";
 import {
-  bindOutcomeSchema,
   bindNormalOutcomeSchema,
-  amendOutcomeSchema,
-  arcOutcomeSchema,
-  deliverOutcomeSchema,
-  deliveryPreviewOutcomeSchema,
-  verifyOutcomeSchema,
   verifyNormalOutcomeSchema,
-  reviewOutcomeSchema,
-  abandonOutcomeSchema,
+  type AbandonOutcome,
+  type AmendOutcome,
+  type ArcOutcome,
+  type BindOutcome,
+  type DeliverOutcome,
+  type DeliveryPreviewOutcome,
+  type ReviewOutcome,
+  type VerifyOutcome,
 } from "./contract-outcomes.js";
-import { contractHistorySchema } from "./contract-types.js";
+import type { ContractHistory } from "./contract-types.js";
 import { canonicalDecimalSchema, historyPageSchemas } from "../history.js";
-import { guidanceSchema, guidanceNormalSchema } from "./kei.js";
-import { invocationWaitResultSchema, invocationWaitNormalResultSchema } from "./keiyaku-wait.js";
+import { invocationWaitNormalResultSchema } from "./keiyaku-wait.js";
+import type { InvocationWaitResult } from "./keiyaku-wait.js";
 import { akumaAliasSchema, parseAkumaGlob, parseReadableAkumaAlias } from "../identity/selector.js";
-import { reconcileResultSchema } from "./reconcile.js";
-import { akumaHistoryResultSchema } from "./selection.js";
+import type { ReconcileCompletion, RepoReconcileReport } from "./reconcile.js";
+import type { AkumaHistoryResult } from "./selection.js";
 import { historyInputSchemas } from "../akuma/akuma-owner.js";
-import { whoamiFactsSchema } from "./keiyaku-identity.js";
-import { nukeResultSchema } from "./nuke.js";
+import type { WhoamiFacts } from "./keiyaku-identity.js";
+import type { NukeResult } from "./nuke.js";
 import {
-  debtAbsentSchema,
-  debtShowResultSchema,
-  debtShowNormalResultSchema,
-  debtDoctorReportSchema,
-  debtMutationResultSchema,
-  debtMutationNormalResultSchema,
-  debtCatalogueSchema,
   debtListSchema,
-  debtUpdateResultSchema,
+  debtMutationNormalResultSchema,
+  type DebtAbsent,
+  type DebtCatalogue,
+  type DebtDoctorReport,
+  type DebtMutationResult,
+  type DebtShowResult,
+  type DebtUpdateResult,
 } from "../debt/index.js";
 import { debtIdSchema } from "../debt/identity.js";
+import type { Guidance } from "./kei.js";
 
 export type VerbEntry = Readonly<{
   description: string;
   input: z.ZodType;
-  output: z.ZodType;
   normal?: z.ZodType;
-  progress?: z.ZodType;
   effect: "read" | "write" | "destroy";
 }>;
 export type KeiyakuRunOptions = Readonly<{ signal?: AbortSignal }>;
@@ -188,7 +186,6 @@ export const verbs = Object.freeze({
         "forkOf cannot be combined with debt, after, or gates",
       )
       .readonly(),
-    output: bindOutcomeSchema,
     normal: bindNormalOutcomeSchema,
     effect: "write",
   },
@@ -210,7 +207,6 @@ export const verbs = Object.freeze({
       })
       .extend(contract)
       .readonly(),
-    output: amendOutcomeSchema,
     effect: "write",
   },
   arc: {
@@ -222,7 +218,6 @@ export const verbs = Object.freeze({
         body: text.describe("Chapter Markdown: a # Title and optional narrative describing the current work."),
       })
       .readonly(),
-    output: arcOutcomeSchema,
     effect: "write",
   },
   deliver: {
@@ -255,8 +250,6 @@ export const verbs = Object.freeze({
       )
       .refine(({ dryRun, showDiff }) => dryRun === true || showDiff === undefined, "showDiff requires dryRun: true")
       .readonly(),
-    output: z.union([deliverOutcomeSchema, deliveryPreviewOutcomeSchema]),
-    progress: executionObservationSchema,
     effect: "write",
   },
   verify: {
@@ -273,9 +266,7 @@ export const verbs = Object.freeze({
         ),
       })
       .readonly(),
-    output: verifyOutcomeSchema,
     normal: verifyNormalOutcomeSchema,
-    progress: executionObservationSchema,
     effect: "write",
   },
   review: {
@@ -290,8 +281,6 @@ export const verbs = Object.freeze({
         summary: nonblank.describe("Nonblank review rationale and findings recorded as testimony."),
       })
       .readonly(),
-    output: reviewOutcomeSchema,
-    progress: executionObservationSchema,
     effect: "write",
   },
   abandon: {
@@ -302,7 +291,6 @@ export const verbs = Object.freeze({
         note: optText.describe("Optional reason recorded on the abandonment entry."),
       })
       .readonly(),
-    output: abandonOutcomeSchema,
     effect: "destroy",
   },
   show: {
@@ -327,8 +315,6 @@ export const verbs = Object.freeze({
           .describe("One explicit kei/... or @name for Contract guidance, or one debt/... ID."),
       })
       .readonly(),
-    output: z.union([guidanceSchema, debtShowResultSchema, debtAbsentSchema]),
-    normal: z.union([guidanceNormalSchema, debtShowNormalResultSchema]),
     effect: "read",
   },
   reconcile: {
@@ -342,7 +328,6 @@ export const verbs = Object.freeze({
         retryHooks: optBool.describe("Re-run failed worktree lifecycle hooks during reconciliation."),
       })
       .readonly(),
-    output: reconcileResultSchema,
     effect: "write",
   },
   spawn: {
@@ -354,7 +339,6 @@ export const verbs = Object.freeze({
         prompt: nonblank.exactOptional().describe("Opening instruction text; omit to birth idle."),
       })
       .readonly(),
-    output: spawnResultSchema,
     normal: spawnNormalResultSchema,
     effect: "write",
   },
@@ -368,7 +352,6 @@ export const verbs = Object.freeze({
         bare: optBool.describe("Omit Keiyaku instructions on the forked child (a bare parent stays bare regardless)."),
       })
       .readonly(),
-    output: forkResultSchema,
     normal: forkNormalResultSchema,
     effect: "write",
   },
@@ -386,8 +369,6 @@ export const verbs = Object.freeze({
           ),
       })
       .readonly(),
-    output: akumaTellResultSchema,
-    normal: akumaTellNormalResultSchema,
     effect: "write",
   },
   ask: {
@@ -406,9 +387,7 @@ export const verbs = Object.freeze({
         interrupt: optBool.describe("Interrupt current work before answering this Ask."),
       })
       .readonly(),
-    output: akumaAskResultSchema,
     normal: akumaAskNormalResultSchema,
-    progress: askProgressSchema,
     effect: "write",
   },
   surveil: {
@@ -420,7 +399,6 @@ export const verbs = Object.freeze({
         off: optBool.describe("Remove your surveillance rather than add it."),
       })
       .readonly(),
-    output: akumaSurveillanceResultSchema,
     normal: akumaSurveillanceResultSchema,
     effect: "write",
   },
@@ -434,7 +412,6 @@ export const verbs = Object.freeze({
         ),
       })
       .readonly(),
-    output: akumaKillResultSchema,
     effect: "destroy",
   },
   wait: {
@@ -472,7 +449,6 @@ export const verbs = Object.freeze({
           .describe("Observation bound such as 30s, or 0ms for one initial snapshot. Omit to wait without a bound."),
       })
       .readonly(),
-    output: invocationWaitResultSchema,
     normal: invocationWaitNormalResultSchema,
     effect: "read",
   },
@@ -504,7 +480,6 @@ export const verbs = Object.freeze({
         "Contract item requires a canonical positive safe decimal address",
       )
       .readonly(),
-    output: z.union([contractHistorySchema, akumaHistoryResultSchema]),
     effect: "read",
   },
   report: {
@@ -515,33 +490,28 @@ export const verbs = Object.freeze({
         text: nonblank.describe("Nonblank progress note, in Markdown or plain text, to add to your current turn."),
       })
       .readonly(),
-    output: akumaReportResultSchema,
     effect: "write",
   },
   whoami: {
     description:
       "See who you are acting as and which Contract/worktree you are in, including your Akuma identity and turn initiator when available. This is context, not authentication.",
     input: z.strictObject({}).readonly(),
-    output: whoamiFactsSchema,
     effect: "read",
   },
   settings: {
     description: "Observe resolved Settings.",
     input: z.strictObject({}).readonly(),
-    output: settingsSchema,
     effect: "read",
   },
   nuke: {
     description: "Reset the selected World with explicit confirmation.",
     input: z.strictObject({ confirm: optText }).readonly(),
-    output: nukeResultSchema,
     effect: "destroy",
   },
   kanshi: {
     description:
       "Watch everything at once: active Contracts, Debts, and Akumas. Use status, show, or history to look closer.",
     input: z.strictObject({}).readonly(),
-    output: kanshiReportSchema,
     effect: "read",
   },
   status: {
@@ -558,7 +528,6 @@ export const verbs = Object.freeze({
           ),
       })
       .readonly(),
-    output: z.union([kanshiStatusSummarySchema, contractStatusSchema, akumaObservationSchema]),
     normal: z.union([kanshiStatusSummarySchema, contractNormalStatusSchema, akumaObservationSchema]),
     effect: "read",
   },
@@ -566,7 +535,6 @@ export const verbs = Object.freeze({
     description:
       "List ids of one kind: Contracts (kei/), Debts (debt/), Akuma instances (aku/*), or akumaName values you can birth (aku/). Lifecycle selection is active (default), settled, or all; akumaName values have no lifecycle selection.",
     input: lsInputSchema,
-    output: z.union([contractCatalogueSchema, akumaCatalogueSchema, akumaNameCatalogSchema, debtCatalogueSchema]),
     normal: z.union([contractCatalogueSchema, akumaCatalogueSchema, akumaNameCatalogSchema, debtListSchema]),
     effect: "read",
   },
@@ -593,21 +561,18 @@ export const verbs = Object.freeze({
         "contract and paths are mutually exclusive",
       )
       .readonly(),
-    output: regionResultSchema,
     effect: "read",
   },
   "debt.add": {
     description:
       "Record open work still owed, with optional body, priority and prerequisite needs. Returns its debt/... id.",
     input: addDebtInputSchema.readonly(),
-    output: debtMutationResultSchema,
     normal: debtMutationNormalResultSchema,
     effect: "write",
   },
   "debt.addDocument": {
     description: "Create a Debt from Markdown.",
     input: z.strictObject({ markdown: text }).readonly(),
-    output: debtMutationResultSchema,
     effect: "write",
   },
   "debt.update": {
@@ -616,22 +581,53 @@ export const verbs = Object.freeze({
     input: updateDebtInputSchema
       .safeExtend({ id: debtIdSchema.describe("Target Debt ID (debt/<slug>-<hex>).") })
       .readonly(),
-    output: debtUpdateResultSchema,
     effect: "write",
   },
   "debt.doctor": {
     description: "Diagnose Debt authority and prerequisites.",
     input: z.strictObject({}).readonly(),
-    output: z.union([debtDoctorReportSchema, debtAbsentSchema]),
     effect: "read",
   },
 } as const satisfies Record<string, VerbEntry>);
 
-export type VerbOutputs = { [K in keyof typeof verbs]: z.output<(typeof verbs)[K]["output"]> };
+type BindAnswer = Omit<Extract<BindOutcome, { kind: "accepted" }>, "kei"> | Exclude<BindOutcome, { kind: "accepted" }>;
+export type VerbOutputs = Readonly<{
+  bind: BindAnswer;
+  amend: AmendOutcome;
+  arc: ArcOutcome;
+  deliver: DeliverOutcome | DeliveryPreviewOutcome;
+  verify: VerifyOutcome;
+  review: ReviewOutcome;
+  abandon: AbandonOutcome;
+  show: Guidance | DebtShowResult | DebtAbsent;
+  reconcile: ReconcileCompletion | RepoReconcileReport;
+  spawn: SpawnResult;
+  fork: ForkResult;
+  tell: AkumaTellResult;
+  ask: AkumaAskResult;
+  surveil: AkumaSurveillanceResult;
+  kill: AkumaKillResult;
+  wait: InvocationWaitResult;
+  history: ContractHistory | AkumaHistoryResult;
+  report: AkumaReportResult;
+  whoami: WhoamiFacts;
+  settings: Settings;
+  nuke: NukeResult;
+  kanshi: KanshiReport;
+  status: KanshiStatusSummary | ContractStatus | AkumaObservation;
+  ls: ContractCatalogue | z.output<typeof akumaCatalogueSchema> | AkumaNameCatalog | DebtCatalogue;
+  region: RegionResult;
+  "debt.add": DebtMutationResult;
+  "debt.addDocument": DebtMutationResult;
+  "debt.update": DebtUpdateResult;
+  "debt.doctor": DebtDoctorReport | DebtAbsent;
+}>;
 export type VerbName = keyof typeof verbs;
 export type VerbInput<K extends VerbName> = z.input<(typeof verbs)[K]["input"]>;
 export type VerbOutput<K extends VerbName> = VerbOutputs[K];
-export type VerbProgress<K extends VerbName> = (typeof verbs)[K] extends { readonly progress: z.ZodType<infer E> }
-  ? E
-  : never;
+export type VerbProgress<K extends VerbName> = [K] extends ["deliver" | "verify" | "review"]
+  ? ExecutionObservation
+  : [K] extends ["ask"]
+    ? AskProgress
+    : never;
 export type VerbRunFor<K extends VerbName> = VerbRun<VerbProgress<K>>;

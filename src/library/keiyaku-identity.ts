@@ -1,17 +1,16 @@
 /** @architectureCompositionRoot */
-import { z } from "zod";
 import { decodeHarnessOwner, harnessOwner, type Owner } from "@astrosheep/square";
-import { contractIdSchema } from "../git/identity.js";
 import { AkumaNotBornError } from "../akuma/akuma-errors.js";
 import { KeiyakuError } from "../errors.js";
 import { readActorObservation } from "../akuma/heart/index.js";
-import { akumaIdSchema, pathsForAkumaId, type AkumaId } from "../akuma/identity.js";
+import { pathsForAkumaId, type AkumaId } from "../akuma/identity.js";
 import { readAliases } from "../alias/index.js";
 import { Keis } from "./contract-composition.js";
 import { NoGitWorldError, Repo } from "./repo.js";
 import { dispatchAssociations } from "./selection.js";
 import { akumaCallerSchema, decodeAkumaCaller, projectAkumaBirth, type AkumaCaller } from "../akuma/caller.js";
-import { World, worldRootSchema, type WorldRoot } from "../world.js";
+import { World, type WorldRoot } from "../world.js";
+import type { ContractId } from "../core/facts/types.js";
 
 function callerFromOwner(owner: Owner): AkumaCaller {
   const coordinate = decodeHarnessOwner(owner);
@@ -71,37 +70,27 @@ export async function akumaCallerFromEnvironment(
 }
 
 type WhoamiCoordinates = Readonly<{ cwd: string; repo?: Repo; world: WorldRoot | null }>;
-const unavailableSchema = z.strictObject({ kind: z.literal("unavailable"), diagnostic: z.string() }).readonly();
-const callerSchema = z.union([
-  z.strictObject({ kind: z.literal("akuma"), world: worldRootSchema, akumaId: akumaIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("external"), id: z.string() }).readonly(),
-]);
-function callerFact(caller: AkumaCaller): z.output<typeof callerSchema> {
+type Unavailable = Readonly<{ kind: "unavailable"; diagnostic: string }>;
+type CallerFact =
+  | Readonly<{ kind: "akuma"; world: WorldRoot; akumaId: AkumaId }>
+  | Readonly<{ kind: "external"; id: string }>;
+function callerFact(caller: AkumaCaller): CallerFact {
   return caller.kind === "akuma" ? caller : { kind: "external", id: `${caller.integration}:${caller.id}` };
 }
-export const whoamiFactsSchema = z
-  .strictObject({
-    self: z.union([
-      callerSchema,
-      z.strictObject({ kind: z.literal("none") }).readonly(),
-      z.strictObject({ kind: z.literal("invalid"), diagnostic: z.string() }).readonly(),
-    ]),
-    world: worldRootSchema.exactOptional(),
-    initiator: z.union([z.string(), unavailableSchema]).exactOptional(),
-    contextContract: z
-      .union([contractIdSchema, z.strictObject({ kind: z.literal("ambiguous") }).readonly(), unavailableSchema])
-      .exactOptional(),
-    aliases: z.array(z.string()).min(1).readonly().exactOptional(),
-    workdir: z.string().exactOptional(),
-    provider: z.string().exactOptional(),
-    model: z.string().exactOptional(),
-    dispatchContract: contractIdSchema.exactOptional(),
-    birthCaller: z.union([callerSchema, z.strictObject({ kind: z.literal("unknown") }).readonly()]).exactOptional(),
-    forkOrigin: akumaIdSchema.exactOptional(),
-    profileUnavailable: z.string().exactOptional(),
-  })
-  .readonly();
-export type WhoamiFacts = z.output<typeof whoamiFactsSchema>;
+export type WhoamiFacts = Readonly<{
+  self: CallerFact | Readonly<{ kind: "none" }> | Readonly<{ kind: "invalid"; diagnostic: string }>;
+  world?: WorldRoot;
+  initiator?: string | Unavailable;
+  contextContract?: ContractId | Readonly<{ kind: "ambiguous" }> | Unavailable;
+  aliases?: readonly string[];
+  workdir?: string;
+  provider?: string;
+  model?: string;
+  dispatchContract?: ContractId;
+  birthCaller?: CallerFact | Readonly<{ kind: "unknown" }>;
+  forkOrigin?: AkumaId;
+  profileUnavailable?: string;
+}>;
 
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

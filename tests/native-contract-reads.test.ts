@@ -15,7 +15,7 @@ import {
   writeBlob,
   writeStateCommit,
 } from "../src/git/repository.js";
-import { Keis, Keiyaku, KeiyakuError, Repo } from "../src/index.js";
+import { Keis, KeiyakuError, Repo } from "../src/index.js";
 import {
   contractHistorySchema,
   type ContractHistory,
@@ -146,7 +146,6 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
   assert.deepEqual(rowLabels(enriched), ["bind 1", "amend 2", "arc 3", `dispatch ${member}`]);
   assert.ok(enriched.kind === "contract");
   assert.equal(enriched.dispatches, undefined);
-  assertWireRoundTrip(Keiyaku.verbs.history.output, enriched);
   assert.equal(
     classifyVerb("history", { selector: bound.contractId }, { kind: "returned", value: enriched }),
     "accepted",
@@ -170,7 +169,6 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
   assert.equal(history.dispatches?.category, "authority-corruption");
   assert.ok(history.dispatches?.diagnostic.includes(badPath));
   assertWireRoundTrip(contractHistorySchema, history);
-  assertWireRoundTrip(Keiyaku.verbs.history.output, history);
   await overwriteAuthority(raw.path, new Map([[contractJournalPath(bound.contractId), "not a journal\n"]]));
   for (const request of [undefined, { item: "1" }] as const) {
     await assert.rejects(bound.kei.history(request), (error: unknown) => {
