@@ -7,7 +7,7 @@ import { projectFailure, KeiyakuError } from "../library/outcome.js";
 import { classifyVerb, type VerbInput, type VerbName } from "../library/keiyaku-verbs.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
 import { acquireAkumaRequest, runAsk, runAkumaHistory } from "./commands/akuma.js";
-import { acquireContractRequest, admitBindMarkdown, runContractRequest } from "./commands/contract.js";
+import { acquireContractRequest, runContractRequest } from "./commands/contract.js";
 import { installOutcome, installHarnesses, renderInstallText } from "./commands/install.js";
 import { runDebtCommand } from "./commands/debt.js";
 import { runReport } from "./commands/report.js";
@@ -230,13 +230,6 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       if (command.command === "report") return await runReport(command, runtime);
       if (command.command === "whoami") return await runWhoami(command, runtime);
       return await runDebtCommand(command, runtime);
-    }
-    if (command.name === "bind" && "acquire" in command) {
-      await admitBindMarkdown({
-        terms: await runtime.readStdin(),
-        processCwd: input.cwd ?? process.cwd(),
-        ...(invocation.cwd === undefined ? {} : { cwd: invocation.cwd }),
-      });
     }
     const request: VerbRequest =
       "acquire" in command

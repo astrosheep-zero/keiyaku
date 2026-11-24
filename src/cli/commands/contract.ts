@@ -3,7 +3,6 @@ import { errorCategory } from "../../errors.js";
 import { KeiyakuArcDocumentError } from "../../library/keiyaku.js";
 import { classifyVerb } from "../../library/keiyaku-verbs.js";
 import { renderVerb } from "../render/verbs.js";
-import { validateContractMarkdown } from "../../library/input.js";
 import { SettingsError } from "../../settings.js";
 import { resolveInvocationCwd } from "../coordinates.js";
 import { BindDraftError, preserveBindDraft } from "../draft.js";
@@ -15,20 +14,6 @@ import { CliUsageError, isBlankInput } from "../usage.js";
 
 function draftWarning(error: unknown): Readonly<{ warning: string }> {
   return { warning: `bind draft could not be preserved: ${error instanceof Error ? error.message : String(error)}` };
-}
-
-/** Admit bind Markdown before coordinate resolution and retain a malformed draft. */
-export async function admitBindMarkdown(
-  input: Readonly<{ terms: string; processCwd?: string; cwd?: string }>,
-): Promise<void> {
-  if (isBlankInput(input.terms)) throw new CliUsageError("bind requires a nonblank stdin document");
-  try {
-    validateContractMarkdown(input.terms);
-  } catch (error) {
-    if (error instanceof Error && "executionReceipt" in error) throw error;
-    if (errorCategory(error) !== "invalid-input") throw error;
-    throw new BindDraftError(error, await bindDraftReceipt(() => resolveInvocationCwd(input), input.terms));
-  }
 }
 
 async function bindDraftReceipt(world: () => Promise<string>, markdown: string) {
@@ -51,8 +36,10 @@ export async function acquireContractRequest(
   }
   if (request.name === "amend" && isBlankInput(bytes))
     throw new CliUsageError("amend requires a nonblank stdin document");
-  if (request.name === "bind")
+  if (request.name === "bind") {
+    if (isBlankInput(bytes)) throw new CliUsageError("bind requires a nonblank stdin document");
     return { name: request.name, input: { ...request.input, terms: bytes }, output: request.output };
+  }
   if (request.name === "amend")
     return { name: request.name, input: { ...request.input, edits: bytes }, output: request.output };
   return { name: request.name, input: { ...request.input, body: bytes }, output: request.output };
@@ -120,7 +107,10 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
     if (error instanceof KeiyakuError && error.category === "invalid-input" && error.cause instanceof SettingsError)
       throw error;
     if (errorCategory(error) !== "invalid-input") throw error;
-    throw new BindDraftError(error, await bindDraftReceipt(runtime.draftWorld, markdown));
+    throw new BindDraftError(
+      error,
+      await bindDraftReceipt(() => resolveInvocationCwd(runtime.recoveryCoordinates), markdown),
+    );
   }
 }
 

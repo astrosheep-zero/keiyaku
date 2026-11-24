@@ -27,6 +27,10 @@ import { akumaCallerFromEnvironment } from "./keiyaku-identity.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import { Settings } from "../settings.js";
 import { Keis } from "./contract-composition.js";
+import { bindKei, prepareContractTerms } from "./contract-creation.js";
+import { captureLocalContractComposition } from "./contract-settings.js";
+import { createKeiHandle } from "./kei.js";
+import { scopeForRepo } from "./repo.js";
 import type { BindOutcome } from "./contract-outcomes.js";
 import { validateArcMarkdown } from "./input.js";
 import { errorCategory } from "../errors.js";
@@ -139,16 +143,23 @@ export class Keiyaku {
 
   readonly #execute: Executions = {
     bind: async ({ terms, forkOf, debt, target, after, gates }) => {
-      const { library } = await this.#keis();
+      const document = forkOf === undefined ? prepareContractTerms(terms!) : undefined;
+      const { library, scope, composition } = await this.#keis();
       const destination = target === undefined ? {} : { target };
       if (forkOf !== undefined) return await library.bind({ forkOf: this.#fullId(library, forkOf), ...destination });
-      return await library.bind({
-        terms: terms!,
-        ...destination,
-        ...(debt === undefined ? {} : { debt }),
-        ...(after === undefined ? {} : { after: after.map((id) => this.#fullId(library, id)) }),
-        ...(gates === undefined ? {} : { gates }),
-      });
+      return await bindKei(
+        scope,
+        {
+          terms: terms!,
+          ...destination,
+          ...(debt === undefined ? {} : { debt }),
+          ...(after === undefined ? {} : { after: after.map((id) => this.#fullId(library, id)) }),
+          ...(gates === undefined ? {} : { gates }),
+        },
+        createKeiHandle,
+        composition,
+        document,
+      );
     },
     amend: async ({ contract, ...input }) => {
       const { cwd, library } = await this.#keis();
@@ -486,9 +497,12 @@ export class Keiyaku {
       ...(at.world === null ? {} : { cwd: at.world }),
       ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
     });
+    const composition = captureLocalContractComposition({ settings: configuration });
     return {
       cwd: at.cwd,
-      library: Keis.of(at.repo, { settings: configuration }),
+      library: Keis.of(at.repo, composition),
+      scope: scopeForRepo(at.repo),
+      composition,
     };
   }
 

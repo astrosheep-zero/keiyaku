@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { captureOutput, runCli } from "./support/cli-fixtures.js";
 import { renderBindDraftReceipt } from "../src/cli/render/refusal.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { World, type WorldRoot } from "../src/world.js";
-import { Keiyaku } from "../src/index.js";
+import { Keiyaku, KeiyakuError } from "../src/index.js";
 import { document, repositoryWithMain } from "./support/library-verbs.js";
 
 async function draftWorld(): Promise<WorldRoot> {
@@ -57,6 +58,38 @@ test("a successful draft write sweeps only expired content-addressed bind drafts
   assert.notEqual(receipt.path, undefined);
   assert.equal(existsSync(expired), false);
   assert.equal(readFileSync(unrelated, "utf8"), "keep");
+});
+
+test("malformed bind terms fail as a document error before Repo discovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiyaku-bind-document-"));
+  try {
+    const facet = Keiyaku.for({ cwd: root, environment: {} });
+    await assert.rejects(
+      facet.run("bind", { terms: "invalid markdown" }),
+      (error: unknown) =>
+        error instanceof KeiyakuError &&
+        error.category === "invalid-input" &&
+        /exactly one H1 title/u.test(error.message),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI preserves malformed bind terms in the invocation directory without a Repo", async (context) => {
+  const root = mkdtempSync(join(tmpdir(), "keiyaku-bind-draft-cli-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const markdown = "invalid markdown\n";
+  const result = await runCli(["bind", "-"], {
+    cwd: root,
+    environment: {},
+    readStdin: async () => markdown,
+  });
+  assert.equal(result.exit, 1);
+  assert.match(result.stdout, /invalid document/iu);
+  assert.doesNotMatch(result.stdout, /draft warning/u);
+  const digest = createHash("sha256").update(markdown, "utf8").digest("hex");
+  assert.equal(readFileSync(join(root, ".keiyaku", "draft", `bind-${digest}.md`), "utf8"), markdown);
 });
 
 test("BindDraftError keeps the original failure when draft custody is a warning", async (context) => {

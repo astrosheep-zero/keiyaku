@@ -81,7 +81,9 @@ function diagnostic(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).trim();
 }
 
-async function reconcileContractWork(input: ReconcileOptions & { contractId: ContractId }): Promise<"missing" | void> {
+async function reconcileContractWork(
+  input: ReconcileOptions & { contractId: ContractId },
+): Promise<Readonly<{ worktreePath?: string }> | null> {
   const { accumulator, channel, contractId, scope } = input;
   scope.signal?.throwIfAborted();
   let state: ContractState | null;
@@ -92,9 +94,9 @@ async function reconcileContractWork(input: ReconcileOptions & { contractId: Con
     accumulator.recordReconciliation(contractId, {
       lag: [{ kind: "reconcile-failed", diagnostic: diagnostic(error) }],
     });
-    return;
+    return {};
   }
-  if (state === null) return "missing";
+  if (state === null) return null;
 
   const recordFileLag = (path: string, error: unknown): void => {
     if (!isOperationalFailure(error) || (scope.signal?.aborted && error === scope.signal.reason)) throw error;
@@ -108,7 +110,7 @@ async function reconcileContractWork(input: ReconcileOptions & { contractId: Con
     }
   } catch (error) {
     recordFileLag(placeRegisterPath(scope), error);
-    return;
+    return {};
   }
 
   const physical = {
@@ -122,7 +124,7 @@ async function reconcileContractWork(input: ReconcileOptions & { contractId: Con
     onPhysical: (report: ReconcileResult) => accumulator.recordPhysical(contractId, report),
   };
   const repair = await repairContractEffects(physical);
-  if (repair.state === undefined) return;
+  if (repair.state === undefined) return {};
   scope.signal?.throwIfAborted();
   if (repair.workspace !== undefined) {
     try {
@@ -135,13 +137,15 @@ async function reconcileContractWork(input: ReconcileOptions & { contractId: Con
     }
   }
   scope.signal?.throwIfAborted();
+  const witnessed =
+    repair.workspace === undefined ? {} : { worktreePath: worktreePath(scope, repair.workspace.get(contractId)!) };
   await settle({
     repository: scope,
     channel,
     state: repair.state,
     progress: accumulator,
   });
-  if (repair.state.terminal === null) return;
+  if (repair.state.terminal === null) return witnessed;
 
   const cleanup = await cleanupTerminalContract({
     ...physical,
@@ -155,6 +159,7 @@ async function reconcileContractWork(input: ReconcileOptions & { contractId: Con
       recordFileLag(placeRegisterPath(scope), error);
     }
   }
+  return witnessed;
 }
 
 /** Post-admission reconciliation observes each affected Contract afresh. */
@@ -164,13 +169,16 @@ export async function reconcileAffectedContracts(
   scope: RepositoryScope,
   channel: GitDecodeChannel,
   hooks: WorktreeHooks,
-): Promise<void> {
+): Promise<string | undefined> {
+  let witnessedPath: string | undefined;
+  const options = { scope, channel, hooks, retryHooks: false, accumulator };
   for (const contract of [...new Set([contractId, ...accumulator.snapshot().affected])]) {
     try {
       scope.signal?.throwIfAborted();
       accumulator.observe({ kind: "stage", contractId: contract, stage: "reconciliation", state: "started" });
       try {
-        await reconcileContractWork({ scope, channel, contractId: contract, hooks, retryHooks: false, accumulator });
+        const reconciliation = await reconcileContractWork({ ...options, contractId: contract });
+        if (contract === contractId) witnessedPath = reconciliation?.worktreePath;
       } finally {
         accumulator.observe({ kind: "stage", contractId: contract, stage: "reconciliation", state: "finished" });
       }
@@ -179,6 +187,7 @@ export async function reconcileAffectedContracts(
       accumulator.recordStop(executionStop(contract, error, scope.signal));
     }
   }
+  return witnessedPath;
 }
 
 function compactReconcile(contractId: ContractId, records: readonly InvocationEffect[]): RepoContractReconcileReport {
@@ -224,7 +233,7 @@ export function reconcileException(error: unknown, accumulator: InvocationAccumu
 export async function completeReconcile(
   input: ReconcileOptions & { contractId: ContractId },
 ): Promise<ReconcileCompletion> {
-  if ((await reconcileContractWork(input)) === "missing") return { kind: "missing", contractId: input.contractId };
+  if ((await reconcileContractWork(input)) === null) return { kind: "missing", contractId: input.contractId };
   return { kind: "contract", ...compactReconcile(input.contractId, input.accumulator.snapshot().effects) };
 }
 

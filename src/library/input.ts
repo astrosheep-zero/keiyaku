@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { decodeArcDocument } from "../document/arc.js";
-import { decodeContractDocument } from "../document/decode.js";
 import { KeiyakuError } from "../errors.js";
 import { verificationDefinition } from "../document/decode.js";
 import type { DecodedContractDocument } from "../document/types.js";
@@ -111,10 +110,6 @@ export function documentDerivation(document: DecodedContractDocument): DocumentD
   };
 }
 
-/** Early CLI acquisition uses the same Library caller boundary, never document-owner capabilities. */
-export function validateContractMarkdown(terms: string): void {
-  decodeContractDocument(requireMarkdown(terms, "terms"), { requireTimeout: true });
-}
 export function validateArcMarkdown(body: string): void {
   decodeArcDocument(requireMarkdown(body, "body"));
 }

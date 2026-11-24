@@ -1,13 +1,12 @@
 /** @architectureCompositionRoot */
 import { decodeCanonicalContractDocument } from "../document/render.js";
+import type { DecodedContractDocument } from "../document/types.js";
 import { targetName, type ContractId } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
 import type { WorktreeHooks } from "../git/hooks.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import type { RepositoryScope } from "../protocol/operations.js";
 import type { BindTargetSelection } from "../protocol/bind.js";
-import { executionStop, isOperationalStop } from "../protocol/progress.js";
-import { readManagedWorktreeAppointment } from "../workspace-place.js";
 import { admitForkBind, admitMarkdownBind } from "./bind.js";
 import type { BindOutcome } from "./contract-outcomes.js";
 import {
@@ -32,7 +31,7 @@ function bindTargetSelection(target: string | null | undefined): BindTargetSelec
   return target === null ? { kind: "targetless" } : { kind: "explicit", target };
 }
 
-function bindInput(input: BindInput, composition: LocalContractCompositionCapture) {
+function bindInput(input: BindInput, composition: LocalContractCompositionCapture, prepared?: DecodedContractDocument) {
   const values = validated(() => requireInput(input, "Keis.bind input"));
   const allowed = values.forkOf === undefined ? ["terms", "debt", "target", "after", "gates"] : ["forkOf", "target"];
   requireInput(values, "Keis.bind input", allowed);
@@ -40,7 +39,8 @@ function bindInput(input: BindInput, composition: LocalContractCompositionCaptur
     const forkOf = values.forkOf;
     if (values.target !== undefined && values.target !== null && typeof values.target !== "string")
       throw new KeiyakuError("invalid-input", "target must be a string or null");
-    const document = forkOf === undefined ? parseMarkdown(requireMarkdown(values.terms, "terms")) : undefined;
+    const document =
+      forkOf === undefined ? (prepared ?? prepareContractTerms(requireMarkdown(values.terms, "terms"))) : undefined;
     if (forkOf !== undefined && typeof forkOf !== "string")
       throw new KeiyakuError("invalid-input", "forkOf must be a ContractId");
     const derived = forkOf === undefined ? derivedGates(composition, gateNames(values.gates)) : undefined;
@@ -64,8 +64,9 @@ export async function bindKei(
   input: BindInput,
   createHandle: typeof createKeiHandle,
   composition: LocalContractCompositionCapture = captureLocalContractComposition(),
+  preparedDocument?: DecodedContractDocument,
 ): Promise<BindOutcome> {
-  const prepared = bindInput(input, composition);
+  const prepared = bindInput(input, composition, preparedDocument);
   const hooks = derivedHooks(composition);
   const { forkOf, document, target } = prepared;
   const handle = (id: ContractId) => createHandle(id, scope, composition);
@@ -117,15 +118,7 @@ async function bindAnswer(
       coordinates: { target },
     },
   } = bind;
-  await reconcileAffectedContracts(accumulator, id, scope, channel, hooks);
-  let worktreePath: string | undefined;
-  try {
-    const appointment = await readManagedWorktreeAppointment(scope, id);
-    if (appointment.kind === "appointed") worktreePath = appointment.path;
-  } catch (error) {
-    if (!isOperationalStop(error, scope.signal)) throw error;
-    accumulator.recordStop(executionStop(id, error, scope.signal));
-  }
+  const worktreePath = await reconcileAffectedContracts(accumulator, id, scope, channel, hooks);
   const overlaps = await observeRegion(scope, channel, id, region);
   return Object.defineProperty(
     {
@@ -143,7 +136,7 @@ async function bindAnswer(
 
 async function markdownBind(
   prepared: ReturnType<typeof bindInput>,
-  document: ReturnType<typeof parseMarkdown>,
+  document: DecodedContractDocument,
   context: BindContext,
 ): Promise<BindOutcome> {
   const { debt, target, gates, after } = prepared;
@@ -162,6 +155,7 @@ async function markdownBind(
   return await bindAnswer(context, admission.admission?.result ?? admission.result, document.region);
 }
 
-function parseMarkdown(markdown: string) {
+/** Decode caller Markdown once at the library edge, before any Repo observation. */
+export function prepareContractTerms(markdown: string): DecodedContractDocument {
   return decodeCanonicalContractDocument(markdown, { requireTimeout: true });
 }

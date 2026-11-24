@@ -59,6 +59,7 @@ test("a managed create phase reports its first failing command and runs no later
   );
   const id = present(await bound.kei.state()).id;
   const worktree = await appointedWorktreePath(await repositoryAt(repository.path), id);
+  assert.equal(bound.worktreePath, worktree);
 
   const lag = (bound.issues ?? []).find((issue) => issue.kind === "worktree-hook-failed");
   assert.ok(lag?.kind === "worktree-hook-failed", JSON.stringify(bound));
