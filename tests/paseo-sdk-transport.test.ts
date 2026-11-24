@@ -6,7 +6,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { appendActivity, beginTurn, bindTellsToTurn, endTurn, HeldAkumaLeash, readHeart, recordTellDeliveries } from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, bindTellsToTurn, endTurn, HeldAkumaLeash, readHeart, recordSurveillance, recordTellDeliveries } from "../src/akuma/heart/index.js";
 import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/events.js";
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import type { AgentEvent } from "../src/akuma/provider.js";
@@ -430,7 +430,7 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
   events: ProviderEvent[];
   model: Readonly<{ provider?: string; model?: string }>;
   root: string;
-  akuId: string;
+  akuId: Parameters<typeof recordSurveillance>[1];
   paths: Parameters<typeof endTurn>[0];
   bodySequence: number;
   turnSequence: number;
@@ -476,7 +476,7 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
   const leash = (await HeldAkumaLeash.try(value.allocated.paths))!;
   t.after(() => { leash.release(); value.close(); });
   await writeFile(join(value.root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
-  await leash.birth(value.allocated.paths, value.soul);
+  await leash.birth(value.allocated.paths, value.soul, undefined, "observer");
   const body = await leash.recordBody(value.allocated.paths, { leashTakenAt: at });
   const started = await beginTurn(value.allocated.paths, { bodySequence: body.sequence, startedAt: at, call: "work" });
   await appendActivity(value.allocated.paths, { turnSequence: started.sequence, at,
@@ -514,7 +514,7 @@ test("the evaluated bundle mirrors a real Akuma through the public streaming sur
     return;
   }
   const { events, turnSequence } = consumer;
-  type Item = { type: string; id?: string; callId?: string; status?: string; text?: string; message?: string };
+  type Item = { type: string; id?: string; callId?: string; status?: string; text?: string; message?: string; level?: string };
   const items = (): Item[] => events.flatMap((event) => event.type === "timeline.item" ? [event.item as Item] : []);
   const until = async (predicate: () => boolean): Promise<void> => {
     const deadline = Date.now() + 15_000;
@@ -528,6 +528,17 @@ test("the evaluated bundle mirrors a real Akuma through the public streaming sur
   assert.equal(items().some((item) => item.message !== undefined && /read surface unavailable/u.test(item.message)), false,
     "a package that declares the streaming surface mirrors through it instead of reporting it unavailable");
   assert.equal(events.filter((event) => event.type === "session.ready").length, 1);
+  assert.deepEqual(items().filter((item) => item.id === "keiyaku:surveillance/1"), [
+    { type: "notification", id: "keiyaku:surveillance/1", level: "info", message: "Surveilled: observer" },
+  ]);
+  assert.equal(await recordSurveillance(consumer.paths, consumer.akuId, "observer", true), "recorded");
+  await until(() => items().some((item) => item.message === "Unsurveilled: observer"));
+  const surveillance = items().filter((item) => item.id?.startsWith("keiyaku:surveillance/"));
+  assert.equal(surveillance.length, 2);
+  assert.equal(surveillance[1]?.level, "info");
+  assert.equal(surveillance[1]?.message, "Unsurveilled: observer");
+  assert.equal(items().filter((item) => item.message?.startsWith("Observation incomplete")).length, 0);
+  assert.deepEqual(events.filter((event) => event.type === "session.turn").map((event) => event.state), ["started"]);
 
   // The producer's own tool identity, asserted live: the open start is already
   // one native item named by that identity, and its witnessed completion updates

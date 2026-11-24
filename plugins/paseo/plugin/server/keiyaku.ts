@@ -36,6 +36,7 @@ const outcome = z.discriminatedUnion("kind", [
 ]);
 const supportedRow = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("turn"), sequence, at: timestamp, bodySequence: count }),
+  z.strictObject({ kind: z.literal("surveillance"), sequence, at: timestamp, owner: text, off: z.boolean() }),
   z.strictObject({ kind: z.literal("call"), ...turn, text }),
   z.strictObject({ kind: z.literal("report"), ...turn, bodySequence: sequence, turnSequence: sequence, text: nonblank }),
   z.strictObject({ kind: z.literal("said"), ...turn, text, truncated }),

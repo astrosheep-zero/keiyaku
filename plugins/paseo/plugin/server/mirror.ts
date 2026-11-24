@@ -172,6 +172,10 @@ export function createMirror(sessionId: string, emit: Emit) {
           item({ type: "reasoning", id: `keiyaku:thought/${row.sequence}`, text: row.text }, row.at);
         } else if (row.kind === "adapter-diagnostic") {
           observationWarning(row);
+        } else if (row.kind === "surveillance") {
+          const action = row.off ? "Unsurveilled" : "Surveilled";
+          item({ type: "notification", id: `keiyaku:surveillance/${row.sequence}`, level: "info",
+            message: row.owner ? `${action}: ${row.owner}` : action }, row.at);
         } else if (row.kind === "report") {
           item({ type: "notification", id: `keiyaku:report/${row.sequence}`, level: "info",
             message: `Progress report: ${row.text}` }, row.at);

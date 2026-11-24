@@ -30,6 +30,39 @@ function collect(): Readonly<{ events: ProviderEvent[]; mirror: ReturnType<typeo
 }
 const items = (events: ProviderEvent[]) => events.flatMap((event) => event.type === "timeline.item" ? [event.item] : []);
 
+test("surveillance changes are deduplicated notifications, isolated from Turns and skipped on seed", () => {
+  const rows: Row[] = [
+    { kind: "surveillance", sequence: 1, at, owner: "owner", off: false },
+    { kind: "surveillance", sequence: 2, at, owner: "owner", off: true },
+    { kind: "surveillance", sequence: 3, at, owner: "", off: false },
+  ];
+  const seeded = collect();
+  seeded.mirror.seed(window(rows));
+  seeded.mirror.publish(window(rows));
+  assert.deepEqual(seeded.events, []);
+  const { events, mirror } = collect();
+  mirror.publish(window(rows));
+  mirror.publish(window(rows));
+  assert.deepEqual(events.map((event) => event.type === "timeline.item" ? [event.item, event.timestamp] : event), [
+    [{ type: "notification", id: "keiyaku:surveillance/1", level: "info", message: "Surveilled: owner" }, at],
+    [{ type: "notification", id: "keiyaku:surveillance/2", level: "info", message: "Unsurveilled: owner" }, at],
+    [{ type: "notification", id: "keiyaku:surveillance/3", level: "info", message: "Surveilled" }, at],
+  ]);
+  assert.equal(mirror.currentTurnId(), undefined);
+  const malformed = [
+    { kind: "surveillance", sequence: 4, at, owner: "secret", off: "false" },
+    { kind: "surveillance", sequence: 5, at, owner: 42, off: false },
+    { kind: "surveillance", sequence: 6, at, owner: "secret", off: false, extra: "secret" },
+  ];
+  const decoded = historySchema.parse({ ...window(rows), rows: [...rows, ...malformed], highest: 6 });
+  assert.deepEqual(decoded.rows.slice(3), malformed.map(({ sequence }) =>
+    ({ kind: "adapter-diagnostic", sequence, at, recordKind: "surveillance" })));
+  mirror.publish(decoded);
+  assert.equal(events.filter((event) => event.type === "session.turn").length, 0);
+  assert.ok(!JSON.stringify(events).includes("secret"));
+  assert.equal(items(events).filter((item) => item.type === "notification" && item.level === "warning").length, 3);
+});
+
 test("an admitted Tell keeps its unknown sequence until the producer witnesses the row", () => {
   const { events, mirror } = collect();
   mirror.admit({ tellId: "tell/pending", text: "new input" }, "client");

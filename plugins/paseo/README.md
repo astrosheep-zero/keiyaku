@@ -195,6 +195,7 @@ no live model-change refresh.
 
 Progress reports appear as informational notifications with stable report
 identity; they do not start or finish a Turn or constitute its answer.
+Surveillance changes appear as informational notifications with stable surveillance identity and do not start or finish a Turn.
 Unknown or malformed records with trustworthy identity produce a bounded
 incomplete-observation warning, without displaying their payload or blocking
 later records. Invalid window or record identity still fails the observation.
