@@ -1,6 +1,6 @@
 import type { PartialOutcomeEnvelope } from "../../index.js";
 import type { VerbCompletion, VerbDisposition, VerbInput, VerbOutput } from "../../library/keiyaku-verbs.js";
-import { projectFailure } from "../../library/outcome.js";
+import { projectFailure, type FailureProjection } from "../../library/outcome.js";
 import type { RepoReconcileReport } from "../../library/reconcile.js";
 import { KeiyakuArcDocumentError } from "../../library/keiyaku-coordinates.js";
 import {
@@ -21,6 +21,7 @@ import { callLines, refusalRecoveryLines } from "./refusal.js";
 import { exactIndentedLines, gitShortStat, kindWords, safeText, type TextRenderContext } from "./terminal.js";
 
 export type ContractResultName = "bind" | "amend" | "arc" | "abandon" | "deliver" | "review" | "verify" | "reconcile";
+type ContractRenderContext = TextRenderContext & Readonly<{ failure?: FailureProjection }>;
 type Answer = VerbOutput<ContractResultName>;
 type PartialContract = Extract<PartialOutcomeEnvelope, { kind: "contract" }>;
 type PreparedPreview = Extract<VerbOutput<"deliver">, { kind: "ready" }>;
@@ -271,10 +272,10 @@ export function renderContractResult(
   input: VerbInput<ContractResultName>,
   completion: VerbCompletion<Answer>,
   disposition: VerbDisposition,
-  context: TextRenderContext,
+  context: ContractRenderContext,
 ): string {
   const error = completion.kind === "threw" ? completion.error : undefined;
-  const failure = completion.kind === "threw" ? projectFailure(error) : undefined;
+  const failure = context.failure ?? (completion.kind === "threw" ? projectFailure(error) : undefined);
   const value = completion.kind === "returned" ? completion.value : failure?.outcome;
   const identity = addressedIdentity(value, input, error);
   const name = operation === "deliver" && "dryRun" in input && input.dryRun ? "deliver --dry-run" : operation;

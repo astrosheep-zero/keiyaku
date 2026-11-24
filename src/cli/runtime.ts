@@ -99,9 +99,10 @@ function thrownCompletion(error: unknown, command: Exclude<ParsedCommand, { comm
   ) as VerbName;
   const input = ("input" in command ? command.input : {}) as VerbInput<VerbName>;
   const completion = { kind: "threw", error } as const;
+  const outcome = classifyVerb(name, input, completion);
   return {
-    outcome: classifyVerb(name, input, completion),
-    text: () => renderVerb(name, input, completion, displayContext()),
+    outcome,
+    text: () => renderVerb(name, input, completion, { ...displayContext(), disposition: outcome }),
   };
 }
 

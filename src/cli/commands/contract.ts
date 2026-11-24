@@ -77,12 +77,14 @@ async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promi
       if (driver !== undefined) await driver.finish().catch(() => undefined);
     });
   const completion = { kind: "returned" as const, value };
+  const disposition = classifyVerb(request.name, request.input, completion);
   return emit(
     request.output,
     value,
     () =>
       renderVerb(request.name, request.input, completion, {
         ...displayContext(),
+        disposition,
         recoveryCoordinates: runtime.recoveryCoordinates,
         ...(request.name === "ls" &&
         "mine" in request.input &&
@@ -91,7 +93,7 @@ async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promi
           ? { actor: runtime.environment.KEIYAKU_ACTOR_ID }
           : {}),
       }),
-    classifyVerb(request.name, request.input, completion),
+    disposition,
   );
 }
 
@@ -103,12 +105,13 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
     const answer = await runtime.facet.run("bind", input);
     const completion = { kind: "returned" as const, value: answer };
     const draft = answer.kind === "refused" ? await bindDraftReceipt(runtime.draftWorld, markdown) : undefined;
+    const disposition = classifyVerb("bind", input, completion);
     return emit(
       output,
       answer,
       () =>
-        `${renderVerb("bind", input, completion, displayContext())}${draft === undefined ? "" : `\n${renderBindDraftReceipt(draft)}`}`,
-      classifyVerb("bind", input, completion),
+        `${renderVerb("bind", input, completion, { ...displayContext(), disposition })}${draft === undefined ? "" : `\n${renderBindDraftReceipt(draft)}`}`,
+      disposition,
     );
   } catch (error) {
     if (error instanceof Error && "executionReceipt" in error) throw error;
@@ -130,11 +133,12 @@ export async function runContractRequest(request: VerbRequest, runtime: CliRunti
       if (!(error instanceof KeiyakuArcDocumentError)) throw error;
       const completion = { kind: "threw" as const, error };
       const refusal: RenderableRefusal = { kind: "invalid-document", diagnostic: error.message };
+      const disposition = classifyVerb("arc", request.input, completion);
       return emit(
         request.output,
         { kind: "refused", contractId: error.contract, reason: refusal },
-        () => renderVerb("arc", request.input, completion, displayContext()),
-        classifyVerb("arc", request.input, completion),
+        () => renderVerb("arc", request.input, completion, { ...displayContext(), disposition }),
+        disposition,
       );
     }
   }
