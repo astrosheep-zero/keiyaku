@@ -245,7 +245,7 @@ test("Debt receipts name identity, preserve exact content, and report field chan
     kind: "accepted",
     changes: ["note"],
   });
-  assert.equal(update, "✓ updated  debt/alpha\n  note  changed");
+  assert.equal(update, "✓ updated  debt/alpha · note");
   assert.doesNotMatch(update, /diff|updatedAt|debt\/alpha\.md/u);
   const noop = renderDebtUpdate(id, { kind: "accepted" });
   assert.equal(noop, "✓ updated  debt/alpha");
@@ -371,7 +371,7 @@ test("a terminal Contract keeps its retained or unavailable target checkout issu
     { columns: 80, color: false },
   );
   assert.match(retained, /^ {2}checkout behind$/mu);
-  assert.match(retained, /^ {2}target  refs\/heads\/main$/mu);
+  assert.match(retained, /^ {2}target  main$/mu);
   assert.match(retained, /workspace  clean/u);
   const unavailable = renderKanshiText(
     contractReport(
@@ -401,12 +401,14 @@ test("amend summarizes changed sections and independently changed obligations", 
     },
     RECEIPT_CONTEXT,
   );
-  assert.match(text, /^ {2}changed section {2}Design$/mu);
-  assert.match(text, /^ {2}changed section {2}Criteria$/mu);
-  assert.match(text, /^ {2}gates {2}changed$/mu);
-  assert.match(text, /^ {2}after {2}changed$/mu);
-  assert.match(text, /^ {2}admitted {2}amend$/mu);
-  assert.doesNotMatch(text, /terms {2}unchanged/u);
+  assert.equal(text, "✓ amended  kei/changed-terms · changed Design, Criteria, gates, after");
+  const unchanged = renderVerb(
+    "amend",
+    { contract: contractId("kei/unchanged-terms") },
+    { kind: "returned", value: acceptedReceipt("amend", { contractId: contractId("kei/unchanged-terms") }) },
+    RECEIPT_CONTEXT,
+  );
+  assert.equal(unchanged, "✓ amended  kei/unchanged-terms · unchanged");
 });
 
 test("preview names target lag without inventing absent requirement evidence", () => {
@@ -422,10 +424,8 @@ test("preview names target lag without inventing absent requirement evidence", (
     target: { kind: "placeable", ref: "refs/heads/main", head, behind: 3 },
   });
   const counted = renderVerb("deliver", { contract, dryRun: true }, { kind: "returned", value: base }, RECEIPT_CONTEXT);
-  assert.match(counted, /^ {2}target {2}placeable$/mu);
-  assert.match(counted, /^ {2}reference {2}refs\/heads\/main$/mu);
-  assert.match(counted, new RegExp(`^ {2}head {2}${head}$`, "mu"));
-  assert.match(counted, /^ {2}behind {2}3$/mu);
+  assert.match(counted, /^ {2}target {2}placeable · main · aaaaaaa · behind 3$/mu);
+
   const unknown = renderVerb(
     "deliver",
     { contract, dryRun: true },
@@ -435,7 +435,7 @@ test("preview names target lag without inventing absent requirement evidence", (
     },
     RECEIPT_CONTEXT,
   );
-  assert.match(unknown, /^ {2}behind {2}unknown$/mu);
+  assert.match(unknown, /^ {2}target {2}placeable · main · aaaaaaa · behind unknown$/mu);
   assert.doesNotMatch(unknown, /behind 3|not.run|undeclared/u);
 });
 
@@ -456,8 +456,8 @@ test("receipt hashes keep colliding identities whole instead of extending prefix
     },
     RECEIPT_CONTEXT,
   );
-  assert.match(text, new RegExp(`^ {2}candidate {2}aaaaaaa0${"0".repeat(32)}$`, "mu"));
-  assert.match(text, new RegExp(`^ {2}after {2}aaaaaaa1${"0".repeat(32)}$`, "mu"));
+  assert.match(text, /^✓ delivered {2}kei\/hash-collision \(aaaaaaa0 -> aaaaaaa1\)$/mu);
+  assert.match(text, /^ {2}placed -> main \(aaaaaaa0\.\.aaaaaaa1\)$/mu);
 });
 
 test("CLI bind receipt keeps native hook diagnostics through their recovery text", async (t) => {
@@ -521,9 +521,7 @@ test("delivery distinguishes reused admission and keeps fresh input notes in con
     { kind: "returned", value: acceptedReceipt("deliver", fields) },
     RECEIPT_CONTEXT,
   );
-  assert.match(fresh, /^ {2}candidate {2}tender-commit$/mu);
-  assert.match(fresh, /^ {2}content identity {2}content-id$/mu);
-  assert.match(fresh, /^ {2}admitted {2}deliver$/mu);
+  assert.match(fresh, /^✓ delivered {2}kei\/delivery-admission \(tender-commit -> integration\)$/mu);
   assert.match(fresh, /^ {2}note\n {2}fresh delivery$/mu);
   const reused = renderVerb(
     "deliver",
@@ -531,7 +529,7 @@ test("delivery distinguishes reused admission and keeps fresh input notes in con
     { kind: "returned", value: acceptedReceipt("deliver", { ...fields, admission: "reused" }) },
     RECEIPT_CONTEXT,
   );
-  assert.match(reused, /^ {2}admission {2}reused$/mu);
+  assert.match(reused, /^✓ delivered {2}kei\/delivery-admission \(tender-commit -> integration\) · reused$/mu);
   assert.doesNotMatch(reused, /not newly admitted/u);
   assert.doesNotMatch(reused, /admitted {2}deliver/u, "a reused admission is not a fresh one");
 });
@@ -554,9 +552,9 @@ test("a satisfied review whose placement fails names the satisfied fact once and
     RECEIPT_CONTEXT,
   );
   assert.deepEqual(text.split("\n"), [
-    "review failed  kei/review-refused-f911 · satisfied",
+    "× review failed  kei/review-refused-f911 · satisfied",
     "  admitted  review",
-    "  reason  failed",
+    "  not placed · failed",
     "  diagnostic",
     "  fatal: could not read from remote repository",
   ]);
@@ -599,19 +597,11 @@ test("a gates-refused placement keeps each requirement's evidence and native sta
     },
     RECEIPT_CONTEXT,
   );
-  assert.deepEqual(text.split("\n").slice(-12), [
-    "  reason  gates unsatisfied",
-    "  gate  verified",
-    "  requirement  check-one",
-    "  state  unsatisfied",
-    "  summary",
+  assert.deepEqual(text.split("\n"), [
+    "✓ delivered  kei/blocked-review (tender -> integration)",
+    "  not placed · verification check-one unsatisfied · review stale · manual missing",
+    "  verification check-one summary",
     "  [1 bash exit 1]",
-    "  gate  reviewed",
-    "  requirement  gate:reviewed",
-    "  state  stale",
-    "  gate  manual",
-    "  requirement  gate:manual",
-    "  state  missing",
   ]);
   assert.doesNotMatch(text, /awaiting/u, "no await tail is synthesized from native state");
   assert.doesNotMatch(text, /gates-unsatisfied/u, "no refusal kind prints");
@@ -630,8 +620,9 @@ test("continuation checkout stop keeps its exact block after the dependent conte
   });
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
   assert.deepEqual(text.split("\n").slice(-6), [
-    "  placement  placed", `  dependent  ${dependent}`, "  reason  checkout not followable",
-    "  target  refs/heads/main", "  path  /repo/checkout", '  path  quote"path.ts',
+    "  placed -> main (1111111..2222222)", `  dependent  ${dependent}`,
+    "  not placed · checkout not followable", "  target  main",
+    "  path  /repo/checkout", '  path  quote"path.ts',
   ]);
 });
 
@@ -642,8 +633,8 @@ test("a retry placement stop keeps the leading delivery admission", () => {
     placement: { kind: "retry", reason: "publication-failed", diagnostic: "fatal: unable to create lock" },
   });
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
-  assert.match(text, /^deliver retryable  kei\/retry-stops-receipt$/mu);
-  assert.match(text, /admitted  deliver\n  reason  retry\n  detail  publication failed\n  diagnostic\n  fatal: unable to create lock$/u);
+  assert.match(text, /^\? deliver retry  kei\/retry-stops-receipt$/mu);
+  assert.match(text, /admitted {2}deliver\n  not placed · retry\n  detail  publication failed\n  diagnostic\n  fatal: unable to create lock$/u);
 });
 
 test("a dependent conflict retains the child subject without a parent or fresh-tender recovery call", () => {
@@ -659,8 +650,8 @@ test("a dependent conflict retains the child subject without a parent or fresh-t
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, {
     ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" },
   });
-  assert.match(text, /dependent  kei\/conflicted-dependent\n  reason  integration conflict/u);
-  assert.ok(text.includes(`  target head  ${targetHead}\n  conflict  candidate.txt`));
+  assert.match(text, /dependent  kei\/conflicted-dependent\n  not placed · integration conflict/u);
+  assert.ok(text.includes(`  target head  ${targetHead.slice(0, 7)}\n  conflict  candidate.txt`));
   assert.doesNotMatch(text, /^  available  /mu);
 });
 
@@ -675,8 +666,8 @@ test("every supplied checkout lag remains visible even without placement", () =>
     const text = renderVerb("review", { contract, verdict: "satisfied", summary: "Confirmed" }, {
       kind: "returned", value,
     }, RECEIPT_CONTEXT);
-    assert.match(text, /^review failed  kei\/retained-checkout · satisfied$/mu);
-    assert.equal(text.includes("  placement  placed"), placement !== undefined);
+    assert.match(text, /^× review failed  kei\/retained-checkout · satisfied$/mu);
+    assert.equal(text.includes("  placed -> main ("), placement !== undefined);
     assert.deepEqual(text.split("\n").filter((line) => line.startsWith("  path  ")), [
       "  path  /repo", "  path  /repo/.keiyaku/wt/fridge",
     ]);
@@ -696,9 +687,10 @@ test("materialized conflict text keeps the exact recovery projection", () => {
   const text = renderVerb("deliver", { contract: result.contractId, materializeConflict: true },
     { kind: "returned", value: result }, { ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" } });
   assert.deepEqual(text.split("\n"), [
-    `deliver accepted  ${result.contractId} · conflict handoff`, `  workspace  ${result.worktreePath}`,
-    `  target head  ${result.targetHead}`, "  delivery  none", "  conflict  a.txt", "  conflict  b.txt",
-    `  handoff base  ${result.handoffBase}`, `  available  keiyaku -C /repo deliver ${result.contractId} --include-dirty`,
+    `deliver conflict handoff  ${result.contractId}`, `  workspace  ${result.worktreePath}`,
+    `  target head  ${result.targetHead.slice(0, 7)}`, "  delivery  none", "  conflict  a.txt",
+    "  conflict  b.txt", `  handoff base  ${result.handoffBase.slice(0, 7)}`,
+    `  available  keiyaku -C /repo deliver ${result.contractId} --include-dirty`,
   ]);
   assert.equal(JSON.parse(JSON.stringify(result)).handoffBase, result.handoffBase);
 });

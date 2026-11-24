@@ -423,8 +423,9 @@ test("a later setup stop preserves an earlier red admission and outranks its ver
   assert.equal(stopped.index, 2);
   assert.ok(result.checks.every((check) => check.retainedPath !== undefined && existsSync(check.retainedPath)));
   const text = renderVerb("verify", {}, { kind: "returned", value: result }, { columns: 400, color: false });
-  assert.match(text, /^  check {2}1\n  requirement {2}[^\n]+\n  verdict {2}unsatisfied\n  admission {2}admitted$/mu);
-  assert.match(text, /^  check {2}2\n  requirement {2}[^\n]+\n  execution {2}stopped$/mu);
+  assert.match(text, /^× verify failed {2}\S+ \(\w+\)$/mu);
+  assert.match(text, /^ {2}verification #1 unsatisfied · admitted$/mu);
+  assert.match(text, /^ {2}verification #2 stopped · environment hook failure$/mu);
   assert.ok(text.includes("prepare-once"));
   assert.ok(result.checks.every((check) => text.includes(check.retainedPath!)));
   const testimony = present(await contract.state()).attestations;
@@ -506,9 +507,7 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
     { kind: "returned", value: reviewed },
     { columns: 400, color: false },
   );
-  assert.ok(receipt.includes("stale reason  snapshot changed"));
-  assert.ok(receipt.includes(`previous snapshot  ${original.snapshot}`));
-  assert.ok(receipt.includes(`current snapshot  ${currentSnapshot}`));
+  assert.ok(receipt.includes("stale (snapshot changed)"));
   const detail = await Keis.of(await Repo.at({ path: repository.path })).observe({ id: reviewed.contractId });
   assert.deepEqual(JSON.parse(JSON.stringify(detail)), detail);
   assert.ok(detail.kind === "contract");
@@ -599,9 +598,9 @@ test("cancellation after terminal execution retains the check and stops its admi
     result.kind === "contract"
       ? renderVerb("verify", {}, { kind: "threw", error: failure }, { columns: 400, color: false })
       : renderVerb("verify", {}, { kind: "returned", value: result }, { columns: 400, color: false });
-  assert.match(text, /^  check {2}1\n  requirement {2}[^\n]+\n  verdict {2}satisfied\n  admission {2}admitted$/mu);
-  assert.match(text, /^  check {2}2\n  requirement {2}[^\n]+\n  verdict {2}satisfied\n  admission {2}stopped$/mu);
-  assert.match(text, /^  reason {2}cancelled$/mu);
+  assert.match(text, /^ {2}verification #1 satisfied · admitted$/mu);
+  assert.match(text, /^ {2}verification #2 satisfied · cancelled$/mu);
+  assert.match(text, /^ {2}detail {2}cancelled$/mu);
   assert.equal(present(await contract.state()).attestations.length, 1);
   assert.deepEqual(pinnedSnapshots(repository), [result.snapshot]);
   assert.doesNotMatch(repository.run(["worktree", "list", "--porcelain"]), /keiyaku-v4-verify-/u);

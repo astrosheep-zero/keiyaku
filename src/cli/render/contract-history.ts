@@ -1,5 +1,5 @@
 import type { ContractHistory, ContractHistoryEvent } from "../../index.js";
-import { gateDisplayName, lifecycleWord, shortGitId } from "./contract-observation.js";
+import { gateDisplayName, lifecycleWord, requirementText, shortGitId } from "./contract-observation.js";
 import { exactIndentedLines, omissionText, safeText } from "./terminal.js";
 
 function listFact(label: string, values: readonly string[] | undefined): readonly string[] {
@@ -25,21 +25,10 @@ function subjectFact(subject: string): string {
     const [kind, identity] = key;
     if (typeof kind !== "string" || typeof identity !== "string") return safeText(subject);
     const value = safeText(identity);
-    switch (kind) {
-      case "change":
-      case "document":
-      case "segment":
-        parts.push(`${kind} ${value}`);
-        break;
-      case "snapshot":
-        parts.push(`snapshot ${shortGitId(value)}`);
-        break;
-      case "target":
-        parts.push(`target revision ${value}`);
-        break;
-      default:
-        return safeText(subject);
-    }
+    if (kind === "snapshot") parts.push(`snapshot ${shortGitId(value)}`);
+    else if (kind === "target") parts.push(`target revision ${value}`);
+    else if (kind === "change" || kind === "document" || kind === "segment") parts.push(`${kind} ${shortGitId(value)}`);
+    else return safeText(subject);
   }
   return parts.join(" · ");
 }
@@ -77,7 +66,9 @@ function eventLine(event: ContractHistoryEvent): string {
       return `integrated ${shortGitId(event.predecessor)}..${shortGitId(event.integration)}`;
     case "attestation": {
       const requirement =
-        event.gate === "verified" || event.requirement !== `gate:${event.gate}` ? ` ${event.requirement}` : "";
+        event.gate === "verified" || event.requirement !== `gate:${event.gate}`
+          ? ` ${requirementText(event.requirement)}`
+          : "";
       return `${event.verdict === "satisfied" ? "✓" : "×"} ${gateDisplayName(event.gate)}${requirement} · subject ${subjectFact(event.subject)}${payloadSuffix(event.summary)}`;
     }
     case "claimed":
@@ -124,7 +115,7 @@ function semanticBody(event: ContractHistoryEvent): readonly string[] {
     case "attestation": {
       const lines = [
         `  gate  ${event.gate}`,
-        `  requirement  ${event.requirement}`,
+        `  requirement  ${requirementText(event.requirement)}`,
         `  verdict  ${event.verdict}`,
         `  subject  ${subjectFact(event.subject)}`,
       ];

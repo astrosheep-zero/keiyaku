@@ -7,7 +7,7 @@ import test from "node:test";
 import { namedValueLines } from "../src/cli/render/value.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import { gateRequirementFacts } from "../src/cli/render/contract-observation.js";
-import { requirementLines } from "../src/cli/render/receipt.js";
+import { placementLines } from "../src/cli/render/receipt.js";
 import { modelOutputSchemas as mcpOutputSchemas } from "../src/library/model-tools.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
@@ -145,17 +145,17 @@ test("selected Contract status preserves every supplied requirement and workspac
     "holder  unavailable · holder read failed",
     "candidate  aaaaaaa",
     "integration result  bbbbbbb",
-    "verification 1 · current · satisfied",
-    "verification 2 · current · unsatisfied",
-    "verification 3 · missing",
-    "verification 4 · stale · snapshot changed ccccccc -> ddddddd",
+    "verification #1 · current · satisfied",
+    "verification #2 · current · unsatisfied",
+    "verification #3 · missing",
+    "verification #4 · stale · snapshot changed ccccccc -> ddddddd",
     "blocked by  kei/prerequisite · abandoned",
     `worktree  ${path}`,
     "workspace  unavailable",
     "checkout unavailable · checkout read failed",
     "akuma  aku/worker/11112222",
-    "verification 1 summary\n    First check passed",
-    "verification 2 summary\n    Second check failed",
+    "verification #1 summary\n    First check passed",
+    "verification #2 summary\n    Second check failed",
   ];
   for (const phase of ["bound", "claimed", "abandoned"] as const) {
     const text = renderKanshiText({ ...report, phase }, { columns: 80, color: false });
@@ -229,19 +229,14 @@ test("stale snapshot evidence keeps native identities across observations, recei
       current: "stale",
       requirements: [{ requirement, index: 2, current }],
     }),
-    ["verification 2 · stale · snapshot changed abcdef01 -> abcdef02"],
+    ["verification #2 · stale · snapshot changed abcdef01 -> abcdef02"],
   );
   const problem = { gate: "verified", requirement, state: "stale" as const, reason };
-  const receipt = requirementLines([problem]).join("\n");
-  assert.ok(
-    receipt.includes(`requirement  verification:sha256:historical-check`),
-    "unmapped historical requirements keep a stable coordinate",
+  const receipt = placementLines({ kind: "gates-unsatisfied", unmet: [problem] }).join("\n");
+  assert.match(
+    receipt,
+    /^  not placed · verification verification:sha256:historical-check stale \(snapshot changed\)$/mu,
   );
-  assert.match(receipt, /^  gate {2}verified$/mu);
-  assert.match(receipt, /^  state {2}stale$/mu);
-  assert.match(receipt, /^  stale reason {2}snapshot changed$/mu);
-  assert.ok(receipt.includes(`previous snapshot  ${reason.previousSnapshot}`));
-  assert.ok(receipt.includes(`current snapshot  ${reason.currentSnapshot}`));
   const value = {
     kind: "accepted" as const,
     contractId: contractId("kei/snapshot-reason"),

@@ -1,7 +1,7 @@
 import type { ContractId, KeiyakuRefusal } from "../../index.js";
 import type { BindDraftReceipt } from "../draft.js";
 import { usageAcceptanceLines, type CliUsageGuide } from "../usage.js";
-import { evidenceLines, fact } from "./receipt.js";
+import { reasonLines } from "./receipt.js";
 import { contractOperationName } from "./contract-observation.js";
 import { formatNextCall, safeText, type RecoveryCall, type TextRenderContext } from "./terminal.js";
 
@@ -57,22 +57,21 @@ export function renderRefusal(
 ): string {
   const { refusal, operation } = refused;
   const name = contractOperationName(operation);
-  const title = operation === "bind" ? `${name} refused` : `× ${name} refused`;
-  const lines = [title];
-  fact(lines, "contract", refused.contract);
+  const identity = refused.contract === undefined ? "" : `  ${safeText(refused.contract)}`;
+  const lines = [`× ${name} refused${identity}`];
   if (refusal.kind === "nuke-confirmation-required" || refusal.kind === "nuke-confirmation-mismatch") {
-    fact(lines, "reason", refusal.kind.replaceAll("-", " "));
-    fact(lines, "world", refusal.world);
-    if (refusal.kind === "nuke-confirmation-mismatch") fact(lines, "confirmation", refusal.confirmation);
+    lines.push(`  reason  ${refusal.kind.replaceAll("-", " ")}`);
+    lines.push(`  world  ${safeText(refusal.world)}`);
+    if (refusal.kind === "nuke-confirmation-mismatch") lines.push(`  confirmation  ${safeText(refusal.confirmation)}`);
     lines.push(`  option  keiyaku nuke --confirm '${safeText(refusal.world).replaceAll("'", "'\"'\"'")}'`);
-  } else lines.push(...evidenceLines(refusal));
+  } else lines.push(...reasonLines(refusal, "reason"));
   if (draft !== undefined) lines.push(renderBindDraftReceipt(draft));
   return lines.join("\n");
 }
 
 export function renderBindDraftReceipt(receipt: BindDraftReceipt): string {
-  const lines: string[] = [];
-  fact(lines, "draft", receipt.path);
-  if (receipt.warning !== undefined) lines.push(`! draft warning  ${safeText(receipt.warning)}`);
-  return lines.join("\n");
+  return [
+    ...(receipt.path === undefined ? [] : [`  draft  ${safeText(receipt.path)}`]),
+    ...(receipt.warning === undefined ? [] : [`! draft warning  ${safeText(receipt.warning)}`]),
+  ].join("\n");
 }

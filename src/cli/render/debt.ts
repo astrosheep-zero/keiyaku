@@ -115,8 +115,9 @@ const PAST_VERBS: Readonly<Record<string, string>> = { add: "added", update: "up
 
 export function renderDebtUpdate(id: string | undefined, result: DebtUpdateResult): string {
   if (result.kind !== "accepted") return renderFailure("update", result, id);
-  const lines = [`✓ ${PAST_VERBS.update!}${id === undefined ? "" : `  ${safeText(id)}`}`];
-  for (const field of result.changes ?? []) lines.push(`  ${field}  changed`);
+  const changes = result.changes ?? [];
+  const suffix = changes.length === 0 ? "" : ` · ${changes.join(", ")}`;
+  const lines = [`✓ ${PAST_VERBS.update!}${id === undefined ? "" : `  ${safeText(id)}`}${suffix}`];
   if (result.warning !== undefined) lines.push(...warningLines(result.warning));
   return lines.join("\n");
 }

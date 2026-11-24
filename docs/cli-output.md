@@ -24,27 +24,30 @@ answers and supplied presentation context. Native recovery facts and diagnostics
 are syntax-neutral. Render a recovery call only when the surface can preserve
 the repository context, addressed subject, and intent; otherwise show the evidence alone.
 
-Contract-family receipts lead with the requested operation, the invocation owner's
-disposition, and the complete addressed identity when known. Review keeps
-the supplied verdict; preview names its dry-run intent and conflict handoff names
-its distinct conclusion. Leading admission and final placement remain independent:
-a failed invocation can still retain admitted work and landed movement. Rendering
-never judges eligibility, currentness, severity, or completion again.
+Contract-family receipts lead with the settled outcome mark: an accepted action
+names its operation in past tense, every other disposition names itself, and the
+complete addressed identity follows when known. Review keeps the supplied verdict;
+preview names its dry-run intent and conflict handoff names its distinct
+conclusion. Leading admission and final placement remain independent: a failed
+invocation can still retain admitted work and landed movement. Rendering never
+judges eligibility, currentness, severity, or completion again.
 
 One sparse composition selects workspace and target, semantic term changes,
-chapter, candidate and integration and content identities, checks, placement,
-attempted dependents, overlap observations, issues, and recovery coordinates in
-that order, omitting absent collections. Contract-family identities and paths stay
-complete regardless of terminal width. Candidate commits, integration results,
-content identities, and captured snapshots retain distinct labels. Placement
+chapter, candidate and integration identities, checks, placement, attempted
+dependents, overlap observations, issues, and recovery coordinates in that order,
+omitting absent collections. Contract-family paths stay complete regardless of
+terminal width; Git identities and refs use the shared short display. Placement
 names its destination and before/after movement before its native conclusion;
-an unplaced result never claims Contract acceptance or invents an awaiting event.
-Requirement evidence retains the gate, stable identity and supplied current
-position, native missing, stale or unsatisfied state, stale reason, and summary.
-Prerequisites retain identity and native state. Checks retain declaration
-position, verdict or execution stop, and admission conclusion. Execution without
-recording, admitted testimony, reused testimony, and stopped recording remain
-distinct; delivery and review never imply a check ran.
+an unplaced result names its reason and never claims Contract acceptance or
+invents an awaiting event. Requirement evidence names the gate, supplied current
+position, native missing, stale or unsatisfied state, stale reason class, and
+unsatisfied summary. Prerequisites name the blocking identity and native state.
+A check run whose every admission is ordinary and satisfied summarizes itself;
+any reused, unrecorded, unsatisfied, stopped or retained check keeps its
+individual declaration position, verdict or execution stop, admission
+conclusion and retained scratch. Execution without recording, admitted
+testimony, reused testimony, and stopped recording remain distinct; delivery
+and review never imply a check ran.
 
 Stops and issues share native kinds as words and present labeled coordinates,
 reasons and the complete supplied diagnostics. Receipt rendering does not
@@ -67,9 +70,9 @@ projection of the same result. Journal blobs, entry ids, and storage envelopes
 stay out of ordinary text. Historical attestation subjects retain their labeled
 semantic facts; unrecognized representations remain literal terminal-safe
 evidence. Contract history retains the same semantic record in page and exact
-JSON without duplicating storage envelopes. Debt mutation receipts use
-verb-past titles and field-level changes; Debt show timestamps omit millisecond
-precision in text and retain full precision in JSON.
+JSON without duplicating storage envelopes. Debt mutation receipts use verb-past titles and name changed fields on one
+line; Debt show timestamps omit millisecond precision in text and retain full
+precision in JSON.
 
 A birth or admission receipt takes the admitted fact's native grammar and stops
 at that fact: a timeline admission uses a row, and Git movement uses a reference
@@ -93,9 +96,8 @@ shared renderer: it distinguishes presence, temporal waiting, structural
 waiting on a dependency, affirmed and denied verdicts, attention, and the
 unknown — waiting is not absence, and an unsatisfied gate is not generic
 attention. Facts are labeled human facts, joined with one separator; key-value
-notation, banners, and bracket state alphabets are not text vocabulary. Outside
-the Contract result family, Git identities use the shared short display in text
-and remain full in JSON. Paths stay absolute and
+notation, banners, and bracket state alphabets are not text vocabulary. Git identities use one shared collision-aware short display in text and remain
+full in JSON; a selected ref renders as its branch name. Paths stay absolute and
 copyable where they are the answer, and stay out of board and catalogue rows
 where they are not. An empty standalone catalogue names its surface once.
 Diagnostic-free empty World sections omit their header; a wholly empty World retains its shared

@@ -19,7 +19,7 @@ function render(overlaps: readonly RegionOverlap[], columns = 100): string {
   }, { columns, color: false });
 }
 
-test("overlap receipt preserves repeated declarations and native Contract order", () => {
+test("overlap receipt deduplicates identical declarations in native Contract order", () => {
   assert.equal(render([
     { contractId: related, patterns: [
       { mine: "src/cli/parse.ts", theirs: "src/cli/parse.ts" },
@@ -28,13 +28,10 @@ test("overlap receipt preserves repeated declarations and native Contract order"
     ] },
     { contractId: contractId("kei/overlap-render-second"), patterns: [{ mine: "tests/**", theirs: "tests/**" }] },
   ]), [
-    `bind accepted  ${contract}`,
-    "  target  refs/heads/main",
-    "  admitted  bind",
-    `  overlap  ${related} · src/cli/parse.ts · identical · src/cli/parse.ts`,
-    `  overlap  ${related} · src/cli/parse.ts · identical · src/cli/parse.ts`,
-    `  overlap  ${related} · src/cli/usage.ts · identical · src/cli/usage.ts`,
-    "  overlap  kei/overlap-render-second · tests/** · identical · tests/**",
+    `✓ bound  ${contract} -> main`,
+    `  overlap  ${related} · src/cli/parse.ts`,
+    `  overlap  ${related} · src/cli/usage.ts`,
+    "  overlap  kei/overlap-render-second · tests/**",
   ].join("\n"));
 });
 

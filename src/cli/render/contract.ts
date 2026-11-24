@@ -6,146 +6,165 @@ import { KeiyakuArcDocumentError } from "../../library/keiyaku-coordinates.js";
 import {
   admissionLines,
   checkLines,
+  detailLines,
   effectLines,
-  evidenceLines,
   fact,
   failureLines,
   issueLines,
   payload,
   placementLines,
-  prerequisiteLines,
-  recoveryLines,
-  requirementLines,
+  reasonLines,
 } from "./receipt.js";
 import { callLines, refusalRecoveryLines } from "./refusal.js";
+import { displayGitId, receiptAbbreviations, shortBranchRef, type GitAbbreviations } from "./contract-observation.js";
 import { exactIndentedLines, gitShortStat, kindWords, safeText, type TextRenderContext } from "./terminal.js";
 
 export type ContractResultName = "bind" | "amend" | "arc" | "abandon" | "deliver" | "review" | "verify" | "reconcile";
 type ContractRenderContext = TextRenderContext & Readonly<{ failure?: FailureProjection }>;
 type Answer = VerbOutput<ContractResultName>;
 type PartialContract = Extract<PartialOutcomeEnvelope, { kind: "contract" }>;
-type PreparedPreview = Extract<VerbOutput<"deliver">, { kind: "ready" }>;
+type Accepted = Extract<Answer | PartialContract, { kind: "accepted" }>;
+type PreviewTarget = NonNullable<Extract<VerbOutput<"deliver">, { kind: "ready" }>["target"]>;
 type ContractEvidence = Answer | PartialContract;
+type HeadInput = Readonly<{
+  operation: ContractResultName;
+  input: VerbInput<ContractResultName>;
+  value: ContractEvidence | undefined;
+  disposition: VerbDisposition;
+  identity: string | undefined;
+  ids: GitAbbreviations;
+  checks: string | undefined;
+}>;
+const PAST: Readonly<Record<ContractResultName, string>> = {
+  bind: "bound",
+  amend: "amended",
+  arc: "arc",
+  abandon: "abandoned",
+  deliver: "delivered",
+  review: "reviewed",
+  verify: "verified",
+  reconcile: "reconciled",
+};
+const diagnosticLines = (text: string): string[] => ["  diagnostic", ...exactIndentedLines(text, "  ")];
 
-function previewTargetLines(target: PreparedPreview["target"]): string[] {
-  if (target === undefined) return [];
-  const lines: string[] = [];
-  fact(lines, "target", target.kind);
+/** One normal admitted satisfied run summarizes itself; anything else keeps per-check evidence. */
+function inlineChecks(value: ContractEvidence): string | undefined {
+  const checks = "checks" in value ? (value.checks ?? []) : [];
+  if (checks.length === 0) return undefined;
+  const plain = checks.every((check) => check.kind === "terminal" && check.verdict === "satisfied");
+  if (!plain || checks.some((check) => check.retainedPath !== undefined)) return undefined;
+  if (!checks.every((check) => check.kind === "terminal" && check.admission === "admitted")) return undefined;
+  return checks.length === 1
+    ? `check #${checks[0]!.index} satisfied`
+    : `${checks.length}/${checks.length} checks satisfied`;
+}
+
+/** Per-operation settled suffix: what an accepted action changed or produced. */
+type Suffix = (value: Accepted, head: HeadInput) => string;
+const SUFFIXES: Partial<Record<ContractResultName, Suffix>> = {
+  bind: (value) =>
+    "target" in value && typeof value.target === "string" ? ` -> ${shortBranchRef(value.target)}` : " · targetless",
+  amend: (value) => {
+    const changed: string[] = [];
+    if ("changedSections" in value) changed.push(...(value.changedSections ?? []));
+    if ("gatesChanged" in value) changed.push("gates");
+    if ("afterChanged" in value) changed.push("after");
+    if ("target" in value && typeof value.target === "string")
+      changed.push(`target -> ${shortBranchRef(value.target)}`);
+    return ` · ${changed.length === 0 ? "unchanged" : `changed ${changed.join(", ")}`}`;
+  },
+  arc: (value) => ("chapter" in value ? ` · chapter ${value.chapter}` : ""),
+  deliver: (value, { ids }) => {
+    if (!("candidate" in value) || !("integration" in value)) return "";
+    const route = `${displayGitId(value.candidate, ids)} -> ${displayGitId(value.integration, ids)}`;
+    return "admission" in value && value.admission === "reused" ? ` (${route}) · reused` : ` (${route})`;
+  },
+  review: (_value, { input }) => ("verdict" in input ? ` · ${input.verdict}` : ""),
+  verify: (value, { ids, checks }) => {
+    const placed = "placement" in value && value.placement?.kind === "placed";
+    const snapshot = "snapshot" in value && !placed ? ` (${displayGitId(value.snapshot, ids)})` : "";
+    return `${snapshot}${checks === undefined ? "" : ` · ${checks}`}`;
+  },
+};
+
+function header(head: HeadInput): string {
+  const { operation, value, disposition, identity } = head;
+  const id = identity === undefined ? "" : `  ${safeText(identity)}`;
+  if (value?.kind === "handoff") return `${operation} conflict handoff${id}`;
+  if (value?.kind === "accepted" && disposition === "accepted")
+    return `✓ ${PAST[operation]}${id}${SUFFIXES[operation]?.(value, head) ?? ""}`;
+  const verdict = operation === "review" && "verdict" in head.input ? ` · ${head.input.verdict}` : "";
+  if (disposition === "accepted") return `✓ ${PAST[operation]}${id}${verdict}`;
+  const mark = disposition === "retryable" || disposition === "incomplete" ? "?" : "×";
+  const word = disposition === "retryable" ? "retry" : disposition;
+  const snapshot =
+    operation === "verify" && value !== undefined && "snapshot" in value
+      ? ` (${displayGitId(value.snapshot, head.ids)})`
+      : "";
+  return `${mark} ${operation} ${word}${id}${verdict}${snapshot}`;
+}
+
+function previewTargetLines(target: PreviewTarget, ids: GitAbbreviations): string[] {
   if (target.kind === "placeable") {
-    fact(lines, "reference", target.ref);
-    fact(lines, "head", target.head);
-    fact(lines, "behind", target.behind);
-    for (const checkout of target.checkouts ?? []) {
-      fact(lines, "checkout cannot follow", checkout.path);
-      payload(lines, "diagnostic", checkout.diagnostic);
-    }
-  } else if (target.kind === "moved") {
-    fact(lines, "reference", target.ref);
-    fact(lines, "expected", target.expected);
-    fact(lines, "observed", target.observed);
-  } else if (target.kind === "failed") payload(lines, "diagnostic", target.diagnostic);
-  else lines.push(...evidenceLines(target.reason));
-  return lines;
-}
-
-function workspaceLines(value: ContractEvidence): string[] {
-  const lines: string[] = [];
-  if ("worktreePath" in value) fact(lines, "workspace", value.worktreePath);
-  if ("target" in value) {
-    if (typeof value.target === "object") lines.push(...previewTargetLines(value.target));
-    else fact(lines, "target", value.target);
+    const behind = target.behind === undefined ? "" : ` · behind ${target.behind}`;
+    return [
+      `  target  placeable · ${shortBranchRef(target.ref)} · ${displayGitId(target.head, ids)}${behind}`,
+      ...(target.checkouts ?? []).flatMap((checkout) => [
+        `  checkout cannot follow  ${safeText(checkout.path)}`,
+        ...diagnosticLines(checkout.diagnostic),
+      ]),
+    ];
   }
-  if ("targetHead" in value) fact(lines, "target head", value.targetHead);
-  return lines;
-}
-
-function termLines(value: ContractEvidence, operation: ContractResultName): string[] {
-  const lines: string[] = [];
-  if ("changedSections" in value) {
-    for (const section of value.changedSections ?? []) fact(lines, "changed section", section);
+  if (target.kind === "moved") {
+    const observed = target.observed === null ? "absent" : displayGitId(target.observed, ids);
+    return [`  target  moved · ${shortBranchRef(target.ref)} · ${displayGitId(target.expected, ids)} -> ${observed}`];
   }
-  if ("gatesChanged" in value && value.gatesChanged) fact(lines, "gates", "changed");
-  if ("afterChanged" in value && value.afterChanged) fact(lines, "after", "changed");
-  if (operation === "amend" && value.kind === "accepted") {
-    const changed =
-      "changedSections" in value || "gatesChanged" in value || "afterChanged" in value || "target" in value;
-    if (changed) fact(lines, "admitted", operation);
-    else fact(lines, "terms", "unchanged");
-  }
-  return lines;
+  if (target.kind === "failed") return ["  target  failed", ...diagnosticLines(target.diagnostic)];
+  return ["  target  refused", ...detailLines(target.reason, ids)];
 }
 
-function identityLines(value: ContractEvidence): string[] {
+/** What the invocation reached before its outcome, including any admission a failure left standing. */
+function reachedLines(head: HeadInput & { value: ContractEvidence }, showAdmission: boolean): string[] {
+  const { value, operation, input, ids } = head;
   const lines: string[] = [];
-  if ("chapter" in value) fact(lines, "chapter", value.chapter);
-  if ("candidate" in value) fact(lines, "candidate", value.candidate);
-  if ("integration" in value) fact(lines, "integration result", value.integration);
-  if ("contentId" in value) fact(lines, "content identity", value.contentId);
-  if ("previousContentId" in value) fact(lines, "previous content identity", value.previousContentId);
-  if ("snapshot" in value) fact(lines, "snapshot", value.snapshot);
-  if ("admission" in value) fact(lines, "admission", value.admission);
-  return lines;
-}
-
-function leadingLines(
-  value: ContractEvidence,
-  operation: ContractResultName,
-  input: VerbInput<ContractResultName>,
-): string[] {
-  const lines: string[] = [];
-  if (value.kind === "accepted" && operation !== "verify" && operation !== "amend" && !("admission" in value))
-    fact(lines, "admitted", operation);
+  if (operation === "bind" && "worktreePath" in value) fact(lines, "worktree", value.worktreePath);
+  if ("admitted" in value) for (const admission of value.admitted ?? []) lines.push(...admissionLines(admission, ids));
+  else if (showAdmission && value.kind === "accepted") lines.push(`  admitted  ${operation}`);
   if (operation === "deliver" && value.kind === "accepted" && !("admission" in value) && "message" in input)
     payload(lines, "note", input.message);
   if (operation === "abandon" && "note" in input) payload(lines, "note", input.note);
-  if ("admitted" in value) {
-    for (const admission of value.admitted ?? []) lines.push(...admissionLines(admission));
-  }
-  return lines;
-}
-
-function checkEvidenceLines(value: ContractEvidence): string[] {
-  const lines: string[] = [];
-  if ("worktreeChanges" in value) {
-    for (const field of ["staged", "unstaged", "untracked", "unmergedPaths"] as const) {
+  if ("worktreeChanges" in value)
+    for (const field of ["staged", "unstaged", "untracked", "unmergedPaths"] as const)
       for (const path of value.worktreeChanges?.[field] ?? [])
         fact(lines, field === "unmergedPaths" ? "unmerged" : field, path);
-    }
-  }
-  if ("checks" in value) lines.push(...checkLines(value.checks ?? []));
-  if ("unmetGates" in value) lines.push(...requirementLines(value.unmetGates ?? []));
-  if ("unmetPrerequisites" in value) lines.push(...prerequisiteLines(value.unmetPrerequisites ?? []));
   return lines;
 }
 
-function placementEvidenceLines(value: ContractEvidence): string[] {
+function resultEvidenceLines(value: ContractEvidence, checks: string | undefined, ids: GitAbbreviations): string[] {
   const lines: string[] = [];
-  if ("placement" in value && value.placement !== undefined) {
-    lines.push(...placementLines(value.placement, "integration" in value ? value.integration : undefined));
-  }
-  if ("effects" in value) {
-    for (const effect of value.effects ?? []) lines.push(...effectLines(effect));
-  }
-  if ("continuation" in value) {
-    for (const contract of value.continuation?.claimed ?? []) fact(lines, "dependent placed", contract);
-    for (const dependent of value.continuation?.stopped ?? []) {
-      fact(lines, "dependent", dependent.contractId);
-      lines.push(...evidenceLines(dependent.stop));
-    }
-  }
+  if ("checks" in value && checks === undefined) lines.push(...checkLines(value.checks ?? [], ids));
+  if ("placement" in value && value.placement !== undefined)
+    lines.push(...placementLines(value.placement, "integration" in value ? value.integration : undefined, ids));
+  if ("effects" in value) for (const effect of value.effects ?? []) lines.push(...effectLines(effect, ids));
+  const continuation = "continuation" in value ? value.continuation : undefined;
+  for (const contract of continuation?.claimed ?? []) fact(lines, "dependent placed", contract);
+  for (const dependent of continuation?.stopped ?? [])
+    lines.push(`  dependent  ${dependent.contractId}`, ...placementLines(dependent.stop, undefined, ids));
   return lines;
 }
 
 function overlapLines(value: ContractEvidence): string[] {
   const lines: string[] = [];
-  if ("overlaps" in value) {
-    for (const overlap of value.overlaps ?? []) {
+  if ("overlaps" in value)
+    for (const overlap of value.overlaps ?? [])
       for (const pattern of overlap.patterns) {
-        const relation = pattern.relation ?? (pattern.mine === pattern.theirs ? "identical" : "intersection");
-        fact(lines, "overlap", `${overlap.contractId} · ${pattern.mine} · ${kindWords(relation)} · ${pattern.theirs}`);
+        const relation = pattern.relation ?? (pattern.mine === pattern.theirs ? undefined : "intersect");
+        const text =
+          relation === undefined
+            ? `  overlap  ${overlap.contractId} · ${pattern.mine}`
+            : `  overlap  ${overlap.contractId} · ${pattern.mine} · ${kindWords(relation)} · ${pattern.theirs}`;
+        if (!lines.includes(text)) lines.push(text);
       }
-    }
-  }
   if ("overlapError" in value && value.overlapError !== undefined) {
     fact(lines, "overlap", "unavailable");
     payload(lines, "diagnostic", value.overlapError);
@@ -156,47 +175,36 @@ function overlapLines(value: ContractEvidence): string[] {
 function diffLines(value: ContractEvidence): string[] {
   const lines: string[] = [];
   if ("scope" in value && value.scope !== undefined) {
-    fact(
-      lines,
-      "scope",
-      gitShortStat({
-        filesChanged: value.scope.filesChanged ?? 0,
-        insertions: value.scope.insertions ?? 0,
-        deletions: value.scope.deletions ?? 0,
-      }),
-    );
+    const { filesChanged = 0, insertions = 0, deletions = 0 } = value.scope;
+    fact(lines, "scope", gitShortStat({ filesChanged, insertions, deletions }));
     for (const path of value.scope.paths ?? []) fact(lines, "path", path);
   }
-  if ("diff" in value && value.diff !== undefined) {
-    if (value.diff.kind === "unavailable") fact(lines, "diff", "unavailable");
-    else if (value.diff.text.length === 0) fact(lines, "diff", "empty");
-    else lines.push("  diff", ...exactIndentedLines(value.diff.text, "  "));
-  }
+  if (!("diff" in value) || value.diff === undefined) return lines;
+  if (value.diff.kind === "unavailable") fact(lines, "diff", "unavailable");
+  else if (value.diff.text.length === 0) fact(lines, "diff", "empty");
+  else lines.push("  diff", ...exactIndentedLines(value.diff.text, "  "));
   return lines;
 }
 
-function stopEvidenceLines(value: ContractEvidence): string[] {
-  const lines: string[] = [];
-  if ("reason" in value) {
-    if (value.kind === "retry") lines.push(...evidenceLines(value));
-    else if (typeof value.reason === "object") lines.push(...evidenceLines(value.reason));
-  }
-  if (value.kind === "missing") lines.push(...evidenceLines({ kind: "contract-missing" }));
-  if (value.kind === "world-observation-failed") payload(lines, "diagnostic", value.diagnostic);
-  if (value.kind === "handoff") {
-    fact(lines, "delivery", "none");
-    for (const path of value.conflictPaths) fact(lines, "conflict", path);
-    fact(lines, "handoff base", value.handoffBase);
-  }
+/** The native conclusion and every coordinate it names. */
+function conclusionLines(value: ContractEvidence, ids: GitAbbreviations): string[] {
+  if (value.kind === "refused") return reasonLines(value.reason, "reason", ids);
+  if (value.kind === "retry") return reasonLines(value as never, "reason", ids);
+  if (value.kind === "missing") return ["  reason  contract missing"];
+  if (value.kind === "world-observation-failed") return diagnosticLines(value.diagnostic);
+  if (value.kind !== "handoff") return [];
+  const lines = [
+    `  workspace  ${safeText(value.worktreePath)}`,
+    `  target head  ${displayGitId(value.targetHead, ids)}`,
+  ];
+  lines.push("  delivery  none");
+  for (const path of value.conflictPaths) fact(lines, "conflict", path);
+  fact(lines, "handoff base", displayGitId(value.handoffBase, ids));
   return lines;
 }
 
-function contractRecoveryLines(
-  value: ContractEvidence,
-  operation: ContractResultName,
-  input: VerbInput<ContractResultName>,
-  context: TextRenderContext,
-): string[] {
+function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }, context: TextRenderContext): string[] {
+  const { value, operation, input } = head;
   const contract = "contractId" in value ? value.contractId : undefined;
   if (contract === undefined) return [];
   // Only the addressed operation carries replay intent. A dependent stop has its own subject and tender.
@@ -210,8 +218,8 @@ function contractRecoveryLines(
   if (operation === "deliver") {
     const delivery = addressed as VerbInput<"deliver">;
     if (value.kind === "handoff") {
-      const { materializeConflict: _, ...resolvedDelivery } = delivery;
-      return callLines({ verb: operation, input: { ...resolvedDelivery, includeDirty: true } }, context);
+      const { materializeConflict: _, ...resolved } = delivery;
+      return callLines({ verb: operation, input: { ...resolved, includeDirty: true } }, context);
     }
     if (reason !== undefined) return refusalRecoveryLines(reason, { verb: operation, input: delivery }, context);
   }
@@ -220,48 +228,25 @@ function contractRecoveryLines(
   return [];
 }
 
-/** One ordered selection of native concepts, also used for retained exceptional evidence. */
-function contractLines(
-  value: ContractEvidence,
-  operation: ContractResultName,
-  input: VerbInput<ContractResultName>,
-  context: TextRenderContext,
-): string[] {
-  const lines = [
-    ...workspaceLines(value),
-    ...termLines(value, operation),
-    ...identityLines(value),
-    ...leadingLines(value, operation, input),
-    ...checkEvidenceLines(value),
-    ...placementEvidenceLines(value),
-    ...overlapLines(value),
-    ...diffLines(value),
-    ...stopEvidenceLines(value),
-  ];
-  if ("issues" in value) lines.push(...issueLines(value.issues));
-  if ("recoverySnapshots" in value) lines.push(...recoveryLines(value.recoverySnapshots));
-  return [...lines, ...contractRecoveryLines(value, operation, input, context)];
-}
-
 function addressedIdentity(
-  value: Answer | PartialOutcomeEnvelope | undefined,
+  value: ContractEvidence | undefined,
   input: VerbInput<ContractResultName>,
   error: unknown,
 ): string | undefined {
   if (value !== undefined && "contractId" in value && value.contractId !== undefined) return value.contractId;
-  if (error instanceof KeiyakuArcDocumentError) return error.contract;
-  return "contract" in input ? input.contract : undefined;
+  return error instanceof KeiyakuArcDocumentError ? error.contract : "contract" in input ? input.contract : undefined;
 }
 
-function reconciliationLines(
+function worldLines(
   value: Extract<RepoReconcileReport | PartialOutcomeEnvelope, { kind: "world" }>,
+  ids: GitAbbreviations,
 ): string[] {
   const lines: string[] = [];
   if ("world" in value) fact(lines, "world", value.world);
-  for (const report of value.contracts ?? []) {
-    fact(lines, "contract", report.contractId);
-    for (const effect of report.effects ?? []) lines.push(...effectLines(effect));
-    lines.push(...issueLines(report.issues));
+  for (const contract of value.contracts ?? []) {
+    fact(lines, "contract", contract.contractId);
+    for (const effect of contract.effects ?? []) lines.push(...effectLines(effect, ids));
+    lines.push(...issueLines(contract.issues, ids));
   }
   return lines;
 }
@@ -277,20 +262,31 @@ export function renderContractResult(
   const error = completion.kind === "threw" ? completion.error : undefined;
   const failure = context.failure ?? (completion.kind === "threw" ? projectFailure(error) : undefined);
   const value = completion.kind === "returned" ? completion.value : failure?.outcome;
+  const ids = receiptAbbreviations(value);
+  const checks = value === undefined ? undefined : inlineChecks(value);
   const identity = addressedIdentity(value, input, error);
-  const name = operation === "deliver" && "dryRun" in input && input.dryRun ? "deliver --dry-run" : operation;
-  const handoff = value?.kind === "handoff" ? " · conflict handoff" : "";
-  const verdict = operation === "review" && "verdict" in input ? ` · ${input.verdict}` : "";
+  const id = identity === undefined ? "" : `  ${safeText(identity)}`;
+  const receipt: HeadInput = { operation, input, value, disposition, identity, ids, checks };
   const lines = [
-    `${name} ${disposition}${identity === undefined ? "" : `  ${safeText(identity)}`}${verdict}${handoff}`,
+    operation === "deliver" && "dryRun" in input && input.dryRun === true
+      ? `deliver --dry-run ${disposition}${id}`
+      : header(receipt),
   ];
   if (error instanceof KeiyakuArcDocumentError)
-    lines.push(...evidenceLines({ kind: "invalid-document", diagnostic: error.message }));
+    lines.push(...reasonLines({ kind: "invalid-document", diagnostic: error.message }, "reason", ids));
   else if (failure !== undefined) lines.push(...failureLines(failure));
-  if (value !== undefined) {
-    if (value.kind === "world") lines.push(...reconciliationLines(value));
-    else lines.push(...contractLines(value, operation, input, context));
-  }
+  if (value !== undefined && value.kind === "world") lines.push(...worldLines(value, ids));
+  else if (value !== undefined)
+    lines.push(
+      ...reachedLines(receipt as HeadInput & { value: ContractEvidence }, disposition !== "accepted"),
+      ...resultEvidenceLines(value, checks, ids),
+      ...overlapLines(value),
+      ...diffLines(value),
+      ...("target" in value && typeof value.target === "object" ? previewTargetLines(value.target, ids) : []),
+      ...conclusionLines(value, ids),
+      ...issueLines("issues" in value ? value.issues : undefined, ids),
+      ...contractRecoveryLines(receipt as HeadInput & { value: ContractEvidence }, context),
+    );
   if (failure !== undefined) lines.push(...callLines(failure.next, context));
   return lines.join("\n");
 }

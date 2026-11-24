@@ -86,10 +86,15 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
   const exceptional = renderVerb("deliver", { contract: id }, completion, context);
   const evidence = "  issue  diagnostic\n  path  /tmp/check-scene\n  requirement  check-a\n  diagnostic\n  removal failed";
   for (const text of [ordinary, preview, terminal, exceptional]) assert.ok(text.includes(evidence), text);
-  assert.equal(ordinary.split("\n")[0], `deliver accepted  ${id}`);
+  assert.equal(ordinary.split("\n")[0], `✓ delivered  ${id} (${candidate.slice(0, 7)} -> ${integration.slice(0, 7)})`);
   assert.equal(preview.split("\n")[0], `deliver --dry-run accepted  ${id}`);
-  assert.equal(exceptional.split("\n")[0], `deliver ${classifyVerb("deliver", { contract: id }, completion)}  ${id}`);
-  assert.ok(exceptional.includes(`  admitted  deliver\n  candidate  ${candidate}`));
+  assert.equal(
+    exceptional.split("\n")[0],
+    `× deliver ${classifyVerb("deliver", { contract: id }, completion)}  ${id}`,
+  );
+  assert.ok(
+    exceptional.includes(`  admitted deliver  ${candidate.slice(0, 7)} -> ${integration.slice(0, 7)}`),
+  );
   assert.ok(exceptional.includes("native cancellation"));
 });
 
@@ -103,9 +108,9 @@ test("reconciliation and exceptional receipts share ordered repeated native move
       outcome: { kind: "contract", contractId: id, effects: [effect, effect] },
     }),
   }, { columns: 15, color: false });
-  const rows = ["  effect  ref", "  reference  refs/heads/main", `  before  ${effect.before}`, `  after  ${effect.after}`];
+  const rows = ["  ref main  aaaaaaa..bbbbbbb"];
   assert.deepEqual(reconciliation.split("\n").slice(1), [...rows, ...rows]);
-  assert.deepEqual(failed.split("\n").slice(-8), [...rows, ...rows]);
+  assert.deepEqual(failed.split("\n").slice(-2), [...rows, ...rows]);
 });
 
 test("failed delivery keeps independent admitted work, placed movement and dependent stop", () => {
@@ -117,10 +122,10 @@ test("failed delivery keeps independent admitted work, placed movement and depen
     issues: [{ kind: "target-checkout-retained", severity: "required", path: "/tmp/target", target: "refs/heads/main", diagnostic: "checkout cannot follow" }],
   };
   const text = renderVerb("deliver", { contract: id }, { kind: "returned", value }, context);
-  assert.equal(text.split("\n")[0], `deliver failed  ${id}`);
+  assert.equal(text.split("\n")[0], `× deliver failed  ${id}`);
   assert.ok(text.includes("  admitted  deliver"));
-  assert.ok(text.includes(`  destination  refs/heads/main\n  before  ${"d".repeat(40)}\n  after  ${"b".repeat(40)}\n  placement  placed`));
-  assert.match(text, /dependent  kei\/dependent\n  reason  failed\n  diagnostic\n  dependent Git failed/u);
+  assert.ok(text.includes("  placed -> main (ddddddd..bbbbbbb)"));
+  assert.match(text, /dependent  kei\/dependent\n  not placed · failed\n  diagnostic\n  dependent Git failed/u);
   assert.ok(text.includes("checkout cannot follow"));
   assert.equal(JSON.parse(JSON.stringify(value)).placement.kind, "placed");
 });

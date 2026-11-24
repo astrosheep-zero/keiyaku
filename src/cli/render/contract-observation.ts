@@ -4,14 +4,20 @@ import type {
   ContractGateReport,
   ContractSummary,
   GateStaleReason,
+  RequirementProblem,
 } from "../../index.js";
 import type { ContractDetailWorkspace } from "../../protocol/read/status.js";
 
-const GIT_OBJECT_ID = /^[0-9a-f]{40}$/iu;
+const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/iu;
+const VERIFICATION_DIGEST = /^verification:sha256:([0-9a-f]{64})$/u;
 
-export function shortGitId(value: string): string {
-  return GIT_OBJECT_ID.test(value) ? value.slice(0, 7) : value;
-}
+export type GitAbbreviations = ReadonlyMap<string, string>;
+export const shortGitId = (value: string): string => (GIT_OBJECT_ID.test(value) ? value.slice(0, 7) : value);
+export const shortBranchRef = (ref: string): string => ref.replace(/^refs\/heads\//u, "");
+export const requirementText = (requirement: string): string => {
+  const digest = VERIFICATION_DIGEST.exec(requirement);
+  return digest === null ? requirement : `sha256:${digest[1]!.slice(0, 7)}`;
+};
 
 export function contractOperationName(operation: string): string {
   return operation === "deliver-preview" ? "deliver --dry-run" : operation;
@@ -61,15 +67,29 @@ export function contractAttentionFacts(row: Pick<ContractSummary, "attention">):
   });
 }
 
-export function requirementDisplayName(
+export function shortRequirementId(
   gate: string,
   requirement: Readonly<{ requirement?: string | undefined; index?: number | undefined }>,
 ): string {
   const name = gateDisplayName(gate);
-  if (gate === "verified") return `${name} ${requirement.index ?? requirement.requirement}`;
-  return requirement.requirement === undefined || requirement.requirement === `gate:${gate}`
-    ? name
-    : `${name} ${requirement.requirement}`;
+  const id = requirement.requirement;
+  if (gate !== "verified" && (id === undefined || id === `gate:${gate}`)) return name;
+  if (gate !== "verified") return `${name} ${id}`;
+  if (requirement.index !== undefined) return `${name} #${requirement.index}`;
+  return id === undefined ? name : `${name} ${requirementText(id)}`;
+}
+
+/** Unmet requirement evidence as one decision phrase, naming only the stale reason class. */
+export function compactRequirement(problem: RequirementProblem): string {
+  const name = shortRequirementId(problem.gate, problem);
+  if (problem.state !== "stale") return `${name} ${problem.state}`;
+  const changed =
+    problem.reason?.kind === "snapshot-changed"
+      ? "snapshot"
+      : problem.previousContentId === undefined
+        ? ""
+        : "candidate";
+  return `${name} stale${changed === "" ? "" : ` (${changed} changed)`}`;
 }
 
 export function staleReasonFact(reason: GateStaleReason): string {
@@ -101,7 +121,7 @@ export function gateRequirementFacts(report: ContractGateReport): readonly strin
           : current.kind;
     const reason =
       current.kind === "stale" && current.reason !== undefined ? ` · ${staleReasonFact(current.reason)}` : "";
-    return `${requirementDisplayName(report.gate, requirement)} · ${state}${reason}`;
+    return `${shortRequirementId(report.gate, requirement)} · ${state}${reason}`;
   });
 }
 
@@ -123,7 +143,7 @@ export function workspaceState(workspace: ContractDetailWorkspace): string {
   return counts.length === 0 ? "workspace  clean" : `workspace  dirty · ${counts.join(" · ")}`;
 }
 
-export function abbreviateGitIds(ids: readonly string[]): ReadonlyMap<string, string> {
+function abbreviateGitIds(ids: readonly string[]): ReadonlyMap<string, string> {
   const unique = [...new Set(ids.filter((id) => GIT_OBJECT_ID.test(id)))];
   let length = 7;
   while (length < 40) {
@@ -134,22 +154,14 @@ export function abbreviateGitIds(ids: readonly string[]): ReadonlyMap<string, st
   return new Map(unique.map((id) => [id, id.slice(0, length)]));
 }
 
-/** Every captured Git identity one selected detail states, for collision-aware abbreviation. */
-export function gitIdsInDetail(row: {
-  delivery?: Readonly<{ candidate: string; integration: string }>;
-  targetObservation?: Readonly<{ kind: "moved"; before: string; after: string } | { kind: "unknown" }>;
-  workspace: ContractDetailWorkspace;
-}): readonly string[] {
-  const ids: string[] = [];
-  if (row.delivery !== undefined) ids.push(row.delivery.candidate, row.delivery.integration);
-  if (row.targetObservation?.kind === "moved") ids.push(row.targetObservation.before, row.targetObservation.after);
-  return ids;
-}
-
 export function displayGitId(value: string, abbreviations: ReadonlyMap<string, string>): string {
   const rendered = abbreviations.get(value) ?? value;
   return GIT_OBJECT_ID.test(rendered) ? rendered.slice(0, 7) : rendered;
 }
+
+/** Every captured identity in one native answer, so no two displayed prefixes can collide. */
+export const receiptAbbreviations = (value: unknown): GitAbbreviations =>
+  abbreviateGitIds((JSON.stringify(value) ?? "").match(/[0-9a-f]{40}/giu) ?? []);
 
 /**
  * The Contract owner witnesses target drift; a selected row names both observed identities only when
@@ -162,7 +174,7 @@ export function targetFacts(
   const observation = row.targetObservation;
   const lag = row.targetLag;
   return [
-    ...(row.target === undefined ? [] : [`target  ${row.target}`]),
+    ...(row.target === undefined ? [] : [`target  ${shortBranchRef(row.target)}`]),
     ...(observation?.kind === "moved"
       ? [
           `target moved  ${displayGitId(observation.before, abbreviations)} -> ${displayGitId(observation.after, abbreviations)}`,

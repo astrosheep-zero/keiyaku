@@ -6,14 +6,13 @@ import type {
   ObservationSection,
 } from "../../kanshi/report.js";
 import {
-  abbreviateGitIds,
   afterWording,
   displayGitId,
   gateRequirementFacts,
-  gitIdsInDetail,
   lifecycleWord,
   mergeSummary,
-  requirementDisplayName,
+  shortRequirementId,
+  receiptAbbreviations,
   targetFacts,
   workspaceState,
 } from "./contract-observation.js";
@@ -27,7 +26,7 @@ function payload(label: string, text: string): readonly string[] {
 }
 
 function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[] {
-  const abbreviations = abbreviateGitIds(gitIdsInDetail(row));
+  const abbreviations = receiptAbbreviations(row);
   const associations = row.associations ?? [];
   const [holder = "none"] = associations.flatMap((link) => {
     if ("debtId" in link) return [link.debtId];
@@ -68,7 +67,7 @@ function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[]
     ...(row.gates ?? []).flatMap((gate) =>
       gate.requirements.flatMap((requirement) =>
         requirement.current.kind === "attested" && requirement.current.summary !== undefined
-          ? payload(`${requirementDisplayName(gate.gate, requirement)} summary`, requirement.current.summary)
+          ? payload(`${shortRequirementId(gate.gate, requirement)} summary`, requirement.current.summary)
           : [],
       ),
     ),

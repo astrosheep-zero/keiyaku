@@ -112,9 +112,9 @@ test("a worktree-local compiled CLI reports its accepted self-retirement in text
   ]);
   assert.equal(reviewed.exit, 0, reviewed.stderr);
   assert.equal(reviewed.stderr, "");
-  assert.match(reviewed.stdout, /^review accepted  kei\/\S+ · satisfied$/mu);
-  assert.equal((reviewed.stdout.match(/^review accepted /gmu) ?? []).length, 1, "one truthful final receipt");
-  assert.match(reviewed.stdout, /^  placement  placed$/mu);
+  assert.match(reviewed.stdout, /^✓ reviewed {2}kei\/\S+ · satisfied$/mu);
+  assert.equal((reviewed.stdout.match(/^✓ reviewed /gmu) ?? []).length, 1, "one truthful final receipt");
+  assert.match(reviewed.stdout, /^ {2}placed -> main \(/mu);
   assert.equal(existsSync(fixture.worktree), false, "terminal cleanup retired the executing worktree");
 });
 
