@@ -1,6 +1,6 @@
+import { isKeiyakuError } from "../errors.js";
 import type { z } from "zod";
 import type { ContractHead, ContractId, ContractState, JournalEntry, SnapshotId } from "../core/facts/types.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { GitPlumbingError } from "../git/process.js";
 import { SqliteTransactionLockError } from "../coordination/sqlite-transaction-lock.js";
 import type { ReconcileResult } from "../git/reconcile.js";
@@ -30,7 +30,7 @@ export type ExecutionStop = ExecutionIssue & Readonly<{ contractId: ContractId }
 export function isOperationalFailure(error: unknown): error is Error {
   if (
     !(error instanceof Error) ||
-    error instanceof AuthorityCorruptionError ||
+    isKeiyakuError(error, "authority-corruption") ||
     error instanceof TypeError ||
     error instanceof RangeError ||
     error instanceof ReferenceError ||

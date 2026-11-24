@@ -266,7 +266,7 @@ catalogue, and owner-native failures. The catalogue resolves the winning
 canonical names before applying visibility or the caller's bound. It reports
 the first invalid winner in byte order, even when that definition would have
 been hidden or beyond the bound. A shadowed Home definition is observed only
-when a Home-scoped base reference needs it. The native `AkumaNameError` is
+when a Home-scoped base reference needs it. The native name failure is a `KeiyakuError` with a distinguishing code,
 available to package-root callers on both listing and spawn, but targeted
 spawn resolves only the requested definition and its ancestors. A hidden
 definition remains callable by name, and its visibility is never inherited.

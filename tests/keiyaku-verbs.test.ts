@@ -1,7 +1,8 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type VerbName, type VerbInput, type VerbRunFor } from "../src/library/keiyaku-verbs.js";
-import { Keiyaku, KeiyakuUsageError } from "../src/index.js";
+import { Keiyaku } from "../src/index.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { repositoryWithMain, accepted, commitCandidate, document } from "./support/library-verbs.js";
 import { temporaryDirectory } from "./support/process.js";
@@ -63,9 +64,9 @@ test("verb runner preserves native bind, show and review results", async (t) => 
 
   const contextual = Keiyaku.for({ cwd: bound.worktreePath, environment: {}, home });
   assert.deepEqual(await contextual.show(showInput), guidance);
-  await assert.rejects(contextual.show({} as never), KeiyakuUsageError);
-  await assert.rejects(contextual.run("show", {} as never), KeiyakuUsageError);
-  await assert.rejects((contextual.show as () => Promise<unknown>)(), KeiyakuUsageError);
+  await assert.rejects(contextual.show({} as never), (error: unknown) => isKeiyakuError(error, "usage"));
+  await assert.rejects(contextual.run("show", {} as never), (error: unknown) => isKeiyakuError(error, "usage"));
+  await assert.rejects((contextual.show as () => Promise<unknown>)(), (error: unknown) => isKeiyakuError(error, "usage"));
 
   const reviewInput = {
     contract: bound.contractId,

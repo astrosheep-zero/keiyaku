@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { processDiagnostic } from "../runtime/proc/diagnostic.js";
 import { runProcess, type ProcessOutcome } from "../runtime/proc/run.js";
-import { SettingsError, type Settings } from "../settings.js";
+import { type Settings, settingsError, settingsNamespaceFailure } from "../settings.js";
 
 export type HookCommand = Readonly<{ name: string; argv: readonly string[]; timeoutMs: number }>;
 export type WorktreeHooks = Readonly<{
@@ -31,36 +31,24 @@ function record(value: unknown): value is Readonly<Record<string, unknown>> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function namespaceFailure(settings: Settings, view: ReturnType<Settings["namespace"]>): never {
-  if (view.kind !== "failed") throw new Error("settings namespace failure expected");
-  throw new SettingsError(
-    view.failures
-      .map((failure) => {
-        const scope = settings.scopes[failure.scope];
-        return `${failure.scope}: ${failure.diagnostic ?? (scope.kind === "failed" ? scope.diagnostic : "namespace unavailable")}`;
-      })
-      .join("; "),
-  );
-}
-
-function command(value: unknown, coordinate: string, ErrorType: typeof TypeError | typeof SettingsError): HookCommand {
-  if (!record(value)) throw new ErrorType(`${coordinate} must be an object`);
+function command(value: unknown, coordinate: string): HookCommand {
+  if (!record(value)) throw settingsError(`${coordinate} must be an object`);
   for (const key of Object.keys(value)) {
     if (key !== "name" && key !== "argv" && key !== "timeoutMs")
-      throw new ErrorType(`${coordinate} has unknown field: ${key}`);
+      throw settingsError(`${coordinate} has unknown field: ${key}`);
   }
   if (typeof value.name !== "string" || value.name.trim().length === 0)
-    throw new ErrorType(`${coordinate}.name must be nonblank`);
+    throw settingsError(`${coordinate}.name must be nonblank`);
   if (!Array.isArray(value.argv) || value.argv.length === 0 || !value.argv.every((item) => typeof item === "string")) {
-    throw new ErrorType(`${coordinate}.argv must be a nonempty string array`);
+    throw settingsError(`${coordinate}.argv must be a nonempty string array`);
   }
-  if (value.argv[0]!.trim().length === 0) throw new ErrorType(`${coordinate}.argv[0] must be nonblank`);
+  if (value.argv[0]!.trim().length === 0) throw settingsError(`${coordinate}.argv[0] must be nonblank`);
   if (
     !Number.isSafeInteger(value.timeoutMs) ||
     (value.timeoutMs as number) < 1 ||
     (value.timeoutMs as number) > 2_147_483_647
   ) {
-    throw new ErrorType(`${coordinate}.timeoutMs must be an integer from 1 through 2147483647`);
+    throw settingsError(`${coordinate}.timeoutMs must be an integer from 1 through 2147483647`);
   }
   return Object.freeze({
     name: value.name.trim(),
@@ -69,16 +57,12 @@ function command(value: unknown, coordinate: string, ErrorType: typeof TypeError
   });
 }
 
-function commands(
-  value: unknown,
-  coordinate: string,
-  ErrorType: typeof TypeError | typeof SettingsError,
-): readonly HookCommand[] {
-  if (!Array.isArray(value)) throw new ErrorType(`${coordinate} must be an array`);
-  const parsed = value.map((item, index) => command(item, `${coordinate}[${index}]`, ErrorType));
+function commands(value: unknown, coordinate: string): readonly HookCommand[] {
+  if (!Array.isArray(value)) throw settingsError(`${coordinate} must be an array`);
+  const parsed = value.map((item, index) => command(item, `${coordinate}[${index}]`));
   const names = new Set<string>();
   for (const [index, item] of parsed.entries()) {
-    if (names.has(item.name)) throw new ErrorType(`${coordinate}[${index}].name must be unique within its phase`);
+    if (names.has(item.name)) throw settingsError(`${coordinate}[${index}].name must be unique within its phase`);
     names.add(item.name);
   }
   return Object.freeze(parsed);
@@ -87,16 +71,16 @@ function commands(
 export function worktreeHooksFrom(input: WorktreeHooksFromInput): WorktreeHooks {
   if (!record(input)) throw new TypeError("worktreeHooksFrom input must be an object");
   const view = input.settings.namespace("worktree");
-  if (view.kind === "failed") namespaceFailure(input.settings, view);
+  if (view.kind === "failed") settingsNamespaceFailure(input.settings, view);
   for (const name of Object.keys(view.entries ?? {})) {
     if (name !== "create" && name !== "destroy") {
-      throw new SettingsError(`worktree has unknown entry: ${name}`);
+      throw settingsError(`worktree has unknown entry: ${name}`);
     }
   }
   const selected = (phase: "create" | "destroy"): readonly HookCommand[] => {
     const entry = view.entries?.[phase];
     if (entry === undefined) return Object.freeze([]);
-    return commands(entry.value, `worktree.${phase}`, SettingsError);
+    return commands(entry.value, `worktree.${phase}`);
   };
   return Object.freeze({ create: selected("create"), destroy: selected("destroy") });
 }

@@ -1,3 +1,4 @@
+import { akumaNotBornError } from "./akuma-errors.js";
 import { projectAkumaBirth } from "./caller.js";
 import {
   createStatusFactReader,
@@ -24,7 +25,6 @@ import { resolveProviderExecution } from "./providers/index.js";
 import { abortableDelay } from "./abort.js";
 import type { WorldRoot } from "../world.js";
 import type { AkumaRosterRow, AkumaStatus } from "./akuma.js";
-import { AkumaNotBornError } from "./akuma-errors.js";
 
 export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promise<AkumaRosterRow> {
   const snapshot = await readHeart(paths);
@@ -75,13 +75,13 @@ async function bornObservation<T extends Pick<HeartSnapshot, "soul" | "latestBod
     try {
       return await read(leash);
     } catch (error) {
-      if (isHeartAbsent(error)) throw new AkumaNotBornError(expected);
+      if (isHeartAbsent(error)) throw akumaNotBornError(expected);
       throw error;
     }
   };
   const identify = (facts: T): Soul => {
     const soul = facts.soul;
-    if (soul === null) throw new AkumaNotBornError(expected);
+    if (soul === null) throw akumaNotBornError(expected);
     if (soul.id !== expected) throw new Error("Akuma soul does not match its coordinate");
     // Exact retained evidence can outlive an unavailable fresh life judgment.
     witness?.(facts);

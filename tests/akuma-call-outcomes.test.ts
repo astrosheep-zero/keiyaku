@@ -1,3 +1,4 @@
+import { authorityCorruptionError } from "../src/core/facts/errors.js";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DatabaseSync } from "node:sqlite";
@@ -23,7 +24,6 @@ import { classifyVerb, type VerbInput, type VerbOutput } from "../src/library/ke
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { KeiyakuError } from "../src/index.js";
-import { AuthorityCorruptionError } from "../src/core/facts/errors.js";
 import { answering, bornWorld, fixtureAdapter, fixtureLauncher, settleFixtureBodies, settledInput } from "./support/akuma-tell.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
@@ -197,7 +197,7 @@ test("an immediate schema Ask waits for the exact invalid-output Body to retire 
   try {
     const first = admit("invalid");
     await Promise.race([started.promise, first.then(() => assert.fail("first Ask did not open a Turn"))]);
-    await assert.rejects(admit("genuinely busy"), { name: "AkumaBusyError" });
+    await assert.rejects(admit("genuinely busy"), { name: "KeiyakuError", code: "akuma-busy" });
     complete.resolve({ kind: "answered", answer: "not-json" });
     const invalid = await first;
     assert.ok(invalid.kind === "invalid-output");
@@ -313,7 +313,7 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
 test("shared frozen Tell failures keep native cause and each invocation's admission", async (t) => {
   const root = temporaryDirectory(t, "shared-tell-failure-");
   const reasons = [
-    Object.freeze(new AuthorityCorruptionError("shared native authority failure")),
+    Object.freeze(authorityCorruptionError("shared native authority failure")),
     Object.freeze(new KeiyakuError("invalid-input", "shared caller reason", { cause: new TypeError("native caller cause") })),
   ];
   let reason: KeiyakuError = reasons[0]!;

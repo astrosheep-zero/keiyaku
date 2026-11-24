@@ -1,3 +1,4 @@
+import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
 import {
   activeAkumaCountsSchema,
@@ -6,8 +7,6 @@ import {
   countRunningAkuma,
 } from "../akuma/akuma.js";
 import { akumaCallerSchema } from "../akuma/caller.js";
-import { KeiyakuError } from "../errors.js";
-import { DebtAuthorityCorruptionError } from "../debt/index.js";
 import { observeDebtBoard } from "../debt/operations.js";
 import {
   withGitDecodeChannel,
@@ -59,7 +58,7 @@ function failure(error: unknown): Extract<ObservationSection<never>, { kind: "fa
     kind: "failed",
     failure: {
       message: text.length <= 240 ? text : `${text.slice(0, 239)}…`,
-      ...(error instanceof DebtAuthorityCorruptionError && error.coordinate !== undefined
+      ...(isKeiyakuError(error, "debt-authority-corruption") && error.coordinate !== undefined
         ? { coordinate: error.coordinate }
         : {}),
     },

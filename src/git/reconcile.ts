@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../errors.js";
 import { z } from "zod";
 import { lstat, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -6,7 +7,6 @@ import {
   SqliteTransactionLockError,
   type HeldSqliteTransactionLock,
 } from "../coordination/sqlite-transaction-lock.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import {
   targetName,
   type ContractHead,
@@ -112,7 +112,7 @@ function operational(error: unknown): error is Error {
     error instanceof SqliteTransactionLockError ||
     (error instanceof Error &&
       !(
-        error instanceof AuthorityCorruptionError ||
+        isKeiyakuError(error, "authority-corruption") ||
         error instanceof TypeError ||
         error instanceof RangeError ||
         error instanceof ReferenceError ||

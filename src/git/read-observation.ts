@@ -1,4 +1,5 @@
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
+import { authorityCorruptionError } from "../core/facts/errors.js";
+
 import { gitObjectId } from "./identity.js";
 import { parseTreeEntries, validPath, type TreeEntry } from "./tree.js";
 import type { GitOid, GitSnapshot } from "./repository.js";
@@ -139,13 +140,13 @@ function treeLoader(repository: GitRepository, root: GitOid) {
   };
   const list = async (oid: GitOid, recursive = false): Promise<ReadonlyMap<string, TreeEntry>> => {
     if (!(await allTrees(repository, [oid])))
-      throw new AuthorityCorruptionError(`Git directory object is missing or not a tree: ${oid}`);
+      throw authorityCorruptionError(`Git directory object is missing or not a tree: ${oid}`);
     const args = ["ls-tree", "-z", ...(recursive ? ["-r", "-t"] : []), oid];
     const output = await executeGit(repository, args).catch(async (error: unknown) => {
       if (!recursive || !(error instanceof GitPlumbingError) || error.status === null || repository.signal?.aborted)
         throw error;
       if (await directoriesAreCorrupt(error.stdout))
-        throw new AuthorityCorruptionError("Git directory object is missing or not a tree", { cause: error });
+        throw authorityCorruptionError("Git directory object is missing or not a tree", { cause: error });
       throw error;
     });
     return parseTreeEntries(output);
@@ -269,13 +270,12 @@ export async function withGitDecodeChannel<Value>(
 }
 
 function commitTree(result: GitObjectResult, commit: GitOid): GitOid {
-  if (result.kind === "missing") throw new AuthorityCorruptionError(`Git state commit is missing: ${commit}`);
-  if (result.type !== "commit") throw new AuthorityCorruptionError(`Git state ref does not name a commit: ${commit}`);
+  if (result.kind === "missing") throw authorityCorruptionError(`Git state commit is missing: ${commit}`);
+  if (result.type !== "commit") throw authorityCorruptionError(`Git state ref does not name a commit: ${commit}`);
   const newline = result.bytes.indexOf(0x0a);
-  if (newline < 0) throw new AuthorityCorruptionError(`Git state commit has no headers: ${commit}`);
+  if (newline < 0) throw authorityCorruptionError(`Git state commit has no headers: ${commit}`);
   const firstLine = result.bytes.subarray(0, newline).toString("utf8");
-  if (!firstLine.startsWith("tree "))
-    throw new AuthorityCorruptionError(`Git state commit has no root tree: ${commit}`);
+  if (!firstLine.startsWith("tree ")) throw authorityCorruptionError(`Git state commit has no root tree: ${commit}`);
   return gitObjectId(firstLine.slice("tree ".length), "Git state tree");
 }
 
@@ -288,7 +288,7 @@ export async function readBlobResults(
   const blobs = new Map<GitOid, GitBlobResult>();
   for (const [oid, object] of objects) {
     if (object.kind === "present" && object.type !== "blob")
-      throw new AuthorityCorruptionError(`Git object is not a blob: ${oid}`);
+      throw authorityCorruptionError(`Git object is not a blob: ${oid}`);
     blobs.set(oid, object.kind === "missing" ? object : { kind: "present", bytes: object.bytes });
   }
   return blobs;
@@ -332,11 +332,11 @@ async function observeEpoch<Value>(
     } satisfies GitReadObservation;
     if (commit !== null) {
       const format = paths.get(GIT_FORMAT_PATH);
-      if (format === undefined) throw new AuthorityCorruptionError(`Git is missing ${GIT_FORMAT_PATH}`);
-      if (format.type !== "blob") throw new AuthorityCorruptionError(`Git format is not a blob: ${GIT_FORMAT_PATH}`);
+      if (format === undefined) throw authorityCorruptionError(`Git is missing ${GIT_FORMAT_PATH}`);
+      if (format.type !== "blob") throw authorityCorruptionError(`Git format is not a blob: ${GIT_FORMAT_PATH}`);
       const result = (await observation.readBlobs([format.oid])).get(format.oid);
       if (result?.kind !== "present" || result.bytes.toString("utf8") !== GIT_FORMAT_BYTES)
-        throw new AuthorityCorruptionError(`Git format is not current: ${GIT_FORMAT_PATH}`);
+        throw authorityCorruptionError(`Git format is not current: ${GIT_FORMAT_PATH}`);
     }
     return await consume(observation);
   } finally {

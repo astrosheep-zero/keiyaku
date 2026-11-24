@@ -1,6 +1,6 @@
 /** @architectureCompositionRoot */
+import { authorityCorruptionError } from "../core/facts/errors.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { ContractHead, ContractId, ContractState, JournalEntry } from "../core/facts/types.js";
 import type { PrivateStateSeatCloseLag } from "../git/private-state-seat.js";
 import type { ReconcileResult } from "../git/reconcile.js";
@@ -83,7 +83,7 @@ export class InvocationAccumulator implements ProtocolProgress {
       const bytes = encodeEntry(fact);
       const previous = incoming.get(key)?.bytes ?? this.entries.get(key)?.bytes;
       if (previous !== undefined && previous !== bytes)
-        throw new AuthorityCorruptionError("conflicting invocation receipt");
+        throw authorityCorruptionError("conflicting invocation receipt");
       incoming.set(key, { owner: fact.contract, bytes });
     }
     let fresh = false;

@@ -1,8 +1,9 @@
+import { authorityCorruptionError } from "./core/facts/errors.js";
+import { isKeiyakuError } from "./errors.js";
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { replaceFileDurably } from "./coordination/durable-file.js";
 import { acquireSqliteTransactionLock } from "./coordination/sqlite-transaction-lock.js";
-import { AuthorityCorruptionError } from "./core/facts/errors.js";
 import { contractId, type ContractId } from "./core/facts/types.js";
 import type { GitRepository } from "./git/process.js";
 import { pathExists, registeredWorktreeNames } from "./git/repository.js";
@@ -73,7 +74,7 @@ function encodePlaceState({ register, lastUsed }: PlaceState): string {
 }
 
 function placeCorruption(path: string, message: string, cause?: unknown): never {
-  throw new AuthorityCorruptionError(`${message}: ${path}`, cause === undefined ? {} : { cause });
+  throw authorityCorruptionError(`${message}: ${path}`, cause === undefined ? {} : { cause });
 }
 
 function decodePlaceState(path: string, bytes: string): PlaceState {
@@ -84,7 +85,7 @@ function decodePlaceState(path: string, bytes: string): PlaceState {
     }
     value = JSON.parse(bytes);
   } catch (error) {
-    if (error instanceof AuthorityCorruptionError) throw error;
+    if (isKeiyakuError(error, "authority-corruption")) throw error;
     return placeCorruption(path, "invalid Place JSON", error);
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

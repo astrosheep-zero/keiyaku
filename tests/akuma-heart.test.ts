@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { AkumaOwner, settleAkumaKill } from "../src/akuma/akuma-owner.js";
-import { AkumaKillError, AkumaWorkdirMissingError } from "../src/akuma/akuma-errors.js";
+import { isKeiyakuError } from "../src/errors.js";
 import { executeKillAkuma, executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
 import { tellText } from "../src/cli/render/akuma-activity.js";
 import { projectFailure } from "../src/library/outcome.js";
@@ -14,37 +14,8 @@ import type { LiveBodyLaunch } from "../src/akuma/body-launch.js";
 import { tellWakeRuntime } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import { noBodyLaunch } from "./support/akuma-fixtures.js";
-import {
-  HeldAkumaLeash,
-  activitySlice,
-  appendActivity,
-  AkumaBusyError,
-  BodyControlledError,
-  beginTurn,
-  bindTellsToTurn,
-  breakBody,
-  cancelBodyTurns,
-  drainPendingTells,
-  endTurn,
-  finishBodyIfIdle,
-  HeartAbsentError,
-  readHeart,
-  readForkPoint,
-  readLatestTurnForBody,
-  readTell,
-  readTellAction,
-  recordCurrentModel,
-  recordSession,
-  recordSurveillance,
-  recordTell as heartRecordTell,
-  recordTellDeliveries,
-  recordTellReceipt,
-  readTurn,
-  requestStop,
-  type Soul,
-} from "../src/akuma/heart/index.js";
+import { HeldAkumaLeash, activitySlice, appendActivity, BodyControlledError, beginTurn, bindTellsToTurn, breakBody, cancelBodyTurns, drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, readHeart, readForkPoint, readLatestTurnForBody, readTell, readTellAction, recordCurrentModel, recordSession, recordSurveillance, recordTell as heartRecordTell, recordTellDeliveries, recordTellReceipt, readTurn, requestStop, type Soul } from "../src/akuma/heart/index.js";
 import { decodeSoul } from "../src/akuma/heart/soul.js";
-import { HeartAuthorityCorruptionError } from "../src/akuma/heart/facts.js";
 import { withHeartTransaction, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
 import { surveillanceAudience } from "../src/akuma/heart/surveillance.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
@@ -302,7 +273,7 @@ test("cancellation after kill admission stops observation without retracting the
     try {
       const id = value.allocated.id;
       await assert.rejects(executeKillAkuma({ path: value.root, ids: [id], signal: controller.signal }), (error) => {
-        assert.ok(error instanceof AkumaKillError);
+        assert.ok(isKeiyakuError(error, "akuma-kill"));
         assert.equal(error.cause, reason);
         const failure = projectFailure(error);
         assert.equal(failure.category, "aborted");
@@ -344,7 +315,7 @@ test("a non-aborted kill caller has a finite stop confirmation window", async (t
   injected.mock.restore();
   t.mock.timers.tick(29_900);
   await assert.rejects(waiting, (error) => {
-    assert.ok(error instanceof AkumaKillError);
+    assert.ok(isKeiyakuError(error, "akuma-kill"));
     assert.deepEqual(error.kill, [{ id, outcome: "stop-admitted" }]);
     assert.match(error.message, /admitted stop can still advance/u);
     return true;
@@ -500,7 +471,7 @@ test("retired frozen directory refuses new Tell without changing an exact previo
     assert.ok(prior.kind === "recorded");
     rmdirSync(vanishedCwd);
     await assert.rejects(owner.tell("new input", "never-admitted", input.recordedAt, tellWakeRuntime(spawnAkumaBody)), (error: unknown) => {
-      assert.ok(error instanceof AkumaWorkdirMissingError);
+      assert.ok(isKeiyakuError(error, "akuma-workdir-missing"));
       assert.deepEqual(projectFailure(error).frozenWorkdir, { id, cwd: vanishedCwd });
       assert.ok(error.message.startsWith(`Cannot wake ${id}: frozen execution directory ${vanishedCwd}`));
       assert.match(error.message, /Spawn a fresh Akuma in a live workdir/u);
@@ -773,7 +744,7 @@ test("schema Tell admission refuses a running Body and binds once with frozen sc
         recordedAt: "2026-08-08T00:00:01.000Z",
         schemaJson,
       }),
-      AkumaBusyError,
+      (error: unknown) => isKeiyakuError(error, "akuma-busy"),
     );
     assert.equal((await readHeart(value.allocated.paths)).pending.length, 0);
 
@@ -1063,8 +1034,8 @@ test("malformed pause frontier is Heart corruption, not legacy state", async (co
       .prepare("INSERT INTO control(kind, value_json, at) VALUES ('pause', ?, ?)")
       .run(JSON.stringify({ bodySequence: body.sequence, frontierTellId: "missing-interrupt-tell" }), "2026-08-08T00:00:01.000Z");
     await assert.rejects(readHeart(allocated.paths), (error: unknown) => {
-      assert.ok(error instanceof HeartAuthorityCorruptionError && error instanceof KeiyakuError);
-      assert.equal(error.name, "HeartAuthorityCorruptionError");
+      assert.ok(isKeiyakuError(error, "heart-authority-corruption") && error instanceof KeiyakuError);
+      assert.ok(isKeiyakuError(error, "heart-authority-corruption"));
       assert.equal(errorCategory(error), "authority-corruption");
       return true;
     });

@@ -1,6 +1,10 @@
-import { KeiyakuError } from "./errors.js";
+import { KeiyakuError, isKeiyakuError } from "./errors.js";
 import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { dirname, join, parse, resolve } from "node:path";
+
+export function worldError(message: string): KeiyakuError {
+  return new KeiyakuError("internal", message, { code: "invalid-world" });
+}
 
 const WORLD_BRAND: unique symbol = Symbol("keiyaku.world");
 
@@ -15,14 +19,6 @@ export type WorldResolution = Readonly<{
   establish: () => Promise<WorldRoot>;
 }>;
 
-export class WorldError extends KeiyakuError {
-  readonly kind = "invalid-world" as const;
-
-  constructor(message: string) {
-    super("internal", message);
-  }
-}
-
 async function directory(input: string, label: string): Promise<string> {
   if (typeof input !== "string" || input.trim().length === 0) {
     throw new KeiyakuError("invalid-input", `${label} must be a nonblank path`);
@@ -32,12 +28,12 @@ async function directory(input: string, label: string): Promise<string> {
   try {
     real = await realpath(path);
   } catch (error) {
-    throw new WorldError(`world path is not an existing directory: ${path}`);
+    throw worldError(`world path is not an existing directory: ${path}`);
   }
   try {
     if (!(await stat(real)).isDirectory()) throw new Error("not a directory");
   } catch {
-    throw new WorldError(`world path is not a directory: ${real}`);
+    throw worldError(`world path is not a directory: ${real}`);
   }
   return real;
 }
@@ -57,7 +53,7 @@ async function ensureMarker(root: string): Promise<void> {
     return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new WorldError(`world marker is not a directory: ${path}`);
+      throw worldError(`world marker is not a directory: ${path}`);
     }
   }
   await mkdir(path, { recursive: true });
@@ -83,13 +79,13 @@ async function locateMarker(input: string): Promise<WorldRoot | null> {
     const filesystemRoot = parse(candidate).root;
     try {
       if (!(await lstat(marker(candidate))).isDirectory()) {
-        throw new WorldError(`world marker is not a directory: ${marker(candidate)}`);
+        throw worldError(`world marker is not a directory: ${marker(candidate)}`);
       }
       return brand(candidate);
     } catch (error) {
-      if (error instanceof WorldError) throw error;
+      if (isKeiyakuError(error, "invalid-world")) throw error;
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw new WorldError(`world marker is not a directory: ${marker(candidate)}`);
+        throw worldError(`world marker is not a directory: ${marker(candidate)}`);
       }
     }
     const parent = dirname(candidate);
@@ -118,7 +114,7 @@ async function proved(input: string): Promise<WorldRoot> {
   const resolution = await resolved({ cwd: input, repositoryRoot: input });
   const root = resolution.root;
   if (root === null || input !== root) {
-    throw new WorldError("world path must be its canonical physical directory coordinate");
+    throw worldError("world path must be its canonical physical directory coordinate");
   }
   return root;
 }

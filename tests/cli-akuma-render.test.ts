@@ -1,7 +1,7 @@
+import { akumaKillError } from "../src/akuma/akuma-errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { akumaStatusSchema } from "../src/akuma/akuma.js";
-import { AkumaKillError } from "../src/akuma/akuma-errors.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import type { ActivityRow } from "../src/akuma/projection.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
@@ -189,7 +189,7 @@ test("Tell and kill keep exact control and plural evidence inside the action hie
     ].join("\n"),
     "plural kill keeps one compact block per member in frozen order",
   );
-  const stopped = new AkumaKillError(new Error("observation canceled"), [
+  const stopped = akumaKillError(new Error("observation canceled"), [
     { id: parseAkumaId("aku/worker/1234abcd").id, outcome: "killed" },
     { id: parseAkumaId("aku/worker/5678abcd").id, outcome: "stop-admitted" },
   ]);

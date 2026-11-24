@@ -26,14 +26,18 @@ export type DebtDocument = Readonly<{
 }>;
 export type DebtCreationDocument = Omit<DebtDocument, "id" | "createdAt" | "updatedAt">;
 
-export class DebtAuthorityCorruptionError extends KeiyakuError {
-  /** The Debt document whose bytes failed decode, when the reader knew its coordinate. */
-  readonly coordinate?: DebtId;
-
-  constructor(message: string, options?: ErrorOptions & { coordinate?: DebtId }) {
-    super("authority-corruption", message, options);
-    if (options?.coordinate !== undefined) this.coordinate = options.coordinate;
+declare module "../errors.js" {
+  interface KeiyakuError {
+    readonly coordinate?: DebtId;
   }
+  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "coordinate"> {}
+}
+
+export function debtAuthorityCorruptionError(
+  message: string,
+  options?: ErrorOptions & { coordinate?: DebtId },
+): KeiyakuError {
+  return new KeiyakuError("authority-corruption", message, { ...options, code: "debt-authority-corruption" });
 }
 
 const STATES = new Set<DebtState>(["open", "done", "drop"]);
@@ -113,7 +117,7 @@ function fields(
 
 export function parseDebtDocument(bytes: Uint8Array, coordinate: DebtId): DebtDocument {
   const fail = (message: string, cause?: unknown): never => {
-    throw new DebtAuthorityCorruptionError(message, { coordinate, ...(cause === undefined ? {} : { cause }) });
+    throw debtAuthorityCorruptionError(message, { coordinate, ...(cause === undefined ? {} : { cause }) });
   };
   const { value, body } = frontMatter(Buffer.from(bytes).toString("utf8"), fail);
   requireKeys(value, REQUIRED_STORED_KEYS, fail);

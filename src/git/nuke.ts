@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../errors.js";
 import { access, lstat, realpath, rm } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type { ContractId } from "../core/facts/types.js";
@@ -19,7 +20,6 @@ import {
   DELIVERY_REF_NAMESPACE,
   GIT_REF,
   VERIFICATION_REF_NAMESPACE,
-  NoGitWorldError,
   readRef,
   registeredWorktrees,
   repositoryAt,
@@ -162,7 +162,7 @@ export async function nukeGit(
   try {
     repository = { ...(await repositoryAt(world, gitPath)), ...options };
   } catch (error) {
-    if (error instanceof NoGitWorldError) return { value: { refs: 0, worktrees: 0 } };
+    if (isKeiyakuError(error, "no-git-world")) return { value: { refs: 0, worktrees: 0 } };
     throw error;
   }
   return await withPlaceAuthorityFence(repository, async (placeFence) => {

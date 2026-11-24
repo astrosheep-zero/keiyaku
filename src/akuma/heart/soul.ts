@@ -2,7 +2,7 @@ import { decodeAkumaCaller } from "../caller.js";
 import type { DatabaseSync } from "node:sqlite";
 import { parseAkumaId, type AkumaId } from "../identity.js";
 import { decodeProviderOptions, decodeProviderRecipe } from "../provider-recipe.js";
-import { akumaOriginSchema, HeartAuthorityCorruptionError, type Soul, type SoulRow } from "./facts.js";
+import { akumaOriginSchema, type Soul, type SoulRow, heartCorruptionError } from "./facts.js";
 
 function record(value: unknown): Readonly<Record<string, unknown>> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -80,7 +80,7 @@ function storedSoulJson(row: SoulRow): unknown {
   try {
     return JSON.parse(row.soul_json) as unknown;
   } catch (error) {
-    throw new HeartAuthorityCorruptionError(error instanceof Error ? error.message : String(error), { cause: error });
+    throw heartCorruptionError(error instanceof Error ? error.message : String(error), { cause: error });
   }
 }
 
@@ -88,7 +88,7 @@ function decodeStoredSoul(value: unknown): Soul {
   try {
     return decodeSoul(value);
   } catch (error) {
-    throw new HeartAuthorityCorruptionError(error instanceof Error ? error.message : String(error), { cause: error });
+    throw heartCorruptionError(error instanceof Error ? error.message : String(error), { cause: error });
   }
 }
 

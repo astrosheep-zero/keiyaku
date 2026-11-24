@@ -1,7 +1,5 @@
 import { KeiyakuError } from "../../errors.js";
 
-export class AuthorityCorruptionError extends KeiyakuError {
-  constructor(message: string, options?: ErrorOptions) {
-    super("authority-corruption", message, options);
-  }
+export function authorityCorruptionError(message: string, options?: ErrorOptions): KeiyakuError {
+  return new KeiyakuError("authority-corruption", message, { ...options, code: "authority-corruption" });
 }

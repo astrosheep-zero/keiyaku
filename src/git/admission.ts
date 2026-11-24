@@ -1,5 +1,5 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { foldJournal } from "../core/facts/fold.js";
 import type { ContractJournalAppend, Offer, RefOperation, TreeUpdate } from "../core/facts/offer.js";
 import { contractJournal, type ContractReadView } from "./observe.js";
@@ -95,7 +95,7 @@ async function buildOffer(
     const appended = decodeJournal(encoded);
     const foreign = appended.find((entry) => entry.contract !== append.contractId);
     if (foreign !== undefined) {
-      throw new AuthorityCorruptionError(
+      throw authorityCorruptionError(
         `candidate journal entry belongs to ${foreign.contract}, not ${append.contractId}`,
       );
     }

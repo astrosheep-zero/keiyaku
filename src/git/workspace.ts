@@ -1,7 +1,7 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
 import { randomUUID } from "node:crypto";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { ContractId, SnapshotId } from "../core/facts/types.js";
 import { contractPhysicalName, gitObjectId, mintSnapshotId, type GitObjectId } from "./identity.js";
 import { executeGit, GitPlumbingError, withPrivateGitIndex, type GitRepository } from "./process.js";
@@ -535,7 +535,7 @@ export async function readConflictHandoffs(
   const handoffs = new Map<ContractId, ConflictHandoff>();
   for (const { ref, oid } of present) {
     const result = blobs.get(oid);
-    if (result?.kind !== "present") throw new AuthorityCorruptionError(`Git handoff receipt is missing: ${ref}`);
+    if (result?.kind !== "present") throw authorityCorruptionError(`Git handoff receipt is missing: ${ref}`);
     const receipt = receiptFor(JSON.parse(result.bytes.toString("utf8")));
     const coordinate = byRef.get(ref)!;
     if (!receiptMatches(receipt, coordinate)) continue;

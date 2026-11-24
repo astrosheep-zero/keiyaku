@@ -1,3 +1,5 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
+import { isKeiyakuError } from "../errors.js";
 import { lstat, mkdir, readFile, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseAkumaId, type AkumaId } from "../akuma/identity.js";
@@ -7,7 +9,6 @@ import {
   SqliteTransactionLockError,
   tryAcquireSqliteTransactionLock,
 } from "../coordination/sqlite-transaction-lock.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { parseAkumaAlias, parseReadableAkumaAlias, type AkumaAlias } from "../identity/selector.js";
 import type { WorldRoot } from "../world.js";
 
@@ -43,7 +44,7 @@ function canonical(bindings: readonly AliasBinding[]): string {
 }
 
 function corruption(message: string, cause?: unknown): never {
-  throw new AuthorityCorruptionError(message, cause === undefined ? {} : { cause });
+  throw authorityCorruptionError(message, cause === undefined ? {} : { cause });
 }
 
 function decode(path: string, bytes: string): readonly AliasBinding[] {
@@ -54,7 +55,7 @@ function decode(path: string, bytes: string): readonly AliasBinding[] {
     }
     value = JSON.parse(bytes);
   } catch (error) {
-    if (error instanceof AuthorityCorruptionError) throw error;
+    if (isKeiyakuError(error, "authority-corruption")) throw error;
     return corruption(`invalid Alias JSON: ${path}`, error);
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

@@ -1,4 +1,4 @@
-import { KeiyakuError } from "../errors.js";
+import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { boundedListLimit } from "../bounded-list.js";
 import { akumaRowsAt, joinedAkumas, aliasesAt, dispatchesAt, diagnostic } from "../library/akumas.js";
 import { type AliasBinding } from "../alias/index.js";
@@ -11,7 +11,7 @@ import { Repo, scopeForRepo } from "../library/repo.js";
 import { readDocuments } from "../protocol/read/documents.js";
 import { readContractCatalogue, readContractObservation, readContractPhase } from "../protocol/read/status.js";
 import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settlement/holder.js";
-import { observeRecentDebtStatus, DebtAuthorityCorruptionError } from "../debt/index.js";
+import { observeRecentDebtStatus } from "../debt/index.js";
 import type { WorldRoot } from "../world.js";
 import type {
   AkumaKanshiWorld,
@@ -55,7 +55,7 @@ function failure(error: unknown): Extract<Section<never>, { kind: "failed" }> {
     kind: "failed",
     failure: {
       message: diagnostic(error),
-      ...(error instanceof DebtAuthorityCorruptionError && error.coordinate !== undefined
+      ...(isKeiyakuError(error, "debt-authority-corruption") && error.coordinate !== undefined
         ? { coordinate: error.coordinate }
         : {}),
     },

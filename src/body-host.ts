@@ -1,4 +1,4 @@
-import { KeiyakuError } from "./errors.js";
+import { isKeiyakuError, KeiyakuError } from "./errors.js";
 import { setMaxListeners } from "node:events";
 import type { BodyLaunch, BodyLauncher, BodyLaunchEnd, LiveBodyLaunch } from "./akuma/body-launch.js";
 import { spawnAkumaBody } from "./akuma/detached-body.js";
@@ -7,7 +7,7 @@ import { worldRootForAkumaPaths } from "./akuma/identity.js";
 import { readSoul } from "./akuma/heart/index.js";
 import type { ExecutionAssociationReader } from "./akuma/execution-instructions.js";
 import { readDispatch } from "./dispatch/index.js";
-import { NoGitWorldError, repositoryAt } from "./git/repository.js";
+import { repositoryAt } from "./git/repository.js";
 import { World } from "./world.js";
 
 export async function bodyExecutionContext(launch: BodyLaunch): Promise<
@@ -26,7 +26,7 @@ export async function bodyExecutionContext(launch: BodyLaunch): Promise<
           const dispatch = await readDispatch(await repositoryAt(world), akuma);
           if (dispatch !== null) return { contractId: dispatch.contractId };
         } catch (error) {
-          if (!(error instanceof NoGitWorldError)) {
+          if (!isKeiyakuError(error, "no-git-world")) {
             console.error(
               `Keiyaku execution association unavailable for ${akuma}: ${error instanceof Error ? error.message : String(error)}`,
             );

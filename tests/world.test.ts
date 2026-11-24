@@ -7,7 +7,8 @@ import test, { after } from "node:test";
 import { resolveInvocationCoordinates } from "../src/cli/coordinates.js";
 import { parseArgv as parseInvocation } from "../src/cli/parse.js";
 import type { ParsedCommandInvocation } from "../src/cli/runtime.js";
-import { World, WorldError } from "../src/world.js";
+import { World } from "../src/world.js";
+import { isKeiyakuError } from "../src/errors.js";
 
 function parseArgv(argv: readonly string[]): ParsedCommandInvocation {
   const parsed = parseInvocation(argv);
@@ -96,15 +97,15 @@ test("World.prove mints only an exact canonical directory without writing", asyn
   assert.equal(await World.prove(canonicalNested), canonicalNested);
   await assert.rejects(
     World.prove(`${canonicalRoot}/.`),
-    (error) => error instanceof WorldError && error.kind === "invalid-world",
+    (error) => isKeiyakuError(error, "invalid-world"),
   );
-  await assert.rejects(World.prove("."), (error) => error instanceof WorldError && error.kind === "invalid-world");
-  await assert.rejects(World.prove(link), (error) => error instanceof WorldError && error.kind === "invalid-world");
-  await assert.rejects(World.prove(missing), (error) => error instanceof WorldError && error.kind === "invalid-world");
-  await assert.rejects(World.prove(file), (error) => error instanceof WorldError && error.kind === "invalid-world");
+  await assert.rejects(World.prove("."), (error) => isKeiyakuError(error, "invalid-world"));
+  await assert.rejects(World.prove(link), (error) => isKeiyakuError(error, "invalid-world"));
+  await assert.rejects(World.prove(missing), (error) => isKeiyakuError(error, "invalid-world"));
+  await assert.rejects(World.prove(file), (error) => isKeiyakuError(error, "invalid-world"));
   await assert.rejects(
     World.prove(markerFile),
-    (error) => error instanceof WorldError && error.kind === "invalid-world",
+    (error) => isKeiyakuError(error, "invalid-world"),
   );
   assert.equal(await World.prove(homedir()), await realpath(homedir()));
   assert.equal(await World.prove(parse(process.cwd()).root), parse(process.cwd()).root);

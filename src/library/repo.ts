@@ -2,10 +2,7 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { KeiyakuError } from "../errors.js";
 import { currentBranchOperation, scopeOperation, type RepositoryScope } from "../protocol/operations.js";
-import { NoGitWorldError } from "../git/repository.js";
 import { optionalNonblank, requireInput } from "./input.js";
-
-export { NoGitWorldError };
 
 /** One explicit worktree coordinate. The caller resolves relative and ambient spellings, never this edge. */
 export type RepoAtOptions = Readonly<{ gitPath?: string }>;

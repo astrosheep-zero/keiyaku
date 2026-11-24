@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import { temporaryDirectory } from "./support/process.js";
 import { settlementProbe, waitForCondition } from "./support/process.js";
 import assert from "node:assert/strict";
@@ -12,7 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { AkumaNameError, loadPreparedArchetype } from "../src/akuma/archetype.js";
+import { loadPreparedArchetype } from "../src/akuma/archetype.js";
 import {
   beginTurn,
   bindTellsToTurn,
@@ -442,19 +443,19 @@ test("Archetype base chains refuse missing providers, malformed names, and cycle
   const settingsValue = await Settings.load({ home });
   await assert.rejects(
     loadPreparedArchetype({ name: "missing", home, settings: settingsValue }),
-    (error: unknown) => error instanceof AkumaNameError && error.message.includes("missing -> absent"),
+    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.message.includes("missing -> absent"),
   );
   await assert.rejects(
     loadPreparedArchetype({ name: "malformed", home, settings: settingsValue }),
-    (error: unknown) => error instanceof AkumaNameError && error.reason.includes("Akuma name"),
+    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.reason?.includes("Akuma name") === true,
   );
   await assert.rejects(
     loadPreparedArchetype({ name: "a", home, settings: settingsValue }),
-    (error: unknown) => error instanceof AkumaNameError && error.message.includes("a -> b -> a"),
+    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.message.includes("a -> b -> a"),
   );
   await assert.rejects(
     loadPreparedArchetype({ name: "noprov", home, settings: settingsValue }),
-    (error: unknown) => error instanceof AkumaNameError && error.message.includes("provider must be"),
+    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.message.includes("provider must be"),
   );
 });
 

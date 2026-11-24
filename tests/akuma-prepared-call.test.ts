@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { prepareAkumaCall, publishAkumaCall } from "../src/akuma/akuma-call.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import type { BodyLaunchEnd, BodyLauncher, ChildBodyLaunch, LiveBodyLaunch } from "../src/akuma/body-launch.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
-import { AkumaNameError, KeiyakuError, type SpawnResult } from "../src/index.js";
+import { KeiyakuError, type SpawnResult } from "../src/index.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { Settings } from "../src/settings.js";
@@ -300,10 +301,10 @@ test("invalid configured provider recipes refuse before allocating a child, incl
   ] as const) {
     writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({ providers: { claude: recipe } }));
     await assert.rejects(api.spawn({ akumaName: "worker", home }), (error: unknown) => {
-      assert.ok(error instanceof AkumaNameError);
+      assert.ok(isKeiyakuError(error, "akuma-name"));
       assert.equal(error.akumaName, "worker");
       assert.equal(error.absent, false);
-      assert.match(error.reason, reason);
+      assert.match(error.reason!, reason);
       assert.ok(error.cause instanceof Error);
       return true;
     });

@@ -1,16 +1,13 @@
-import type { AkumaCaller } from "../caller.js";
 import { KeiyakuError } from "../../errors.js";
+import type { AkumaCaller } from "../caller.js";
 import { z } from "zod";
 import { akumaIdSchema, type AkumaId } from "../identity.js";
 import type { ResumeCoordinate } from "../coordinate.js";
 import type { ProviderExecution, ProviderOptions } from "../provider-recipe.js";
 export type { ResumeCoordinate } from "../coordinate.js";
 
-export class HeartAuthorityCorruptionError extends KeiyakuError {
-  constructor(message: string, options?: ErrorOptions) {
-    super("authority-corruption", message, options);
-    this.name = "HeartAuthorityCorruptionError";
-  }
+export function heartCorruptionError(message: string, options?: ErrorOptions): KeiyakuError {
+  return new KeiyakuError("authority-corruption", message, { ...options, code: "heart-authority-corruption" });
 }
 
 const originText = z.string().refine((value) => value.trim().length > 0);
@@ -197,13 +194,6 @@ export function projectTell(fact: TellFact): TellRow {
     state: fact.state,
     deliveries: fact.deliveries,
   };
-}
-
-export class AkumaBusyError extends KeiyakuError {
-  readonly kind = "akuma-busy";
-  constructor() {
-    super("internal", "Akuma is busy");
-  }
 }
 
 export type TellDeliveryInput = Readonly<{

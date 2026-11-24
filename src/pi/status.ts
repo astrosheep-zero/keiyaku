@@ -1,6 +1,7 @@
+import { isKeiyakuError } from "../errors.js";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Kanshi } from "../kanshi/index.js";
-import { NoGitWorldError, Repo } from "../library/repo.js";
+import { Repo } from "../library/repo.js";
 import { World } from "../world.js";
 import { akumaCallerFromEnvironment } from "../library/keiyaku-identity.js";
 import type { KeiyakuFor } from "../library/keiyaku.js";
@@ -82,7 +83,7 @@ export function registerKeiyakuStatus(
       try {
         repo = await readers.repo(cwd);
       } catch (error) {
-        if (!(error instanceof NoGitWorldError)) throw error;
+        if (!isKeiyakuError(error, "no-git-world")) throw error;
       }
       const world = await readers.world(repo === undefined ? { cwd } : { cwd, repositoryRoot: repo.root });
       const report = await readers.counts(

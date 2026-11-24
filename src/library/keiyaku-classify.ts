@@ -1,5 +1,4 @@
-import { AkumaNotBornError, AkumaWorkdirMissingError } from "../akuma/akuma-errors.js";
-import { AkumaNameError } from "../akuma/archetype.js";
+import { isKeiyakuError, errorCategory, KeiyakuError } from "../errors.js";
 import type { AkumaAskResult, AkumaKillResult, AkumaTellResult } from "../akuma/selection-observation.js";
 import type { RegionRead } from "../kanshi/report.js";
 import type {
@@ -9,11 +8,8 @@ import type {
   DebtMutationResult,
   DebtUpdateResult,
 } from "../debt/index.js";
-import { AkumaAddressError, AkumaWorldScopeError } from "./address.js";
 import type { ForkResult, SpawnResult } from "./akuma-creation.js";
 import { waitDisposition, type InvocationWaitResult } from "./keiyaku-wait.js";
-import { KeiyakuArcDocumentError } from "./keiyaku-coordinates.js";
-import { errorCategory, KeiyakuError } from "../errors.js";
 import type { VerbInput, VerbName, VerbOutput } from "./keiyaku-verbs.js";
 import { contractOutcomeDisposition, invocationIssueIsFailure } from "./outcome.js";
 import { resetIssueIsRequired } from "./nuke.js";
@@ -38,12 +34,12 @@ function classifyDebt(result: DebtNativeResult): VerbDisposition {
 function classifyThrown(name: VerbName, error: unknown): VerbDisposition {
   if (name === "spawn" && error instanceof KeiyakuError && error.spawn?.kind === "failed") return "failed";
   if (
-    error instanceof AkumaAddressError ||
-    error instanceof AkumaNotBornError ||
-    error instanceof AkumaWorkdirMissingError ||
-    error instanceof AkumaWorldScopeError ||
-    error instanceof KeiyakuArcDocumentError ||
-    (name === "spawn" && error instanceof AkumaNameError)
+    isKeiyakuError(error, "akuma-address") ||
+    isKeiyakuError(error, "akuma-not-born") ||
+    isKeiyakuError(error, "akuma-workdir-missing") ||
+    isKeiyakuError(error, "akuma-world-scope") ||
+    isKeiyakuError(error, "arc-document") ||
+    (name === "spawn" && isKeiyakuError(error, "akuma-name"))
   )
     return "refused";
   return errorCategory(error) === "invalid-input" ? "usage" : "failed";

@@ -4,12 +4,11 @@
  */
 export { AkumaHost } from "./body-host.js";
 export type { AkumaHostScope } from "./body-host.js";
-export { AuthorityCorruptionError } from "./core/facts/errors.js";
 export { Kei } from "./library/kei.js";
 export type { Guidance } from "./library/kei.js";
 export type { Delivery } from "./library/contract-outcomes.js";
 export type { LifecycleSelection } from "./bounded-list.js";
-export { Keiyaku, KeiyakuArcDocumentError, KeiyakuUsageError } from "./library/keiyaku.js";
+export { Keiyaku } from "./library/keiyaku.js";
 export type { KeiyakuFor } from "./library/keiyaku.js";
 export type { InvocationWaitMember, InvocationWaitResult } from "./library/keiyaku-wait.js";
 export type {
@@ -26,19 +25,10 @@ export type {
 } from "./library/keiyaku-verbs.js";
 export { Keis } from "./library/contract-composition.js";
 export type { KeisReconcile, ReconcileInput } from "./library/contract-composition.js";
-export { KeiyakuError } from "./errors.js";
-export type { KeiyakuErrorCategory, KeiyakuErrorOptions, NextCall } from "./errors.js";
-export { NoGitWorldError, Repo } from "./library/repo.js";
-export {
-  Akuma,
-  AkumaNameError,
-  AkumaBusyError,
-  AkumaDecodeError,
-  AkumaKillError,
-  AkumaNotBornError,
-  AkumaObservationError,
-  AkumaProviderError,
-} from "./akuma/index.js";
+export { KeiyakuError, isKeiyakuError } from "./errors.js";
+export type { KeiyakuErrorCode, KeiyakuErrorCategory, KeiyakuErrorOptions, NextCall } from "./errors.js";
+export { Repo } from "./library/repo.js";
+export { Akuma } from "./akuma/index.js";
 export type {
   AkumaCaller,
   AkumaOrigin,
@@ -112,7 +102,7 @@ export type {
   DebtKanshiRow,
   DebtKanshiWorld,
 } from "./kanshi/index.js";
-export { AkumaAddressError, AkumaWorldScopeError, Akumas } from "./library/akumas.js";
+export { Akumas } from "./library/akumas.js";
 export type {
   AliasBinding,
   AkumaAddressInput,
@@ -229,7 +219,7 @@ export type {
   ContractObservation,
   ContractPhase,
 } from "./protocol/read/status.js";
-export { SettingsError, Settings } from "./settings.js";
+export { Settings } from "./settings.js";
 export type {
   SettingsEntry,
   SettingsInput,
@@ -240,7 +230,7 @@ export type {
   SettingsJsonValue,
 } from "./settings.js";
 export type { SettlementAction, SettlementLag, SettlementReport } from "./settlement/settle.js";
-export { DebtAuthorityCorruptionError, Debts } from "./debt/index.js";
+export { Debts } from "./debt/index.js";
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
@@ -267,5 +257,5 @@ export type {
   DebtWarning,
   UpdateDebtInput,
 } from "./debt/index.js";
-export { World, WorldError } from "./world.js";
+export { World } from "./world.js";
 export type { WorldInput, WorldResolution, WorldResolutionInput, WorldRoot } from "./world.js";

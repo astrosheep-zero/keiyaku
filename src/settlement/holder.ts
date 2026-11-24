@@ -1,5 +1,6 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
+import { isKeiyakuError } from "../errors.js";
 import { createHash } from "node:crypto";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { TreeUpdate } from "../core/facts/offer.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import {
@@ -60,7 +61,7 @@ function canonicalBytes(holder: DebtHolder): Uint8Array {
 }
 
 function corruption(message: string, cause?: unknown): never {
-  throw new AuthorityCorruptionError(message, cause === undefined ? {} : { cause });
+  throw authorityCorruptionError(message, cause === undefined ? {} : { cause });
 }
 
 function decodeHolder(path: string, bytes: Uint8Array): DebtHolder {
@@ -71,7 +72,7 @@ function decodeHolder(path: string, bytes: Uint8Array): DebtHolder {
       corruption(`DebtHolder is not one canonical JSON line: ${path}`);
     value = JSON.parse(text);
   } catch (error) {
-    if (error instanceof AuthorityCorruptionError) throw error;
+    if (isKeiyakuError(error, "authority-corruption")) throw error;
     return corruption(`invalid DebtHolder JSON: ${path}`, error);
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))

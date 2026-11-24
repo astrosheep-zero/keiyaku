@@ -119,6 +119,7 @@ const libraryOwner = {
 
 const protocolOwner = {
   allow: [
+    errorBase,
     any("document/**"),
     boundedList,
     any("coordination/**"),
@@ -212,9 +213,10 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "pi/**",
       allow: [
+        errorBase,
         any("pi/**"),
         any("kanshi/index.ts", ["Kanshi"]),
-        any("library/repo.ts", ["Repo", "NoGitWorldError"]),
+        any("library/repo.ts", ["Repo"]),
         any("world.ts", ["World"]),
         runtime("library/keiyaku-identity.ts", ["akumaCallerFromEnvironment"]),
         any("library/keiyaku.ts"),
@@ -232,7 +234,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       source: "core/facts/**",
       allow: [errorBase, any("core/facts/**"), any("core/subject.ts"), any("identity/coordinates.ts")],
     },
-    { source: "core/**", allow: [any("core/**")] },
+    { source: "core/**", allow: [errorBase, any("core/**")] },
     {
       source: "document/**",
       allow: [
@@ -247,7 +249,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     { source: "markdown/**", allow: [any("markdown/**")] },
     {
       source: "git/hooks.ts",
-      allow: [any("git/**"), any("runtime/proc/**"), any("settings.ts")],
+      allow: [errorBase, any("git/**"), any("runtime/proc/**"), any("settings.ts")],
     },
     {
       source: "git/target.ts",
@@ -298,6 +300,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "protocol/placement.ts",
       allow: [
+        errorBase,
         any("document/**"),
         boundedList,
         any("coordination/**"),
@@ -575,6 +578,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "settlement/**",
       allow: [
+        errorBase,
         any("coordination/**"),
         any("core/**"),
         any("git/**"),
@@ -700,6 +704,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "akuma/body.ts",
       allow: [
+        errorBase,
         any("akuma/**"),
         any("alias/**"),
         any("core/facts/**"),
@@ -764,14 +769,14 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       // The one lower native Akuma owner reads no optional Alias, Dispatch,
       // Debt or Contract authority; World composition attaches those above it.
       source: "akuma/akuma-wait.ts",
-      allow: [any("akuma/**"), boundedList, any("identity/**"), any("settings.ts"), any("world.ts")],
+      allow: [errorBase, any("akuma/**"), boundedList, any("identity/**"), any("settings.ts"), any("world.ts")],
       deny: [any("akuma/detached-body.ts"), any("akuma/akuma-instance.ts")],
     },
     {
       // The one lower native Akuma owner reads no optional Alias, Dispatch,
       // Debt or Contract authority; World composition attaches those above it.
       source: "akuma/akuma-selection-execution.ts",
-      allow: [any("akuma/**"), boundedList, any("identity/**"), any("settings.ts"), any("world.ts")],
+      allow: [errorBase, any("akuma/**"), boundedList, any("identity/**"), any("settings.ts"), any("world.ts")],
       deny: [any("akuma/detached-body.ts"), any("akuma/akuma-instance.ts")],
     },
     {
@@ -831,6 +836,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "alias/**",
       allow: [
+        errorBase,
         any("akuma/**"),
         any("alias/**"),
         any("coordination/**"),
@@ -842,6 +848,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "dispatch/**",
       allow: [
+        errorBase,
         any("akuma/**"),
         any("core/facts/**"),
         any("dispatch/**"),
@@ -859,7 +866,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         errorBase,
         any("akuma/**"),
         any("dispatch/index.ts", ["readDispatch"]),
-        any("git/repository.ts", ["NoGitWorldError", "repositoryAt"]),
+        any("git/repository.ts", ["repositoryAt"]),
         any("world.ts"),
       ],
     },
@@ -868,7 +875,14 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       source: "index.ts",
       allow: [
         types("bounded-list.ts", ["LifecycleSelection"]),
-        any("errors.ts", ["KeiyakuError", "KeiyakuErrorCategory", "KeiyakuErrorOptions", "NextCall"]),
+        any("errors.ts", [
+          "KeiyakuError",
+          "KeiyakuErrorCode",
+          "KeiyakuErrorCategory",
+          "KeiyakuErrorOptions",
+          "NextCall",
+          "isKeiyakuError",
+        ]),
         any("body-host.ts", ["AkumaHost", "AkumaHostScope"]),
         any("akuma/index.ts"),
         types("akuma/akuma-selection-execution.ts", ["AskObserver", "AskProgress"]),
@@ -882,7 +896,6 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         types("library/keiyaku-wait.ts", ["InvocationWaitMember", "InvocationWaitResult"]),
         any("kanshi/index.ts"),
         any("library/akumas.ts"),
-        any("core/facts/errors.ts", ["AuthorityCorruptionError"]),
         types("core/facts/types.ts"),
         types("core/facts/gate.ts", ["GateStaleReason"]),
         any("library/kei.ts", ["Kei", "Guidance"]),
@@ -901,7 +914,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         ]),
         runtime("library/contract-composition.ts", ["Keis"]),
         types("library/outcome.ts"),
-        any("library/repo.ts", ["Repo", "NoGitWorldError", "RepoAtOptions"]),
+        any("library/repo.ts", ["Repo", "RepoAtOptions"]),
         runtime("library/nuke.ts", ["nukeKeiyaku"]),
         types("library/nuke.ts", ["NukeInput", "NukeResult", "ResetCounts", "ResetIssue"]),
         types("library/contract-composition.ts"),

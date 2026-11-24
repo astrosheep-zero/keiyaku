@@ -1,29 +1,32 @@
+import { KeiyakuError } from "../../errors.js";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { akumaIdFromDirectoryName, parsePublicHistoryId, type AkumaPaths } from "../identity.js";
 import { decodeRuntimeModel, withoutModel } from "../provider-recipe.js";
-import type {
-  AbnormalBodyEnd,
-  BodyEnd,
-  BodyFact,
-  ForkPoint,
-  HeartSnapshot,
-  InterruptCompletion,
-  PauseFact,
-  SealFact,
-  SessionFact,
-  Soul,
-  TellDeliveryInput,
-  TellFact,
-  TellReceiptInput,
-  TurnEndFact,
-  ObservedTurnEnd,
-  TurnFact,
-  TurnOutcome,
-  TurnStartFact,
-  ReportAdmission,
+import {
+  type AbnormalBodyEnd,
+  type BodyEnd,
+  type BodyFact,
+  type ForkPoint,
+  type HeartSnapshot,
+  type InterruptCompletion,
+  type PauseFact,
+  type SealFact,
+  type SessionFact,
+  type Soul,
+  type TellDeliveryInput,
+  type TellFact,
+  type TellReceiptInput,
+  type TurnEndFact,
+  type ObservedTurnEnd,
+  type TurnFact,
+  type TurnOutcome,
+  type TurnStartFact,
+  type ReportAdmission,
+  BodyControlledError,
+  HeartUnbornError,
+  heartCorruptionError,
 } from "./facts.js";
-import { BodyControlledError, HeartAuthorityCorruptionError, HeartUnbornError } from "./facts.js";
 import {
   answeredTurnFact,
   bodyFact,
@@ -78,6 +81,7 @@ import {
   waitReportFrontier,
   type ActivityFactSlice,
 } from "./timeline.js";
+import type { TimelineFact } from "./timeline.js";
 import {
   createHeartReader,
   isHeartAbsent,
@@ -89,7 +93,6 @@ import {
   withReadOnlyHeart,
 } from "./storage.js";
 import { setSoulModel, soulFact } from "./soul.js";
-import { AkumaBusyError } from "./facts.js";
 import { changeSurveillanceFact, observeSurveillance, surveillanceAudience } from "./surveillance.js";
 export {
   HeartAbsentError,
@@ -101,7 +104,7 @@ export {
   readSoulForTell,
 } from "./storage.js";
 
-export { AkumaBusyError, BodyControlledError, life, lifeAt, projectTell } from "./facts.js";
+export { BodyControlledError, life, lifeAt, projectTell } from "./facts.js";
 export { drainPendingTells } from "./tells.js";
 export type {
   AbnormalBodyEnd,
@@ -175,7 +178,6 @@ export async function appendActivity(
 
 type ActivitySlice = ActivityFactSlice;
 export type { TimelineFact } from "./timeline.js";
-import type { TimelineFact } from "./timeline.js";
 export { CURRENT_TURN_TAIL_LIMIT } from "./timeline.js";
 
 export type CurrentModelUpdate = "recorded" | "unchanged" | "not-current-body";
@@ -405,7 +407,8 @@ function hasOnlyTerminalWork(heart: DatabaseSync, sequence: number): boolean {
 
 function retiringPredecessor(heart: DatabaseSync, sequence: number): BodyFact {
   const body = bodyFact(heart, sequence);
-  if (body === null || body.hung !== undefined || hasTellControl(heart)) throw new AkumaBusyError();
+  if (body === null || body.hung !== undefined || hasTellControl(heart))
+    throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
   return body;
 }
 
@@ -417,11 +420,11 @@ export async function readTellBodyEnd(paths: AkumaPaths, sequence: number, signa
   return await withReadOnlyHeart(
     paths,
     (heart) => {
-      if (soulAt(heart, id) === null) throw new AkumaBusyError();
+      if (soulAt(heart, id) === null) throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
       const body = retiringPredecessor(heart, sequence);
       if (body.end !== undefined) return true;
       if (leash === "free" || latestBodyFact(heart)?.sequence !== sequence || !hasOnlyTerminalWork(heart, sequence))
-        throw new AkumaBusyError();
+        throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
       return false;
     },
     signal,
@@ -448,15 +451,14 @@ function judgeNewTell(inputs: TellAdmissionInputs, mayWait: boolean): TellJudgme
   if (tell.schemaJson !== undefined && running) {
     if (mayWait && !hasTellControl(heart) && hasOnlyTerminalWork(heart, body.sequence))
       return { kind: "retiring", bodySequence: body.sequence };
-    throw new AkumaBusyError();
+    throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
   }
   return recordPendingTell(heart, tell);
 }
 
 function soulAt(heart: DatabaseSync, id: Soul["id"]): Soul | null {
   const soul = soulFact(heart);
-  if (soul !== null && soul.id !== id)
-    throw new HeartAuthorityCorruptionError("Akuma soul does not match its coordinate");
+  if (soul !== null && soul.id !== id) throw heartCorruptionError("Akuma soul does not match its coordinate");
   return soul;
 }
 
@@ -498,7 +500,7 @@ export async function recordTell(
           predecessor !== undefined &&
           (retiringPredecessor(heart, predecessor).end === undefined || body?.hung !== undefined)
         )
-          throw new AkumaBusyError();
+          throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
         return judgeNewTell(inputs, predecessor === undefined && observeRetirement !== undefined);
       },
       options.signal,
@@ -507,7 +509,7 @@ export async function recordTell(
   if (first.kind !== "retiring") return first;
   const newTellStop = await observeRetirement?.(first.bodySequence);
   const final = await judge(newTellStop, first.bodySequence);
-  if (final.kind === "retiring") throw new AkumaBusyError();
+  if (final.kind === "retiring") throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
   return final;
 }
 
@@ -584,7 +586,7 @@ export async function readTellAction(paths: AkumaPaths, id: string, signal?: Abo
       if (delivery !== undefined) {
         const turn = turnFact(heart, delivery.turnSequence);
         if (turn === null || bodyFact(heart, turn.bodySequence) === null)
-          throw new HeartAuthorityCorruptionError(`Akuma Tell ${id} delivery has no owning Turn and Body`);
+          throw heartCorruptionError(`Akuma Tell ${id} delivery has no owning Turn and Body`);
         return { kind: delivery.route, turnSequence: turn.sequence } as const;
       }
       const body = latestBodyFact(heart);

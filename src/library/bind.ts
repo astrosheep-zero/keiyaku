@@ -1,8 +1,8 @@
+import { isKeiyakuError } from "../errors.js";
 import { randomBytes } from "node:crypto";
 import { decodeContractDocument } from "../document/decode.js";
 import { decodeCanonicalContractDocument } from "../document/render.js";
 import { contractIdFromSegment, type ContractId } from "../core/facts/types.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { mintIdentitySegment } from "../identity/mint.js";
 import { fitIdentityStemWords, normalizeIdentityStem } from "../identity/normalize.js";
@@ -135,7 +135,7 @@ export async function admitForkBind(
   try {
     sourceDocument = decodeContractDocument(source.terms.document.bytes);
   } catch (error) {
-    if (error instanceof AuthorityCorruptionError) throw error;
+    if (isKeiyakuError(error, "authority-corruption")) throw error;
     throw new KeiyakuError("authority-corruption", `fork source ${input.sourceId} has an undecodable document`, {
       cause: error,
     });

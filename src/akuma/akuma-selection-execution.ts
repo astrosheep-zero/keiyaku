@@ -1,13 +1,14 @@
-import { projectSettledTurn } from "./projection.js";
-import { pendingTellReceipt, type TellResult, type TellSettlement } from "./call-initial-tell.js";
-import type { WorldRoot } from "../world.js";
 import {
-  AkumaKillError,
-  AkumaNotBornError,
-  AkumaProviderError,
+  akumaNotBornError,
+  akumaKillError,
+  akumaProviderError,
   withTellFailureReceipt,
   type KillAdmission,
 } from "./akuma-errors.js";
+import { isKeiyakuError } from "../errors.js";
+import { projectSettledTurn } from "./projection.js";
+import { pendingTellReceipt, type TellResult, type TellSettlement } from "./call-initial-tell.js";
+import type { WorldRoot } from "../world.js";
 import type { LiveStatusObservation, OutcomeObserver } from "./akuma-observe.js";
 import { isWaitAbort } from "./akuma-wait.js";
 import type { TurnEndFact } from "./heart/index.js";
@@ -55,9 +56,8 @@ async function admitExecutionTell(input: AskExecutionInput) {
   input.signal?.throwIfAborted();
   const owner = new AkumaOwner(input.id, input.path);
   const admission = await owner.admitTell(input.body, input);
-  if (admission.kind === "not-born") throw new AkumaNotBornError(input.id);
-  if (admission.kind === "unavailable")
-    throw new AkumaProviderError(`Tell interrupt unavailable: ${admission.evidence}`);
+  if (admission.kind === "not-born") throw akumaNotBornError(input.id);
+  if (admission.kind === "unavailable") throw akumaProviderError(`Tell interrupt unavailable: ${admission.evidence}`);
   const receipt = pendingTellReceipt(admission.tell, admission.barrier);
   return { owner, admission, receipt };
 }
@@ -271,11 +271,15 @@ export async function executeKillAkuma(input: KillExecutionInput): Promise<Akuma
   if (failed === undefined)
     return { results: members.flatMap((member) => (member.kind === "settled" ? [member.value] : [])) };
   const known = members.flatMap<KillAdmission>((member) =>
-    member.kind === "settled" ? [member.value] : member.reason instanceof AkumaKillError ? member.reason.kill : [],
+    member.kind === "settled"
+      ? [member.value]
+      : isKeiyakuError(member.reason, "akuma-kill")
+        ? (member.reason.kill ?? [])
+        : [],
   );
-  const reason = failed.reason instanceof AkumaKillError ? failed.reason.cause : failed.reason;
+  const reason = isKeiyakuError(failed.reason, "akuma-kill") ? failed.reason.cause : failed.reason;
   if (known.length === 0) throw reason;
-  throw new AkumaKillError(reason, known, input.signal);
+  throw akumaKillError(reason, known, input.signal);
 }
 
 /* ---------------------------------------------------------------------------

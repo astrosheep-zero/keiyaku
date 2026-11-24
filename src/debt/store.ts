@@ -1,3 +1,4 @@
+import { debtAuthorityCorruptionError, parseDebtDocument, type DebtDocument } from "./document.js";
 import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, renameSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, unlink } from "node:fs/promises";
@@ -10,7 +11,6 @@ import {
 import { syncDirectory } from "../coordination/durable-file.js";
 import type { WorldRoot } from "../world.js";
 import { boundedListLimit, projectBoundedList, type BoundedList } from "../bounded-list.js";
-import { DebtAuthorityCorruptionError, parseDebtDocument, type DebtDocument } from "./document.js";
 import { canonicalDebtId, physicalDebtSegment, debtAuthorityPath, type DebtId } from "./identity.js";
 import type { DebtBoard } from "./board.js";
 
@@ -81,7 +81,7 @@ function idFromPath(path: string): DebtId {
     const member = physicalDebtSegment(basename(path, ".md"));
     return canonicalDebtId(`debt/${member}`);
   } catch (error) {
-    throw new DebtAuthorityCorruptionError(error instanceof Error ? error.message : String(error), { cause: error });
+    throw debtAuthorityCorruptionError(error instanceof Error ? error.message : String(error), { cause: error });
   }
 }
 

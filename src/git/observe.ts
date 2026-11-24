@@ -1,6 +1,7 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
+import { isKeiyakuError } from "../errors.js";
 import { isUtf8 } from "node:buffer";
 import { decodeJournal } from "../core/facts/codec.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { foldJournal } from "../core/facts/fold.js";
 import {
   contractId,
@@ -213,16 +214,16 @@ function journalSources(paths: GitSnapshot["paths"], journalClass?: ContractJour
 }
 
 function journalOid(path: string, entry: TreeEntry): GitOid {
-  if (entry.type !== "blob") throw new AuthorityCorruptionError(`journal path is not a blob: ${path}`);
+  if (entry.type !== "blob") throw authorityCorruptionError(`journal path is not a blob: ${path}`);
   return entry.oid;
 }
 
 function decodeJournalEntries(path: string, blob: PresentJournalBlob): DecodedJournal {
-  if (!isUtf8(blob.bytes)) throw new AuthorityCorruptionError(`journal is not UTF-8: ${path}`);
+  if (!isUtf8(blob.bytes)) throw authorityCorruptionError(`journal is not UTF-8: ${path}`);
   const entries = decodeJournal(blob.bytes.toString("utf8"));
   const id = entries[0]?.contract;
   if (id === undefined || !contractJournalPaths(id).includes(path)) {
-    throw new AuthorityCorruptionError(`journal path does not match canonical contract identity: ${path}`);
+    throw authorityCorruptionError(`journal path does not match canonical contract identity: ${path}`);
   }
   return { id, entries };
 }
@@ -235,7 +236,7 @@ function foldJournalRecord(
 ): PresentJournalRecord {
   const state = foldJournal(decoded.id, decoded.entries, mintContractHead(oid));
   if (path !== contractJournalPath(decoded.id, state.terminal === null ? "active" : "terminal")) {
-    throw new AuthorityCorruptionError(`journal path class does not match folded state: ${path}`);
+    throw authorityCorruptionError(`journal path class does not match folded state: ${path}`);
   }
   return { path, oid, bytes: blob.bytes, entries: decoded.entries, state };
 }
@@ -269,7 +270,7 @@ async function collectJournals(
             const entry = paths.get(path);
             return entry === undefined ? [] : [[path, entry] as const];
           });
-          if (matches.length > 1) throw new AuthorityCorruptionError(`duplicate contract journal identity: ${id}`);
+          if (matches.length > 1) throw authorityCorruptionError(`duplicate contract journal identity: ${id}`);
           // A class-selected record proves its own path, not absence from the other class.
           return journals.has(id) ? [] : matches;
         });
@@ -278,10 +279,10 @@ async function collectJournals(
   for (const [path, oid] of selected) {
     const blob = blobs.get(oid);
     if (blob === undefined) throw new Error(`missing batched journal result: ${path}`);
-    if (blob.kind === "missing") throw new AuthorityCorruptionError(`missing Git journal object: ${path}`);
+    if (blob.kind === "missing") throw authorityCorruptionError(`missing Git journal object: ${path}`);
     const decoded = decodeJournalEntries(path, blob);
     if (journals.has(decoded.id)) {
-      throw new AuthorityCorruptionError(`duplicate contract journal identity: ${decoded.id}`);
+      throw authorityCorruptionError(`duplicate contract journal identity: ${decoded.id}`);
     }
     journals.set(decoded.id, foldJournalRecord(path, oid, blob, decoded));
   }
@@ -306,7 +307,7 @@ export async function observeReadableContractJournals(
     const blob = blobs.get(oid);
     if (blob === undefined) throw new Error(`missing batched journal result: ${path}`);
     try {
-      if (blob.kind === "missing") throw new AuthorityCorruptionError(`missing Git journal object: ${path}`);
+      if (blob.kind === "missing") throw authorityCorruptionError(`missing Git journal object: ${path}`);
       const decoded = decodeJournalEntries(path, blob);
       if (contractJournalPaths(decoded.id).some((other) => other !== path && read.snapshot.paths.has(other))) {
         skippedPaths.add(path);
@@ -314,7 +315,7 @@ export async function observeReadableContractJournals(
       }
       journals.set(decoded.id, foldJournalRecord(path, oid, blob, decoded));
     } catch (error) {
-      if (!(error instanceof AuthorityCorruptionError)) throw error;
+      if (!isKeiyakuError(error, "authority-corruption")) throw error;
       skippedPaths.add(path);
     }
   }

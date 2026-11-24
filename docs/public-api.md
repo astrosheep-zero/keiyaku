@@ -39,10 +39,12 @@ Malformed caller input and Markdown fail before repository observation. Domain
 non-admission is a returned refusal or retry, never an expected exception.
 Exceptional failures distinguish caller mistakes, corrupt authority, uncertain
 publication, cancellation before admission, and unexpected internal failures.
-Distinguished public SDK errors share the KeiyakuError base and retain their
-owner's category. Contract boundaries still wrap lower-owner corruption and
-selected Settings failures with the native error as their cause; shared
-inheritance does not remove that boundary. Exact input and error shapes belong
+Distinguished public SDK errors use one KeiyakuError class, with an optional
+typed code identifying the owner condition and the owner's category retained.
+A public guard recognizes that class and optionally tests a code. Structured
+owner evidence remains immutable and directly readable. Contract boundaries
+still wrap lower-owner corruption and selected Settings failures with the
+native error as their cause; the shared class does not remove that boundary. Exact input and error shapes belong
 to generated declarations, leaf help, and executable specifications.
 
 ## Contract Surface

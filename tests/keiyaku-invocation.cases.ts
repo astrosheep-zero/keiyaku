@@ -1,8 +1,9 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import test from "node:test";
-import { Akumas, Debts, Keis, Keiyaku, KeiyakuUsageError, Repo, World } from "../src/index.js";
+import { Akumas, Debts, Keis, Keiyaku, Repo, World } from "../src/index.js";
 import { bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { repositoryWithCommit } from "./support/git.js";
 import { accepted } from "./support/library-verbs.js";
@@ -26,7 +27,7 @@ test("construction captures explicit inputs synchronously without observing cwd"
 
   assert.throws(
     () => Keiyaku.for({ cwd: "relative", environment: {} }),
-    (error: unknown) => error instanceof KeiyakuUsageError && error.category === "invalid-input",
+    (error: unknown) => isKeiyakuError(error, "usage") && error.category === "invalid-input",
   );
 
   const environment: Record<string, string> = { PI_SESSION_ID: "captured" };

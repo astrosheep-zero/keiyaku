@@ -1,14 +1,10 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withGitShim } from "./support/git.js";
-import {
-  KeiyakuError,
-  AuthorityCorruptionError,
-  Repo,
-  Keis,
-} from "../src/index.js";
+import { KeiyakuError, Repo, Keis } from "../src/index.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { createKeiHandle } from "../src/library/kei.js";
 import { withOutcomeReceipt, projectFailure } from "../src/library/outcome.js";
@@ -95,12 +91,12 @@ test("native review publications survive observer mutation and preserve independ
   assert.deepEqual(wrap(first.published, second.published).outcome, expected);
 
   const conflict = wrap(first.seen, second.published);
-  assert.ok(conflict instanceof AuthorityCorruptionError);
+  assert.ok(isKeiyakuError(conflict, "authority-corruption"));
   assert.equal(conflict.category, "authority-corruption");
   assert.equal(conflict.cause, inner);
   assert.ok(conflict.outcome?.kind === "contract");
   const projected = projectFailure(conflict);
-  assert.equal(projected.causeClass, "AuthorityCorruptionError");
+  assert.equal(projected.causeClass, "KeiyakuError");
   assert.equal(projected.diagnostic, "conflicting invocation receipt");
   assert.deepEqual(conflict.outcome, expected);
 });

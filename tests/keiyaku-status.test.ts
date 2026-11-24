@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -5,7 +6,6 @@ import test from "node:test";
 import { Akumas, Keiyaku, World } from "../src/index.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { AkumaAddressError } from "../src/library/address.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
@@ -39,8 +39,8 @@ test("named status preserves unknown and unavailable authority without establish
   const cwd = temporaryDirectory(t, "status-no-world-");
   const facet = Keiyaku.for({ cwd, environment: {} });
   await assert.rejects(facet.status({ selector: "@unknown" }), (error: unknown) => {
-    assert.ok(error instanceof AkumaAddressError);
-    assert.equal(error.refusal.kind, "akuma-alias-not-found");
+    assert.ok(isKeiyakuError(error, "akuma-address"));
+    assert.equal(error.refusal?.kind, "akuma-alias-not-found");
     assert.equal(classifyVerb("status", { selector: "@unknown" }, { kind: "threw", error }), "refused");
     return true;
   });

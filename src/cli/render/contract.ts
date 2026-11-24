@@ -1,8 +1,8 @@
+import { isKeiyakuError } from "../../errors.js";
 import type { PartialOutcomeEnvelope } from "../../index.js";
 import type { VerbCompletion, VerbDisposition, VerbInput, VerbOutput } from "../../library/keiyaku-verbs.js";
 import { projectFailure, type FailureProjection } from "../../library/outcome.js";
 import type { RepoReconcileReport } from "../../library/reconcile.js";
-import { KeiyakuArcDocumentError } from "../../library/keiyaku-coordinates.js";
 import {
   admissionLines,
   checkLines,
@@ -234,7 +234,7 @@ function addressedIdentity(
   error: unknown,
 ): string | undefined {
   if (value !== undefined && "contractId" in value && value.contractId !== undefined) return value.contractId;
-  return error instanceof KeiyakuArcDocumentError ? error.contract : "contract" in input ? input.contract : undefined;
+  return isKeiyakuError(error, "arc-document") ? error.contract : "contract" in input ? input.contract : undefined;
 }
 
 function worldLines(
@@ -272,7 +272,7 @@ export function renderContractResult(
       ? `deliver --dry-run ${disposition}${id}`
       : header(receipt),
   ];
-  if (error instanceof KeiyakuArcDocumentError)
+  if (isKeiyakuError(error, "arc-document"))
     lines.push(...reasonLines({ kind: "invalid-document", diagnostic: error.message }, "reason", ids));
   else if (failure !== undefined) lines.push(...failureLines(failure));
   if (value !== undefined && value.kind === "world") lines.push(...worldLines(value, ids));

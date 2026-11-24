@@ -1,10 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import {
-  invocationCoordinates,
-  KeiyakuUsageError,
-  type InvocationCoordinates,
-} from "../library/keiyaku-coordinates.js";
+import { invocationCoordinates, type InvocationCoordinates, usageError } from "../library/keiyaku-coordinates.js";
 import { commandRepoPolicy, type ParsedCommand } from "./parse.js";
 
 export type CliCoordinates = InvocationCoordinates;
@@ -15,7 +11,7 @@ export async function resolveInvocationCwd(input: Readonly<{ processCwd?: string
   try {
     return await realpath(cwd);
   } catch {
-    throw new KeiyakuUsageError(`invocation cwd is not an existing directory: ${cwd}`);
+    throw usageError(`invocation cwd is not an existing directory: ${cwd}`);
   }
 }
 

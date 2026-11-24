@@ -1,8 +1,6 @@
+import { isKeiyakuError, errorCategory } from "../errors.js";
 import { resolve } from "node:path";
-import { AkumaNotBornError, AkumaObservationError } from "../akuma/akuma-errors.js";
-import { AkumaNameError, Keiyaku } from "../index.js";
-import { errorCategory } from "../errors.js";
-import { AkumaAddressError, AkumaWorldScopeError } from "../library/address.js";
+import { Keiyaku } from "../index.js";
 import { projectFailure, KeiyakuError } from "../library/outcome.js";
 import { classifyVerb, type VerbInput, type VerbName } from "../library/keiyaku-verbs.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
@@ -117,21 +115,21 @@ function writeBindDraftFailure(error: BindDraftError, command: ParsedCommand): C
 }
 
 function writeAkumaFailure(
-  error: AkumaNotBornError | AkumaAddressError | AkumaWorldScopeError | AkumaObservationError,
+  error: KeiyakuError,
   command: ParsedCommand,
   shared: ReturnType<typeof thrownCompletion>,
 ): CliOutcome {
   if (command.output === "json")
-    writeStderr(error instanceof AkumaWorldScopeError ? JSON.stringify(error.refusal) : error.message);
+    writeStderr(error.code === "akuma-world-scope" ? JSON.stringify(error.refusal) : error.message);
   else {
-    const guide = error instanceof AkumaObservationError ? [] : usageAcceptanceLines(usageGuideForCommand(command));
+    const guide = error.code === "akuma-observation" ? [] : usageAcceptanceLines(usageGuideForCommand(command));
     writeStderr([shared.text(), ...guide].join("\n"));
   }
   return shared.outcome;
 }
 
 function writeArchetypeFailure(
-  error: AkumaNameError,
+  error: KeiyakuError,
   command: ParsedCommand,
   shared: ReturnType<typeof thrownCompletion>,
 ): CliOutcome {
@@ -158,13 +156,13 @@ function writeFailure(error: unknown, command: ParsedCommand): CliOutcome {
         }
       : thrownCompletion(error, command);
   if (
-    error instanceof AkumaNotBornError ||
-    error instanceof AkumaAddressError ||
-    error instanceof AkumaWorldScopeError ||
-    error instanceof AkumaObservationError
+    isKeiyakuError(error, "akuma-not-born") ||
+    isKeiyakuError(error, "akuma-address") ||
+    isKeiyakuError(error, "akuma-world-scope") ||
+    isKeiyakuError(error, "akuma-observation")
   )
     return writeAkumaFailure(error, command, shared);
-  if (error instanceof AkumaNameError && commandName(command) === "spawn")
+  if (isKeiyakuError(error, "akuma-name") && commandName(command) === "spawn")
     return writeArchetypeFailure(error, command, shared);
   if (command.output === "json") writeJson(projectFailure(error));
   else if (error instanceof KeiyakuError && error.outcome !== undefined) writeStdout(shared.text());

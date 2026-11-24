@@ -46,24 +46,28 @@ export type AkumaAddressRefusal =
   | Readonly<{ kind: "akuma-alias-not-found"; alias: AkumaAlias }>
   | Readonly<{ kind: "invalid-akuma"; selector: string }>;
 
-export class AkumaAddressError extends KeiyakuError {
-  constructor(readonly refusal: AkumaAddressRefusal) {
-    super(
-      refusal.kind === "invalid-akuma" ? "invalid-input" : "internal",
-      refusal.kind === "akuma-alias-not-found"
-        ? `unknown Akuma alias: ${refusal.alias}`
-        : `invalid Akuma: ${refusal.selector}`,
-    );
+declare module "../errors.js" {
+  interface KeiyakuError {
+    readonly refusal?: AkumaAddressRefusal | AkumaWorldScopeRefusal;
   }
+  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "refusal"> {}
 }
 
-export class AkumaWorldScopeError extends KeiyakuError {
-  readonly refusal: AkumaWorldScopeRefusal;
+export function akumaAddressError(refusal: AkumaAddressRefusal): KeiyakuError {
+  return new KeiyakuError(
+    refusal.kind === "invalid-akuma" ? "invalid-input" : "internal",
+    refusal.kind === "akuma-alias-not-found"
+      ? `unknown Akuma alias: ${refusal.alias}`
+      : `invalid Akuma: ${refusal.selector}`,
+    { code: "akuma-address", refusal: { ...refusal } },
+  );
+}
 
-  constructor(refusal: AkumaWorldScopeRefusal) {
-    super("internal", `akuma-not-in-world ${refusal.world} ${refusal.ids.join(" ")}`);
-    this.refusal = refusal;
-  }
+export function akumaWorldScopeError(refusal: AkumaWorldScopeRefusal): KeiyakuError {
+  return new KeiyakuError("internal", `akuma-not-in-world ${refusal.world} ${refusal.ids.join(" ")}`, {
+    code: "akuma-world-scope",
+    refusal: { ...refusal, ids: Object.freeze([...refusal.ids]) },
+  });
 }
 
 function parseAddress<Value>(selector: string, parse: (value: string) => Value): Value {
@@ -71,7 +75,7 @@ function parseAddress<Value>(selector: string, parse: (value: string) => Value):
     return parse(selector);
   } catch (error) {
     if (errorCategory(error) !== "invalid-input") throw error;
-    throw new AkumaAddressError({ kind: "invalid-akuma", selector });
+    throw akumaAddressError({ kind: "invalid-akuma", selector });
   }
 }
 
@@ -87,7 +91,7 @@ async function directId(path: WorldRoot, selector: string): Promise<AkumaId> {
   if (selector.startsWith("@")) {
     const alias = parseAddressAlias(selector);
     const resolved = (await readAliases(path)).find((binding) => binding.alias === alias)?.akumaId ?? null;
-    if (resolved === null) throw new AkumaAddressError({ kind: "akuma-alias-not-found", alias });
+    if (resolved === null) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
     return resolved;
   }
   return parseAddressId(selector).id;
@@ -162,7 +166,7 @@ export function resolveNamedAddress(input: NamedAddressInput): NamedAddress {
     throw new TypeError("cannot resolve a named selector while the Contract world is failed");
   if (input.aliases.kind === "failed")
     throw new TypeError("cannot resolve a named selector while Alias authority is failed");
-  throw new AkumaAddressError({ kind: "akuma-alias-not-found", alias });
+  throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
 }
 
 type AddressedAkuma = Readonly<{
@@ -224,7 +228,7 @@ function addSelectorIds(
   }
   if (selector.kind === "alias") {
     const id = sources.aliases.get(selector.value);
-    if (id === undefined) throw new AkumaAddressError({ kind: "akuma-alias-not-found", alias: selector.value });
+    if (id === undefined) throw akumaAddressError({ kind: "akuma-alias-not-found", alias: selector.value });
     selected.add(id);
     explicit.add(id);
     return;
@@ -248,7 +252,7 @@ async function refuseForeignContractMembers(
   for (const id of ids) {
     if (contractMembers.has(id) && !(await contractMemberInWorld(path, id))) foreign.push(id);
   }
-  if (foreign.length > 0) throw new AkumaWorldScopeError({ kind: "akuma-not-in-world", ids: foreign, world: path });
+  if (foreign.length > 0) throw akumaWorldScopeError({ kind: "akuma-not-in-world", ids: foreign, world: path });
 }
 
 type ResolvedAkumaSet = Readonly<{

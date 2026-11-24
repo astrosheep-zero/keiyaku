@@ -1,3 +1,4 @@
+import { isKeiyakuError, KeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -18,7 +19,7 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { classifyVerb, type VerbName } from "../src/library/keiyaku-verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { modelCoordinates, modelInputSchema as mcpInputSchema, modelJsonSchema, modelOutputSchemas } from "../src/library/model-tools.js";
-import { Keiyaku, KeiyakuUsageError } from "../src/library/keiyaku.js";
+import { Keiyaku } from "../src/library/keiyaku.js";
 import { projectFailure } from "../src/library/outcome.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../src/cli/render/terminal.js";
@@ -195,7 +196,7 @@ test("MCP publishes the one verb table and carries native text and structured an
   assert.equal(failureText?.type, "text");
   assert.deepEqual(
     JSON.parse(failureText!.text),
-    projectFailure(new KeiyakuUsageError(Keiyaku.verbs.whoami.input.safeParse({ extra: true }).error!.message)),
+    projectFailure(new KeiyakuError("invalid-input", Keiyaku.verbs.whoami.input.safeParse({ extra: true }).error!.message, { code: "usage" })),
   );
 
   const body = [
@@ -285,7 +286,7 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     ["ls", { selector: "aku/*", caller: "aku/intern/00000001" }],
   ];
   for (const [name, input] of invalid)
-    await assert.rejects(facet.run(name, input as never), (error: unknown) => error instanceof KeiyakuUsageError, name);
+    await assert.rejects(facet.run(name, input as never), (error: unknown) => isKeiyakuError(error, "usage"), name);
 
   const { client } = await mcpFixture(t, { cwd, environment, version: "test" });
   for (const [name, input] of [

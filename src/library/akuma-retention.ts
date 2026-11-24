@@ -1,4 +1,5 @@
 /** @architectureCompositionRoot */
+import { isKeiyakuError } from "../errors.js";
 import { tryAcquireAliasCustody, readAliases } from "../alias/index.js";
 import { knownAkuma, type KnownAkuma } from "../akuma/akuma.js";
 import type { DispatchAssociation } from "../akuma/dispatch-association.js";
@@ -15,7 +16,7 @@ import { observeDispatchAssociations } from "../dispatch/index.js";
 import { observeContractAt } from "../git/observe.js";
 import { isPrivateStateSeatContention, withPrivateStatePublicationSeat } from "../git/private-state-seat.js";
 import { withGitDecodeChannel } from "../git/read-observation.js";
-import { NoGitWorldError, repositoryAt } from "../git/repository.js";
+import { repositoryAt } from "../git/repository.js";
 import type { WorldRoot } from "../world.js";
 
 type Repository = Parameters<typeof observeContractAt>[0];
@@ -29,7 +30,7 @@ async function retentionRepository(world: WorldRoot): Promise<Repository | undef
   try {
     return await repositoryAt(world);
   } catch (error) {
-    if (error instanceof NoGitWorldError) return undefined;
+    if (isKeiyakuError(error, "no-git-world")) return undefined;
     throw error;
   }
 }

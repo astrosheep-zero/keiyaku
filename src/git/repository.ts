@@ -1,5 +1,5 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
 import { KeiyakuError } from "../errors.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { ContractId, SnapshotId } from "../core/facts/types.js";
@@ -53,13 +53,14 @@ export type GitSnapshot = Readonly<{
   readonly tree: GitOid | null;
   readonly paths: ReadonlyMap<string, TreeEntry>;
 }>;
-export class NoGitWorldError extends KeiyakuError {
-  readonly path: string;
-
-  constructor(path: string) {
-    super("internal", `no Git world at: ${path}`);
-    this.path = path;
+declare module "../errors.js" {
+  interface KeiyakuError {
+    readonly path?: string;
   }
+  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "path"> {}
+}
+export function noGitWorldError(path: string): KeiyakuError {
+  return new KeiyakuError("internal", `no Git world at: ${path}`, { code: "no-git-world", path });
 }
 type RegisteredWorktree = Readonly<{ path: string; branch: string | null }>;
 type PorcelainWorktree = RegisteredWorktree & Readonly<{ prunable: boolean }>;
@@ -176,7 +177,7 @@ export async function repositoryAt(cwd: string, gitPath = "git"): Promise<GitRep
     commonDirectory = await absoluteGitPath(provisional, ["--git-common-dir"], "common Git directory");
   } catch (error) {
     if (error instanceof GitPlumbingError && error.status === 128) {
-      throw new NoGitWorldError(effectiveCwd);
+      throw noGitWorldError(effectiveCwd);
     }
     throw error;
   }
@@ -255,7 +256,7 @@ export async function associateVerificationSnapshot(
     const literal = object.toString("ascii");
     if (literal !== `${oid} commit\n`) {
       if (anchor === undefined && literal !== `${oid} missing\n`)
-        throw new AuthorityCorruptionError(`Verification snapshot is not a commit: ${snapshot}`);
+        throw authorityCorruptionError(`Verification snapshot is not a commit: ${snapshot}`);
       return { kind: "candidate-unavailable" as const, diagnostic };
     }
     present = true;

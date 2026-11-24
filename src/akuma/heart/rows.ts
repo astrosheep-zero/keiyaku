@@ -1,27 +1,28 @@
 import { z } from "zod";
 import { providerOptionsSchema, withoutModel } from "../provider-recipe.js";
-import { resumeCoordinateSchema } from "../coordinate.js";
-import type { DatabaseSync } from "node:sqlite";
-import type {
-  AbnormalBodyEnd,
-  BodyEnd,
-  BodyFact,
-  CallFact,
-  InterruptCompletion,
-  KillFact,
-  PauseFact,
-  ReportFact,
-  ResumeCoordinate,
-  SessionFact,
-  StopFact,
-  TurnFact,
-  TurnOutcome,
-  TurnStartFact,
-  TurnEndFact,
-} from "./facts.js";
-import { HeartAuthorityCorruptionError, reportFactSchema } from "./facts.js";
 import type { ProviderOptions } from "../provider-recipe.js";
+import { resumeCoordinateSchema } from "../coordinate.js";
 import { decodeResumeCoordinate, encodeResumeCoordinate as encodeCoordinate } from "../coordinate.js";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  type AbnormalBodyEnd,
+  type BodyEnd,
+  type BodyFact,
+  type CallFact,
+  type InterruptCompletion,
+  type KillFact,
+  type PauseFact,
+  type ReportFact,
+  type ResumeCoordinate,
+  type SessionFact,
+  type StopFact,
+  type TurnFact,
+  type TurnOutcome,
+  type TurnStartFact,
+  type TurnEndFact,
+  reportFactSchema,
+  heartCorruptionError,
+} from "./facts.js";
 import { agentEventSchema, type AgentEvent } from "./activity-schema.js";
 import { observeSurveillance, surveillanceAudience } from "./surveillance.js";
 
@@ -368,12 +369,11 @@ export function pauseFact(database: DatabaseSync): PauseFact | null {
   try {
     value = pauseControlSchema.parse(parsed<unknown>(row.value_json));
   } catch (error) {
-    throw new HeartAuthorityCorruptionError("Akuma pause control is malformed", { cause: error });
+    throw heartCorruptionError("Akuma pause control is malformed", { cause: error });
   }
   if (value.frontierTellId !== undefined) {
     const tell = database.prepare("SELECT 1 FROM tells WHERE id = ?").get(value.frontierTellId);
-    if (tell === undefined)
-      throw new HeartAuthorityCorruptionError("Akuma pause control references a missing Tell frontier");
+    if (tell === undefined) throw heartCorruptionError("Akuma pause control references a missing Tell frontier");
   }
   return {
     bodySequence: value.bodySequence,
@@ -400,7 +400,7 @@ export function isTellProtectedByPause(database: DatabaseSync, tellId: string, b
     | { sequence: number }
     | undefined;
   if (tell === undefined || frontier === undefined)
-    throw new HeartAuthorityCorruptionError("Akuma pause control references a missing Tell frontier");
+    throw heartCorruptionError("Akuma pause control references a missing Tell frontier");
   return tell.sequence >= frontier.sequence;
 }
 

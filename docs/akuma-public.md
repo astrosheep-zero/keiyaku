@@ -169,7 +169,9 @@ stop keeps known admission and control evidence and the native cause, without
 exposing Body identity or promising that pending work cannot advance.
 
 A proved missing frozen execution directory refuses new input with the exact
-Akuma and directory; fresh work requires a new Akuma in a live directory.
+Akuma and directory on a coded `KeiyakuError`; fresh work requires a new Akuma
+in a live directory. Distinguished Akuma failures use that same public error
+class, preserving their owner evidence and category.
 When that directory instead disappears after admission and the exact input is
 proved undelivered, the wake receipt retains the diagnosis. Status and Wait
 observe the settled input as no longer pending without inventing a Turn.

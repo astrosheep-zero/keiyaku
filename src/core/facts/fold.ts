@@ -1,10 +1,10 @@
+import { authorityCorruptionError } from "./errors.js";
 import type { ArcEntry, AttestationEntry, ContractTerms, ContractState, BindEntry, JournalEntry } from "./types.js";
-import { gatesSatisfied } from "./gate.js";
 import { sameTarget } from "./types.js";
-import { AuthorityCorruptionError } from "./errors.js";
+import { gatesSatisfied } from "./gate.js";
 
 function foldError(message: string): never {
-  throw new AuthorityCorruptionError(`invalid journal fold: ${message}`);
+  throw authorityCorruptionError(`invalid journal fold: ${message}`);
 }
 
 function cloneTerms(terms: ContractTerms): ContractTerms {

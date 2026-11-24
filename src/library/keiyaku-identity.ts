@@ -1,12 +1,12 @@
 /** @architectureCompositionRoot */
+import { akumaNotBornError } from "../akuma/akuma-errors.js";
+import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { decodeHarnessOwner, harnessOwner, type Owner } from "@astrosheep/square";
-import { AkumaNotBornError } from "../akuma/akuma-errors.js";
-import { KeiyakuError } from "../errors.js";
 import { readActorObservation } from "../akuma/heart/index.js";
 import { pathsForAkumaId, type AkumaId } from "../akuma/identity.js";
 import { readAliases } from "../alias/index.js";
 import { Keis } from "./contract-composition.js";
-import { NoGitWorldError, Repo } from "./repo.js";
+import { Repo } from "./repo.js";
 import { dispatchAssociations } from "./selection.js";
 import { akumaCallerSchema, decodeAkumaCaller, projectAkumaBirth, type AkumaCaller } from "../akuma/caller.js";
 import { World, type WorldRoot } from "../world.js";
@@ -122,7 +122,7 @@ async function contextualContract(
 async function observeActor({ world, akumaId }: Extract<AkumaCaller, { kind: "akuma" }>) {
   try {
     const actor = await readActorObservation(pathsForAkumaId(world, akumaId), akumaId);
-    if (actor === null) return { profileUnavailable: new AkumaNotBornError(akumaId).message };
+    if (actor === null) return { profileUnavailable: akumaNotBornError(akumaId).message };
     const { soul, initiator } = actor;
     const { caller, origin } = projectAkumaBirth(soul);
     const { model } = soul.options;
@@ -146,7 +146,7 @@ async function observeActorDispatch(world: WorldRoot, akumaId: AkumaId, repo?: R
       repo?.root === world ? repo : await Repo.at(world, { ...(gitPath === undefined ? {} : { gitPath }) });
     return (await dispatchAssociations(actorRepo.root === world ? actorRepo : undefined, [akumaId])).get(akumaId)!;
   } catch (error) {
-    if (error instanceof NoGitWorldError) return { kind: "none" as const };
+    if (isKeiyakuError(error, "no-git-world")) return { kind: "none" as const };
     return { kind: "failed" as const, diagnostic: reason(error) };
   }
 }

@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
 import { deferred as promiseBarrier, temporaryDirectory } from "./support/process.js";
 import assert from "node:assert/strict";
@@ -32,7 +33,7 @@ import { contractId } from "../src/core/facts/types.js";
 import { publishDispatch } from "../src/dispatch/index.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { AkumaWorldScopeError, Akumas, Repo, type WorldRoot } from "../src/index.js";
+import { Akumas, Repo, type WorldRoot } from "../src/index.js";
 import { observeKanshi } from "../src/kanshi/read.js";
 import { observeNamedAddress, resolveNamedAddress } from "../src/library/address.js";
 import { executeWaitAkuma } from "../src/akuma/akuma-wait.js";
@@ -811,7 +812,7 @@ test("Contract wait refuses selectors while cross-World Contract kill refuses be
       akuma: "kei/foreign",
       repo: repoB,
     }),
-    (error: unknown) => error instanceof AkumaWorldScopeError && error.refusal.kind === "akuma-not-in-world",
+    (error: unknown) => isKeiyakuError(error, "akuma-world-scope") && error.refusal?.kind === "akuma-not-in-world",
   );
 });
 

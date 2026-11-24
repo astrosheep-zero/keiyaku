@@ -1,9 +1,7 @@
-import { KeiyakuError, KeiyakuUsageError } from "../../index.js";
-import { errorCategory } from "../../errors.js";
-import { KeiyakuArcDocumentError } from "../../library/keiyaku.js";
+import { isKeiyakuError, errorCategory } from "../../errors.js";
+import { KeiyakuError } from "../../index.js";
 import { classifyVerb } from "../../library/keiyaku-verbs.js";
 import { renderVerb } from "../render/verbs.js";
-import { SettingsError } from "../../settings.js";
 import { resolveInvocationCwd } from "../coordinates.js";
 import { BindDraftError, preserveBindDraft } from "../draft.js";
 import { renderBindDraftReceipt, type RenderableRefusal } from "../render/refusal.js";
@@ -102,9 +100,9 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
     );
   } catch (error) {
     if (error instanceof Error && "executionReceipt" in error) throw error;
-    if (error instanceof KeiyakuUsageError) throw error;
+    if (isKeiyakuError(error, "usage")) throw error;
     // A selected Settings namespace failure is the owner's invalid input, not a bad draft.
-    if (error instanceof KeiyakuError && error.category === "invalid-input" && error.cause instanceof SettingsError)
+    if (error instanceof KeiyakuError && error.category === "invalid-input" && isKeiyakuError(error.cause, "settings"))
       throw error;
     if (errorCategory(error) !== "invalid-input") throw error;
     throw new BindDraftError(
@@ -120,7 +118,7 @@ export async function runContractRequest(request: VerbRequest, runtime: CliRunti
     try {
       return await invokeAndFinish(request, runtime);
     } catch (error) {
-      if (!(error instanceof KeiyakuArcDocumentError)) throw error;
+      if (!isKeiyakuError(error, "arc-document")) throw error;
       const completion = { kind: "threw" as const, error };
       const refusal: RenderableRefusal = { kind: "invalid-document", diagnostic: error.message };
       const disposition = classifyVerb("arc", request.input, completion);

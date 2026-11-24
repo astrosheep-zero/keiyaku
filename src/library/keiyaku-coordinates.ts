@@ -1,23 +1,22 @@
-import { KeiyakuError } from "../errors.js";
+import { KeiyakuError, isKeiyakuError } from "../errors.js";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { World, WorldError, type WorldRoot } from "../world.js";
-import { NoGitWorldError, Repo } from "./repo.js";
+import { World, type WorldRoot } from "../world.js";
+import { Repo } from "./repo.js";
 import type { ContractId } from "../core/facts/types.js";
 
-/** Invalid arc material retains the resolved subject for the process-edge refusal. */
-export class KeiyakuArcDocumentError extends KeiyakuError {
-  constructor(
-    readonly contract: ContractId,
-    cause: Error,
-  ) {
-    super("invalid-input", cause.message, { cause });
-  }
+export function usageError(message: string): KeiyakuError {
+  return new KeiyakuError("invalid-input", message, { code: "usage" });
 }
-export class KeiyakuUsageError extends KeiyakuError {
-  constructor(message: string) {
-    super("invalid-input", message);
+
+declare module "../errors.js" {
+  interface KeiyakuError {
+    readonly contract?: ContractId;
   }
+  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "contract"> {}
+}
+export function arcDocumentError(contract: ContractId, cause: Error): KeiyakuError {
+  return new KeiyakuError("invalid-input", cause.message, { code: "arc-document", cause, contract });
 }
 
 export type InvocationCoordinates = Readonly<{
@@ -29,7 +28,7 @@ export type InvocationCoordinates = Readonly<{
   establishWorld: () => Promise<WorldRoot>;
 }>;
 
-type RepoDiscovery = Readonly<{ kind: "present"; repo: Repo }> | Readonly<{ kind: "absent"; error: NoGitWorldError }>;
+type RepoDiscovery = Readonly<{ kind: "present"; repo: Repo }> | Readonly<{ kind: "absent"; error: KeiyakuError }>;
 
 function contractCoordinates(
   repo: Repo | undefined,
@@ -43,7 +42,7 @@ async function discoverRepo(path: string, gitPath?: string): Promise<RepoDiscove
   try {
     return { kind: "present", repo: await Repo.at(path, { ...(gitPath === undefined ? {} : { gitPath }) }) };
   } catch (error) {
-    if (error instanceof NoGitWorldError) return { kind: "absent", error };
+    if (isKeiyakuError(error, "no-git-world")) return { kind: "absent", error };
     throw error;
   }
 }
@@ -58,13 +57,12 @@ export async function invocationCoordinates(
   }>,
 ): Promise<InvocationCoordinates> {
   const gitPath = input.environment.KEIYAKU_GIT_PATH;
-  if (gitPath !== undefined && gitPath.trim() === "")
-    throw new KeiyakuUsageError("KEIYAKU_GIT_PATH requires a nonblank value");
+  if (gitPath !== undefined && gitPath.trim() === "") throw usageError("KEIYAKU_GIT_PATH requires a nonblank value");
   let cwd: string;
   try {
     cwd = await realpath(input.cwd);
   } catch {
-    throw new KeiyakuUsageError(`invocation cwd is not an existing directory: ${input.cwd}`);
+    throw usageError(`invocation cwd is not an existing directory: ${input.cwd}`);
   }
   const invocation = input.contractWait === true ? undefined : await discoverRepo(cwd, gitPath);
   const selected =
@@ -96,13 +94,13 @@ export async function invocationCoordinates(
         try {
           return await world.establish();
         } catch (error) {
-          if (error instanceof WorldError) throw new KeiyakuUsageError(error.message);
+          if (isKeiyakuError(error, "invalid-world")) throw usageError(error.message);
           throw error;
         }
       },
     };
   } catch (error) {
-    if (error instanceof WorldError) throw new KeiyakuUsageError(error.message);
+    if (isKeiyakuError(error, "invalid-world")) throw usageError(error.message);
     throw error;
   }
 }

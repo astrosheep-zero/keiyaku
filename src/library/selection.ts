@@ -1,8 +1,9 @@
 /** @architectureCompositionRoot */
+import { akumaObservationError, akumaNotBornError } from "../akuma/akuma-errors.js";
+import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
 import type { AkumaId } from "../akuma/identity.js";
 import type { ActivityHistory, ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "../akuma/projection.js";
-import { AkumaNotBornError, AkumaObservationError } from "../akuma/akuma-errors.js";
 import { HeartUnbornError } from "../akuma/heart/facts.js";
 import { AkumaOwner, historyInputSchemas } from "../akuma/akuma-owner.js";
 import { durationSchema, validateTellObservation, validateAkumaInput } from "../akuma/call-input.js";
@@ -27,7 +28,6 @@ import type { DispatchAssociation } from "../akuma/dispatch-association.js";
 import { observeDispatchAssociations } from "../dispatch/index.js";
 import { observeContractAt } from "../git/observe.js";
 import { withGitDecodeChannel } from "../git/read-observation.js";
-import { KeiyakuError } from "../errors.js";
 import type { WorldRoot } from "../world.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import { addressAkuma, addressAkumaSet, type AkumaAddressInput, type AkumaSetAddressInput } from "./address.js";
@@ -95,8 +95,8 @@ export type AkumaHistoryResult =
 type HistorySubject = Pick<AkumaHistoryResult, "akumaId">;
 
 function observationError(id: AkumaStatus["id"], error: unknown): Error {
-  if (error instanceof AkumaNotBornError || error instanceof AkumaObservationError) return error;
-  return new AkumaObservationError(id, error instanceof Error ? error.message : String(error));
+  if (isKeiyakuError(error, "akuma-not-born") || isKeiyakuError(error, "akuma-observation")) return error;
+  return akumaObservationError(id, error instanceof Error ? error.message : String(error));
 }
 
 export async function dispatchAssociations(
@@ -253,7 +253,7 @@ export async function killAkuma(input: AkumaKillInput & Readonly<{ path: WorldRo
     ...(initiator === undefined ? {} : { initiator }),
     ...(callerSignal === undefined ? {} : { signal: callerSignal }),
   }).catch((error: unknown) => {
-    if (error instanceof HeartUnbornError) throw new AkumaNotBornError(error.id);
+    if (error instanceof HeartUnbornError) throw akumaNotBornError(error.id);
     throw error;
   });
 }

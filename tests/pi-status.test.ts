@@ -1,7 +1,8 @@
+import { noGitWorldError } from "../src/git/repository.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { NoGitWorldError, World } from "../src/index.js";
+import { World } from "../src/index.js";
 import { harnessOwner } from "@astrosheep/square";
 import { registerKeiyakuStatus } from "../src/pi/status.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
@@ -100,7 +101,7 @@ test("settled bursts coalesce, replacement fences delayed reads, and failures do
   const callers: unknown[] = [];
   let discoveryFails = false;
   const readers = {
-    repo: async () => { if (discoveryFails) throw new Error("discovery failed"); throw new NoGitWorldError("/outside"); },
+    repo: async () => { if (discoveryFails) throw new Error("discovery failed"); throw noGitWorldError("/outside"); },
     world: async (input: unknown) => { worlds.push(input); return { root: null }; },
     counts: async (_scope: unknown, options: unknown) => { callers.push(options); const read = deferred<unknown>(); reads.push(read); return await read.promise; },
   } as unknown as Readers;

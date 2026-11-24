@@ -1,7 +1,7 @@
 import { projectAkumaBirth } from "./caller.js";
 import { recordPluginDiagnostic } from "./plugin-diagnostic.js";
 import { abortable, abortableDelay } from "./abort.js";
-import { AkumaWorkdirMissingError } from "./akuma-errors.js";
+import { isKeiyakuError, type KeiyakuError } from "../errors.js";
 import { BodySupervisor } from "./body-supervisor.js";
 import { driveTurn } from "./turn-drive.js";
 import {
@@ -472,7 +472,7 @@ async function settleMissingWorkdir(
   paths: AkumaPaths,
   tellId: string,
   signal: AbortSignal,
-  launchFailure: AkumaWorkdirMissingError,
+  launchFailure: KeiyakuError,
 ): Promise<WakeEvidence> {
   const details = [launchFailure.message];
   let leash: HeldAkumaLeash | null = null;
@@ -531,10 +531,9 @@ async function launchForTell(
     if (signal.aborted && error === signal.reason) throw error;
     const end = { diagnostic: diagnostic(error) };
     runtime.witness?.(failedLaunch(end));
-    const evidence =
-      error instanceof AkumaWorkdirMissingError
-        ? await settleMissingWorkdir(paths, tellId, signal, error)
-        : failedLaunch(end, evidencedTellWake(await read()));
+    const evidence = isKeiyakuError(error, "akuma-workdir-missing")
+      ? await settleMissingWorkdir(paths, tellId, signal, error)
+      : failedLaunch(end, evidencedTellWake(await read()));
     runtime.witness?.(evidence);
     return evidence;
   }

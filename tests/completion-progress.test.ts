@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -8,7 +9,6 @@ import {
   type ContractState,
   type JournalEntry,
 } from "../src/core/facts/types.js";
-import { AuthorityCorruptionError } from "../src/core/facts/errors.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { project } from "../src/library/outcome.js";
 import type { AcceptedAdmission } from "../src/protocol/attempt.js";
@@ -81,14 +81,14 @@ test("conflicting identities reject an entire receipt before mutating progress",
   record(progress, leading);
   assert.throws(
     () => progress.recordPublication(leading.state.id, next.state.head!, [...next.facts, conflict]),
-    AuthorityCorruptionError,
+    (error: unknown) => isKeiyakuError(error, "authority-corruption"),
   );
   assert.deepEqual(progress.snapshot().facts, leading.facts);
   assert.equal(progress.head(leading.state.id), leading.state.head);
   const empty = new InvocationAccumulator();
   assert.throws(
     () => empty.recordPublication(leading.state.id, leading.state.head!, [leading.facts[0]!, conflict]),
-    AuthorityCorruptionError,
+    (error: unknown) => isKeiyakuError(error, "authority-corruption"),
   );
   assert.deepEqual(empty.snapshot().facts, []);
 });

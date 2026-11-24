@@ -1,7 +1,8 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { Akumas, Keiyaku, KeiyakuUsageError, World } from "../src/index.js";
+import { Akumas, Keiyaku, World } from "../src/index.js";
 import { harnessOwner, requireOwner } from "@astrosheep/square";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { readHeart, readLatestTurnForBody } from "../src/akuma/heart/index.js";
@@ -18,9 +19,9 @@ isolateUserHome();
 test("host identity admission is synchronous and preserves Square Owner limits", () => {
   const context = { cwd: "/missing-identity-admission", environment: { PI_SESSION_ID: "fallback" } };
   for (const owner of ["   ", "bad\nowner", "\u00e9".repeat(257)]) {
-    assert.throws(() => Keiyaku.for({ ...context, identity: { owner } } as never), KeiyakuUsageError);
+    assert.throws(() => Keiyaku.for({ ...context, identity: { owner } } as never), (error: unknown) => isKeiyakuError(error, "usage"));
   }
-  assert.throws(() => Keiyaku.for({ ...context, identity: {} } as never), KeiyakuUsageError);
+  assert.throws(() => Keiyaku.for({ ...context, identity: {} } as never), (error: unknown) => isKeiyakuError(error, "usage"));
 });
 
 test("session lineage stays native while opaque and agent Owners retain their whole identity", async (t) => {

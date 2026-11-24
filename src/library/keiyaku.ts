@@ -1,4 +1,6 @@
 /** @architectureCompositionRoot */
+import { arcDocumentError, invocationCoordinates, usageError } from "./keiyaku-coordinates.js";
+import { isKeiyakuError, errorCategory } from "../errors.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
 import { parseDuration } from "../duration.js";
@@ -13,7 +15,6 @@ import {
   type VerbProgress,
 } from "./keiyaku-verbs.js";
 import { canonicalBirthCwd } from "../akuma/call-input.js";
-import { WorldError } from "../world.js";
 import { Kanshi, type KanshiRegionSelection } from "../kanshi/index.js";
 import { kanshiStatusSummary } from "../kanshi/counts.js";
 import { Akumas, spawnAkumaAt } from "./akumas.js";
@@ -23,6 +24,7 @@ import type { AskObserver } from "../akuma/akuma-selection-execution.js";
 import { deliveryOwner } from "./keiyaku-attribution.js";
 import { surveilAkuma } from "./selection.js";
 import { akumaCallerFromEnvironment } from "./keiyaku-identity.js";
+import { whoami } from "./keiyaku-identity.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import { Settings } from "../settings.js";
 import { Keis } from "./contract-composition.js";
@@ -32,15 +34,11 @@ import { createKeiHandle } from "./kei.js";
 import { scopeForRepo } from "./repo.js";
 import type { BindOutcome } from "./contract-outcomes.js";
 import { validateArcMarkdown } from "./input.js";
-import { errorCategory } from "../errors.js";
-import { invocationCoordinates, KeiyakuArcDocumentError, KeiyakuUsageError } from "./keiyaku-coordinates.js";
-import { whoami } from "./keiyaku-identity.js";
 import { nukeKeiyaku } from "./nuke.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import * as debt from "./keiyaku-debt.js";
 import { validateAkumaName } from "../identity/normalize.js";
 import { parseSpawnAlias } from "../identity/selector.js";
-export { KeiyakuArcDocumentError, KeiyakuUsageError } from "./keiyaku-coordinates.js";
 
 export type KeiyakuFor = Readonly<{
   cwd: string;
@@ -71,7 +69,7 @@ function mutationProgress<K extends "deliver" | "verify" | "review">(controls: E
 
 function observationTimeout(timeout: string): number {
   const duration = parseDuration(timeout);
-  if (duration.kind !== "parsed") throw new KeiyakuUsageError("invalid timeout duration");
+  if (duration.kind !== "parsed") throw usageError("invalid timeout duration");
   return duration.milliseconds;
 }
 
@@ -89,7 +87,7 @@ export class Keiyaku {
         owner = requireOwner(identity.owner);
         if (!owner.trim()) throw new Error("owner must be nonblank");
       } catch (error) {
-        throw new KeiyakuUsageError(`invalid identity: ${error instanceof Error ? error.message : String(error)}`);
+        throw usageError(`invalid identity: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     this.#input = {
@@ -100,19 +98,16 @@ export class Keiyaku {
   }
 
   static for(input: KeiyakuFor): Keiyaku {
-    if (typeof input?.cwd !== "string" || !isAbsolute(input.cwd))
-      throw new KeiyakuUsageError("cwd must be an absolute string");
+    if (typeof input?.cwd !== "string" || !isAbsolute(input.cwd)) throw usageError("cwd must be an absolute string");
     if (
       typeof input.environment !== "object" ||
       input.environment === null ||
       Array.isArray(input.environment) ||
       Object.values(input.environment).some((value) => value !== undefined && typeof value !== "string")
     )
-      throw new KeiyakuUsageError("environment must be a string record");
-    if (input.home !== undefined && typeof input.home !== "string")
-      throw new KeiyakuUsageError("home must be a string");
-    if (input.repo !== undefined && typeof input.repo !== "string")
-      throw new KeiyakuUsageError("repo must be a string");
+      throw usageError("environment must be a string record");
+    if (input.home !== undefined && typeof input.home !== "string") throw usageError("home must be a string");
+    if (input.repo !== undefined && typeof input.repo !== "string") throw usageError("repo must be a string");
     return new Keiyaku(input);
   }
 
@@ -122,7 +117,7 @@ export class Keiyaku {
     try {
       parsed = verbs[name].input.parse(input) as ParsedInput<K>;
     } catch (error) {
-      if (error instanceof ZodError) throw new KeiyakuUsageError(error.message);
+      if (error instanceof ZodError) throw usageError(error.message);
       throw error;
     }
     const observe = run?.observe;
@@ -174,7 +169,7 @@ export class Keiyaku {
       try {
         validateArcMarkdown(input.body);
       } catch (error) {
-        if (errorCategory(error) === "invalid-input") throw new KeiyakuArcDocumentError(selected.id, error as Error);
+        if (errorCategory(error) === "invalid-input") throw arcDocumentError(selected.id, error as Error);
         throw error;
       }
       return await selected.contract.arc(input);
@@ -285,9 +280,9 @@ export class Keiyaku {
       ),
     surveil: async ({ akuma, off }, controls) => {
       const owner = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
-      if (owner === undefined) throw new KeiyakuUsageError("surveillance requires an attributable invocation owner");
+      if (owner === undefined) throw usageError("surveillance requires an attributable invocation owner");
       const at = await this.#coordinates("none");
-      if (at.world === null) throw new KeiyakuUsageError("no Keiyaku world contains the invocation cwd");
+      if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
       return await surveilAkuma(at.world, akuma, owner, off === true, controls.signal);
     },
     kill: async (input, controls) => {
@@ -304,8 +299,8 @@ export class Keiyaku {
       const hasContracts = selectors.some((selector) => selector.startsWith("kei/"));
       const contractOnly = selectors.every((selector) => selector.startsWith("kei/"));
       const at = await this.#coordinates(hasContracts ? "required" : "optional", contractOnly);
-      if (hasContracts && at.repo === undefined) throw new KeiyakuUsageError("Contract wait requires a repository");
-      if (!contractOnly && at.world === null) throw new KeiyakuUsageError("Akuma wait requires a World");
+      if (hasContracts && at.repo === undefined) throw usageError("Contract wait requires a repository");
+      if (!contractOnly && at.world === null) throw usageError("Akuma wait requires a World");
       return await waitInvocation({
         selectors,
         ...input,
@@ -323,7 +318,7 @@ export class Keiyaku {
       };
       if (selector.startsWith("kei/")) {
         const at = await this.#coordinates("required");
-        if (at.repo === undefined) throw new KeiyakuUsageError("this command requires a resolved Repo");
+        if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
         const library = Keis.of(at.repo);
         return await library.kei(this.#fullId(library, selector)).history(item === undefined ? page : { item });
       }
@@ -340,11 +335,11 @@ export class Keiyaku {
       try {
         caller = await this.#caller();
       } catch (error) {
-        if (error instanceof WorldError) throw new KeiyakuUsageError(error.message);
+        if (isKeiyakuError(error, "invalid-world")) throw usageError(error.message);
         throw error;
       }
       if (caller?.kind !== "akuma")
-        throw new KeiyakuUsageError(
+        throw usageError(
           this.#input.identity === undefined
             ? "report requires explicit KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD"
             : "report requires explicit Akuma execution identity",
@@ -360,7 +355,7 @@ export class Keiyaku {
     },
     nuke: async (input) => {
       const at = await this.#coordinates("none");
-      if (at.world === null) throw new KeiyakuUsageError("no Keiyaku world contains the invocation cwd");
+      if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
       return await nukeKeiyaku({ world: at.world, ...input });
     },
     kanshi: async () => {
@@ -377,20 +372,20 @@ export class Keiyaku {
           }).id
         : selector;
       if (id.startsWith("aku/")) {
-        if (at.world === null) throw new KeiyakuUsageError("no Keiyaku world contains the invocation cwd");
+        if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
         return Akumas.of(at.world).status({
           akuma: id,
           ...(at.repo === undefined ? {} : { repo: at.repo }),
         });
       }
-      if (at.repo === undefined) throw new KeiyakuUsageError("this command requires a resolved Repo");
+      if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
       const report = await Kanshi.of({ world: at.world, repo: at.repo }).contract(contractId(id));
       if (report.kind === "contract-absent") throw new Error("Contract observation with a Repo cannot be absent");
       return report;
     },
     region: async (input) => {
       const at = await this.#coordinates("required");
-      if (at.repo === undefined) throw new KeiyakuUsageError("this command requires a resolved Repo");
+      if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
       const repo = at.repo;
       const selected: KanshiRegionSelection =
         input.paths !== undefined
@@ -497,7 +492,7 @@ export class Keiyaku {
 
   async #keis() {
     const at = await this.#coordinates("required");
-    if (at.repo === undefined) throw new KeiyakuUsageError("this command requires a resolved Repo");
+    if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
     const configuration = await this.#settings(at.world);
     const composition = captureLocalContractComposition({ settings: configuration });
     return {
@@ -513,7 +508,7 @@ export class Keiyaku {
       library.kei(value as ContractId);
       return value as ContractId;
     } catch (error) {
-      throw new KeiyakuUsageError(error instanceof Error ? error.message : String(error));
+      throw usageError(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -523,19 +518,19 @@ export class Keiyaku {
     const refusal = result.refusal;
     switch (refusal.kind) {
       case "invalid-selector":
-        throw new KeiyakuUsageError(refusal.diagnostic);
+        throw usageError(refusal.diagnostic);
       case "redundant-short-selector":
-        throw new KeiyakuUsageError(`redundant short contract selector: ${refusal.selector}`);
+        throw usageError(`redundant short contract selector: ${refusal.selector}`);
       case "unknown-short-selector":
-        throw new KeiyakuUsageError(`unknown contract selector: ${refusal.selector}`);
+        throw usageError(`unknown contract selector: ${refusal.selector}`);
       case "ambiguous-selector":
-        throw new KeiyakuUsageError(
+        throw usageError(
           "selector" in refusal
             ? `ambiguous contract selector: ${refusal.selector}`
             : "ambiguous managed worktree contract selector",
         );
       case "no-contextual-match":
-        throw new KeiyakuUsageError("an explicit full or @ contract selector is required outside a managed worktree");
+        throw usageError("an explicit full or @ contract selector is required outside a managed worktree");
     }
   }
 
@@ -551,7 +546,7 @@ export class Keiyaku {
 
   async #akumas(use: "optional" | "required" = "optional") {
     const at = await this.#coordinates(use);
-    if (at.world === null) throw new KeiyakuUsageError("no Keiyaku world contains the invocation cwd");
+    if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
     return { at, akumas: Akumas.of(at.world) };
   }
 
@@ -595,10 +590,10 @@ export class Keiyaku {
     try {
       caller = await this.#caller();
     } catch (error) {
-      throw new KeiyakuUsageError(error instanceof Error ? error.message : String(error));
+      throw usageError(error instanceof Error ? error.message : String(error));
     }
     if (caller === undefined) {
-      throw new KeiyakuUsageError(
+      throw usageError(
         "listing the caller's own Akumas requires a caller identity; set KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD or run inside a calling host",
       );
     }

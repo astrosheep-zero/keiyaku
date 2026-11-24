@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import { temporaryDirectory } from "./support/process.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -7,7 +8,6 @@ import test from "node:test";
 import { moveAlias, readAliases } from "../src/alias/index.js";
 import { parseAkumaId, type AkumaId } from "../src/akuma/identity.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
-import { AuthorityCorruptionError } from "../src/core/facts/errors.js";
 import { contractId } from "../src/core/facts/types.js";
 import { observeDispatchAssociations, publishDispatch, readDispatch, readDispatches } from "../src/dispatch/index.js";
 import { Akumas, Repo, World } from "../src/index.js";
@@ -138,7 +138,7 @@ test("Alias corruption is visible instead of becoming an empty authority", async
   const directory = join(world, ".keiyaku", "akuma");
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, "alias.json"), '{"version":1,"aliases":{"@bad":"not-an-aku"}}\n');
-  await assert.rejects(readAliases(world), AuthorityCorruptionError);
+  await assert.rejects(readAliases(world), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
 });
 
 function dispatchPathFor(akumaId: AkumaId): string {
@@ -188,12 +188,12 @@ test("Contract member selection and complete Dispatch reads reject an unrelated 
     unrelated,
     `${JSON.stringify({ akuId: unrelated, contractId: "kei/unrelated", dispatchedAt: "2026-08-09T00:00:00.000Z" })}\n`,
   );
-  await assert.rejects(readDispatches(repository), AuthorityCorruptionError);
+  await assert.rejects(readDispatches(repository), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
   const before = await Akumas.of(world).status({ akuma: born.id });
   assert.ok(before.kind === "akuma");
   await assert.rejects(
     Akumas.of(world).kill({ akuma: owner, repo: await Repo.at(raw.path) }),
-    AuthorityCorruptionError,
+    (error: unknown) => isKeiyakuError(error, "authority-corruption"),
   );
   const after = await Akumas.of(world).status({ akuma: born.id });
   assert.ok(after.kind === "akuma");
@@ -233,7 +233,7 @@ test("one malformed requested Dispatch fact fails only its own association", asy
   }
   await overwriteDispatchFact(repository, second, '{"akumaId":"aku/worker/00000002","contractId":"kei/x"}\n');
 
-  await assert.rejects(readDispatches(repository), AuthorityCorruptionError);
+  await assert.rejects(readDispatches(repository), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
   const associations = await observeDispatchAssociations(repository, [first, second, third]);
   assert.deepEqual(associations.get(first), { kind: "associated", contractId: owner });
   assert.deepEqual(associations.get(third), { kind: "associated", contractId: owner });

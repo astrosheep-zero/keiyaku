@@ -1,6 +1,6 @@
+import { akumaNotBornError } from "./akuma-errors.js";
 import { isDeepStrictEqual } from "node:util";
 import { abortableDelay } from "./abort.js";
-import { AkumaNotBornError } from "./akuma-errors.js";
 import { OBSERVATION_POLL_MS, type OutcomeObserver } from "./akuma-observe.js";
 import { createTimelineReader } from "./heart/index.js";
 import type { AkumaId, AkumaPaths } from "./identity.js";
@@ -65,7 +65,7 @@ async function* observeTimeline(
       const read = await reader.read(signal);
       signal.throwIfAborted();
       if (read.changed) {
-        if (!read.born) throw new AkumaNotBornError(id);
+        if (!read.born) throw akumaNotBornError(id);
         const { rows, lowestRetained, highest } = read.slice;
         const snapshot = selectHistory(
           { rows: rows.map(projectFact), lowestRetained, highest },

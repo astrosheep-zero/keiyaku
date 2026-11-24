@@ -1,3 +1,4 @@
+import { authorityCorruptionError } from "./errors.js";
 import type {
   AbandonedData,
   AmendData,
@@ -12,8 +13,6 @@ import type {
   JournalEntry,
   DependencyKeySet,
 } from "./types.js";
-import { parseDependencyKeySet } from "../subject.js";
-import { AuthorityCorruptionError } from "./errors.js";
 import {
   changeId,
   contractId,
@@ -24,6 +23,7 @@ import {
   requirementId,
   snapshotId,
 } from "./types.js";
+import { parseDependencyKeySet } from "../subject.js";
 
 type RecordValue = Record<string, unknown>;
 
@@ -43,7 +43,7 @@ function isRecord(value: unknown): value is RecordValue {
 }
 
 function fail(path: string, message: string): never {
-  throw new AuthorityCorruptionError(`${path}: ${message}`);
+  throw authorityCorruptionError(`${path}: ${message}`);
 }
 
 function requireRecord(value: unknown, path: string): RecordValue {
@@ -281,7 +281,7 @@ export function validateEntry(value: unknown): JournalEntry {
   requireKeys(object, ["v", "kind", "contract", "entry", "at", "data"], "entry");
   const kind = object.kind;
   if (typeof kind !== "string" || !Object.hasOwn(VERSION_BY_KIND, kind)) {
-    throw new AuthorityCorruptionError(`unknown journal entry kind: ${String(kind)}`);
+    throw authorityCorruptionError(`unknown journal entry kind: ${String(kind)}`);
   }
   const expectedVersion = VERSION_BY_KIND[kind as keyof typeof VERSION_BY_KIND];
   if (object.v !== expectedVersion) fail("entry.v", `expected version ${expectedVersion} for ${kind}`);
@@ -304,7 +304,7 @@ function canonicalValue(value: unknown): string {
   if (value === null) return "null";
   if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new AuthorityCorruptionError("canonical JSON cannot encode a non-finite number");
+    if (!Number.isFinite(value)) throw authorityCorruptionError("canonical JSON cannot encode a non-finite number");
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) return `[${value.map(canonicalValue).join(",")}]`;
@@ -312,7 +312,7 @@ function canonicalValue(value: unknown): string {
     const keys = Object.keys(value).sort((left, right) => Buffer.from(left).compare(Buffer.from(right)));
     return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalValue(value[key])}`).join(",")}}`;
   }
-  throw new AuthorityCorruptionError("canonical JSON accepts only JSON values");
+  throw authorityCorruptionError("canonical JSON accepts only JSON values");
 }
 
 export function encodeEntry(entry: JournalEntry): string {
@@ -321,20 +321,20 @@ export function encodeEntry(entry: JournalEntry): string {
 }
 
 function decodeEntry(body: string): JournalEntry {
-  if (body.length === 0) throw new AuthorityCorruptionError("journal entry cannot be empty");
+  if (body.length === 0) throw authorityCorruptionError("journal entry cannot be empty");
   let value: unknown;
   try {
     value = JSON.parse(body) as unknown;
   } catch (error) {
-    throw new AuthorityCorruptionError("journal entry is not valid JSON", { cause: error });
+    throw authorityCorruptionError("journal entry is not valid JSON", { cause: error });
   }
-  if (canonicalValue(value) !== body) throw new AuthorityCorruptionError("journal entry is not canonical");
+  if (canonicalValue(value) !== body) throw authorityCorruptionError("journal entry is not canonical");
   return validateEntry(value);
 }
 
 export function decodeJournal(journal: string): JournalEntry[] {
   if (journal.length === 0) return [];
   if (journal.includes("\r") || !journal.endsWith("\n"))
-    throw new AuthorityCorruptionError("journal must use LF lines and end with LF");
+    throw authorityCorruptionError("journal must use LF lines and end with LF");
   return journal.slice(0, -1).split("\n").map(decodeEntry);
 }

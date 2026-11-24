@@ -1,10 +1,10 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { renameSync, unlinkSync } from "node:fs";
 import { Akumas, type AkumaStreamSnapshot } from "../src/index.js";
-import { AkumaNotBornError } from "../src/akuma/akuma-errors.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import {
   appendActivity,
@@ -418,7 +418,7 @@ test("an unborn identity fails with the existing unborn error", async (context) 
   const akuma = Akumas.of(await World.at(root)).akuma(allocated.id);
   await assert.rejects(
     pull(akuma.stream()[Symbol.asyncIterator](), "the unborn refusal"),
-    (error: unknown) => error instanceof AkumaNotBornError,
+    (error: unknown) => isKeiyakuError(error, "akuma-not-born"),
   );
 });
 

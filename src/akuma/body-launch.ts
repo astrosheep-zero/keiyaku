@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import { abortableDelay } from "./abort.js";
-import { AkumaWorkdirMissingError } from "./akuma-errors.js";
+import { akumaWorkdirMissingError } from "./akuma-errors.js";
 import type { Soul } from "./heart/index.js";
 import { akumaPathsSchema, type AkumaId, type AkumaPaths } from "./identity.js";
 import { decodeSoulSeed } from "./heart/soul.js";
@@ -86,7 +86,7 @@ export async function diagnoseLaunchFailure(
           ? `waking process executable ${executable} no longer exists; re-enter with a live runtime`
           : `cannot observe executable ${executable}: ${diagnostic(program.cause)}`;
     if (directory === "absent") {
-      if (wake) return new AkumaWorkdirMissingError(akumaId, cwd, options, executableDiagnostic);
+      if (wake) return akumaWorkdirMissingError(akumaId, cwd, options, executableDiagnostic);
       detail.push(`frozen execution directory ${cwd} no longer exists`);
     } else if (directory !== "present") {
       detail.push(`cannot observe frozen execution directory ${cwd}: ${diagnostic(directory.cause)}`);

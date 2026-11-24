@@ -1,4 +1,5 @@
-import { AkumaNotBornError, AkumaObservationError } from "./akuma-errors.js";
+import { akumaNotBornError, akumaObservationError } from "./akuma-errors.js";
+
 import { readSoul } from "./heart/index.js";
 import { HeartNeedsUpgradeError } from "./heart/schema.js";
 import { pathsForAkumaId, type AkumaId } from "./identity.js";
@@ -30,7 +31,7 @@ export async function akumaAddressability(worldPath: WorldRoot, id: AkumaId): Pr
  */
 export async function requireBornAkuma(worldPath: WorldRoot, id: AkumaId, forWrite = false): Promise<void> {
   const addressability = await akumaAddressability(worldPath, id);
-  if (addressability.kind === "absent") throw new AkumaNotBornError(id);
+  if (addressability.kind === "absent") throw akumaNotBornError(id);
   if ("reason" in addressability && !(forWrite && addressability.kind === "needs-upgrade"))
-    throw new AkumaObservationError(id, addressability.reason);
+    throw akumaObservationError(id, addressability.reason);
 }

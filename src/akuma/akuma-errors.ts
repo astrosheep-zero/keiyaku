@@ -21,75 +21,44 @@ declare module "../errors.js" {
   interface KeiyakuError {
     readonly kill?: readonly KillAdmission[];
     readonly frozenWorkdir?: Readonly<{ id: AkumaId; cwd: string }>;
+    readonly id?: AkumaId;
+    readonly diagnostic?: string;
+    readonly answer?: string;
   }
+  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "kill" | "frozenWorkdir" | "id" | "diagnostic" | "answer"> {}
 }
 
-export class AkumaKillError extends KeiyakuError {
-  declare readonly kill: readonly KillAdmission[];
-
-  constructor(reason: unknown, members: readonly KillAdmission[], signal?: AbortSignal) {
-    super(errorCategory(reason, signal), reason instanceof Error ? reason.message : String(reason), { cause: reason });
-    Object.defineProperty(this, "kill", {
-      value: Object.freeze(members.map((member) => Object.freeze({ ...member }))),
-      enumerable: true,
-    });
-  }
+export function akumaKillError(reason: unknown, members: readonly KillAdmission[], signal?: AbortSignal): KeiyakuError {
+  return new KeiyakuError(errorCategory(reason, signal), reason instanceof Error ? reason.message : String(reason), {
+    code: "akuma-kill",
+    cause: reason,
+    kill: Object.freeze(members.map((member) => Object.freeze({ ...member }))),
+  });
 }
-
-export { AkumaBusyError } from "./heart/facts.js";
-
-export class AkumaNotBornError extends KeiyakuError {
-  readonly kind = "akuma-not-born";
-  constructor(readonly id: AkumaId) {
-    super("internal", `Akuma ${id} is not born`);
-  }
+export function akumaNotBornError(id: AkumaId): KeiyakuError {
+  return new KeiyakuError("internal", `Akuma ${id} is not born`, { code: "akuma-not-born", id });
 }
-
-export class AkumaWorkdirMissingError extends KeiyakuError {
-  readonly kind = "akuma-workdir-missing";
-  readonly code = "ENOENT";
-  declare readonly frozenWorkdir: NonNullable<KeiyakuError["frozenWorkdir"]>;
-
-  constructor(
-    readonly id: AkumaId,
-    readonly cwd: string,
-    options?: ErrorOptions,
-    executableDiagnostic?: string,
-  ) {
-    super(
-      "internal",
-      `Cannot wake ${id}: frozen execution directory ${cwd} no longer exists` +
-        (executableDiagnostic === undefined ? "" : `; ${executableDiagnostic}`) +
-        "; an accepted or abandoned Contract may have retired the worktree. Spawn a fresh Akuma in a live workdir.",
-      options,
-    );
-    Object.defineProperty(this, "frozenWorkdir", { value: Object.freeze({ id, cwd }), enumerable: true });
-  }
+export function akumaWorkdirMissingError(
+  id: AkumaId,
+  cwd: string,
+  options?: ErrorOptions,
+  executableDiagnostic?: string,
+): KeiyakuError {
+  return new KeiyakuError(
+    "internal",
+    `Cannot wake ${id}: frozen execution directory ${cwd} no longer exists` +
+      (executableDiagnostic === undefined ? "" : `; ${executableDiagnostic}`) +
+      "; an accepted or abandoned Contract may have retired the worktree. Spawn a fresh Akuma in a live workdir.",
+    { ...options, code: "akuma-workdir-missing", frozenWorkdir: { id, cwd } },
+  );
 }
-
-export class AkumaObservationError extends KeiyakuError {
-  readonly kind = "akuma-observation";
-  constructor(
-    readonly id: AkumaId,
-    readonly diagnostic: string,
-  ) {
-    super("internal", `Akuma ${id} observation failed: ${diagnostic}`);
-  }
+export function akumaProviderError(diagnostic: string): KeiyakuError {
+  return new KeiyakuError("internal", diagnostic, { code: "akuma-provider", diagnostic });
 }
-
-export class AkumaDecodeError extends KeiyakuError {
-  readonly kind = "akuma-decode";
-  constructor(
-    readonly diagnostic: string,
-    readonly answer?: string,
-  ) {
-    super("internal", diagnostic);
-  }
-}
-
-export class AkumaProviderError extends KeiyakuError {
-  readonly kind = "akuma-provider";
-  constructor(readonly diagnostic: string) {
-    super("internal", diagnostic);
-  }
+export function akumaObservationError(id: AkumaId, diagnostic: string): KeiyakuError {
+  return new KeiyakuError("internal", `Akuma ${id} observation failed: ${diagnostic}`, {
+    code: "akuma-observation",
+    id,
+    diagnostic,
+  });
 }

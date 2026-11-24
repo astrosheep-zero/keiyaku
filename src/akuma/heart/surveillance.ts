@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
-  HeartAuthorityCorruptionError,
   surveillanceFactSchema,
   type SurveillanceAudience,
   type SurveillanceFact,
+  heartCorruptionError,
 } from "./facts.js";
 
 export function observeSurveillance(read: () => readonly string[]): SurveillanceAudience {
@@ -87,7 +87,7 @@ export function surveillanceFactsAt(heart: DatabaseSync, sequences: string): rea
     .map(({ sequence, owner, off, at }) => {
       const fact = surveillanceFactSchema.safeParse({ kind: "surveillance", sequence, owner, off: off === 1, at });
       if (!fact.success)
-        throw new HeartAuthorityCorruptionError(`Invalid surveillance fact ${String(sequence)}`, { cause: fact.error });
+        throw heartCorruptionError(`Invalid surveillance fact ${String(sequence)}`, { cause: fact.error });
       return fact.data;
     });
 }

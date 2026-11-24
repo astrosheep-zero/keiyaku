@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../errors.js";
 import type { DebtId } from "../debt/identity.js";
 import type { ContractId, ContractState } from "../core/facts/types.js";
 import {
@@ -8,7 +9,6 @@ import {
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { GitPlumbingError, type GitRepository } from "../git/process.js";
 import { SqliteTransactionLockError, type HeldSqliteTransactionLock } from "../coordination/sqlite-transaction-lock.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { settleDebt, type SettledDebtResult } from "../debt/operations.js";
 import { observeDebtHolder, publishDebtHolderRelease, type DebtHolder } from "./holder.js";
 import { acquireDebtSettlementFence } from "./fence.js";
@@ -37,7 +37,7 @@ function operational(error: unknown): error is Error {
   return (
     error instanceof Error &&
     !(
-      error instanceof AuthorityCorruptionError ||
+      isKeiyakuError(error, "authority-corruption") ||
       error instanceof TypeError ||
       error instanceof RangeError ||
       error instanceof ReferenceError ||

@@ -1,7 +1,7 @@
+import { isKeiyakuError } from "../errors.js";
 import { z } from "zod";
 import { boundedDiagnostic as diagnostic } from "../settings.js";
 import type { WorldRoot } from "../world.js";
-import { AkumaNotBornError } from "./akuma-errors.js";
 import {
   createLiveStatusReader,
   waitComplete,
@@ -108,7 +108,7 @@ function unavailableWaitMember(
 ): AkumaWaitItem | undefined {
   if (outcome === undefined && lastActivityAt === undefined) {
     if (stopped) return undefined;
-    if (error instanceof AkumaNotBornError) return { state: "missing", akuma };
+    if (isKeiyakuError(error, "akuma-not-born")) return { state: "missing", akuma };
   }
   return {
     state: "unavailable",

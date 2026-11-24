@@ -1,6 +1,6 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AuthorityCorruptionError } from "../src/core/facts/errors.js";
 import { decodeJournal } from "../src/core/facts/codec.js";
 import { contractId, documentKey, entryUlid, snapshotId } from "../src/core/facts/types.js";
 import { assertExplicitRepoUse, CliUsageError, parseArgv, type ParsedCommand } from "../src/cli/parse.js";
@@ -39,7 +39,7 @@ test("persisted removed workspace bytes are authority corruption", () => {
       },
     },
   };
-  assert.throws(() => decodeJournal(`${JSON.stringify(bind)}\n`), AuthorityCorruptionError);
+  assert.throws(() => decodeJournal(`${JSON.stringify(bind)}\n`), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
 });
 
 test("global coordinates are independent of command position", () => {

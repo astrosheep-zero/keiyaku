@@ -1,5 +1,5 @@
+import { heartCorruptionError } from "./facts.js";
 import type { DatabaseSync } from "node:sqlite";
-import { HeartAuthorityCorruptionError } from "./facts.js";
 
 const HEART_SCHEMA_VERSION = 33n;
 const LEASH_SCHEMA_VERSION = 4;
@@ -25,7 +25,7 @@ export function checkHeartSchema(
   const version = heartSchemaVersion(database);
   if (version === HEART_SCHEMA_VERSION) return undefined;
   if (version === undefined || version < 1n)
-    throw new HeartAuthorityCorruptionError(`Akuma heart schema version is corrupt: ${path}`);
+    throw heartCorruptionError(`Akuma heart schema version is corrupt: ${path}`);
   const diagnostic = `Akuma heart schema version must be ${HEART_SCHEMA_VERSION}; found ${version}: ${path}`;
   if (version === 31n || version === 32n) {
     if (allowUpgrade) return version;

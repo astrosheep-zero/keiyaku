@@ -1,8 +1,7 @@
+import { usageError } from "../../library/keiyaku-coordinates.js";
+import { isKeiyakuError } from "../../errors.js";
 import { resolve } from "node:path";
-import { AkumaNotBornError, AkumaObservationError } from "../../akuma/akuma-errors.js";
-import { AkumaNameError } from "../../akuma/archetype.js";
 import type { ContractId } from "../../index.js";
-import { AkumaAddressError, AkumaWorldScopeError } from "../../library/address.js";
 import { Keiyaku, type KeiyakuFor } from "../../library/keiyaku.js";
 import {
   classifyVerb,
@@ -12,7 +11,6 @@ import {
   type VerbName,
   type VerbOutput,
 } from "../../library/keiyaku-verbs.js";
-import { KeiyakuUsageError } from "../../library/keiyaku-coordinates.js";
 import { modelCoordinates, modelToolOutput } from "../../library/model-tools.js";
 import { KeiyakuError, projectFailure, type FailureProjection } from "../../library/outcome.js";
 import { akumaWaitMemberText, historyText, killResultText, snapshotText, tellText } from "./akuma-activity.js";
@@ -85,34 +83,42 @@ function actionFailure(
   return undefined;
 }
 
-function thrown(name: string, error: unknown, context: RenderVerbContext, input: VerbInput<VerbName>): string {
-  const failure = context.failure ?? projectFailure(error);
-  const action = actionFailure(name, failure, input, context);
-  if (action !== undefined) return action;
-  if (error instanceof AkumaNotBornError)
+function akumaFailure(name: string, error: unknown, context: RenderVerbContext): string | undefined {
+  if (isKeiyakuError(error, "akuma-not-born") && error.id !== undefined)
     return renderStructuredRefusal(name, "Akuma not found", [`id  ${safeText(error.id)}`]);
-  if (error instanceof AkumaAddressError) {
+  if (
+    isKeiyakuError(error, "akuma-address") &&
+    error.refusal !== undefined &&
+    error.refusal.kind !== "akuma-not-in-world"
+  ) {
     const refusal = error.refusal;
     return refusal.kind === "akuma-alias-not-found"
       ? renderStructuredRefusal(name, "Akuma alias not found", [`alias  ${safeText(refusal.alias)}`])
       : renderStructuredRefusal(name, "invalid Akuma address", [`selector  ${safeText(refusal.selector)}`]);
   }
-  if (error instanceof AkumaWorldScopeError) {
+  if (isKeiyakuError(error, "akuma-world-scope") && error.refusal?.kind === "akuma-not-in-world") {
     return renderStructuredRefusal(name, "Akuma not in this World", [
       `ids  ${error.refusal.ids.map(safeText).join(" · ")}`,
       `world  ${safeText(error.refusal.world)}`,
     ]);
   }
-  if (error instanceof AkumaObservationError)
+  if (isKeiyakuError(error, "akuma-observation") && error.id !== undefined && error.diagnostic !== undefined)
     return `× Akuma observation failed  ${safeText(error.id)} — ${safeText(error.diagnostic)}`;
-  if (name === "spawn" && error instanceof AkumaNameError) {
+  if (name === "spawn" && isKeiyakuError(error, "akuma-name") && error.searched !== undefined) {
     const available = error.next === undefined ? undefined : formatNextCall(error.next, context);
     return renderStructuredRefusal("spawn", `${error.absent ? "Akuma not found" : error.reason} · ${error.akumaName}`, [
       ...error.searched.map((path) => `searched  ${path}`),
       ...(available === undefined ? [] : [`available  ${available}`]),
     ]);
   }
-  if (error instanceof KeiyakuUsageError) return failure.diagnostic;
+  return undefined;
+}
+
+function thrown(name: string, error: unknown, context: RenderVerbContext, input: VerbInput<VerbName>): string {
+  const failure = context.failure ?? projectFailure(error);
+  const action = actionFailure(name, failure, input, context) ?? akumaFailure(name, error, context);
+  if (action !== undefined) return action;
+  if (isKeiyakuError(error, "usage")) return failure.diagnostic;
   if (error instanceof KeiyakuError && error.outcome?.kind === "world")
     return resetFailureLines(name, error.outcome, failure).join("\n");
   return `× ${name} failed\n  reason  ${safeText(failure.diagnostic)}`;
@@ -358,7 +364,7 @@ export async function callModelTool(
       ...(cwd === undefined ? {} : { cwd }),
       ...(repo === undefined ? {} : { repo }),
     });
-    if (!parsed.success) throw new KeiyakuUsageError(parsed.error.message);
+    if (!parsed.success) throw usageError(parsed.error.message);
     const coordinates = { ...parsed.data, cwd: resolve(invocation.cwd, parsed.data.cwd ?? ".") };
     if (name === "wait") recoveryCoordinates = coordinates;
     const value = await Keiyaku.for({ ...invocation, ...coordinates }).run(

@@ -1,9 +1,11 @@
+import { authorityCorruptionError } from "../src/core/facts/errors.js";
+import { isKeiyakuError } from "../src/errors.js";
 import { accepted, present } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import test, { describe } from "node:test";
 import { join } from "node:path";
-import { AuthorityCorruptionError, KeiyakuError, Keis, Repo } from "../src/index.js";
+import { KeiyakuError, Keis, Repo } from "../src/index.js";
 import { SqliteTransactionLockError } from "../src/coordination/sqlite-transaction-lock.js";
 import { admit } from "../src/git/admission.js";
 import {
@@ -117,7 +119,7 @@ async function boundObservedContract(repository: TestGitRepository) {
 test("ordinary protocol bind preserves both admission and SQLite retirement failures", async () => {
   const git = await repositoryAt(repositoryWithHead().path);
   const lock = privateStatePublicationSeatPath(git);
-  const primary = new AuthorityCorruptionError("cannot decode bind companion", {
+  const primary = authorityCorruptionError("cannot decode bind companion", {
     cause: new SyntaxError("malformed companion bytes"),
   });
   const closeFailure = new Error("independent protocol seat close failure");
@@ -270,14 +272,14 @@ describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
     await assert.rejects(
       () => withGitDecodeChannel(git, (channel) => observeContractsAt(git, channel, [id])),
       (error: unknown) =>
-        error instanceof AuthorityCorruptionError && /journal entry is not canonical/.test(error.message),
+        isKeiyakuError(error, "authority-corruption") && /journal entry is not canonical/.test(error.message),
     );
     await assert.rejects(
       () => Keis.of(repo).reconcile({ contract: id }),
       (error: unknown) =>
         error instanceof KeiyakuError &&
         error.category === "authority-corruption" &&
-        error.cause instanceof AuthorityCorruptionError &&
+        isKeiyakuError(error.cause, "authority-corruption") &&
         /journal entry is not canonical/.test(error.message),
     );
   });

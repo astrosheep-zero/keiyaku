@@ -50,8 +50,6 @@ import {
   type AkumaWaitResult,
 } from "./selection.js";
 
-export { AkumaAddressError, AkumaWorldScopeError } from "./address.js";
-
 export type { AkumaAddressInput } from "./address.js";
 export type { ForkInput, SpawnInput } from "./akuma-creation.js";
 export type { AkumaAskInput, AkumaHistoryInput, AkumaKillInput, AkumaTellInput, AkumaWaitInput } from "./selection.js";

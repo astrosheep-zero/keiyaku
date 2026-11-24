@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import fsPromises, { readFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { deferred as promiseBarrier } from "./support/process.js";
 import { debtAuthorityFile, debtDocument, writeDebtAuthority } from "./support/debt.js";
-import { DebtAuthorityCorruptionError } from "../src/debt/document.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
 import { Debts, observeRecentDebtStatus } from "../src/debt/index.js";
 import { nukeDebt } from "../src/debt/operations.js";
@@ -141,7 +141,7 @@ test("complete Debt reads drain before reporting the first canonical authority f
         const error = await pending;
         assert.equal(completed, ids.length);
         if (corrupt) {
-          assert.ok(error instanceof DebtAuthorityCorruptionError);
+          assert.ok(isKeiyakuError(error, "debt-authority-corruption"));
           assert.equal(error.message, "debt document must begin with YAML front matter");
         } else assert.equal(error, earlyError);
       } finally {

@@ -1,10 +1,10 @@
+import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { z } from "zod";
 import { boundedListLimit } from "../bounded-list.js";
-import { KeiyakuError } from "../errors.js";
 import { validateAkumaName } from "../identity/normalize.js";
 import type { Settings } from "../settings.js";
 import { providerOptionsSchema, providerRecipeSchema, type ProviderExecution } from "./provider-recipe.js";
@@ -30,20 +30,32 @@ export type AkumaNameCatalogInput = Readonly<{
   limit?: number;
 }>;
 
-export class AkumaNameError extends KeiyakuError {
-  readonly kind = "akuma-name";
-  constructor(
-    readonly akumaName: string,
-    readonly searched: readonly string[],
-    readonly reason: string,
-    readonly absent = false,
-    cause?: unknown,
-  ) {
-    super(absent ? "invalid-input" : "internal", `\`${akumaName}\` ${reason}`, {
-      ...(absent ? { next: { verb: "ls", input: { selector: "aku/" } } as const } : {}),
-      ...(cause === undefined ? {} : { cause }),
-    });
+declare module "../errors.js" {
+  interface KeiyakuError {
+    readonly akumaName?: string;
+    readonly searched?: readonly string[];
+    readonly reason?: string;
+    readonly absent?: boolean;
   }
+  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "akumaName" | "searched" | "reason" | "absent"> {}
+}
+
+export function akumaNameError(
+  akumaName: string,
+  searched: readonly string[],
+  reason: string,
+  absent = false,
+  cause?: unknown,
+): KeiyakuError {
+  return new KeiyakuError(absent ? "invalid-input" : "internal", `\`${akumaName}\` ${reason}`, {
+    code: "akuma-name",
+    akumaName,
+    searched: [...searched],
+    reason,
+    absent,
+    ...(absent ? { next: { verb: "ls", input: { selector: "aku/" } } as const } : {}),
+    ...(cause === undefined ? {} : { cause }),
+  });
 }
 
 function diagnostic(error: unknown): string {
@@ -60,8 +72,8 @@ function definitionError(
   reason: string,
   chain: ReadonlySet<string>,
   options: { absent?: boolean; cause?: unknown } = {},
-): AkumaNameError {
-  return new AkumaNameError(
+): KeiyakuError {
+  return akumaNameError(
     name,
     searched,
     chain.size === 0 ? reason : `${reason} (base chain: ${[...chain, name].join(" -> ")})`,
@@ -204,8 +216,8 @@ function mergeDefinition(
   };
 }
 
-function fileFailure(name: string, path: string, chain: ReadonlySet<string>, cause: unknown): AkumaNameError {
-  if (cause instanceof AkumaNameError) return cause;
+function fileFailure(name: string, path: string, chain: ReadonlySet<string>, cause: unknown): KeiyakuError {
+  if (isKeiyakuError(cause, "akuma-name")) return cause;
   const detail = diagnostic(cause);
   const prefix = cause instanceof z.ZodError && cause.issues[0]?.path.length ? "Akuma " : "";
   const reason =
@@ -358,7 +370,7 @@ export async function loadPreparedArchetype(input: Readonly<{ name: string; sett
       options: providerOptionsSchema.parse(options),
     });
   } catch (cause) {
-    if (cause instanceof AkumaNameError) throw cause;
+    if (isKeiyakuError(cause, "akuma-name")) throw cause;
     throw definitionError(name, [path], `uses ${diagnostic(cause)}`, new Set(), { cause });
   }
 }

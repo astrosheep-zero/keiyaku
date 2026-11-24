@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import type { AkumaList } from "../src/library/akumas.js";
 import type { AkumaCaller } from "../src/akuma/caller.js";
-import { Akumas, Keiyaku, KeiyakuUsageError } from "../src/index.js";
+import { Akumas, Keiyaku } from "../src/index.js";
 import { akumaCallerFromEnvironment } from "../src/library/keiyaku-identity.js";
 import { CliUsageError, parseArgv } from "../src/cli/parse.js";
 import { World } from "../src/world.js";
@@ -155,7 +156,7 @@ test("ls --mine JSON usage failure retains a single-line native diagnostic", asy
   const facet = Keiyaku.for({ cwd: root, environment: {} });
   let diagnostic = "";
   await assert.rejects(facet.ls({ selector: "aku/*", mine: true }), (error: unknown) => {
-    assert.ok(error instanceof KeiyakuUsageError);
+    assert.ok(isKeiyakuError(error, "usage"));
     diagnostic = error.message;
     return true;
   });
@@ -175,7 +176,7 @@ test("ls caller selection refuses absent identity and non-Akuma catalogues", asy
   const facet = Keiyaku.for({ cwd: root, environment: {} });
   await assert.rejects(
     facet.ls({ selector: "aku/*", mine: true }),
-    (error: unknown) => error instanceof KeiyakuUsageError && /listing the caller's own Akumas requires a caller identity/u.test(error.message),
+    (error: unknown) => isKeiyakuError(error, "usage") && /listing the caller's own Akumas requires a caller identity/u.test(error.message),
   );
   const missing = await runCli(["-C", root, "ls", "--mine"], { environment: {} });
   assert.equal(missing.exit, 64);

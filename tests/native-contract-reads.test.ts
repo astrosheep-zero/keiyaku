@@ -1,9 +1,9 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
-import { AuthorityCorruptionError } from "../src/core/facts/errors.js";
 import { publishDispatch } from "../src/dispatch/index.js";
 import { contractJournalPath } from "../src/git/identity.js";
 import {
@@ -174,7 +174,7 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
     await assert.rejects(bound.kei.history(request), (error: unknown) => {
       assert.ok(error instanceof KeiyakuError);
       assert.equal(error.category, "authority-corruption");
-      assert.ok(error.cause instanceof AuthorityCorruptionError);
+      assert.ok(isKeiyakuError(error.cause, "authority-corruption"));
       return true;
     });
   }

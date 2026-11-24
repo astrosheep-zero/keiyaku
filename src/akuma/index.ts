@@ -1,16 +1,7 @@
 export type { AkumaCaller } from "./caller.js";
 export type { AkumaOrigin } from "./heart/index.js";
-export { AkumaNameError } from "./archetype.js";
 export type { AkumaNameCatalog, AkumaNameCatalogInput, AkumaNameCatalogRow } from "./archetype.js";
-export {
-  AkumaBusyError,
-  AkumaDecodeError,
-  AkumaKillError,
-  AkumaNotBornError,
-  AkumaObservationError,
-  AkumaProviderError,
-  type KillAdmission,
-} from "./akuma-errors.js";
+export { type KillAdmission } from "./akuma-errors.js";
 export { Akuma } from "./akuma-instance.js";
 export type {
   AkumaAskOptions,

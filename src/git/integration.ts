@@ -1,5 +1,5 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
 import type { Preparation } from "../core/decide.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { ChangeId, ContractCoordinates, SnapshotId } from "../core/facts/types.js";
 import { gitObjectId, gitObjectIdForSnapshot, mintChangeId, mintSnapshotId, type GitObjectId } from "./identity.js";
 import { decodeGitNameOnly, decodeGitNumstat } from "./repository.js";
@@ -111,7 +111,7 @@ export async function reusableIntegrationSnapshot(
     const object = (await readLiteralObjects(repository, [oid])).get(oid)!;
     if (object.kind === "missing") continue;
     if (object.type !== "commit") {
-      throw new AuthorityCorruptionError(`recorded integration snapshot is not a Git commit: ${snapshot}`);
+      throw authorityCorruptionError(`recorded integration snapshot is not a Git commit: ${snapshot}`);
     }
     const headers = object.bytes.toString("utf8").split("\n\n", 1)[0]!.split("\n");
     const parents = headers.filter((line) => line.startsWith("parent "));
@@ -151,13 +151,12 @@ export async function materializeReintegrationSnapshot(
     raw = await executeGit(repository, ["cat-file", "commit", templateObject]);
   } catch (error) {
     if (error instanceof GitPlumbingError) {
-      throw new AuthorityCorruptionError(`recorded delivery snapshot cannot be read: ${template}`);
+      throw authorityCorruptionError(`recorded delivery snapshot cannot be read: ${template}`);
     }
     throw error;
   }
   const separator = raw.indexOf(Buffer.from("\n\n"));
-  if (separator < 0)
-    throw new AuthorityCorruptionError(`recorded delivery snapshot has no commit message: ${template}`);
+  if (separator < 0) throw authorityCorruptionError(`recorded delivery snapshot has no commit message: ${template}`);
   const message = raw.subarray(separator + 2);
   let fields: readonly string[];
   try {
@@ -169,12 +168,12 @@ export async function materializeReintegrationSnapshot(
     fields = formatted.split("\0");
   } catch (error) {
     if (error instanceof GitPlumbingError) {
-      throw new AuthorityCorruptionError(`recorded delivery snapshot metadata cannot be read: ${template}`);
+      throw authorityCorruptionError(`recorded delivery snapshot metadata cannot be read: ${template}`);
     }
     throw error;
   }
   if (fields.length !== 6 || fields.some((field) => field.length === 0)) {
-    throw new AuthorityCorruptionError(`recorded delivery snapshot metadata is malformed: ${template}`);
+    throw authorityCorruptionError(`recorded delivery snapshot metadata is malformed: ${template}`);
   }
   const [authorName, authorEmail, authorDate, committerName, committerEmail, committerDate] = fields;
   return await materializeSnapshotCommit(repository, tree, [parent], message!, {
@@ -382,7 +381,7 @@ async function deliverySnapshotAvailability(
     .map((record) => record.split(" ")[1]);
   if (types.includes("missing")) return "unavailable";
   if (types.some((type) => type !== "commit")) {
-    throw new AuthorityCorruptionError("recorded delivery snapshot is not a Git commit");
+    throw authorityCorruptionError("recorded delivery snapshot is not a Git commit");
   }
   return "available";
 }

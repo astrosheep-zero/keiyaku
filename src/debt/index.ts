@@ -1,5 +1,6 @@
 import { KeiyakuError } from "../errors.js";
 import { lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
+import { boundedListLimit } from "../bounded-list.js";
 import { z } from "zod";
 import {
   debtSummarySchema,
@@ -22,7 +23,7 @@ import {
   type DebtChange,
 } from "./operation-types.js";
 import type { WorldRoot } from "../world.js";
-import { DebtAuthorityCorruptionError, type DebtPriority, type DebtState } from "./document.js";
+import { type DebtPriority, type DebtState } from "./document.js";
 import type { DebtId } from "./identity.js";
 import {
   addDebt,
@@ -34,7 +35,6 @@ import {
   type AddDebtInput,
   type UpdateDebtInput,
 } from "./operations.js";
-import { boundedListLimit } from "../bounded-list.js";
 import { readBoard } from "./store.js";
 import { addDocumentInput, addInput, fields, debtId as id, updateInput } from "./input.js";
 
@@ -80,7 +80,6 @@ export type {
   DebtWarning,
   UpdateDebtInput,
 };
-export { DebtAuthorityCorruptionError };
 export { observeRecentDebtStatus, type RecentDebtSummary } from "./catalog.js";
 export { boundedListLimit as debtRowViewLimit } from "../bounded-list.js";
 

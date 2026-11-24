@@ -1,7 +1,7 @@
+import { isKeiyakuError } from "../errors.js";
 import type { ProtocolProgress } from "./progress.js";
 import type { Placed } from "./completion.js";
 import { SqliteTransactionLockError } from "../coordination/sqlite-transaction-lock.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { contractState } from "../core/facts/observation.js";
 import {
   sameTarget,
@@ -210,7 +210,7 @@ export async function runUnderTargetPlacementFence<T>(
     produced = await run();
     result = produced;
   } catch (error) {
-    if (error instanceof AuthorityCorruptionError || error instanceof TypeError) exceptional = error;
+    if (isKeiyakuError(error, "authority-corruption") || error instanceof TypeError) exceptional = error;
     else if (isPlacementCancellation(repository, error)) exceptional = error;
     else {
       try {

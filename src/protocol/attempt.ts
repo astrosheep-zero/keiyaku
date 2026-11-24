@@ -1,3 +1,4 @@
+import { authorityCorruptionError } from "../core/facts/errors.js";
 import type { ProtocolProgress } from "./progress.js";
 import { randomBytes } from "node:crypto";
 import { encodeEntry } from "../core/facts/codec.js";
@@ -14,7 +15,6 @@ import { targetRef } from "../git/target.js";
 import type { GitRepository } from "../git/process.js";
 import type { AttemptContext } from "../core/decide.js";
 import { foldJournal } from "../core/facts/fold.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { ContractJournalAppend, Offer } from "../core/facts/offer.js";
 import {
   type ContractId,
@@ -203,6 +203,6 @@ function classifyUnknownAttempt(
   }
 
   if (missing === 0) return "accepted";
-  if (exact !== 0) throw new AuthorityCorruptionError("partial unknown attempt match is corrupted authority");
+  if (exact !== 0) throw authorityCorruptionError("partial unknown attempt match is corrupted authority");
   return "redecide";
 }

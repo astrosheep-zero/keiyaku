@@ -32,11 +32,22 @@ export type Settings = Readonly<{
 
 export type SettingsInput = Readonly<{ cwd?: string; home?: string }>;
 
-export class SettingsError extends KeiyakuError {
-  readonly kind = "settings";
-  constructor(message: string) {
-    super("invalid-input", message);
-  }
+export function settingsError(message: string): KeiyakuError {
+  return new KeiyakuError("invalid-input", message, { code: "settings" });
+}
+
+export function settingsNamespaceFailure(
+  settings: Settings,
+  view: Extract<SettingsNamespaceView, { kind: "failed" }>,
+): never {
+  throw settingsError(
+    view.failures
+      .map((failure) => {
+        const scope = settings.scopes[failure.scope];
+        return `${failure.scope}: ${failure.diagnostic ?? (scope.kind === "failed" ? scope.diagnostic : "namespace unavailable")}`;
+      })
+      .join("; "),
+  );
 }
 
 type LoadedScope = Readonly<{

@@ -220,8 +220,8 @@ test("package types close public signatures and compile external callers", () =>
   const file = resolve(tmpdir(), "keiyaku-public-sdk-consumer.mts").replaceAll("\\", "/");
   const source = `
 import { Kei, Keis, Keiyaku, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
-  KeiyakuArcDocumentError, AkumaObservationError, nuke, type ContractId, type Gate,
-  type KeiyakuErrorCategory, type KeiyakuErrorOptions, type PartialOutcomeEnvelope,
+  isKeiyakuError, nuke, type ContractId, type Gate,
+  type KeiyakuErrorCode, type KeiyakuErrorCategory, type KeiyakuErrorOptions, type PartialOutcomeEnvelope,
   type SpawnResult, type AkumaTellResult, type AkumaId, type KanshiScopeInput,
   type KanshiBoardOptions, type KanshiCountsReport, type KanshiContractReport, type RegionRead,
   type SettingsInput, type AkumaNameCatalogInput, type AkumaNamesInput, type AkumaNameCatalog,
@@ -249,10 +249,12 @@ const error = new KeiyakuError("internal", "failure", errorOptions);
 const category: KeiyakuErrorCategory = error.category;
 const receipts: [PartialOutcomeEnvelope | undefined, SpawnResult | undefined, AkumaTellResult | undefined] =
   [error.outcome, error.spawn, error.tell];
-const specialized: KeiyakuError[] = [
-  new KeiyakuArcDocumentError("kei/example" as ContractId, error),
-  new AkumaObservationError(akumaId, "unavailable"),
-];
+const code: KeiyakuErrorCode = "akuma-observation";
+const specialized = new KeiyakuError("internal", "unavailable", { code });
+if (isKeiyakuError(specialized, "akuma-observation")) {
+  const id: AkumaId | undefined = specialized.id;
+  const diagnostic: string | undefined = specialized.diagnostic;
+}
 // @ts-expect-error direct evidence remains readonly
 error.outcome = outcome;
 // @ts-expect-error direct evidence remains readonly

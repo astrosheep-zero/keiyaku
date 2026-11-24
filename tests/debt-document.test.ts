@@ -1,12 +1,7 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  parseDebtCreationDocument,
-  parseDebtDocument,
-  serializeDebtDocument,
-  DebtAuthorityCorruptionError,
-  debtStateSchema,
-} from "../src/debt/document.js";
+import { parseDebtCreationDocument, parseDebtDocument, serializeDebtDocument, debtStateSchema } from "../src/debt/document.js";
 import {
   deriveLocalStem,
   canonicalDebtId,
@@ -74,7 +69,7 @@ test("Debt authority follows its path and creation stays closed", () => {
   const bytes = Buffer.from(
     "---\nid: debt/other\ntitle: Wrong\nstate: open\npriority: 2\nneeds: []\nnote: ''\ncreatedAt: 2026-08-07T01:02:03.004Z\nupdatedAt: 2026-08-07T01:02:03.004Z\n---\n",
   );
-  assert.throws(() => parseDebtDocument(bytes, coordinate), DebtAuthorityCorruptionError);
+  assert.throws(() => parseDebtDocument(bytes, coordinate), (error: unknown) => isKeiyakuError(error, "debt-authority-corruption"));
   assert.throws(
     () => parseDebtCreationDocument("---\ntitle: Bad\nid: debt/bad\n---\n"),
     /unknown debt front matter key/u,
@@ -96,7 +91,7 @@ test("Debt states are a closed ledger vocabulary and corrupt state names remain 
   assert.throws(
     () => parseDebtDocument(Buffer.from(invalid), coordinate),
     (error: unknown) => {
-      assert.ok(error instanceof DebtAuthorityCorruptionError);
+      assert.ok(isKeiyakuError(error, "debt-authority-corruption"));
       assert.equal(error.coordinate, document.id);
       assert.match(error.message, /debt state is invalid: unknown/u);
       return true;

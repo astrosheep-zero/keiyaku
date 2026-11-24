@@ -1,3 +1,4 @@
+import { isKeiyakuError } from "../src/errors.js";
 import { noBodyLaunch } from "./support/akuma-fixtures.js";
 import { answering, fixtureAdapter, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
 import { temporaryDirectory } from "./support/process.js";
@@ -21,7 +22,6 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { AkumaNotBornError } from "../src/akuma/akuma-errors.js";
 import type { AkumaCaller } from "../src/akuma/caller.js";
 import { projectFact, type ActivityHistory } from "../src/akuma/projection.js";
 import { moveAlias } from "../src/alias/index.js";
@@ -940,7 +940,7 @@ test("list omits unreadable Hearts instead of reporting unborn, while direct sta
   const world = Akumas.of(await World.at(root));
   await assert.rejects(
     new AkumaOwner(heartCut.id, await World.at(root)).status(),
-    (error: unknown) => !(error instanceof AkumaNotBornError),
+    (error: unknown) => !(isKeiyakuError(error, "akuma-not-born")),
   );
   assert.deepEqual((await world.list()).rows, [{ id: visible.id, life: "unborn" }]);
   assert.equal(existsSync(noise), true);

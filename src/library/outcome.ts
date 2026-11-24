@@ -1,8 +1,9 @@
 /** @architectureCompositionRoot */
+import { authorityCorruptionError } from "../core/facts/errors.js";
+import { isKeiyakuError, KeiyakuError, errorCategory, type KeiyakuErrorCategory, type NextCall } from "../errors.js";
 import { z } from "zod";
 import type { ContractId, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
-import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { gitReconcileLagSchema, type Effect as ReconciliationEffect, type ReconcileLag } from "../git/reconcile.js";
 import { contractFileLagSchema, type ContractFileLag } from "../contract-worktree.js";
 import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
@@ -16,8 +17,6 @@ import type { ResetCounts, ResetIssue } from "./nuke.js";
 import type { ContinuationReport } from "./continuation.js";
 import type { ReviewOutcome, VerifyOutcome } from "./contract-outcomes.js";
 import type { SpawnResult } from "./akuma-creation.js";
-import { KeiyakuError, errorCategory, type KeiyakuErrorCategory, type NextCall } from "../errors.js";
-import { SettingsError } from "../settings.js";
 export { KeiyakuError, errorCategory } from "../errors.js";
 import type { AkumaTellResult } from "../akuma/selection-observation.js";
 import type { InvocationSnapshot } from "./invocation.js";
@@ -437,7 +436,9 @@ declare module "../errors.js" {
 }
 function crossesBoundary(error: unknown): boolean {
   return (
-    error instanceof KeiyakuError && !(error instanceof AuthorityCorruptionError) && !(error instanceof SettingsError)
+    error instanceof KeiyakuError &&
+    !isKeiyakuError(error, "authority-corruption") &&
+    !isKeiyakuError(error, "settings")
   );
 }
 
@@ -569,7 +570,7 @@ export function withOutcomeReceipt(
     outcome,
   };
   return conflict
-    ? new AuthorityCorruptionError("conflicting invocation receipt", options)
+    ? authorityCorruptionError("conflicting invocation receipt", options)
     : new KeiyakuError(errorCategory(error, signal), errorDiagnostic(error), options);
 }
 
@@ -599,7 +600,10 @@ export type FailureProjection = Readonly<{
 }>;
 export function projectFailure(error: unknown): FailureProjection {
   let cause = error;
-  while (cause instanceof KeiyakuError && (cause.constructor === KeiyakuError || cause.kill !== undefined))
+  while (
+    cause instanceof KeiyakuError &&
+    ((cause.constructor === KeiyakuError && cause.code === undefined) || cause.code === "akuma-kill")
+  )
     cause = cause.cause;
   return {
     kind: "failed",

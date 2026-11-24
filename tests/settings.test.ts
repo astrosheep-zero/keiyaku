@@ -1,9 +1,9 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { SettingsError } from "../src/settings.js";
 import { loadPreparedArchetype } from "../src/akuma/archetype.js";
 import { decodeAcpConfig } from "../src/akuma/providers/acp/index.js";
 import { resolveProviderExecution } from "../src/akuma/providers/index.js";
@@ -431,7 +431,7 @@ function writeProjectSettings(root: string, value: unknown): void {
 }
 
 function invalidInputFromSettings(error: unknown): boolean {
-  return error instanceof KeiyakuError && error.category === "invalid-input" && error.cause instanceof SettingsError;
+  return error instanceof KeiyakuError && error.category === "invalid-input" && isKeiyakuError(error.cause, "settings");
 }
 
 test("a broken gates namespace refuses selected gates but not an explicit empty selection", async () => {

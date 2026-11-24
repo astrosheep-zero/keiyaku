@@ -1,9 +1,9 @@
+import { akumaNotBornError, akumaProviderError, akumaKillError, akumaWorkdirMissingError } from "./akuma-errors.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { bareOption, durationSchema, validateAkumaInput } from "./call-input.js";
 import { decodeAkumaCaller, type AkumaCaller } from "./caller.js";
 import { randomUUID } from "node:crypto";
 import type { WorldRoot } from "../world.js";
-import { AkumaKillError, AkumaNotBornError, AkumaProviderError, AkumaWorkdirMissingError } from "./akuma-errors.js";
 import {
   createLiveStatusReader,
   bornStatus,
@@ -58,7 +58,7 @@ import {
   type AkumaId,
   type AkumaPaths,
 } from "./identity.js";
-import { HeartAuthorityCorruptionError, HeartUnbornError, type ReportAdmission } from "./heart/facts.js";
+import { HeartUnbornError, type ReportAdmission, heartCorruptionError } from "./heart/facts.js";
 import type { ActivityHistory, ExactHistory, SettledTurn } from "./projection.js";
 import { projectFact, projectSettledTurn, selectExactHistory, selectHistory } from "./projection.js";
 import { compactTimelineItem } from "./timeline-text.js";
@@ -242,7 +242,7 @@ export class AkumaOwner {
     try {
       return { id: this.id, kind: await recordSurveillance(this.paths, this.id, owner, off, signal) };
     } catch (error) {
-      if (error instanceof HeartUnbornError) throw new AkumaNotBornError(this.id);
+      if (error instanceof HeartUnbornError) throw akumaNotBornError(this.id);
       throw error;
     }
   }
@@ -298,9 +298,9 @@ export class AkumaOwner {
       ...(this.outcomeObserved === undefined ? {} : { outcomeObserved: this.outcomeObserved }),
     });
     const status = waited.results[0];
-    if (status?.state === "missing") throw new AkumaNotBornError(this.id);
+    if (status?.state === "missing") throw akumaNotBornError(this.id);
     if (status === undefined || status.state === "unavailable")
-      throw new AkumaProviderError(status?.reason ?? "Akuma wait returned no observation");
+      throw akumaProviderError(status?.reason ?? "Akuma wait returned no observation");
     return { reason: waited.reason, status };
   }
 
@@ -326,7 +326,7 @@ export class AkumaOwner {
     options: Readonly<{ schemaJson?: string; initiator?: string; signal?: AbortSignal }> = {},
   ): Promise<TellResult> {
     const admitted = await this.admitTell(body, { ...options, tellId, recordedAt });
-    if (admitted.kind !== "recorded") throw new AkumaNotBornError(this.id);
+    if (admitted.kind !== "recorded") throw akumaNotBornError(this.id);
     return await this.settleTell(admitted, runtime, options);
   }
 
@@ -345,11 +345,11 @@ export class AkumaOwner {
     const { schemaJson, initiator, signal } = options;
     const soul = await readSoulForTell(this.paths, signal);
     if (soul === null) return { kind: "not-born" };
-    if (soul.id !== this.id) throw new HeartAuthorityCorruptionError("Akuma soul does not match its coordinate");
+    if (soul.id !== this.id) throw heartCorruptionError("Akuma soul does not match its coordinate");
     const checkWorkdir = async () => {
       const directory = await observeLaunchPath(soul.cwd);
       signal?.throwIfAborted();
-      if (directory === "absent") return { cause: new AkumaWorkdirMissingError(this.id, soul.cwd) };
+      if (directory === "absent") return { cause: akumaWorkdirMissingError(this.id, soul.cwd) };
       return directory === "present" ? undefined : directory;
     };
     let newTellStop = await checkWorkdir();
@@ -439,7 +439,7 @@ export class AkumaOwner {
             witness,
           );
           const progress = executionProgress(life, true, options.wake?.());
-          if (tell === null) throw new AkumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
+          if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
           await announce();
           if (live !== undefined) await observe?.(await live());
           return (
@@ -472,7 +472,7 @@ export class AkumaOwner {
     }>,
   ): Promise<InterruptReceipt> {
     const admitted = await this.admitTell(body, { ...options, interrupt: true });
-    if (admitted.kind === "not-born") throw new AkumaNotBornError(this.id);
+    if (admitted.kind === "not-born") throw akumaNotBornError(this.id);
     if (admitted.kind === "unavailable") return admitted;
     return await this.settleTell(admitted, options.runtime, options);
   }
@@ -563,7 +563,7 @@ export class AkumaOwner {
     const bare = bareOption(input.bare);
     const caller = decodeAkumaCaller(input.caller);
     const source = await readSoul(this.paths);
-    if (source === null) throw new AkumaNotBornError(this.id);
+    if (source === null) throw akumaNotBornError(this.id);
     if (source.id !== this.id) throw new Error("Akuma soul does not match its coordinate");
     const adapter = (await resolveProviderExecution(source.provider)).adapter;
     if (adapter.fork === undefined) return { kind: "provider-cannot-fork" };
@@ -644,7 +644,7 @@ export class AkumaOwner {
       ).evidence;
     } catch (error) {
       if (!admitted) throw error;
-      throw new AkumaKillError(error, [{ id: this.id, outcome: "stop-admitted" }], options.signal);
+      throw akumaKillError(error, [{ id: this.id, outcome: "stop-admitted" }], options.signal);
     }
   }
 

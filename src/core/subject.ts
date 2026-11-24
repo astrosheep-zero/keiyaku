@@ -1,3 +1,5 @@
+import { authorityCorruptionError } from "./facts/errors.js";
+import { isKeiyakuError } from "../errors.js";
 import {
   changeId,
   entryUlid,
@@ -12,7 +14,6 @@ import {
   type DocumentSegmentKey,
   type SnapshotId,
 } from "./facts/types.js";
-import { AuthorityCorruptionError } from "./facts/errors.js";
 
 export type DependencyKey = Readonly<
   | { readonly kind: "document"; readonly value: DocumentKey }
@@ -38,7 +39,7 @@ type DecodedDependencyKeySet = Readonly<{
 
 function parseKey(value: unknown, index: number): DependencyKey {
   if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || typeof value[1] !== "string") {
-    throw new AuthorityCorruptionError(`dependency key [${index}] must be a [kind, value] pair`);
+    throw authorityCorruptionError(`dependency key [${index}] must be a [kind, value] pair`);
   }
   try {
     switch (value[0]) {
@@ -53,12 +54,12 @@ function parseKey(value: unknown, index: number): DependencyKey {
       case "target":
         return { kind: "target", value: entryUlid(value[1]) };
       default:
-        throw new AuthorityCorruptionError(`unknown dependency key kind '${value[0]}'`);
+        throw authorityCorruptionError(`unknown dependency key kind '${value[0]}'`);
     }
   } catch (error) {
-    throw error instanceof AuthorityCorruptionError
+    throw isKeiyakuError(error, "authority-corruption")
       ? error
-      : new AuthorityCorruptionError(error instanceof Error ? error.message : `invalid dependency key [${index}]`);
+      : authorityCorruptionError(error instanceof Error ? error.message : `invalid dependency key [${index}]`);
   }
 }
 
@@ -66,7 +67,7 @@ function canonicalEncodedKeys(keys: readonly DependencyKey[]): readonly string[]
   const encoded = keys.map(encodeKey).sort();
   for (let index = 1; index < encoded.length; index += 1) {
     if (encoded[index] === encoded[index - 1])
-      throw new AuthorityCorruptionError("dependency key set cannot contain duplicates");
+      throw authorityCorruptionError("dependency key set cannot contain duplicates");
   }
   return encoded;
 }
@@ -82,19 +83,19 @@ export function dependencyKeySet(keys: readonly DependencyKey[]): DependencyKeyS
 
 function decodeDependencyKeySet(value: string): DecodedDependencyKeySet {
   if (typeof value !== "string" || value.trim().length === 0) {
-    throw new AuthorityCorruptionError("dependency key set must be nonblank");
+    throw authorityCorruptionError("dependency key set must be nonblank");
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(value) as unknown;
   } catch (error) {
-    throw new AuthorityCorruptionError("dependency key set must be canonical JSON", { cause: error });
+    throw authorityCorruptionError("dependency key set must be canonical JSON", { cause: error });
   }
-  if (!Array.isArray(parsed)) throw new AuthorityCorruptionError("dependency key set must be an array");
+  if (!Array.isArray(parsed)) throw authorityCorruptionError("dependency key set must be an array");
   const keys = parsed.map(parseKey);
   const encodedKeys = canonicalEncodedKeys(keys);
   const canonical = `[${encodedKeys.join(",")}]`;
-  if (canonical !== value) throw new AuthorityCorruptionError("dependency key set must be canonical JSON");
+  if (canonical !== value) throw authorityCorruptionError("dependency key set must be canonical JSON");
   return { canonical: canonical as DependencyKeySet, encodedKeys, keys };
 }
 

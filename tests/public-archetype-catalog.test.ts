@@ -1,17 +1,10 @@
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import {
-  AkumaNameError,
-  Akumas,
-  KeiyakuError,
-  World,
-  type AkumaNameCatalog,
-  type AkumaNameCatalogInput,
-  type AkumaNameCatalogRow,
-} from "../src/index.js";
+import { Akumas, KeiyakuError, World, type AkumaNameCatalog, type AkumaNameCatalogInput, type AkumaNameCatalogRow } from "../src/index.js";
 import { cliJson } from "./support/cli-fixtures.js";
 
 /**
@@ -89,21 +82,23 @@ test("a root-only caller lists the same callable definitions the CLI shows", asy
   assert.deepEqual(cli.value, catalog);
 });
 
-test("the native akumaName error keeps its class, kind, reason and searched paths", async (context) => {
+test("the native akumaName error keeps its code, reason and searched paths", async (context) => {
   const { root, home } = catalogueFixture(context, {
     root: { broken: '---\nprovider: claude\nhidden: "true"\n---\n' },
   });
 
   await assert.rejects(Akumas.akumaNames({ cwd: root, home }), (error: unknown) => {
-    assert.ok(error instanceof AkumaNameError);
+    assert.ok(isKeiyakuError(error, "akuma-name"));
     assert.ok(error instanceof Error);
-    assert.equal(error.name, "AkumaNameError");
-    assert.equal(error.kind, "akuma-name");
+    assert.equal(error.name, "KeiyakuError");
+    assert.equal(error.code, "akuma-name");
     assert.equal(error.akumaName, "broken");
     assert.deepEqual(error.searched, [join(root, ".keiyaku", "akumas", "broken.md")]);
+    assert.ok(Object.isFrozen(error.searched));
+    assert.equal(Reflect.set(error, "searched", []), false);
     assert.equal(error.category, "internal");
     assert.equal(error.absent, false);
-    assert.match(error.reason, /hidden .*boolean/u);
+    assert.match(error.reason!, /hidden .*boolean/u);
     assert.match(error.message, /`broken` is invalid/u);
     assert.ok(error.cause instanceof Error);
     return true;
@@ -135,10 +130,10 @@ test("catalogue follows the source of each definition and reads shadowed Home fi
   const shared = join(home, "akumas", "shared.md");
   writeFileSync(shared, "---\nprovider: claude\nname: ignored\n---\n");
   await assert.rejects(Akumas.akumaNames({ cwd: root, home }), (error: unknown) => {
-    assert.ok(error instanceof AkumaNameError);
+    assert.ok(isKeiyakuError(error, "akuma-name"));
     assert.equal(error.akumaName, "shared");
     assert.deepEqual(error.searched, [shared]);
-    assert.match(error.reason, /unknown field: name.*base chain: bridge -> shared/u);
+    assert.match(error.reason!, /unknown field: name.*base chain: bridge -> shared/u);
     return true;
   });
 });
@@ -152,10 +147,10 @@ test("a resolved catalogue base cannot hide a cross-scope repeated name", async 
     },
   });
   await assert.rejects(Akumas.akumaNames({ cwd: root, home }), (error: unknown) => {
-    assert.ok(error instanceof AkumaNameError);
+    assert.ok(isKeiyakuError(error, "akuma-name"));
     assert.equal(error.akumaName, "last");
     assert.deepEqual(error.searched, [join(home, "akumas", "last.md")]);
-    assert.match(error.reason, /cyclic base reference.*last -> bridge -> last/u);
+    assert.match(error.reason!, /cyclic base reference.*last -> bridge -> last/u);
     return true;
   });
 });
@@ -169,10 +164,10 @@ test("catalogue refuses the first invalid name by UTF-8 bytes, even hidden beyon
     },
   });
   await assert.rejects(Akumas.akumaNames({ cwd: root, home, limit: 1 }), (error: unknown) => {
-    assert.ok(error instanceof AkumaNameError);
+    assert.ok(isKeiyakuError(error, "akuma-name"));
     assert.equal(error.akumaName, "z");
     assert.deepEqual(error.searched, [join(home, "akumas", "z.md")]);
-    assert.match(error.reason, /keys must be unique/u);
+    assert.match(error.reason!, /keys must be unique/u);
     assert.ok(error.cause instanceof Error);
     return true;
   });
