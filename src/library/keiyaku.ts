@@ -13,11 +13,11 @@ import {
   type VerbProgress,
 } from "./keiyaku-verbs.js";
 import { canonicalBirthCwd } from "../akuma/call-input.js";
-import { World, WorldError } from "../world.js";
+import { WorldError } from "../world.js";
 import { Akuma } from "../akuma/akuma-instance.js";
 import { Kanshi, type KanshiRegionSelection } from "../kanshi/index.js";
 import { kanshiStatusSummary } from "../kanshi/counts.js";
-import { Akumas } from "./akumas.js";
+import { Akumas, spawnAkumaAt } from "./akumas.js";
 import { observeNamedAddress, resolveNamedAddress } from "./address.js";
 import { waitInvocation } from "./keiyaku-wait.js";
 import type { AskObserver } from "../akuma/akuma-selection-execution.js";
@@ -39,8 +39,8 @@ import { whoami } from "./keiyaku-identity.js";
 import { nukeKeiyaku } from "./nuke.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import * as debt from "./keiyaku-debt.js";
-import type { AkumaAlias } from "../identity/selector.js";
 import { validateAkumaName } from "../identity/normalize.js";
+import { parseSpawnAlias } from "../identity/selector.js";
 export { KeiyakuArcDocumentError, KeiyakuUsageError } from "./keiyaku-coordinates.js";
 
 export type KeiyakuFor = Readonly<{
@@ -229,32 +229,33 @@ export class Keiyaku {
     },
     spawn: async ({ prompt, contract, workdir, alias, ...input }, controls) => {
       const at = await this.#coordinates(contract === undefined ? "none" : "required");
+      const selected =
+        contract === undefined ? undefined : Keis.of(at.repo!).kei({ id: this.#fullId(Keis.of(at.repo!), contract) });
+      // The spawn's own identity precedes the World it would establish.
+      validateAkumaName(input.akumaName);
+      const aliasName = parseSpawnAlias(alias);
       const cwd =
         workdir === undefined
           ? at.cwd
           : await canonicalBirthCwd(resolve(at.cwd, workdir), `workdir is not an existing directory: ${workdir}`);
       const caller = await this.#caller();
       const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
-      const world = at.candidateWorld ?? (await at.establishWorld());
-      await World.at(world);
-      const configuration = await Settings.load({
-        cwd: world,
-        ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
-      });
-      const selected =
-        contract === undefined ? undefined : Keis.of(at.repo!).kei({ id: this.#fullId(Keis.of(at.repo!), contract) });
-      return await Akumas.of(world).spawn({
-        ...input,
-        ...executionSignal(controls),
-        cwd,
-        settings: configuration,
-        ...(alias === undefined ? {} : { alias: alias as AkumaAlias }),
-        ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
-        ...(prompt === undefined ? {} : { body: prompt }),
-        ...(selected === undefined ? {} : { contract: selected }),
-        ...(caller === undefined ? {} : { caller }),
-        ...(initiator === undefined ? {} : { initiator }),
-      });
+      const world = await at.establishWorld();
+      const configuration = await this.#settings(world);
+      return await spawnAkumaAt(
+        {
+          ...input,
+          ...(prompt === undefined ? {} : { body: prompt }),
+          ...(aliasName === undefined ? {} : { alias: aliasName }),
+          ...(selected === undefined ? {} : { contract: selected }),
+          ...executionSignal(controls),
+          settings: configuration,
+          ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
+          ...(caller === undefined ? {} : { caller }),
+          ...(initiator === undefined ? {} : { initiator }),
+        },
+        { path: world, cwd },
+      );
     },
     fork: async (input) => {
       const { at, akumas } = await this.#akumas();
@@ -356,10 +357,7 @@ export class Keiyaku {
     },
     settings: async () => {
       const at = await this.#coordinates("none");
-      return await Settings.load({
-        ...(at.world === null ? {} : { cwd: at.world }),
-        ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
-      });
+      return await this.#settings(at.world);
     },
     nuke: async (input) => {
       const at = await this.#coordinates("none");
@@ -490,13 +488,18 @@ export class Keiyaku {
     return invocationCoordinates({ ...this.#input, use, contractWait });
   }
 
+  /** One Settings composition for this invocation's World, home override, and cwd. */
+  async #settings(cwd: string | null) {
+    return await Settings.load({
+      ...(cwd === null ? {} : { cwd }),
+      ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
+    });
+  }
+
   async #keis() {
     const at = await this.#coordinates("required");
     if (at.repo === undefined) throw new KeiyakuUsageError("this command requires a resolved Repo");
-    const configuration = await Settings.load({
-      ...(at.world === null ? {} : { cwd: at.world }),
-      ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
-    });
+    const configuration = await this.#settings(at.world);
     const composition = captureLocalContractComposition({ settings: configuration });
     return {
       cwd: at.cwd,

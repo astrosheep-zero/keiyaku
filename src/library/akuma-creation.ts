@@ -34,7 +34,7 @@ import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "../akuma/identit
 import { moveAlias } from "../alias/index.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { publishDispatch, readDispatch } from "../dispatch/index.js";
-import { akumaAliasSchema, parseAkumaAlias, type AkumaAlias } from "../identity/selector.js";
+import { akumaAliasSchema, parseSpawnAlias, type AkumaAlias } from "../identity/selector.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import type { Settings } from "../settings.js";
 import { World, type WorldRoot } from "../world.js";
@@ -306,15 +306,17 @@ const CALL_INPUT_KEYS = [
   "observe",
 ] as const;
 
-type ParsedCallInput = Omit<SpawnInput, "alias" | "body" | "contract" | "mode" | "timeoutMs"> &
+export type SpawnCoordinates = Readonly<{ path: WorldRoot; cwd: string }>;
+
+type ParsedCallInput = Omit<SpawnInput, "alias" | "body" | "contract" | "cwd" | "mode" | "timeoutMs"> &
   Readonly<{
-    path: WorldRoot;
     alias?: AkumaAlias;
     mode: "wait" | "detach";
     timeoutMs: number;
     seat: ReturnType<typeof contractSeat>;
     initialTell?: InitialCallTell;
-  }>;
+  }> &
+  SpawnCoordinates;
 
 function initialCallTell(body: string | undefined, initiator: string | undefined): InitialCallTell | undefined {
   if (body === undefined) return undefined;
@@ -325,38 +327,28 @@ function initialCallTell(body: string | undefined, initiator: string | undefined
   };
 }
 
-function parseSpawnAlias(value: unknown): AkumaAlias | undefined {
-  if (value === undefined) return undefined;
-  const alias = nonblank(value, "alias");
-  return parseAkumaAlias(alias.startsWith("@") ? alias : `@${alias}`);
-}
-
-async function parseCallInput(input: SpawnInput & Readonly<{ path: WorldRoot }>): Promise<ParsedCallInput> {
-  const values = requireInput(input, "Akumas.spawn input", CALL_INPUT_KEYS);
+function parseCallInput(input: SpawnInput, coordinates: SpawnCoordinates): ParsedCallInput {
   const options = validateAkumaInput(spawnModeSchema, {
-    ...(values.body === undefined ? {} : { body: values.body }),
-    ...(values.mode === undefined ? {} : { mode: values.mode }),
-    ...(values.timeoutMs === undefined ? {} : { timeoutMs: values.timeoutMs }),
+    ...(input.body === undefined ? {} : { body: input.body }),
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
+    ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
   });
-  const path = await World.prove(nonblank(values.path, "path"));
-  const akumaName = nonblank(values.akumaName, "akumaName");
-  const initiator = values.initiator === undefined ? undefined : text(values.initiator, "initiator");
-  const caller = decodeAkumaCaller(values.caller);
-  const bare = bareOption(values.bare);
-  const cwd = optionalNonblank(values.cwd, "cwd");
+  const akumaName = nonblank(input.akumaName, "akumaName");
+  const initiator = input.initiator === undefined ? undefined : text(input.initiator, "initiator");
+  const caller = decodeAkumaCaller(input.caller);
+  const bare = bareOption(input.bare);
   const mode = options.mode ?? "detach";
   const timeoutMs = options.mode === "wait" ? (options.timeoutMs ?? 300_000) : 300_000;
-  const signal = optionalSignal(values.signal);
-  const home = optionalNonblank(values.home, "home");
-  const settings = settingsOption(values.settings);
-  const alias = parseSpawnAlias(values.alias);
-  const seat = contractSeat(values.contract);
-  const observe = values.observe as AskObserver | undefined;
+  const signal = optionalSignal(input.signal);
+  const home = optionalNonblank(input.home, "home");
+  const settings = settingsOption(input.settings);
+  const alias = parseSpawnAlias(input.alias);
+  const seat = contractSeat(input.contract);
+  const observe = input.observe as AskObserver | undefined;
   const initialTell = initialCallTell(options.body, initiator);
   return {
-    path,
+    ...coordinates,
     akumaName,
-    ...(cwd === undefined ? {} : { cwd }),
     mode,
     timeoutMs,
     ...(signal === undefined ? {} : { signal }),
@@ -493,24 +485,26 @@ async function settleCall(
   return result();
 }
 
+/** `proved` carries coordinates the composing boundary already proved for this same birth. */
 export async function spawnAkumas(
-  input: SpawnInput & Readonly<{ path: WorldRoot }>,
+  input: SpawnInput & Readonly<{ path?: WorldRoot }>,
   spawn: BodyLauncher,
   reportDiagnostic?: (message: string) => void,
+  proved?: SpawnCoordinates,
 ): Promise<SpawnResult> {
-  const parsed = await parseCallInput(input);
-  const cwd = parsed.cwd === undefined ? undefined : await canonicalBirthCwd(parsed.cwd);
+  const values = requireInput(input, "Akumas.spawn input", CALL_INPUT_KEYS);
+  const path = proved?.path ?? (await World.prove(nonblank(values.path, "path")));
+  const selected = optionalNonblank(values.cwd, "cwd");
+  const parsed = parseCallInput(input, {
+    path,
+    cwd: proved?.cwd ?? (selected === undefined ? path : await canonicalBirthCwd(selected)),
+  });
   const seat = parsed.seat;
   const prepared = await prepareAkumaCall(
     parsed.path,
     parsed,
-    {
-      ...parsed,
-      observeAnswer: parsed.mode === "wait",
-      ...(cwd === undefined ? {} : { cwd }),
-      ...(seat === undefined ? {} : { contractId: seat.id }),
-    },
-    cwd === undefined ? {} : { cwdCanonical: true },
+    { ...parsed, observeAnswer: parsed.mode === "wait", ...(seat === undefined ? {} : { contractId: seat.id }) },
+    { cwdCanonical: true },
     spawn,
   );
   let publishing = false;

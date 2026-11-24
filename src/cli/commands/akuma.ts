@@ -4,7 +4,7 @@ import type { PendingRequest, VerbRequest } from "../parse.js";
 import { CliUsageError, isBlankInput } from "../usage.js";
 import { readFile } from "node:fs/promises";
 import { canonicalDocument } from "../../akuma/schema.js";
-import { classifyVerb, verbs } from "../../library/keiyaku-verbs.js";
+import { classifyVerb } from "../../library/keiyaku-verbs.js";
 import type { AskProgress } from "../../akuma/akuma-selection-execution.js";
 import { StatusLine } from "../render/status-line.js";
 import type { AkumaId } from "../../akuma/identity.js";
@@ -51,13 +51,12 @@ export async function acquireAkumaRequest(
       input: { ...request.input, schema: await schemaFromFile(request.acquire.schema), prompt: prompt! },
       output: request.output,
     };
-  const parsed = verbs.spawn.input.safeParse({
+  const parsed = {
     ...request.input,
     ...(prompt === undefined ? {} : { prompt }),
     ...(workdir === undefined ? {} : { workdir }),
-  });
-  if (!parsed.success) throw new CliUsageError(parsed.error.message);
-  return { name: "spawn", input: parsed.data, output: request.output };
+  };
+  return { name: "spawn", input: parsed, output: request.output };
 }
 
 function emitAnswer(body: string, exact: boolean): void {

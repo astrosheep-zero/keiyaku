@@ -40,6 +40,14 @@ export function parseAkumaAlias(value: string): AkumaAlias {
   return value as AkumaAlias;
 }
 
+/** Spawn's Alias grammar accepts the World-local name with or without its leading @. */
+export function parseSpawnAlias(value: unknown): AkumaAlias | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim().length === 0)
+    throw new KeiyakuError("invalid-input", "alias must be a nonblank string");
+  return parseAkumaAlias(value.startsWith("@") ? value : `@${value}`);
+}
+
 export function parseAkumaGlob(value: string): AkumaGlob {
   const segments = value.split("/");
   const akumaName = segments[1] ?? "";

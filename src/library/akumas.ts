@@ -23,7 +23,7 @@ import { sweepInactiveAkumas } from "./akuma-retention.js";
 import { emitPluginSignal, stderrPluginDiagnostic } from "../plugin/akuma-signals.js";
 import type { AkumaAddressInput, AkumaWorldScopeRefusal } from "./address.js";
 import type { ForkInput, ForkResult, SpawnInput, SpawnResult, SpawnWaitHead } from "./akuma-creation.js";
-import { spawnAkumas, forkAkumas } from "./akuma-creation.js";
+import { spawnAkumas, forkAkumas, type SpawnCoordinates } from "./akuma-creation.js";
 import { normalizedList, requireInput } from "./input.js";
 import {
   askAkuma,
@@ -125,7 +125,7 @@ class AkumasHandle {
   spawn(input: SpawnInput): Promise<SpawnResult> {
     const pending = spawnAkumas(this.withWorld(input, "Akumas.spawn input"), this.#spawn, this.#reportDiagnostic);
     return pending.then(async (result) => {
-      await this.maintain(this.#world);
+      await this.maintain();
       return result;
     });
   }
@@ -133,7 +133,7 @@ class AkumasHandle {
   fork(input: ForkInput): Promise<ForkResult> {
     const pending = forkAkumas(this.withWorld(input, "Akumas.fork input"), this.#spawn);
     return pending.then(async (result) => {
-      if ("childAkumaId" in result) await this.maintain(this.#world);
+      if ("childAkumaId" in result) await this.maintain();
       return result;
     });
   }
@@ -168,30 +168,14 @@ class AkumasHandle {
    * coalesced; a completed or failed sweep leaves the next successful birth free
    * to start a fresh one. It never changes the birth result or any observation.
    */
-  private maintain(world: WorldRoot): Promise<void> {
+  private maintain(): Promise<void> {
     const inFlight = this.#maintenance;
     if (inFlight !== undefined) return inFlight;
-    const pending = this.sweep(world).finally(() => {
+    const pending = sweepRetention(this.#world, this.#reportDiagnostic).finally(() => {
       this.#maintenance = undefined;
     });
     this.#maintenance = pending;
     return pending;
-  }
-
-  private async sweep(world: WorldRoot): Promise<void> {
-    try {
-      const retired = await sweepInactiveAkumas(world);
-      const emission = { world, reportDiagnostic: this.#reportDiagnostic ?? stderrPluginDiagnostic };
-      await Promise.all(retired.map((akumaId) => emitPluginSignal(emission, { kind: "akuma.retired", akumaId })));
-    } catch (error) {
-      try {
-        this.#reportDiagnostic?.(
-          `akuma retention sweep failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      } catch {
-        // A diagnostic sink failure cannot change the ordinary operation.
-      }
-    }
   }
 
   private withWorld<Input>(input: Input, label: string): Input & Readonly<{ path: WorldRoot }> {
@@ -199,6 +183,21 @@ class AkumasHandle {
     if (Object.hasOwn(values, "path"))
       throw new KeiyakuError("invalid-input", `${label} does not accept path; select World with Akumas.of`);
     return { ...values, path: this.#world } as Input & Readonly<{ path: WorldRoot }>;
+  }
+}
+
+/** One best-effort retention sweep; only a durable birth or fork may request it. */
+async function sweepRetention(world: WorldRoot, reportDiagnostic?: (message: string) => void): Promise<void> {
+  try {
+    const retired = await sweepInactiveAkumas(world);
+    const emission = { world, reportDiagnostic: reportDiagnostic ?? stderrPluginDiagnostic };
+    await Promise.all(retired.map((akumaId) => emitPluginSignal(emission, { kind: "akuma.retired", akumaId })));
+  } catch (error) {
+    try {
+      reportDiagnostic?.(`akuma retention sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      // A diagnostic sink failure cannot change the ordinary operation.
+    }
   }
 }
 
@@ -274,6 +273,14 @@ export function joinedAkumas<T extends AkumaKanshiWorld>(
     ...(rows.length === 0 ? {} : { rows }),
     ...(aliases.kind === "failed" ? { aliasesError: aliases.failure.message } : {}),
   };
+}
+
+/** Internal composition: one birth from coordinates the invoking facet already proved. */
+export async function spawnAkumaAt(input: SpawnInput, proved: SpawnCoordinates): Promise<SpawnResult> {
+  const { spawn, reportDiagnostic } = captureAkumaHost();
+  const result = await spawnAkumas(input, spawn, reportDiagnostic, proved);
+  await sweepRetention(proved.path, reportDiagnostic);
+  return result;
 }
 
 /** Internal host composition for an explicitly owned launcher. */

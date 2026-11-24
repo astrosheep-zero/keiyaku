@@ -11,19 +11,7 @@ import { validateAkumaName } from "../identity/normalize.js";
 import { type AllocatedAkuma } from "./identity.js";
 import { PreparedCallAdmissionError, prepareCall, publishPreparedCall, type PreparedCall } from "./publication.js";
 
-export type AkumaCallInput = Readonly<{
-  akumaName: string;
-  body?: string;
-  cwd?: string;
-  bare?: boolean;
-  initiator?: string;
-  caller?: AkumaCaller;
-  signal?: AbortSignal;
-}>;
-type AkumaCallContext = Readonly<{
-  initiatorCwd?: string;
-  cwdCanonical?: true;
-}>;
+type AkumaCallContext = Readonly<{ cwdCanonical?: true }>;
 
 export type AkumaConfiguration = Readonly<{ home?: string; settings?: Settings }>;
 
@@ -33,29 +21,25 @@ export type InitialCallTell = CallInitialTell;
 export type AdmittedAkumaCall = Readonly<{
   id: AllocatedAkuma["id"];
   cwd: string;
-  execution: Readonly<{ cwd: string; source: "input" | "process" | "world" }>;
   tell?: TellResult;
   /** The native failure after a confirmed birth. */
   failure?: unknown;
   failureStage?: "birth" | "tell" | "wake";
 }>;
 
-type AkumaCallLaunchInput = Omit<AkumaCallInput, "body"> &
-  Readonly<{ initialTell?: InitialCallTell; contractId?: string; observeAnswer?: boolean }>;
+type AkumaCallLaunchInput = Readonly<{
+  akumaName: string;
+  cwd?: string;
+  bare?: boolean;
+  initiator?: string;
+  caller?: AkumaCaller;
+  signal?: AbortSignal;
+  initialTell?: InitialCallTell;
+  contractId?: string;
+  observeAnswer?: boolean;
+}>;
 
-async function callExecution(
-  path: WorldRoot,
-  input: AkumaCallLaunchInput,
-  context: AkumaCallContext,
-): Promise<AdmittedAkumaCall["execution"]> {
-  const cwd =
-    input.cwd !== undefined && context.cwdCanonical === true
-      ? input.cwd
-      : await canonicalBirthCwd(input.cwd ?? context.initiatorCwd ?? path);
-  return { cwd, source: input.cwd !== undefined ? "input" : context.initiatorCwd === undefined ? "world" : "process" };
-}
-
-export type PreparedAkumaCall = Readonly<{ publication: PreparedCall; execution: AdmittedAkumaCall["execution"] }>;
+export type PreparedAkumaCall = Readonly<{ publication: PreparedCall; cwd: string }>;
 
 /** Load and admit once, then allocate the coordinate before observer acquisition. */
 export async function prepareAkumaCall(
@@ -76,8 +60,8 @@ export async function prepareAkumaCall(
     options: akumaName.options,
     bare: bareOption(input.bare) ?? false,
   });
-  const execution = await callExecution(path, input, context);
-  const { cwd } = execution;
+  const cwd =
+    input.cwd !== undefined && context.cwdCanonical === true ? input.cwd : await canonicalBirthCwd(input.cwd ?? path);
   const launch: BodyLauncher = async (child) =>
     await spawn({
       ...child,
@@ -104,7 +88,7 @@ export async function prepareAkumaCall(
           ...(signal === undefined ? {} : { signal }),
         }),
     });
-    return { publication, execution };
+    return { publication, cwd };
   } catch (error) {
     // Provider admission retains the initiating caller's Archetype-classified refusal.
     if (error instanceof PreparedCallAdmissionError) {
@@ -122,8 +106,7 @@ export async function publishAkumaCall(prepared: PreparedAkumaCall): Promise<Adm
   const result = await publishPreparedCall(prepared.publication);
   return {
     id: result.child.id,
-    cwd: prepared.execution.cwd,
-    execution: prepared.execution,
+    cwd: prepared.cwd,
     ...(result.tell === undefined ? {} : { tell: result.tell }),
     ...(result.failure === undefined ? {} : { failure: result.failure }),
     ...(result.failureStage === undefined ? {} : { failureStage: result.failureStage }),
