@@ -34,11 +34,16 @@ Place and allows each Place to serve at most one Contract. Contract lookup and
 the occupied-Place evidence used by one allocation batch are derived from that
 relation for the call that needs them, never a second persisted or retained index.
 
-New candidate names derive deterministically from Contract identity and try
-successive suffixes on collision. Place labels must be portable basenames.
-Generated names carry no appointment authority: an existing appointment keeps
-its exact path, even if its name would no longer be generated. Allocation skips
-names held in the relation and paths Git considers equivalent to retained
+New worktrees use short, recognizable place names so callers can distinguish
+them at a glance. Each allocation starts after the last assigned name in the
+repository's rotation, wrapping to the beginning when needed. Unnumbered
+choices take precedence over numbered variants. The rotation advances with the
+durable appointment, survives release and restart, and carries no appointment
+authority. Without a recorded position, allocation starts at the beginning.
+
+Place labels must be portable basenames. An existing appointment keeps its
+exact path, including names from past naming policies. Allocation skips names
+held in the relation and paths Git considers equivalent to retained
 registrations, even when the checkout is absent. Independently, it skips any
 existing filesystem entry, including a dangling link. It never adopts those
 paths or treats an observation failure as vacancy. Filesystem occupancy, Git
