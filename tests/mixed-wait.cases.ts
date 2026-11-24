@@ -250,6 +250,25 @@ test("a failed peer observation remains identified failure, not group completion
   });
 });
 
+test("a zero-bound mixed wait reports missing and unreadable peers beside an active Contract", async t => {
+  const f = await fixture(t);
+  const ghost = "aku/ghost/00000000";
+  const unreadable = await bornBody(f.world, "abcd0003", AT);
+  unreadable.holder.release();
+  renameSync(unreadable.allocated.paths.heart, `${unreadable.allocated.paths.heart}.retained`);
+  writeFileSync(unreadable.allocated.paths.heart, "not a Heart database\n");
+
+  const selectors = [f.bound.contractId, ghost, unreadable.allocated.id];
+  const result = await f.facet().wait({ selectors, for: "0ms" });
+  assert.deepEqual(subjects(result), selectors);
+  assert.equal(result.members[0]?.state, "waiting");
+  assert.deepEqual(result.members[1], { akuma: ghost, state: "missing" });
+  const heart = result.members[2];
+  assert.ok(heart?.state === "unavailable" && "akuma" in heart);
+  assert.equal(heart.akuma, unreadable.allocated.id);
+  assert.match(heart.reason ?? "", /not a database/u);
+});
+
 test("caller cancellation retains independent owner failures and stops no work", async t => {
   const f = await fixture(t);
   const selectors = [f.bound.contractId, f.worker.allocated.id];

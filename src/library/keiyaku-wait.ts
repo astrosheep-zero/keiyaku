@@ -11,7 +11,7 @@ import { contractIdSchema } from "../git/identity.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import { contractSummarySchema } from "../protocol/read/status.js";
 import type { WorldRoot } from "../world.js";
-import { addressAkumaSet } from "./address.js";
+import { readAkumaSet } from "./address.js";
 import { createContractWaitObserver, type ContractWaitMember } from "./contract-wait.js";
 import { scopeForRepo, type Repo } from "./repo.js";
 
@@ -85,16 +85,7 @@ type WaitInput = Readonly<{
 export async function waitInvocation(input: WaitInput): Promise<InvocationWaitResult> {
   const akumaSelectors = input.selectors.filter((selector) => !selector.startsWith("kei/"));
   const addressed =
-    akumaSelectors.length === 0
-      ? undefined
-      : await addressAkumaSet(
-          {
-            path: input.world,
-            akuma: akumaSelectors,
-            ...(input.repo === undefined ? {} : { repo: input.repo }),
-          },
-          { contractSelectors: false },
-        );
+    akumaSelectors.length === 0 ? undefined : await readAkumaSet({ path: input.world, akuma: akumaSelectors });
   input.signal?.throwIfAborted();
   const subjects = freezeSubjects(input.selectors, addressed?.selections ?? []);
   return await observeSubjects(input, subjects, addressed);
@@ -155,7 +146,7 @@ function rejectWaitFailures(
 async function observeSubjects(
   input: WaitInput,
   subjects: readonly Subject[],
-  addressed: Awaited<ReturnType<typeof addressAkumaSet>> | undefined,
+  addressed: Awaited<ReturnType<typeof readAkumaSet>> | undefined,
 ): Promise<InvocationWaitResult> {
   const ids = subjects.flatMap((subject) => (subject.kind === "contract" ? [subject.id] : []));
   const journals = ids.length === 0 ? undefined : createContractWaitObserver(scopeForRepo(input.repo!), ids);

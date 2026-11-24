@@ -257,21 +257,16 @@ type ResolvedAkumaSet = Readonly<{
   orderedIds: readonly AkumaId[];
   /** Frozen expansion per selector, before cross-selector deduplication. */
   selections: readonly (readonly AkumaId[])[];
-  /** The canonical order of the selected set. */
-  ids: readonly AkumaId[];
   contractMembers: ReadonlySet<AkumaId>;
   explicit: ReadonlySet<AkumaId>;
 }>;
 
-function canonicalAkumaOrder(selected: ReadonlySet<AkumaId>): readonly AkumaId[] {
-  const ids = [...selected].sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
-  if (ids.length === 0) throw new KeiyakuError("invalid-input", "Akuma selector snapshot is empty");
-  return ids;
-}
-
 type AkumaSetOptions = Readonly<{ contractSelectors?: boolean; forWrite?: boolean }>;
 
-async function readAkumaSet(input: UncheckedAkumaAddressInput, options: AkumaSetOptions): Promise<ResolvedAkumaSet> {
+export async function readAkumaSet(
+  input: UncheckedAkumaAddressInput,
+  options: AkumaSetOptions = {},
+): Promise<ResolvedAkumaSet> {
   const values = requireInput(input, "Akuma set address input", ["path", "akuma", "repo"]);
   if (!Array.isArray(values.akuma) || values.akuma.length === 0)
     throw new KeiyakuError("invalid-input", "akuma must be a nonempty selector array");
@@ -309,15 +304,16 @@ async function readAkumaSet(input: UncheckedAkumaAddressInput, options: AkumaSet
     for (const id of members) selected.add(id);
     return [...members];
   });
-  return { path, orderedIds: [...selected], selections, ids: canonicalAkumaOrder(selected), contractMembers, explicit };
+  if (selected.size === 0) throw new KeiyakuError("invalid-input", "Akuma selector snapshot is empty");
+  return { path, orderedIds: [...selected], selections, contractMembers, explicit };
 }
 
 export async function addressAkumaSet(
   input: UncheckedAkumaAddressInput,
   options: AkumaSetOptions = {},
-): Promise<Pick<ResolvedAkumaSet, "path" | "ids" | "orderedIds" | "selections">> {
+): Promise<ResolvedAkumaSet> {
   const resolved = await readAkumaSet(input, options);
   for (const id of resolved.explicit) await requireBornAkuma(resolved.path, id, options.forWrite);
-  await refuseForeignContractMembers(resolved.path, resolved.ids, resolved.contractMembers);
-  return { path: resolved.path, ids: resolved.ids, orderedIds: resolved.orderedIds, selections: resolved.selections };
+  await refuseForeignContractMembers(resolved.path, resolved.orderedIds, resolved.contractMembers);
+  return resolved;
 }
