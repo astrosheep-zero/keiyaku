@@ -14,7 +14,7 @@ import type { ExecutionObservation } from "../src/index.js";
 async function verificationCandidate() {
   const repository = repositoryWithMain();
   const bound = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       terms:
         document() +
         "\n## Verification\n\n~~~bash timeout=1m\nprintf first\n~~~\n\n~~~bash timeout=1m\nprintf second\n~~~\n",

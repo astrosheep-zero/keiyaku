@@ -18,7 +18,7 @@ const markdown = contractMarkdown("Resolve Contract", {
 test("public resolution uses explicit Repo context and exact canonical managed-worktree coordinates", async () => {
   const repository = makeGitRepository();
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const library = Keis.of(repo);
   const bound = accepted(await library.bind({ terms: markdown, gates: ["reviewed"] }));
   const worktreePath = bound.worktreePath;
@@ -26,7 +26,7 @@ test("public resolution uses explicit Repo context and exact canonical managed-w
   const expected: ContractResolution = { kind: "resolved", id: bound.contractId };
   const selector = `@${bound.contractId.slice("kei/".length)}`;
   assert.deepEqual(await library.resolve({ selector }), expected);
-  assert.deepEqual(await Keis.of(await Repo.at({ path: worktreePath })).resolve({  }), expected);
+  assert.deepEqual(await Keis.of(await Repo.at(worktreePath)).resolve({  }), expected);
   const link = join(repository.path, "context-link");
   symlinkSync(worktreePath, link, "dir");
   assert.deepEqual(await library.resolve({ cwd: link }), expected);
@@ -67,7 +67,7 @@ test("public resolution uses explicit Repo context and exact canonical managed-w
 
 test("complete identities resolve without authority reads; corrupt short-selector authority retains its cause", async () => {
   const repository = makeGitRepository();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "invalid authority"]);
   repository.run(["update-ref", "refs/heads/keiyaku-state", "HEAD"]);
   const library = Keis.of(repo);
@@ -75,7 +75,7 @@ test("complete identities resolve without authority reads; corrupt short-selecto
   assert.equal(resolved.kind, "resolved");
   if (resolved.kind === "resolved") {
     assert.equal(resolved.id, "kei/nonexistent");
-    assert.ok(library.kei({ id: resolved.id }) instanceof Kei);
+    assert.ok(library.kei(resolved.id) instanceof Kei);
   }
   await assert.rejects(library.resolve({ selector: "@nonexistent" }), (error: unknown) => {
     assert.ok(error instanceof KeiyakuError);

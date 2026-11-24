@@ -901,7 +901,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         ]),
         runtime("library/contract-composition.ts", ["Keis"]),
         types("library/outcome.ts"),
-        any("library/repo.ts", ["Repo", "NoGitWorldError", "RepoAtInput"]),
+        any("library/repo.ts", ["Repo", "NoGitWorldError", "RepoAtOptions"]),
         runtime("library/nuke.ts", ["nukeKeiyaku"]),
         types("library/nuke.ts", ["NukeInput", "NukeResult", "ResetCounts", "ResetIssue"]),
         types("library/contract-composition.ts"),

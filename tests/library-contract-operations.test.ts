@@ -102,8 +102,8 @@ async function reviewGatedConflictCandidateFixture() {
   const worktree = await appointedWorktreePath(await cachedRepositoryAt(repository.path), template.id);
   repository.run(["worktree", "add", "--detach", worktree, template.candidateHead]);
   restoreWorktreeFiles(worktree, template.generatedFiles);
-  const repo = await Repo.at({ path: repository.path });
-  const contract = Keis.of(repo).kei({ id: template.id });
+  const repo = await Repo.at(repository.path);
+  const contract = Keis.of(repo).kei(template.id);
   return { repository, repo, contract, targetHead: template.targetHead, worktree };
 }
 
@@ -175,7 +175,7 @@ describe("library-contract-operations isolated repositories", { concurrency: 4 }
       ].join("\n"),
       { KEIYAKU_REFUSE_MERGE_QUIT: refuse, KEIYAKU_MERGE_QUIT_REFUSED: fired },
       async (gitPath) => {
-        const traced = Keis.of(await Repo.at({ path: repository.path, gitPath })).kei({ id });
+        const traced = Keis.of(await Repo.at(repository.path, { gitPath })).kei(id);
         const delivered = accepted(await traced.deliver({ includeDirty: true }));
         assert.equal(existsSync(fired), true, "the post-admission merge-quit refusal must fire");
         assert.equal(delivered.placement?.kind, "placed");
@@ -197,7 +197,7 @@ describe("library-contract-operations isolated repositories", { concurrency: 4 }
         const afterDelivery = present(await traced.state());
         assert.equal(afterDelivery.terminal?.kind, "claimed");
 
-        const retried = await Keis.of(await Repo.at({ path: repository.path, gitPath })).reconcile({
+        const retried = await Keis.of(await Repo.at(repository.path, { gitPath })).reconcile({
           contract: id,
         });
         assert.equal(retried.kind, "contract");

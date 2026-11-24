@@ -7,7 +7,7 @@ const completed: Promise<DebtUpdateResult> = facet.debtUpdate({ id: "debt/exampl
 
 async function native(world: import("@astrosheep/keiyaku").WorldRoot) {
   const debts = Debts.of(world);
-  const debt = debts.debt({ id: "debt/example" });
+  const debt = debts.debt("debt/example");
   const batch: DebtShowResult = await debts.read({ ids: [debt.id, "debt/peer"] });
   await debt.read();
   await debt.update({ note: "replacement", state: "open" });

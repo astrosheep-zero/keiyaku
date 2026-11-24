@@ -68,21 +68,23 @@ test("Debt, Settings, World, region and reset results remain plain runtime value
   const dependent = await debts.add({ title: "Dependent", needs: [first.id] });
   assert.equal(dependent.kind, "accepted");
   assertWireRoundTrip(debtMutationNormalResultSchema, dependent);
-  const debt = debts.debt({ id: first.id });
-  const missing = debts.debt({ id: "debt/missing" });
+  const debt = debts.debt(first.id);
+  const missing = debts.debt("debt/missing");
   assert.deepEqual((await debt.read()).kind, "present");
   assert.deepEqual(await missing.read(), { kind: "missing" });
   const updated = await debt.update({ note: "updated" });
   assert.deepEqual(updated, { kind: "accepted", changes: ["note"] });
   assert.deepEqual(await missing.update({ note: "missing" }), { kind: "refused", reason: "debt-missing" });
-  assert.equal((await debts.list()).rows.length, 3);
-  assert.equal((await debts.ready()).kind, "present");
-  assert.equal((await debts.blocked()).kind, "present");
+  const rows = (await debts.list()).rows;
+  assert.equal(rows.length, 3);
+  assert.equal(rows.find((row) => row.id === first.id)?.disposition, "ready");
+  if (dependent.kind !== "accepted") throw new Error("dependent creation failed");
+  assert.equal(rows.find((row) => row.id === dependent.id)?.disposition, "blocked");
   assert.deepEqual(await debts.doctor(), { kind: "present" });
   await debt.update({ state: "done" });
   await debt.update({ state: "drop" });
   await debt.update({ state: "open" });
-  await debts.debt({ id: second.id }).update({ state: "drop" });
+  await debts.debt(second.id).update({ state: "drop" });
   assert.deepEqual(selectRegionValue({ declarations: [], selection: { kind: "declarations" } }), {
     kind: "present",
   });
@@ -97,7 +99,7 @@ test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and ab
   const repository = makeGitRepository();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const world = await WorldValue.at(repository.path);
   const bound = await Keis.of(repo).bind({
     target: "main",
@@ -141,7 +143,7 @@ test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and ab
   assert.ok(!("kind" in report.akumas));
   assert.equal(report.akumas.rows?.[0]?.id, born.id);
   const selected = await Kanshi.of({ world, repo }).contract(bound.contractId);
-  const native = await Keis.of(repo).observe({ id: bound.contractId });
+  const native = await Keis.of(repo).kei(bound.contractId).observe();
   assert.ok(selected.kind === "contract" && native.kind === "contract");
   assert.ok(native.gates?.length);
   assert.deepEqual(selected.gates, native.gates);

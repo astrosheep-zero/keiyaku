@@ -128,7 +128,7 @@ void [word, arbitraryGate, kind, category, gates, actions];
         'import * as root from "@astrosheep/keiyaku";',
         'import { Akuma, Akumas, Kei, Keis, Repo, Debts, Kanshi, nuke, Settings } from "@astrosheep/keiyaku";',
         'assert.equal((await Kanshi.of({ world: null }).counts()).akuma.kind, "absent");',
-        'const repo = await Repo.at({ path: process.cwd() });',
+        'const repo = await Repo.at(process.cwd());',
         'const missingWait = await Keis.of(repo).wait({ contracts: ["kei/missing"], timeoutMs: 0 });',
         'assert.equal(missingWait.kind, "contract");',
         'assert.equal(missingWait.reason, "missing");',

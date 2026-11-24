@@ -14,7 +14,7 @@ isolateUserHome();
 
 test("Contract catalogues filter settled lifecycle before the bound", async () => {
   const repository = repositoryWithMain();
-  const contracts = Keis.of(await Repo.at({ path: repository.path }));
+  const contracts = Keis.of(await Repo.at(repository.path));
   const claimed = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
   accepted(await claimed.kei.deliver({}));
   // The settled catalogue below reports this Contract's exact phase as "claimed"; the separate
@@ -29,7 +29,7 @@ test("Contract catalogues filter settled lifecycle before the bound", async () =
     'printf "%s\\n" "$*" >> "$KEIYAKU_SELECTION_TRACE"\nexec "$KEIYAKU_REAL_GIT" "$@"',
     { KEIYAKU_SELECTION_TRACE: trace },
     async (gitPath) => {
-      const traced = Keis.of(await Repo.at({ path: repository.path, gitPath }));
+      const traced = Keis.of(await Repo.at(repository.path, { gitPath }));
       writeFileSync(trace, "");
       const settled = await traced.list({ selection: "settled" });
       assert.deepEqual(new Map(settled.rows?.map(row => [row.id, row.phase])), new Map([

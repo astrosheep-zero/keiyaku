@@ -8,7 +8,7 @@ import { accepted, document, present, repositoryWithMain } from "./support/libra
 
 async function fixture() {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const make = async (name: string) => {
     const bound = accepted(
       await Keis.of(repo).bind({
@@ -35,7 +35,7 @@ const changed = (result: ContractWaitResult): boolean[] => result.contracts.map(
 test("Contract waits witness their own journal changes and preserve plural progress", async (t) => {
   const { repository, repo, first, second } = await sharedFixture();
   await withContractWaitBarrier(repository.path, async (barrier) => {
-    const observingRepo = await Repo.at({ path: repository.path, gitPath: barrier.gitPath });
+    const observingRepo = await Repo.at(repository.path, { gitPath: barrier.gitPath });
     barrier.reset();
     const pending = Keis.of(observingRepo).wait({
       contracts: [first.id, second.id, first.id],
@@ -62,7 +62,7 @@ test("Contract waits witness their own journal changes and preserve plural progr
   });
 
   const deadline = await withContractWaitEpochs(repository.path, async ({ gitPath, observed }) => {
-    const observingRepo = await Repo.at({ path: repository.path, gitPath });
+    const observingRepo = await Repo.at(repository.path, { gitPath });
     const epoch = () => repository.run(["rev-parse", GIT_REF]).trim();
     const baseline = epoch();
     const timeoutMs = 1800;
@@ -110,7 +110,7 @@ test("initial reads honor deadlines and cancellation", async () => {
     'if [ "$1 $2" = "cat-file --batch" ]; then exec sleep 30; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
     {},
     async (gitPath) => {
-      const slow = await Repo.at({ path: repository.path, gitPath });
+      const slow = await Repo.at(repository.path, { gitPath });
       const result = await Keis.of(slow).wait({ contracts: [first.id, second.id], timeoutMs: 150 });
       assert.equal(result.reason, "deadline");
       assert.deepEqual(result.contracts, [
@@ -120,10 +120,10 @@ test("initial reads honor deadlines and cancellation", async () => {
     },
   );
   await withContractWaitBarrier(repository.path, async (barrier) => {
-    const observingRepo = await Repo.at({ path: repository.path, gitPath: barrier.gitPath });
+    const observingRepo = await Repo.at(repository.path, { gitPath: barrier.gitPath });
     const controller = new AbortController();
     barrier.reset();
-    const pending = Keis.of(observingRepo).kei({ id: first.id }).wait({ signal: controller.signal });
+    const pending = Keis.of(observingRepo).kei(first.id).wait({ signal: controller.signal });
     await barrier.reads();
     controller.abort();
     await assert.rejects(pending);

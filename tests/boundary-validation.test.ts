@@ -26,9 +26,9 @@ test("Akumas.tell preserves schema refusal in caller field order", async () => {
 
 test("Contract and Debt boundaries reject actor before reading product authority", async () => {
   const repository = makeGitRepository();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const contracts = Keis.of(repo);
-  const contract = contracts.kei({ id: "kei/missing" as never });
+  const contract = contracts.kei("kei/missing" as never);
   assert.throws(() => Keis.of(repo, { actor: "operator" } as never), /unknown field: actor/u);
   await assert.rejects(
     () => withGitShim("exit 99", {}, () => contracts.bind({ terms: "terms", actor: "operator" } as never)),
@@ -58,7 +58,7 @@ test("package boundary rejects malformed runtime inputs before journal mutation"
   repository.run(["config", "user.name", "Boundary Test"]);
   repository.run(["config", "user.email", "boundary@example.test"]);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const before = (await Keis.of(repo).list({  })).rows;
 
   await assert.rejects(
@@ -66,15 +66,15 @@ test("package boundary rejects malformed runtime inputs before journal mutation"
     (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input",
   );
   assert.throws(
-    () => withGitShim("exit 99", {}, () => Keis.of(repo).kei({ id: null } as never)),
+    () => withGitShim("exit 99", {}, () => Keis.of(repo).kei(null as never)),
     (error: unknown) => invalidInput(error, "contract ID must be a string"),
   );
   await assert.rejects(
     () => withGitShim("exit 99", {}, () => Keis.of(repo).list(null as never)),
     (error: unknown) => invalidInput(error, "Keis.list input must be an object"),
   );
-  await assert.rejects(
-    () => withGitShim("exit 99", {}, () => Keis.of(repo).observe({ id: "bad" as never })),
+  assert.throws(
+    () => withGitShim("exit 99", {}, () => Keis.of(repo).kei("bad" as never).observe()),
     (error: unknown) => invalidInput(error, "contract ID must be kei/<contract-segment>"),
   );
   await assert.rejects(
@@ -91,7 +91,7 @@ test("boundary validation precedes Git and unrepresentable targets stay typed", 
   repository.run(["config", "user.name", "Boundary Test"]);
   repository.run(["config", "user.email", "boundary@example.test"]);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const refused = await Keis.of(repo).bind({
       terms: [
         "# T",

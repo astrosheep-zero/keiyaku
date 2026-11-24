@@ -63,7 +63,7 @@ function custodySnapshot(repository: TestGitRepository, worktree: string): unkno
 test("native, invocation and CLI preview preserve authority, refs, real indexes and bytes without Verification or hooks", async () => {
   const { cliJson } = await import("./support/cli-fixtures.js");
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const verificationMarker = join(repository.path, "verification-ran");
   const hookMarker = join(repository.path, "hook-ran");
   const bound = accepted(
@@ -86,7 +86,7 @@ test("native, invocation and CLI preview preserve authority, refs, real indexes 
   writeFileSync(join(worktree, ".keiyaku", "settings.json"), hookSettings);
   repository.run(["-C", worktree, "add", ".keiyaku/settings.json"]);
   const configured = await Settings.load({ cwd: await World.at(repository.path) });
-  const native = Keis.of(repo, { settings: configured }).kei({ id: bound.contractId });
+  const native = Keis.of(repo, { settings: configured }).kei(bound.contractId);
   const before = custodySnapshot(repository, worktree);
   const history = await native.history();
   const blocked = await native.previewDelivery();
@@ -123,7 +123,7 @@ test("native, invocation and CLI preview preserve authority, refs, real indexes 
 
 test("preview reports integration conflicts without materializing a merge or changing custody", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(await Keis.of(repo).bind({ terms: verificationBody(null), gates: [] }));
   assert.ok(bound.worktreePath);
   const worktree = bound.worktreePath;

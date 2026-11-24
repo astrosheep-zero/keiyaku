@@ -3,12 +3,7 @@ import type { ContractId } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
 import { lifecycleSelection } from "../bounded-list.js";
 import { withGitDecodeChannel } from "../git/read-observation.js";
-import {
-  contractCatalogueOperation,
-  contractObservationOperation,
-  type RepositoryScope,
-} from "../protocol/operations.js";
-import type { ContractObservation } from "../protocol/read/status.js";
+import { contractCatalogueOperation, type RepositoryScope } from "../protocol/operations.js";
 import { resolveContract } from "./contract-address.js";
 import { bindKei } from "./contract-creation.js";
 import type { BindOutcome } from "./contract-outcomes.js";
@@ -21,7 +16,6 @@ import type {
   BindInput,
   ContractList,
   ContractListInput,
-  ContractObservationInput,
   ContractResolveInput,
   ContractResolution,
   KeisOptions,
@@ -54,10 +48,9 @@ export interface KeisReconcile {
 
 export type Keis = Readonly<{
   bind(input: BindInput): Promise<BindOutcome>;
-  kei(input: Readonly<{ id: ContractId }>): Kei;
+  kei(id: ContractId): Kei;
   resolve(input: ContractResolveInput): Promise<ContractResolution>;
   list(input?: ContractListInput): Promise<ContractList>;
-  observe(input: ContractObservationInput): Promise<ContractObservation>;
   wait(input: ContractWaitInput): Promise<ContractWaitResult>;
   reconcile: KeisReconcile;
 }>;
@@ -69,14 +62,12 @@ export const Keis = Object.freeze({
     const composition = captureLocalContractComposition(input);
     return Object.freeze({
       bind: (operation: BindInput) => bindKei(scope, operation, createKeiHandle, composition),
-      kei: (input: Readonly<{ id: ContractId }>) => {
-        const values = requireInput(input, "Keis.kei input", ["id"]);
-        if (typeof values.id !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
-        return createKeiHandle(callerContractId(values.id), scope, composition);
+      kei: (id: ContractId) => {
+        if (typeof id !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
+        return createKeiHandle(callerContractId(id), scope, composition);
       },
       resolve: (operation: ContractResolveInput) => resolveContract(scope, operation),
       list: (operation: ContractListInput = {}) => listKeis(scope, operation),
-      observe: (operation: ContractObservationInput) => observeKei(scope, operation),
       wait: async (operation: ContractWaitInput) => await waitContractLocal(validateContractWait(scope, operation)),
       reconcile: reconcileOperation(scope, composition),
     });
@@ -141,19 +132,5 @@ export async function listKeis(scope: RepositoryScope, input: ContractListInput)
         ...(limit === undefined ? {} : { limit }),
       }),
     ),
-  );
-}
-
-export async function observeKei(
-  scope: RepositoryScope,
-  input: ContractObservationInput,
-): Promise<ContractObservation> {
-  const values = requireInput(input, "Keis.observe input");
-  for (const key of Object.keys(values))
-    if (key !== "id") throw new KeiyakuError("invalid-input", `Keis.observe input has unknown field: ${key}`);
-  if (typeof values.id !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
-  const id = callerContractId(values.id);
-  return readContractValue(() =>
-    withGitDecodeChannel(scope, (channel) => contractObservationOperation({ scope, channel, contractId: id })),
   );
 }

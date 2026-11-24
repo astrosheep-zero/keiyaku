@@ -42,7 +42,7 @@ function crossProcessAmend(
     "if (process.env.KEIYAKU_WAIT_FOR_RELEASE === '1') await new Promise((resolve) => process.stdin.once('data', resolve));",
     "try {",
     "  if (intent === undefined) {",
-    "    const contract = await Keis.of(await Repo.at({ path: process.env.KEIYAKU_REPOSITORY })).kei({ id: contractId });",
+    "    const contract = await Keis.of(await Repo.at(process.env.KEIYAKU_REPOSITORY)).kei(contractId);",
     "    await contract.amend({ edits: process.env.KEIYAKU_MARKDOWN });",
     "    process.stdout.write('accepted\\n');",
     "  } else {",

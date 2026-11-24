@@ -63,7 +63,7 @@ test("only TUI starts asynchronous observations; scope and section availability 
   assert.deepEqual(f.writes, [["keiyaku", "aku ? · kei ? · debt ?"]]);
   await flush();
   assert.deepEqual(calls, [
-    { path: "/worktree" }, { cwd: "/worktree", repositoryRoot: "/primary" },
+    "/worktree", { cwd: "/worktree", repositoryRoot: "/primary" },
     { scope: { world: "/primary", repo }, options: { akumaCaller: { kind: "external", integration: "pi", id: "session" } } },
   ]);
   first.resolve(report(0, absent, failed));

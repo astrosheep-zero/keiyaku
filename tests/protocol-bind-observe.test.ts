@@ -242,7 +242,7 @@ describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
 
   test("public reconcile and admission observation retain canonical journal validation", async () => {
     const repository = repositoryWithHead();
-    const repo = await Repo.at({ path: repository.path });
+    const repo = await Repo.at(repository.path);
     const { id, git } = await boundObservedContract(repository);
     const snapshot = await readGitPaths(git, [contractJournalPath(id)]);
     const path = contractJournalPath(id);

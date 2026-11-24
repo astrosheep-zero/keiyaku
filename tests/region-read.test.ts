@@ -18,7 +18,7 @@ function document(title: string, patterns: readonly string[]): string {
 
 async function bind(repository: ReturnType<typeof repositoryWithMain>, title: string, patterns: readonly string[]) {
   const result = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       terms: document(title, patterns),
       gates: [],
     }),
@@ -31,7 +31,7 @@ async function read(
   region: KanshiRegionSelection,
 ): Promise<RegionRead> {
   const world = await World.at(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   return Kanshi.of({ world, repo }).region(region);
 }
 

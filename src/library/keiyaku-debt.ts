@@ -36,7 +36,7 @@ export async function debtUpdate(at: KeiyakuFor, input: DebtUpdateInvocation) {
     coord = await coordinates(at);
   if (coord.world !== null)
     return Debts.of(coord.world)
-      .debt({ id })
+      .debt(id)
       .update(rest as UpdateDebtInput);
   updateInput(rest).signal?.throwIfAborted();
   return { kind: "refused", reason: "debt-missing" } as const;

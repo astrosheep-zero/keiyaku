@@ -22,7 +22,7 @@ import { bind, commitCandidate, repositoryWithMain, present, accepted, document 
 // The captured native owner uses this repository-local capability; no global/module monkeypatch.
 test("native review publications survive observer mutation and preserve independent evidence on conflict", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: null, gates: ["reviewed"] }));
   const id = bound.contractId;
   commitCandidate(repository, bound.worktreePath);
@@ -112,8 +112,8 @@ test("native Contract reads tag lawful absence while corrupt fork terms remain e
     "../src/git/repository.js"
   );
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
-  const missing = Keis.of(repo).kei({ id: contractId("kei/missing") });
+  const repo = await Repo.at(repository.path);
+  const missing = Keis.of(repo).kei(contractId("kei/missing"));
   assert.equal(await missing.state(), null);
   assert.deepEqual(await missing.history(), { kind: "contract-missing", contractId: contractId("kei/missing") });
   assert.deepEqual(await missing.guidance(), { kind: "missing" });
@@ -162,7 +162,7 @@ test("native Contract reads tag lawful absence while corrupt fork terms remain e
 test("a pre-admission finite read failure keeps its native cause without claiming delivery", async () => {
   const repository = repositoryWithMain();
   const bound = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({ terms: document(), gates: ["reviewed"] }),
+    await Keis.of(await Repo.at(repository.path)).bind({ terms: document(), gates: ["reviewed"] }),
   );
   const id = bound.contractId;
   assert.ok(bound.worktreePath);
@@ -171,7 +171,7 @@ test("a pre-admission finite read failure keeps its native cause without claimin
     'if [ "$1 $2" = "cat-file --batch" ]; then "$KEIYAKU_REAL_GIT" "$@"; exit 73; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
     {},
     async (gitPath) => {
-      const native = Keis.of(await Repo.at({ path: repository.path, gitPath })).kei({ id });
+      const native = Keis.of(await Repo.at(repository.path, { gitPath })).kei(id);
       await assert.rejects(native.deliver(), (error: unknown) => {
         assert.ok(error instanceof KeiyakuError);
         assert.equal(error.category, "internal");
@@ -216,7 +216,7 @@ test("abandon keeps both ref-free recovery snapshots when cleanup throws after r
   }));
   const settings = await projectSettings(repository.path);
   await withGitShim(failAfterTerminalRemoval, { KEIYAKU_REMOVAL_MARKER: marker }, async (gitPath) => {
-    const repo = await Repo.at({ path: repository.path, gitPath });
+    const repo = await Repo.at(repository.path, { gitPath });
     const bound = accepted(await Keis.of(repo, { settings }).bind({ terms: document(), target: null, gates: [] }));
     assert.ok(bound.worktreePath);
     writeFileSync(join(bound.worktreePath, "authored.txt"), "authored bytes\n");

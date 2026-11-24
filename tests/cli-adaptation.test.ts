@@ -28,7 +28,7 @@ test("show reads native bytes once for explicit Contract selection and refuses o
   const repository = makeGitRepository();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const library = Keis.of(repo);
   const bound = accepted(
     await library.bind({

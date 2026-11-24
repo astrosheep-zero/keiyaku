@@ -46,7 +46,7 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
   const repository = makeGitRepository();
   context.after(() => rmSync(repository.path, { recursive: true, force: true }));
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const world = await World.at(repository.path);
   const empty = await Kanshi.of({ world, repo }).counts();
   assert.deepEqual([empty.akuma, empty.contracts, empty.debts], [0, 0, 0]);
@@ -56,8 +56,8 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
   for (let i = 0; i < 10; i++) accepted(await debts.add({ title: `Open ${i}` }));
   const done = accepted(await debts.add({ title: "Done" })).id;
   const drop = accepted(await debts.add({ title: "Drop" })).id;
-  accepted(await debts.debt({ id: done }).update({ state: "done" }));
-  accepted(await debts.debt({ id: drop }).update({ state: "drop" }));
+  accepted(await debts.debt(done).update({ state: "done" }));
+  accepted(await debts.debt(drop).update({ state: "drop" }));
   const active: Extract<BindOutcome, { kind: "accepted" }>[] = [];
   for (let i = 0; i < 11; i++) {
     // Keep the shared Contract target's workspace unchanged for the exact lag witness.
@@ -181,7 +181,7 @@ test("absence, explicit Repo and crossing validation remain independent", async 
   const repository = makeGitRepository();
   context.after(() => rmSync(repository.path, { recursive: true, force: true }));
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const independent = await Kanshi.of({ world: null, repo }).counts();
   assert.equal(independent.contracts, 0);
   assert.deepEqual(independent.akuma, { kind: "absent" });
@@ -217,7 +217,7 @@ test("absence, explicit Repo and crossing validation remain independent", async 
 
 async function divergentFixture() {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const contracts = Keis.of(await Repo.at({ path: repository.path }));
+  const contracts = Keis.of(await Repo.at(repository.path));
   const bind = () => contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }).then(accepted);
   const conflicting = await bind();
   const lagging = await bind();

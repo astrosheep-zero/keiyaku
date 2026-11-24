@@ -2,13 +2,10 @@ import { SqliteTransactionLockError } from "../coordination/sqlite-transaction-l
 import {
   projectDebtDetail,
   relationProblem,
-  projectBlocked,
   projectRows,
-  type BlockedDebtRow,
   type DebtBoard,
   type DebtDetail,
   type DebtSummary,
-  type ReadyDebtRow,
 } from "./board.js";
 import {
   parseDebtCreationDocument,
@@ -25,7 +22,6 @@ export type {
   AddDebtDocumentInput,
   AddDebtInput,
   DebtMutationResult,
-  DebtReadPage,
   DebtRefusal,
   DebtRetry,
   DebtUpdateResult,
@@ -38,7 +34,6 @@ import type {
   AddDebtInput,
   DebtChange,
   DebtMutationResult,
-  DebtReadPage,
   DebtRetry,
   DebtUpdateResult,
   UpdateDebtInput,
@@ -170,16 +165,6 @@ export async function updateDebt(world: WorldRoot, id: DebtId, input: UpdateDebt
 
 export { settleDebt } from "./lifecycle-operations.js";
 
-function readPage<T>(
-  bounded: Readonly<{ rows: readonly T[]; hasMore: boolean }>,
-): Extract<DebtReadPage<T>, { kind: "present" }> {
-  const rows = nonEmptyDebtValues(bounded.rows);
-  return {
-    kind: "present",
-    ...(rows === undefined ? {} : { rows }),
-    ...(bounded.hasMore ? { more: true as const } : {}),
-  };
-}
 export async function listDebts(world: WorldRoot, selection: LifecycleSelection, limit?: number) {
   const selectedLimit = boundedListLimit(limit);
   const board = (await readBoard(world)).board;
@@ -196,21 +181,6 @@ export async function readDebtDetail(world: WorldRoot, id: DebtId): Promise<Debt
     if (document !== undefined) selected.set(reference, document);
   }
   return projectDebtDetail({ debts: selected }, id);
-}
-/** Read the complete prerequisite graph before bounding either native view. */
-async function readDebtGraphContext(world: WorldRoot, limit: number | undefined) {
-  return { limit: boundedListLimit(limit), board: (await readBoard(world)).board };
-}
-export async function readyDebts(world: WorldRoot, limit?: number): Promise<DebtReadPage<ReadyDebtRow>> {
-  const context = await readDebtGraphContext(world, limit);
-  const rows = projectRows(context.board, "active")
-    .filter((row) => row.disposition === "ready")
-    .map(({ id, title, priority }) => ({ id, title, priority }));
-  return readPage(projectBoundedList(rows, context.limit));
-}
-export async function blockedDebts(world: WorldRoot, limit?: number): Promise<DebtReadPage<BlockedDebtRow>> {
-  const context = await readDebtGraphContext(world, limit);
-  return readPage(projectBoundedList(projectBlocked(context.board), context.limit));
 }
 export async function observeDebtBoard(world: WorldRoot): Promise<readonly DebtSummary[]> {
   return projectRows((await readBoard(world)).board, "all");

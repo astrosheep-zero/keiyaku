@@ -120,7 +120,7 @@ test("whoami never reads an existing Square seat or publishes an index", async (
 
 test("Akuma self distinguishes open Turn, birth parent, context and dispatch without signals", async (t) => {
   const repository = repositoryWithCommit();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(
     await Keis.of(repo).bind({
       terms: contractMarkdown("Whoami fixture", {
@@ -334,7 +334,7 @@ async function corruptDispatchFact(repository: GitRepository, akumaId: AkumaId, 
 test("whoami preserves current WAL and keeps Alias and Heart readable when Dispatch fails", async () => {
   const repository = repositoryWithCommit();
   const world = await World.at(repository.path);
-  const repo = await Repo.at({ path: world });
+  const repo = await Repo.at(world);
   const { id, paths } = await allocateAkumaDirectory({ worldRoot: world, akumaName: "worker", draw: () => "5678abcd" });
   const soul: Soul = {
     id, akumaName: "worker", provider: { name: "claude", kind: "claude-agent-sdk" },

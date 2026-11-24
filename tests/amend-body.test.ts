@@ -184,10 +184,10 @@ test("duplicate amendments declare invalid input before Git observation", async 
   // Git's own trace works with the native executable on every platform, unlike a POSIX shell shim.
   process.env.GIT_TRACE = log;
   try {
-    const repo = await Repo.at({ path: repository.path });
+    const repo = await Repo.at(repository.path);
     const before = readFileSync(log, "utf8");
     assert.match(before, /worktree list/u, "repository discovery proves Git observation tracing is active");
-    const contract = Keis.of(repo).kei({ id: "kei/missing" as never });
+    const contract = Keis.of(repo).kei("kei/missing" as never);
     await assert.rejects(
       () => contract.amend({ edits: "## Append: Context\nfirst\n## Append: Context\nsecond\n" }),
       (error: unknown) => {

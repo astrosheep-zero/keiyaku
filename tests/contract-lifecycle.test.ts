@@ -35,7 +35,7 @@ async function bindAndCommit(options: {
 }) {
   const repository = repositoryWithMain();
   const bound = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       terms: document(options.verification),
       gates: options.gates,
       // These lifecycle fixtures are targetless unless a case names a target.

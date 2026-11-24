@@ -30,7 +30,7 @@ test("a root SDK error keeps its exact Tell failure receipt and native cause", a
  */
 test("public Keis.bind omitted target names the Repo worktree branch", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
 
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [] }));
   const state = present(await bound.kei.state());
@@ -55,7 +55,9 @@ test("public Keis.bind omitted target names the Repo worktree branch", async () 
 });
 
 test("Repo.at rejects an absent or relative worktree coordinate before any filesystem work", async () => {
-  await assert.rejects(() => Repo.at(undefined as never), /Repo\.at input must be an object/u);
+  await assert.rejects(() => Repo.at(undefined as never), /repository path must be a nonblank string/u);
   await assert.rejects(() => Repo.at({} as never), /repository path must be a nonblank string/u);
-  await assert.rejects(() => Repo.at({ path: "relative/worktree" }), /repository path must be absolute/u);
+  await assert.rejects(() => Repo.at("relative/worktree"), /repository path must be absolute/u);
+  await assert.rejects(() => Repo.at("/tmp", { extra: true } as never), /unknown field: extra/u);
+  await assert.rejects(() => Repo.at("/tmp", null as never), /Repo\.at options must be an object/u);
 });

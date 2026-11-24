@@ -99,7 +99,7 @@ export function document(verification?: string): string {
 
 export async function bind(repository: TestGitRepository, verification?: string) {
   // These lifecycle fixtures exercise targetless Contracts on an attached HEAD.
-  const result = await Keis.of(await Repo.at({ path: repository.path })).bind({
+  const result = await Keis.of(await Repo.at(repository.path)).bind({
     terms: document(verification),
     target: null,
     gates: verification === undefined ? ["reviewed"] : ["verified"],

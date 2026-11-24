@@ -694,7 +694,7 @@ test("wait ignores a Dispatch published during polling", { timeout: 15_000 }, as
           waiting = true;
           const result = await Akumas.of(world).wait({
             akuma: [allocated.id, peer.id, allocated.id],
-            repo: await Repo.at({ path: world, gitPath }),
+            repo: await Repo.at(world, { gitPath }),
             completion: "all",
             signal: t.signal,
           });
@@ -709,7 +709,7 @@ test("wait ignores a Dispatch published during polling", { timeout: 15_000 }, as
           assert.equal(readFileSync(log, "utf8"), "", "settlement opens no Dispatch channel");
           const status = await Akumas.of(world).status({
             akuma: allocated.id,
-            repo: await Repo.at({ path: world, gitPath }),
+            repo: await Repo.at(world, { gitPath }),
           });
           assert.deepEqual(status.contract, { kind: "associated", contractId: owner });
         } finally {
@@ -796,7 +796,7 @@ test("Contract wait refuses selectors while cross-World Contract kill refuses be
     ).kind,
     "dispatched",
   );
-  const repoB = await Repo.at({ path: worldB });
+  const repoB = await Repo.at(worldB);
   const wait = Akumas.of(worldB).wait({
     akuma: ["kei/foreign"],
     repo: repoB,

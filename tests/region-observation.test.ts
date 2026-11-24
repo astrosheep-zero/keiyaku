@@ -25,7 +25,7 @@ function document(title: string, region: readonly string[]): string {
 
 async function bind(repository: TestGitRepository, title: string, region: readonly string[]) {
   const result = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       terms: document(title, region),
     }),
   );

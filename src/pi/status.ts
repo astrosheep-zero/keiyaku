@@ -80,7 +80,7 @@ export function registerKeiyakuStatus(
     const sample = async (): Promise<string> => {
       let repo: Repo | undefined;
       try {
-        repo = await readers.repo({ path: cwd });
+        repo = await readers.repo(cwd);
       } catch (error) {
         if (!(error instanceof NoGitWorldError)) throw error;
       }

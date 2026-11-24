@@ -8,7 +8,7 @@ import { optionalNonblank, requireInput } from "./input.js";
 export { NoGitWorldError };
 
 /** One explicit worktree coordinate. The caller resolves relative and ambient spellings, never this edge. */
-export type RepoAtInput = Readonly<{ path: string; gitPath?: string }>;
+export type RepoAtOptions = Readonly<{ gitPath?: string }>;
 
 const REPO_SCOPES = new WeakMap<object, RepositoryScope>();
 
@@ -35,8 +35,9 @@ export class Repo {
     REPO_SCOPES.set(this, scope);
   }
 
-  static async at(input: RepoAtInput): Promise<Repo> {
-    return new Repo(await resolvePinnedScope(requireInput(input, "Repo.at input", ["path", "gitPath"])));
+  static async at(path: string, options?: RepoAtOptions): Promise<Repo> {
+    const values = options === undefined ? {} : requireInput(options, "Repo.at options", ["gitPath"]);
+    return new Repo(await resolvePinnedScope({ ...values, path }));
   }
 
   async currentBranch(): Promise<string | null> {

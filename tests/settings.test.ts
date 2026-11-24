@@ -210,7 +210,7 @@ test("Contract delivery consumes captured freshness after a Settings edit", asyn
   const repository = makeGitRepository();
   try {
     repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at({ path: repository.path });
+    const repo = await Repo.at(repository.path);
     writeProjectSettings(repository.path, { git: { requireBranchesToBeUpToDate: true } });
     const strict = Keis.of(repo, { settings: await projectSettings(repository.path) });
     const bound = accepted(
@@ -438,7 +438,7 @@ test("a broken gates namespace refuses selected gates but not an explicit empty 
   const repository = makeGitRepository();
   try {
     repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at({ path: repository.path });
+    const repo = await Repo.at(repository.path);
     writeProjectSettings(repository.path, { gates: { default: { kind: "bundle", gates: ["reviewed"] } } });
     const good = await projectSettings(repository.path);
     const admitted = accepted(await Keis.of(repo, { settings: good }).bind({ terms: contractDocument("Admitted") }));
@@ -446,7 +446,7 @@ test("a broken gates namespace refuses selected gates but not an explicit empty 
 
     writeProjectSettings(repository.path, { gates: [] });
     const broken = await projectSettings(repository.path);
-    const brokenHandle = Keis.of(repo, { settings: broken }).kei({ id });
+    const brokenHandle = Keis.of(repo, { settings: broken }).kei(id);
 
     // Explicit [] never looks up gates, so it still admits without any bundle read.
     const explicit = accepted(
@@ -472,7 +472,7 @@ test("invalid Verification settings fail verify before admission without contami
   const repository = makeGitRepository();
   try {
     repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at({ path: repository.path });
+    const repo = await Repo.at(repository.path);
     writeProjectSettings(repository.path, { verification: [] });
     const settings = await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") });
     const contracts = Keis.of(repo, { settings });
@@ -481,7 +481,7 @@ test("invalid Verification settings fail verify before admission without contami
     const id = present(await kei.state()).id;
     for (const verification of [[], { mode: "loose" }]) {
       writeProjectSettings(repository.path, { verification });
-      const selected = Keis.of(repo, { settings: await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") }) }).kei({ id });
+      const selected = Keis.of(repo, { settings: await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") }) }).kei(id);
       await assert.rejects(selected.verify(), (error: unknown) => {
         assert.ok(invalidInputFromSettings(error));
         if (verification !== null && typeof verification === "object" && "mode" in verification)
@@ -498,7 +498,7 @@ test("hooks and freshness derive only at the operation that consumes them", asyn
   const repository = makeGitRepository();
   try {
     repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at({ path: repository.path });
+    const repo = await Repo.at(repository.path);
     const missing = "kei/missing" as ContractId;
 
     writeProjectSettings(repository.path, { worktree: { create: "not-an-array" } });
@@ -510,7 +510,7 @@ test("hooks and freshness derive only at the operation that consumes them", asyn
 
     writeProjectSettings(repository.path, { git: { requireBranchesToBeUpToDate: "yes" } });
     const brokenFreshness = await projectSettings(repository.path);
-    const selected = Keis.of(repo, { settings: brokenFreshness }).kei({ id: missing });
+    const selected = Keis.of(repo, { settings: brokenFreshness }).kei(missing);
     await assert.rejects(selected.previewDelivery(), invalidInputFromSettings);
     // Review consumes neither namespace and reaches its own admission instead.
     assert.equal((await selected.review({ verdict: "satisfied", summary: "Settings review passed" })).kind, "refused");

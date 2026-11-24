@@ -49,18 +49,18 @@ async function debt(path: string, title: string, state: "open" | "done" | "drop"
   const debts = Debts.of(await World.at(path));
   const result = await debts.add({ title });
   assert.ok(result.kind === "accepted", "expected result.kind = \"accepted\"");
-  if (state !== "open") assert.equal((await debts.debt({ id: result.id }).update({ state })).kind, "accepted");
+  if (state !== "open") assert.equal((await debts.debt(result.id).update({ state })).kind, "accepted");
   return result.id;
 }
 
 async function reopen(path: string, id: string): Promise<void> {
-  const result = await Debts.of(await World.at(path)).debt({ id }).update({ state: "open" });
+  const result = await Debts.of(await World.at(path)).debt(id).update({ state: "open" });
   assert.equal(result.kind, "accepted");
 }
 
 async function debtState(path: string, id: string) {
   const detail = await Debts.of(await World.at(path))
-    .debt({ id })
+    .debt(id)
     .read();
   assert.equal(detail.kind, "present");
   if (detail.kind !== "present") throw new Error("missing Debt detail");

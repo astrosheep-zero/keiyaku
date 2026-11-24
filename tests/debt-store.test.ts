@@ -228,7 +228,7 @@ test("flat Debt authority remains discoverable after a fresh World observation",
     assert.ok(added.kind === "accepted", 'expected added.kind = "accepted"');
 
     const second = Debts.of(await World.at(root));
-    const read = await second.debt({ id: added.id }).read();
+    const read = await second.debt(added.id).read();
     assert.equal(read.kind, "present");
     if (read.kind !== "present") return;
     assert.equal(read.title, "Durable record");

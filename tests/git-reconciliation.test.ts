@@ -20,7 +20,7 @@ async function withPlaceWritesBlocked<T>(git: Awaited<ReturnType<typeof reposito
 
 test("rewritten target history repairs missing custody without reporting target movement", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(
     await Keis.of(repo).bind({ terms: document(), target: "refs/heads/main", gates: ["reviewed"] }),
   );

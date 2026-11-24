@@ -53,14 +53,14 @@ test("publication removes only output safe-integer noise and leaves literal data
 
 test("Contract catalogue and addressed status publish the native gate judgment", async () => {
   const repository = repositoryWithMain();
-  const contracts = Keis.of(await Repo.at({ path: repository.path }));
+  const contracts = Keis.of(await Repo.at(repository.path));
   const bound = accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));
   assert.deepEqual(JSON.parse(JSON.stringify(bound)), bound);
   const kei = bound.kei;
   const state = present(await kei.state());
   const catalogue = await contracts.list();
   assertWireRoundTrip(contractCatalogueSchema, catalogue);
-  const observation = await contracts.observe({ id: state.id });
+  const observation = await contracts.kei(state.id).observe();
   assert.deepEqual(JSON.parse(JSON.stringify(observation)), observation);
   assert.ok(observation.kind === "contract");
   assert.deepEqual(observation.gates, [

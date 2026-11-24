@@ -110,7 +110,7 @@ Keis.withExecution({ execution: {} });
 // @ts-expect-error the old mixed package-root catalog spelling is removed
 Keis.of(repo).ls({ query: { kind: "akuma" } });
 // @ts-expect-error Debt operations do not enter the World-bound Akumas surface
-plural.debt({ id: "debt/not-an-akuma" });
+plural.debt("debt/not-an-akuma");
 // @ts-expect-error Contract collection requires a Repo coordinate
 Keis.of(world);
 // @ts-expect-error nuke is a root operation, not a Keiyaku method

@@ -25,7 +25,7 @@ async function fixture(t: TestContext) {
   const home = temporaryDirectory(t, "mixed-wait-home-");
   writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
   const environment = { HOME: home, USERPROFILE: home, KEIYAKU_HOME: home };
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: null, gates: ["reviewed"] }));
   const worker = await bornBody(world, "abcd0001", AT);
   t.after(() => worker.holder.release());

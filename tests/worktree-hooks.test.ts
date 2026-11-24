@@ -51,7 +51,7 @@ test("a managed create phase reports its first failing command and runs no later
   const later: HookCommand = { name: "later", argv: [process.execPath, "-e", append("later\n")], timeoutMs: 5_000 };
   settingsHooks(repository.path, { create: [prepare(true), later], destroy: [] });
   const settings = await projectSettings(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(
     await Keis.of(repo, { settings }).bind({
       terms: contractBody("Failing create hook"),

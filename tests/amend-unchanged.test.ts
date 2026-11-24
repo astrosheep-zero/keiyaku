@@ -9,13 +9,13 @@ async function bind(
   repository: TestGitRepository,
   terms: Readonly<{ gates?: readonly string[]; after?: readonly ContractId[] }> = {},
 ) {
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   return accepted(await Keis.of(repo).bind({ terms: document(), target: null, ...terms }));
 }
 
 async function stateOf(repository: TestGitRepository, id: ContractId) {
-  const repo = await Repo.at({ path: repository.path });
-  return present(await Keis.of(repo).kei({ id }).state());
+  const repo = await Repo.at(repository.path);
+  return present(await Keis.of(repo).kei(id).state());
 }
 
 test("empty amendments admit no fact; only explicit empties clear prerequisites and gates", async () => {

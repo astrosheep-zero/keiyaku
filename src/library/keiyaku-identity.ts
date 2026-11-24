@@ -143,7 +143,7 @@ async function observeActor({ world, akumaId }: Extract<AkumaCaller, { kind: "ak
 async function observeActorDispatch(world: WorldRoot, akumaId: AkumaId, repo?: Repo, gitPath?: string) {
   try {
     const actorRepo =
-      repo?.root === world ? repo : await Repo.at({ path: world, ...(gitPath === undefined ? {} : { gitPath }) });
+      repo?.root === world ? repo : await Repo.at(world, { ...(gitPath === undefined ? {} : { gitPath }) });
     return (await dispatchAssociations(actorRepo.root === world ? actorRepo : undefined, [akumaId])).get(akumaId)!;
   } catch (error) {
     if (error instanceof NoGitWorldError) return { kind: "none" as const };

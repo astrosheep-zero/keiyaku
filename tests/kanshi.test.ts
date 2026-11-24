@@ -97,7 +97,7 @@ test("Kanshi captures immutable coordinates without observation and reads fresh 
   const repository = fixtureRepository(t);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   const world = await World.at(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const scope: { world: WorldRoot | null; repo: Repo | null } = { world, repo };
   const view = Kanshi.of(scope);
   scope.world = null;
@@ -166,14 +166,14 @@ async function populatedWorld(t: TestContext) {
   const added = await debts.add({ title: "Render status", priority: 0 });
   assert.ok(added.kind === "accepted", 'expected added.kind = "accepted"');
   const bound = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       debt: added.id,
       terms: document(),
       target: "main",
     }),
   );
   const contract = present(await bound.kei.state());
-  const renamed = await debts.debt({ id: added.id }).update({ title: "Investigate status rendering" });
+  const renamed = await debts.debt(added.id).update({ title: "Investigate status rendering" });
   assert.equal(renamed.kind, "accepted");
   const akumaId = await bornAkuma(repository.path, "a0000001");
   assert.equal(
@@ -194,7 +194,7 @@ test("World selects active Akumas before bounding and exposes native work under 
   const repository = fixtureRepository(t);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   const world = await World.at(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const held = accepted(await Debts.of(world).add({ title: "Dispatch holder" }));
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [], debt: held.id }));
   await bornLineageAkuma({ root: world, akumaName: "watcher", draw: "cafe0010", createdAt: "2026-10-31T00:00:00.000Z" });
@@ -265,7 +265,7 @@ test("World selects active Akumas before bounding and exposes native work under 
 
 test("Kanshi keeps independent sections and associations across Debt and Git format failures", async (t) => {
   const { repository, contract, debtId, akumaId } = await populatedWorld(t);
-  const view = Kanshi.of({ world: await World.at(repository.path), repo: await Repo.at({ path: repository.path }) });
+  const view = Kanshi.of({ world: await World.at(repository.path), repo: await Repo.at(repository.path) });
   const selected = contractReport(await view.contract(contract.id));
   const { contracts } = await view.board();
   assert.ok(!("kind" in contracts));
@@ -305,7 +305,7 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
 
   const observation = await observeKanshi({
     world: await World.at(repository.path),
-    repo: await Repo.at({ path: repository.path }),
+    repo: await Repo.at(repository.path),
   });
   const report = worldReport(observation.report);
   assert.ok("kind" in report.contracts && report.contracts.kind === "failed");
@@ -321,7 +321,7 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
   assert.deepEqual(ordinary?.aliases, ["@watch"]);
   const changed = report.akumas.rows?.find((row) => row.id === changedAkuma);
   assert.deepEqual(changed?.contract, { kind: "unavailable" });
-  const exact = await Kanshi.of({ world: await World.at(repository.path), repo: await Repo.at({ path: repository.path }) }).contract(contract.id);
+  const exact = await Kanshi.of({ world: await World.at(repository.path), repo: await Repo.at(repository.path) }).contract(contract.id);
   assert.equal(exact.kind, "contract-failed", "the Contract's own decode failure stays on its exact report");
   if (exact.kind === "contract-failed") assert.match(exact.diagnostic, /Git format is not current/u);
   const text = renderKanshiText(report, { columns: 100, color: false });
@@ -332,7 +332,7 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
 test("exact target movement names only the owner-witnessed predecessor", async (t) => {
   const repository = fixtureRepository(t);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const world = await World.at(repository.path);
   const bound = accepted(
     await Keis.of(repo).bind({
@@ -418,7 +418,7 @@ test("thin catalogue reads no current frontiers while World keeps its original a
 test("birthless members retain associations without timelines and born snapshot failure preserves peers", async (t) => {
   const repository = fixtureRepository(t);
   const world = await World.at(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const unborn = await allocatedHeart(world, "worker", "a0000000");
   const stillborn = await allocatedHeart(world, "worker", "a0000002");
   const born = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "a0000001", createdAt: "2026-08-09T00:00:00.000Z" });

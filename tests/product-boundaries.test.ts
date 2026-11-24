@@ -11,14 +11,14 @@ test("Contract and Akumas capture only their own composition inputs", async (con
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const world = await World.at(root);
   execFileSync("git", ["init", "--quiet", root]);
-  const repo = await Repo.at({ path: root });
+  const repo = await Repo.at(root);
   const invalidInput = (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input";
   assert.throws(() => Keis.of(null as never), invalidInput);
   assert.throws(() => Akumas.of(null as never), invalidInput);
   assert.deepEqual(Object.keys(Akumas.of(world)), []);
 
   const contracts = Keis.of(repo);
-  assert.deepEqual(Object.keys(contracts).sort(), ["bind", "kei", "list", "observe", "reconcile", "resolve", "wait"]);
+  assert.deepEqual(Object.keys(contracts).sort(), ["bind", "kei", "list", "reconcile", "resolve", "wait"]);
   assert.equal("spawn" in contracts, false);
   assert.equal("nuke" in contracts, false);
   assert.equal("debts" in contracts, false);
@@ -27,7 +27,6 @@ test("Contract and Akumas capture only their own composition inputs", async (con
     () => contracts.bind({ repo, terms: "" } as never),
     () => contracts.resolve({ repo } as never),
     () => contracts.list({ repo } as never),
-    () => contracts.observe({ repo, id: "kei/example" } as never),
     () => contracts.wait({ repo, contracts: ["kei/example"] } as never),
     () => contracts.reconcile({ repo } as never),
   ]) await assert.rejects(run, invalidInput);

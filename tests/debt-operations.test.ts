@@ -25,7 +25,7 @@ function acceptedId(result: Awaited<ReturnType<ReturnType<typeof Debts.of>["add"
 }
 
 async function readDetail(debts: ReturnType<typeof Debts.of>, id: DebtId) {
-  const read = await debts.debt({ id }).read();
+  const read = await debts.debt(id).read();
   assert.equal(read.kind, "present");
   if (read.kind !== "present") throw new Error("missing Debt detail");
   return read;
@@ -35,7 +35,7 @@ test("fields and every lifecycle transition publish together once while same sta
   const { root, debts } = await world();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const id = acceptedId(await debts.add({ title: "Atomic update" }));
-  assert.equal((await debts.debt({ id }).update({ note: "old" })).kind, "accepted");
+  assert.equal((await debts.debt(id).update({ note: "old" })).kind, "accepted");
   const path = debtAuthorityFile(root, id);
   const before = await readDetail(debts, id);
   // Ordinary manual YAML spelling remains authoritative even on a no-op.
@@ -50,10 +50,10 @@ test("fields and every lifecycle transition publish together once while same sta
   syncBuiltinESMExports();
   try {
     const original = readFileSync(path);
-    assert.deepEqual(await debts.debt({ id }).update({ state: "open" }), { kind: "accepted" });
+    assert.deepEqual(await debts.debt(id).update({ state: "open" }), { kind: "accepted" });
     assert.deepEqual(readFileSync(path), original);
     assert.equal(published.length, 0);
-    assert.deepEqual(await debts.debt({ id }).update({ title: "Finished", note: "complete", state: "done" }), {
+    assert.deepEqual(await debts.debt(id).update({ title: "Finished", note: "complete", state: "done" }), {
       kind: "accepted",
       changes: ["title", "note", "state"],
     });
@@ -66,22 +66,22 @@ test("fields and every lifecycle transition publish together once while same sta
     assert.ok(after.updatedAt > before.updatedAt);
     const bytes = readFileSync(path, "utf8").replace("title: Finished", 'title: "Finished"');
     writeFileSync(path, bytes);
-    assert.deepEqual(await debts.debt({ id }).update({ state: "done" }), { kind: "accepted" });
+    assert.deepEqual(await debts.debt(id).update({ state: "done" }), { kind: "accepted" });
     assert.equal(readFileSync(path, "utf8"), bytes);
     assert.equal(published.length, 1);
-    assert.deepEqual(await debts.debt({ id }).update({ note: "later testimony", state: "done" }), {
+    assert.deepEqual(await debts.debt(id).update({ note: "later testimony", state: "done" }), {
       kind: "accepted",
       changes: ["note"],
     });
     assert.equal((await readDetail(debts, id)).state, "done");
     assert.equal((await readDetail(debts, id)).note, "later testimony");
-    assert.deepEqual(await debts.debt({ id }).update({ title: "Edited after completion" }), {
+    assert.deepEqual(await debts.debt(id).update({ title: "Edited after completion" }), {
       kind: "accepted",
       changes: ["title"],
     });
     assert.equal((await readDetail(debts, id)).state, "done");
     for (const state of ["open", "drop", "open", "done", "drop"] as const) {
-      assert.deepEqual(await debts.debt({ id }).update({ state }), { kind: "accepted", changes: ["state"] });
+      assert.deepEqual(await debts.debt(id).update({ state }), { kind: "accepted", changes: ["state"] });
       assert.equal((await readDetail(debts, id)).state, state);
     }
   } finally {

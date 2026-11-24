@@ -35,7 +35,7 @@ async function fixture(
       ? undefined
       : await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") });
   const contract = accepted(
-    await Keis.of(await Repo.at({ path: repository.path }), settings === undefined ? undefined : { settings }).bind({
+    await Keis.of(await Repo.at(repository.path), settings === undefined ? undefined : { settings }).bind({
       terms: scripts.length === 0 ? document() : `${document()}\n## Verification\n\n${verificationFences(scripts)}`,
       gates,
       target,
@@ -109,7 +109,7 @@ test("distinct admitted snapshots survive GC and repair through exact delivery a
   assert.ok(reused?.kind === "terminal" && reused.admission === "reused" && reused.retainedPath);
   repository.run(["worktree", "remove", "--force", reused.retainedPath]);
   repository.run(["update-ref", "-d", ref(first.snapshot)]);
-  await Keis.of(await Repo.at({ path: repository.path })).reconcile({ contract: first.contractId });
+  await Keis.of(await Repo.at(repository.path)).reconcile({ contract: first.contractId });
   assert.deepEqual(present(await contract.state()), before);
   collectGitObjects(repository);
   assert.deepEqual(pinnedSnapshots(repository).sort(), expected);
@@ -177,8 +177,8 @@ for (const scenario of ["clean", "dirty", "lost"] as const) {
     `.trim(),
         { CAPTURE: capture, CASE: scenario, WORKTREE: worktree, START: before.coordinates.start },
         async (gitPath) =>
-          await Keis.of(await Repo.at({ path: repository.path, gitPath }))
-            .kei({ id: before.id })
+          await Keis.of(await Repo.at(repository.path, { gitPath }))
+            .kei(before.id)
             .verify(
               { includeDirty: dirty },
               {
@@ -223,7 +223,7 @@ test("targeted dirty merge planning judges the committed workspace head against 
   );
   const settings = await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") });
   const contract = accepted(
-    await Keis.of(await Repo.at({ path: repository.path }), { settings }).bind({
+    await Keis.of(await Repo.at(repository.path), { settings }).bind({
       terms: document("true"),
       gates: ["verified"],
       target: "refs/heads/main",
@@ -302,7 +302,7 @@ test("literal bytes govern checkout, admission, and repair in the presence of re
     `${snapshot} missing\n`,
   );
   assert.equal(repository.run(["cat-file", "-t", snapshot]).trim(), "commit");
-  const result = await Keis.of(await Repo.at({ path: repository.path })).reconcile({ contract: contractId });
+  const result = await Keis.of(await Repo.at(repository.path)).reconcile({ contract: contractId });
   assert.ok(
     result.kind === "contract" &&
       result.issues?.some(
@@ -508,7 +508,7 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
     { columns: 400, color: false },
   );
   assert.ok(receipt.includes("stale (snapshot changed)"));
-  const detail = await Keis.of(await Repo.at({ path: repository.path })).observe({ id: reviewed.contractId });
+  const detail = await Keis.of(await Repo.at(repository.path)).kei(reviewed.contractId).observe();
   assert.deepEqual(JSON.parse(JSON.stringify(detail)), detail);
   assert.ok(detail.kind === "contract");
   const stale = { kind: "stale", priorVerdict: "satisfied", reason };
@@ -644,7 +644,7 @@ test("addressed status keeps native Verification evidence as declarations reorde
   const passing = "test -f candidate.txt";
   const failing = "echo failed; exit 1";
   const { repository, contract } = await fixture([passing, failing]);
-  const contracts = Keis.of(await Repo.at({ path: repository.path }));
+  const contracts = Keis.of(await Repo.at(repository.path));
   accepted(await contract.deliver());
   const {
     checks: [pass, fail],
@@ -661,7 +661,7 @@ test("addressed status keeps native Verification evidence as declarations reorde
   const amend = async (...scripts: string[]) =>
     accepted(await contract.amend({ edits: `## Replace: Verification\n\n${verificationFences(scripts)}` }));
   const readGate = async (checkWire = false) => {
-    const detail = await contracts.observe({ id: contract.id });
+    const detail = await contracts.kei(contract.id).observe();
     if (checkWire) assert.deepEqual(JSON.parse(JSON.stringify(detail)), detail);
     assert.ok(detail.kind === "contract");
     return detail.gates?.find(({ gate }) => gate === "verified");

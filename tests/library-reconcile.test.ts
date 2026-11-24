@@ -6,7 +6,7 @@ import { Debts, Keis, Repo, Settings, World } from "../src/index.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 test("world reconciliation settles each Contract before its own removal, even when another cleanup lags", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const debts = Debts.of(await World.at(repository.path));
   const firstDebt = await debts.add({ title: "First reconcile debt" });
   const secondDebt = await debts.add({ title: "Second reconcile debt" });

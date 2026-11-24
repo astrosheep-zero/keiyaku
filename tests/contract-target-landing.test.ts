@@ -9,7 +9,7 @@ import { cliJson } from "./support/cli-fixtures.js";
 
 test("a child lands into the appointed parent without changing parent authority or main", async () => {
   const raw = repositoryWithMain({ files: { "base.txt": "base\n", ".gitignore": "local.txt\n" } });
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parentBound = accepted(
     await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }),
@@ -42,7 +42,7 @@ test("a child lands into the appointed parent without changing parent authority 
 
 test("unrelated targetless Contracts do not retain an abandoned unsealed workspace", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));
   const second = accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));
@@ -60,7 +60,7 @@ test("unrelated targetless Contracts do not retain an abandoned unsealed workspa
 
 test("a parent delivers combined content while the child's exact integration remains reachable", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
@@ -87,7 +87,7 @@ test("a parent delivers combined content while the child's exact integration rem
 
 test("siblings reintegrate against a moved parent without losing reviewed or optimistic verified content", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parentBind = accepted(
     await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }),
@@ -125,7 +125,7 @@ test("siblings reintegrate against a moved parent without losing reviewed or opt
 
 test("touching parent edits lag safely and recovery works after parent terminality", async () => {
   const raw = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
@@ -152,7 +152,7 @@ test("touching parent edits lag safely and recovery works after parent terminali
 
 test("recovery refuses to adopt a replacement even when its HEAD matches the accepted movement", async () => {
   const raw = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
@@ -183,7 +183,7 @@ test("recovery refuses to adopt a replacement even when its HEAD matches the acc
 
 test("ignored parent bytes follow the child candidate without changing main", async () => {
   const raw = repositoryWithMain({ files: { ".gitignore": "ignored.txt\n" } });
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
@@ -208,7 +208,7 @@ test("ignored parent bytes follow the child candidate without changing main", as
 
 test("fork inherits the exact target incarnation and refuses a replacement", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
@@ -238,7 +238,7 @@ test("explicit retarget recovers a child of an accepted or abandoned parent with
     mkdirSync(join(raw.path, ".keiyaku"), { recursive: true });
     writeFileSync(join(raw.path, ".keiyaku", "settings.json"), JSON.stringify({ verification: { mode } }));
     const settings = await Settings.load({ cwd: raw.path, home: join(raw.path, ".git", "home") });
-    const contracts = Keis.of(await Repo.at({ path: raw.path }), { settings });
+    const contracts = Keis.of(await Repo.at(raw.path), { settings });
     const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: [] }));
     const parentId = present(await parent.kei.state()).id;
     const child = accepted(await contracts.bind({
@@ -290,7 +290,7 @@ test("explicit retarget recovers a child of an accepted or abandoned parent with
 
 test("amend refuses a transitive destination cycle without changing authority", async () => {
   const raw = repositoryWithMain();
-  const contracts = Keis.of(await Repo.at({ path: raw.path }));
+  const contracts = Keis.of(await Repo.at(raw.path));
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const before = present(await parent.kei.state());
   const child = accepted(await contracts.bind({ terms: document(), target: before.id, gates: [] }));
@@ -302,7 +302,7 @@ test("amend refuses a transitive destination cycle without changing authority", 
 
 test("parent terminality during Verification prevents the child's placement", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
@@ -338,7 +338,7 @@ test("parent terminality during Verification prevents the child's placement", as
 
 test("parent cleanup waits for an already admitted child follow and retains its unsealed landing", async () => {
   const raw = repositoryWithMain();
-  const repo = await Repo.at({ path: raw.path });
+  const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
   const parentBind = accepted(
     await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }),
@@ -367,7 +367,7 @@ test("parent cleanup waits for an already admitted child follow and retains its 
     ].join("\n"),
     { FOLLOW_STARTED: marker, FOLLOW_RELEASE: release },
     async (gitPath) => {
-      const childAtShim = Keis.of(await Repo.at({ path: raw.path, gitPath })).kei({ id: childId });
+      const childAtShim = Keis.of(await Repo.at(raw.path, { gitPath })).kei(childId);
       const landing = childAtShim.deliver();
       void landing.catch(() => undefined);
       let ending: ReturnType<typeof parent.abandon> | undefined;

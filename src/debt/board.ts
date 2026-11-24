@@ -7,14 +7,12 @@ import {
   type DebtState,
 } from "./document.js";
 import { debtIdSchema, type DebtId } from "./identity.js";
-import { nonEmptyDebtValues } from "./operation-types.js";
 import { z } from "zod";
 import type { LifecycleSelection } from "../bounded-list.js";
 
 export type DebtRef = Readonly<{ id: DebtId; state: DebtState | "missing" }>;
 export const debtDispositionSchema = z.enum(["ready", "blocked", "done", "drop"]);
 export type DebtDisposition = z.output<typeof debtDispositionSchema>;
-export type ReadyDebtRow = Readonly<{ id: DebtId; title: string; priority: DebtPriority }>;
 export const debtSummarySchema = z
   .strictObject({
     id: debtIdSchema,
@@ -24,13 +22,6 @@ export const debtSummarySchema = z
   })
   .readonly();
 export type DebtSummary = z.output<typeof debtSummarySchema>;
-export type DebtBlocker = Readonly<{ id: DebtId; missing?: true }>;
-export type BlockedDebtRow = Readonly<{
-  id: DebtId;
-  title: string;
-  priority: DebtPriority;
-  blockers: readonly DebtBlocker[];
-}>;
 export type DebtDetail = Readonly<{
   title: string;
   state: DebtState;
@@ -67,9 +58,6 @@ export function debtDisposition(board: DebtBoard, debt: DebtDocument): DebtDispo
   if (debt.state !== "open") return debt.state;
   return hasUnresolvedNeeds(board, debt) ? "blocked" : "ready";
 }
-export function debtBlocked(board: DebtBoard, debt: DebtDocument): boolean {
-  return debt.state === "open" && hasUnresolvedNeeds(board, debt);
-}
 export function projectDebtDetail(board: DebtBoard, id: DebtId): DebtDetail | null {
   const debt = board.debts.get(id);
   if (debt === undefined) return null;
@@ -102,22 +90,6 @@ export function projectRows(board: DebtBoard, selection: LifecycleSelection): re
 /** The established Debt row order: priority first, then canonical identity bytes. */
 function compareDebtRows(left: DebtSummary, right: DebtSummary): number {
   return left.priority - right.priority || Buffer.compare(Buffer.from(left.id), Buffer.from(right.id));
-}
-
-export function projectBlocked(board: DebtBoard): readonly BlockedDebtRow[] {
-  return projectRows(board, "active").flatMap((row) => {
-    const debt = board.debts.get(row.id)!;
-    if (!debtBlocked(board, debt)) return [];
-    const blockers = nonEmptyDebtValues(
-      debt.needs
-        .filter((need) => !needReleased(board, need))
-        .map((id) => ({
-          id,
-          ...(board.debts.has(id) ? {} : { missing: true as const }),
-        })),
-    );
-    return blockers === undefined ? [] : [{ id: row.id, title: row.title, priority: row.priority, blockers }];
-  });
 }
 
 export function relationProblem(board: DebtBoard, before: DebtDocument | null, after: DebtDocument): string | null {

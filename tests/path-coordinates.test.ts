@@ -46,8 +46,8 @@ test("CLI canonicalizes a relative repository coordinate with spaces while Repo 
   const canonical = await realpath(path);
 
   // The edge resolves the caller's relative spelling; the library accepts only the absolute coordinate.
-  await assert.rejects(() => Repo.at({ path: alias }), /repository path must be absolute/u);
-  const fromCanonical = await Repo.at({ path: canonical });
+  await assert.rejects(() => Repo.at(alias), /repository path must be absolute/u);
+  const fromCanonical = await Repo.at(canonical);
   assert.equal(fromCanonical.root, canonical);
   assert.equal(fromCanonical.cwd, canonical);
   assert.equal(await fromCanonical.currentBranch(), "refs/heads/main");
@@ -108,9 +108,7 @@ test("CLI accepts native repository coordinate spellings through managed worktre
     assert.equal(result.value.kind, "accepted");
     if (result.value.kind !== "accepted") continue;
     assert.ok(result.value.contractId !== undefined);
-    const observed = await Keis.of(await Repo.at({ path })).observe({
-      id: contractId(result.value.contractId),
-    });
+    const observed = await Keis.of(await Repo.at(path)).kei(contractId(result.value.contractId)).observe();
     assert.equal(observed.kind, "contract");
     const workspace = observed.workspace;
     assert.ok(workspace.kind !== "unappointed" && "path" in workspace);

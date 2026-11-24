@@ -26,7 +26,7 @@ test("post-checkout cancellation physically retires the scratch and its custody"
   const declarationCommand = `touch '${declarationMarker.replaceAll("'", "'\\''")}'`;
   const hook = join(raw.path, ".git/hooks/post-checkout");
   const bound = accepted(
-    await Keis.of(await Repo.at({ path: raw.path })).bind({
+    await Keis.of(await Repo.at(raw.path)).bind({
       terms: document(declarationCommand),
       gates: ["verified", "reviewed"],
     }),

@@ -48,7 +48,7 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   const repository = repositoryWithMain();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   const world = await World.at(repository.path);
-  const repo = await Repo.at({ path: world });
+  const repo = await Repo.at(world);
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: null, gates: [] }));
   const home = temporaryDirectory(t, "call-outcome-home-");
   mkdirSync(join(home, "akumas"));

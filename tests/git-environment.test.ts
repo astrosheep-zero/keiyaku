@@ -38,7 +38,7 @@ test("a resolved Repo reads and binds only its own repository after ambient Git 
   const b = repositoryWithMain({ files: { "b.txt": "B\n" } });
   a.run(["branch", "-m", "pinned-a"]);
   b.run(["branch", "-m", "foreign-b"]);
-  const repo = await Repo.at({ path: a.path });
+  const repo = await Repo.at(a.path);
   await withEnvironment(redirectTo(b.path), async () => {
     assert.equal(await repo.currentBranch(), "refs/heads/pinned-a");
     const contract = await Keis.of(repo).bind({

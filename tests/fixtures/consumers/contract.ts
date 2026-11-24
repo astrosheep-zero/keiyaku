@@ -37,7 +37,7 @@ if (bound.kind === "accepted") {
   const handle: Kei = bound.kei;
   void [handle, bound.contractId, bound.worktreePath];
 }
-const selected = Keis.of(repo).kei({ id });
+const selected = Keis.of(repo).kei(id);
 const previewInput: DeliveryPreviewInput = { includeDirty: true, showDiff: true, signal: new AbortController().signal };
 const preview: DeliveryPreviewOutcome = await selected.previewDelivery(previewInput, { observe: () => {} });
 if (preview.kind === "ready")
@@ -49,7 +49,7 @@ selected.audit();
 selected.previewDelivery({ overwrite: true });
 const resolveInput: ContractResolveInput = { selector: "@short", cwd: "/explicit/worktree" };
 const resolution: ContractResolution = await Keis.of(repo).resolve(resolveInput);
-if (resolution.kind === "resolved") Keis.of(repo).kei({ id: resolution.id });
+if (resolution.kind === "resolved") Keis.of(repo).kei(resolution.id);
 if (resolution.kind === "refused") {
   const refusal: ContractSelectorRefusal = resolution.refusal;
   void refusal.kind;
@@ -102,10 +102,10 @@ if (delivered.kind === "accepted") {
 if (delivered.kind === "handoff") void [delivered.handoffBase, delivered.targetHead, delivered.conflictPaths];
 
 const local: KeisOptions = {};
-Keis.of(repo, local).kei({ id }).review(cancellable);
+Keis.of(repo, local).kei(id).review(cancellable);
 // @ts-expect-error the execution carrier is no longer a public construction input
 Keis.of(repo, { execution: {} });
-const observed: ContractObservation = await Keis.of(repo).observe({ id });
+const observed: ContractObservation = await Keis.of(repo).kei(id).observe();
 if (observed.kind === "contract") observed.gates?.forEach(({ gate, current, requirements }) => void [gate, current, requirements]);
 const reconciled = await Keis.of(repo).reconcile({ contract: id });
 if (reconciled.kind === "contract") void [reconciled.effects, reconciled.issues];
@@ -122,8 +122,8 @@ if (history.kind === "contract-exact") {
 // Handles cannot be independently constructed outside their repository authority.
 // @ts-expect-error constructor is private
 new Kei();
-// @ts-expect-error Repo requires an explicit coordinate object
-Repo.at(".");
+// @ts-expect-error Repo requires a positional coordinate
+Repo.at({ path: "." });
 // @ts-expect-error an omitted coordinate is never read from an ambient directory
 Repo.at();
 // @ts-expect-error a selected handle cannot switch repositories during an operation
@@ -131,7 +131,7 @@ selected.review({ ...cancellable, repo });
 // @ts-expect-error binding must contain Markdown or a fork source
 Keis.of(repo).bind({});
 // @ts-expect-error selectors require branded Contract identities
-Keis.of(repo).kei({ id: "kei/unbranded" });
+Keis.of(repo).kei("kei/unbranded");
 // @ts-expect-error prerequisite identities cannot be unbranded strings
 Keis.of(repo).bind({ terms, after: ["kei/unbranded"] });
 // @ts-expect-error a Repo cannot act as an alternative construction facade

@@ -44,7 +44,7 @@ test("instance listing preserves bounded native rows and reads no Debt authority
 
 test("named status resolves Contract shorthand and refuses Alias collisions", async () => {
   const repository = repositoryWithCommit();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const world = await World.at(repository.path);
   const contracts = Keis.of(repo);
   const bound = accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));

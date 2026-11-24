@@ -14,7 +14,7 @@ import { scopeForRepo } from "../../src/library/repo.js";
 const [, , mode, root, gitPath, countArgument] = process.argv;
 if (mode === "measure") {
   const count = Number(countArgument);
-  const repository = scopeForRepo(await Repo.at({ path: root!, gitPath: gitPath! }));
+  const repository = scopeForRepo(await Repo.at(root!, { gitPath: gitPath! }));
   const oids = JSON.parse(readFileSync(join(root!, "objects.json"), "utf8")) as string[];
   writeFileSync(join(root!, "commands"), "");
   writeFileSync(join(root!, "requests"), "");

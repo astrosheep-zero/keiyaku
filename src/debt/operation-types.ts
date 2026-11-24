@@ -12,10 +12,6 @@ export type DebtRetry = "busy" | "concurrent-modification";
 export type DebtRefusal =
   | Readonly<{ kind: "refused"; reason: "debt-missing" }>
   | Readonly<{ kind: "refused"; reason: "invalid-graph"; diagnostic: string }>;
-export type DebtReadPage<Row> =
-  | Readonly<{ kind: "present"; rows?: readonly Row[]; more?: true }>
-  | Readonly<{ kind: "absent" }>;
-
 export const debtMutationNormalResultSchema = z
   .strictObject({ kind: z.literal("accepted"), id: debtIdSchema, warning: z.string().exactOptional() })
   .readonly();

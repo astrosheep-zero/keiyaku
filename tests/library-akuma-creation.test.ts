@@ -69,7 +69,7 @@ function bodyReceiptFixture(t: TestContext, fixturePath: string) {
 async function repositoryFixture() {
   const raw = makeGitRepository();
   raw.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  return { raw, repo: await Repo.at({ path: raw.path }), git: await repositoryAt(raw.path) };
+  return { raw, repo: await Repo.at(raw.path), git: await repositoryAt(raw.path) };
 }
 
 async function directArchetypeSettings(root: string, answerReleasePath?: string) {

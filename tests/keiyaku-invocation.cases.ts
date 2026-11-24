@@ -66,7 +66,7 @@ test("facet delegates reads and mutations using selected Repo but invocation Wor
   assert.ok(selectedWorkers.kind === "akuma-catalogue");
   assert.deepEqual(selectedWorkers.rows?.map(({ id }) => id), [worker.id]);
 
-  const repo = await Repo.at({ path: second.path });
+  const repo = await Repo.at(second.path);
   const contractWait = (await facet.wait({ selectors: [bound.contractId], for: "0ms" })).members[0];
   assert.ok(contractWait && "contract" in contractWait);
   const native = (await Keis.of(repo).wait({ contracts: [bound.contractId], timeoutMs: 0 })).contracts[0];

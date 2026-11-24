@@ -137,7 +137,7 @@ test("SIGTERM retires a pending stdio wait without changing its Contract", async
   if (process.platform === "win32") return;
   const repository = repositoryWithMain();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(
     await Keis.of(repo).bind({ terms: document(), target: null, gates: ["reviewed"] }),
   );

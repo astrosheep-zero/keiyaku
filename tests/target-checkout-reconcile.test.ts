@@ -24,7 +24,7 @@ test("a native untracked collision keeps the whole predecessor until reconciliat
   assert.deepEqual(readFileSync(resolve(repository.path, ".git", "index")), index);
 
   rmSync(resolve(repository.path, "incoming.txt"));
-  const reconciled = await Keis.of(await Repo.at({ path: repository.path })).reconcile({ contract: id });
+  const reconciled = await Keis.of(await Repo.at(repository.path)).reconcile({ contract: id });
   assert.ok(reconciled.kind === "contract");
   assert.ok(!reconciled.issues?.some((issue) => issue.kind === "target-checkout-retained"));
   assert.deepEqual(

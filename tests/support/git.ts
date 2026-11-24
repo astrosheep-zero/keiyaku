@@ -58,7 +58,7 @@ export function cachedRepoAt(path: string, gitPath = "git"): Promise<Repo> {
   const existing = repos.get(key);
   if (existing !== undefined) return existing;
 
-  const repo = Repo.at({ path, gitPath });
+  const repo = Repo.at(path, { gitPath });
   repos.set(key, repo);
   void repo.catch(() => {
     if (repos.get(key) === repo) repos.delete(key);

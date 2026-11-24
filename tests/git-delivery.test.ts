@@ -21,7 +21,7 @@ function contractBody(): string {
 test("targeted integration refuses unrelated histories without invoking merge-tree", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
   const bound = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       terms: contractBody(),
       target: "refs/heads/main",
     }),

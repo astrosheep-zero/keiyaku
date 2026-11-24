@@ -120,7 +120,6 @@ export type ContractListInput = Readonly<{
   limit?: number;
 }>;
 export type ContractList = ContractCatalogue;
-export type ContractObservationInput = Readonly<{ id: ContractId }>;
 export type ContractResolveInput = Readonly<{ selector?: string; cwd?: string }>;
 export type ContractSelectorRefusal =
   | Readonly<{ kind: "invalid-selector"; selector: string; diagnostic: string }>

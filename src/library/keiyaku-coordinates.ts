@@ -41,7 +41,7 @@ function contractCoordinates(
 
 async function discoverRepo(path: string, gitPath?: string): Promise<RepoDiscovery> {
   try {
-    return { kind: "present", repo: await Repo.at({ path, ...(gitPath === undefined ? {} : { gitPath }) }) };
+    return { kind: "present", repo: await Repo.at(path, { ...(gitPath === undefined ? {} : { gitPath }) }) };
   } catch (error) {
     if (error instanceof NoGitWorldError) return { kind: "absent", error };
     throw error;

@@ -230,13 +230,13 @@ import { Kei, Keis, Keiyaku, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
   type AkumaSetAddressInput, type AkumaRosterInput, type AskObserver, type SpawnWaitObserver,
   type LiveStatusObservation, type ActivityRow, type TellResult, type TellWake,
   type JsonSchema, type JsonSchemaDocument, type VerbInput, type VerbRunFor, type BindOutcome,
-  type Repo, type WorldRoot, type AddDebtDocumentInput, type AddDebtInput, type BlockedDebtList,
-  type BlockedDebtRow, type Debt, type DebtAbsent, type DebtCatalogue, type DebtChange, type DebtDetail,
+  type Repo, type WorldRoot, type AddDebtDocumentInput, type AddDebtInput,
+  type Debt, type DebtAbsent, type DebtCatalogue, type DebtChange, type DebtDetail,
   type DebtDoctorIssue, type DebtDoctorReport, type DebtId, type DebtList, type DebtMutationResult,
-  type DebtPriority, type DebtReadPage, type DebtReadResult,
-  type DebtReadyList, type DebtRef, type DebtRefusal, type DebtRetry, type DebtShowItem,
+  type DebtPriority, type DebtReadResult,
+  type DebtRef, type DebtRefusal, type DebtRetry, type DebtShowItem,
   type DebtShowResult, type DebtState, type DebtSummary,
-  type DebtUpdateResult, type DebtWarning, type ReadyDebtRow, type UpdateDebtInput
+  type DebtUpdateResult, type DebtWarning, type UpdateDebtInput
 } from "@astrosheep/keiyaku";
 declare const repo: Repo;
 declare const world: WorldRoot;

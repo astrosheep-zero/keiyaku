@@ -6,12 +6,10 @@ import {
   debtDispositionSchema,
   diagnoseBoard,
   projectDebtDetail,
-  type BlockedDebtRow,
   type DebtDetail,
   type DebtDoctorIssue,
   type DebtRef,
   type DebtSummary,
-  type ReadyDebtRow,
 } from "./board.js";
 import {
   nonEmptyDebtValues,
@@ -19,7 +17,6 @@ import {
   type DebtWarning,
   type DebtRefusal,
   type DebtRetry,
-  type DebtReadPage,
   type DebtMutationResult,
   type DebtUpdateResult,
   type DebtChange,
@@ -30,10 +27,8 @@ import type { DebtId } from "./identity.js";
 import {
   addDebt,
   addDebtDocument,
-  blockedDebts,
   listDebts,
   readDebtDetail,
-  readyDebts,
   updateDebt,
   type AddDebtDocumentInput,
   type AddDebtInput,
@@ -66,26 +61,21 @@ export const debtListSchema = z
   .readonly();
 export type DebtCatalogue = z.output<typeof debtListSchema> | Readonly<{ kind: "debt-catalogue"; absent: true }>;
 export type DebtList = z.output<typeof debtListSchema>;
-export type DebtReadyList = DebtReadPage<ReadyDebtRow>;
-export type BlockedDebtList = DebtReadPage<BlockedDebtRow>;
 export { debtMutationNormalResultSchema, debtSummarySchema, debtDispositionSchema };
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
-  BlockedDebtRow,
   DebtChange,
   DebtDetail,
   DebtDoctorIssue,
   DebtId,
   DebtMutationResult,
   DebtPriority,
-  DebtReadPage,
   DebtRef,
   DebtRefusal,
   DebtRetry,
   DebtState,
   DebtSummary,
-  ReadyDebtRow,
   DebtUpdateResult,
   DebtWarning,
   UpdateDebtInput,
@@ -114,9 +104,8 @@ class DebtsHandle {
   constructor(private readonly world: WorldRoot) {
     this.root = world;
   }
-  debt(input: Readonly<{ id: string }>): Debt {
-    const v = fields(input, ["id"], "debt input");
-    return new DebtHandle(id(v.id), this.world);
+  debt(value: string): Debt {
+    return new DebtHandle(id(value), this.world);
   }
   add(input: AddDebtInput): Promise<DebtMutationResult> {
     return addDebt(this.world, addInput(input));
@@ -131,14 +120,6 @@ class DebtsHandle {
       ...(await listDebts(this.world, selection, boundedListLimit(v.limit))),
       kind: "debt-catalogue",
     };
-  }
-  async ready(input: Readonly<{ limit?: number }> = {}): Promise<DebtReadyList> {
-    const v = fields(input, ["limit"], "ready input");
-    return readyDebts(this.world, boundedListLimit(v.limit));
-  }
-  async blocked(input: Readonly<{ limit?: number }> = {}): Promise<BlockedDebtList> {
-    const v = fields(input, ["limit"], "blocked input");
-    return blockedDebts(this.world, boundedListLimit(v.limit));
   }
   async read(input: Readonly<{ ids: readonly string[] }>): Promise<DebtShowResult> {
     const v = fields(input, ["ids"], "read input");

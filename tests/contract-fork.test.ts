@@ -5,7 +5,7 @@ import { document, repositoryWithMain, present, accepted } from "./support/libra
 
 test("fork bind preserves the source target and start", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   repository.run(["branch", "release"]);
   const source = accepted(await Keis.of(repo).bind({
     terms: document().replace("# Library verbs", "# Targeted source"),
@@ -24,7 +24,7 @@ test("fork bind preserves the source target and start", async () => {
 
 test("fork bind refuses missing sources and incompatible term inputs", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const missing = await Keis.of(repo).bind({ forkOf: "kei/missing" as never });
   assert.equal(missing.kind, "refused");
   if (missing.kind === "refused") assert.deepEqual(missing.reason, { kind: "fork-source-missing" });

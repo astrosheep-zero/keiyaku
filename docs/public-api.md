@@ -28,8 +28,8 @@ Library composes those declarations at caller and process boundaries; trusted
 owner values are not revalidated while flowing through local composition.
 Structural admission grants no product capability or business judgment.
 
-Every public domain operation takes one readonly input object unless genuinely
-inputless. Any operation that observes filesystem, SQLite, process, or Git state
+Public domain operations take a readonly input object unless inputless or selecting
+a primary coordinate or identity, which is supplied directly. Any operation that observes filesystem, SQLite, process, or Git state
 is asynchronous and resolves only after its owned observation and ordered effect
 complete. Pure value work and construction over resolved coordinates remain
 synchronous. Callers pass ordinary JavaScript values; the owning boundary
@@ -55,12 +55,12 @@ binding or selecting a complete identity within that repository; instance operat
 second repository coordinate. The handle owns its Contract operations directly,
 with their captured composition kept private. Its identity is directly readable without
 exposing construction authority or changing its compact JSON projection. A handle
-offers state and guidance reads, history,
+offers state, observation and guidance reads, history,
 amendment, explicit Verification, delivery and its read-only preview, review,
 abandonment, and arc. `Keis.of(repo)` synchronously captures the Repo and an optional
 already-loaded immutable Settings value. Its collection
 operations never take another repository coordinate. They bind, select a handle,
-resolve, list, observe, wait, and reconcile either the captured world or one addressed
+resolve, list, wait, and reconcile either the captured world or one addressed
 Contract. Construction performs no I/O and validates no product namespace.
 Public construction is synchronous. The CLI and Akuma execution invoke the same
 native owner operations with ordinary caller inputs. Neither the Git-world coordinate
@@ -283,8 +283,8 @@ explicit configuration coordinates over the same definition owner. Its bounded
 catalogue and native error remain public; no public definition
 loader joins the root. The independent Debt product
 likewise captures World and does not read or write Contract authority except
-through the settlement owner. Its collection offers creation, bounded list,
-readiness and blocked views, and diagnosis. Every catalogue covers the flat
+through the settlement owner. Its collection offers creation, a bounded list
+including readiness disposition, and diagnosis. Every catalogue covers the flat
 World ledger and selects lifecycle before bounding, under Debt's canonical
 priority and identity order; there is no
 public expression or custom-sort operation. Native batch reads preserve requested

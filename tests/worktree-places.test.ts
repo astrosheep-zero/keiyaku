@@ -110,7 +110,7 @@ test("terminal cleanup releases the Place only after hooks and removal succeed",
     `${JSON.stringify({ worktree: { create: [], destroy: [destroy] } })}\n`,
   );
   const settings = await projectSettings(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(
     await Keis.of(repo, { settings }).bind({
       terms: contractBody("Release order"),

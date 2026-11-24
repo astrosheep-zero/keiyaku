@@ -103,6 +103,7 @@ import { InvocationAccumulator } from "./invocation.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
 import { observeRegion } from "./region.js";
 import { compactReason, compactRetry } from "../protocol/result-reasons.js";
+import type { ContractObservation } from "../protocol/read/status.js";
 
 /** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
 type AmendConclusion = AmendOutcome | Readonly<{ kind: "unchanged"; contractId: ContractId }>;
@@ -142,6 +143,14 @@ export class Kei {
   /** The handle's one durable identity; everything else is process-local custody. */
   toJSON(): Readonly<{ contract: ContractId }> {
     return { contract: this.id };
+  }
+
+  async observe(): Promise<ContractObservation> {
+    return await readContractValue(() =>
+      withGitDecodeChannel(this.scope, (channel) =>
+        contractObservationOperation({ scope: this.scope, channel, contractId: this.id }),
+      ),
+    );
   }
 
   async state(): Promise<ContractState | null> {

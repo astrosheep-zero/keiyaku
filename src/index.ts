@@ -169,7 +169,6 @@ export type {
   ContractDispatchRow,
   ContractList,
   ContractListInput,
-  ContractObservationInput,
   ContractResolveInput,
   ContractResolution,
   ContractSelectorRefusal,
@@ -198,7 +197,7 @@ export type {
   OperationRetries,
 } from "./library/refusal.js";
 export type { RegionOverlap } from "./library/region.js";
-export type { RepoAtInput } from "./library/repo.js";
+export type { RepoAtOptions } from "./library/repo.js";
 export type {
   KeiyakuPlugin,
   PluginAkumaCaller,
@@ -246,8 +245,6 @@ export { DebtAuthorityCorruptionError, Debts } from "./debt/index.js";
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
-  BlockedDebtList,
-  BlockedDebtRow,
   Debt,
   DebtAbsent,
   DebtCatalogue,
@@ -259,9 +256,7 @@ export type {
   DebtList,
   DebtMutationResult,
   DebtPriority,
-  DebtReadPage,
   DebtReadResult,
-  DebtReadyList,
   DebtRef,
   DebtRefusal,
   DebtRetry,
@@ -271,7 +266,6 @@ export type {
   DebtSummary,
   DebtUpdateResult,
   DebtWarning,
-  ReadyDebtRow,
   UpdateDebtInput,
 } from "./debt/index.js";
 export { World, WorldError } from "./world.js";

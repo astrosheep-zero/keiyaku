@@ -297,7 +297,7 @@ test("confirmed nuke preserves recognized entries when stop cannot take custody"
       assert.equal(refPresent(raw, "refs/heads/keiyaku-state"), true);
       assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), true);
       assert.equal(existsSync(fixture.managedPath), true);
-      assert.equal((await Debts.of(world).debt({ id: debt.id }).read()).kind, "present");
+      assert.equal((await Debts.of(world).debt(debt.id).read()).kind, "present");
       assert.equal(existsSync(allocated.paths.heart), true);
       assert.equal(existsSync(allocated.paths.leash), true);
       assert.equal(existsSync(allocated.paths.log), true);
@@ -332,7 +332,7 @@ test("native reset returns a required partial stop after confirmed deletion and 
         diagnostic: `managed Place path has foreign custody: ${managedPath}`,
       },
     ]);
-    assert.deepEqual(await Debts.of(world).debt({ id: debt.id }).read(), { kind: "missing" });
+    assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing" });
     assert.equal(refPresent(raw, "refs/heads/keiyaku-state"), false);
     assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), true);
     assert.equal(readFileSync(join(managedPath, "foreign.txt"), "utf8"), "not owned by Git cleanup\n");
@@ -518,7 +518,7 @@ test("native reset awaits independent removals and keeps their counts on an exce
         return true;
       },
     );
-    assert.deepEqual(await Debts.of(world).debt({ id: debt.id }).read(), { kind: "missing" });
+    assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing" });
     assert.equal(existsSync(fixture.managedPath), false);
     assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), false);
     assert.equal(refPresent(raw, "refs/heads/business-branch"), true);

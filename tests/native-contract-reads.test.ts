@@ -33,7 +33,7 @@ function dispatchPath(akumaId: string): string {
 
 test("Contract history pages journal addresses, and an exact address recovers its own record", async () => {
   const repository = repositoryWithMain();
-  const contracts = Keis.of(await Repo.at({ path: repository.path }));
+  const contracts = Keis.of(await Repo.at(repository.path));
   const parent = accepted(await contracts.bind({ terms: document(), target: null }));
   const bound = accepted(
     await contracts.bind({
@@ -131,7 +131,7 @@ async function overwriteAuthority(path: string, changes: ReadonlyMap<string, str
 
 test("Contract history retains its journal when unrelated Dispatch authority is malformed", async () => {
   const raw = repositoryWithMain();
-  const contracts = Keis.of(await Repo.at({ path: raw.path }));
+  const contracts = Keis.of(await Repo.at(raw.path));
   const bound = accepted(await contracts.bind({ terms: document(), target: null }));
   accepted(await bound.kei.amend({ edits: "## Replace: Objective\n\nRetained amended objective.\n" }));
   accepted(await bound.kei.arc({ body: "# Retained chapter\n\nExact journal narrative.\n" }));

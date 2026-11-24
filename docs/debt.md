@@ -48,8 +48,7 @@ Debt after Contract acceptance without making Contract lifecycle a Debt fact.
 No active or paused execution state exists. An unrecognized stored state is
 corrupt authority, named in the failure rather than silently remapped.
 Terminal Debts release their dependents. Readiness means an open Debt has no
-unfinished prerequisites; blocked views show open work waiting on at least one
-unfinished prerequisite.
+unfinished prerequisites; blocked work waits on at least one unfinished prerequisite.
 
 Creation records open work with an empty current explanation. An addressed update
 owns ordinary facts and explicit disposition as one indivisible Debt mutation.
@@ -91,9 +90,9 @@ Catalogues summarize current work rather than repeat
 its full document or activity testimony. Native singular reads retain resolved
 prerequisites; unavailable endpoints remain explicit. Batch reads distinguish
 complete, partial and missing selection while preserving readable peers and the
-identity of each missing member. Blocked views identify every unresolved
-prerequisite and distinguish missing endpoints. Debt's board, readiness, blocked,
-and diagnostic views are read-only interpretations of current Debt authority. Growing row catalogues
+identity of each missing member. Listing identifies ready and blocked work;
+addressed reads identify prerequisites and distinguish missing endpoints. Debt's
+board and diagnostic views are read-only interpretations of current Debt authority. Growing row catalogues
 are bounded observations: they retain the selected rows and whether the same
 observation establishes another matching row, without becoming a traversal or
 counting interface. A successfully observed empty listing still reports its

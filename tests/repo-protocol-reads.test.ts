@@ -77,7 +77,7 @@ test("readable Contract catalogue skips one malformed journal while exact author
   const healthy = await bind(repository, "Readable catalogue healthy");
   const laterHealthy = await bind(repository, "Readable catalogue later");
   const malformed = await bind(repository, "Malformed catalogue journal");
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const contracts = Keis.of(repo);
   assert.equal((await contracts.list()).skipped, undefined, "a complete catalogue reports no skipped count");
 
@@ -125,7 +125,7 @@ test("readable Contract catalogue skips one malformed journal while exact author
   const text = renderContractCatalogue(catalogue);
   assert.match(text, /! 1 journal skipped/u);
   assert.ok(!text.includes(malformed), "the omitted record has no placeholder row");
-  await assert.rejects(contracts.observe({ id: malformed }), { category: "authority-corruption" });
+  await assert.rejects(contracts.kei(malformed).observe(), { category: "authority-corruption" });
   const { contracts: section } = await Kanshi.of({ world: null, repo }).board();
   assert.ok("kind" in section && section.kind === "failed");
 });
@@ -135,7 +135,7 @@ test("counts and selection observe only their membership authority", async () =>
   const good = await bind(repository, "Selectable");
   const bad = await bind(repository, "Broken target");
   const scope = await repositoryAt(repository.path);
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const library = Keis.of(repo);
   await appointManagedWorktrees(scope, [good, bad]);
   const cwd = await appointedWorktreePath(scope, good);
@@ -161,7 +161,7 @@ test("counts and selection observe only their membership authority", async () =>
       : entry,
   );
   await publish(badPath, brokenTarget.map(encodeEntry).join(""));
-  await assert.rejects(library.observe({ id: bad }), /invalid Git ref/u);
+  await assert.rejects(library.kei(bad).observe(), /invalid Git ref/u);
   assert.equal((await Kanshi.of({ world: null, repo }).counts()).contracts, 2);
   assert.deepEqual(await library.resolve({ selector }), { kind: "resolved", id: good });
   assert.deepEqual(await library.resolve({ cwd }), { kind: "resolved", id: good });
@@ -212,7 +212,7 @@ test("counts and selection observe only their membership authority", async () =>
 
 test("world reconcile distinguishes empty from failed discovery and starts no repair on incomplete authority", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const contracts = Keis.of(repo);
   assert.deepEqual(await contracts.reconcile({}), { kind: "world" });
   const missing = protocolContractId("Missing");
@@ -228,7 +228,7 @@ test("world reconcile distinguishes empty from failed discovery and starts no re
     'exec "$KEIYAKU_REAL_GIT" "$@"',
   ].join("\n");
   const unavailable = await withGitShim(shim, {}, async (gitPath) =>
-    Keis.of(await Repo.at({ path: repository.path, gitPath })).reconcile({}),
+    Keis.of(await Repo.at(repository.path, { gitPath })).reconcile({}),
   );
   assert.equal(unavailable.kind, "world-observation-failed");
   assert.match(unavailable.diagnostic, /discovery read unavailable/u);
@@ -261,7 +261,7 @@ test("world reconcile preserves earlier Contract effects when later authority is
     'exec "$KEIYAKU_REAL_GIT" "$@"',
   ].join("\n");
   await withGitShim(shim, { KEIYAKU_MARKER: marker, KEIYAKU_BLOB: blob }, async (gitPath) => {
-    const repo = await Repo.at({ path: repository.path, gitPath });
+    const repo = await Repo.at(repository.path, { gitPath });
     await assert.rejects(Keis.of(repo).reconcile({}), (error: unknown) => {
       assert.ok(error instanceof KeiyakuError);
       assert.equal(error.category, "authority-corruption");

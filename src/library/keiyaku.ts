@@ -165,7 +165,7 @@ export class Keiyaku {
       const { cwd, library } = await this.#keis();
       const id = await this.#resolve(library, contract, cwd);
       const { after, ...rest } = input;
-      return await library.kei({ id }).amend({
+      return await library.kei(id).amend({
         ...rest,
         ...(after === undefined ? {} : { after: after.map((value) => this.#fullId(library, value)) }),
       });
@@ -230,7 +230,7 @@ export class Keiyaku {
     spawn: async ({ prompt, contract, workdir, alias, ...input }, controls) => {
       const at = await this.#coordinates(contract === undefined ? "none" : "required");
       const selected =
-        contract === undefined ? undefined : Keis.of(at.repo!).kei({ id: this.#fullId(Keis.of(at.repo!), contract) });
+        contract === undefined ? undefined : Keis.of(at.repo!).kei(this.#fullId(Keis.of(at.repo!), contract));
       // The spawn's own identity precedes the World it would establish.
       validateAkumaName(input.akumaName);
       const aliasName = parseSpawnAlias(alias);
@@ -326,7 +326,7 @@ export class Keiyaku {
         const at = await this.#coordinates("required");
         if (at.repo === undefined) throw new KeiyakuUsageError("this command requires a resolved Repo");
         const library = Keis.of(at.repo);
-        return await library.kei({ id: this.#fullId(library, selector) }).history(item === undefined ? page : { item });
+        return await library.kei(this.#fullId(library, selector)).history(item === undefined ? page : { item });
       }
       const { at, akumas } = await this.#akumas();
       return await akumas.history({
@@ -511,7 +511,7 @@ export class Keiyaku {
 
   #fullId(library: Keis, value: string): ContractId {
     try {
-      library.kei({ id: value as ContractId });
+      library.kei(value as ContractId);
       return value as ContractId;
     } catch (error) {
       throw new KeiyakuUsageError(error instanceof Error ? error.message : String(error));
@@ -543,7 +543,7 @@ export class Keiyaku {
   async #selected(selector: string | undefined) {
     const { cwd, library } = await this.#keis();
     const id = await this.#resolve(library, selector, cwd);
-    return { id, contract: library.kei({ id }) };
+    return { id, contract: library.kei(id) };
   }
 
   #caller() {

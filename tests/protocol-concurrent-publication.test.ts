@@ -28,7 +28,7 @@ test("a bind stalled in its seat-external preparation does not hold the publicat
     ].join("\n"),
     { KEIYAKU_STALLING: stalling, KEIYAKU_RELEASE: release },
     async (gitPath) =>
-      await Keis.of(await Repo.at({ path: repository.path, gitPath })).bind({
+      await Keis.of(await Repo.at(repository.path, { gitPath })).bind({
         terms: document(),
         gates: ["reviewed"],
         target: "refs/heads/main",
@@ -43,7 +43,7 @@ test("a bind stalled in its seat-external preparation does not hold the publicat
   assert.ok(existsSync(stalling), "the bind must stall in its seat-external preparation");
   // Another independent bind must publish while the first still waits outside the seat.
   const concurrent = accepted(
-    await Keis.of(await Repo.at({ path: repository.path })).bind({
+    await Keis.of(await Repo.at(repository.path)).bind({
       terms: document(),
       gates: ["reviewed"],
     }),

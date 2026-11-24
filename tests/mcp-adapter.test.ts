@@ -433,7 +433,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and 
 
 test("MCP carries a terminal-negative verification and a retryable publication", async (t) => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at({ path: repository.path });
+  const repo = await Repo.at(repository.path);
   const bound = accepted(await Keis.of(repo).bind({
     terms: document("exit 7"), target: null, gates: ["reviewed"],
   }));
