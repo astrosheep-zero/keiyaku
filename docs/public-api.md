@@ -6,8 +6,8 @@ provides no general execution facade. The root exposes Kei as the native Contrac
 Repo-bound Contract collection, Akuma as the standalone single-Akuma product, Akumas as the World-bound
 plural Akuma composition, Debt as its independent product, Kanshi as an immutable
 coordinate-bound composition for World, addressed Contract, count and Region
-observation, Settings as a loader and immutable loaded value, Plugin types,
-Repo, World, and the named `nuke` operation. No other subpath, compatibility
+observation, Settings as a loader and immutable loaded value, Repo, World, and
+the named `nuke` operation. Plugin types belong to the plugin entry. No other subpath, compatibility
 alias, or other generic mixed orchestration facade exists. The one invocation
 facet is `Keiyaku`, owned by [public-keiyaku.md](public-keiyaku.md). No private
 execution, composition, or storage mechanism is reachable from these entries.

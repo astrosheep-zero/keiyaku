@@ -20,7 +20,7 @@ import { askRawAnswer } from "../src/cli/render/akuma-activity.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import type { AkumaObservation, AkumaTellResult, AkumaWaitItem } from "../src/akuma/selection-observation.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
-import type { DispatchAssociation } from "../src/index.js";
+import type { DispatchAssociation } from "../src/library/akumas.js";
 import { contractId } from "../src/core/facts/types.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { renderVerb } from "../src/cli/render/verbs.js";

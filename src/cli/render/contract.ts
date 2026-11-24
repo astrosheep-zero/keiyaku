@@ -1,5 +1,5 @@
 import { isKeiyakuError } from "../../errors.js";
-import type { PartialOutcomeEnvelope } from "../../index.js";
+import type { PartialOutcomeEnvelope } from "../../library/outcome.js";
 import type { VerbCompletion, VerbDisposition, VerbInput, VerbOutput } from "../../library/keiyaku-verbs.js";
 import { projectFailure, type FailureProjection } from "../../library/outcome.js";
 import type { RepoReconcileReport } from "../../library/reconcile.js";

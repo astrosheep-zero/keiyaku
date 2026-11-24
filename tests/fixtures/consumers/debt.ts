@@ -1,4 +1,4 @@
-import { Debts, Keiyaku, World, type DebtDetail, type DebtShowItem, type DebtShowResult, type DebtUpdateResult } from "@astrosheep/keiyaku";
+import { Debts, Keiyaku, World, type DebtShowResult, type DebtUpdateResult } from "@astrosheep/keiyaku";
 
 const facet = Keiyaku.for({ cwd: "/tmp", environment: {} });
 const catalogue = facet.ls({ selector: "debt/", lifecycle: "all" });
@@ -13,7 +13,7 @@ async function native(world: import("@astrosheep/keiyaku").WorldRoot) {
   await debt.update({ note: "replacement", state: "open" });
   return batch;
 }
-function firstFound(items: readonly DebtShowItem[]): DebtDetail | undefined {
+function firstFound(items: DebtShowResult["items"]): Extract<DebtShowResult["items"][number], { kind: "found" }> | undefined {
   const first = items[0];
   return first?.kind === "found" ? first : undefined;
 }

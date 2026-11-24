@@ -221,33 +221,27 @@ test("package types close public signatures and compile external callers", () =>
   const source = `
 import { Kei, Keis, Keiyaku, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
   isKeiyakuError, nuke, type ContractId, type Gate,
-  type KeiyakuErrorCode, type KeiyakuErrorCategory, type KeiyakuErrorOptions, type PartialOutcomeEnvelope,
-  type SpawnResult, type AkumaTellResult, type AkumaId, type KanshiScopeInput,
+  type KeiyakuErrorCode, type KeiyakuErrorCategory, type KeiyakuErrorOptions, type SpawnResult, type AkumaTellResult, type AkumaId, type KanshiScopeInput,
   type KanshiBoardOptions, type KanshiCountsReport, type KanshiContractReport, type RegionRead,
   type SettingsInput, type AkumaNameCatalogInput, type AkumaNamesInput, type AkumaNameCatalog,
   type KeisOptions, type MutationObservation, type WorldInput, type KeisReconcile,
-  type KeiyakuRunOptions, type ResetCounts, type AkumaAlias, type AkumaAddressRefusal,
-  type AkumaSetAddressInput, type AkumaRosterInput, type AskObserver, type SpawnWaitObserver,
-  type LiveStatusObservation, type ActivityRow, type TellResult, type TellWake,
-  type JsonSchema, type JsonSchemaDocument, type VerbInput, type VerbRunFor, type BindOutcome,
+  type KeiyakuRunOptions, type AskObserver, type SpawnWaitObserver,
+  type LiveStatusObservation, type TellResult, type JsonSchema, type VerbInput, type VerbRunFor, type BindOutcome,
   type Repo, type WorldRoot, type AddDebtDocumentInput, type AddDebtInput,
-  type Debt, type DebtAbsent, type DebtCatalogue, type DebtChange, type DebtDetail,
-  type DebtDoctorIssue, type DebtDoctorReport, type DebtId, type DebtList, type DebtMutationResult,
-  type DebtPriority, type DebtReadResult,
-  type DebtRef, type DebtRefusal, type DebtRetry, type DebtShowItem,
-  type DebtShowResult, type DebtState, type DebtSummary,
-  type DebtUpdateResult, type DebtWarning, type UpdateDebtInput
+  type Debt, type DebtCatalogue, type DebtDoctorReport, type DebtId, type DebtList, type DebtMutationResult,
+  type DebtReadResult,
+  type DebtShowResult, type DebtUpdateResult, type UpdateDebtInput
 } from "@astrosheep/keiyaku";
 declare const repo: Repo;
 declare const world: WorldRoot;
 declare const akumaId: AkumaId;
-declare const outcome: PartialOutcomeEnvelope;
+declare const outcome: NonNullable<KeiyakuError["outcome"]>;
 declare const spawn: SpawnResult;
 declare const tell: AkumaTellResult;
 const errorOptions: KeiyakuErrorOptions = { outcome, spawn, tell, cause: new Error("native") };
 const error = new KeiyakuError("internal", "failure", errorOptions);
 const category: KeiyakuErrorCategory = error.category;
-const receipts: [PartialOutcomeEnvelope | undefined, SpawnResult | undefined, AkumaTellResult | undefined] =
+const receipts: [NonNullable<KeiyakuError["outcome"]> | undefined, SpawnResult | undefined, AkumaTellResult | undefined] =
   [error.outcome, error.spawn, error.tell];
 const code: KeiyakuErrorCode = "akuma-observation";
 const specialized = new KeiyakuError("internal", "unavailable", { code });

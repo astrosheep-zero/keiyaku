@@ -49,6 +49,11 @@ test("built package supports native products, plugin and Pi registration consume
     "AuditOptions",
     "DeliveryObservation",
     "KeiyakuWithInput",
+    "KeiyakuPlugin",
+    "PluginContext",
+    "PluginSignal",
+    "DebtDetail",
+    "ContractGate",
   ];
   writeFileSync(
     join(directory, "removed-contract-types.ts"),
@@ -63,8 +68,8 @@ test("built package supports native products, plugin and Pi registration consume
   writeFileSync(
     join(directory, "native-owner-types.ts"),
     `
-import type { Gate, Fact, FactKind, KeiyakuError, KeiyakuErrorCategory, ContractDetail, ContractGateCurrent,
-  ReconcileCompletion, SettlementAction, SettlementReport, NukeResult, Repo, Kei,
+import type { Gate, KeiyakuError, KeiyakuErrorCategory,
+  ReconcileCompletion, NukeResult, Repo, Kei,
   ContractWaitInput, ContractWaitResult, KanshiScopeInput, KanshiCountsReport } from "@astrosheep/keiyaku";
 const countsInput: KanshiScopeInput = { world: null };
 const countsResult: Promise<KanshiCountsReport> = (await import("@astrosheep/keiyaku")).Kanshi.of(countsInput).counts();
@@ -75,24 +80,22 @@ const waitInput: ContractWaitInput = { contracts: ["kei/consumer"], timeoutMs: 0
 const waitResult: Promise<ContractWaitResult> = handle.wait({ timeoutMs: 0 });
 const collectionWait: Promise<ContractWaitResult> = (await import("@astrosheep/keiyaku")).Keis.of(repo).wait(waitInput);
 void [waitResult, collectionWait];
-declare const fact: Fact;
+
 declare const error: KeiyakuError;
-declare const row: ContractDetail;
+
 declare const repair: ReconcileCompletion;
-declare const settlement: SettlementReport;
+
 declare const reset: NukeResult;
 // Gate remains an ordinary string, not a brand or a closed vocabulary.
 const customGate: Gate = "security-audited";
 const arbitraryGate: Gate = "validated only when consumed";
 const word: string = customGate;
-const kind: FactKind = fact.kind;
+
 const category: KeiyakuErrorCategory = error.category;
-const gates: readonly ContractGateCurrent[] = row.gates?.flatMap(report => report.requirements.map(item => item.current)) ?? [];
-const actions: readonly SettlementAction[] = settlement.actions;
 if (reset.kind === "refused") void reset.world;
 if (reset.kind === "accepted") void [reset.refsRemoved, reset.worktreesRemoved, reset.debtsRemoved, reset.issues];
 void repair.contractId;
-void [word, arbitraryGate, kind, category, gates, actions];
+void [word, arbitraryGate, category];
 `,
   );
   examples.push("native-owner-types.ts");

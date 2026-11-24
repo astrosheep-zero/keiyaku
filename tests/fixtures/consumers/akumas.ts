@@ -1,4 +1,4 @@
-import { isKeiyakuError, Akuma, AkumaHost, Akumas, Keis, nuke, type AkumaId, type AkumaAliasesInput, type AkumaListInput, type AkumaList, type AliasBinding, type AkumaHostOptions, type AkumaHostScope, type AkumaNameCatalog, type AkumaNameCatalogInput, type AkumaNameCatalogRow, type KeisOptions, type Repo, type WorldRoot } from "@astrosheep/keiyaku";
+import { isKeiyakuError, Akuma, AkumaHost, Akumas, Keis, nuke, type AkumaId, type AkumaAliasesInput, type AkumaListInput, type AkumaList, type AliasBinding, type AkumaHostOptions, type AkumaHostScope, type AkumaNameCatalog, type AkumaNameCatalogInput, type KeisOptions, type Repo, type WorldRoot } from "@astrosheep/keiyaku";
 
 declare const world: WorldRoot;
 declare const aku: AkumaId;
@@ -7,7 +7,7 @@ declare const nativeError: unknown;
 
 const catalogueInput: AkumaNameCatalogInput = { cwd: world, home: "/tmp/keiyaku-consumer-home", limit: 25 };
 const catalogue: Promise<AkumaNameCatalog> = Akumas.akumaNames(catalogueInput);
-const catalogueRows: readonly AkumaNameCatalogRow[] = [];
+const catalogueRows: AkumaNameCatalog["rows"] = [];
 if (isKeiyakuError(nativeError, "akuma-name")) {
   const code = nativeError.code;
   const searched: readonly string[] | undefined = nativeError.searched;

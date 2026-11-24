@@ -3,7 +3,7 @@ import test from "node:test";
 import { contractId } from "../src/core/facts/types.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { acceptedReceipt } from "./support/cli-fixtures.js";
-import type { RegionOverlap } from "../src/index.js";
+import type { RegionOverlap } from "../src/library/region.js";
 
 const contract = contractId("kei/overlap-render-owner-5062");
 const related = contractId("kei/overlap-render-peer-31ce");

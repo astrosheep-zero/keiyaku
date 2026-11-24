@@ -1,4 +1,5 @@
-import type { ContractHistory, ContractHistoryEvent } from "../../index.js";
+import type { ContractHistory } from "../../index.js";
+import type { ContractHistoryEvent } from "../../library/contract-types.js";
 import { gateDisplayName, lifecycleWord, requirementText, shortGitId } from "./contract-observation.js";
 import { exactIndentedLines, omissionText, safeText } from "./terminal.js";
 

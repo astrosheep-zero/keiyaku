@@ -1,10 +1,7 @@
-import type {
-  InvocationIssue,
-  KeiyakuRefusal,
-  PartialOutcomeEnvelope,
-  Placement,
-  VerificationCheck,
-} from "../../index.js";
+import type { InvocationIssue, PartialOutcomeEnvelope } from "../../library/outcome.js";
+import type { KeiyakuRefusal } from "../../library/refusal.js";
+import type { Placement } from "../../protocol/completion.js";
+import type { VerificationCheck } from "../../protocol/verify.js";
 import type { FailureProjection } from "../../library/outcome.js";
 import type { MeaningfulEffect } from "../../library/reconcile.js";
 import {

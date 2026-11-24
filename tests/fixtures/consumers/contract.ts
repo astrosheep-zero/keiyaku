@@ -14,15 +14,11 @@ import {
   type DeliveryPreviewInput,
   type DeliveryPreviewOutcome,
   type ReviewInput,
-  type PartialOutcomeEnvelope,
   type KeisOptions,
   type ContractObservation,
   type ContractResolveInput,
   type ContractResolution,
-  type ContractSelectorRefusal,
-  type Placement,
-  type VerificationCheck,
-} from "@astrosheep/keiyaku";
+  } from "@astrosheep/keiyaku";
 
 declare const repo: Repo;
 declare const id: ContractId;
@@ -51,7 +47,7 @@ const resolveInput: ContractResolveInput = { selector: "@short", cwd: "/explicit
 const resolution: ContractResolution = await Keis.of(repo).resolve(resolveInput);
 if (resolution.kind === "resolved") Keis.of(repo).kei(resolution.id);
 if (resolution.kind === "refused") {
-  const refusal: ContractSelectorRefusal = resolution.refusal;
+  const refusal = resolution.refusal;
   void refusal.kind;
 }
 // @ts-expect-error resolution has no transport route
@@ -66,7 +62,7 @@ if (verified.kind === "accepted") {
       void check.verdict;
       if (typeof check.admission === "object") void check.admission.kind;
     } else {
-      const stopped: Exclude<VerificationCheck, { kind: "terminal" }> = check;
+      const stopped: typeof check = check;
       void stopped.kind;
     }
   });
@@ -87,9 +83,9 @@ const reviewed: ReviewOutcome = await selected.review(cancellable, {
   },
 });
 const failure = new KeiyakuError("internal", "failed", { cause: new TypeError("failed") });
-const receipt: PartialOutcomeEnvelope | undefined = failure.outcome;
+const receipt: KeiyakuError["outcome"] = failure.outcome;
 if (reviewed.kind === "accepted") {
-  const placement: Placement | undefined = reviewed.placement;
+  const placement: typeof reviewed.placement = reviewed.placement;
   void [placement, reviewed.issues];
 }
 if (reviewed.kind === "refused") reviewed.reason.kind;

@@ -1,4 +1,5 @@
-import type { AkumaNameCatalog, ContractCatalogue } from "../../index.js";
+import type { AkumaNameCatalog } from "../../index.js";
+import type { ContractCatalogue } from "../../protocol/read/status.js";
 import type { ContractKanshiBoard } from "../../kanshi/report.js";
 import { contractAttentionFacts, lifecycleWord, progressStrip } from "./contract-observation.js";
 import { ageText, emptyCatalogue, safeText } from "./terminal.js";

@@ -27,7 +27,8 @@ import { renderVerb } from "../src/cli/render/verbs.js";
 import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import { type ActivityRow, type ToolRow } from "../src/akuma/projection.js";
-import type { AkumaObservation, DeliverOutcome, Placed } from "../src/index.js";
+import type { AkumaObservation, DeliverOutcome } from "../src/index.js";
+import type { Placed } from "../src/protocol/completion.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import {
   activityAkumaRow,
@@ -54,7 +55,7 @@ import {
 } from "../src/cli/render/debt.js";
 import type { DebtDetail, DebtList, DebtSummary } from "../src/debt/index.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
-import type { ContractHistoryEvent } from "../src/index.js";
+import type { ContractHistoryEvent } from "../src/library/contract-types.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 
 test("canceled outcomes render as canceled in CLI history and snapshots", () => {

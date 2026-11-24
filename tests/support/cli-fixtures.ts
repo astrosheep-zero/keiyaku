@@ -12,7 +12,7 @@ import type {
 } from "../../src/library/contract-outcomes.js";
 import { parseArgv } from "../../src/cli/parse.js";
 import { runCliCommand, type CliRuntimeInput } from "../../src/cli/runtime.js";
-import type { ContractCatalogue, ContractSummary } from "../../src/index.js";
+import type { ContractCatalogue, ContractSummary } from "../../src/protocol/read/status.js";
 import type { ContractKanshiDetail, KanshiContractReport, KanshiReport } from "../../src/kanshi/index.js";
 
 /** One parsed executable invocation; a help-only argv never reaches a product operation. */

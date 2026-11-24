@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { Keis, Repo, type Kei as KeiyakuHandle, type KeiyakuRefusal } from "../../src/index.js";
+import { Keis, Repo, type Kei as KeiyakuHandle } from "../../src/index.js";
+import type { KeiyakuRefusal } from "../../src/library/refusal.js";
 import {
   appointedWorktreePath,
   cachedRepoAt,

@@ -1,18 +1,5 @@
-import type {
-  KeiyakuPlugin as RootPlugin,
-  PluginContext as RootContext,
-  PluginHooks as RootHooks,
-  PluginSignal as RootSignal,
-  PluginWaitDeferralInput as RootWaitInput,
-} from "@astrosheep/keiyaku";
 import type { KeiyakuPlugin, PluginContext, PluginHooks, PluginSignal, PluginWaitDeferralInput } from "@astrosheep/keiyaku/plugin";
 import squarePlugin from "@astrosheep/keiyaku-plugin-square";
-const rootPlugin = null as unknown as RootPlugin;
-const plugin: KeiyakuPlugin = rootPlugin;
-const rootContext = null as unknown as RootContext;
-const context: PluginContext = rootContext;
-const rootSignal = null as unknown as RootSignal;
-const signal: PluginSignal = rootSignal;
 const hooks: PluginHooks = {
   "akuma.outcome-observed": (observed) => {
     observed.akumaId.toUpperCase();
@@ -33,11 +20,10 @@ const hooks: PluginHooks = {
     }
   },
 };
-const rootHooks = hooks as RootHooks;
-const callWait: RootWaitInput = { akumaIds: ["aku/worker/1234abcd"] };
+const callWait: PluginWaitDeferralInput = { akumaIds: ["aku/worker/1234abcd"] };
 const waitInput: PluginWaitDeferralInput = callWait;
 waitInput.akumaIds.forEach(id => id.toUpperCase());
-const observingPlugin: RootPlugin = {
+const observingPlugin: KeiyakuPlugin = {
   manifest: { id: "consumer", apiVersion: 1 },
   activate() {
     return {
@@ -50,9 +36,5 @@ const observingPlugin: RootPlugin = {
   },
 };
 void observingPlugin;
-const installedPlugin: RootPlugin = squarePlugin;
-void plugin;
-void context;
-void signal;
-void rootHooks;
+const installedPlugin: KeiyakuPlugin = squarePlugin;
 void installedPlugin;

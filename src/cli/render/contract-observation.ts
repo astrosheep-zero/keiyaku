@@ -3,9 +3,9 @@ import type {
   ContractDetail,
   ContractGateReport,
   ContractSummary,
-  GateStaleReason,
-  RequirementProblem,
-} from "../../index.js";
+} from "../../protocol/read/status.js";
+import type { GateStaleReason } from "../../core/facts/gate.js";
+import type { RequirementProblem } from "../../protocol/completion.js";
 import type { ContractDetailWorkspace } from "../../protocol/read/status.js";
 
 const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/iu;

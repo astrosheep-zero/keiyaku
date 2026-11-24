@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { Akumas, KeiyakuError, World, type AkumaNameCatalog, type AkumaNameCatalogInput, type AkumaNameCatalogRow } from "../src/index.js";
+import { Akumas, KeiyakuError, World, type AkumaNameCatalog, type AkumaNameCatalogInput } from "../src/index.js";
+import type { AkumaNameCatalogRow } from "../src/akuma/index.js";
 import { cliJson } from "./support/cli-fixtures.js";
 
 /**
