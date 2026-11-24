@@ -742,7 +742,10 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         any("runtime/proc/**"),
       ],
     },
-    { source: "akuma/dispatch-association.ts", allow: [runtime("git/identity.ts", ["contractIdSchema"])] },
+    {
+      source: "akuma/dispatch-association.ts",
+      allow: [runtime("git/identity.ts", ["contractIdSchema"]), types("core/facts/types.ts", ["ContractId"])],
+    },
     {
       // The one lower native Akuma owner reads no optional Alias, Dispatch,
       // Debt or Contract authority; World composition attaches those above it.

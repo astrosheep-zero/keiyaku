@@ -100,28 +100,35 @@ export type ActivityRow = TurnStartRow | ExactActivityRow | OutcomeRow;
 
 export const timelineItemSchema = z.strictObject({ id: countSchema, text: z.string() }).readonly();
 export const turnHistoryIdSchema = z.templateLiteral(["turn/", z.number().int().positive().safe()]);
-const terminalTurn = { turn: turnHistoryIdSchema, at: timestampSchema };
-export const doneTurnSchema = z
-  .strictObject({ ...terminalTurn, state: z.literal("done"), answer: z.string() })
-  .readonly();
-export const failedTurnSchema = z
-  .strictObject({ ...terminalTurn, state: z.literal("failed"), reason: z.string() })
-  .readonly();
-export const canceledTurnSchema = z.strictObject({ ...terminalTurn, state: z.literal("canceled") }).readonly();
 export const settledTurnSchema = z
-  .union([doneTurnSchema, failedTurnSchema, canceledTurnSchema])
+  .strictObject({
+    turn: turnHistoryIdSchema,
+    at: timestampSchema,
+    state: z.enum(["done", "failed", "canceled"]),
+    answer: z.string().exactOptional(),
+    reason: z.string().exactOptional(),
+  })
+  .readonly()
   .meta({ id: "SettledTurn" });
-export const turnOutcomeSchema = z.union([
-  ...settledTurnSchema.options,
-  z.strictObject({ turn: turnHistoryIdSchema, state: z.literal("running") }).readonly(),
-]);
-export type SettledTurn = z.output<typeof settledTurnSchema>;
+export const turnOutcomeSchema = z
+  .strictObject({
+    ...settledTurnSchema.unwrap().shape,
+    at: timestampSchema.exactOptional(),
+    state: z.enum(["done", "failed", "canceled", "running"]),
+  })
+  .readonly() as z.ZodType<TurnOutcome>;
+type TurnIdentity = Readonly<{ turn: z.output<typeof turnHistoryIdSchema>; at: string }>;
+export type SettledTurn = TurnIdentity &
+  (
+    | Readonly<{ state: "done"; answer: string }>
+    | Readonly<{ state: "failed"; reason: string }>
+    | Readonly<{ state: "canceled" }>
+  );
+export type TurnOutcome = SettledTurn | Readonly<{ turn: z.output<typeof turnHistoryIdSchema>; state: "running" }>;
 
 export function retainedTurnOutcome(row: OutcomeRow): SettledTurn;
-export function retainedTurnOutcome(
-  row: TurnStartRow,
-): Extract<z.output<typeof turnOutcomeSchema>, { state: "running" }>;
-export function retainedTurnOutcome(row: OutcomeRow | TurnStartRow): z.output<typeof turnOutcomeSchema> {
+export function retainedTurnOutcome(row: TurnStartRow): Extract<TurnOutcome, { state: "running" }>;
+export function retainedTurnOutcome(row: OutcomeRow | TurnStartRow): TurnOutcome {
   if (row.kind === "turn") return { turn: `turn/${row.sequence}`, state: "running" };
   const { turnSequence, at, outcome } = row;
   const turn = `turn/${turnSequence}` as const;

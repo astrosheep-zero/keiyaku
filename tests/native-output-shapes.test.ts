@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { modelOutputSchemas } from "../src/library/model-tools.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { describeModelTools, modelOutputSchemas } from "../src/library/model-tools.js";
+import { assertWireConformance, assertWireRoundTrip } from "./support/schema-parity.js";
 
 type Schema = Readonly<Record<string, unknown>>;
 const node = (value: unknown): Schema | undefined =>
@@ -32,6 +34,46 @@ function objects(schema: Schema, root: Schema): boolean {
     return branch.type === undefined || objects(branch, root);
   });
 }
+
+test("Akuma wait, status and catalogue keep compact native wire evidence", () => {
+  const tools = describeModelTools();
+  const output = (name: string): Schema => {
+    const schema = node(tools.find((tool) => tool.name === name)?.outputSchema);
+    assert.ok(schema);
+    return schema;
+  };
+  const wait = output("wait");
+  const status = output("status");
+  const members = node(node(wait.properties)?.members);
+  const items = node(members?.items);
+  assert.ok(Array.isArray(items?.anyOf));
+  assert.equal(items.anyOf.length, 2);
+  const akumaMember = node(items.anyOf[1]);
+  assert.ok(akumaMember);
+  assert.ok(node(akumaMember.properties)?.events);
+  assert.ok(node(akumaMember.properties)?.last);
+  assert.ok(Buffer.byteLength(JSON.stringify(wait)) < 2500);
+  assert.ok(Array.isArray(status.anyOf));
+  const akuma = status.anyOf.map(node).find((branch) => node(node(branch?.properties)?.kind)?.const === "akuma");
+  assert.ok(akuma);
+  assert.ok(Buffer.byteLength(JSON.stringify(akuma)) <= 3820 - 700);
+  assert.equal(node(node(akuma.properties)?.contract)?.type, "object");
+
+  const id = "aku/worker/feeda111";
+  const last = { turn: "turn/1", at: "2026-11-16T00:00:00.000Z", state: "done", answer: "ok" };
+  const values = [
+    ["wait", { kind: "wait", members: [{ akuma: id, state: "running", turn: "turn/2", last, events: [{ id: 1, text: "working" }] }] }],
+    ["wait", { kind: "wait", members: [{ akuma: id, state: "running", events: { reason: "unavailable" } }] }],
+    ["status", { kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", work: { kind: "open", outcome: last }, contract: { kind: "failed", diagnostic: "offline" } }],
+    ["ls", { kind: "akuma-catalogue", observedAt: "2026-11-16T00:00:00.000Z", rows: [{ id, life: "running", contract: { kind: "unavailable" } }] }],
+  ] as const;
+  for (const [name, value] of values) {
+    assertWireRoundTrip(modelOutputSchemas[name], value);
+    assertWireConformance(modelOutputSchemas[name], value);
+    const result = new AjvJsonSchemaValidator().getValidator(output(name))(JSON.parse(JSON.stringify(value)));
+    assert.ok(result.valid, result.errorMessage);
+  }
+});
 
 for (const [name, schema] of Object.entries(modelOutputSchemas)) {
   test(`${name}: published wire answer root and every root alternative are objects`, () => {

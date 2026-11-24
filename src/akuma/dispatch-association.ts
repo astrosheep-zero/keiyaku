@@ -1,21 +1,11 @@
 import { contractIdSchema } from "../git/identity.js";
-import { z } from "zod";
+import type { ContractId } from "../core/facts/types.js";
 
-export const dispatchAssociationSchema = z.union([
-  z
-    .object({ kind: z.literal("none") })
-    .strict()
-    .readonly(),
-  z
-    .object({ kind: z.literal("associated"), contractId: contractIdSchema })
-    .strict()
-    .readonly(),
-  z
-    .object({ kind: z.literal("failed"), diagnostic: z.string() })
-    .strict()
-    .readonly(),
-]);
+export { contractIdSchema };
 
-export type DispatchAssociation = z.infer<typeof dispatchAssociationSchema>;
+export type DispatchAssociation =
+  | Readonly<{ kind: "none" }>
+  | Readonly<{ kind: "associated"; contractId: ContractId }>
+  | Readonly<{ kind: "failed"; diagnostic: string }>;
 
 export const NO_DISPATCH_ASSOCIATION: DispatchAssociation = { kind: "none" };

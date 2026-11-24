@@ -8,10 +8,18 @@ import {
   tellConfirmationStopSchema,
   type TellSettlement,
 } from "./call-initial-tell.js";
-import { dispatchAssociationSchema } from "./dispatch-association.js";
+import { contractIdSchema, type DispatchAssociation } from "./dispatch-association.js";
 import type { KillEvidence } from "./heart/facts.js";
 import { akumaAliasSchema } from "../identity/selector.js";
 import { akumaIdSchema, type AkumaId } from "./identity.js";
+
+const contractAssociation = z
+  .strictObject({
+    kind: z.enum(["associated", "unavailable", "failed"]),
+    contractId: contractIdSchema.exactOptional(),
+    diagnostic: z.string().exactOptional(),
+  })
+  .readonly();
 
 export const akumaCatalogueRowSchema = z
   .strictObject({
@@ -23,9 +31,11 @@ export const akumaCatalogueRowSchema = z
     diagnostic: z.string().exactOptional(),
     aliases: z.array(akumaAliasSchema).nonempty().readonly().exactOptional(),
     parentAkumaId: akumaIdSchema.exactOptional(),
-    contract: z
-      .union([dispatchAssociationSchema.options[1], z.strictObject({ kind: z.literal("unavailable") }).readonly()])
-      .exactOptional(),
+    contract: (
+      contractAssociation as z.ZodType<
+        Extract<DispatchAssociation, { kind: "associated" }> | Readonly<{ kind: "unavailable" }>
+      >
+    ).exactOptional(),
   })
   .readonly();
 export const akumaCatalogueSchema = z
@@ -45,44 +55,24 @@ export const akumaObservationSchema = nativeStatus
     kind: z.literal("akuma"),
     cwd: nativeStatus.shape.cwd.unwrap(),
     provider: nativeStatus.shape.provider.unwrap(),
-    contract: z.union([dispatchAssociationSchema.options[1], dispatchAssociationSchema.options[2]]).exactOptional(),
+    contract: (contractAssociation as z.ZodType<Exclude<DispatchAssociation, { kind: "none" }>>).exactOptional(),
   })
   .readonly();
-const waitIdentity = { akuma: akumaIdSchema };
-const observedWait = { ...waitIdentity, lastActivityAt: nativeStatus.shape.lastActivityAt };
-const previousTurn = { last: settledTurnSchema.exactOptional() };
-export const observedAkumaWaitItemSchema = z.union([
-  ...settledTurnSchema.options.map((schema) => schema.unwrap().extend(observedWait).readonly()),
-  z
-    .strictObject({
-      ...observedWait,
-      ...previousTurn,
-      state: z.literal("running"),
-      turn: turnHistoryIdSchema.exactOptional(),
-      events: z
-        .union([nativeStatus.shape.recent.unwrap(), z.strictObject({ reason: z.string() }).readonly()])
-        .exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ ...observedWait, ...previousTurn, state: z.literal("waiting") }).readonly(),
-  z
-    .strictObject({ ...observedWait, ...previousTurn, state: z.enum(["failed", "canceled"]), reason: z.string() })
-    .readonly(),
-  z.strictObject({ ...observedWait, state: z.literal("idle") }).readonly(),
-]);
-export const akumaUnavailableWaitSchema = z
+export const akumaWaitItemSchema = z
   .strictObject({
-    ...observedWait,
-    ...previousTurn,
-    state: z.literal("unavailable"),
+    akuma: akumaIdSchema,
+    state: z.enum(["done", "failed", "canceled", "running", "waiting", "idle", "unavailable", "missing"]),
+    lastActivityAt: nativeStatus.shape.lastActivityAt,
+    turn: turnHistoryIdSchema.exactOptional(),
+    at: settledTurnSchema.unwrap().shape.at.exactOptional(),
+    answer: z.string().exactOptional(),
     reason: z.string().exactOptional(),
+    last: settledTurnSchema.exactOptional(),
+    events: z
+      .union([nativeStatus.shape.recent.unwrap(), z.strictObject({ reason: z.string() }).readonly()])
+      .exactOptional(),
   })
   .readonly();
-export const akumaWaitItemSchema = z.union([
-  ...observedAkumaWaitItemSchema.options,
-  akumaUnavailableWaitSchema,
-  z.strictObject({ ...waitIdentity, state: z.literal("missing") }).readonly(),
-]);
 export type AkumaWaitResult = Readonly<{
   kind: "akuma";
   reason: "completed" | "deadline";
@@ -94,38 +84,12 @@ export type AkumaKillResult = Readonly<{
 export const operationDiagnosticSchema = z
   .strictObject({ kind: z.enum(["authority-corruption", "infrastructure"]), diagnostic: z.string() })
   .readonly();
-const interruptSchema = z.union([
-  pendingWakeSchema,
-  z.strictObject({ kind: z.literal("unavailable"), evidence: z.enum(["hung", "untidy"]) }).readonly(),
-]);
-const interruptReceiptSchema = z.union([
-  ...interruptSchema.options,
-  z.strictObject({ kind: z.literal("completed") }).readonly(),
-]);
-export const tellFailureSchema = z.union([
-  failedWakeSchema
-    .unwrap()
-    .omit({ kind: true })
-    .extend({ stage: z.literal("wake") })
-    .readonly(),
-  tellConfirmationStopSchema
-    .unwrap()
-    .omit({ kind: true })
-    .extend({ stage: z.literal("confirmation") })
-    .readonly(),
-  z.strictObject({ stage: z.literal("observation"), diagnostic: z.string() }).readonly(),
-]);
-type TellFailure = z.output<typeof tellFailureSchema>;
-const akumaTextObservationSchema = z.union([
-  z
-    .strictObject({ kind: z.literal("answered"), answer: z.string(), completedAt: z.string().exactOptional() })
-    .readonly(),
-  z
-    .strictObject({ kind: z.literal("failed"), diagnostic: z.string(), completedAt: z.string().exactOptional() })
-    .readonly(),
-  z.strictObject({ kind: z.literal("unanswered") }).readonly(),
-  z.strictObject({ kind: z.literal("deadline") }).readonly(),
-]);
+type Interrupt = Readonly<{ kind: "pending" }> | Readonly<{ kind: "unavailable"; evidence: "hung" | "untidy" }>;
+type InterruptReceipt = Interrupt | Readonly<{ kind: "completed" }>;
+type TellFailure =
+  | (Omit<z.output<typeof failedWakeSchema>, "kind"> & Readonly<{ stage: "wake" }>)
+  | (Omit<z.output<typeof tellConfirmationStopSchema>, "kind"> & Readonly<{ stage: "confirmation" }>)
+  | Readonly<{ stage: "observation"; diagnostic: string }>;
 export const completedTextObservationSchema = z
   .strictObject({
     kind: z.enum(["answered", "unanswered", "deadline"]),
@@ -144,26 +108,18 @@ export type AkumaTellResult =
       akumaId: AkumaId;
       tellId: string;
       turn?: TurnHistoryId;
-      interrupt?: z.output<typeof interruptReceiptSchema>;
+      interrupt?: InterruptReceipt;
       failures: readonly [TellFailure, ...TellFailure[]];
       outcome?: SettledTurn;
     }>;
 
-export const akumaAskObservationSchema = z.union([
-  z.strictObject({ kind: z.literal("answered"), answer: z.json(), completedAt: z.string().exactOptional() }).readonly(),
-  akumaTextObservationSchema.options[1],
-  z
-    .strictObject({
-      kind: z.literal("invalid-output"),
-      diagnostic: z.string(),
-      answer: z.string(),
-      completedAt: z.string().exactOptional(),
-    })
-    .readonly(),
-  akumaTextObservationSchema.options[2],
-  akumaTextObservationSchema.options[3],
-]);
-type AskSubject = Readonly<{ akumaId: AkumaId; tellId: string; interrupt?: z.output<typeof interruptSchema> }>;
+export type AkumaAskObservation =
+  | Readonly<{ kind: "answered"; answer: z.output<ReturnType<typeof z.json>>; completedAt?: string }>
+  | Readonly<{ kind: "failed"; diagnostic: string; completedAt?: string }>
+  | Readonly<{ kind: "invalid-output"; diagnostic: string; answer: string; completedAt?: string }>
+  | Readonly<{ kind: "unanswered" }>
+  | Readonly<{ kind: "deadline" }>;
+type AskSubject = Readonly<{ akumaId: AkumaId; tellId: string; interrupt?: Interrupt }>;
 type SettledAskSubject = AskSubject & Readonly<{ wake?: z.output<typeof failedWakeSchema> }>;
 type PendingAskSubject = AskSubject &
   Readonly<{ wake?: z.output<typeof pendingWakeSchema> | z.output<typeof failedWakeSchema> }>;
@@ -193,22 +149,33 @@ export const akumaAskNormalResultSchema = z
   })
   .readonly();
 export type AkumaAskResult =
-  | (z.output<(typeof akumaAskObservationSchema.options)[0]> & SettledAskSubject)
-  | (z.output<(typeof akumaAskObservationSchema.options)[3]> & PendingAskSubject)
-  | (z.output<(typeof akumaAskObservationSchema.options)[4]> & PendingAskSubject)
-  | (z.output<(typeof akumaAskObservationSchema.options)[1]> & SettledAskSubject)
-  | (z.output<(typeof akumaAskObservationSchema.options)[2]> & SettledAskSubject);
+  | (Extract<AkumaAskObservation, { kind: "answered" | "failed" | "invalid-output" }> & SettledAskSubject)
+  | (Extract<AkumaAskObservation, { kind: "unanswered" | "deadline" }> & PendingAskSubject);
 
 export type AkumaObservation = z.output<typeof akumaObservationSchema>;
 export type AkumaUnobserved = Readonly<{ id: AkumaId; diagnostic: string }>;
-export type AkumaWaitItem = z.output<typeof akumaWaitItemSchema>;
-export type AkumaAskObservation = z.output<typeof akumaAskObservationSchema>;
+type WaitSubject = Readonly<{ akuma: AkumaId; lastActivityAt?: string }>;
+type PreviousTurn = Readonly<{ last?: SettledTurn }>;
+export type AkumaWaitItem =
+  | (WaitSubject & SettledTurn)
+  | (WaitSubject &
+      PreviousTurn &
+      Readonly<{
+        state: "running";
+        turn?: TurnHistoryId;
+        events?: z.output<typeof nativeStatus.shape.recent> | Readonly<{ reason: string }>;
+      }>)
+  | (WaitSubject & PreviousTurn & Readonly<{ state: "waiting" }>)
+  | (WaitSubject & PreviousTurn & Readonly<{ state: "failed" | "canceled"; reason: string }>)
+  | (WaitSubject & Readonly<{ state: "idle" }>)
+  | (WaitSubject & PreviousTurn & Readonly<{ state: "unavailable"; reason?: string }>)
+  | Readonly<{ akuma: AkumaId; state: "missing" }>;
 
 type TellAdmissionEvidence = Readonly<{
   akumaId: AkumaId;
   tellId: string;
   action?: z.output<typeof tellActionSchema>;
-  interrupt?: z.output<typeof interruptReceiptSchema>;
+  interrupt?: InterruptReceipt;
   wake?: z.output<typeof pendingWakeSchema | typeof failedWakeSchema | typeof tellConfirmationStopSchema>;
 }>;
 

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createAkumaWaitObserver, isWaitAbort, startWaitClock, waitReportSchema } from "../akuma/akuma-wait.js";
 import { OBSERVATION_POLL_MS } from "../akuma/akuma-observe.js";
 import type { AkumaId } from "../akuma/identity.js";
-import { akumaWaitItemSchema } from "../akuma/selection-observation.js";
+import { akumaWaitItemSchema, type AkumaWaitItem } from "../akuma/selection-observation.js";
 import type { ContractId } from "../core/facts/types.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { contractIdSchema } from "../git/identity.js";
@@ -24,13 +24,11 @@ const contractMember = contractSummarySchema
     state: z.enum(["changed", "accepted", "abandoned", "waiting", "missing", "unavailable"]),
   })
   .readonly();
-const akumaMember = z.union(
-  akumaWaitItemSchema.options.map((member) =>
-    member.unwrap().extend({ report: waitReportSchema.exactOptional() }).readonly(),
-  ),
-);
+const akumaMember = akumaWaitItemSchema.unwrap().extend({ report: waitReportSchema.exactOptional() }).readonly();
 const invocationWaitMemberSchema = z.union([contractMember, akumaMember]);
-export type InvocationWaitMember = z.output<typeof invocationWaitMemberSchema>;
+export type InvocationWaitMember =
+  | z.output<typeof contractMember>
+  | (AkumaWaitItem & Readonly<{ report?: z.output<typeof waitReportSchema> }>);
 export type InvocationWaitResult = Readonly<{
   kind: "wait";
   members: readonly InvocationWaitMember[];
@@ -46,9 +44,9 @@ const waitResult = z
 
 const incompleteStates = ["running", "waiting"] as const;
 const failedStates = ["failed", "canceled", "missing", "unavailable"] as const;
-const hasState = (result: InvocationWaitResult, states: readonly InvocationWaitMember["state"][]) =>
+const hasState = (result: z.output<typeof waitResult>, states: readonly InvocationWaitMember["state"][]) =>
   result.members.some(({ state }) => states.includes(state));
-export function waitDisposition(result: InvocationWaitResult) {
+export function waitDisposition(result: z.output<typeof waitResult>) {
   return hasState(result, incompleteStates) ? "incomplete" : hasState(result, failedStates) ? "failed" : "accepted";
 }
 
