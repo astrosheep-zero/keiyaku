@@ -4,7 +4,6 @@ import type {
   ContractGateReport,
   ContractSummary,
 } from "../../protocol/read/status.js";
-import type { GateStaleReason } from "../../core/facts/gate.js";
 import type { RequirementProblem } from "../../protocol/completion.js";
 import type { ContractDetailWorkspace } from "../../protocol/read/status.js";
 
@@ -92,21 +91,17 @@ export function compactRequirement(problem: RequirementProblem): string {
   return `${name} stale${changed === "" ? "" : ` (${changed} changed)`}`;
 }
 
-export function staleReasonFact(reason: GateStaleReason): string {
-  switch (reason.kind) {
-    case "snapshot-changed": {
-      const ids = abbreviateGitIds([reason.previousSnapshot, reason.currentSnapshot]);
-      return `snapshot changed ${displayGitId(reason.previousSnapshot, ids)} -> ${displayGitId(reason.currentSnapshot, ids)}`;
-    }
-    case "candidate-content-changed": {
-      const ids = abbreviateGitIds([reason.previousChange, reason.currentChange]);
-      return `candidate content changed ${displayGitId(reason.previousChange, ids)} -> ${displayGitId(reason.currentChange, ids)}${reason.target === undefined ? "" : ` · ${reason.target}`}`;
-    }
-    default: {
-      const exhaustive: never = reason;
-      return exhaustive;
-    }
+export function staleReasonFact(
+  reason: NonNullable<ContractGateReport["requirements"][number]["current"]["reason"]>,
+): string {
+  if (reason.kind === "snapshot-changed") {
+    if (reason.previousSnapshot === undefined || reason.currentSnapshot === undefined) return "snapshot changed";
+    const ids = abbreviateGitIds([reason.previousSnapshot, reason.currentSnapshot]);
+    return `snapshot changed ${displayGitId(reason.previousSnapshot, ids)} -> ${displayGitId(reason.currentSnapshot, ids)}`;
   }
+  if (reason.previousChange === undefined || reason.currentChange === undefined) return "candidate content changed";
+  const ids = abbreviateGitIds([reason.previousChange, reason.currentChange]);
+  return `candidate content changed ${displayGitId(reason.previousChange, ids)} -> ${displayGitId(reason.currentChange, ids)}${reason.target === undefined ? "" : ` · ${reason.target}`}`;
 }
 
 /** Currentness is supplied by the owner for every requirement; rendering never aggregates testimony. */
@@ -175,7 +170,7 @@ export function targetFacts(
   const lag = row.targetLag;
   return [
     ...(row.target === undefined ? [] : [`target  ${shortBranchRef(row.target)}`]),
-    ...(observation?.kind === "moved"
+    ...(observation?.kind === "moved" && observation.before !== undefined && observation.after !== undefined
       ? [
           `target moved  ${displayGitId(observation.before, abbreviations)} -> ${displayGitId(observation.after, abbreviations)}`,
         ]

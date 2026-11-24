@@ -13,7 +13,7 @@ private Git storage, canonical decoding, targeted and complete reads, and
 publication. A complete read uses one call-scoped Git observation and returns
 only Dispatch facts selected from it; product readers, not Git, judge their
 canonicality and duplication. Corrupt, missing, malformed, or duplicate durable
-Dispatch authority is `AuthorityCorruptionError`, never a partly repaired read
+Dispatch authority raises an `authority-corruption` `KeiyakuError`, never a partly repaired read
 or cache entry.
 
 Contract history composes optional Dispatch enrichment only after establishing

@@ -12,7 +12,7 @@ lifecycle, or a durable property of an Akuma. Selector grammar belongs to
 
 Each Akuma World has one canonical Alias mapping authority. A missing mapping is
 empty. Alias alone owns its storage, decoding, reads, and moves. Corrupt,
-noncanonical, or unsupported durable data raises `AuthorityCorruptionError`; it
+noncanonical, or unsupported durable data raises an `authority-corruption` `KeiyakuError`; it
 is never partly read, silently repaired, or replaced by a cached registry.
 
 Moving an alias replaces or creates exactly that selector's target and reports

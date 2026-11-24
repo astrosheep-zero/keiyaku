@@ -45,26 +45,23 @@ export function contractLifecycle(phase: ContractPhase): "active" | "settled" {
   return phase === "bound" ? "active" : "settled";
 }
 
-export const contractAttentionSchema = z.union([
-  z.strictObject({ kind: z.literal("workspace-unavailable"), path: z.string().min(1) }).readonly(),
-  z.strictObject({ kind: z.literal("workspace-unappointed") }).readonly(),
-  z.strictObject({ kind: z.literal("workspace-failed"), path: z.string().min(1), diagnostic: z.string() }).readonly(),
-  z
-    .strictObject({
-      kind: z.literal("merge-in-progress"),
-      path: z.string().min(1),
-      conflicts: z.number().int().positive().exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("target-behind"),
-      behind: z.number().int().positive(),
-      subject: z.string().min(1).exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("target-unknown"), subject: z.string().min(1).exactOptional() }).readonly(),
-]);
+export const contractAttentionSchema = z
+  .strictObject({
+    kind: z.enum([
+      "workspace-unavailable",
+      "workspace-unappointed",
+      "workspace-failed",
+      "merge-in-progress",
+      "target-behind",
+      "target-unknown",
+    ]),
+    path: z.string().min(1).exactOptional(),
+    diagnostic: z.string().exactOptional(),
+    conflicts: z.number().int().positive().exactOptional(),
+    behind: z.number().int().positive().exactOptional(),
+    subject: z.string().min(1).exactOptional(),
+  })
+  .readonly();
 export type ContractAttention = z.output<typeof contractAttentionSchema>;
 
 export const contractSummarySchema = z
@@ -107,24 +104,23 @@ const workspaceCountsSchema = z
     submodules: z.number().int().positive().exactOptional(),
   })
   .readonly();
-export const contractDetailWorkspaceSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("present"),
-      path: z.string().min(1),
-      counts: workspaceCountsSchema.exactOptional(),
-      merge: z.array(z.string()).readonly().exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("unavailable"), path: z.string().min(1) }).readonly(),
-  z.strictObject({ kind: z.literal("unappointed") }).readonly(),
-]);
+export const contractDetailWorkspaceSchema = z
+  .strictObject({
+    kind: z.enum(["present", "unavailable", "unappointed"]),
+    path: z.string().min(1).exactOptional(),
+    counts: workspaceCountsSchema.exactOptional(),
+    merge: z.array(z.string()).readonly().exactOptional(),
+  })
+  .readonly();
 export type ContractDetailWorkspace = z.output<typeof contractDetailWorkspaceSchema>;
 
-export const contractDetailTargetObservationSchema = z.union([
-  z.strictObject({ kind: z.literal("moved"), before: snapshotIdSchema, after: snapshotIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("unknown") }).readonly(),
-]);
+export const contractDetailTargetObservationSchema = z
+  .strictObject({
+    kind: z.enum(["moved", "unknown"]),
+    before: snapshotIdSchema.exactOptional(),
+    after: snapshotIdSchema.exactOptional(),
+  })
+  .readonly();
 export type ContractDetailTargetObservation = z.output<typeof contractDetailTargetObservationSchema>;
 
 export const contractDetailSchema = z
@@ -148,10 +144,11 @@ export const contractDetailSchema = z
       .readonly()
       .exactOptional(),
     issue: z
-      .union([
-        z.strictObject({ kind: z.literal("target-checkout-retained") }).readonly(),
-        z.strictObject({ kind: z.literal("unavailable"), diagnostic: z.string() }).readonly(),
-      ])
+      .strictObject({
+        kind: z.enum(["target-checkout-retained", "unavailable"]),
+        diagnostic: z.string().exactOptional(),
+      })
+      .readonly()
       .exactOptional(),
     abandonNote: z.string().exactOptional(),
   })
@@ -323,7 +320,7 @@ function appointedWorkspace(
 
 function detailCounts(
   counts: Extract<ContractWorkspaceObservation, { kind: "clean" | "dirty" }>["counts"],
-): NonNullable<Extract<ContractDetailWorkspace, { kind: "present" }>["counts"]> {
+): NonNullable<ContractDetailWorkspace["counts"]> {
   return {
     ...(counts.staged === 0 ? {} : { staged: counts.staged }),
     ...(counts.unstaged === 0 ? {} : { unstaged: counts.unstaged }),
@@ -400,7 +397,10 @@ function summaryAttention({
   const attention: ContractAttention[] = [];
   switch (workspace.kind) {
     case "unavailable":
-      attention.push({ kind: "workspace-unavailable", path: workspace.path });
+      attention.push({
+        kind: "workspace-unavailable",
+        ...(workspace.path === undefined ? {} : { path: workspace.path }),
+      });
       break;
     case "unappointed":
       attention.push({ kind: "workspace-unappointed" });
@@ -408,7 +408,11 @@ function summaryAttention({
     case "present":
       if (workspace.merge !== undefined) {
         const conflicts = workspace.merge.length;
-        attention.push({ kind: "merge-in-progress", path: workspace.path, ...(conflicts === 0 ? {} : { conflicts }) });
+        attention.push({
+          kind: "merge-in-progress",
+          ...(workspace.path === undefined ? {} : { path: workspace.path }),
+          ...(conflicts === 0 ? {} : { conflicts }),
+        });
       }
   }
   if (targetLag.kind !== "none") {

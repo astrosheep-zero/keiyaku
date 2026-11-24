@@ -3,7 +3,8 @@ import test from "node:test";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { z } from "zod";
 import { Keis, Keiyaku, Repo } from "../src/index.js";
-import { describeModelTools, modelJsonSchema } from "../src/library/model-tools.js";
+import { describeModelTools, modelJsonSchema, modelOutputSchemas } from "../src/library/model-tools.js";
+import { contractNormalStatusSchema } from "../src/kanshi/report.js";
 import { bindNormalOutcomeSchema, verifyNormalOutcomeSchema } from "../src/library/contract-outcomes.js";
 import { contractCatalogueSchema } from "../src/protocol/read/status.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
@@ -111,4 +112,58 @@ test("Contract catalogue and addressed status publish the native gate judgment",
   assertPublishedOutput("ls", await facet.ls({ selector: "kei/" }));
   assertPublishedOutput("status", await facet.status({ selector: state.id }));
   assertPublishedOutput("status", await facet.status());
+});
+
+test("Contract status and catalogue flatten their wire leaves without losing valid values", () => {
+  const status = JSON.parse(JSON.stringify(published("status").outputSchema));
+  const ls = JSON.parse(JSON.stringify(published("ls").outputSchema));
+  const contract = status.anyOf.find((branch: { properties?: { kind?: { const?: string } } }) => branch.properties?.kind?.const === "contract");
+  const catalogue = ls.anyOf.find((branch: { properties?: { kind?: { const?: string } } }) => branch.properties?.kind?.const === "contract-catalogue");
+  assert.equal(typeof contract, "object");
+  assert.equal(typeof catalogue, "object");
+  if (typeof contract !== "object" || typeof catalogue !== "object") throw new Error("missing Contract schemas");
+  const fields = contract.properties!;
+  const gates = fields.gates.items.properties.requirements.items.properties.current;
+  const attention = catalogue.properties!.rows.items.properties.attention.items;
+  for (const leaf of [fields.workspace, fields.targetObservation, fields.issue, fields.associations.items, gates, gates.properties.reason, attention]) {
+    assert.equal(leaf.type, "object");
+    assert.equal(leaf.anyOf, undefined);
+    assert.equal(leaf.oneOf, undefined);
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(status)) < 9300);
+  assert.ok(Buffer.byteLength(JSON.stringify(contract)) < 3500);
+  assert.ok(Buffer.byteLength(JSON.stringify(ls)) < 3550);
+
+  const hash = "a".repeat(40);
+  const currents = [
+    { kind: "missing" },
+    { kind: "attested", verdict: "satisfied", at: "now", summary: "ok" },
+    { kind: "applicability-pending", priorVerdict: "unsatisfied" },
+    { kind: "stale", priorVerdict: "satisfied", reason: { kind: "candidate-content-changed", target: "main", previousChange: hash, currentChange: hash } },
+    { kind: "stale", priorVerdict: "unsatisfied", reason: { kind: "snapshot-changed", previousSnapshot: hash, currentSnapshot: hash } },
+  ];
+  const value = {
+    kind: "contract", id: "kei/example", phase: "bound",
+    workspace: { kind: "present", path: "/tmp/work", counts: { staged: 1 }, merge: ["file"] },
+    targetObservation: { kind: "moved", before: hash, after: hash },
+    issue: { kind: "unavailable", diagnostic: "offline" },
+    gates: [{ gate: "verified", current: "stale", requirements: currents.map((current) => ({ requirement: "check", current })) }],
+    associations: [{ kind: "debt", debtId: "debt/example" }, { akumaId: "aku/worker/feeda111", aliases: ["@worker"] }, { kind: "unavailable", source: "holder", diagnostic: "offline" }],
+  };
+  const list = {
+    kind: "contract-catalogue", observedAt: "now", rows: [{ id: "kei/example", phase: "bound", phaseAt: "now", attention: [
+      { kind: "workspace-unavailable", path: "/tmp/work" }, { kind: "workspace-unappointed" },
+      { kind: "workspace-failed", path: "/tmp/work", diagnostic: "offline" }, { kind: "merge-in-progress", path: "/tmp/work", conflicts: 1 },
+      { kind: "target-behind", behind: 1, subject: "main" }, { kind: "target-unknown" },
+    ] }],
+  };
+  for (const [name, schema, wire] of [["status", contractNormalStatusSchema, value], ["ls", modelOutputSchemas.ls, list]] as const) {
+    assertWireRoundTrip(schema, wire);
+    assertPublishedOutput(name, wire);
+  }
+  for (const workspace of [{ kind: "unavailable", path: "/tmp/work" }, { kind: "unappointed" }]) {
+    const wire = { ...value, workspace, targetObservation: { kind: "unknown" }, issue: { kind: "target-checkout-retained" } };
+    assertWireRoundTrip(contractNormalStatusSchema, wire);
+    assertPublishedOutput("status", wire);
+  }
 });

@@ -27,41 +27,26 @@ export function compactDelivery(delivery: DeliverData, reused = false, previousC
   };
 }
 export const verdictSchema = z.enum(["satisfied", "unsatisfied"]);
-export const candidateContentChangeSchema = z
+export const gateStaleReasonSchema = z
   .strictObject({
-    kind: z.literal("candidate-content-changed"),
+    kind: z.enum(["candidate-content-changed", "snapshot-changed"]),
     target: z.string().exactOptional(),
-    previousChange: changeIdSchema,
-    currentChange: changeIdSchema,
+    previousChange: changeIdSchema.exactOptional(),
+    currentChange: changeIdSchema.exactOptional(),
+    previousSnapshot: snapshotIdSchema.exactOptional(),
+    currentSnapshot: snapshotIdSchema.exactOptional(),
   })
   .readonly();
-export const snapshotChangeSchema = z
+export const gateCurrentSchema = z
   .strictObject({
-    kind: z.literal("snapshot-changed"),
-    previousSnapshot: snapshotIdSchema,
-    currentSnapshot: snapshotIdSchema,
+    kind: z.enum(["missing", "attested", "stale", "applicability-pending"]),
+    verdict: verdictSchema.exactOptional(),
+    at: z.string().exactOptional(),
+    summary: z.string().exactOptional(),
+    priorVerdict: verdictSchema.exactOptional(),
+    reason: gateStaleReasonSchema.exactOptional(),
   })
   .readonly();
-export const gateStaleReasonSchema = z.union([candidateContentChangeSchema, snapshotChangeSchema]);
-export const gateCurrentSchema = z.union([
-  z.strictObject({ kind: z.literal("missing") }).readonly(),
-  z
-    .strictObject({
-      kind: z.literal("attested"),
-      verdict: verdictSchema,
-      at: z.string(),
-      summary: z.string().exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("stale"),
-      priorVerdict: verdictSchema,
-      reason: gateStaleReasonSchema.exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("applicability-pending"), priorVerdict: verdictSchema }).readonly(),
-]);
 export const requirementIdSchema = z
   .string()
   .min(1)

@@ -4,7 +4,6 @@ import type { ContractId, ContractState, DeliverData, DocumentKey } from "../cor
 export {
   gateSchema,
   verdictSchema,
-  candidateContentChangeSchema,
   gateCurrentSchema,
   requirementIdSchema,
   requirementReportSchema,

@@ -41,22 +41,16 @@ export type DebtSection<Value> =
   | Readonly<{ kind: "absent" }>
   | Readonly<{ kind: "failed"; diagnostic: string; coordinate?: string }>;
 export type Association = Readonly<{ kind: "associated"; contractId: ContractId }> | Readonly<{ kind: "unavailable" }>;
-const contractAssociationSchema = z.union([
-  z.strictObject({ kind: z.literal("debt"), debtId: debtIdSchema }).readonly(),
-  z
-    .strictObject({
-      akumaId: akumaCatalogueRowSchema.unwrap().shape.id,
-      aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("unavailable"),
-      source: z.enum(["holder", "roster", "aliases"]),
-      diagnostic: z.string(),
-    })
-    .readonly(),
-]);
+const contractAssociationSchema = z
+  .strictObject({
+    kind: z.enum(["debt", "unavailable"]).exactOptional(),
+    debtId: debtIdSchema.exactOptional(),
+    akumaId: akumaCatalogueRowSchema.unwrap().shape.id.exactOptional(),
+    aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
+    source: z.enum(["holder", "roster", "aliases"]).exactOptional(),
+    diagnostic: z.string().exactOptional(),
+  })
+  .readonly();
 const contractAssociations = z.array(contractAssociationSchema).min(1).readonly().exactOptional();
 export type ContractAssociation = z.output<typeof contractAssociationSchema>;
 export const contractNormalStatusSchema = contractDetailSchema
