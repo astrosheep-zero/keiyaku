@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ContractState, SnapshotId } from "../core/facts/types.js";
 import { snapshotIdSchema, contractIdSchema } from "../git/identity.js";
 import type { DeliveryDiffScope } from "../git/integration.js";
-import { requirementIdSchema, gateSchema, snapshotChangeSchema } from "./result-leaves.js";
+import { requirementIdSchema, gateSchema } from "./result-leaves.js";
 import type { GateReport } from "../core/facts/gate.js";
 import type { GitRepository } from "../git/process.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
@@ -30,22 +30,15 @@ import {
 
 const MAX_REINTEGRATION_CYCLES = 3;
 
-const requirementCoordinate = { gate: gateSchema, requirement: requirementIdSchema };
-export const requirementProblemSchema = z.union([
-  z.strictObject({ ...requirementCoordinate, state: z.literal("missing") }).readonly(),
-  z
-    .strictObject({ ...requirementCoordinate, state: z.literal("unsatisfied"), summary: z.string().exactOptional() })
-    .readonly(),
-  z
-    .strictObject({
-      ...requirementCoordinate,
-      state: z.literal("stale"),
-      reason: snapshotChangeSchema.exactOptional(),
-      previousContentId: z.string().min(1).exactOptional(),
-      currentContentId: z.string().min(1).exactOptional(),
-    })
-    .readonly(),
-]);
+export const requirementProblemSchema = z
+  .strictObject({
+    gate: gateSchema,
+    requirement: requirementIdSchema,
+    state: z.enum(["missing", "unsatisfied", "stale"]),
+    summary: z.string().exactOptional(),
+    staleReason: z.enum(["snapshot-changed", "candidate-content-changed"]).exactOptional(),
+  })
+  .readonly();
 export type RequirementProblem = z.output<typeof requirementProblemSchema>;
 
 /** Select already-adjudicated unmet requirements; never recompute currentness. */
@@ -73,14 +66,7 @@ export function unmetGateProblems(reports: readonly GateReport[]): readonly Requ
           {
             ...coordinate,
             state: "stale",
-            ...(current.reason === undefined
-              ? {}
-              : current.reason.kind === "snapshot-changed"
-                ? { reason: current.reason }
-                : {
-                    previousContentId: current.reason.previousChange,
-                    currentContentId: current.reason.currentChange,
-                  }),
+            ...(current.reason === undefined ? {} : { staleReason: current.reason.kind }),
           },
         ];
       }),
@@ -113,10 +99,6 @@ export type PlacementReason =
   | Readonly<{ kind: "target-missing" }>
   | CheckoutCollision
   | IntegrationProblem;
-export const normalContinuationStopSchema = z.union([
-  ...normalPlacementReasonSchema.options,
-  z.strictObject({ kind: z.literal("physical-lag") }).readonly(),
-]);
 export type CompactPlacementStop =
   | PlacementReason
   | Retry
@@ -149,11 +131,31 @@ export const placedSchema = z
     predecessor: snapshotIdSchema.exactOptional(),
   })
   .readonly();
-export const normalPlacementSchema = z.union([placedSchema, ...normalPlacementReasonSchema.options]);
+const unmetItemSchema = z
+  .strictObject({
+    contractId: contractIdSchema.exactOptional(),
+    gate: gateSchema.exactOptional(),
+    requirement: requirementIdSchema.exactOptional(),
+    state: z.enum(["missing", "active", "abandoned", "unsatisfied", "stale"]),
+    summary: z.string().exactOptional(),
+    staleReason: z.enum(["snapshot-changed", "candidate-content-changed"]).exactOptional(),
+  })
+  .readonly();
+export const normalPlacementSchema = z
+  .strictObject({
+    kind: z.enum(["placed", "delivery-missing", "prerequisites-unsatisfied", "gates-unsatisfied"]),
+    integration: snapshotIdSchema.exactOptional(),
+    target: z.string().exactOptional(),
+    predecessor: snapshotIdSchema.exactOptional(),
+    unmet: z.array(unmetItemSchema).min(1).readonly().exactOptional(),
+  })
+  .readonly();
 export type Placement = Placed | CompactPlacementStop;
 export type Placed = z.output<typeof placedSchema>;
 
-export function placementOutcome(stop: CompactPlacementStop | Pick<Placed, "kind">): "benign" | "retry" | "failed" {
+export function placementOutcome(
+  stop: Readonly<{ kind: CompactPlacementStop["kind"] | "placed" }>,
+): "benign" | "retry" | "failed" {
   switch (stop.kind) {
     case "placed":
     case "gates-unsatisfied":
@@ -180,7 +182,7 @@ export function placementOutcome(stop: CompactPlacementStop | Pick<Placed, "kind
     case "execution-stopped":
       return "failed";
     default: {
-      const exhaustive: never = stop;
+      const exhaustive: never = stop.kind;
       return exhaustive;
     }
   }

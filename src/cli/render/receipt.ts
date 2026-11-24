@@ -115,12 +115,7 @@ export function issueLines(
   return (issues ?? [])
     .filter(
       (issue) =>
-        issue.severity === "required" ||
-        "path" in issue ||
-        "diagnostic" in issue ||
-        "snapshot" in issue ||
-        "targetContractId" in issue ||
-        "requirement" in issue,
+        issue.severity === "required" || "path" in issue || "diagnostic" in issue || "targetContractId" in issue,
     )
     .flatMap((issue) => reasonLines(issue, "issue", ids));
 }

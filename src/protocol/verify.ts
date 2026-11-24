@@ -73,19 +73,15 @@ export type VerificationCheck =
   | (TerminalCheck & Readonly<{ verdict: "satisfied" }>)
   | (TerminalCheck & Readonly<{ verdict: "unsatisfied"; summary: string }>)
   | (TerminalCheckCoordinate & Readonly<{ kind: "stopped"; stop: VerificationRuntimeStop }>);
-const normalVerificationCheckSchema = z.union(
-  (["satisfied", "unsatisfied"] as const).map((verdict) =>
-    z
-      .strictObject({
-        ...checkCoordinate,
-        kind: z.literal("terminal"),
-        admission: normalAdmissionSchema,
-        verdict: z.literal(verdict),
-        ...(verdict === "unsatisfied" ? { summary: z.string() } : {}),
-      })
-      .readonly(),
-  ),
-);
+const normalVerificationCheckSchema = z
+  .strictObject({
+    ...checkCoordinate,
+    kind: z.literal("terminal"),
+    admission: normalAdmissionSchema,
+    verdict: z.enum(["satisfied", "unsatisfied"]),
+    summary: z.string().exactOptional(),
+  })
+  .readonly();
 export const verifyNormalValueSchema = z
   .strictObject({
     snapshot: snapshotIdSchema,

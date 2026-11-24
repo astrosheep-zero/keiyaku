@@ -135,11 +135,16 @@ export class InvocationAccumulator implements ProtocolProgress {
     result: VerificationResidue,
     coordinate?: Readonly<{ requirement: string; index: number }>,
   ): void {
-    const resource = { ...(snapshot === undefined ? {} : { snapshot }), ...coordinate };
+    const context = [
+      ...(snapshot === undefined ? [] : [`snapshot ${snapshot}`]),
+      ...(coordinate === undefined ? [] : [`check ${coordinate.index}`, `requirement ${coordinate.requirement}`]),
+    ];
     if (result.cleanup !== undefined)
-      this.recordDiagnostic(contract, { ...resource, severity: "optional", ...result.cleanup });
+      this.recordDiagnostic(contract, {
+        diagnostic: [...context, `hook ${result.cleanup.name}`, result.cleanup.diagnostic].join(": "),
+      });
     if (result.leak !== undefined)
-      this.recordDiagnostic(contract, { ...resource, severity: "optional", ...result.leak });
+      this.recordDiagnostic(contract, { ...result.leak, diagnostic: [...context, result.leak.diagnostic].join(": ") });
   }
 
   recordVerificationCheck(
@@ -249,10 +254,7 @@ export class InvocationAccumulator implements ProtocolProgress {
     this.records.push({
       kind: "issue",
       contract,
-      issue: {
-        ...lag,
-        severity: reconcileLagIsFailure(lag) ? "required" : "optional",
-      },
+      issue: { ...lag, ...(reconcileLagIsFailure(lag) ? { severity: "required" as const } : {}) },
     });
   }
 }

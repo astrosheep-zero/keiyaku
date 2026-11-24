@@ -190,8 +190,9 @@ observed target with identical candidate content are benign conclusions, while
 retry remains distinct from failure. Verification testimony admission has its
 own judgment: refusal or cancellation is a failure to finish recording, and
 retry remains retryable regardless of the executed check's verdict.
-The addressed result and dependent continuation carry the native placement
-judgment without reinterpreting it. A stop belongs to the work it prevented;
+The addressed result carries the native placement judgment without
+reinterpreting it. Dependent continuation retains the stop's kind and any
+supplied diagnostic rather than repeating its placement detail. A stop belongs to the work it prevented;
 an independent failure after a confirmed claim is an issue, not another
 placement conclusion. Successful placement retains the destination and before
 and after movement. A Contract destination is named as a Contract, not a branch or private
@@ -230,9 +231,10 @@ Verification, or placement. Dirty bytes require explicit capture authorization;
 Git's private-index custody preserves the caller's real index and worktree
 bytes. Recovery describes resolution of the final worktree bytes with dirty
 capture, without requiring staging. Review may report observed unmerged paths
-without making them a blanket refusal. Stale evidence preserves its native owner's
-known reason and complete identities, distinguishing candidate-content and
-snapshot changes from an unknown cause. Consumers never infer a Git cause,
+without making them a blanket refusal. Detailed stale evidence preserves its
+native owner's known reason and identities. Compact placement reports retain the
+reason class, distinguishing candidate-content and snapshot changes from an
+unknown cause. Consumers never infer a Git cause,
 recompute currentness, or turn successful execution into a failed check.
 
 Region overlap is advisory planning evidence. Known absence of overlaps and an
@@ -272,7 +274,8 @@ producing owner explicitly distinguishes required operational stops from optiona
 residue; consumers preserve that judgment without inferring severity from a
 diagnosis. Scratch cleanup, intentional failed-scene retention, and worktree
 removal problems keep their diagnostic paths and known owner, candidate, and
-requirement coordinates without repeating enclosing ownership. A process failure
+requirement coordinates without repeating enclosing ownership; optional diagnostic
+coordinates may be carried in the diagnostic text. A process failure
 keeps one bounded diagnosis that distinguishes exit, timeout, cancellation, and
 truncated output. They add no journal fact and supply no cleanup or
 reconciliation authority. Optional residue does not change the exit judgment;

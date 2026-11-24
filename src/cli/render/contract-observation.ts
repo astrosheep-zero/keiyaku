@@ -84,11 +84,11 @@ export function compactRequirement(problem: RequirementProblem): string {
   const name = shortRequirementId(problem.gate, problem);
   if (problem.state !== "stale") return `${name} ${problem.state}`;
   const changed =
-    problem.reason?.kind === "snapshot-changed"
+    problem.staleReason === "snapshot-changed"
       ? "snapshot"
-      : problem.previousContentId === undefined
-        ? ""
-        : "candidate";
+      : problem.staleReason === "candidate-content-changed"
+        ? "candidate"
+        : "";
   return `${name} stale${changed === "" ? "" : ` (${changed} changed)`}`;
 }
 

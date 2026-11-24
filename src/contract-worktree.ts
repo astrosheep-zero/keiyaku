@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { chmod, lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { repairDerivedFile } from "./coordination/durable-file.js";
@@ -27,15 +26,7 @@ const GENERATED_PATHS = [
   ".keiyaku/KEIYAKU.md",
   ...SEAT_SKILLS.flatMap(([seat]) => [`.agents/skills/${seat}/.gitignore`, `.agents/skills/${seat}/SKILL.md`]),
 ];
-export const contractFileLagSchema = z
-  .object({
-    kind: z.literal("contract-file-failed"),
-    path: z.string().refine((value) => value.trim() !== ""),
-    diagnostic: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-export type ContractFileLag = z.infer<typeof contractFileLagSchema>;
+export type ContractFileLag = Readonly<{ kind: "contract-file-failed"; path: string; diagnostic: string }>;
 
 export type ContractWorktreeResult = Readonly<{
   lag: readonly ContractFileLag[];

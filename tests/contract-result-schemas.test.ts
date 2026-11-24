@@ -4,6 +4,7 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { z } from "zod";
 import { Keis, Keiyaku, Repo } from "../src/index.js";
 import { describeModelTools, modelJsonSchema } from "../src/library/model-tools.js";
+import { bindNormalOutcomeSchema, verifyNormalOutcomeSchema } from "../src/library/contract-outcomes.js";
 import { contractCatalogueSchema } from "../src/protocol/read/status.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
@@ -49,6 +50,25 @@ test("publication removes only output safe-integer noise and leaves literal data
   assert.equal(validate(input).valid, true);
   assert.equal(validate({ ...input, limit: 5001 }).valid, false);
   assert.equal(Keiyaku.verbs.history.input.safeParse({ ...input, limit: 5001 }).success, false);
+});
+
+test("bind and verify publish compact native normal answers", () => {
+  const bind = {
+    kind: "accepted", contractId: "kei/example",
+    issues: [{ kind: "diagnostic", diagnostic: "scratch cleanup failed", path: "/tmp/scratch" }],
+  };
+  const verify = {
+    kind: "accepted", contractId: "kei/example", snapshot: "a".repeat(40),
+    checks: [{ kind: "terminal", index: 1, requirement: "check", admission: "admitted", verdict: "unsatisfied", summary: "failed" }],
+    placement: { kind: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check", state: "stale", staleReason: "snapshot-changed" }] },
+    continuation: { stopped: [{ contractId: "kei/dependent", reason: "physical-lag" }] },
+  };
+  for (const [name, schema, value] of [["bind", bindNormalOutcomeSchema, bind], ["verify", verifyNormalOutcomeSchema, verify]] as const) {
+    assertWireRoundTrip(schema, value);
+    assertPublishedOutput(name, value);
+  }
+  const bytes = ["bind", "verify"].reduce((sum, name) => sum + Buffer.byteLength(JSON.stringify(published(name).outputSchema)), 0);
+  assert.ok(bytes < 3900, `combined output schemas: ${bytes} bytes`);
 });
 
 test("Contract catalogue and addressed status publish the native gate judgment", async () => {

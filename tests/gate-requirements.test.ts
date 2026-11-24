@@ -139,7 +139,7 @@ test("stale explanations preserve currentness, content precedence, and unknown c
   const current = report.reports[0]!.requirements[0]!.current;
   assert.deepEqual(gateCurrentSchema.parse(current), current);
   const problem = unmetGateProblems(report.reports)[0]!;
-  assert.deepEqual(problem, { gate: selectedGate, requirement: first, state: "stale", reason });
+  assert.deepEqual(problem, { gate: selectedGate, requirement: first, state: "stale", staleReason: "snapshot-changed" });
   assert.deepEqual(requirementProblemSchema.parse(problem), problem);
 
   const content = delivered({ ...old, subject: dependencyKeySet([
@@ -150,7 +150,7 @@ test("stale explanations preserve currentness, content precedence, and unknown c
     reason: { kind: "candidate-content-changed", previousChange: changeId("old-patch"), currentChange: changeId("patch") },
   });
   assert.deepEqual(unmetGateProblems(gateReports(content).reports)[0], {
-    gate: selectedGate, requirement: first, state: "stale", previousContentId: "old-patch", currentContentId: "patch",
+    gate: selectedGate, requirement: first, state: "stale", staleReason: "candidate-content-changed",
   });
   const unrelated = delivered({ ...old, subject: dependencyKeySet([{ kind: "document", value: documentKey("old-document") }]) });
   assert.deepEqual(gateReports(unrelated).reports[0]!.requirements[0]!.current, { kind: "stale", priorVerdict: "satisfied" });

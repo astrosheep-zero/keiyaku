@@ -1,5 +1,5 @@
 import { isKeiyakuError } from "../errors.js";
-import { z } from "zod";
+import type { z } from "zod";
 import { lstat, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -15,7 +15,7 @@ import {
   type SnapshotId,
 } from "../core/facts/types.js";
 import { readPlaceRegister, type PlaceRegister } from "../workspace-place.js";
-import { runCreateHooks, worktreeHookLagSchema, type WorktreeHooks } from "./hooks.js";
+import { runCreateHooks, type WorktreeHookLag, type WorktreeHooks } from "./hooks.js";
 import { contractLocator, contractPhysicalName, gitObjectIdForSnapshot } from "./identity.js";
 import { observeContractAt } from "./observe.js";
 import { GitPrivateStateSeatContentionError, withPrivateStatePublicationSeat } from "./private-state-seat.js";
@@ -33,8 +33,8 @@ import { removeCollectableScratchWorktrees } from "./scratch.js";
 import {
   acquireTargetPlacementFence,
   recoverTargetPlacement,
-  targetCheckoutLagSchema,
-  targetWorkspaceLagSchema,
+  type targetCheckoutLagSchema,
+  type targetWorkspaceLagSchema,
 } from "./target-placement.js";
 import {
   removeSealedTerminalWorktree,
@@ -42,7 +42,6 @@ import {
   repairDetachedTerminalCustody,
   updateRef,
 } from "./terminal-reconcile.js";
-import { unsealedBytesSchema } from "./terminal-seal.js";
 import { followDependentManagedWorktree, retireConflictHandoff, worktreePath } from "./workspace.js";
 
 class WorktreeCustodyError extends Error {}
@@ -53,40 +52,18 @@ export type Effect =
   | Readonly<{ kind: "recovery-snapshot"; snapshot: SnapshotId }>
   | Readonly<{ kind: "target-checkout"; path: string; target: string }>
   | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>;
-const reconcileFailureSchema = z
-  .object({
-    kind: z.literal("reconcile-failed"),
-    diagnostic: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-export const gitReconcileLagSchema = z.union([
-  z
-    .object({
-      kind: z.literal("worktree-retained"),
-      path: z.string().refine((value) => value.trim() !== ""),
-      diagnostic: z
-        .string()
-        .refine((value) => value.trim() !== "")
-        .exactOptional(),
-    })
-    .strict()
-    .readonly(),
-  z
-    .object({
-      kind: z.literal("worktree-follow-retained"),
-      path: z.string().refine((value) => value.trim() !== ""),
-      reason: z.enum(["head-moved", "head-attached", "operation-in-progress"]),
-    })
-    .strict()
-    .readonly(),
-  unsealedBytesSchema,
-  targetCheckoutLagSchema,
-  targetWorkspaceLagSchema,
-  worktreeHookLagSchema,
-  reconcileFailureSchema,
-]);
-export type ReconcileLag = z.infer<typeof gitReconcileLagSchema>;
+export type ReconcileLag =
+  | Readonly<{ kind: "worktree-retained"; path: string; diagnostic?: string }>
+  | Readonly<{
+      kind: "worktree-follow-retained";
+      path: string;
+      reason: "head-moved" | "head-attached" | "operation-in-progress";
+    }>
+  | Readonly<{ kind: "unsealed-bytes"; path: string }>
+  | z.infer<typeof targetCheckoutLagSchema>
+  | z.infer<typeof targetWorkspaceLagSchema>
+  | WorktreeHookLag
+  | Readonly<{ kind: "reconcile-failed"; diagnostic: string }>;
 export type ReconcileResult = Readonly<{ effects: readonly Effect[]; lag: readonly ReconcileLag[] }>;
 type ReconcileInput = Readonly<{
   repository: GitRepository;

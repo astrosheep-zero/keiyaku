@@ -459,7 +459,7 @@ test("normal red checks retain optional retirement residue while required retire
   repository.run(["-C", worktree, "commit", "--quiet", "-m", "retain cleanup diagnosis"]);
   try {
     const normal = accepted(await contract.verify());
-    assert.ok(normal.issues?.some((issue) => issue.severity === "optional" && issue.kind === "diagnostic"));
+    assert.ok(normal.issues?.some((issue) => issue.severity === undefined && issue.kind === "diagnostic"));
     assert.equal(classifyVerb("verify", {}, { kind: "returned", value: normal }), "unsatisfied");
     assertWireConformance(verifyNormalOutcomeSchema, normal);
     const trailing = new InvocationAccumulator();
@@ -494,11 +494,10 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
   repository.run(["commit", "--quiet", "-m", "advance target"]);
   const reviewed = accepted(await contract.review({ verdict: "satisfied", summary: "Verification review passed" }));
   assert.ok(reviewed.placement?.kind === "gates-unsatisfied");
-  const currentSnapshot = present(await contract.state()).currentIntegration!.snapshot;
-  const reason = { kind: "snapshot-changed", previousSnapshot: original.snapshot, currentSnapshot };
+  const reason = "snapshot-changed";
   assert.ok(original.checks.every((check) => check.kind === "terminal" && check.verdict === "satisfied"));
   assert.deepEqual(
-    reviewed.placement.unmet.map((problem) => (problem.state === "stale" ? problem.reason : undefined)),
+    reviewed.placement.unmet.map((problem) => (problem.state === "stale" ? problem.staleReason : undefined)),
     [reason, reason],
   );
   const receipt = renderVerb(
@@ -511,7 +510,8 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
   const detail = await Keis.of(await Repo.at(repository.path)).kei(reviewed.contractId).observe();
   assert.deepEqual(JSON.parse(JSON.stringify(detail)), detail);
   assert.ok(detail.kind === "contract");
-  const stale = { kind: "stale", priorVerdict: "satisfied", reason };
+  const currentSnapshot = present(await contract.state()).currentIntegration!.snapshot;
+  const stale = { kind: "stale", priorVerdict: "satisfied", reason: { kind: reason, previousSnapshot: original.snapshot, currentSnapshot } };
   assert.deepEqual(
     detail.gates?.find(({ gate }) => gate === "verified"),
     {

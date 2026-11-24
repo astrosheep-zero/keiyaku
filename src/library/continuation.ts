@@ -4,36 +4,41 @@ import { observeActiveContractWorld, observeContractAt } from "../git/observe.js
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
 import { reconcileDependentWorktree } from "../git/reconcile.js";
 import { worktreePath } from "../git/workspace.js";
-import {
-  completeCandidate,
-  normalContinuationStopSchema,
-  type CompactPlacementStop,
-  type Placed,
-  type Placement,
-} from "../protocol/completion.js";
+import { completeCandidate, type CompactPlacementStop, type Placed, type Placement } from "../protocol/completion.js";
 import { executionIssue, isOperationalStop, type ProtocolProgress } from "../protocol/progress.js";
 import type { RepositoryScope } from "../protocol/operations.js";
 import { contractIdSchema } from "../protocol/operations.js";
 import { readPlaceRegister } from "../workspace-place.js";
 import { z } from "zod";
 
-function continuationSchema<Stop extends z.ZodType>(stop: Stop) {
-  return z
-    .strictObject({
-      claimed: z.array(contractIdSchema).min(1).readonly().exactOptional(),
-      stopped: z
-        .array(z.strictObject({ contractId: contractIdSchema, stop }).readonly())
-        .min(1)
-        .readonly()
-        .exactOptional(),
-    })
-    .readonly();
-}
-export const continuationNormalReportSchema = continuationSchema(normalContinuationStopSchema);
+export const continuationNormalReportSchema = z
+  .strictObject({
+    claimed: z.array(contractIdSchema).min(1).readonly().exactOptional(),
+    stopped: z
+      .array(
+        z
+          .strictObject({
+            contractId: contractIdSchema,
+            reason: z.enum(["delivery-missing", "prerequisites-unsatisfied", "gates-unsatisfied", "physical-lag"]),
+          })
+          .readonly(),
+      )
+      .min(1)
+      .readonly()
+      .exactOptional(),
+  })
+  .readonly();
 export type ContinuationReport = Readonly<{
   claimed?: readonly ContractId[];
-  stopped?: readonly Readonly<{ contractId: ContractId; stop: CompactPlacementStop }>[];
+  stopped?: readonly Readonly<{ contractId: ContractId; reason: CompactPlacementStop["kind"]; diagnostic?: string }>[];
 }>;
+export function compactContinuationStop(contractId: ContractId, stop: CompactPlacementStop) {
+  return {
+    contractId,
+    reason: stop.kind,
+    ...("diagnostic" in stop && stop.diagnostic !== undefined ? { diagnostic: stop.diagnostic } : {}),
+  };
+}
 
 function reverseDependents(world: Awaited<ReturnType<typeof observeActiveContractWorld>>) {
   const index = new Map<ContractId, ContractState[]>();
@@ -122,7 +127,7 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
           queue.push({ contractId: id, target: placement.integration });
         } else {
           input.progress.recordCandidate(id, placement);
-          stopped.push({ contractId: id, stop: placement });
+          stopped.push(compactContinuationStop(id, placement));
         }
       }
     }

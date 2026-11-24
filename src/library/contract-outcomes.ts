@@ -19,12 +19,7 @@ import type { ReviewAdmissionValue } from "../protocol/review.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
 import { continuationNormalReportSchema, type ContinuationReport } from "./continuation.js";
 import type { Kei } from "./kei.js";
-import {
-  acceptedOutcomeSchema,
-  optionalInvocationIssueSchema,
-  optionalLocalIssueSchema,
-  type InvocationIssue,
-} from "./outcome.js";
+import { acceptedOutcomeSchema, optionalIssueSchema, type InvocationIssue } from "./outcome.js";
 import { regionOverlapResultSchema, type RegionOverlap } from "./region.js";
 
 const regionFields = {
@@ -39,7 +34,7 @@ const bindFields = {
 const localRecoveries = { recoverySnapshots: z.array(snapshotIdSchema).min(1).readonly().exactOptional() };
 export const bindNormalOutcomeSchema = acceptedOutcomeSchema(
   { ...bindFields, ...localRecoveries },
-  optionalLocalIssueSchema,
+  optionalIssueSchema,
 );
 
 type RecoverySnapshot = Readonly<{ contractId?: ContractId; snapshot: SnapshotId }>;
@@ -130,7 +125,7 @@ export type DeliverOutcome =
 
 export const verifyNormalOutcomeSchema = acceptedOutcomeSchema(
   { ...verifyNormalValueSchema.unwrap().shape, continuation: continuationNormalReportSchema.exactOptional() },
-  optionalInvocationIssueSchema,
+  optionalIssueSchema,
 );
 
 type VerifyValueFields = Readonly<{
@@ -165,7 +160,7 @@ export type AbandonOutcome =
 
 type PreviewIssue = Readonly<{
   kind: "diagnostic";
-  severity: "required" | "optional";
+  severity?: "required";
   diagnostic: string;
   snapshot?: SnapshotId;
   requirement?: string;

@@ -149,7 +149,11 @@ function resultEvidenceLines(value: ContractEvidence, checks: string | undefined
   const continuation = "continuation" in value ? value.continuation : undefined;
   for (const contract of continuation?.claimed ?? []) fact(lines, "dependent placed", contract);
   for (const dependent of continuation?.stopped ?? [])
-    lines.push(`  dependent  ${dependent.contractId}`, ...placementLines(dependent.stop, undefined, ids));
+    lines.push(
+      `  dependent  ${dependent.contractId}`,
+      `  not placed · ${kindWords(dependent.reason)}`,
+      ...(dependent.diagnostic === undefined ? [] : diagnosticLines(dependent.diagnostic)),
+    );
   return lines;
 }
 

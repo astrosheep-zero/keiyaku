@@ -4,8 +4,8 @@ import { isKeiyakuError, KeiyakuError, errorCategory, type KeiyakuErrorCategory,
 import { z } from "zod";
 import type { ContractId, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
-import { gitReconcileLagSchema, type Effect as ReconciliationEffect, type ReconcileLag } from "../git/reconcile.js";
-import { contractFileLagSchema, type ContractFileLag } from "../contract-worktree.js";
+import type { Effect as ReconciliationEffect, ReconcileLag } from "../git/reconcile.js";
+import type { ContractFileLag } from "../contract-worktree.js";
 import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
 import { placementOutcome, type Placed, type Placement } from "../protocol/completion.js";
 import { compactDelivery } from "../protocol/result-leaves.js";
@@ -14,7 +14,7 @@ import { publicationKey } from "../protocol/progress.js";
 
 import type { WorldRoot } from "../world.js";
 import type { ResetCounts, ResetIssue } from "./nuke.js";
-import type { ContinuationReport } from "./continuation.js";
+import { compactContinuationStop, type ContinuationReport } from "./continuation.js";
 import type { ReviewOutcome, VerifyOutcome } from "./contract-outcomes.js";
 import type { SpawnResult } from "./akuma-creation.js";
 export { KeiyakuError, errorCategory } from "../errors.js";
@@ -58,52 +58,22 @@ export function reconcileLagIsFailure(lag: ReconciliationLag): boolean {
 }
 
 const scoped = { contractId: contractIdSchema.exactOptional() };
-const diagnostic = z.string().min(1);
-const path = z.string().min(1);
-const severity = z.enum(["required", "optional"]);
-export const reconcileIssueSchema = z.union([
-  ...gitReconcileLagSchema.options.map((schema) =>
-    schema
-      .unwrap()
-      .extend({ ...scoped, severity })
-      .readonly(),
-  ),
-  contractFileLagSchema
-    .unwrap()
-    .extend({ ...scoped, severity })
-    .readonly(),
-]);
-const resourceDiagnosticSchema = z
+export const optionalIssueSchema = z
   .strictObject({
-    ...scoped,
-    kind: z.literal("diagnostic"),
-    severity,
-    diagnostic,
-    snapshot: snapshotIdSchema.exactOptional(),
-    requirement: z.string().min(1).exactOptional(),
-    index: z.number().int().positive().exactOptional(),
-    name: diagnostic.exactOptional(),
-    path: path.exactOptional(),
+    kind: z.enum(["worktree-retained", "worktree-follow-retained", "unsealed-bytes", "diagnostic"]),
+    contractId: contractIdSchema.exactOptional(),
+    path: z.string().min(1).exactOptional(),
+    reason: z.enum(["head-moved", "head-attached", "operation-in-progress"]).exactOptional(),
+    diagnostic: z.string().min(1).exactOptional(),
   })
   .readonly();
-
-const localReconcileLeaves = reconcileIssueSchema.options.filter(
-  (schema): schema is Exclude<typeof schema, z.ZodType<{ kind: "worktree-follow-retained" }>> =>
-    schema.unwrap().shape.kind.value !== "worktree-follow-retained",
-);
-type IssueSeverity = "required" | "optional";
-type ReconcileIssue = z.output<typeof reconcileIssueSchema>;
 export type InvocationIssue =
-  | ReconcileIssue
+  | (ReconciliationLag & Readonly<{ contractId?: ContractId; severity?: "required" }>)
   | Readonly<{
       contractId?: ContractId;
       kind: "diagnostic";
-      severity: IssueSeverity;
+      severity?: "required";
       diagnostic: string;
-      snapshot?: SnapshotId;
-      requirement?: string;
-      index?: number;
-      name?: string;
       path?: string;
     }>
   | Readonly<{
@@ -120,21 +90,6 @@ export type InvocationIssue =
       debtId?: string;
       diagnostic: string;
     }>;
-const optionalSeverity = { severity: z.literal("optional") };
-const optionalResourceIssue = resourceDiagnosticSchema.unwrap().extend(optionalSeverity).readonly();
-export const optionalInvocationIssueSchema = z.union([
-  ...reconcileIssueSchema.options
-    .filter((schema) => !reconcileLagIsFailure({ kind: schema.unwrap().shape.kind.value } as ReconciliationLag))
-    .map((schema) => schema.unwrap().extend(optionalSeverity).readonly()),
-  optionalResourceIssue,
-]);
-export const optionalLocalIssueSchema = z.union([
-  ...localReconcileLeaves
-    .filter((schema) => !reconcileLagIsFailure({ kind: schema.unwrap().shape.kind.value } as ReconciliationLag))
-    .map((schema) => schema.unwrap().extend(optionalSeverity).readonly()),
-  optionalResourceIssue,
-]);
-
 export function invocationIssueIsFailure(issue: InvocationIssue): boolean {
   return issue.severity === "required";
 }
@@ -164,7 +119,8 @@ export function contractOutcomeDisposition(
     if (stopped(verificationAdmissionOutcome(check.admission))) return "failed";
     if (check.verdict === "unsatisfied") unsatisfied = true;
   }
-  for (const { stop } of result.continuation?.stopped ?? []) if (stopped(placementOutcome(stop))) return "failed";
+  for (const dependent of result.continuation?.stopped ?? [])
+    if (stopped(placementOutcome({ kind: dependent.reason }))) return "failed";
   return retry ? "retryable" : unsatisfied ? "unsatisfied" : "accepted";
 }
 
@@ -284,22 +240,12 @@ export type InvocationFailure = Readonly<{ kind: "failed"; contract?: ContractId
 export function invocationIssues(
   effects: readonly InvocationEffect[],
   primary?: ContractId,
-  snapshot?: string,
 ): readonly InvocationIssue[] {
   const issues: InvocationIssue[] = [];
   for (const effect of effects) {
     if (effect.kind !== "issue") continue;
     const owner = ownerScope(effect.contract, primary);
-    const issue = effect.issue;
-    if (
-      issue.kind === "diagnostic" &&
-      effect.contract === primary &&
-      issue.snapshot !== undefined &&
-      issue.snapshot === snapshot
-    ) {
-      const { snapshot: _snapshot, ...rest } = issue;
-      issues.push({ ...rest, ...owner });
-    } else issues.push({ ...issue, ...owner });
+    issues.push({ ...effect.issue, ...owner });
   }
   return uniqueIssues(issues);
 }
@@ -360,7 +306,7 @@ function confirmedEvidence(snapshot: InvocationSnapshot, primary: ContractId | u
   for (const [contractId, placement] of snapshot.placements) {
     if (contractId === primary) continue;
     if (placement.kind === "placed") effects.push({ ...placement, contractId });
-    else stopped.push({ contractId, stop: placement });
+    else stopped.push(compactContinuationStop(contractId, placement));
   }
   const placement = primary === undefined ? undefined : snapshot.placements.get(primary);
   return {
@@ -390,8 +336,7 @@ export function project<Answer extends Readonly<{ kind: string; contractId?: Con
   signal?: AbortSignal,
 ): Readonly<{ kind: "returned"; outcome: Answer }> | InvocationFailure {
   const contract = "error" in conclusion ? conclusion.contract : conclusion.contractId;
-  const verifiedSnapshot = contract === undefined ? undefined : snapshot.verification.get(contract)?.snapshot;
-  const issues = invocationIssues(snapshot.effects, contract, verifiedSnapshot);
+  const issues = invocationIssues(snapshot.effects, contract);
   if ("error" in conclusion || conclusion.kind === "refused" || conclusion.kind === "retry") {
     const evidence = { ...confirmedEvidence(snapshot, contract), ...(issues.length === 0 ? {} : { issues }) };
     const { facts, reused } = snapshot;
@@ -519,7 +464,7 @@ function mergePlacementEvidence(
   const placement = previous.placement;
   if (peer !== undefined && placement !== undefined) {
     if (placement.kind === "placed") effects.push({ ...placement, contractId: peer });
-    else stopped.push({ contractId: peer, stop: placement });
+    else stopped.push(compactContinuationStop(peer, placement));
   }
   effects.push(...scopeLeaves(current.effects, current.contractId, addressed));
   stopped.push(...(current.continuation?.stopped ?? []));

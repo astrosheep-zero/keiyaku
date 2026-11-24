@@ -58,8 +58,8 @@ test("subject display keeps terminal-safe parts and literal unknown representati
 
 test("normal and exceptional Contract receipts retain the same optional diagnostic evidence", () => {
   const diagnostic = Object.freeze({
-    kind: "diagnostic" as const, severity: "optional" as const,
-    path: "/tmp/check-scene", diagnostic: "removal failed", requirement: "check-a",
+    kind: "diagnostic" as const,
+    path: "/tmp/check-scene", diagnostic: "requirement check-a: removal failed",
   });
   const candidate = snapshotId("a".repeat(40));
   const integration = snapshotId("b".repeat(40));
@@ -84,7 +84,7 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
   });
   const completion = { kind: "threw" as const, error: failure };
   const exceptional = renderVerb("deliver", { contract: id }, completion, context);
-  const evidence = "  issue  diagnostic\n  path  /tmp/check-scene\n  requirement  check-a\n  diagnostic\n  removal failed";
+  const evidence = "  issue  diagnostic\n  path  /tmp/check-scene\n  diagnostic\n  requirement check-a: removal failed";
   for (const text of [ordinary, preview, terminal, exceptional]) assert.ok(text.includes(evidence), text);
   assert.equal(ordinary.split("\n")[0], `✓ delivered  ${id} (${candidate.slice(0, 7)} -> ${integration.slice(0, 7)})`);
   assert.equal(preview.split("\n")[0], `deliver --dry-run accepted  ${id}`);
@@ -118,7 +118,7 @@ test("failed delivery keeps independent admitted work, placed movement and depen
     kind: "accepted", contractId: id,
     candidate: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)), contentId: changeId("c".repeat(40)),
     placement: { kind: "placed", target: "refs/heads/main", predecessor: snapshotId("d".repeat(40)) },
-    continuation: { stopped: [{ contractId: contractId("kei/dependent"), stop: { kind: "failed", diagnostic: "dependent Git failed" } }] },
+    continuation: { stopped: [{ contractId: contractId("kei/dependent"), reason: "failed", diagnostic: "dependent Git failed" }] },
     issues: [{ kind: "target-checkout-retained", severity: "required", path: "/tmp/target", target: "refs/heads/main", diagnostic: "checkout cannot follow" }],
   };
   const text = renderVerb("deliver", { contract: id }, { kind: "returned", value }, context);

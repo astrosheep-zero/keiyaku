@@ -608,22 +608,18 @@ test("a gates-refused placement keeps each requirement's evidence and native sta
   assert.doesNotMatch(text, /gates-unsatisfied/u, "no refusal kind prints");
 });
 
-test("continuation checkout stop keeps its exact block after the dependent context", () => {
+test("continuation checkout stop keeps its reason after the dependent context", () => {
   const contract = contractId("kei/prerequisite-checkout");
   const dependent = contractId("kei/stopped-checkout-dependent");
   const value = acceptedReceipt("deliver", {
     contractId: contract, ...deliveryIdentity(),
     ...placedDelivery(snapshotId("2".repeat(40)), snapshotId("1".repeat(40))),
-    continuation: { stopped: [{ contractId: dependent, stop: {
-      kind: "checkout-not-followable", target: "refs/heads/main",
-      path: "/repo/checkout", paths: ['quote"path.ts'],
-    } }] },
+    continuation: { stopped: [{ contractId: dependent, reason: "checkout-not-followable" }] },
   });
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
-  assert.deepEqual(text.split("\n").slice(-6), [
+  assert.deepEqual(text.split("\n").slice(-3), [
     "  placed -> main (1111111..2222222)", `  dependent  ${dependent}`,
-    "  not placed · checkout not followable", "  target  main",
-    "  path  /repo/checkout", '  path  quote"path.ts',
+    "  not placed · checkout not followable",
   ]);
 });
 
@@ -641,18 +637,14 @@ test("a retry placement stop keeps the leading delivery admission", () => {
 test("a dependent conflict retains the child subject without a parent or fresh-tender recovery call", () => {
   const contract = contractId("kei/completed-parent");
   const dependent = contractId("kei/conflicted-dependent");
-  const targetHead = snapshotId("b".repeat(40));
   const value = acceptedReceipt("deliver", {
     contractId: contract, ...deliveryIdentity(), ...placedDelivery(),
-    continuation: { stopped: [{ contractId: dependent, stop: {
-      kind: "integration-conflict", targetHead, conflictPaths: ["candidate.txt"],
-    } }] },
+    continuation: { stopped: [{ contractId: dependent, reason: "integration-conflict" }] },
   });
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, {
     ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" },
   });
   assert.match(text, /dependent  kei\/conflicted-dependent\n  not placed · integration conflict/u);
-  assert.ok(text.includes(`  target head  ${targetHead.slice(0, 7)}\n  conflict  candidate.txt`));
   assert.doesNotMatch(text, /^  available  /mu);
 });
 

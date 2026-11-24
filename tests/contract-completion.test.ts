@@ -56,7 +56,7 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     assert.equal(history.events.at(-1)?.kind, "reintegrated");
     assert.deepEqual(reviewed.placement, { kind: "gates-unsatisfied", unmet: [{
       gate: "verified", requirement: check.requirement, state: "stale",
-      reason: { kind: "snapshot-changed", previousSnapshot: before.snapshot, currentSnapshot: integration.snapshot },
+      staleReason: "snapshot-changed",
     }] });
   });
 

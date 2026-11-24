@@ -215,7 +215,7 @@ test("Contract history renders semantic evidence and explicitly requested histor
   assert.equal(JSON.parse(JSON.stringify(history)).events[0].document, "exact historical terms");
 });
 
-test("stale snapshot evidence keeps native identities across observations, receipts, JSON and MCP", () => {
+test("stale snapshot observations retain identities while compact receipts retain the reason class", () => {
   const reason = {
     kind: "snapshot-changed" as const,
     previousSnapshot: snapshotId("abcdef01" + "1".repeat(32)),
@@ -231,7 +231,7 @@ test("stale snapshot evidence keeps native identities across observations, recei
     }),
     ["verification #2 · stale · snapshot changed abcdef01 -> abcdef02"],
   );
-  const problem = { gate: "verified", requirement, state: "stale" as const, reason };
+  const problem = { gate: "verified", requirement, state: "stale" as const, staleReason: reason.kind };
   const receipt = placementLines({ kind: "gates-unsatisfied", unmet: [problem] }).join("\n");
   assert.match(
     receipt,
@@ -247,5 +247,5 @@ test("stale snapshot evidence keeps native identities across observations, recei
   assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
   const projected = JSON.parse(JSON.stringify(value));
   assert.deepEqual(mcpOutputSchemas.verify.parse(projected), projected);
-  assert.deepEqual((projected as typeof value).placement.unmet[0]?.reason, reason);
+  assert.equal((projected as typeof value).placement.unmet[0]?.staleReason, reason.kind);
 });
