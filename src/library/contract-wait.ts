@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { contractIdSchema, contractJournalPaths } from "../git/identity.js";
+import { contractJournalPaths } from "../git/identity.js";
 import { type ContractId, type ContractState } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
@@ -8,7 +8,7 @@ import { withGitDecodeChannel, withGitTargetedReadObservation } from "../git/rea
 import type { RepositoryScope } from "../protocol/operations.js";
 import { callerContractId, optionalSignal, requireInput } from "./input.js";
 import { readContractValue } from "./outcome.js";
-import { contractSummarySchema, summaryFor, type ContractSummary } from "../protocol/read/status.js";
+import { summaryFor, type ContractSummary } from "../protocol/read/status.js";
 
 const waitDurationDiagnostic = "timeoutMs must be a nonnegative finite integer millisecond duration";
 export const contractWaitDurationSchema = z
@@ -20,34 +20,19 @@ export type ContractWaitOptions = Readonly<{ completion?: "any" | "all"; timeout
 export type ContractWaitInput = ContractWaitOptions & Readonly<{ contracts: readonly string[] }>;
 
 // Missing presence is observed present; unknown means the deadline interrupted the initial read.
-export const contractWaitMemberSchema = z
-  .strictObject({
-    id: contractIdSchema,
-    changed: z.literal(true).exactOptional(),
-    presence: z.enum(["missing", "unknown"]).exactOptional(),
-    terminal: z.enum(["claimed", "abandoned"]).exactOptional(),
-    summary: contractSummarySchema.exactOptional(),
-  })
-  .readonly();
-function waitResultSchema<Reason extends z.ZodType, Members extends z.ZodType>(reason: Reason, contracts: Members) {
-  return z.strictObject({ kind: z.literal("contract"), reason, contracts }).readonly();
-}
-export const contractWaitResultSchema = waitResultSchema(
-  z.enum(["changed", "terminal", "deadline", "missing"]),
-  z.array(contractWaitMemberSchema).readonly(),
-);
-const presentMember = contractWaitMemberSchema.unwrap().omit({ presence: true });
-const terminalMember = presentMember.omit({ changed: true });
-const unknownMember = presentMember.pick({ id: true }).extend({ presence: z.literal("unknown") });
-const presentMembers = z.array(presentMember.readonly()).nonempty().readonly();
-export const contractWaitNormalResultSchema = z.union([
-  waitResultSchema(z.literal("changed"), presentMembers),
-  waitResultSchema(z.literal("terminal"), z.array(terminalMember.readonly()).nonempty().readonly()),
-  waitResultSchema(
-    z.literal("deadline"),
-    z.union([presentMembers, z.array(unknownMember.readonly()).nonempty().readonly()]),
-  ),
-]);
+export type ContractWaitMember = Readonly<{
+  id: ContractId;
+  changed?: true;
+  presence?: "missing" | "unknown";
+  terminal?: "claimed" | "abandoned";
+  summary?: ContractSummary;
+}>;
+export type ContractWaitResult = Readonly<{
+  kind: "contract";
+  reason: "changed" | "terminal" | "deadline" | "missing";
+  contracts: readonly ContractWaitMember[];
+}>;
+
 type WaitObservation = Readonly<{
   id: ContractId;
   baseline: ContractState["head"];
@@ -56,9 +41,6 @@ type WaitObservation = Readonly<{
   terminal: "claimed" | "abandoned" | null;
   summary?: ContractSummary;
 }>;
-
-export type ContractWaitMember = z.output<typeof contractWaitMemberSchema>;
-export type ContractWaitResult = z.output<typeof contractWaitResultSchema>;
 
 export type ValidatedWait = Readonly<{
   scope: RepositoryScope;

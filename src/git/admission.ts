@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
 import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { foldJournal } from "../core/facts/fold.js";
@@ -38,11 +37,7 @@ type Publication = Readonly<{
   heads: Readonly<Record<string, ContractHead>>;
 }>;
 
-export const publicationFailedSchema = z
-  .object({ kind: z.literal("publication-failed"), diagnostic: z.string() })
-  .strict()
-  .readonly();
-export type PublicationFailed = z.infer<typeof publicationFailedSchema>;
+export type PublicationFailed = Readonly<{ kind: "publication-failed"; diagnostic: string }>;
 export type Admission = Publication | PublicationFailed;
 
 const CONTRACT_JOURNAL_PATH = /^contracts\/(?:active|terminal)\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{60}\.jsonl$/u;

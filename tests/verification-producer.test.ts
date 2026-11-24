@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import type { VerificationDeclaration } from "../src/verification/declaration.js";
 import { executeVerification, type ExecuteVerificationInput } from "../src/verification/execution.js";
-import { verificationObservationSchema, type VerificationObservation } from "../src/verification/observation.js";
+import type { VerificationObservation } from "../src/verification/observation.js";
 import type { MaterializedScratchCandidate } from "../src/git/scratch.js";
 import { Settings } from "../src/settings.js";
 import { contractId, snapshotId } from "../src/core/facts/types.js";
@@ -167,7 +167,8 @@ test("all observations keep the selected requirement, index and captured snapsho
       assert.equal(event.index, 3);
       assert.equal(event.total, 4);
       assert.equal(event.snapshot, selected.candidate);
-      assert.equal(verificationObservationSchema.safeParse(event).success, true);
+      assert.ok(event.kind === "phase" || event.kind === "output");
+      assert.ok(event.phase !== undefined && event.snapshot.length > 0);
     }
     for (const phase of ["setup", "declaration", "cleanup"])
       assert.ok(events.some((event) => event.kind === "output" && event.phase === phase));

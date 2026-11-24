@@ -1,11 +1,9 @@
-import { z } from "zod";
-import { type ContractState, type SnapshotId } from "../../core/facts/types.js";
+import type { ContractState, SnapshotId } from "../../core/facts/types.js";
 import type { GitRepository } from "../../git/process.js";
 import { observeTargetCheckoutShape } from "../../git/target-placement.js";
 import type { ContractDetail } from "./status.js";
 
-export const currentPhysicalIssueSchema = z.strictObject({ kind: z.literal("target-checkout-retained") }).readonly();
-export type CurrentPhysicalIssue = z.output<typeof currentPhysicalIssueSchema>;
+export type CurrentPhysicalIssue = Readonly<{ kind: "target-checkout-retained" }>;
 
 /** Selected-only pure projection of retained target checkout state. */
 export async function observeCurrentPhysicalIssue(

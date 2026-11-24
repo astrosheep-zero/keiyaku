@@ -1,4 +1,3 @@
-export { entryUlidSchema } from "./result-leaves.js";
 import type { ProtocolProgress } from "./progress.js";
 import { randomBytes } from "node:crypto";
 import { encodeEntry } from "../core/facts/codec.js";

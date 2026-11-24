@@ -1,14 +1,14 @@
 /** @architectureCompositionRoot */
 import { z } from "zod";
-import { contractFileLagSchema } from "../contract-worktree.js";
 import type { ContractId, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
 import { AuthorityCorruptionError } from "../core/facts/errors.js";
-import { reconcileEffectSchema, gitReconcileLagSchema } from "../git/reconcile.js";
+import { gitReconcileLagSchema, type Effect as ReconciliationEffect, type ReconcileLag } from "../git/reconcile.js";
+import { contractFileLagSchema, type ContractFileLag } from "../contract-worktree.js";
 import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
-import { placementOutcome, placedSchema, placementSchema } from "../protocol/completion.js";
-import { compactDelivery, deliveryIdentitySchema } from "../protocol/result-leaves.js";
-import { verificationAdmissionOutcome } from "../protocol/verify.js";
+import { placementOutcome, type Placed, type Placement } from "../protocol/completion.js";
+import { compactDelivery } from "../protocol/result-leaves.js";
+import { verificationAdmissionOutcome, type VerificationCheck } from "../protocol/verify.js";
 import { publicationKey } from "../protocol/progress.js";
 
 import type { WorldRoot } from "../world.js";
@@ -21,16 +21,13 @@ import { SettingsError } from "../settings.js";
 export { KeiyakuError, errorCategory } from "../errors.js";
 import type { AkumaTellResult } from "../akuma/selection-observation.js";
 import type { InvocationSnapshot } from "./invocation.js";
-import { retrySchema, executionIssueSchema } from "../protocol/result-reasons.js";
-export { executionIssueSchema } from "../protocol/result-reasons.js";
 
 export type ContractVerb = "bind" | "amend" | "deliver" | "verify" | "review" | "deliver-preview" | "arc" | "abandon";
 
 // Raw physical reports stay in the invocation's private custody. Only actionable leaves cross
 // the result boundary; the same owner classification is used by reconcile and mutation results.
-export type ReconciliationEffect = z.output<typeof reconcileEffectSchema>;
-export const reconciliationLagSchema = z.union([gitReconcileLagSchema, contractFileLagSchema]);
-export type ReconciliationLag = z.output<typeof reconciliationLagSchema>;
+export type { ReconciliationEffect };
+export type ReconciliationLag = ReconcileLag | ContractFileLag;
 export type ReconcileLagScope = "none" | "reconciliation" | "placement" | "continuation";
 function classifyReconcileLag(
   kind: ReconciliationLag["kind"],
@@ -91,33 +88,39 @@ const resourceDiagnosticSchema = z
   })
   .readonly();
 
-const settlementIssueSchema = z
-  .strictObject({
-    ...scoped,
-    kind: z.literal("settlement-failed"),
-    severity: z.literal("required"),
-    debtId: z.string().min(1).exactOptional(),
-    diagnostic,
-  })
-  .readonly();
-const executionIssue = executionIssueSchema
-  .unwrap()
-  .extend({ ...scoped, severity: z.literal("required") })
-  .readonly();
 const localReconcileLeaves = reconcileIssueSchema.options.filter(
   (schema): schema is Exclude<typeof schema, z.ZodType<{ kind: "worktree-follow-retained" }>> =>
     schema.unwrap().shape.kind.value !== "worktree-follow-retained",
 );
-export const invocationIssueSchema = z
-  .union([...reconcileIssueSchema.options, resourceDiagnosticSchema, executionIssue, settlementIssueSchema])
-  .meta({ id: "contractIssue" });
-export type InvocationIssue = z.output<typeof invocationIssueSchema>;
-export const localIssueSchema = z.union([
-  ...localReconcileLeaves,
-  resourceDiagnosticSchema,
-  executionIssue,
-  settlementIssueSchema,
-]);
+type IssueSeverity = "required" | "optional";
+type ReconcileIssue = z.output<typeof reconcileIssueSchema>;
+export type InvocationIssue =
+  | ReconcileIssue
+  | Readonly<{
+      contractId?: ContractId;
+      kind: "diagnostic";
+      severity: IssueSeverity;
+      diagnostic: string;
+      snapshot?: SnapshotId;
+      requirement?: string;
+      index?: number;
+      name?: string;
+      path?: string;
+    }>
+  | Readonly<{
+      contractId?: ContractId;
+      kind: "execution-stopped";
+      severity: "required";
+      reason: "cancelled" | "failed";
+      diagnostic: string;
+    }>
+  | Readonly<{
+      contractId?: ContractId;
+      kind: "settlement-failed";
+      severity: "required";
+      debtId?: string;
+      diagnostic: string;
+    }>;
 const optionalSeverity = { severity: z.literal("optional") };
 const optionalResourceIssue = resourceDiagnosticSchema.unwrap().extend(optionalSeverity).readonly();
 export const optionalInvocationIssueSchema = z.union([
@@ -132,10 +135,6 @@ export const optionalLocalIssueSchema = z.union([
     .map((schema) => schema.unwrap().extend(optionalSeverity).readonly()),
   optionalResourceIssue,
 ]);
-export const previewIssueSchema = resourceDiagnosticSchema.unwrap().omit({ contractId: true }).readonly();
-export const reconcilePublicIssueSchema = z
-  .union([...localReconcileLeaves, resourceDiagnosticSchema, settlementIssueSchema])
-  .meta({ id: "reconcileIssue" });
 
 export function invocationIssueIsFailure(issue: InvocationIssue): boolean {
   return issue.severity === "required";
@@ -146,8 +145,8 @@ export function contractOutcomeDisposition(
   result: Readonly<{
     kind: string;
     issues?: readonly InvocationIssue[];
-    placement?: z.output<typeof placementSchema> | Omit<z.output<typeof placedSchema>, "integration">;
-    checks?: readonly import("../protocol/verify.js").VerificationCheck[];
+    placement?: Placement | Omit<Placed, "integration">;
+    checks?: readonly VerificationCheck[];
     continuation?: ContinuationReport;
   }>,
 ): "accepted" | "unsatisfied" | "refused" | "retryable" | "failed" {
@@ -175,58 +174,36 @@ export type InvocationEffect =
   | Readonly<{ kind: "issue"; contract: ContractId; issue: InvocationIssue }>
   | Readonly<{ kind: "movement"; contract: ContractId; effect: MovementEffect }>;
 
-export const admittedEvidenceSchema = z.union([
-  z.strictObject({ kind: z.enum(["bind", "amend", "claimed", "abandoned"]), ...scoped }).readonly(),
-  z
-    .strictObject({
-      kind: z.literal("deliver"),
-      ...scoped,
-      ...deliveryIdentitySchema.unwrap().pick({ candidate: true, integration: true, admission: true }).shape,
-      contentId: z.string().min(1),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("reintegrated"),
-      ...scoped,
-      integration: snapshotIdSchema,
-      predecessor: snapshotIdSchema,
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("attestation"),
-      ...scoped,
-      requirement: z.string().exactOptional(),
-      verdict: z.enum(["satisfied", "unsatisfied"]).exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("arc"),
-      ...scoped,
-      chapter: z.number().int().positive(),
-    })
-    .readonly(),
-]);
-export const meaningfulEffectSchema = z.union([
-  z.strictObject({ kind: z.enum(["worktree-created", "worktree-removed"]), path }).readonly(),
-  z
-    .strictObject({ kind: z.literal("worktree-followed"), path, before: snapshotIdSchema, after: snapshotIdSchema })
-    .readonly(),
-  z.strictObject({ kind: z.literal("recovery-snapshot"), snapshot: snapshotIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("target-checkout"), path, target: z.string().min(1) }).readonly(),
-  z
-    .strictObject({
-      kind: z.literal("ref"),
-      name: z.string().min(1),
-      before: z.string().nullable(),
-      after: z.string().nullable(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("debt-settled"), debtId: z.string().min(1) }).readonly(),
-]);
-export type MovementEffect = z.output<typeof meaningfulEffectSchema>;
+export type AdmissionEvidence =
+  | Readonly<{ kind: "bind" | "amend" | "claimed" | "abandoned"; contractId?: ContractId }>
+  | Readonly<{
+      kind: "deliver";
+      contractId?: ContractId;
+      candidate: SnapshotId;
+      integration: SnapshotId;
+      admission?: "reused";
+      contentId: string;
+    }>
+  | Readonly<{
+      kind: "reintegrated";
+      contractId?: ContractId;
+      integration: SnapshotId;
+      predecessor: SnapshotId;
+    }>
+  | Readonly<{
+      kind: "attestation";
+      contractId?: ContractId;
+      requirement?: string;
+      verdict?: "satisfied" | "unsatisfied";
+    }>
+  | Readonly<{ kind: "arc"; contractId?: ContractId; chapter: number }>;
+export type MovementEffect =
+  | Readonly<{ kind: "worktree-created" | "worktree-removed"; path: string }>
+  | Readonly<{ kind: "worktree-followed"; path: string; before: SnapshotId; after: SnapshotId }>
+  | Readonly<{ kind: "recovery-snapshot"; snapshot: SnapshotId }>
+  | Readonly<{ kind: "target-checkout"; path: string; target: string }>
+  | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>
+  | Readonly<{ kind: "debt-settled"; debtId: string }>;
 export function compactEffect(effect: ReconciliationEffect): MovementEffect | undefined {
   switch (effect.kind) {
     case "worktree":
@@ -245,11 +222,7 @@ export function compactEffect(effect: ReconciliationEffect): MovementEffect | un
   }
 }
 export const recoverySnapshotSchema = z.strictObject({ ...scoped, snapshot: snapshotIdSchema }).readonly();
-const exceptionalEffectSchema = z.union([
-  ...meaningfulEffectSchema.options.map((schema) => schema.unwrap().extend(scoped).readonly()),
-  placedSchema.unwrap().extend(scoped).readonly(),
-]);
-type AdmissionEvidence = z.output<typeof admittedEvidenceSchema>;
+type ScopedEffect = (MovementEffect | Placed) & Readonly<{ contractId?: ContractId }>;
 
 export function acceptedOutcomeSchema<Fields extends z.ZodRawShape, Issues extends z.ZodType>(
   fields: Fields,
@@ -265,30 +238,14 @@ export function acceptedOutcomeSchema<Fields extends z.ZodRawShape, Issues exten
     })
     .readonly();
 }
-export function operationOutcomeSchema<
-  Fields extends z.ZodRawShape,
-  Refusal extends z.ZodType,
-  Issues extends z.ZodType,
->(fields: Fields, refusal: Refusal, issues: Issues) {
-  return z.union([
-    acceptedOutcomeSchema(fields, issues),
-    z.strictObject({ kind: z.literal("refused"), contractId: contractIdSchema, reason: refusal }).readonly(),
-    retrySchema.options[0].unwrap().extend({ contractId: contractIdSchema }).readonly(),
-    retrySchema.options[1].unwrap().extend({ contractId: contractIdSchema }).readonly(),
-  ]);
-}
-
-export const handoffOutcomeSchema = z
-  .strictObject({
-    kind: z.literal("handoff"),
-    contractId: contractIdSchema,
-    worktreePath: z.string().min(1),
-    targetHead: snapshotIdSchema,
-    conflictPaths: z.array(z.string().min(1)).min(1).readonly(),
-    handoffBase: snapshotIdSchema,
-  })
-  .readonly();
-export type HandoffOutcome = z.output<typeof handoffOutcomeSchema>;
+export type HandoffOutcome = Readonly<{
+  kind: "handoff";
+  contractId: ContractId;
+  worktreePath: string;
+  targetHead: SnapshotId;
+  conflictPaths: readonly string[];
+  handoffBase: SnapshotId;
+}>;
 
 export type Verify = Omit<
   Extract<VerifyOutcome, { kind: "accepted" }>,
@@ -302,12 +259,12 @@ type PartialContractEnvelope = Readonly<{
   kind: "contract";
   contractId?: ContractId;
   admitted?: readonly AdmissionEvidence[];
-  placement?: z.output<typeof placementSchema>;
+  placement?: Placement;
   continuation?: ContinuationReport & Readonly<{ claimed?: never }>;
-  effects?: readonly z.output<typeof exceptionalEffectSchema>[];
+  effects?: readonly ScopedEffect[];
   issues?: readonly InvocationIssue[];
   snapshot?: SnapshotId;
-  checks?: readonly import("../protocol/verify.js").VerificationCheck[];
+  checks?: readonly VerificationCheck[];
 }>;
 type WorldFailureReceipt = Readonly<{
   kind: "world";

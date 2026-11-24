@@ -1,5 +1,4 @@
 /** @architectureCompositionRoot */
-import { z } from "zod";
 import { renderContractGuidance } from "../contract-guidance.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
 import { normalizeTitle } from "../markdown/query.js";
@@ -108,12 +107,7 @@ import { compactReason, compactRetry } from "../protocol/result-reasons.js";
 /** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
 type AmendConclusion = AmendOutcome | Readonly<{ kind: "unchanged"; contractId: ContractId }>;
 
-export const guidanceNormalSchema = z.strictObject({ kind: z.literal("present"), guidance: z.string() }).readonly();
-export const guidanceSchema = z.union([
-  guidanceNormalSchema,
-  z.strictObject({ kind: z.literal("missing") }).readonly(),
-]);
-export type Guidance = z.output<typeof guidanceSchema>;
+export type Guidance = Readonly<{ kind: "present"; guidance: string }> | Readonly<{ kind: "missing" }>;
 
 const KEIYAKU_HANDLE = Symbol("Kei handle");
 

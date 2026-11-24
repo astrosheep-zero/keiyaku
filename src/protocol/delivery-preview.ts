@@ -1,18 +1,13 @@
-import { z } from "zod";
 import { VERIFIED } from "../verification/declaration.js";
-import { changeIdSchema, contractIdSchema, snapshotIdSchema } from "./operations.js";
+import type { ChangeId, ContractId, SnapshotId } from "../core/facts/types.js";
 import {
-  preparationReasonSchema,
-  checkoutCollisionSchema,
-  targetWorkspaceReasonSchema,
   compactReason,
   compactPreparationReason,
+  type CheckoutCollision,
+  type PreparationReason,
+  type TargetWorkspaceReason,
 } from "./result-reasons.js";
-import {
-  adjudicatePreviewTarget,
-  previewTargetFailedSchema,
-  previewTargetMovedSchema,
-} from "../git/target-placement.js";
+import { adjudicatePreviewTarget, type PreviewTargetFailed, type PreviewTargetMoved } from "../git/target-placement.js";
 import { readDeliveryDiff, readDeliveryScope } from "../git/integration.js";
 import { contractJournal, observeContractsAt } from "../git/observe.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
@@ -20,75 +15,47 @@ import { activeContract, targetContractRefusal } from "../core/facts/observation
 import { gateReports } from "../core/facts/gate.js";
 import { unmetPrerequisites } from "../core/verbs/placement.js";
 import type { ContractState, DeliverData } from "../core/facts/types.js";
-import { observeTargetLag, contractTargetLagSchema } from "../git/workspace.js";
+import { observeTargetLag, type ContractTargetLag } from "../git/workspace.js";
 import { readManagedWorktreeAppointment } from "../workspace-place.js";
 import { deliveryIntegrationSnapshots, prepareDelivery } from "./deliver.js";
 import type { MechanicalPreparationRefusal } from "./deliver.js";
-import { compactScope, compactScopeSchema, requirementProblemSchema, unmetGateProblems } from "./completion.js";
+import { compactScope, unmetGateProblems, type CompactScope, type RequirementProblem } from "./completion.js";
 import type { DocumentDerivation, RepositoryScope } from "./operations.js";
 
-const placeableTargetSchema = z
-  .strictObject({
-    kind: z.literal("placeable"),
-    ref: z.string().min(1),
-    head: snapshotIdSchema,
-    behind: z.union([z.number().int().positive(), z.literal("unknown")]).exactOptional(),
-    checkouts: z
-      .array(z.strictObject({ path: z.string().min(1), diagnostic: z.string().min(1) }).readonly())
-      .min(1)
-      .readonly()
-      .exactOptional(),
-  })
-  .readonly();
-const refusedTargetSchema = z
-  .strictObject({
-    kind: z.literal("refused"),
-    reason: z.union([checkoutCollisionSchema, targetWorkspaceReasonSchema]),
-  })
-  .readonly();
-const targetSchema = z.union([
-  placeableTargetSchema,
-  previewTargetMovedSchema,
-  refusedTargetSchema,
-  previewTargetFailedSchema,
-]);
-const readySchema = z
-  .strictObject({
-    kind: z.literal("ready"),
-    contractId: contractIdSchema,
-    candidate: snapshotIdSchema,
-    integration: snapshotIdSchema,
-    contentId: changeIdSchema,
-    scope: compactScopeSchema,
-    diff: z
-      .union([
-        z.strictObject({ kind: z.literal("present"), text: z.string() }).readonly(),
-        z.strictObject({ kind: z.literal("unavailable") }).readonly(),
-      ])
-      .exactOptional(),
-    unmetGates: z.array(requirementProblemSchema).min(1).readonly().exactOptional(),
-    unmetPrerequisites: z
-      .array(
-        z.strictObject({ contractId: contractIdSchema, state: z.enum(["missing", "active", "abandoned"]) }).readonly(),
-      )
-      .min(1)
-      .readonly()
-      .exactOptional(),
-    target: targetSchema.exactOptional(),
-    previousContentId: changeIdSchema.exactOptional(),
-  })
-  .readonly();
-export const deliveryPreviewReportSchema = z.union([
-  readySchema,
-  z
-    .strictObject({
-      kind: z.literal("blocked"),
-      contractId: contractIdSchema,
-      reason: preparationReasonSchema,
-    })
-    .readonly(),
-]);
-export type DeliveryPreviewReport = z.output<typeof deliveryPreviewReportSchema>;
+type PlaceableTarget = Readonly<{
+  kind: "placeable";
+  ref: string;
+  head: SnapshotId;
+  behind?: number | "unknown";
+  checkouts?: readonly Readonly<{ path: string; diagnostic: string }>[];
+}>;
+type PreviewTarget =
+  | PlaceableTarget
+  | PreviewTargetMoved
+  | Readonly<{ kind: "refused"; reason: CheckoutCollision | TargetWorkspaceReason }>
+  | PreviewTargetFailed;
+export type DeliveryPreviewReport =
+  | Readonly<{
+      kind: "ready";
+      contractId: ContractId;
+      candidate: SnapshotId;
+      integration: SnapshotId;
+      contentId: ChangeId;
+      scope: CompactScope;
+      diff?: Readonly<{ kind: "present"; text: string }> | Readonly<{ kind: "unavailable" }>;
+      unmetGates?: readonly RequirementProblem[];
+      unmetPrerequisites?: readonly Readonly<{
+        contractId: ContractId;
+        state: "missing" | "active" | "abandoned";
+      }>[];
+      target?: PreviewTarget;
+      previousContentId?: ChangeId;
+    }>
+  | Readonly<{
+      kind: "blocked";
+      contractId: ContractId;
+      reason: PreparationReason;
+    }>;
 type ReadyPreview = Extract<DeliveryPreviewReport, { kind: "ready" }>;
 type DeliveryPreviewOperationInput = Readonly<{
   scope: RepositoryScope;
@@ -130,7 +97,7 @@ function blockedPreview(contractId: ContractState["id"], reason: MechanicalPrepa
 }
 
 function compactTargetLag(
-  lag: z.output<typeof contractTargetLagSchema> | undefined,
+  lag: ContractTargetLag | undefined,
 ): Extract<NonNullable<ReadyPreview["target"]>, { kind: "placeable" }>["behind"] {
   if (lag === undefined || lag.kind === "none" || (lag.kind === "counted" && lag.behind === 0)) return undefined;
   return lag.kind === "unknown" ? "unknown" : lag.behind;

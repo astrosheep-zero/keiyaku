@@ -26,48 +26,30 @@ import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
 import { runBoundedAttempts, type ProtocolResult } from "./run.js";
 import { timestamp, type DocumentDerivation, type MutationOperationInput } from "./operations.js";
 import { executionStop, type ContractCheckpoint } from "./progress.js";
-import { placementSchema, normalPlacementSchema } from "./completion.js";
-import { activeReasonSchema, retrySchema, compactRetry, type Retry } from "./result-reasons.js";
+import { normalPlacementSchema, type Placement } from "./completion.js";
+import { compactRetry, type ActiveReason, type Retry } from "./result-reasons.js";
 
 const checkCoordinate = {
   index: z.number().int().positive(),
   requirement: z.string().min(1),
   retainedPath: z.string().exactOptional(),
 };
-const unavailableCandidateSchema = z
-  .strictObject({ kind: z.literal("candidate-unavailable"), diagnostic: z.string().min(1) })
-  .readonly();
-const runtimeStopSchema = z.union([
-  unavailableCandidateSchema,
-  z
-    .strictObject({ kind: z.enum(["unknown-exit", "cancelled"]), diagnostic: z.string().min(1).exactOptional() })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.enum(["spawn-error", "environment-failure"]),
-      diagnostic: z.string().min(1),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("environment-hook-failure"),
-      name: z.string().min(1),
-      diagnostic: z.string().min(1),
-    })
-    .readonly(),
-]);
-const checkAdmissionStopSchema = z
-  .union([
-    z.strictObject({ kind: z.literal("refused"), reason: activeReasonSchema }).readonly(),
-    unavailableCandidateSchema,
-    ...retrySchema.options,
-    z.strictObject({ kind: z.literal("cancelled") }).readonly(),
-  ])
-  .meta({ id: "verificationAdmissionStop" });
-export type VerificationStop = z.output<typeof runtimeStopSchema | typeof checkAdmissionStopSchema>;
+type UnavailableCandidate = Readonly<{ kind: "candidate-unavailable"; diagnostic: string }>;
+export type VerificationRuntimeStop =
+  | UnavailableCandidate
+  | Readonly<{ kind: "unknown-exit" | "cancelled"; diagnostic?: string }>
+  | Readonly<{ kind: "spawn-error" | "environment-failure"; diagnostic: string }>
+  | Readonly<{ kind: "environment-hook-failure"; name: string; diagnostic: string }>;
+export type VerificationAdmissionStop =
+  | Readonly<{ kind: "refused"; reason: ActiveReason }>
+  | UnavailableCandidate
+  | Retry
+  | Readonly<{ kind: "cancelled" }>;
+export type VerificationStop = VerificationRuntimeStop | VerificationAdmissionStop;
 const normalAdmissionSchema = z.enum(["admitted", "reused", "unrecorded"]);
+type NormalAdmission = z.output<typeof normalAdmissionSchema>;
 export function verificationAdmissionOutcome(
-  admission: z.output<typeof normalAdmissionSchema | typeof checkAdmissionStopSchema>,
+  admission: NormalAdmission | VerificationAdmissionStop,
 ): "benign" | "retry" | "failed" {
   if (typeof admission === "string") return "benign";
   switch (admission.kind) {
@@ -84,31 +66,38 @@ export function verificationAdmissionOutcome(
   }
 }
 
-function terminalCheckSchemas<Admission extends z.ZodType>(admission: Admission) {
-  const terminal = { ...checkCoordinate, kind: z.literal("terminal"), admission };
-  return [
-    z.strictObject({ ...terminal, verdict: z.literal("satisfied") }).readonly(),
-    z.strictObject({ ...terminal, verdict: z.literal("unsatisfied"), summary: z.string() }).readonly(),
-  ] as const;
-}
-const normalVerificationCheckSchema = z.union(terminalCheckSchemas(normalAdmissionSchema));
-const verificationCheckSchema = z.union([
-  ...terminalCheckSchemas(z.union([normalAdmissionSchema, checkAdmissionStopSchema])),
-  z.strictObject({ ...checkCoordinate, kind: z.literal("stopped"), stop: runtimeStopSchema }).readonly(),
-]);
-function verifyValue<Check extends z.ZodType, Placement extends z.ZodType>(check: Check, placement: Placement) {
-  return z
-    .strictObject({
-      snapshot: snapshotIdSchema,
-      checks: z.array(check).readonly(),
-      placement: placement.exactOptional(),
-    })
-    .readonly();
-}
-export const verifyNormalValueSchema = verifyValue(normalVerificationCheckSchema, normalPlacementSchema);
-export const verifyValueSchema = verifyValue(verificationCheckSchema, placementSchema);
-export type VerificationCheck = z.output<typeof verificationCheckSchema>;
-export type VerifyValue = z.output<typeof verifyValueSchema>;
+type TerminalCheckCoordinate = Readonly<{ index: number; requirement: string; retainedPath?: string }>;
+type TerminalCheck = TerminalCheckCoordinate &
+  Readonly<{ kind: "terminal"; admission: NormalAdmission | VerificationAdmissionStop }>;
+export type VerificationCheck =
+  | (TerminalCheck & Readonly<{ verdict: "satisfied" }>)
+  | (TerminalCheck & Readonly<{ verdict: "unsatisfied"; summary: string }>)
+  | (TerminalCheckCoordinate & Readonly<{ kind: "stopped"; stop: VerificationRuntimeStop }>);
+const normalVerificationCheckSchema = z.union(
+  (["satisfied", "unsatisfied"] as const).map((verdict) =>
+    z
+      .strictObject({
+        ...checkCoordinate,
+        kind: z.literal("terminal"),
+        admission: normalAdmissionSchema,
+        verdict: z.literal(verdict),
+        ...(verdict === "unsatisfied" ? { summary: z.string() } : {}),
+      })
+      .readonly(),
+  ),
+);
+export const verifyNormalValueSchema = z
+  .strictObject({
+    snapshot: snapshotIdSchema,
+    checks: z.array(normalVerificationCheckSchema).readonly(),
+    placement: normalPlacementSchema.exactOptional(),
+  })
+  .readonly();
+export type VerifyValue = Readonly<{
+  snapshot: SnapshotId;
+  checks: readonly VerificationCheck[];
+  placement?: Placement;
+}>;
 
 type VerifyAcceptedValue = Readonly<{ snapshot: SnapshotId; checks: readonly VerificationCheck[] }>;
 
@@ -193,7 +182,7 @@ type VerificationAdmissionRefusal =
   | ActiveContractRefusal
   | { kind: "verification-reuse" }
   | Extract<Retry, { reason: "publication-failed" }>
-  | z.output<typeof unavailableCandidateSchema>;
+  | UnavailableCandidate;
 
 function admitVerificationTestimony(
   input: VerifyOperationInput,

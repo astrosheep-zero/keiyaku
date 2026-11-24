@@ -1,8 +1,7 @@
-import { z } from "zod";
 import { attestedVerificationSnapshots, VERIFIED } from "../verification/declaration.js";
-import { gitObjectIdForSnapshot, snapshotIdSchema } from "../git/identity.js";
+import { gitObjectIdForSnapshot } from "../git/identity.js";
 import { compactDelivery, type DeliveryIdentity } from "./result-leaves.js";
-import { conflictRecoverySchema, worktreeWorkspaceSchema } from "../git/workspace.js";
+import type { ConflictRecovery, WorktreeWorkspace } from "../git/workspace.js";
 import {
   materializeIntegrationSnapshot,
   materializeJudgedConflict,
@@ -73,18 +72,14 @@ export function deliveryIntegrationSnapshots(journal: readonly JournalEntry[]): 
     })
     .reverse();
 }
-export const materializedConflictSchema = z
-  .object({
-    kind: z.literal("integration-conflict-materialized"),
-    targetHead: snapshotIdSchema,
-    conflictPaths: z.array(z.string().refine((value) => value.trim() !== "")).readonly(),
-    workspace: worktreeWorkspaceSchema,
-    handoffBase: snapshotIdSchema,
-    recovery: conflictRecoverySchema,
-  })
-  .strict()
-  .readonly();
-export type IntegrationConflictMaterialized = z.infer<typeof materializedConflictSchema>;
+export type IntegrationConflictMaterialized = Readonly<{
+  kind: "integration-conflict-materialized";
+  targetHead: SnapshotId;
+  conflictPaths: readonly string[];
+  workspace: WorktreeWorkspace;
+  handoffBase: SnapshotId;
+  recovery: ConflictRecovery;
+}>;
 
 type DeliverOperationInput = MutationOperationInput &
   Readonly<{

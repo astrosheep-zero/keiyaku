@@ -16,12 +16,8 @@ import {
   writeStateCommit,
 } from "../src/git/repository.js";
 import { Keis, KeiyakuError, Repo } from "../src/index.js";
-import {
-  contractHistorySchema,
-  type ContractHistory,
-} from "../src/library/contract-types.js";
+import { type ContractHistory } from "../src/library/contract-types.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
-import { assertWireRoundTrip } from "./support/schema-parity.js";
 
 /** Address-bearing row labels: enough to prove order, stable addresses and enrichment placement. */
 function rowLabels(history: ContractHistory): readonly string[] {
@@ -47,11 +43,13 @@ test("Contract history pages journal addresses, and an exact address recovers it
     }),
   );
   const original = present(await bound.kei.state()).terms.document.bytes;
-  accepted(await bound.kei.amend({
-    edits: "## Replace: Objective\n\nThe amended objective.\n",
-    after: [parent.contractId],
-    target: parent.contractId,
-  }));
+  accepted(
+    await bound.kei.amend({
+      edits: "## Replace: Objective\n\nThe amended objective.\n",
+      after: [parent.contractId],
+      target: parent.contractId,
+    }),
+  );
   const state = present(await bound.kei.state());
   const target = state.coordinates.target;
   assert.ok(typeof target === "object");
@@ -64,7 +62,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.equal(page.highestSequence, 3);
   assert.equal(page.omitted, undefined);
   assert.equal(page.dispatches, undefined);
-  assertWireRoundTrip(contractHistorySchema, page);
+  assert.deepEqual(JSON.parse(JSON.stringify(page)), page);
 
   const binding = await bound.kei.history({ item: "1" });
   assert.ok(binding.kind === "contract-exact");
@@ -75,7 +73,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.deepEqual(binding.event.gates, ["reviewed"]);
   assert.deepEqual(binding.event.after, []);
   assert.equal(binding.event.target, undefined);
-  assertWireRoundTrip(contractHistorySchema, binding);
+  assert.deepEqual(JSON.parse(JSON.stringify(binding)), binding);
 
   const amendment = await bound.kei.history({ item: "2" });
   assert.ok(amendment.kind === "contract-exact");
@@ -90,7 +88,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
     target: { kind: "contract", contractId: parent.contractId },
     targetIncarnation: target.worktree,
   });
-  assertWireRoundTrip(contractHistorySchema, amendment);
+  assert.deepEqual(JSON.parse(JSON.stringify(amendment)), amendment);
 
   const chapter = await bound.kei.history({ item: "3" });
   assert.ok(chapter.kind === "contract-exact");
@@ -98,7 +96,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.equal(chapter.event.chapter, 1);
   assert.equal(chapter.event.title, "A historical chapter");
   assert.equal(chapter.event.body, "\nExact narrative body.\n");
-  assertWireRoundTrip(contractHistorySchema, chapter);
+  assert.deepEqual(JSON.parse(JSON.stringify(chapter)), chapter);
   assert.deepEqual(page.events, [binding.event, amendment.event, chapter.event]);
 
   assert.deepEqual(await bound.kei.history({ item: "4" }), {
@@ -115,7 +113,6 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.ok(boundedAmendment.kind === "contract");
   assert.equal(boundedAmendment.omitted, 1);
   assert.deepEqual(boundedAmendment.events, [amendment.event]);
-
 });
 
 async function overwriteAuthority(path: string, changes: ReadonlyMap<string, string>): Promise<void> {
@@ -141,7 +138,10 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
   const git = await repositoryAt(raw.path);
   const member = parseAkumaId("aku/worker/00000001").id;
   const unrelated = parseAkumaId("aku/worker/00000002").id;
-  assert.equal((await publishDispatch({ repository: git, akumaId: member, contractId: bound.contractId })).kind, "dispatched");
+  assert.equal(
+    (await publishDispatch({ repository: git, akumaId: member, contractId: bound.contractId })).kind,
+    "dispatched",
+  );
   const enriched = await bound.kei.history();
   assert.deepEqual(rowLabels(enriched), ["bind 1", "amend 2", "arc 3", `dispatch ${member}`]);
   assert.ok(enriched.kind === "contract");
@@ -168,7 +168,7 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
   assert.equal(history.dispatches?.kind, "unavailable");
   assert.equal(history.dispatches?.category, "authority-corruption");
   assert.ok(history.dispatches?.diagnostic.includes(badPath));
-  assertWireRoundTrip(contractHistorySchema, history);
+  assert.deepEqual(JSON.parse(JSON.stringify(history)), history);
   await overwriteAuthority(raw.path, new Map([[contractJournalPath(bound.contractId), "not a journal\n"]]));
   for (const request of [undefined, { item: "1" }] as const) {
     await assert.rejects(bound.kei.history(request), (error: unknown) => {

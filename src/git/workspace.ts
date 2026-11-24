@@ -1,10 +1,9 @@
-import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { ContractId, SnapshotId } from "../core/facts/types.js";
-import { contractPhysicalName, gitObjectId, mintSnapshotId, snapshotIdSchema, type GitObjectId } from "./identity.js";
+import { contractPhysicalName, gitObjectId, mintSnapshotId, type GitObjectId } from "./identity.js";
 import { executeGit, GitPlumbingError, withPrivateGitIndex, type GitRepository } from "./process.js";
 import {
   HANDOFF_RECEIPT_REF_NAMESPACE,
@@ -268,69 +267,36 @@ export async function unmergedWorkspacePaths(repository: GitRepository, workspac
 
 type WorkspaceChangeCounts = Extract<ContractWorkspaceObservation, { kind: "clean" | "dirty" }>["counts"];
 
-export const conflictRecoverySchema = z
-  .strictObject({
-    materialize: z
-      .strictObject({ kind: z.literal("deliver"), materializeConflict: z.literal(true), includeDirty: z.literal(true) })
-      .readonly(),
-    deliver: z.strictObject({ kind: z.literal("deliver"), includeDirty: z.literal(true) }).readonly(),
-  })
-  .readonly();
-type ConflictRecovery = z.infer<typeof conflictRecoverySchema>;
+export type ConflictRecovery = Readonly<{
+  materialize: Readonly<{ kind: "deliver"; materializeConflict: true; includeDirty: true }>;
+  deliver: Readonly<{ kind: "deliver"; includeDirty: true }>;
+}>;
 
 export const conflictRecovery: ConflictRecovery = Object.freeze({
   materialize: { kind: "deliver", materializeConflict: true, includeDirty: true },
   deliver: { kind: "deliver", includeDirty: true },
 });
 
-export type ContractWorkspaceObservation = z.output<typeof contractWorkspaceObservationSchema>;
-
-export const worktreeWorkspaceSchema = z
-  .object({ kind: z.literal("worktree"), path: z.string().refine((value) => value.trim() !== "") })
-  .strict()
-  .readonly();
-export const contractWorkspaceObservationSchema = z.union([
-  z
-    .strictObject({
-      kind: z.enum(["clean", "dirty"]),
-      location: worktreeWorkspaceSchema,
-      counts: z
-        .strictObject({ staged: z.number(), unstaged: z.number(), untracked: z.number(), submodules: z.number() })
-        .readonly(),
-      merge: z
-        .strictObject({
-          head: snapshotIdSchema,
-          unmergedPaths: z.array(z.string()).readonly(),
-          handoffBase: snapshotIdSchema.exactOptional(),
-          recovery: conflictRecoverySchema.exactOptional(),
-        })
-        .readonly()
-        .nullable(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("unavailable"), location: worktreeWorkspaceSchema }).readonly(),
-  z.strictObject({ kind: z.literal("unappointed") }).readonly(),
-  z.strictObject({ kind: z.literal("failed"), diagnostic: z.string() }).readonly(),
-]);
-export const contractTargetLagSchema = z.union([
-  z
-    .object({ kind: z.literal("none") })
-    .strict()
-    .readonly(),
-  z
-    .object({ kind: z.literal("unknown"), subject: worktreeWorkspaceSchema.exactOptional() })
-    .strict()
-    .readonly(),
-  z
-    .object({
-      kind: z.literal("counted"),
-      behind: z.number().int().nonnegative(),
-      subject: worktreeWorkspaceSchema.exactOptional(),
-    })
-    .strict()
-    .readonly(),
-]);
-export type ContractTargetLag = z.infer<typeof contractTargetLagSchema>;
+export type WorktreeWorkspace = Readonly<{ kind: "worktree"; path: string }>;
+export type ContractWorkspaceObservation =
+  | Readonly<{
+      kind: "clean" | "dirty";
+      location: WorktreeWorkspace;
+      counts: Readonly<{ staged: number; unstaged: number; untracked: number; submodules: number }>;
+      merge: Readonly<{
+        head: SnapshotId;
+        unmergedPaths: readonly string[];
+        handoffBase?: SnapshotId;
+        recovery?: ConflictRecovery;
+      }> | null;
+    }>
+  | Readonly<{ kind: "unavailable"; location: WorktreeWorkspace }>
+  | Readonly<{ kind: "unappointed" }>
+  | Readonly<{ kind: "failed"; diagnostic: string }>;
+export type ContractTargetLag =
+  | Readonly<{ kind: "none" }>
+  | Readonly<{ kind: "unknown"; subject?: WorktreeWorkspace }>
+  | Readonly<{ kind: "counted"; behind: number; subject?: WorktreeWorkspace }>;
 
 function countsOf(changes: WorkspaceChanges): WorkspaceChangeCounts {
   return {

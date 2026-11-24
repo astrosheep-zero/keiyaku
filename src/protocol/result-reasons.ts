@@ -1,11 +1,10 @@
 import { z } from "zod";
-import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
+import type { ContractId, SnapshotId } from "../core/facts/types.js";
 import type { IntegrationPreparationRefusal } from "../git/integration.js";
 import { targetWorkspaceCauseSchema, type TargetWorkspaceRefusal } from "../git/target.js";
 import type { MechanicalPreparationRefusal } from "./deliver.js";
 import type { ProtocolTerminal } from "./run.js";
 
-const paths = z.array(z.string().min(1)).min(1).readonly();
 export const executionIssueSchema = z
   .strictObject({
     kind: z.literal("execution-stopped"),
@@ -13,70 +12,54 @@ export const executionIssueSchema = z
     diagnostic: z.string().min(1),
   })
   .readonly();
-export const activeReasonSchema = z.strictObject({ kind: z.enum(["contract-missing", "terminal"]) }).readonly();
-export const declarationReasonSchema = z
-  .strictObject({ kind: z.literal("verification-declaration-invalid") })
-  .readonly();
-export const targetLifecycleReasonSchema = z
-  .strictObject({
-    kind: z.enum(["target-contract-missing", "target-contract-terminal"]),
-    targetContractId: contractIdSchema,
-  })
-  .readonly();
-export const targetWorkspaceReasonSchema = z
-  .strictObject({
-    kind: z.literal("target-workspace-unavailable"),
-    targetContractId: contractIdSchema,
-    reason: targetWorkspaceCauseSchema,
-  })
-  .readonly();
-export const retrySchema = z.union([
-  z.strictObject({ kind: z.literal("retry"), reason: z.enum(["exhausted", "collision"]) }).readonly(),
-  z
-    .strictObject({ kind: z.literal("retry"), reason: z.literal("publication-failed"), diagnostic: z.string().min(1) })
-    .readonly(),
-]);
-export type Retry = z.output<typeof retrySchema>;
+export type ExecutionIssue = z.output<typeof executionIssueSchema>;
+export type ActiveReason = Readonly<{ kind: "contract-missing" | "terminal" }>;
+export type DeclarationReason = Readonly<{ kind: "verification-declaration-invalid" }>;
+export type TargetLifecycleReason = Readonly<{
+  kind: "target-contract-missing" | "target-contract-terminal";
+  targetContractId: ContractId;
+}>;
+export type TargetWorkspaceReason = Readonly<{
+  kind: "target-workspace-unavailable";
+  targetContractId: ContractId;
+  reason: z.output<typeof targetWorkspaceCauseSchema>;
+}>;
+export type Retry =
+  | Readonly<{ kind: "retry"; reason: "exhausted" | "collision" }>
+  | Readonly<{ kind: "retry"; reason: "publication-failed"; diagnostic: string }>;
 export function compactRetry(reason: ProtocolTerminal): Retry {
   return reason.kind === "publication-failed"
     ? { kind: "retry", reason: reason.kind, diagnostic: reason.diagnostic }
     : { kind: "retry", reason: reason.kind };
 }
-export const integrationProblemSchema = z.union([
-  z
-    .strictObject({ kind: z.enum(["not-based-on-target", "unrelated-histories"]), targetHead: snapshotIdSchema })
-    .readonly(),
-  z
-    .strictObject({ kind: z.literal("integration-conflict"), targetHead: snapshotIdSchema, conflictPaths: paths })
-    .readonly(),
-  z.strictObject({ kind: z.literal("integration-unsupported") }).readonly(),
-]);
-export const worktreeMissingReasonSchema = z.strictObject({ kind: z.literal("worktree-missing") }).readonly();
-export const preparationReasonSchema = z.union([
-  targetWorkspaceReasonSchema,
-  z.strictObject({ kind: z.literal("target-missing") }).readonly(),
-  worktreeMissingReasonSchema,
-  z
-    .strictObject({
-      kind: z.literal("dirty-workspace"),
-      paths: paths.exactOptional(),
-      submodules: paths.exactOptional(),
-    })
-    .readonly(),
-  integrationProblemSchema,
-]);
-export const checkoutCollisionSchema = z
-  .strictObject({
-    kind: z.literal("checkout-not-followable"),
-    target: z.string().min(1),
-    path: z.string().min(1),
-    paths,
-  })
-  .readonly();
+export type IntegrationProblem =
+  | Readonly<{ kind: "not-based-on-target" | "unrelated-histories"; targetHead: SnapshotId }>
+  | Readonly<{
+      kind: "integration-conflict";
+      targetHead: SnapshotId;
+      conflictPaths: readonly string[];
+    }>
+  | Readonly<{ kind: "integration-unsupported" }>;
+export type WorktreeMissingReason = Readonly<{ kind: "worktree-missing" }>;
+export type PreparationReason =
+  | TargetWorkspaceReason
+  | Readonly<{ kind: "target-missing" }>
+  | WorktreeMissingReason
+  | Readonly<{
+      kind: "dirty-workspace";
+      paths?: readonly string[];
+      submodules?: readonly string[];
+    }>
+  | IntegrationProblem;
+export type CheckoutCollision = Readonly<{
+  kind: "checkout-not-followable";
+  target: string;
+  path: string;
+  paths: readonly string[];
+}>;
 
 type IntegrationFailure = Extract<IntegrationPreparationRefusal, { kind: "integration-failed" }>;
-type TargetWorkspaceReason = z.output<typeof targetWorkspaceReasonSchema>;
-type IntegrationReason = Exclude<z.output<typeof integrationProblemSchema>, { kind: "integration-unsupported" }>;
+type IntegrationReason = Exclude<IntegrationProblem, { kind: "integration-unsupported" }>;
 
 /** Only the two reasons whose evidence changes at the public boundary. */
 export function compactReason(reason: TargetWorkspaceRefusal): TargetWorkspaceReason;
@@ -93,9 +76,7 @@ export function compactReason(
   return { kind: reason.reason, targetHead: reason.targetHead };
 }
 
-export function compactPreparationReason(
-  reason: MechanicalPreparationRefusal,
-): z.output<typeof preparationReasonSchema> {
+export function compactPreparationReason(reason: MechanicalPreparationRefusal): PreparationReason {
   return reason.kind === "target-workspace-unavailable" || reason.kind === "integration-failed"
     ? compactReason(reason)
     : reason;

@@ -6,7 +6,7 @@ import {
   type HeldSqliteTransactionLock,
 } from "../coordination/sqlite-transaction-lock.js";
 import { targetName, type ContractState, type ContractTarget, type SnapshotId } from "../core/facts/types.js";
-import { contractIdSchema, gitObjectId, gitRefLocator, mintSnapshotId, snapshotIdSchema } from "./identity.js";
+import { contractIdSchema, gitObjectId, gitRefLocator, mintSnapshotId } from "./identity.js";
 import { executeGit, GitPlumbingError, type GitRepository } from "./process.js";
 import { commonGitDirectory, decodeGitNameOnly, readRef, registeredWorktrees } from "./repository.js";
 import {
@@ -21,14 +21,6 @@ import { workspaceMergeStatePresent } from "./workspace.js";
 export type TargetPlacementRefusal =
   | TargetWorkspaceRefusal
   | Readonly<{ kind: "checkout-not-followable"; target: string; path: string; paths: readonly string[] }>;
-export const targetCheckoutEffectSchema = z
-  .object({
-    kind: z.literal("target-checkout"),
-    path: z.string().refine((value) => value.trim() !== ""),
-    target: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
 export const targetCheckoutLagSchema = z
   .object({
     kind: z.literal("target-checkout-retained"),
@@ -47,7 +39,7 @@ export const targetWorkspaceLagSchema = z
   .strict()
   .readonly();
 type TargetPlacementPhysicalResult = Readonly<{
-  effects: readonly z.infer<typeof targetCheckoutEffectSchema>[];
+  effects: readonly Readonly<{ kind: "target-checkout"; path: string; target: string }>[];
   lag: readonly (z.infer<typeof targetCheckoutLagSchema> | z.infer<typeof targetWorkspaceLagSchema>)[];
 }>;
 
@@ -329,25 +321,21 @@ export async function acquireTargetPlacementFence(
   });
 }
 
-export const previewTargetMovedSchema = z
-  .strictObject({
-    kind: z.literal("moved"),
-    ref: z.string().refine((value) => value.trim() !== ""),
-    expected: snapshotIdSchema,
-    observed: snapshotIdSchema.nullable(),
-  })
-  .readonly();
-export const previewTargetFailedSchema = z
-  .strictObject({ kind: z.literal("failed"), diagnostic: z.string().refine((value) => value.trim() !== "") })
-  .readonly();
+export type PreviewTargetMoved = Readonly<{
+  kind: "moved";
+  ref: string;
+  expected: SnapshotId;
+  observed: SnapshotId | null;
+}>;
+export type PreviewTargetFailed = Readonly<{ kind: "failed"; diagnostic: string }>;
 type CheckoutObservation =
   | Readonly<{ kind: "followable"; path: string }>
   | Readonly<{ kind: "not-followable"; path: string; diagnostic: string }>;
 type PreviewTargetAnswer =
   | Readonly<{ kind: "placeable"; ref: string; head: SnapshotId; checkouts: readonly CheckoutObservation[] }>
   | Readonly<{ kind: "refused"; refusal: TargetWorkspaceRefusal }>
-  | z.infer<typeof previewTargetMovedSchema>
-  | z.infer<typeof previewTargetFailedSchema>;
+  | PreviewTargetMoved
+  | PreviewTargetFailed;
 
 export async function adjudicatePreviewTarget(
   repository: GitRepository,

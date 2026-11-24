@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { ContractHead, ContractId, ContractState, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import { GitPlumbingError } from "../git/process.js";
@@ -22,14 +22,7 @@ export function publicationKey(fact: JournalEntry): string {
   return `${fact.contract}\u0000${fact.entry}`;
 }
 
-export const verificationCleanupFailureSchema = z
-  .object({
-    name: z.string().refine((value) => value.trim() !== ""),
-    diagnostic: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-export type VerificationCleanupFailure = z.infer<typeof verificationCleanupFailureSchema>;
+export type VerificationCleanupFailure = Readonly<{ name: string; diagnostic: string }>;
 
 type ExecutionIssue = z.output<typeof executionIssueSchema>;
 export type ExecutionStop = ExecutionIssue & Readonly<{ contractId: ContractId }>;

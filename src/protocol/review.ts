@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { worktreeChangeId } from "../git/integration.js";
 import { captureTender, type TenderCapture } from "../git/tender.js";
 import { observeContractsAt } from "../git/observe.js";
@@ -23,21 +22,14 @@ type ReviewOperationInput = MutationOperationInput &
     verdict: AttestationData["verdict"];
     summary?: string;
   }>;
-const changedPaths = z.array(z.string()).min(1).readonly();
-export const reviewAdmissionValueSchema = z
-  .strictObject({
-    worktreeChanges: z
-      .strictObject({
-        staged: changedPaths.exactOptional(),
-        unstaged: changedPaths.exactOptional(),
-        untracked: changedPaths.exactOptional(),
-        unmergedPaths: changedPaths.exactOptional(),
-      })
-      .readonly()
-      .exactOptional(),
-  })
-  .readonly();
-export type ReviewAdmissionValue = z.output<typeof reviewAdmissionValueSchema>;
+export type ReviewAdmissionValue = Readonly<{
+  worktreeChanges?: Readonly<{
+    staged?: readonly string[];
+    unstaged?: readonly string[];
+    untracked?: readonly string[];
+    unmergedPaths?: readonly string[];
+  }>;
+}>;
 
 type ReviewCapture =
   | Readonly<{ kind: "captured"; tender: TenderCapture }>

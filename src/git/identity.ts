@@ -25,9 +25,7 @@ function validatedString<Value>(validate: (value: string) => Value, message: str
 // Structural admission reuses the pure identity constructors; physical minting remains distinct.
 export const contractIdSchema = validatedString(contractId, "invalid contractId");
 export const snapshotIdSchema = validatedString(snapshotId, "invalid snapshotId");
-export const contractHeadSchema = validatedString(contractHead, "invalid ContractHead");
 export const changeIdSchema = validatedString(changeId, "invalid changeId");
-export const mintedSnapshotInputSchema = validatedString(mintSnapshotId, "invalid mintSnapshotId");
 
 declare const gitObjectIdBrand: unique symbol;
 

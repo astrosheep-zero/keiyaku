@@ -1,110 +1,86 @@
 /** @architectureCompositionRoot */
 import { z } from "zod";
 import type { LifecycleSelection } from "../bounded-list.js";
-import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
-import { gateSchema, requirementIdSchema, verdictSchema } from "../protocol/result-leaves.js";
 import { canonicalDecimalSchema, historyPageSchemas } from "../history.js";
-import type { AttestationData, ContractId } from "../core/facts/types.js";
+import type { AttestationData, ContractId, Gate, RequirementId, SnapshotId } from "../core/facts/types.js";
 import type { ContractCatalogue } from "../protocol/read/status.js";
 import type { Settings } from "../settings.js";
 import type { DebtId } from "../debt/identity.js";
-
-import { akumaIdSchema } from "../akuma/identity.js";
+import type { AkumaId } from "../akuma/identity.js";
 
 /** Public gate words remain ordinary strings; private policy interprets them. */
 export type { Gate } from "../core/facts/types.js";
 
-/** A journal row's public address is its one-based append position, never its private entry identity. */
-const historyCommon = {
-  id: canonicalDecimalSchema,
-  at: z.string(),
-};
-const historyTarget = z.union([
-  z.string(),
-  z.strictObject({ kind: z.literal("contract"), contractId: contractIdSchema }).readonly(),
-]);
-const historyIncarnation = z.strictObject({ id: z.string(), identity: z.string() }).readonly();
-const historyTerms = {
-  gates: z.array(gateSchema).readonly(),
-  after: z.array(contractIdSchema).readonly(),
-  document: z.string(),
-};
-function historyEvent<Kind extends string, Fields extends z.ZodRawShape>(kind: Kind, fields: Fields) {
-  return z.strictObject({ ...historyCommon, kind: z.literal(kind), ...fields }).readonly();
-}
-/** Each journal address has one complete semantic record, shared by pages and exact reads. */
-export const contractJournalRowSchema = z.union([
-  historyEvent("bind", {
-    start: snapshotIdSchema,
-    target: historyTarget.exactOptional(),
-    targetIncarnation: historyIncarnation.exactOptional(),
-    ...historyTerms,
-  }),
-  historyEvent("amend", {
-    target: historyTarget.exactOptional(),
-    targetIncarnation: historyIncarnation.exactOptional(),
-    ...historyTerms,
-  }),
-  historyEvent("deliver", {
-    candidate: snapshotIdSchema,
-    integration: snapshotIdSchema,
-    contentId: z.string(),
-    predecessor: snapshotIdSchema,
-    note: z.string().exactOptional(),
-    requireBranchesToBeUpToDate: z.boolean(),
-  }),
-  historyEvent("reintegrated", { predecessor: snapshotIdSchema, integration: snapshotIdSchema }),
-  historyEvent("attestation", {
-    gate: gateSchema,
-    requirement: requirementIdSchema,
-    verdict: verdictSchema,
-    subject: z.string(),
-    summary: z.string().exactOptional(),
-  }),
-  historyEvent("claimed", { deliveryId: canonicalDecimalSchema }),
-  historyEvent("arc", { chapter: z.number().int().positive(), title: z.string(), body: z.string() }),
-  historyEvent("abandoned", { note: z.string().exactOptional() }),
-]);
-/** One available Dispatch association, presented after the journal row it enriches. */
-export const contractDispatchRowSchema = z
-  .strictObject({ kind: z.literal("dispatch"), at: z.string(), akumaId: akumaIdSchema })
-  .readonly();
-export const contractHistoryEventSchema = z.union([contractJournalRowSchema, contractDispatchRowSchema]);
-export const contractHistorySchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("contract"),
-      contractId: contractIdSchema,
-      events: z.array(contractHistoryEventSchema).readonly(),
-      omitted: z.number().int().positive().exactOptional(),
-      lowestRetainedSequence: z.number().int().positive().exactOptional(),
-      highestSequence: z.number().int().positive().exactOptional(),
-      dispatches: z
-        .strictObject({
-          kind: z.literal("unavailable"),
-          category: z.enum(["authority-corruption", "internal"]),
-          diagnostic: z.string(),
-        })
-        .readonly()
-        .exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      kind: z.literal("contract-exact"),
-      contractId: contractIdSchema,
-      event: contractJournalRowSchema,
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("contract-unknown-history"), contractId: contractIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("contract-missing"), contractId: contractIdSchema }).readonly(),
-]);
+type HistoryTarget = string | Readonly<{ kind: "contract"; contractId: ContractId }>;
+type HistoryIncarnation = Readonly<{ id: string; identity: string }>;
+type HistoryTerms = Readonly<{
+  gates: readonly Gate[];
+  after: readonly ContractId[];
+  document: string;
+}>;
+type HistoryCommon = Readonly<{ id: string; at: string }>;
 
-/** A page, one exact journal record, an unknown address, or absent Contract authority. */
-export type ContractHistoryEvent = z.output<typeof contractHistoryEventSchema>;
-export type ContractDispatchRow = z.output<typeof contractDispatchRowSchema>;
-export type ContractJournalRow = z.output<typeof contractJournalRowSchema>;
-export type ContractHistory = z.output<typeof contractHistorySchema>;
+/** Each journal address has one complete semantic record, shared by pages and exact reads. */
+export type ContractJournalRow =
+  | (HistoryCommon &
+      Readonly<{
+        kind: "bind";
+        start: SnapshotId;
+        target?: HistoryTarget;
+        targetIncarnation?: HistoryIncarnation;
+      }> &
+      HistoryTerms)
+  | (HistoryCommon &
+      Readonly<{
+        kind: "amend";
+        target?: HistoryTarget;
+        targetIncarnation?: HistoryIncarnation;
+      }> &
+      HistoryTerms)
+  | (HistoryCommon &
+      Readonly<{
+        kind: "deliver";
+        candidate: SnapshotId;
+        integration: SnapshotId;
+        contentId: string;
+        predecessor: SnapshotId;
+        note?: string;
+        requireBranchesToBeUpToDate: boolean;
+      }>)
+  | (HistoryCommon & Readonly<{ kind: "reintegrated"; predecessor: SnapshotId; integration: SnapshotId }>)
+  | (HistoryCommon &
+      Readonly<{
+        kind: "attestation";
+        gate: Gate;
+        requirement: RequirementId;
+        verdict: "satisfied" | "unsatisfied";
+        subject: string;
+        summary?: string;
+      }>)
+  | (HistoryCommon & Readonly<{ kind: "claimed"; deliveryId: string }>)
+  | (HistoryCommon & Readonly<{ kind: "arc"; chapter: number; title: string; body: string }>)
+  | (HistoryCommon & Readonly<{ kind: "abandoned"; note?: string }>);
+/** One available Dispatch association, presented after the journal row it enriches. */
+export type ContractDispatchRow = Readonly<{ kind: "dispatch"; at: string; akumaId: AkumaId }>;
+export type ContractHistoryEvent = ContractJournalRow | ContractDispatchRow;
+export type ContractHistory =
+  | Readonly<{
+      kind: "contract";
+      contractId: ContractId;
+      events: readonly ContractHistoryEvent[];
+      omitted?: number;
+      lowestRetainedSequence?: number;
+      highestSequence?: number;
+      dispatches?: Readonly<{
+        kind: "unavailable";
+        category: "authority-corruption" | "internal";
+        diagnostic: string;
+      }>;
+    }>
+  | Readonly<{ kind: "contract-exact"; contractId: ContractId; event: ContractJournalRow }>
+  | Readonly<{ kind: "contract-unknown-history"; contractId: ContractId }>
+  | Readonly<{ kind: "contract-missing"; contractId: ContractId }>;
+
 /** One exact address or one page window; the family's schema rejects contradictory intent. */
 export const contractHistoryInputSchema = z.union([
   z.strictObject({ item: canonicalDecimalSchema }),
@@ -146,20 +122,16 @@ export type ContractListInput = Readonly<{
 export type ContractList = ContractCatalogue;
 export type ContractObservationInput = Readonly<{ id: ContractId }>;
 export type ContractResolveInput = Readonly<{ selector?: string; cwd?: string }>;
-export const contractSelectorRefusalSchema = z.union([
-  z.strictObject({ kind: z.literal("invalid-selector"), selector: z.string(), diagnostic: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("redundant-short-selector"), selector: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("unknown-short-selector"), selector: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("ambiguous-selector"), selector: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("ambiguous-selector"), cwd: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("no-contextual-match"), cwd: z.string() }).readonly(),
-]);
-export const contractResolutionSchema = z.union([
-  z.strictObject({ kind: z.literal("resolved"), id: contractIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("refused"), refusal: contractSelectorRefusalSchema }).readonly(),
-]);
-export type ContractSelectorRefusal = z.output<typeof contractSelectorRefusalSchema>;
-export type ContractResolution = z.output<typeof contractResolutionSchema>;
+export type ContractSelectorRefusal =
+  | Readonly<{ kind: "invalid-selector"; selector: string; diagnostic: string }>
+  | Readonly<{ kind: "redundant-short-selector"; selector: string }>
+  | Readonly<{ kind: "unknown-short-selector"; selector: string }>
+  | Readonly<{ kind: "ambiguous-selector"; selector: string }>
+  | Readonly<{ kind: "ambiguous-selector"; cwd: string }>
+  | Readonly<{ kind: "no-contextual-match"; cwd: string }>;
+export type ContractResolution =
+  | Readonly<{ kind: "resolved"; id: ContractId }>
+  | Readonly<{ kind: "refused"; refusal: ContractSelectorRefusal }>;
 export type ReviewInput = Readonly<{ verdict: AttestationData["verdict"]; summary: string; signal?: AbortSignal }>;
 export type AbandonInput = Readonly<{ note?: string }>;
 export type VerifyInput = Readonly<{ index?: number; includeDirty?: boolean; signal?: AbortSignal }>;

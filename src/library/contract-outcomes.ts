@@ -1,34 +1,31 @@
 /** @architectureCompositionRoot */
 import { z } from "zod";
-import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
-import {
-  activeReasonSchema,
-  declarationReasonSchema,
-  preparationReasonSchema,
-  retrySchema,
-  targetLifecycleReasonSchema,
-  targetWorkspaceReasonSchema,
-  worktreeMissingReasonSchema,
+import { snapshotIdSchema } from "../git/identity.js";
+import type { ContractId, SnapshotId } from "../core/facts/types.js";
+import type {
+  ActiveReason,
+  DeclarationReason,
+  PreparationReason,
+  Retry,
+  TargetLifecycleReason,
+  TargetWorkspaceReason,
+  WorktreeMissingReason,
 } from "../protocol/result-reasons.js";
-import { deliveryPreviewReportSchema } from "../protocol/delivery-preview.js";
-import { placedSchema, placementSchema, placementStopSchema } from "../protocol/completion.js";
-import { deliveryIdentitySchema } from "../protocol/result-leaves.js";
-import { verifyValueSchema, verifyNormalValueSchema } from "../protocol/verify.js";
-import { reviewAdmissionValueSchema } from "../protocol/review.js";
+import type { DeliveryPreviewReport } from "../protocol/delivery-preview.js";
+import type { CompactPlacementStop, Placed, Placement } from "../protocol/completion.js";
+import type { DeliveryIdentity } from "../protocol/result-leaves.js";
+import { verifyNormalValueSchema, type VerificationCheck } from "../protocol/verify.js";
+import type { ReviewAdmissionValue } from "../protocol/review.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
-import { continuationReportSchema, continuationNormalReportSchema } from "./continuation.js";
+import { continuationNormalReportSchema, type ContinuationReport } from "./continuation.js";
 import type { Kei } from "./kei.js";
 import {
-  handoffOutcomeSchema,
-  operationOutcomeSchema,
   acceptedOutcomeSchema,
   optionalInvocationIssueSchema,
   optionalLocalIssueSchema,
-  invocationIssueSchema,
-  localIssueSchema,
-  previewIssueSchema,
+  type InvocationIssue,
 } from "./outcome.js";
-import { regionOverlapResultSchema } from "./region.js";
+import { regionOverlapResultSchema, type RegionOverlap } from "./region.js";
 
 const regionFields = {
   overlaps: z.array(regionOverlapResultSchema).min(1).readonly().exactOptional(),
@@ -39,162 +36,147 @@ const bindFields = {
   target: z.string().min(1).exactOptional(),
   ...regionFields,
 };
-const amendFields = {
-  target: z.string().exactOptional(),
-  changedSections: z.array(z.string()).min(1).readonly().exactOptional(),
-  gatesChanged: z.literal(true).exactOptional(),
-  afterChanged: z.literal(true).exactOptional(),
-  ...regionFields,
-};
-const reviewFields = {
-  ...reviewAdmissionValueSchema.unwrap().shape,
-  placement: placementSchema.exactOptional(),
-  continuation: continuationReportSchema.exactOptional(),
-};
-const bindValueSchema = z.strictObject(bindFields).readonly();
-const amendValueSchema = z.strictObject(amendFields).readonly();
-export type BindValue = z.output<typeof bindValueSchema> & Readonly<{ kei: Kei }>;
-export type AmendValue = z.output<typeof amendValueSchema>;
 const localRecoveries = { recoverySnapshots: z.array(snapshotIdSchema).min(1).readonly().exactOptional() };
 export const bindNormalOutcomeSchema = acceptedOutcomeSchema(
   { ...bindFields, ...localRecoveries },
   optionalLocalIssueSchema,
 );
-const bindOutcomes = operationOutcomeSchema(
-  bindFields,
-  z.union([
-    z
-      .strictObject({
-        kind: z.enum([
-          "contract-exists",
-          "invalid-after",
-          "unknown-prerequisite",
-          "invalid-target",
-          "target-missing",
-          "unborn-head",
-          "target-contract-self",
-          "fork-source-missing",
-          "fork-source-unavailable",
-          "fork-source-moved",
-        ]),
-      })
-      .readonly(),
-    targetLifecycleReasonSchema,
-    targetWorkspaceReasonSchema,
-    declarationReasonSchema,
-  ]),
-  localIssueSchema,
-);
-export const bindOutcomeSchema = z.union([
-  bindOutcomes.options[0].unwrap().extend(localRecoveries).readonly(),
-  bindOutcomes.options[1].unwrap().omit({ contractId: true }).readonly(),
-  ...retrySchema.options,
-]);
-export const amendOutcomeSchema = operationOutcomeSchema(
-  { ...amendFields, ...localRecoveries },
-  z.union([
-    activeReasonSchema,
-    z
-      .strictObject({
-        kind: z.enum([
-          "terms-moved",
-          "unknown-prerequisite",
-          "cyclic-prerequisite",
-          "cyclic-target",
-          "invalid-target",
-          "target-missing",
-        ]),
-      })
-      .readonly(),
-    targetLifecycleReasonSchema,
-    declarationReasonSchema,
-    targetWorkspaceReasonSchema,
-  ]),
-  localIssueSchema,
-);
-const previewRefusalSchema = z.union([activeReasonSchema, targetLifecycleReasonSchema, declarationReasonSchema]);
-const deliveredValueSchema = deliveryIdentitySchema
-  .unwrap()
-  .extend({
-    placement: z
-      .union([placedSchema.unwrap().omit({ integration: true }).readonly(), placementStopSchema])
-      .exactOptional(),
-    continuation: continuationReportSchema.exactOptional(),
-  })
-  .readonly();
-export const deliverySchema = deliveredValueSchema.nullable();
-export type Delivery = z.output<typeof deliveredValueSchema>;
 
-export const deliverOutcomeSchema = z.union([
-  operationOutcomeSchema(
-    deliveredValueSchema.unwrap().shape,
-    z.union([
-      previewRefusalSchema,
-      preparationReasonSchema,
-      z.strictObject({ kind: z.literal("merge-state-present"), worktreePath: z.string().min(1) }).readonly(),
-    ]),
-    invocationIssueSchema,
-  ),
-  handoffOutcomeSchema,
-]);
-const verifyOutcomes = operationOutcomeSchema(
-  { ...verifyValueSchema.unwrap().shape, continuation: continuationReportSchema.exactOptional() },
-  z.union([
-    previewRefusalSchema,
-    preparationReasonSchema,
-    z
-      .strictObject({ kind: z.literal("verification-index-out-of-range"), total: z.number().int().nonnegative() })
-      .readonly(),
-  ]),
-  invocationIssueSchema,
-);
+type RecoverySnapshot = Readonly<{ contractId?: ContractId; snapshot: SnapshotId }>;
+type AcceptedOutcome<Fields, Issues = InvocationIssue> = Readonly<{
+  kind: "accepted";
+  contractId: ContractId;
+  issues?: readonly Issues[];
+}> &
+  Fields;
+type RefusedOutcome<Reason> = Readonly<{ kind: "refused"; contractId: ContractId; reason: Reason }>;
+type LocalRefusedOutcome<Reason> = Readonly<{ kind: "refused"; reason: Reason }>;
+type RetryOutcome = Retry & Readonly<{ contractId: ContractId }>;
+type LocalIssue = Exclude<InvocationIssue, { kind: "worktree-follow-retained" }>;
+
+type RegionFields = Readonly<{ overlaps?: readonly RegionOverlap[]; overlapError?: string }>;
+type BindFields = RegionFields & Readonly<{ worktreePath?: string; target?: string }>;
+type AmendFields = RegionFields &
+  Readonly<{
+    target?: string;
+    changedSections?: readonly string[];
+    gatesChanged?: true;
+    afterChanged?: true;
+  }>;
+export type BindValue = BindFields & Readonly<{ kei: Kei }>;
+export type AmendValue = AmendFields;
+
+type PreviewRefusal = ActiveReason | TargetLifecycleReason | DeclarationReason;
+type BindRefusal =
+  | Readonly<{
+      kind:
+        | "contract-exists"
+        | "invalid-after"
+        | "unknown-prerequisite"
+        | "invalid-target"
+        | "target-missing"
+        | "unborn-head"
+        | "target-contract-self"
+        | "fork-source-missing"
+        | "fork-source-unavailable"
+        | "fork-source-moved";
+    }>
+  | TargetLifecycleReason
+  | TargetWorkspaceReason
+  | DeclarationReason;
+type AmendRefusal =
+  | ActiveReason
+  | Readonly<{
+      kind:
+        | "terms-moved"
+        | "unknown-prerequisite"
+        | "cyclic-prerequisite"
+        | "cyclic-target"
+        | "invalid-target"
+        | "target-missing";
+    }>
+  | TargetLifecycleReason
+  | DeclarationReason
+  | TargetWorkspaceReason;
+
+export type BindOutcome =
+  | (AcceptedOutcome<BindFields & Readonly<{ recoverySnapshots?: readonly SnapshotId[] }>, LocalIssue> &
+      Readonly<{ kei: Kei }>)
+  | LocalRefusedOutcome<BindRefusal>
+  | Retry;
+export type AmendOutcome =
+  | AcceptedOutcome<AmendFields & Readonly<{ recoverySnapshots?: readonly SnapshotId[] }>, LocalIssue>
+  | RefusedOutcome<AmendRefusal>
+  | RetryOutcome;
+
+export type Delivery = DeliveryIdentity &
+  Readonly<{
+    placement?: Omit<Placed, "integration"> | CompactPlacementStop;
+    continuation?: ContinuationReport;
+  }>;
+
+export type DeliverOutcome =
+  | AcceptedOutcome<Delivery & Readonly<{ recoverySnapshots?: readonly RecoverySnapshot[] }>>
+  | RefusedOutcome<PreviewRefusal | PreparationReason | Readonly<{ kind: "merge-state-present"; worktreePath: string }>>
+  | RetryOutcome
+  | Readonly<{
+      kind: "handoff";
+      contractId: ContractId;
+      worktreePath: string;
+      targetHead: SnapshotId;
+      conflictPaths: readonly string[];
+      handoffBase: SnapshotId;
+    }>;
+
 export const verifyNormalOutcomeSchema = acceptedOutcomeSchema(
   { ...verifyNormalValueSchema.unwrap().shape, continuation: continuationNormalReportSchema.exactOptional() },
   optionalInvocationIssueSchema,
 );
-export const verifyOutcomeSchema = z.union([verifyOutcomes.options[0], verifyOutcomes.options[1]]);
-export const reviewOutcomeSchema = operationOutcomeSchema(
-  reviewFields,
-  z.union([
-    activeReasonSchema,
-    worktreeMissingReasonSchema,
-    z
-      .strictObject({ kind: z.literal("dirty-submodules"), paths: z.array(z.string().min(1)).min(1).readonly() })
-      .readonly(),
-  ]),
-  invocationIssueSchema,
-);
-export const arcOutcomeSchema = operationOutcomeSchema(
-  { chapter: z.number().int().positive(), ...localRecoveries },
-  activeReasonSchema,
-  localIssueSchema,
-);
-export const abandonOutcomeSchema = operationOutcomeSchema(localRecoveries, activeReasonSchema, localIssueSchema);
-const previewIssues = { issues: z.array(previewIssueSchema).min(1).readonly().exactOptional() };
-export const deliveryPreviewOutcomeSchema = z.union([
-  deliveryPreviewReportSchema.options[0].unwrap().extend(previewIssues).readonly(),
-  deliveryPreviewReportSchema.options[1].unwrap().extend(previewIssues).readonly(),
-  z
-    .strictObject({
-      kind: z.literal("refused"),
-      contractId: contractIdSchema,
-      reason: previewRefusalSchema,
-    })
-    .readonly(),
-]);
 
-export type BindOutcome =
-  z.output<typeof bindOutcomeSchema> extends infer Answer
-    ? Answer extends { kind: "accepted" }
-      ? Answer & Readonly<{ kei: Kei }>
-      : Answer
-    : never;
-export type AmendOutcome = z.output<typeof amendOutcomeSchema>;
-export type DeliverOutcome = z.output<typeof deliverOutcomeSchema>;
-export type VerifyOutcome = z.output<typeof verifyOutcomeSchema>;
-export type ReviewOutcome = z.output<typeof reviewOutcomeSchema>;
-export type ArcOutcome = z.output<typeof arcOutcomeSchema>;
-export type AbandonOutcome = z.output<typeof abandonOutcomeSchema>;
-export type DeliveryPreviewOutcome = z.output<typeof deliveryPreviewOutcomeSchema>;
+type VerifyValueFields = Readonly<{
+  snapshot: SnapshotId;
+  checks: readonly VerificationCheck[];
+  placement?: Placement;
+  continuation?: ContinuationReport;
+}>;
+export type VerifyOutcome =
+  | AcceptedOutcome<VerifyValueFields & Readonly<{ recoverySnapshots?: readonly RecoverySnapshot[] }>>
+  | RefusedOutcome<
+      PreviewRefusal | PreparationReason | Readonly<{ kind: "verification-index-out-of-range"; total: number }>
+    >;
+
+type ReviewFields = ReviewAdmissionValue & Readonly<{ placement?: Placement; continuation?: ContinuationReport }>;
+export type ReviewOutcome =
+  | AcceptedOutcome<ReviewFields & Readonly<{ recoverySnapshots?: readonly RecoverySnapshot[] }>>
+  | RefusedOutcome<
+      ActiveReason | WorktreeMissingReason | Readonly<{ kind: "dirty-submodules"; paths: readonly string[] }>
+    >
+  | RetryOutcome;
+
+export type ArcOutcome =
+  | AcceptedOutcome<Readonly<{ chapter: number; recoverySnapshots?: readonly SnapshotId[] }>, LocalIssue>
+  | RefusedOutcome<ActiveReason>
+  | RetryOutcome;
+
+export type AbandonOutcome =
+  | AcceptedOutcome<Readonly<{ recoverySnapshots?: readonly SnapshotId[] }>, LocalIssue>
+  | RefusedOutcome<ActiveReason>
+  | RetryOutcome;
+
+type PreviewIssue = Readonly<{
+  kind: "diagnostic";
+  severity: "required" | "optional";
+  diagnostic: string;
+  snapshot?: SnapshotId;
+  requirement?: string;
+  index?: number;
+  name?: string;
+  path?: string;
+}>;
+export type DeliveryPreviewOutcome =
+  | (Extract<DeliveryPreviewReport, { kind: "ready" }> & Readonly<{ issues?: readonly PreviewIssue[] }>)
+  | (Extract<DeliveryPreviewReport, { kind: "blocked" }> & Readonly<{ issues?: readonly PreviewIssue[] }>)
+  | Readonly<{ kind: "refused"; contractId: ContractId; reason: PreviewRefusal }>;
+
 export type MutationObservation = Readonly<{ observe?: ExecutionObserver }>;
 export type DeliveryPreviewInput = Readonly<{ includeDirty?: boolean; showDiff?: boolean; signal?: AbortSignal }>;

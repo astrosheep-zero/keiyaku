@@ -1,7 +1,7 @@
 import { KeiyakuError } from "../errors.js";
 import { isMap, parseDocument, stringify } from "yaml";
 import { z } from "zod";
-import { debtIdSchema, canonicalDebtId, type DebtId } from "./identity.js";
+import { canonicalDebtId, type DebtId } from "./identity.js";
 
 export const debtNonblankTextSchema = z.string().refine((value) => value.trim() !== "");
 export const debtStateSchema = z.enum(["open", "done", "drop"]);
@@ -13,20 +13,17 @@ export type DebtState = z.infer<typeof debtStateSchema>;
 export function debtLifecycle(state: DebtState): "active" | "settled" {
   return state === "open" ? "active" : "settled";
 }
-export const debtDocumentSchema = z
-  .strictObject({
-    id: debtIdSchema,
-    title: z.string(),
-    state: debtStateSchema,
-    priority: debtPrioritySchema,
-    needs: z.array(debtIdSchema).readonly(),
-    note: z.string(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-    body: z.string(),
-  })
-  .readonly();
-export type DebtDocument = z.output<typeof debtDocumentSchema>;
+export type DebtDocument = Readonly<{
+  id: DebtId;
+  title: string;
+  state: DebtState;
+  priority: DebtPriority;
+  needs: readonly DebtId[];
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+  body: string;
+}>;
 export type DebtCreationDocument = Omit<DebtDocument, "id" | "createdAt" | "updatedAt">;
 
 export class DebtAuthorityCorruptionError extends KeiyakuError {

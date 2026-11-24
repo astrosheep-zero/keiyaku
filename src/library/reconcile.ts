@@ -1,9 +1,7 @@
 /** @architectureCompositionRoot */
-import { z } from "zod";
 import { projectContractWorktree } from "../contract-worktree.js";
 import type { ContractId, ContractState } from "../core/facts/types.js";
 import type { WorktreeHooks } from "../git/hooks.js";
-import { contractIdSchema } from "../git/identity.js";
 import { observeContractJournals } from "../git/observe.js";
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
 import { cleanupTerminalContract, repairContractEffects, type ReconcileResult } from "../git/reconcile.js";
@@ -21,53 +19,31 @@ import {
 import type { InvocationAccumulator } from "./invocation.js";
 import {
   invocationIssues,
-  meaningfulEffectSchema,
-  reconcilePublicIssueSchema,
   type InvocationEffect,
+  type InvocationIssue,
+  type MovementEffect,
   withOutcomeReceipt,
   project,
 } from "./outcome.js";
-export { reconcileLagScope, reconcileLagIsFailure, reconciliationLagSchema } from "./outcome.js";
+export { reconcileLagScope, reconcileLagIsFailure } from "./outcome.js";
 export type { ReconcileLagScope } from "./outcome.js";
 
-const reconcileEffectSchema = z
-  .union([
-    meaningfulEffectSchema.options[0],
-    meaningfulEffectSchema.options[2],
-    meaningfulEffectSchema.options[3],
-    meaningfulEffectSchema.options[4],
-    meaningfulEffectSchema.options[5],
-  ])
-  .meta({ id: "reconcileEffect" });
-
-const contractReconcileSchema = z
-  .strictObject({
-    contractId: contractIdSchema,
-    effects: z.array(reconcileEffectSchema).min(1).readonly().exactOptional(),
-    issues: z.array(reconcilePublicIssueSchema).min(1).readonly().exactOptional(),
-  })
-  .readonly();
-export const reconcileCompletionSchema = z.union([
-  contractReconcileSchema
-    .unwrap()
-    .extend({ kind: z.literal("contract") })
-    .readonly(),
-  z.strictObject({ kind: z.literal("missing"), contractId: contractIdSchema }).readonly(),
-]);
-export const repoReconcileReportSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("world"),
-      contracts: z.array(contractReconcileSchema).min(1).readonly().exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("world-observation-failed"), diagnostic: z.string() }).readonly(),
-]);
-export const reconcileResultSchema = z.union([reconcileCompletionSchema, repoReconcileReportSchema]);
-export type MeaningfulEffect = z.output<typeof reconcileEffectSchema>;
-export type ReconcileCompletion = z.output<typeof reconcileCompletionSchema>;
-export type RepoContractReconcileReport = z.output<typeof contractReconcileSchema>;
-export type RepoReconcileReport = z.output<typeof repoReconcileReportSchema>;
+export type MeaningfulEffect = Exclude<MovementEffect, { kind: "worktree-followed" }>;
+type ReconcilePublicIssue = Exclude<
+  InvocationIssue,
+  { kind: "execution-stopped" } | { kind: "worktree-follow-retained" }
+>;
+export type RepoContractReconcileReport = Readonly<{
+  contractId: ContractId;
+  effects?: readonly MeaningfulEffect[];
+  issues?: readonly ReconcilePublicIssue[];
+}>;
+export type ReconcileCompletion =
+  | (RepoContractReconcileReport & Readonly<{ kind: "contract" }>)
+  | Readonly<{ kind: "missing"; contractId: ContractId }>;
+export type RepoReconcileReport =
+  | Readonly<{ kind: "world"; contracts?: readonly RepoContractReconcileReport[] }>
+  | Readonly<{ kind: "world-observation-failed"; diagnostic: string }>;
 
 type ReconcileOptions = Readonly<{
   scope: RepositoryScope;

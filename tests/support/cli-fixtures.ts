@@ -1,15 +1,14 @@
 import { Writable } from "node:stream";
 import { contractId } from "../../src/core/facts/types.js";
-import type { z } from "zod";
 import type {
-  bindOutcomeSchema,
-  amendOutcomeSchema,
-  arcOutcomeSchema,
-  abandonOutcomeSchema,
-  deliverOutcomeSchema,
-  verifyOutcomeSchema,
-  reviewOutcomeSchema,
-  deliveryPreviewOutcomeSchema,
+  AmendOutcome,
+  AbandonOutcome,
+  ArcOutcome,
+  BindOutcome,
+  DeliverOutcome,
+  DeliveryPreviewOutcome,
+  ReviewOutcome,
+  VerifyOutcome,
 } from "../../src/library/contract-outcomes.js";
 import { parseArgv } from "../../src/cli/parse.js";
 import { runCliCommand, type CliRuntimeInput } from "../../src/cli/runtime.js";
@@ -50,14 +49,14 @@ export async function cliJson<Value = unknown>(
 }
 
 type AcceptedByOperation = {
-  bind: Extract<z.output<typeof bindOutcomeSchema>, { kind: "accepted" }>;
-  amend: Extract<z.output<typeof amendOutcomeSchema>, { kind: "accepted" }>;
-  arc: Extract<z.output<typeof arcOutcomeSchema>, { kind: "accepted" }>;
-  abandon: Extract<z.output<typeof abandonOutcomeSchema>, { kind: "accepted" }>;
-  deliver: Extract<z.output<typeof deliverOutcomeSchema>, { kind: "accepted" }>;
-  verify: Extract<z.output<typeof verifyOutcomeSchema>, { kind: "accepted" }>;
-  review: Extract<z.output<typeof reviewOutcomeSchema>, { kind: "accepted" }>;
-  "deliver-preview": Extract<z.output<typeof deliveryPreviewOutcomeSchema>, { kind: "ready" }>;
+  bind: Omit<Extract<BindOutcome, { kind: "accepted" }>, "kei">;
+  amend: Extract<AmendOutcome, { kind: "accepted" }>;
+  arc: Extract<ArcOutcome, { kind: "accepted" }>;
+  abandon: Extract<AbandonOutcome, { kind: "accepted" }>;
+  deliver: Extract<DeliverOutcome, { kind: "accepted" }>;
+  verify: Extract<VerifyOutcome, { kind: "accepted" }>;
+  review: Extract<ReviewOutcome, { kind: "accepted" }>;
+  "deliver-preview": Extract<DeliveryPreviewOutcome, { kind: "ready" }>;
 };
 
 /** Operation selects the native type only; fields are the receipt, never a compatibility envelope. */

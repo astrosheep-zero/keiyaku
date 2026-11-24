@@ -64,11 +64,7 @@ export const debtListSchema = z
     more: z.literal(true).exactOptional(),
   })
   .readonly();
-export const debtCatalogueSchema = z.union([
-  debtListSchema,
-  z.strictObject({ kind: z.literal("debt-catalogue"), absent: z.literal(true) }).readonly(),
-]);
-export type DebtCatalogue = z.output<typeof debtCatalogueSchema>;
+export type DebtCatalogue = z.output<typeof debtListSchema> | Readonly<{ kind: "debt-catalogue"; absent: true }>;
 export type DebtList = z.output<typeof debtListSchema>;
 export type DebtReadyList = DebtReadPage<ReadyDebtRow>;
 export type BlockedDebtList = DebtReadPage<BlockedDebtRow>;

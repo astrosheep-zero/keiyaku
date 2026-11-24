@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { Preparation } from "../core/decide.js";
 import { AuthorityCorruptionError } from "../core/facts/errors.js";
 import type { ChangeId, ContractCoordinates, SnapshotId } from "../core/facts/types.js";
@@ -388,15 +387,12 @@ async function deliverySnapshotAvailability(
   return "available";
 }
 
-export const deliveryDiffScopeSchema = z
-  .object({
-    filesChanged: z.number().int(),
-    insertions: z.number().int(),
-    deletions: z.number().int(),
-    paths: z.array(z.string()).readonly().exactOptional(),
-  })
-  .strict();
-type DeliveryDiffScope = z.infer<typeof deliveryDiffScopeSchema>;
+export type DeliveryDiffScope = Readonly<{
+  filesChanged: number;
+  insertions: number;
+  deletions: number;
+  paths?: readonly string[];
+}>;
 
 export async function readDeliveryScope(
   repository: GitRepository,

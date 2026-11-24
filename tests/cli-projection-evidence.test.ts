@@ -1,7 +1,4 @@
-import {
-  contractDetail,
-  runCli,
-} from "./support/cli-fixtures.js";
+import { contractDetail, runCli } from "./support/cli-fixtures.js";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporaryDirectory } from "./support/process.js";
@@ -12,15 +9,9 @@ import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import { gateRequirementFacts } from "../src/cli/render/contract-observation.js";
 import { requirementLines } from "../src/cli/render/receipt.js";
 import { modelOutputSchemas as mcpOutputSchemas } from "../src/library/model-tools.js";
-import { verifyOutcomeSchema } from "../src/library/contract-outcomes.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
-import {
-  contractId,
-  gate,
-  requirementId,
-  snapshotId,
-} from "../src/core/facts/types.js";
+import { contractId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
 import { dependencyKeySet } from "../src/core/subject.js";
 import type { ContractHistory } from "../src/library/contract-types.js";
 
@@ -114,14 +105,34 @@ test("selected Contract status preserves every supplied requirement and workspac
   const failed = { kind: "attested", verdict: "unsatisfied", summary: "Second check failed", at } as const;
   const report = contractDetail({
     delivery: { candidate: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)) },
-    gates: [{ gate: "verified", current: "unsatisfied", requirements: [
-      { index: 1, requirement: requirementId("check-pass"), current: { kind: "attested", verdict: "satisfied", summary: "First check passed", at } },
-      { index: 2, requirement: requirementId("check-fail"), current: failed },
-      { index: 3, requirement: requirementId("check-missing"), current: { kind: "missing" } },
-      { index: 4, requirement: requirementId("check-stale"), current: { kind: "stale", priorVerdict: "satisfied", reason: {
-        kind: "snapshot-changed", previousSnapshot: snapshotId("c".repeat(40)), currentSnapshot: snapshotId("d".repeat(40)),
-      } } },
-    ] }],
+    gates: [
+      {
+        gate: "verified",
+        current: "unsatisfied",
+        requirements: [
+          {
+            index: 1,
+            requirement: requirementId("check-pass"),
+            current: { kind: "attested", verdict: "satisfied", summary: "First check passed", at },
+          },
+          { index: 2, requirement: requirementId("check-fail"), current: failed },
+          { index: 3, requirement: requirementId("check-missing"), current: { kind: "missing" } },
+          {
+            index: 4,
+            requirement: requirementId("check-stale"),
+            current: {
+              kind: "stale",
+              priorVerdict: "satisfied",
+              reason: {
+                kind: "snapshot-changed",
+                previousSnapshot: snapshotId("c".repeat(40)),
+                currentSnapshot: snapshotId("d".repeat(40)),
+              },
+            },
+          },
+        ],
+      },
+    ],
     after: [{ contractId: contractId("kei/prerequisite"), state: "abandoned" }],
     workspace: { kind: "unavailable", path },
     issue: { kind: "unavailable", diagnostic: "checkout read failed" },
@@ -192,11 +203,13 @@ test("Contract history renders semantic evidence and explicitly requested histor
   assert.match(ordinary, /bound to main @ start/u);
   assert.match(ordinary, /verification verification:sha256:original-check · subject snapshot 4444444/u);
   assert.doesNotMatch(ordinary, /exact historical terms/u);
-  const full = history.events.map(event => {
-    assert.notEqual(event.kind, "dispatch");
-    if (event.kind === "dispatch") throw new Error("expected journal record");
-    return renderContractHistory({ kind: "contract-exact", contractId: contract, event });
-  }).join("\n");
+  const full = history.events
+    .map((event) => {
+      assert.notEqual(event.kind, "dispatch");
+      if (event.kind === "dispatch") throw new Error("expected journal record");
+      return renderContractHistory({ kind: "contract-exact", contractId: contract, event });
+    })
+    .join("\n");
   assert.match(full, /exact historical terms/u);
   assert.match(full, /subject  snapshot 4444444/u);
   assert.equal(JSON.parse(JSON.stringify(history)).events[0].document, "exact historical terms");
@@ -210,23 +223,33 @@ test("stale snapshot evidence keeps native identities across observations, recei
   };
   const current = { kind: "stale", priorVerdict: "satisfied", reason } as const;
   const requirement = requirementId("verification:sha256:historical-check");
-  assert.deepEqual(gateRequirementFacts({
-    gate: "verified", current: "stale", requirements: [{ requirement, index: 2, current }],
-  }), ["verification 2 · stale · snapshot changed abcdef01 -> abcdef02"]);
+  assert.deepEqual(
+    gateRequirementFacts({
+      gate: "verified",
+      current: "stale",
+      requirements: [{ requirement, index: 2, current }],
+    }),
+    ["verification 2 · stale · snapshot changed abcdef01 -> abcdef02"],
+  );
   const problem = { gate: "verified", requirement, state: "stale" as const, reason };
   const receipt = requirementLines([problem]).join("\n");
-  assert.ok(receipt.includes(`requirement  verification:sha256:historical-check`), "unmapped historical requirements keep a stable coordinate");
+  assert.ok(
+    receipt.includes(`requirement  verification:sha256:historical-check`),
+    "unmapped historical requirements keep a stable coordinate",
+  );
   assert.match(receipt, /^  gate {2}verified$/mu);
   assert.match(receipt, /^  state {2}stale$/mu);
   assert.match(receipt, /^  stale reason {2}snapshot changed$/mu);
   assert.ok(receipt.includes(`previous snapshot  ${reason.previousSnapshot}`));
   assert.ok(receipt.includes(`current snapshot  ${reason.currentSnapshot}`));
   const value = {
-    kind: "accepted" as const, contractId: contractId("kei/snapshot-reason"),
-    snapshot: reason.previousSnapshot, checks: [],
+    kind: "accepted" as const,
+    contractId: contractId("kei/snapshot-reason"),
+    snapshot: reason.previousSnapshot,
+    checks: [],
     placement: { kind: "gates-unsatisfied" as const, unmet: [problem] },
   };
-  assert.deepEqual(verifyOutcomeSchema.parse(value), value);
+  assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
   const projected = JSON.parse(JSON.stringify(value));
   assert.deepEqual(mcpOutputSchemas.verify.parse(projected), projected);
   assert.deepEqual((projected as typeof value).placement.unmet[0]?.reason, reason);

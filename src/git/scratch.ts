@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { createHash, randomBytes } from "node:crypto";
 import { realpath, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,11 +29,7 @@ type CollectableScratchWorktree = Readonly<{
   release(): void;
 }>;
 
-export const worktreeLeakSchema = z
-  .object({ path: z.string().exactOptional(), diagnostic: z.string() })
-  .strict()
-  .readonly();
-export type WorktreeLeak = z.infer<typeof worktreeLeakSchema>;
+export type WorktreeLeak = Readonly<{ path?: string; diagnostic: string }>;
 
 export class ScratchMaterializationError extends Error {
   readonly leak: WorktreeLeak;

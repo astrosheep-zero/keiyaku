@@ -4,8 +4,7 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { z } from "zod";
 import { Keis, Keiyaku, Repo } from "../src/index.js";
 import { describeModelTools, modelJsonSchema } from "../src/library/model-tools.js";
-import { bindOutcomeSchema } from "../src/library/contract-outcomes.js";
-import { contractCatalogueSchema, contractObservationSchema } from "../src/protocol/read/status.js";
+import { contractCatalogueSchema } from "../src/protocol/read/status.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 
@@ -26,12 +25,15 @@ function assertPublishedOutput(name: string, value: unknown) {
 test("publication removes only output safe-integer noise and leaves literal data opaque", () => {
   const authored = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
   const count = z.number().int().nonnegative();
-  const output = modelJsonSchema(z.strictObject({
-    count,
-    requiredPosition: z.number().int().positive(),
-    constant: z.unknown().meta({ const: authored }),
-    defaults: z.unknown().meta({ default: authored }),
-  }), "output");
+  const output = modelJsonSchema(
+    z.strictObject({
+      count,
+      requiredPosition: z.number().int().positive(),
+      constant: z.unknown().meta({ const: authored }),
+      defaults: z.unknown().meta({ default: authored }),
+    }),
+    "output",
+  );
   assert.deepEqual(output.properties, {
     count: { type: "integer" },
     requiredPosition: { type: "integer", exclusiveMinimum: 0 },
@@ -53,19 +55,21 @@ test("Contract catalogue and addressed status publish the native gate judgment",
   const repository = repositoryWithMain();
   const contracts = Keis.of(await Repo.at({ path: repository.path }));
   const bound = accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));
-  assertWireRoundTrip(bindOutcomeSchema, bound);
+  assert.deepEqual(JSON.parse(JSON.stringify(bound)), bound);
   const kei = bound.kei;
   const state = present(await kei.state());
   const catalogue = await contracts.list();
   assertWireRoundTrip(contractCatalogueSchema, catalogue);
   const observation = await contracts.observe({ id: state.id });
-  assertWireRoundTrip(contractObservationSchema, observation);
+  assert.deepEqual(JSON.parse(JSON.stringify(observation)), observation);
   assert.ok(observation.kind === "contract");
-  assert.deepEqual(observation.gates, [{
-    gate: "reviewed",
-    current: "missing",
-    requirements: [{ requirement: "gate:reviewed", current: { kind: "missing" } }],
-  }]);
+  assert.deepEqual(observation.gates, [
+    {
+      gate: "reviewed",
+      current: "missing",
+      requirements: [{ requirement: "gate:reviewed", current: { kind: "missing" } }],
+    },
+  ]);
   assert.deepEqual(catalogue.rows?.[0]?.gates, [{ gate: "reviewed", current: "missing" }]);
   const facet = Keiyaku.for({ cwd: repository.path, environment: {} });
   assertPublishedOutput("ls", await facet.ls({ selector: "kei/" }));

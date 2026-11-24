@@ -158,17 +158,12 @@ export const contractDetailSchema = z
   .readonly();
 export type ContractDetail = z.output<typeof contractDetailSchema>;
 
-export const contractObservationSchema = z.union([
-  z.strictObject({ kind: z.literal("missing"), id: contractIdSchema }).readonly(),
-  contractDetailSchema,
-]);
-
 export type ContractGate = z.output<typeof gateReportSchema>;
 export type ContractGateCurrent = z.output<typeof gateCurrentSchema>;
 export type ContractGateReport = z.output<typeof statusGateSchema>;
 export type { ContractWorkspaceObservation };
 export type ContractAfterEdge = NonNullable<ContractDetail["after"]>[number];
-export type ContractObservation = z.output<typeof contractObservationSchema>;
+export type ContractObservation = Readonly<{ kind: "missing"; id: ContractId }> | ContractDetail;
 
 export type ContractMembership = Pick<ContractDetail, "id" | "phase" | "workspace">;
 

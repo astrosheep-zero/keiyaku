@@ -6,8 +6,8 @@ import { reconcileDependentWorktree } from "../git/reconcile.js";
 import { worktreePath } from "../git/workspace.js";
 import {
   completeCandidate,
-  placementStopSchema,
   normalContinuationStopSchema,
+  type CompactPlacementStop,
   type Placed,
   type Placement,
 } from "../protocol/completion.js";
@@ -30,8 +30,10 @@ function continuationSchema<Stop extends z.ZodType>(stop: Stop) {
     .readonly();
 }
 export const continuationNormalReportSchema = continuationSchema(normalContinuationStopSchema);
-export const continuationReportSchema = continuationSchema(placementStopSchema);
-export type ContinuationReport = z.infer<typeof continuationReportSchema>;
+export type ContinuationReport = Readonly<{
+  claimed?: readonly ContractId[];
+  stopped?: readonly Readonly<{ contractId: ContractId; stop: CompactPlacementStop }>[];
+}>;
 
 function reverseDependents(world: Awaited<ReturnType<typeof observeActiveContractWorld>>) {
   const index = new Map<ContractId, ContractState[]>();

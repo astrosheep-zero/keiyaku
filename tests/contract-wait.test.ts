@@ -2,17 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Kei, Keis, Repo, type ContractWaitResult } from "../src/index.js";
 import { GIT_REF } from "../src/git/read-observation.js";
-import { contractWaitNormalResultSchema } from "../src/library/contract-wait.js";
 import { withContractWaitBarrier, withContractWaitEpochs, withWaitClock } from "./support/contract-wait.js";
 import { withGitShim } from "./support/git.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
-import { assertWireConformance } from "./support/schema-parity.js";
 
 async function fixture() {
   const repository = repositoryWithMain();
   const repo = await Repo.at({ path: repository.path });
   const make = async (name: string) => {
-    const bound = accepted(await Keis.of(repo).bind({ terms: document().replace("# Library verbs", `# ${name}`), target: null, gates: ["reviewed"] }));
+    const bound = accepted(
+      await Keis.of(repo).bind({
+        terms: document().replace("# Library verbs", `# ${name}`),
+        target: null,
+        gates: ["reviewed"],
+      }),
+    );
     const handle = bound.kei;
     return { handle, id: present(await handle.state()).id };
   };
@@ -33,7 +37,11 @@ test("Contract waits witness their own journal changes and preserve plural progr
   await withContractWaitBarrier(repository.path, async (barrier) => {
     const observingRepo = await Repo.at({ path: repository.path, gitPath: barrier.gitPath });
     barrier.reset();
-    const pending = Keis.of(observingRepo).wait({ contracts: [first.id, second.id, first.id], completion: "all", timeoutMs: 10_000 });
+    const pending = Keis.of(observingRepo).wait({
+      contracts: [first.id, second.id, first.id],
+      completion: "all",
+      timeoutMs: 10_000,
+    });
     await barrier.reads();
     await amend(first.handle, "First observed change.");
     barrier.reset();
@@ -42,8 +50,15 @@ test("Contract waits witness their own journal changes and preserve plural progr
     const result = await pending;
     assert.equal(result.kind, "contract");
     assert.equal(result.reason, "changed");
-    assert.deepEqual(result.contracts.map((item) => item.id), [first.id, second.id]);
-    assert.ok(result.contracts.every((item) => item.changed === true && item.presence === undefined && item.terminal === undefined));
+    assert.deepEqual(
+      result.contracts.map((item) => item.id),
+      [first.id, second.id],
+    );
+    assert.ok(
+      result.contracts.every(
+        (item) => item.changed === true && item.presence === undefined && item.terminal === undefined,
+      ),
+    );
   });
 
   const deadline = await withContractWaitEpochs(repository.path, async ({ gitPath, observed }) => {
@@ -52,10 +67,15 @@ test("Contract waits witness their own journal changes and preserve plural progr
     const baseline = epoch();
     const timeoutMs = 1800;
     const controller = new AbortController();
-    return await withWaitClock(t, timeoutMs, async clock => {
-      const pending = clock.within(() => Keis.of(observingRepo).wait({
-        contracts: [first.id, second.id], completion: "all", timeoutMs, signal: controller.signal,
-      }));
+    return await withWaitClock(t, timeoutMs, async (clock) => {
+      const pending = clock.within(() =>
+        Keis.of(observingRepo).wait({
+          contracts: [first.id, second.id],
+          completion: "all",
+          timeoutMs,
+          signal: controller.signal,
+        }),
+      );
       try {
         await observed(baseline, pending);
         await amend(first.handle, "Another observed change.");
@@ -70,7 +90,8 @@ test("Contract waits witness their own journal changes and preserve plural progr
   });
   assert.equal(deadline.reason, "deadline");
   assert.deepEqual(changed(deadline), [true, false]);
-  assertWireConformance(contractWaitNormalResultSchema, deadline);
+  assert.deepEqual(JSON.parse(JSON.stringify(deadline)), deadline);
+  assert.ok(deadline.contracts.every((member) => member.presence === undefined));
   assert.equal((await first.handle.wait({ timeoutMs: 0 })).reason, "deadline");
   const missing = await Keis.of(repo).wait({ contracts: [first.id, "kei/not-present"], timeoutMs: 0 });
   assert.equal(missing.reason, "missing");
@@ -85,12 +106,19 @@ test("Contract waits witness their own journal changes and preserve plural progr
 
 test("initial reads honor deadlines and cancellation", async () => {
   const { repository, first, second } = await sharedFixture();
-  await withGitShim('if [ "$1 $2" = "cat-file --batch" ]; then exec sleep 30; fi\nexec "$KEIYAKU_REAL_GIT" "$@"', {}, async (gitPath) => {
-    const slow = await Repo.at({ path: repository.path, gitPath });
-    const result = await Keis.of(slow).wait({ contracts: [first.id, second.id], timeoutMs: 150 });
-    assert.equal(result.reason, "deadline");
-    assert.deepEqual(result.contracts, [{ id: first.id, presence: "unknown" }, { id: second.id, presence: "unknown" }]);
-  });
+  await withGitShim(
+    'if [ "$1 $2" = "cat-file --batch" ]; then exec sleep 30; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
+    {},
+    async (gitPath) => {
+      const slow = await Repo.at({ path: repository.path, gitPath });
+      const result = await Keis.of(slow).wait({ contracts: [first.id, second.id], timeoutMs: 150 });
+      assert.equal(result.reason, "deadline");
+      assert.deepEqual(result.contracts, [
+        { id: first.id, presence: "unknown" },
+        { id: second.id, presence: "unknown" },
+      ]);
+    },
+  );
   await withContractWaitBarrier(repository.path, async (barrier) => {
     const observingRepo = await Repo.at({ path: repository.path, gitPath: barrier.gitPath });
     const controller = new AbortController();

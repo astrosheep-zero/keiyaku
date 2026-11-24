@@ -1,5 +1,4 @@
-import { z } from "zod";
-import { publicationFailedSchema } from "../git/admission.js";
+import type { PublicationFailed } from "../git/admission.js";
 import type { ContractReadView } from "../git/observe.js";
 import {
   appendPrivateStateSeatClose,
@@ -19,12 +18,7 @@ import type { ContractHead, ContractId } from "../core/facts/types.js";
 import type { Offer, TreeUpdate } from "../core/facts/offer.js";
 import type { AcceptedAdmission } from "./attempt.js";
 
-export const protocolTerminalSchema = z.union([
-  z.strictObject({ kind: z.literal("exhausted") }).readonly(),
-  z.strictObject({ kind: z.literal("collision") }).readonly(),
-  publicationFailedSchema,
-]);
-export type ProtocolTerminal = z.infer<typeof protocolTerminalSchema>;
+export type ProtocolTerminal = Readonly<{ kind: "exhausted" }> | Readonly<{ kind: "collision" }> | PublicationFailed;
 export type ProtocolResult<Refusal> =
   | AcceptedAdmission
   | Readonly<{ kind: "refused"; refusal: Refusal }>

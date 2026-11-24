@@ -16,7 +16,7 @@ import {
 } from "../core/facts/types.js";
 import { readPlaceRegister, type PlaceRegister } from "../workspace-place.js";
 import { runCreateHooks, worktreeHookLagSchema, type WorktreeHooks } from "./hooks.js";
-import { contractLocator, contractPhysicalName, gitObjectIdForSnapshot, snapshotIdSchema } from "./identity.js";
+import { contractLocator, contractPhysicalName, gitObjectIdForSnapshot } from "./identity.js";
 import { observeContractAt } from "./observe.js";
 import { GitPrivateStateSeatContentionError, withPrivateStatePublicationSeat } from "./private-state-seat.js";
 import { executeGit, GitPlumbingError, type GitRepository } from "./process.js";
@@ -33,7 +33,6 @@ import { removeCollectableScratchWorktrees } from "./scratch.js";
 import {
   acquireTargetPlacementFence,
   recoverTargetPlacement,
-  targetCheckoutEffectSchema,
   targetCheckoutLagSchema,
   targetWorkspaceLagSchema,
 } from "./target-placement.js";
@@ -48,44 +47,12 @@ import { followDependentManagedWorktree, retireConflictHandoff, worktreePath } f
 
 class WorktreeCustodyError extends Error {}
 
-export const reconcileEffectSchema = z.union([
-  z
-    .object({
-      kind: z.literal("worktree"),
-      path: z.string().refine((value) => value.trim() !== ""),
-      action: z.enum(["created", "removed", "unchanged"]),
-    })
-    .strict()
-    .readonly(),
-  z
-    .object({
-      kind: z.literal("worktree"),
-      path: z.string().refine((value) => value.trim() !== ""),
-      action: z.literal("followed"),
-      before: snapshotIdSchema,
-      after: snapshotIdSchema,
-    })
-    .strict()
-    .readonly(),
-  z
-    .object({
-      kind: z.literal("recovery-snapshot"),
-      snapshot: snapshotIdSchema,
-    })
-    .strict()
-    .readonly(),
-  targetCheckoutEffectSchema,
-  z
-    .object({
-      kind: z.literal("ref"),
-      name: z.string().refine((value) => value.trim() !== ""),
-      before: z.string().min(1).nullable(),
-      after: z.string().min(1).nullable(),
-    })
-    .strict()
-    .readonly(),
-]);
-export type Effect = z.infer<typeof reconcileEffectSchema>;
+export type Effect =
+  | Readonly<{ kind: "worktree"; path: string; action: "created" | "removed" | "unchanged" }>
+  | Readonly<{ kind: "worktree"; path: string; action: "followed"; before: SnapshotId; after: SnapshotId }>
+  | Readonly<{ kind: "recovery-snapshot"; snapshot: SnapshotId }>
+  | Readonly<{ kind: "target-checkout"; path: string; target: string }>
+  | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>;
 const reconcileFailureSchema = z
   .object({
     kind: z.literal("reconcile-failed"),

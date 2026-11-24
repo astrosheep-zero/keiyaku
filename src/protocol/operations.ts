@@ -2,7 +2,6 @@ import { boundedListLimit, type LifecycleSelection } from "../bounded-list.js";
 import type { DecideInput, OfferDecision } from "../core/decide.js";
 import type { ContractId, ContractState, DeliverData, DocumentKey } from "../core/facts/types.js";
 export {
-  deliverDataSchema,
   gateSchema,
   verdictSchema,
   candidateContentChangeSchema,
@@ -30,7 +29,6 @@ import {
 } from "./read/status.js";
 
 export { changeIdSchema, contractIdSchema, snapshotIdSchema } from "../git/identity.js";
-export { entryUlidSchema } from "./attempt.js";
 
 type OperationInput = Readonly<{
   scope: RepositoryScope;

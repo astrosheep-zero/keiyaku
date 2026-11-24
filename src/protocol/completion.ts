@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { ContractState } from "../core/facts/types.js";
+import type { ContractState, SnapshotId } from "../core/facts/types.js";
 import { snapshotIdSchema, contractIdSchema } from "../git/identity.js";
-import { deliveryDiffScopeSchema } from "../git/integration.js";
+import type { DeliveryDiffScope } from "../git/integration.js";
 import { requirementIdSchema, gateSchema, snapshotChangeSchema } from "./result-leaves.js";
 import type { GateReport } from "../core/facts/gate.js";
 import type { GitRepository } from "../git/process.js";
@@ -17,15 +17,15 @@ import {
 } from "./progress.js";
 import { timestamp } from "./operations.js";
 import {
-  activeReasonSchema,
-  targetLifecycleReasonSchema,
-  targetWorkspaceReasonSchema,
-  checkoutCollisionSchema,
-  integrationProblemSchema,
-  retrySchema,
   compactRetry,
   compactReason,
-  executionIssueSchema,
+  type ActiveReason,
+  type CheckoutCollision,
+  type ExecutionIssue,
+  type IntegrationProblem,
+  type Retry,
+  type TargetLifecycleReason,
+  type TargetWorkspaceReason,
 } from "./result-reasons.js";
 
 const MAX_REINTEGRATION_CYCLES = 3;
@@ -105,54 +105,42 @@ const normalPlacementReasonSchema = z.union([
     .strictObject({ kind: z.literal("gates-unsatisfied"), unmet: z.array(requirementProblemSchema).min(1).readonly() })
     .readonly(),
 ]);
-export const placementReasonSchema = z.union([
-  ...normalPlacementReasonSchema.options,
-  activeReasonSchema,
-  targetLifecycleReasonSchema,
-  targetWorkspaceReasonSchema,
-  z.strictObject({ kind: z.literal("target-missing") }).readonly(),
-  checkoutCollisionSchema,
-  ...integrationProblemSchema.options,
-]);
+export type PlacementReason =
+  | z.output<typeof normalPlacementReasonSchema>
+  | ActiveReason
+  | TargetLifecycleReason
+  | TargetWorkspaceReason
+  | Readonly<{ kind: "target-missing" }>
+  | CheckoutCollision
+  | IntegrationProblem;
 export const normalContinuationStopSchema = z.union([
   ...normalPlacementReasonSchema.options,
   z.strictObject({ kind: z.literal("physical-lag") }).readonly(),
 ]);
-export const placementStopSchema = z
-  .union([
-    ...placementReasonSchema.options,
-    ...retrySchema.options,
-    z.strictObject({ kind: z.literal("failed"), diagnostic: z.string().min(1) }).readonly(),
-    z
-      .strictObject({
-        kind: z.literal("target-content-identical"),
-        target: z.string().min(1),
-        expected: snapshotIdSchema,
-        observed: snapshotIdSchema,
-      })
-      .readonly(),
-    z
-      .strictObject({
-        kind: z.literal("target-moved"),
-        target: z.string().min(1),
-        integration: snapshotIdSchema,
-        observed: snapshotIdSchema.nullable(),
-      })
-      .readonly(),
-    executionIssueSchema,
-    normalContinuationStopSchema.options[3],
-  ])
-  .meta({ id: "contractStop" });
-export type PlacementReason = z.output<typeof placementReasonSchema>;
-export type CompactPlacementStop = z.output<typeof placementStopSchema>;
-export const compactScopeSchema = z
-  .strictObject({
-    filesChanged: z.number().int().positive().exactOptional(),
-    insertions: z.number().int().positive().exactOptional(),
-    deletions: z.number().int().positive().exactOptional(),
-    paths: z.array(z.string()).min(1).readonly().exactOptional(),
-  })
-  .readonly();
+export type CompactPlacementStop =
+  | PlacementReason
+  | Retry
+  | Readonly<{ kind: "failed"; diagnostic: string }>
+  | Readonly<{
+      kind: "target-content-identical";
+      target: string;
+      expected: SnapshotId;
+      observed: SnapshotId;
+    }>
+  | Readonly<{
+      kind: "target-moved";
+      target: string;
+      integration: SnapshotId;
+      observed: SnapshotId | null;
+    }>
+  | ExecutionIssue
+  | Readonly<{ kind: "physical-lag" }>;
+export type CompactScope = Readonly<{
+  filesChanged?: number;
+  insertions?: number;
+  deletions?: number;
+  paths?: readonly string[];
+}>;
 export const placedSchema = z
   .strictObject({
     kind: z.literal("placed"),
@@ -162,8 +150,7 @@ export const placedSchema = z
   })
   .readonly();
 export const normalPlacementSchema = z.union([placedSchema, ...normalPlacementReasonSchema.options]);
-export const placementSchema = z.union([placedSchema, placementStopSchema]);
-export type Placement = z.output<typeof placementSchema>;
+export type Placement = Placed | CompactPlacementStop;
 export type Placed = z.output<typeof placedSchema>;
 
 export function placementOutcome(stop: CompactPlacementStop | Pick<Placed, "kind">): "benign" | "retry" | "failed" {
@@ -199,7 +186,7 @@ export function placementOutcome(stop: CompactPlacementStop | Pick<Placed, "kind
   }
 }
 
-export function compactScope(scope: z.output<typeof deliveryDiffScopeSchema>): z.output<typeof compactScopeSchema> {
+export function compactScope(scope: DeliveryDiffScope): CompactScope {
   return {
     ...(scope.filesChanged === 0 ? {} : { filesChanged: scope.filesChanged }),
     ...(scope.insertions === 0 ? {} : { insertions: scope.insertions }),
