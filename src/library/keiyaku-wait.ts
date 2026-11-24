@@ -29,8 +29,13 @@ const akumaMember = z.union(
     member.unwrap().extend({ report: waitReportSchema.exactOptional() }).readonly(),
   ),
 );
-export const invocationWaitMemberSchema = z.union([contractMember, akumaMember]);
+const invocationWaitMemberSchema = z.union([contractMember, akumaMember]);
 export type InvocationWaitMember = z.output<typeof invocationWaitMemberSchema>;
+export type InvocationWaitResult = Readonly<{
+  kind: "wait";
+  members: readonly InvocationWaitMember[];
+  elapsedMs?: number;
+}>;
 const waitResult = z
   .strictObject({
     kind: z.literal("wait"),
@@ -38,8 +43,6 @@ const waitResult = z
     elapsedMs: z.number().int().nonnegative().exactOptional(),
   })
   .readonly();
-export const invocationWaitResultSchema = waitResult;
-export type InvocationWaitResult = z.output<typeof invocationWaitResultSchema>;
 
 const incompleteStates = ["running", "waiting"] as const;
 const failedStates = ["failed", "canceled", "missing", "unavailable"] as const;

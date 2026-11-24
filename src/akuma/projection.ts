@@ -1,29 +1,19 @@
 import { selectHistoryPage } from "../history.js";
 import { z } from "zod";
 import {
-  toolCallSchema,
-  toolResultSchema,
   fileChangeSchema,
   diffstatSchema,
   permissionRequestSchema,
+  type SearchScope,
   type ToolCall,
   type ToolResult,
 } from "./heart/activity-schema.js";
 import type { TimelineFact, TurnEndFact } from "./heart/index.js";
-import {
-  projectTell,
-  reportFactSchema,
-  reportFactWireSchema,
-  surveillanceFactSchema,
-  type TellDelivery,
-  type TellRow,
-} from "./heart/facts.js";
+import { projectTell, type ReportFactWire, type SurveillanceFact, type TellRow } from "./heart/facts.js";
 
-const nonblankTextSchema = z.string().refine((value) => value.trim() !== "");
 const countSchema = z.number().int().nonnegative();
 const timestampSchema = z.string().refine((value) => Number.isFinite(Date.parse(value)), "expected timestamp");
 const strictDiffstatSchema = diffstatSchema.strict().readonly();
-const [runCall, readCall, searchCall, changeCall, otherCall] = toolCallSchema.options;
 export const publicFileChangeSchema = fileChangeSchema
   .extend({
     diffstat: strictDiffstatSchema.exactOptional(),
@@ -31,170 +21,84 @@ export const publicFileChangeSchema = fileChangeSchema
   })
   .strict()
   .readonly();
-export const publicRunCallSchema = runCall.strict().readonly();
-// Historical public observations admit zero-based read positions.
-export const publicReadCallSchema = readCall
-  .extend({ offset: countSchema.exactOptional(), limit: countSchema.exactOptional() })
-  .strict()
-  .readonly();
-export const publicSearchCallSchema = searchCall
-  .extend({
-    scope: searchCall.shape.scope.unwrap().exactOptional(),
-    path: searchCall.shape.path.unwrap().exactOptional(),
-    glob: searchCall.shape.glob.unwrap().exactOptional(),
-  })
-  .strict()
-  .readonly();
-export const publicChangeCallSchema = changeCall
-  .extend({ changes: z.array(publicFileChangeSchema).readonly() })
-  .strict()
-  .readonly();
-const publicOtherCallSchema = otherCall
-  .omit({ display: true })
-  .extend({
-    input: z
-      .strictObject({ json: z.string(), truncated: z.literal(true).exactOptional() })
-      .readonly()
-      .exactOptional(),
-  })
-  .strict()
-  .readonly();
-const publicToolCallSchema = z.union([
-  publicRunCallSchema,
-  publicReadCallSchema,
-  publicSearchCallSchema,
-  publicChangeCallSchema,
-  publicOtherCallSchema,
-]);
-export const publicToolResultSchema = toolResultSchema
-  .extend({
-    message: toolResultSchema.shape.message.unwrap().exactOptional(),
-    output: toolResultSchema.shape.output.unwrap().exactOptional(),
-    exitCode: toolResultSchema.shape.exitCode.unwrap().exactOptional(),
-  })
-  .strict()
-  .readonly();
 export const publicPermissionRequestSchema = permissionRequestSchema
   .extend({ tool: permissionRequestSchema.shape.tool.unwrap().exactOptional() })
   .strict()
   .readonly();
-const turnRowSchema = z
-  .strictObject({
-    kind: z.literal("turn"),
-    sequence: countSchema,
-    bodySequence: countSchema,
-    at: timestampSchema,
-  })
-  .readonly();
-const callRowSchema = z
-  .strictObject({
-    kind: z.literal("call"),
-    sequence: countSchema,
-    turnSequence: countSchema,
-    at: timestampSchema,
-    text: z.string(),
-  })
-  .readonly();
-const permissionRowSchema = z
-  .strictObject({
-    kind: z.literal("permission"),
-    sequence: countSchema,
-    turnSequence: countSchema,
-    at: timestampSchema,
-    requests: z.array(publicPermissionRequestSchema).readonly(),
-    truncated: z.literal(true).exactOptional(),
-  })
-  .readonly();
-export const reportRowSchema = reportFactWireSchema;
-export const textRowSchema = (kind: "said" | "thought" | "note") =>
-  z
-    .strictObject({
-      kind: z.literal(kind),
-      sequence: countSchema,
-      turnSequence: countSchema,
-      at: timestampSchema,
-      text: z.string(),
-      truncated: z.literal(true).exactOptional(),
-    })
-    .readonly();
-const tellDeliverySchema = z
-  .strictObject({
-    deliveredAt: timestampSchema,
-    route: z.enum(["launch", "live"]),
-    turnSequence: countSchema,
-  })
-  .readonly() satisfies z.ZodType<TellDelivery>;
-export const tellRowSchema = z
-  .strictObject({
-    kind: z.literal("tell"),
-    sequence: countSchema,
-    at: timestampSchema,
-    tellId: nonblankTextSchema,
-    text: z.string(),
-    state: z.enum(["pending", "told"]),
-    deliveries: z.array(tellDeliverySchema).readonly(),
-  })
-  .readonly() satisfies z.ZodType<TellRow>;
-export const outcomeSchema = z.union([
-  z.strictObject({ kind: z.literal("answered"), answer: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("failed"), diagnostic: z.string() }).readonly(),
-  z.strictObject({ kind: z.literal("canceled") }).readonly(),
-]);
-export const outcomeRowSchema = z
-  .strictObject({
-    kind: z.literal("outcome"),
-    sequence: countSchema,
-    turnSequence: countSchema,
-    at: timestampSchema,
-    outcome: outcomeSchema,
-  })
-  .readonly();
-export const toolRowSchema = z
-  .strictObject({
-    kind: z.literal("tool"),
-    sequence: countSchema,
-    turnSequence: countSchema,
-    at: timestampSchema,
-    name: nonblankTextSchema,
-    call: publicToolCallSchema,
-    phase: z.enum(["started", "completed"]),
-    result: publicToolResultSchema.exactOptional(),
-    toolId: z.string(),
-    truncated: z.literal(true).exactOptional(),
-  })
-  .refine((row) => (row.phase === "completed") === (row.result !== undefined), "only completed tools have results")
-  .readonly();
-export const exactActivityRowSchema = z.union([
-  permissionRowSchema,
-  callRowSchema,
-  reportRowSchema,
-  surveillanceFactSchema,
-  textRowSchema("said"),
-  textRowSchema("thought"),
-  textRowSchema("note"),
-  tellRowSchema,
-  toolRowSchema,
-]);
-export const activityRowSchema = z.union([turnRowSchema, ...exactActivityRowSchema.options, outcomeRowSchema]);
+export type PublicPermissionRequest = z.output<typeof publicPermissionRequestSchema>;
+type PublicFileChange = z.output<typeof publicFileChangeSchema>;
+
+// Public call observations admit zero-based read positions and omit private display text.
+type PublicToolCall =
+  | Readonly<{ kind: "run"; command: string }>
+  | Readonly<{ kind: "read"; path: string; offset?: number; limit?: number }>
+  | Readonly<{ kind: "search"; query: string; scope?: SearchScope; path?: string; glob?: string }>
+  | Readonly<{ kind: "fileChange"; changes: readonly PublicFileChange[] }>
+  | Readonly<{ kind: "other"; input?: Readonly<{ json: string; truncated?: true }> }>;
+type PublicToolResult = Readonly<{
+  status: "ok" | "error";
+  message?: string;
+  output?: string;
+  exitCode?: number;
+}>;
+
+export type TurnStartRow = Readonly<{
+  kind: "turn";
+  sequence: number;
+  bodySequence: number;
+  at: string;
+}>;
+type CallRow = Readonly<{
+  kind: "call";
+  sequence: number;
+  turnSequence: number;
+  at: string;
+  text: string;
+}>;
+export type PermissionRow = Readonly<{
+  kind: "permission";
+  sequence: number;
+  turnSequence: number;
+  at: string;
+  requests: readonly PublicPermissionRequest[];
+  truncated?: true;
+}>;
+export type ReportRow = ReportFactWire;
+export type TextRow = Readonly<{
+  kind: "said" | "thought" | "note";
+  sequence: number;
+  turnSequence: number;
+  at: string;
+  text: string;
+  truncated?: true;
+}>;
+export type Outcome =
+  | Readonly<{ kind: "answered"; answer: string }>
+  | Readonly<{ kind: "failed"; diagnostic: string }>
+  | Readonly<{ kind: "canceled" }>;
+export type OutcomeRow = Readonly<{
+  kind: "outcome";
+  sequence: number;
+  turnSequence: number;
+  at: string;
+  outcome: Outcome;
+}>;
+export type ToolRow = Readonly<{
+  kind: "tool";
+  sequence: number;
+  turnSequence: number;
+  at: string;
+  name: string;
+  call: PublicToolCall;
+  phase: "started" | "completed";
+  result?: PublicToolResult;
+  toolId: string;
+  truncated?: true;
+}>;
+export type ExactActivityRow = PermissionRow | CallRow | ReportRow | SurveillanceFact | TextRow | TellRow | ToolRow;
+export type ActivityRow = TurnStartRow | ExactActivityRow | OutcomeRow;
+
 export const timelineItemSchema = z.strictObject({ id: countSchema, text: z.string() }).readonly();
-const historyWindowSchema = z.strictObject({
-  omitted: z.number(),
-  hasEarlier: z.boolean(),
-  hasLater: z.boolean(),
-  historyLost: z.boolean(),
-  lowestRetained: z.number().nullable(),
-  highest: z.number().nullable(),
-});
-export const activityHistorySchema = historyWindowSchema
-  .extend({ rows: z.array(timelineItemSchema).readonly() })
-  .readonly();
-export const activityStreamSnapshotSchema = historyWindowSchema
-  .extend({ rows: z.array(activityRowSchema).readonly() })
-  .readonly();
-export type TurnStartRow = z.output<typeof turnRowSchema>;
-export type ReportRow = z.output<typeof reportFactSchema>;
-export type PermissionRow = z.output<typeof permissionRowSchema>;
-export type OutcomeRow = z.output<typeof outcomeRowSchema>;
 export const turnHistoryIdSchema = z.templateLiteral(["turn/", z.number().int().positive().safe()]);
 const terminalTurn = { turn: turnHistoryIdSchema, at: timestampSchema };
 export const doneTurnSchema = z
@@ -235,11 +139,17 @@ export function projectSettledTurn(end: TurnEndFact): SettledTurn {
   return retainedTurnOutcome(projectFact(end));
 }
 
-export type ToolRow = z.output<typeof toolRowSchema>;
-export type ActivityRow = z.output<typeof activityRowSchema>;
-export type ExactActivityRow = z.output<typeof exactActivityRowSchema>;
 export type TimelineItem = z.output<typeof timelineItemSchema>;
-export type ActivityHistory = z.output<typeof activityHistorySchema>;
+type HistoryWindow = Readonly<{
+  omitted: number;
+  hasEarlier: boolean;
+  hasLater: boolean;
+  historyLost: boolean;
+  lowestRetained: number | null;
+  highest: number | null;
+}>;
+export type ActivityHistory = HistoryWindow & Readonly<{ rows: readonly TimelineItem[] }>;
+export type ActivityStreamSnapshot = HistoryWindow & Readonly<{ rows: readonly ActivityRow[] }>;
 export type { TellRow } from "./heart/facts.js";
 export type ExactHistory =
   | Readonly<{ kind: "exact"; outcome: SettledTurn }>

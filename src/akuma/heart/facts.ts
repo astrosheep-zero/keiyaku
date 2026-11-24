@@ -114,7 +114,7 @@ export const reportFactSchema = z
   .strict();
 
 export type ReportFact = z.infer<typeof reportFactSchema>;
-export const reportFactWireSchema = reportFactSchema.readonly();
+export type ReportFactWire = Readonly<ReportFact>;
 
 export const surveillanceFactSchema = z
   .strictObject({
@@ -223,15 +223,7 @@ export type TellReceiptInput = Readonly<{
     | Readonly<{ evidence: "fence"; turnSequence: number; fence: string }>
   );
 
-export const killEvidenceSchema = z.enum([
-  "killed",
-  "already-killed",
-  "already-stopped",
-  "hung",
-  "untidy",
-  "unavailable",
-]);
-export type KillEvidence = z.output<typeof killEvidenceSchema>;
+export type KillEvidence = "killed" | "already-killed" | "already-stopped" | "hung" | "untidy" | "unavailable";
 export type KillFact = Readonly<{ sequence: number; bodySequence: number; evidence: "killed"; at: string }>;
 export type StopFact = Readonly<{ bodySequence: number; requestedAt: string; owner?: string }>;
 export type PauseFact = Readonly<{

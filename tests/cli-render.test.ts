@@ -24,7 +24,7 @@ import {
   snapshotText,
 } from "../src/cli/render/akuma-activity.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
-import { liveStatusObservationSchema } from "../src/akuma/akuma-selection-execution.js";
+import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import { type ActivityRow, type ToolRow } from "../src/akuma/projection.js";
 import type { AkumaObservation, DeliverOutcome, Placed } from "../src/index.js";
@@ -133,7 +133,7 @@ function statusOf(
   rows: readonly ActivityRow[],
   extra: Readonly<Record<string, unknown>> = {},
 ): LiveStatusObservation["status"] {
-  return liveStatusObservationSchema.unwrap().shape.status.parse({
+  return akumaStatusSchema.parse({
     birth: DIRECT_BIRTH,
     id,
     life,

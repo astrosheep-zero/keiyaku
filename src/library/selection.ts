@@ -1,14 +1,7 @@
 /** @architectureCompositionRoot */
 import { z } from "zod";
-import { akumaIdSchema } from "../akuma/identity.js";
-import {
-  exactActivityRowSchema,
-  doneTurnSchema,
-  settledTurnSchema,
-  reportRowSchema,
-  timelineItemSchema,
-  type ActivityHistory,
-} from "../akuma/projection.js";
+import type { AkumaId } from "../akuma/identity.js";
+import type { ActivityHistory, ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "../akuma/projection.js";
 import { AkumaNotBornError, AkumaObservationError } from "../akuma/akuma-errors.js";
 import { HeartUnbornError } from "../akuma/heart/facts.js";
 import { AkumaOwner, historyInputSchemas } from "../akuma/akuma-owner.js";
@@ -81,34 +74,24 @@ export const historySelectionSchemas = [
 ] as const;
 const historySelectionSchema = z.union(historySelectionSchemas);
 
-const historyCommon = { akumaId: akumaIdSchema };
-export const akumaHistoryResultSchema = z.union([
-  z
-    .strictObject({
-      kind: z.literal("akuma"),
-      ...historyCommon,
-      events: z.array(timelineItemSchema).readonly(),
-      omitted: z.number().int().positive().exactOptional(),
-      retentionLost: z.literal(true).exactOptional(),
-      lowestRetainedSequence: z.number().int().positive().exactOptional(),
-      highestSequence: z.number().int().positive().exactOptional(),
-    })
-    .readonly(),
-  z.strictObject({ kind: z.literal("akuma-activity"), ...historyCommon, row: exactActivityRowSchema }).readonly(),
-  z.strictObject({ kind: z.literal("akuma-exact"), ...historyCommon, outcome: settledTurnSchema }).readonly(),
-  reportRowSchema
-    .unwrap()
-    .extend({ kind: z.literal("akuma-report"), ...historyCommon })
-    .readonly(),
-  z.strictObject({ kind: z.literal("akuma-unknown-history"), ...historyCommon }).readonly(),
-  doneTurnSchema
-    .unwrap()
-    .extend({ kind: z.literal("akuma-answer"), ...historyCommon })
-    .readonly(),
-  z.strictObject({ kind: z.literal("akuma-no-answer"), ...historyCommon }).readonly(),
-]);
+export type AkumaHistoryResult =
+  | Readonly<{
+      kind: "akuma";
+      akumaId: AkumaId;
+      events: readonly TimelineItem[];
+      omitted?: number;
+      retentionLost?: true;
+      lowestRetainedSequence?: number;
+      highestSequence?: number;
+    }>
+  | Readonly<{ kind: "akuma-activity"; akumaId: AkumaId; row: ExactActivityRow }>
+  | Readonly<{ kind: "akuma-exact"; akumaId: AkumaId; outcome: SettledTurn }>
+  | (Omit<ReportRow, "kind"> & Readonly<{ kind: "akuma-report"; akumaId: AkumaId }>)
+  | Readonly<{ kind: "akuma-unknown-history"; akumaId: AkumaId }>
+  | (Omit<Extract<SettledTurn, { state: "done" }>, "kind"> & Readonly<{ kind: "akuma-answer"; akumaId: AkumaId }>)
+  | Readonly<{ kind: "akuma-no-answer"; akumaId: AkumaId }>;
 
-export type AkumaHistoryResult = z.output<typeof akumaHistoryResultSchema>;
+// `akumaId` is the one field every history page carries directly.
 type HistorySubject = Pick<AkumaHistoryResult, "akumaId">;
 
 function observationError(id: AkumaStatus["id"], error: unknown): Error {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { liveStatusObservationSchema } from "../src/akuma/akuma-selection-execution.js";
+import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import { AkumaKillError } from "../src/akuma/akuma-errors.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import type { ActivityRow } from "../src/akuma/projection.js";
@@ -38,7 +38,7 @@ function statusOf(
   rows: readonly ActivityRow[],
   extra: Readonly<Record<string, unknown>> = {},
 ): LiveStatusObservation["status"] {
-  return liveStatusObservationSchema.unwrap().shape.status.parse({
+  return akumaStatusSchema.parse({
     birth: DIRECT_BIRTH,
     id,
     life,

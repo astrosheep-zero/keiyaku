@@ -1,5 +1,4 @@
 import { KeiyakuError } from "../errors.js";
-import { z } from "zod";
 import { durationSchema, validateAkumaInput, validateTellObservation } from "./call-input.js";
 import type { AkumaCaller } from "./caller.js";
 import type { Settings } from "../settings.js";
@@ -19,20 +18,12 @@ import { type KillEvidence } from "./heart/index.js";
 import { captureAkumaHost, type AkumaHostOptions } from "../body-host.js";
 export type { AkumaHostOptions } from "../body-host.js";
 import type { BodyLauncher } from "./body-launch.js";
-import { parseAkumaId, reportHistoryIdSchema, type AkumaId } from "./identity.js";
+import { parseAkumaId, type AkumaId } from "./identity.js";
 import type { ActivityHistory } from "./projection.js";
 import { canonicalDocument, type JsonSchemaDocument } from "./schema.js";
 import { type AkumaAskResult, type AkumaTellResult } from "./selection-observation.js";
 
-import { observedAkumaWaitItemSchema, type AkumaWaitItem } from "./selection-observation.js";
-
-export const akumaIdleResultSchema = z
-  .strictObject({ reason: z.enum(["completed", "deadline"]), status: observedAkumaWaitItemSchema })
-  .readonly();
-export const akumaReportResultSchema = z.union([
-  z.strictObject({ kind: z.literal("recorded"), reportId: reportHistoryIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("refused"), reason: z.enum(["not-born", "not-executing"]) }).readonly(),
-]);
+import type { AkumaWaitItem } from "./selection-observation.js";
 
 export type AkumaIdleOptions = Readonly<{ timeoutMs?: number; signal?: AbortSignal }>;
 export type AkumaIdleResult = Readonly<{

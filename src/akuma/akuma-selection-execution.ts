@@ -1,8 +1,5 @@
-import { z } from "zod";
-import { akumaStatusSchema } from "./akuma.js";
-import { timelineItemSchema, projectSettledTurn } from "./projection.js";
-import { tellResultSchema, pendingTellReceipt, type TellSettlement } from "./call-initial-tell.js";
-import { akumaIdSchema } from "./identity.js";
+import { projectSettledTurn } from "./projection.js";
+import { pendingTellReceipt, type TellResult, type TellSettlement } from "./call-initial-tell.js";
 import type { WorldRoot } from "../world.js";
 import {
   AkumaKillError,
@@ -16,7 +13,7 @@ import { isWaitAbort } from "./akuma-wait.js";
 import type { TurnEndFact } from "./heart/index.js";
 import { AkumaOwner } from "./akuma-owner.js";
 import type { AkumaStatus } from "./akuma.js";
-import { tellWakeRuntime, type TellResult } from "./body.js";
+import { tellWakeRuntime } from "./body.js";
 import type { BodyLauncher } from "./body-launch.js";
 import {
   interruptedTellAnswer,
@@ -27,17 +24,9 @@ import {
   type AkumaTellResult,
 } from "./selection-observation.js";
 
-export const liveStatusObservationSchema = z
-  .strictObject({
-    status: akumaStatusSchema,
-    rows: z.array(timelineItemSchema).readonly(),
-  })
-  .readonly();
-export const askProgressSchema = z.union([
-  z.strictObject({ kind: z.literal("admitted"), tell: tellResultSchema, id: akumaIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("live"), observation: liveStatusObservationSchema }).readonly(),
-]);
-export type AskProgress = z.output<typeof askProgressSchema>;
+export type AskProgress =
+  | Readonly<{ kind: "admitted"; tell: TellResult; id: AkumaStatus["id"] }>
+  | Readonly<{ kind: "live"; observation: LiveStatusObservation }>;
 
 export type AskObserver = Readonly<{
   admitted?: (tell: TellResult, id: AkumaStatus["id"]) => void | Promise<void>;

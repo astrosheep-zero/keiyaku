@@ -1,13 +1,6 @@
 import { z } from "zod";
 import { akumaStatusSchema } from "./akuma.js";
-import {
-  canceledTurnSchema,
-  doneTurnSchema,
-  failedTurnSchema,
-  settledTurnSchema,
-  turnHistoryIdSchema,
-  type SettledTurn,
-} from "./projection.js";
+import { settledTurnSchema, turnHistoryIdSchema, type SettledTurn } from "./projection.js";
 import {
   failedWakeSchema,
   pendingWakeSchema,
@@ -16,7 +9,7 @@ import {
   type TellSettlement,
 } from "./call-initial-tell.js";
 import { dispatchAssociationSchema } from "./dispatch-association.js";
-import { killEvidenceSchema } from "./heart/facts.js";
+import type { KillEvidence } from "./heart/facts.js";
 import { akumaAliasSchema } from "../identity/selector.js";
 import { akumaIdSchema, type AkumaId } from "./identity.js";
 
@@ -90,22 +83,14 @@ export const akumaWaitItemSchema = z.union([
   akumaUnavailableWaitSchema,
   z.strictObject({ ...waitIdentity, state: z.literal("missing") }).readonly(),
 ]);
-function waitResultSchema<Item extends z.ZodType>(item: Item) {
-  return z
-    .strictObject({
-      kind: z.literal("akuma"),
-      reason: z.enum(["completed", "deadline"]),
-      results: z.array(item).readonly(),
-    })
-    .readonly();
-}
-export const akumaWaitNormalResultSchema = waitResultSchema(observedAkumaWaitItemSchema);
-export const akumaWaitResultSchema = waitResultSchema(akumaWaitItemSchema);
-export const akumaKillResultSchema = z
-  .strictObject({
-    results: z.array(z.strictObject({ id: akumaIdSchema, outcome: killEvidenceSchema }).readonly()).readonly(),
-  })
-  .readonly();
+export type AkumaWaitResult = Readonly<{
+  kind: "akuma";
+  reason: "completed" | "deadline";
+  results: readonly AkumaWaitItem[];
+}>;
+export type AkumaKillResult = Readonly<{
+  results: readonly Readonly<{ id: AkumaId; outcome: KillEvidence }>[];
+}>;
 export const operationDiagnosticSchema = z
   .strictObject({ kind: z.enum(["authority-corruption", "infrastructure"]), diagnostic: z.string() })
   .readonly();
@@ -147,32 +132,21 @@ export const completedTextObservationSchema = z.union([
   akumaTextObservationSchema.options[3],
 ]);
 const askSubject = { akumaId: akumaIdSchema, tellId: z.string(), interrupt: interruptSchema.exactOptional() };
-const tellSubject = { akumaId: akumaIdSchema, tellId: z.string() };
-const toldSchema = z
-  .strictObject({ result: z.literal("told"), ...tellSubject, turn: turnHistoryIdSchema.exactOptional() })
-  .readonly();
-const noTellOutcome = z.strictObject({ ...tellSubject, state: z.enum(["idle", "waiting"]) }).readonly();
-const tellFailedSchema = z
-  .strictObject({
-    result: z.literal("failed"),
-    ...tellSubject,
-    turn: turnHistoryIdSchema.exactOptional(),
-    interrupt: interruptReceiptSchema.exactOptional(),
-    failures: z.tuple([tellFailureSchema], tellFailureSchema).readonly(),
-    outcome: settledTurnSchema.exactOptional(),
-  })
-  .readonly();
-export const akumaTellNormalResultSchema = z.union([
-  toldSchema,
-  doneTurnSchema.unwrap().extend(tellSubject).readonly(),
-  canceledTurnSchema.unwrap().extend(tellSubject).readonly(),
-  noTellOutcome,
-]);
-export const akumaTellResultSchema = z.union([
-  ...akumaTellNormalResultSchema.options,
-  failedTurnSchema.unwrap().extend(tellSubject).readonly(),
-  tellFailedSchema,
-]);
+type TurnHistoryId = z.output<typeof turnHistoryIdSchema>;
+type TellSubject = Readonly<{ akumaId: AkumaId; tellId: string }>;
+export type AkumaTellResult =
+  | Readonly<{ result: "told"; akumaId: AkumaId; tellId: string; turn?: TurnHistoryId }>
+  | (SettledTurn & TellSubject)
+  | (TellSubject & Readonly<{ state: "idle" | "waiting" }>)
+  | Readonly<{
+      result: "failed";
+      akumaId: AkumaId;
+      tellId: string;
+      turn?: TurnHistoryId;
+      interrupt?: z.output<typeof interruptReceiptSchema>;
+      failures: readonly [TellFailure, ...TellFailure[]];
+      outcome?: SettledTurn;
+    }>;
 
 export const akumaAskObservationSchema = z.union([
   z.strictObject({ kind: z.literal("answered"), answer: z.json(), completedAt: z.string().exactOptional() }).readonly(),
@@ -190,25 +164,26 @@ export const akumaAskObservationSchema = z.union([
 ]);
 const settledAskSubject = { ...askSubject, wake: failedWakeSchema.exactOptional() };
 const pendingAskSubject = { ...askSubject, wake: z.union([pendingWakeSchema, failedWakeSchema]).exactOptional() };
+type AskSubject = Readonly<{ akumaId: AkumaId; tellId: string; interrupt?: z.output<typeof interruptSchema> }>;
+type SettledAskSubject = AskSubject & Readonly<{ wake?: z.output<typeof failedWakeSchema> }>;
+type PendingAskSubject = AskSubject &
+  Readonly<{ wake?: z.output<typeof pendingWakeSchema> | z.output<typeof failedWakeSchema> }>;
 export const akumaAskNormalResultSchema = z.union([
   akumaAskObservationSchema.options[0].unwrap().extend(settledAskSubject).readonly(),
   akumaAskObservationSchema.options[3].unwrap().extend(pendingAskSubject).readonly(),
   akumaAskObservationSchema.options[4].unwrap().extend(pendingAskSubject).readonly(),
 ]);
-export const akumaAskResultSchema = z.union([
-  ...akumaAskNormalResultSchema.options,
-  akumaAskObservationSchema.options[1].unwrap().extend(settledAskSubject).readonly(),
-  akumaAskObservationSchema.options[2].unwrap().extend(settledAskSubject).readonly(),
-]);
+export type AkumaAskResult =
+  | (z.output<(typeof akumaAskObservationSchema.options)[0]> & SettledAskSubject)
+  | (z.output<(typeof akumaAskObservationSchema.options)[3]> & PendingAskSubject)
+  | (z.output<(typeof akumaAskObservationSchema.options)[4]> & PendingAskSubject)
+  | (z.output<(typeof akumaAskObservationSchema.options)[1]> & SettledAskSubject)
+  | (z.output<(typeof akumaAskObservationSchema.options)[2]> & SettledAskSubject);
 
 export type AkumaObservation = z.output<typeof akumaObservationSchema>;
 export type AkumaUnobserved = Readonly<{ id: AkumaId; diagnostic: string }>;
 export type AkumaWaitItem = z.output<typeof akumaWaitItemSchema>;
-export type AkumaWaitResult = z.output<typeof akumaWaitResultSchema>;
-export type AkumaKillResult = z.output<typeof akumaKillResultSchema>;
-export type AkumaTellResult = z.output<typeof akumaTellResultSchema>;
 export type AkumaAskObservation = z.output<typeof akumaAskObservationSchema>;
-export type AkumaAskResult = z.output<typeof akumaAskResultSchema>;
 
 type TellAdmissionEvidence = Readonly<{
   akumaId: AkumaId;

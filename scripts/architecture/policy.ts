@@ -393,10 +393,8 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         any("library/outcome.ts"),
         types("library/nuke.ts", ["NukeResult"]),
         any("library/akuma-creation.ts", [
-          "spawnProgressSchema",
           "spawnResultSchema",
           "spawnNormalResultSchema",
-          "forkResultSchema",
           "forkNormalResultSchema",
           "SpawnProgress",
           "SpawnResult",

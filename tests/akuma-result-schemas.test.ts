@@ -3,10 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import * as root from "../src/index.js";
-import { activityStreamSnapshotSchema } from "../src/akuma/projection.js";
 import { akumaStatusSchema } from "../src/akuma/akuma.js";
-import { akumaHistoryResultSchema } from "../src/library/selection.js";
-import { akumaIdleResultSchema } from "../src/akuma/akuma-instance.js";
 import { appendActivity, beginTurn, endTurn } from "../src/akuma/heart/index.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { bornBody } from "./support/akuma-fixtures.js";
@@ -40,7 +37,6 @@ test("standalone public status shares one direct current-work observation and ke
     assert.match(active.work.summary.text, /^run \$ npm test 🙂+…$/u);
     assert.equal(Array.from(active.work.summary.text).length, 300);
     const exact = await root.Akumas.of(world).history({ akuma: aku.id, id: String(activeId) });
-    assertWireRoundTrip(akumaHistoryResultSchema, exact);
     assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
     assert.equal(exact.row.toolId, "native-long-tool");
     const running = await aku.idle({ timeoutMs: 0 });
@@ -71,7 +67,6 @@ test("standalone public status shares one direct current-work observation and ke
     const outcome = { state: "done", turn: `turn/${turn.sequence}`, at: "2026-10-30T00:00:04.000Z", answer };
     assert.deepEqual(idle.work.outcome, outcome);
     const waited = await aku.idle({ timeoutMs: 0 });
-    assertWireRoundTrip(akumaIdleResultSchema, waited);
     const betweenTurns = waited.status;
     assert.ok(betweenTurns.state === "running");
     assert.equal(betweenTurns.akuma, born.allocated.id);
@@ -79,7 +74,9 @@ test("standalone public status shares one direct current-work observation and ke
     assert.deepEqual(betweenTurns.last, outcome);
     const stream = aku.stream()[Symbol.asyncIterator]();
     try {
-      const window = activityStreamSnapshotSchema.parse((await stream.next()).value);
+      const next = await stream.next();
+      if (next.done !== false) throw new Error("stream ended before its first window");
+      const window = next.value;
       assert.ok(window.rows.some(row => row.kind === "tool" && row.toolId === "native-long-tool"));
       assert.ok(window.rows.some(row => row.kind === "outcome" && row.outcome.kind === "answered" && row.outcome.answer === answer));
     } finally { await stream.return?.(); }

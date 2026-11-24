@@ -8,7 +8,7 @@ import { runAsk } from "../src/cli/commands/akuma.js";
 import { cliExitCode } from "../src/cli/streams.js";
 import { captureOutput } from "./support/cli-fixtures.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
-import { liveStatusObservationSchema } from "../src/akuma/akuma-selection-execution.js";
+import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import type { TellResult } from "../src/akuma/body.js";
 import { startedTool, turnStarted, AKUMA_ACTIVITY_AT } from "./support/kanshi-activity.js";
 import { projectCurrentWork } from "../src/akuma/status-projection.js";
@@ -448,7 +448,7 @@ test("Ask replaces one TTY observation and closes on return, failure and cancell
         if (mode === "json") assert.equal(observe, undefined);
         observe?.({ kind: "admitted", tell, id });
         if (mode === "answered") assert.equal(process.stderr.isTTY, true);
-        const status = liveStatusObservationSchema.unwrap().shape.status.parse({
+        const status = akumaStatusSchema.parse({
           birth: { origin: { kind: "direct" }, caller: { kind: "unknown" } },
           id,
           life: "running",

@@ -7,8 +7,7 @@ import test, { type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Keis, Repo, World, Keiyaku } from "../src/index.js";
-import { akumaTellResultSchema, akumaAskResultSchema } from "../src/akuma/selection-observation.js";
-import { spawnResultSchema, forkResultSchema } from "../src/library/akuma-creation.js";
+import { spawnResultSchema } from "../src/library/akuma-creation.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { pendingTellReceipt } from "../src/akuma/call-initial-tell.js";
@@ -99,7 +98,6 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.ok(child.kind === "failed", "fork association must stop after birth");
   assert.equal(child.failure.stage, "dispatch");
   assert.equal((await readSoul(pathsForAkumaId(world, child.childAkumaId)))?.id, child.childAkumaId);
-  assertWireRoundTrip(forkResultSchema, child);
   assert.equal(classifyVerb("fork", { akuma: parent.akumaId, at: latest.turn }, { kind: "returned", value: child }), "failed");
 
   const forkFailure = new Error("launcher failed after fork Soul");
@@ -282,13 +280,11 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   assert.ok("result" in told && told.result === "failed", "Tell must keep its wake stop");
   assert.deepEqual(told.failures, [{ stage: "wake", diagnostic: "historical wake failed", logPath }]);
   assert.deepEqual(told.outcome, { turn: original.turn, at: original.at, state: "done", answer: '{"ok":true}' });
-  assertWireRoundTrip(akumaTellResultSchema, told);
   assert.equal(classifyVerb("tell", input, { kind: "returned", value: told }), "failed");
   const toldText = renderVerb("tell", input, { kind: "returned", value: told }, context);
   const asked = await api.ask({ akuma: fixture.allocated.id, body: "answer", schema: {} });
   assert.ok(asked.kind === "answered", "exact answer must win");
   assert.deepEqual(asked.answer, { ok: true });
-  assertWireRoundTrip(akumaAskResultSchema, asked);
   assertWireConformance(Keiyaku.verbs.ask.normal, asked);
   assert.equal(classifyVerb("ask", input, { kind: "returned", value: asked }), "accepted");
   const askText = renderVerb("ask", input, { kind: "returned", value: asked }, context);
@@ -306,7 +302,6 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
     assert.equal(stopped.tellId, original.tellId);
     assert.deepEqual(stopped.outcome, told.outcome);
     assert.deepEqual(stopped.failures, [...told.failures, { stage: "observation", diagnostic: unavailable.message }]);
-    assertWireRoundTrip(akumaTellResultSchema, stopped);
     return true;
   });
   const response = await mcpCall(t, root, "tell", input, told);

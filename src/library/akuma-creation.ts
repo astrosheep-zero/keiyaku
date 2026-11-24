@@ -1,7 +1,7 @@
 /** @architectureCompositionRoot */
 import { z } from "zod";
 import { contractIdSchema } from "../git/identity.js";
-import { pendingWakeSchema, tellActionSchema, tellResultSchema, type TellResult } from "../akuma/call-initial-tell.js";
+import { pendingWakeSchema, tellActionSchema, type TellResult } from "../akuma/call-initial-tell.js";
 import {
   completedTextObservationSchema,
   operationDiagnosticSchema,
@@ -23,11 +23,8 @@ import {
 import { discardPreparedCall } from "../akuma/publication.js";
 import { AkumaOwner } from "../akuma/akuma-owner.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
-import {
-  liveStatusObservationSchema,
-  observeAdmittedTellAkuma,
-  type AskObserver,
-} from "../akuma/akuma-selection-execution.js";
+import { observeAdmittedTellAkuma, type AskObserver } from "../akuma/akuma-selection-execution.js";
+import type { LiveStatusObservation } from "../akuma/akuma-observe.js";
 import type { AkumaStatus } from "../akuma/akuma.js";
 import { bareOption, canonicalBirthCwd, durationSchema, validateAkumaInput } from "../akuma/call-input.js";
 import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "../akuma/identity.js";
@@ -78,15 +75,18 @@ const publicationFields = {
     .readonly()
     .exactOptional(),
 };
-export const spawnWaitHeadSchema = z
-  .strictObject({
-    cwd: z.string(),
-    ...publicationFields,
-    failures: z.array(spawnFailureSchema).nonempty().readonly().exactOptional(),
-    contractId: contractIdSchema.exactOptional(),
-    aliasName: akumaAliasSchema.exactOptional(),
-  })
-  .readonly();
+type PublicationFields = Readonly<{
+  dispatchWarning?: string;
+  aliasWarning?: string;
+  alias?: Readonly<{ kind: "moved"; previousAkumaId: AkumaId }>;
+}>;
+export type SpawnWaitHead = PublicationFields &
+  Readonly<{
+    cwd: string;
+    failures?: readonly SpawnFailure[];
+    contractId?: z.output<typeof contractIdSchema>;
+    aliasName?: AkumaAlias;
+  }>;
 const spawnAnswer = {
   akumaId: akumaIdSchema,
   // The canonical execution directory, never the caller's spelling of it.
@@ -124,32 +124,19 @@ export const forkNormalResultSchema = z
     dispatchWarning: publicationFields.dispatchWarning,
   })
   .readonly();
-export const forkResultSchema = z.union([
-  forkNormalResultSchema,
-  z
-    .strictObject({
-      kind: z.literal("failed"),
-      childAkumaId: akumaIdSchema,
-      ...parentFields,
-      failure: dispatchStageSchema,
-    })
-    .readonly(),
-  forkFailureSchemas.unsupported.unwrap().extend(parentFields).readonly(),
-  forkFailureSchemas.unknownHistory.unwrap().extend(parentFields).readonly(),
-  forkFailureSchemas.failed.unwrap().extend(parentFields).readonly(),
-  forkFailureSchemas.upstream.unwrap().extend(parentFields).readonly(),
-]);
-export type SpawnWaitHead = z.output<typeof spawnWaitHeadSchema>;
 export type SpawnResult = z.output<typeof spawnResultSchema>;
-export type ForkResult = z.output<typeof forkResultSchema>;
+type ForkParent = Readonly<{ parentAkumaId?: AkumaId }>;
+export type ForkResult =
+  | z.output<typeof forkNormalResultSchema>
+  | (Readonly<{ kind: "failed"; childAkumaId: AkumaId; failure: z.output<typeof dispatchStageSchema> }> & ForkParent)
+  | (z.output<typeof forkFailureSchemas.unsupported> & ForkParent)
+  | (z.output<typeof forkFailureSchemas.unknownHistory> & ForkParent)
+  | (z.output<typeof forkFailureSchemas.failed> & ForkParent)
+  | (z.output<typeof forkFailureSchemas.upstream> & ForkParent);
 
-export const spawnProgressSchema = z.union([
-  z
-    .strictObject({ kind: z.literal("admitted"), tell: tellResultSchema, id: akumaIdSchema, head: spawnWaitHeadSchema })
-    .readonly(),
-  z.strictObject({ kind: z.literal("live"), observation: liveStatusObservationSchema }).readonly(),
-]);
-export type SpawnProgress = z.output<typeof spawnProgressSchema>;
+export type SpawnProgress =
+  | Readonly<{ kind: "admitted"; tell: TellResult; id: AkumaId; head: SpawnWaitHead }>
+  | Readonly<{ kind: "live"; observation: LiveStatusObservation }>;
 
 export type SpawnWaitObserver = Omit<AskObserver, "admitted"> &
   Readonly<{

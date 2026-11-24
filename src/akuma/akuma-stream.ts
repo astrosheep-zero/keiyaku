@@ -4,11 +4,10 @@ import { AkumaNotBornError } from "./akuma-errors.js";
 import { OBSERVATION_POLL_MS, type OutcomeObserver } from "./akuma-observe.js";
 import { createTimelineReader } from "./heart/index.js";
 import type { AkumaId, AkumaPaths } from "./identity.js";
-import { projectFact, selectHistory, type activityStreamSnapshotSchema, type ActivityRow } from "./projection.js";
-import type { output } from "zod";
+import { projectFact, selectHistory, type ActivityStreamSnapshot, type ActivityRow } from "./projection.js";
 
 /** The complete bounded latest timeline window one stream emission carries; never a delta. */
-export type AkumaStreamSnapshot = output<typeof activityStreamSnapshotSchema>;
+export type AkumaStreamSnapshot = ActivityStreamSnapshot;
 
 /** The fixed number of projected rows one window retains. */
 const STREAM_WINDOW = 500;

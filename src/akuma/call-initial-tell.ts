@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { tellRowSchema, turnHistoryIdSchema } from "./projection.js";
+import { turnHistoryIdSchema } from "./projection.js";
 import type { PauseFact, TellFact } from "./heart/index.js";
 import type { AkumaId } from "./identity.js";
 
@@ -38,31 +38,19 @@ export const failedWakeSchema = z
   })
   .readonly();
 const tellWakeSchema = z.union([tellActionSchema, tellConfirmationStopSchema, pendingWakeSchema, failedWakeSchema]);
-export const tellResultSchema = z
-  .strictObject({
-    admission: z.strictObject({ tellId: z.string() }).readonly(),
-    row: tellRowSchema.unwrap().pick({ sequence: true, at: true, text: true }).strict().readonly(),
-    wake: tellWakeSchema,
-    interruption: z
-      .union([
-        z.strictObject({ kind: z.literal("completed"), bodySequence: z.number() }).readonly(),
-        z.strictObject({ kind: z.literal("pending"), bodySequence: z.number() }).readonly(),
-        z
-          .strictObject({
-            kind: z.literal("unavailable"),
-            bodySequence: z.number(),
-            evidence: z.enum(["hung", "untidy"]),
-          })
-          .readonly(),
-      ])
-      .exactOptional(),
-  })
-  .readonly();
 
 export type TellWake = z.output<typeof tellWakeSchema>;
 
 /** The progress receipt carries only the Tell coordinates progress needs; Heart keeps the native row. */
-export type TellResult = z.output<typeof tellResultSchema>;
+export type TellResult = Readonly<{
+  admission: Readonly<{ tellId: string }>;
+  row: Readonly<{ sequence: number; at: string; text: string }>;
+  wake: TellWake;
+  interruption?:
+    | Readonly<{ kind: "completed"; bodySequence: number }>
+    | Readonly<{ kind: "pending"; bodySequence: number }>
+    | Readonly<{ kind: "unavailable"; bodySequence: number; evidence: "hung" | "untidy" }>;
+}>;
 export type TellSettlement = TellResult & Readonly<{ action?: z.output<typeof tellActionSchema> }>;
 
 /** Freeze known admission before waiting for wake; no later read can replace it. */
