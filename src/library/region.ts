@@ -3,7 +3,7 @@ import { contractIdSchema } from "../git/identity.js";
 import { decodeContractDocument } from "../document/decode.js";
 import { regionsOverlapWithRelation } from "../document/region.js";
 import type { ContractId } from "../core/facts/types.js";
-import { withGitDecodeChannel, type GitDecodeChannel } from "../git/read-observation.js";
+import type { GitDecodeChannel } from "../git/read-observation.js";
 import { documentsOperationAt, type RepositoryScope } from "../protocol/operations.js";
 
 export const regionOverlapSchema = z
@@ -40,7 +40,6 @@ export const regionOverlapResultSchema = regionOverlapSchema
   .readonly();
 
 export type RegionObservation = Readonly<{ overlaps?: readonly RegionOverlap[]; overlapError?: string }>;
-export type AmendRegionObservation = RegionObservation;
 
 function diagnostic(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -75,14 +74,4 @@ export async function observeRegion(
   } catch (error) {
     return { overlapError: diagnostic(error) };
   }
-}
-
-export async function observeChangedRegion(
-  scope: RepositoryScope,
-  self: ContractId,
-  changed: ReadonlySet<string> | undefined,
-  mine: readonly string[],
-): Promise<AmendRegionObservation> {
-  if (!changed?.has("region")) return {};
-  return await withGitDecodeChannel(scope, async (channel) => await observeRegion(scope, channel, self, mine));
 }

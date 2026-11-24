@@ -102,7 +102,7 @@ import { releaseDebtHolder, releaseDebtHolderWithFence, debtHolderObservationSel
 import { continueDeliveredDependents } from "./continuation.js";
 import { InvocationAccumulator } from "./invocation.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
-import { observeChangedRegion } from "./region.js";
+import { observeRegion } from "./region.js";
 import { compactReason, compactRetry } from "../protocol/result-reasons.js";
 
 /** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
@@ -231,6 +231,7 @@ export class Kei {
       edits !== undefined || target !== undefined || gates !== undefined || prerequisites !== undefined;
     const amendmentPlan = edits === undefined ? undefined : validated(() => prepareAmendDocument(edits));
     let changedSections: ReadonlySet<string> | undefined;
+    let amendedRegion: readonly string[] | undefined;
     const concluded = await this.local<AmendConclusion>("amend", async (accumulator, channel, scope) => {
       const admission = await amendOperation({
         scope,
@@ -253,6 +254,7 @@ export class Kei {
                           (section) => sectionValue(current, section) !== sectionValue(amended, section),
                         ),
                       );
+                amendedRegion = changedSections?.has("region") ? amended.region : undefined;
                 const terms = contractTerms(amended, gates ?? source.gates, prerequisites ?? source.after);
                 return { terms, verification: documentDerivation(amended).verification };
               },
@@ -276,12 +278,7 @@ export class Kei {
       };
       const sections =
         changedSections === undefined || changedSections.size === 0 ? {} : { changedSections: [...changedSections] };
-      const region = await observeChangedRegion(
-        scope,
-        this.id,
-        changedSections,
-        decodeContractDocument(admission.value.terms.document.bytes).region,
-      );
+      const region = amendedRegion === undefined ? {} : await observeRegion(scope, channel, this.id, amendedRegion);
       await reconcileAffectedContracts(accumulator, this.id, scope, channel, hooks);
       return { kind: "accepted", contractId: this.id, ...sections, ...changes, ...region };
     });
