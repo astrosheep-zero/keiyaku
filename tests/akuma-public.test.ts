@@ -795,7 +795,7 @@ test("ordinary Tell wakes a successor for a barrier-free untidy Akuma", async (c
   const text = "also take this next instruction";
   try {
     assert.equal((await api.status({ akuma: id })).life, "untidy");
-    const receipt = await api.tell({ akuma: id, body: text });
+    const receipt = await api.tell({ akuma: id, prompt: text });
     assert.ok("result" in receipt && receipt.result === "told", JSON.stringify(receipt));
     await Promise.all(bodies);
     const { latestBody: successor, latestKill } = await readHeart(paths);

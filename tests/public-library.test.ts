@@ -3,13 +3,13 @@ import "./lifecycle-selection.cases.js";
 import "./mixed-wait.cases.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Akuma, Keis, KeiyakuError, Repo, World, type KeiyakuErrorOptions } from "../src/index.js";
+import { Akumas, Keis, KeiyakuError, Repo, World, type KeiyakuErrorOptions } from "../src/index.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import { temporaryDirectory } from "./support/process.js";
 
 test("a root SDK error keeps its exact Tell failure receipt and native cause", async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-public-errors-"));
-  const id = Akuma.select(world, "aku/worker/11111111").id;
+  const id = Akumas.of(world).akuma("aku/worker/11111111").id;
   const cause = new TypeError("native cause");
   const options: KeiyakuErrorOptions = {
     cause,

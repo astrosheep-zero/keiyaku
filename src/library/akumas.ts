@@ -1,5 +1,10 @@
 /** @architectureCompositionRoot */
-import { captureAkumaHostDiagnostic, type AkumaHostOptions } from "../akuma/akuma-instance.js";
+import {
+  akumaWithLauncher,
+  captureAkumaHostDiagnostic,
+  type Akuma,
+  type AkumaHostOptions,
+} from "../akuma/akuma-instance.js";
 import { listAkumaNameDefinitions, type AkumaNameCatalog, type AkumaNameCatalogInput } from "../akuma/archetype.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import type { AkumaRosterInput } from "../akuma/akuma.js";
@@ -82,6 +87,15 @@ class AkumasHandle {
     this.#spawn = spawn;
     this.#reportDiagnostic = captureAkumaHostDiagnostic(host);
     Object.freeze(this);
+  }
+
+  akuma(id: string): Akuma {
+    return akumaWithLauncher(
+      this.#world,
+      id,
+      this.#spawn,
+      this.#reportDiagnostic === undefined ? undefined : { reportDiagnostic: this.#reportDiagnostic },
+    );
   }
 
   async akumaNames(input: AkumaNamesInput = {}): Promise<AkumaNameCatalog> {

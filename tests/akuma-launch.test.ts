@@ -1,9 +1,9 @@
+import { Akumas } from "../src/index.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
-import { Akuma } from "../src/akuma/index.js";
 import { breakBody, HeldAkumaLeash, readHeart, readTell, readTurn, recordTell, recordTellReceipt } from "../src/akuma/heart/index.js";
 import { runProcess } from "../src/runtime/proc/run.js";
 import { appendNodeOptionsImport, temporaryDirectory } from "./support/process.js";
@@ -73,7 +73,7 @@ test("an ordinary Tell waits for provider closure and drains under the same Body
   };
   try {
     const api = akumasWithLauncher(world, spawn);
-    const result = await api.spawn({ akumaName: "worker", body: "first", signal: context.signal });
+    const result = await api.spawn({ akumaName: "worker", prompt: "first", signal: context.signal });
     assert.equal(result.kind, "spawned");
     assert.ok(result.tellId);
     await started.promise;
@@ -82,7 +82,7 @@ test("an ordinary Tell waits for provider closure and drains under the same Body
     const opening = (await readTell(paths, result.tellId))!.deliveries[0]!;
     assert.deepEqual(result.action, { kind: "started", historyId: `turn/${opening.turnSequence}` });
     assert.equal((await readTurn(paths, opening.turnSequence))?.end, undefined);
-    const next = await api.tell({ akuma: result.akumaId, body: "second", signal: context.signal });
+    const next = await api.tell({ akuma: result.akumaId, prompt: "second", signal: context.signal });
     assert.deepEqual(next, { result: "told", akumaId: result.akumaId, tellId: next.tellId });
     const queued = await readTell(paths, next.tellId);
     assert.equal(queued?.state, "pending", "durable admission does not require provider submission");
@@ -250,7 +250,7 @@ test("an ended successor without this Tell cannot hide its known launch failure"
       release() {},
     };
   });
-  const response = await akumasWithLauncher(world, launch).tell({ akuma: allocated.id, body: "remember this" });
+  const response = await akumasWithLauncher(world, launch).tell({ akuma: allocated.id, prompt: "remember this" });
   assert.ok("result" in response && response.result === "failed");
   assert.equal(response.turn, undefined);
   assert.deepEqual(response.failures, [{ stage: "wake", diagnostic: "successor exited before binding", logPath: allocated.paths.log }]);
@@ -267,7 +267,7 @@ test("a rejected wake stays failed when another Body delivers the exact admitted
     await driveAkumaBody(launch, answering("delivered independently"));
     throw new Error("original wake rejected");
   });
-  const result = await api.tell({ akuma: allocated.id, body: "admitted before wake" });
+  const result = await api.tell({ akuma: allocated.id, prompt: "admitted before wake" });
   const tell = await readTell(allocated.paths, result.tellId);
   assert.equal(tell?.state, "told");
   assert.ok(tell.binding);
@@ -309,7 +309,7 @@ test("native wake exits do not replace an independent exact answer or erase an a
         }
       });
       try {
-        const result = await api.tell({ akuma: allocated.id, body: "same input", wait: true, observe: { admitted: () => ready.promise } });
+        const result = await api.tell({ akuma: allocated.id, prompt: "same input", wait: true, observe: { admitted: () => ready.promise } });
         const tell = await readTell(allocated.paths, result.tellId);
         assert.equal(tell?.state, "told");
         assert.ok(tell.binding);
@@ -362,7 +362,7 @@ test("finite Tell releases its live wake observer without canceling the admitted
     return { completed: completed.promise, release, cancel };
   });
   try {
-    const pending = api.tell({ akuma: allocated.id, body: "retain this", wait: true, timeoutMs: 500, signal: controller.signal });
+    const pending = api.tell({ akuma: allocated.id, prompt: "retain this", wait: true, timeoutMs: 500, signal: controller.signal });
     await Promise.race([acquired.promise, pending.then(() => assert.fail("wake never reached the launcher"))]);
     const result = await pending;
     assert.ok("state" in result && result.state === "waiting");
@@ -400,7 +400,7 @@ test("detached wake retains native exit, signal, and bounded log evidence", asyn
       );
       process.env.NODE_OPTIONS = appendNodeOptionsImport(pathToFileURL(preload).href, priorOptions ?? "");
       writeFileSync(allocated.paths.log, "prior log\n");
-      const result = await Akuma.select(world, allocated.id).tell("pending");
+      const result = await Akumas.of(world).akuma(allocated.id).tell("pending");
       assert.ok("result" in result && result.result === "failed", "missing detached evidence");
       assert.equal((await readTell(allocated.paths, result.tellId))?.state, "pending");
       const wake = result.failures[0];

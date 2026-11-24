@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { Akuma, Akumas, Keiyaku, KeiyakuError, type AkumaReportResult } from "../src/index.js";
+import { Akumas, Keiyaku, KeiyakuError, type AkumaReportResult } from "../src/index.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { activitySlice, beginTurn, endTurn, finishBodyIfIdle, readHeart, recordReport } from "../src/akuma/heart/index.js";
 import { insertActivityFact } from "../src/akuma/heart/rows.js";
@@ -69,7 +69,7 @@ test("a driven Body supplies exact execution to a real reporting CLI child befor
   await driveWithTell(claudeBodyLaunch(allocated, root), "work", adapter, {
     world,
   });
-  const akuma = Akuma.select(world, allocated.id);
+  const akuma = Akumas.of(world).akuma(allocated.id);
   assert.equal((await akuma.status()).life, "asleep");
   const history = await akuma.history();
   assert.ok(history.rows.some(row => row.text.includes("milestone from actual child")));
@@ -81,7 +81,7 @@ test("a driven Body supplies exact execution to a real reporting CLI child befor
 test("native report is a distinct durable history/stream row and does not complete work", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-report-native-");
   const value = await reportFixture(root, "feed0001", "opening-owner");
-  const akuma = Akuma.select(value.world, value.allocated.id);
+  const akuma = Akumas.of(value.world).akuma(value.allocated.id);
   try {
     const stream = akuma.stream()[Symbol.asyncIterator]();
     try {
@@ -105,7 +105,7 @@ test("native report is a distinct durable history/stream row and does not comple
       assert.equal(status.life, "running");
       assert.equal(status.work.kind, "open");
       assert.deepEqual(status.recent?.at(-1), item);
-      const idle = await akuma.idle({ timeoutMs: 0 });
+      const idle = await akuma.wait({ timeoutMs: 0 });
       assert.equal(idle.reason, "deadline");
       await endTurn(value.allocated.paths, {
         turnSequence: value.turn.sequence, completedAt: AT,
@@ -175,7 +175,7 @@ test("a deadline crossing the completion and report witness retains the exact an
 test("exact report history selects retained identity without observing outcomes", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-report-exact-");
   const value = await reportFixture(root, "feed0008");
-  const akuma = Akuma.select(value.world, value.allocated.id);
+  const akuma = Akumas.of(value.world).akuma(value.allocated.id);
   const observed: string[] = [];
   const owner = new AkumaOwner(value.allocated.id, value.world, async (_id, ids) => { observed.push(...ids); });
   try {
@@ -302,7 +302,7 @@ test("report refuses a born Akuma without a Body, Turn, or non-hung execution", 
 test("reports use the existing retention sequence and do not acquire a second history store", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-report-retention-");
   const value = await reportFixture(root, "feed0003");
-  const akuma = Akuma.select(value.world, value.allocated.id);
+  const akuma = Akumas.of(value.world).akuma(value.allocated.id);
   try {
     const old = await akuma.report("old");
     assert.equal(old.kind, "recorded");
@@ -359,7 +359,7 @@ export default { manifest: { id: 'report-test', apiVersion: 1 }, activate() {
   } }));
   await pluginRuntime({ world, settings: await Settings.load({ cwd: world, home: join(root, "empty-home") }) });
   const diagnostics: string[] = [];
-  const akuma = Akuma.select(world, value.allocated.id, { reportDiagnostic: message => diagnostics.push(message) });
+  const akuma = Akumas.of(world, { reportDiagnostic: message => diagnostics.push(message) }).akuma(value.allocated.id);
   try {
     const turn = await beginTurn(value.allocated.paths, { bodySequence: value.body.sequence, startedAt: AT, initiator: "Alice" });
     const recorded = await akuma.report("exact\nreport", {});
@@ -388,12 +388,12 @@ test("an unreadable audience stays diagnostic without discarding native status o
   const root = temporaryDirectory(context, "keiyaku-report-audience-unavailable-");
   const value = await reportFixture(root, "feed0007", "old-initiator");
   const diagnostics: string[] = [];
-  const akuma = Akuma.select(value.world, value.allocated.id, {
+  const akuma = Akumas.of(value.world, {
     reportDiagnostic(message) {
       diagnostics.push(message);
       throw new Error("host diagnostic failure");
     },
-  });
+  }).akuma(value.allocated.id);
   try {
     await withHeartTransaction(value.allocated.paths, (db) => db.exec("DROP TABLE surveillance"));
     const status = await akuma.status();
@@ -413,7 +413,7 @@ test("an unreadable audience stays diagnostic without discarding native status o
 test("retained report corruption fails observation instead of becoming a partial or fabricated row", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-report-corrupt-");
   const value = await reportFixture(root, "feed0006");
-  const akuma = Akuma.select(value.world, value.allocated.id);
+  const akuma = Akumas.of(value.world).akuma(value.allocated.id);
   try {
     assert.equal((await akuma.report("valid")).kind, "recorded");
     await withHeartTransaction(value.allocated.paths, database => {

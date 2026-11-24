@@ -1,7 +1,5 @@
 import { KeiyakuError } from "../errors.js";
 import { durationSchema, validateAkumaInput, validateTellObservation } from "./call-input.js";
-import type { AkumaCaller } from "./caller.js";
-import type { Settings } from "../settings.js";
 import type { WorldRoot } from "../world.js";
 import {
   emitPluginSignal,
@@ -9,7 +7,6 @@ import {
   stderrPluginDiagnostic,
   withAkumaWaitDeferrals,
 } from "../plugin/akuma-signals.js";
-import { admitAkumaCall } from "./akuma-call.js";
 import type { AkumaStreamSnapshot } from "./akuma-stream.js";
 import { AkumaOwner } from "./akuma-owner.js";
 import { executeAskAkuma, executeTellAkuma } from "./akuma-selection-execution.js";
@@ -25,8 +22,8 @@ import { type AkumaAskResult, type AkumaTellResult } from "./selection-observati
 
 import type { AkumaWaitItem } from "./selection-observation.js";
 
-export type AkumaIdleOptions = Readonly<{ timeoutMs?: number; signal?: AbortSignal }>;
-export type AkumaIdleResult = Readonly<{
+export type AkumaWaitOptions = Readonly<{ timeoutMs?: number; signal?: AbortSignal }>;
+export type AkumaWaitOutcome = Readonly<{
   reason: "completed" | "deadline";
   status: Exclude<AkumaWaitItem, { state: "missing" | "unavailable" }>;
 }>;
@@ -37,17 +34,6 @@ export type AkumaSignalOptions = Readonly<{ signal?: AbortSignal }>;
 export function captureAkumaHostDiagnostic(host: AkumaHostOptions | undefined): AkumaHostOptions["reportDiagnostic"] {
   return captureAkumaHost(host).reportDiagnostic;
 }
-
-export type AkumaBirthInput = Readonly<{
-  root: WorldRoot;
-  cwd?: string;
-  home?: string;
-  settings?: Settings;
-  bare?: boolean;
-  caller?: AkumaCaller;
-  initiator?: string;
-  host?: AkumaHostOptions;
-}>;
 
 export type AkumaReportOptions = AkumaSignalOptions;
 export type AkumaReportResult =
@@ -84,8 +70,8 @@ class AkumaHandle {
     );
   }
 
-  async tell(text: string, options: AkumaTellOptions = {}): Promise<AkumaTellResult> {
-    if (typeof text !== "string") throw new KeiyakuError("invalid-input", "Akuma tell text must be a string");
+  async tell(prompt: string, options: AkumaTellOptions = {}): Promise<AkumaTellResult> {
+    if (typeof prompt !== "string") throw new KeiyakuError("invalid-input", "Akuma tell prompt must be a string");
     if (typeof options !== "object" || options === null || Array.isArray(options))
       throw new KeiyakuError("invalid-input", "Akuma tell options must be an object");
     if ("schema" in options) throw new KeiyakuError("invalid-input", "Akuma tell does not accept schema; use ask");
@@ -102,7 +88,7 @@ class AkumaHandle {
       spawn: this.spawn,
       path: this.root,
       id: this.id,
-      body: text,
+      body: prompt,
       outcomeObserved: outcomePluginObserver({ world: this.root, reportDiagnostic: this.reportDiagnostic }),
     };
     return options.wait === true
@@ -115,8 +101,8 @@ class AkumaHandle {
       : await executeTellAkuma(input);
   }
 
-  async ask(text: string, options: AkumaAskOptions): Promise<AkumaAskResult> {
-    if (typeof text !== "string") throw new KeiyakuError("invalid-input", "Akuma ask text must be a string");
+  async ask(prompt: string, options: AkumaAskOptions): Promise<AkumaAskResult> {
+    if (typeof prompt !== "string") throw new KeiyakuError("invalid-input", "Akuma ask prompt must be a string");
     if (typeof options !== "object" || options === null || Array.isArray(options))
       throw new KeiyakuError("invalid-input", "Akuma ask options must be an object");
     const unknown = Object.keys(options).find(
@@ -138,7 +124,7 @@ class AkumaHandle {
           path: this.root,
           id: this.id,
           outcomeObserved: outcomePluginObserver({ world: this.root, reportDiagnostic: this.reportDiagnostic }),
-          body: text,
+          body: prompt,
           ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
           schemaJson: schema.jsonText,
           ...(options.interrupt === true ? { interrupt: true } : {}),
@@ -190,13 +176,13 @@ class AkumaHandle {
     return await this.owner(true).status();
   }
 
-  async idle(options: AkumaIdleOptions = {}): Promise<AkumaIdleResult> {
+  async wait(options: AkumaWaitOptions = {}): Promise<AkumaWaitOutcome> {
     if (typeof options !== "object" || options === null || Array.isArray(options)) {
-      throw new KeiyakuError("invalid-input", "Akuma idle options must be an object");
+      throw new KeiyakuError("invalid-input", "Akuma wait options must be an object");
     }
     const unknown = Object.keys(options).find((key) => key !== "timeoutMs" && key !== "signal");
     if (unknown !== undefined)
-      throw new KeiyakuError("invalid-input", `Akuma idle options has unknown field: ${unknown}`);
+      throw new KeiyakuError("invalid-input", `Akuma wait options has unknown field: ${unknown}`);
     validateAkumaInput(durationSchema.optional(), options.timeoutMs);
     const signal = signalOption(options.signal);
     return await withAkumaWaitDeferrals(
@@ -252,46 +238,18 @@ class AkumaHandle {
   }
 }
 
+const AKUMA_HANDLE = Symbol("Akuma handle");
+
 export class Akuma extends AkumaHandle {
-  private constructor(id: AkumaId, root: WorldRoot, reportDiagnostic: (message: string) => void, spawn: BodyLauncher) {
+  private constructor(
+    token: typeof AKUMA_HANDLE,
+    id: AkumaId,
+    root: WorldRoot,
+    reportDiagnostic: (message: string) => void,
+    spawn: BodyLauncher,
+  ) {
+    if (token !== AKUMA_HANDLE) throw new TypeError("Akuma handles are created by Akumas.of");
     super(id, root, reportDiagnostic, spawn);
-  }
-
-  static async birth(akumaName: string, input: AkumaBirthInput): Promise<Akuma> {
-    if (typeof input !== "object" || input === null || Array.isArray(input)) {
-      throw new KeiyakuError("invalid-input", "Akuma birth input must be an object");
-    }
-    const unknown = Object.keys(input).find(
-      (key) => !["root", "cwd", "home", "settings", "bare", "caller", "initiator", "host"].includes(key),
-    );
-    if (unknown !== undefined)
-      throw new KeiyakuError("invalid-input", `Akuma birth input has unknown field: ${unknown}`);
-    if (typeof input.root !== "string") throw new KeiyakuError("invalid-input", "Akuma birth root must be a WorldRoot");
-    const { spawn, reportDiagnostic = stderrPluginDiagnostic } = captureAkumaHost(input.host);
-    const admitted = await admitAkumaCall(
-      input.root,
-      {
-        ...(input.home === undefined ? {} : { home: input.home }),
-        ...(input.settings === undefined ? {} : { settings: input.settings }),
-      },
-      {
-        akumaName,
-        ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-        ...(input.bare === undefined ? {} : { bare: input.bare }),
-        ...(input.caller === undefined ? {} : { caller: input.caller }),
-        ...(input.initiator === undefined ? {} : { initiator: input.initiator }),
-      },
-      {},
-      spawn,
-    );
-    if (admitted.failure !== undefined) throw admitted.failure;
-    return new Akuma(admitted.id, input.root, reportDiagnostic, spawn);
-  }
-
-  static select(root: WorldRoot, selector: string, host?: AkumaHostOptions): Akuma {
-    if (typeof root !== "string") throw new KeiyakuError("invalid-input", "Akuma.select root must be a WorldRoot");
-    const { spawn, reportDiagnostic = stderrPluginDiagnostic } = captureAkumaHost(host);
-    return new Akuma(parseAkumaId(selector).id, root, reportDiagnostic, spawn);
   }
 }
 
@@ -302,7 +260,7 @@ export function akumaWithLauncher(
   spawn: BodyLauncher,
   host?: AkumaHostOptions,
 ): Akuma {
-  if (typeof root !== "string") throw new KeiyakuError("invalid-input", "Akuma.select root must be a WorldRoot");
+  if (typeof root !== "string") throw new KeiyakuError("invalid-input", "Akumas.of world must be a WorldRoot");
   const reportDiagnostic = captureAkumaHostDiagnostic(host) ?? stderrPluginDiagnostic;
-  return new AkumaHandle(parseAkumaId(selector).id, root, reportDiagnostic, spawn);
+  return Reflect.construct(Akuma, [AKUMA_HANDLE, parseAkumaId(selector).id, root, reportDiagnostic, spawn]) as Akuma;
 }

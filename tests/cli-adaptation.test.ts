@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { Akuma } from "../src/akuma/index.js";
+import { Akumas } from "../src/index.js";
 import { readHeart, probeLeash } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import test from "node:test";
@@ -79,17 +79,17 @@ test("CLI ask returns the exact parsed JSON on stdout", { timeout: 60_000 }, asy
   const restore = installAkumaBodyPidReceipt(receipt);
   let operationFailed = true;
   try {
-    const born = await Akuma.birth("acp-worker", { root: world, cwd: world, home, bare: true });
-    const paths = pathsForAkumaId(world, born.id);
+    const born = await Akumas.of(world).spawn({ akumaName: "acp-worker", cwd: world, home, bare: true });
+    const paths = pathsForAkumaId(world, born.akumaId);
     await waitForCondition("ordinary birth Body settlement", async () =>
       (await readHeart(paths)).latestBody?.end === "exited" && (await probeLeash(paths)) === "free",
     );
     await waitForPidReceiptExit(receipt, 60_000, { requireBirth: true });
     const runtime = { environment: { KEIYAKU_HOME: home }, signal: t.signal };
-    const printed = await runCli(["-C", root, "ask", born.id, "--schema", schema, "prompt"], runtime);
+    const printed = await runCli(["-C", root, "ask", born.akumaId, "--schema", schema, "prompt"], runtime);
     assert.equal(printed.exit, 0, printed.stderr);
     assert.equal(printed.stdout, answer, "one exact JSON serialization, without a newline");
-    assert.match(printed.stderr, new RegExp(`^✓ answered ${born.id}\\n  input `, "u"));
+    assert.match(printed.stderr, new RegExp(`^✓ answered ${born.akumaId}\\n  input `, "u"));
     assert.equal(printed.stderr.trimEnd().split("\n").length, 2, "non-TTY Ask emits only final facts");
     operationFailed = false;
   } finally {

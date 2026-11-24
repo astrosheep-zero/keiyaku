@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Square, harnessOwner } from "@astrosheep/square";
-import { Akuma, Keis, Repo, World } from "../src/index.js";
+import { Akumas, Keis, Repo, World } from "../src/index.js";
 import { HeldAkumaLeash, beginTurn, breakBody, endTurn, type Soul } from "../src/akuma/heart/index.js";
 import { LEASH_SCHEMA, HEART_SCHEMA } from "../src/akuma/heart/schema.js";
 import { encodeSoulRow } from "../src/akuma/heart/soul.js";
@@ -177,7 +177,7 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
   );
 
   // Prove this fixture really would emit on the ordinary public status read.
-  await Akuma.select(world, allocated.id).status();
+  await Akumas.of(world).akuma(allocated.id).status();
   const signalsBefore = readFileSync(trace, "utf8");
   assert.match(signalsBefore, /outcome/u);
   const turn = await beginTurn(allocated.paths, {

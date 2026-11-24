@@ -178,7 +178,7 @@ cancels a Turn. The mirror's own publication comes only from its stream.
 Tell and Stop use the same public SDK, not CLI arguments or stdout receipts.
 The transport locates the installed package through `keiyaku` on PATH and loads
 its declared public entry once. Status and stream use the existing
-`Akuma.select(world, akuId)` handle. Public reads do not trigger attachment, so
+`Akumas.of(world).akuma(akuId)` handle. Public reads do not trigger attachment, so
 model correction and recursive parent reads cannot reenter the attachment RPC.
 The transport never mutates the host environment.
 The same World and Akuma identity reopen on refresh/resume.

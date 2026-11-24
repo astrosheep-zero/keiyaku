@@ -274,7 +274,7 @@ accepts the explicit World confirmation and adds no reset authority to a
 product handle.
 
 The standalone Akuma product owns one Akuma's identity, execution, and public
-handle. `Akumas.of(world)` captures a World for selector, selection, creation, and fork
+handle. `Akumas.of(world, host?)` synchronously selects a single handle with `akuma(id)` and captures a World for selector, selection, creation, and fork
 operations; callers do not repeat that World on each
 operation. It retains an explicit Repo only for Contract selection or Dispatch
 association and never infers Repo from World or World from Repo. `Akumas.akumaNames`

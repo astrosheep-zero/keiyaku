@@ -27,7 +27,6 @@ import {
   recordTell,
 } from "../src/akuma/heart/index.js";
 import { parseAkumaId, pathsForAkumaId } from "../src/akuma/identity.js";
-import { Akuma as PublicAkuma } from "../src/akuma/index.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { Akumas, Repo, World, Settings } from "../src/index.js";
 import {
@@ -193,7 +192,7 @@ test("prompt-free spawn settles before immediate Ask and retains its native conf
     akumaId = result.akumaId;
     const asked = await api.ask({
       akuma: result.akumaId,
-      body: "schema-call",
+      prompt: "schema-call",
       schema: { type: "object" },
       signal: t.signal,
     });
@@ -201,7 +200,7 @@ test("prompt-free spawn settles before immediate Ask and retains its native conf
     assert.equal(asked.kind, "answered");
     if (asked.kind !== "answered") assert.fail(JSON.stringify(asked));
     assert.deepEqual(asked.answer, { ok: true });
-    for await (const window of PublicAkuma.select(world, result.akumaId).stream()) {
+    for await (const window of Akumas.of(world).akuma(result.akumaId).stream()) {
       assert.deepEqual(window.rows.filter(row => row.kind === "tell").map(row => row.text), ["schema-call"]);
       assert.equal(window.rows.filter(row => row.kind === "turn").length, 1);
       assert.ok(!window.rows.some(row => row.kind === "call"));
@@ -213,7 +212,7 @@ test("prompt-free spawn settles before immediate Ask and retains its native conf
   } finally {
     try {
       if (akumaId !== undefined)
-        await PublicAkuma.select(world, akumaId)
+        await Akumas.of(world).akuma(akumaId)
           .kill()
           .catch(() => undefined);
       await departure.cleanup(operationFailed, { timeoutMs: 15_000 });
@@ -232,10 +231,10 @@ test("a Tell admitted while an empty Body is deciding to put down is still drive
   const departure = bodyReceiptFixture(t, raw.path);
   const restoreIdleBarrier = installAkumaBodyIdleFinishBarrier(barrier);
   const restoreSquareLedger = isolateSquareFixtureLedger(raw.path);
-  let birth: Promise<PublicAkuma> | undefined;
+  let birth: Promise<unknown> | undefined;
   let operationFailed = true;
   try {
-    birth = PublicAkuma.birth("worker", { root: world, cwd: world, ...configured.placement });
+    birth = Akumas.of(world).spawn({ akumaName: "worker", cwd: world, ...configured.placement });
     void birth.catch(() => undefined);
     await waitForCondition("Body idle-finish barrier", () => existsSync(join(barrier, "idle-ready")), {
       terminalState: settlementProbe(birth, () => "birth settled before its empty Body could finish"),
@@ -333,7 +332,7 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
   try {
     const failed = await api.spawn({
       akumaName: "worker",
-      body: "first Tell blocked by missing frozen workdir",
+      prompt: "first Tell blocked by missing frozen workdir",
       cwd: firstCwd,
       ...configured.placement,
       mode: "detach",
@@ -345,7 +344,7 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
     if (failed.failures[0].stage !== "tell") assert.fail("expected Tell stage");
     assert.match(failed.failures[0].diagnostic, /frozen execution directory .* no longer exists/u);
     assert.equal(admissionCalls, 1);
-    const child = PublicAkuma.select(world, failed.akumaId);
+    const child = Akumas.of(world).akuma(failed.akumaId);
     assert.equal((await child.status()).life, "asleep");
     const history = await child.history();
     assert.deepEqual(history.rows, []);
@@ -355,7 +354,7 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
     let observedTellId: string | undefined;
     const result = await api.spawn({
       akumaName: "worker",
-      body: "ordinary-first-input",
+      prompt: "ordinary-first-input",
       cwd: world,
       ...configured.placement,
       mode: "wait",
@@ -422,7 +421,7 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
     restoreAdmission();
     try {
       if (akumaId !== undefined)
-        await PublicAkuma.select(world, akumaId)
+        await Akumas.of(world).akuma(akumaId)
           .kill()
           .catch(() => undefined);
     } finally {

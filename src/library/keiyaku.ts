@@ -14,7 +14,6 @@ import {
 } from "./keiyaku-verbs.js";
 import { canonicalBirthCwd } from "../akuma/call-input.js";
 import { WorldError } from "../world.js";
-import { Akuma } from "../akuma/akuma-instance.js";
 import { Kanshi, type KanshiRegionSelection } from "../kanshi/index.js";
 import { kanshiStatusSummary } from "../kanshi/counts.js";
 import { Akumas, spawnAkumaAt } from "./akumas.js";
@@ -245,7 +244,7 @@ export class Keiyaku {
       return await spawnAkumaAt(
         {
           ...input,
-          ...(prompt === undefined ? {} : { body: prompt }),
+          ...(prompt === undefined ? {} : { prompt }),
           ...(aliasName === undefined ? {} : { alias: aliasName }),
           ...(selected === undefined ? {} : { contract: selected }),
           ...executionSignal(controls),
@@ -350,7 +349,7 @@ export class Keiyaku {
             ? "report requires explicit KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD"
             : "report requires explicit Akuma execution identity",
         );
-      return Akuma.select(caller.world, caller.akumaId).report(input.text, executionSignal(controls));
+      return Akumas.of(caller.world).akuma(caller.akumaId).report(input.text, executionSignal(controls));
     },
     whoami: async () => {
       return await whoami(await this.#coordinates("optional"), this.#input.environment, this.#input.identity?.owner);
@@ -569,7 +568,7 @@ export class Keiyaku {
     const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
     const common = {
       ...controls,
-      body: request.input.prompt,
+      prompt: request.input.prompt,
       ...(at.repo === undefined ? {} : { repo: at.repo }),
       ...(initiator === undefined ? {} : { initiator }),
     };

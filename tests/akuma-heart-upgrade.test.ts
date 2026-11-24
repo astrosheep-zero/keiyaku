@@ -9,7 +9,7 @@ import { wakeRecordedTell } from "../src/akuma/body.js";
 import { allocateAkumaDirectory, type AkumaPaths } from "../src/akuma/identity.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { Akuma, Akumas, KeiyakuError, nuke } from "../src/index.js";
+import { Akumas, KeiyakuError, nuke } from "../src/index.js";
 import {
   appendActivity,
   cancelBodyTurns,
@@ -383,7 +383,7 @@ test("addressed Tell, Ask and Kill reach their first real admission on v31", asy
       } else {
         const alias = parseAkumaAlias("@legacy");
         if (verb === "Ask") await moveAlias({ world: root, alias, akumaId: id });
-        const input = { akuma: verb === "Ask" ? alias : id, body: `first ${verb}`, timeoutMs: 0 };
+        const input = { akuma: verb === "Ask" ? alias : id, prompt: `first ${verb}`, timeoutMs: 0 };
         if (frozenDirectory !== undefined) {
           const original = custodyBytes(paths);
           await assert.rejects(api.tell({ ...input, wait: true }), (error: unknown) => {
@@ -401,7 +401,7 @@ test("addressed Tell, Ask and Kill reach their first real admission on v31", asy
             : await api.ask({ ...input, schema: {}, interrupt: true });
         assert.ok("tellId" in receipt && receipt.tellId);
         assert.ok(
-          (await readHeart(paths)).pending.some((tell) => tell.id === receipt.tellId && tell.body === input.body),
+          (await readHeart(paths)).pending.some((tell) => tell.id === receipt.tellId && tell.body === input.prompt),
         );
       }
       assert.equal(retainedHistory(paths.heart).version, 33);
@@ -422,7 +422,7 @@ test("a refused report does not convert a settled v31 Heart or change its retain
   try {
     const original = custodyBytes(paths);
     assert.ok(original.get("heart.db-wal")!.length > 0);
-    assert.deepEqual(await Akuma.select(root, id).report("no executing Turn"), {
+    assert.deepEqual(await Akumas.of(root).akuma(id).report("no executing Turn"), {
       kind: "refused",
       reason: "not-executing",
     });

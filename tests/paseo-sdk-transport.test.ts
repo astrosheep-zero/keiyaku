@@ -41,16 +41,16 @@ const nodeRequire = createRequire(import.meta.url);
  * The public package's own admission, read directly. Comparing it with what the
  * transport returns makes the boundary transparent to the producer's own values.
  */
-type ProducerHandle = Pick<ReturnType<typeof import("../src/index.js").Akuma.select>, "stream" | "status">;
-type Producer = { select(world: string, akuId: string): ProducerHandle };
+type ProducerHandle = Pick<import("../src/index.js").Akuma, "stream" | "status">;
+type Producer = { of(world: string): { akuma(akuId: string): ProducerHandle } };
 
 async function producer(): Promise<Producer> {
-  const sdk = await import(PUBLIC_ENTRY) as { Akuma: Producer };
-  return sdk.Akuma;
+  const sdk = await import(PUBLIC_ENTRY) as { Akumas: Producer };
+  return sdk.Akumas;
 }
 
 async function producerWindow(root: string, akuId: string) {
-  const iterator = (await producer()).select(root, akuId).stream()[Symbol.asyncIterator]();
+  const iterator = (await producer()).of(root).akuma(akuId).stream()[Symbol.asyncIterator]();
   try {
     const result = await iterator.next();
     if (result.done) assert.fail("the installed producer must emit an initial window");
@@ -61,7 +61,7 @@ async function producerWindow(root: string, akuId: string) {
 }
 /** The model configuration the public status itself admits, if any. */
 async function producerModel(root: string, akuId: string): Promise<Readonly<{ provider?: string; model?: string; caller: unknown }>> {
-  const { provider, model, birth } = await (await producer()).select(root, akuId).status();
+  const { provider, model, birth } = await (await producer()).of(root).akuma(akuId).status();
   return { ...(provider === undefined ? {} : { provider }), ...(model === undefined ? {} : { model }), caller: birth.caller };
 }
 
@@ -161,7 +161,7 @@ export const tellStarted = Promise.withResolvers();
 export const streams = [];
 export class Akuma {
   constructor(aku) { this.aku = aku; }
-  static select(_world, aku) { return new Akuma(aku); }
+
   async tell(text, options) {
     tellStarted.resolve(options.signal);
     const values = await control();
@@ -189,6 +189,7 @@ export class Akuma {
     }) };
   }
 }
+export const Akumas = { of: (_world) => ({ akuma: (aku) => new Akuma(aku) }) };
 `;
 
 async function fakeTransport(t: TestContext, options: Readonly<{ timeoutMs?: number }> = {}) {
@@ -239,8 +240,8 @@ test("PATH discovery retries failed loads, names incompatible versions, and cach
   process.env.PATH = "";
   await assert.rejects(transport.status("/world", "aku/test/1", signal), /executable is not on PATH/u);
   await install("0.0.1", "export class Akuma { stream() {} }");
-  await assert.rejects(transport.status("/world", "aku/test/1", signal), /version 0\.0\.1.*Akuma\.select/u);
-  await install("0.0.2", "export class Akuma { static select() {} }");
+  await assert.rejects(transport.status("/world", "aku/test/1", signal), /version 0\.0\.1.*Akumas\.of/u);
+  await install("0.0.2", "export const Akumas = { of() {} }; export class Akuma {}");
   await assert.rejects(transport.status("/world", "aku/test/1", signal), /version 0\.0\.2.*Akuma\.prototype\.stream/u);
   await install("1.0.0", FAKE_SDK);
   assert.deepEqual(await transport.status("/world", "aku/test/1", signal), {});

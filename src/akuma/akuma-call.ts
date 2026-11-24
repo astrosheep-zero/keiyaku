@@ -112,8 +112,3 @@ export async function publishAkumaCall(prepared: PreparedAkumaCall): Promise<Adm
     ...(result.failureStage === undefined ? {} : { failureStage: result.failureStage }),
   };
 }
-
-/** Standalone birth uses the same private preparation and publication owners. */
-export async function admitAkumaCall(...args: Parameters<typeof prepareAkumaCall>): Promise<AdmittedAkumaCall> {
-  return await publishAkumaCall(await prepareAkumaCall(...args));
-}

@@ -4,7 +4,7 @@ import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { Akuma, Akumas, Keis, Keiyaku, Repo, World, type InvocationWaitResult } from "../src/index.js";
+import { Akumas, Keis, Keiyaku, Repo, World, type InvocationWaitResult } from "../src/index.js";
 import { appendActivity, beginTurn, endTurn, finishBodyIfIdle } from "../src/akuma/heart/index.js";
 import { GIT_REF } from "../src/git/read-observation.js";
 import { moveAlias } from "../src/alias/index.js";
@@ -52,7 +52,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
     const paths = f.worker.allocated.paths;
     const turn = await beginTurn(paths, { bodySequence: f.worker.body.sequence, startedAt: AT });
     const sequence = await appendActivity(paths, { turnSequence: turn.sequence, at: AT, event: { type: "assistant", text: "working" } });
-    const tail = (await Akuma.select(f.world, f.worker.allocated.id).status()).recent;
+    const tail = (await Akumas.of(f.world).akuma(f.worker.allocated.id).status()).recent;
     const witnessed = deferred<void>();
     const prepare = DatabaseSync.prototype.prepare;
     const mark = t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
@@ -83,7 +83,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       assert.deepEqual(worker.events, tail);
     } finally { mark.mock.restore(); }
 
-    const worker = Akuma.select(f.world, f.worker.allocated.id);
+    const worker = Akumas.of(f.world).akuma(f.worker.allocated.id);
     const unrelated = await bornBody(f.world, "abcd0002", AT);
     t.after(() => unrelated.holder.release());
     await beginTurn(unrelated.allocated.paths, { bodySequence: unrelated.body.sequence, startedAt: AT });
@@ -158,7 +158,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       // One fresh invocation after the retained report, with an unrelated report admitted during
       // that same wait, proves both refusals together: no replayed report and no foreign wake.
       const later = await openThenExpire(async () =>
-        assert.equal((await Akuma.select(f.world, unrelated.allocated.id).report("not a selected member")).kind, "recorded"));
+        assert.equal((await Akumas.of(f.world).akuma(unrelated.allocated.id).report("not a selected member")).kind, "recorded"));
       assert.ok(later.members.every(member => !("report" in member)),
         "the next invocation does not replay a retained report and does not wake on an unrelated report");
       assert.equal(later.elapsedMs, 10_000);

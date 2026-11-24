@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { isolateSquareFixtureLedger } from "./support/akuma-composition.js";
-import { Akuma, Akumas } from "../src/index.js";
+import { Akumas } from "../src/index.js";
 import { spawnWindowsLauncher } from "../src/runtime/proc/launch.js";
 import { consumeProcessStdout, runProcess, spawnDetachedProcess } from "../src/runtime/proc/run.js";
 import { spawnStdioProcess } from "../src/runtime/proc/stdio.js";
@@ -187,14 +187,14 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
 
     const spawned = await Akumas.of(worldRoot).spawn({
       akumaName: "fixture",
-      body: "Return the fixture answer.",
+      prompt: "Return the fixture answer.",
       cwd: process.cwd(),
       home,
       mode: "detach",
     });
     assert.equal(spawned.kind, "spawned");
-    const handle = Akuma.select(worldRoot, spawned.akumaId);
-    const { status } = await handle.idle({ timeoutMs: 15_000 });
+    const handle = Akumas.of(worldRoot).akuma(spawned.akumaId);
+    const { status } = await handle.wait({ timeoutMs: 15_000 });
     assert.deepEqual(
       readFileSync(receipt, "utf8")
         .split("\n")

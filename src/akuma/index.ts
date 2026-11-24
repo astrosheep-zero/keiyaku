@@ -14,11 +14,10 @@ export {
 export { Akuma } from "./akuma-instance.js";
 export type {
   AkumaAskOptions,
-  AkumaBirthInput,
   AkumaHistoryOptions,
   AkumaHostOptions,
-  AkumaIdleOptions,
-  AkumaIdleResult,
+  AkumaWaitOptions,
+  AkumaWaitOutcome,
   AkumaReportOptions,
   AkumaReportResult,
   AkumaSignalOptions,

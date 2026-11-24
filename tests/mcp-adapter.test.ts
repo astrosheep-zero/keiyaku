@@ -22,7 +22,7 @@ import { Keiyaku, KeiyakuUsageError } from "../src/library/keiyaku.js";
 import { projectFailure } from "../src/library/outcome.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../src/cli/render/terminal.js";
-import { Akuma, Keis, Repo, World } from "../src/index.js";
+import { Akumas, Keis, Repo, World } from "../src/index.js";
 import { beginTurn, endTurn, finishBodyIfIdle, readSoul } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import { bornBody, bornLineageAkuma } from "./support/akuma-fixtures.js";
@@ -415,7 +415,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and 
     const answer = result.structuredContent as { kind: string; answer?: unknown };
     assert.equal(answer.kind, "answered");
     assert.deepEqual(answer.answer, { ok: true });
-    assert.equal((await Akuma.select(root, value.akumaId).idle({ timeoutMs: 30_000 })).reason, "completed");
+    assert.equal((await Akumas.of(root).akuma(value.akumaId).wait({ timeoutMs: 30_000 })).reason, "completed");
     operationFailed = false;
   } finally {
     try {

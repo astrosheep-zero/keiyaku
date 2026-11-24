@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { Akuma, Keiyaku, KeiyakuUsageError, World } from "../src/index.js";
+import { Akumas, Keiyaku, KeiyakuUsageError, World } from "../src/index.js";
 import { harnessOwner, requireOwner } from "@astrosheep/square";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { readHeart, readLatestTurnForBody } from "../src/akuma/heart/index.js";
@@ -93,8 +93,8 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       const spawned = await facet.spawn({ akumaName: "acp-worker", bare: true, prompt: "complete" });
       assert.equal(spawned.kind, "spawned");
       if (spawned.kind !== "spawned") assert.fail(JSON.stringify(spawned));
-      const child = Akuma.select(world, spawned.akumaId);
-      assert.equal((await child.idle({ timeoutMs: 30_000 })).reason, "completed");
+      const child = Akumas.of(world).akuma(spawned.akumaId);
+      assert.equal((await child.wait({ timeoutMs: 30_000 })).reason, "completed");
       assert.deepEqual((await child.status()).birth.caller, expectedCaller);
       const paths = pathsForAkumaId(world, child.id);
       const body = (await readHeart(paths)).latestBody!;

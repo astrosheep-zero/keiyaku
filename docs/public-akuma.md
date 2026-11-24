@@ -8,7 +8,7 @@ World-bound product.
 
 ## Composition
 
-`Akumas.of(world)` captures one World at construction. Composition creates no
+`Akumas.of(world, host?)` captures one World and host at construction and synchronously selects single handles with `akuma(id)`. Composition creates no
 cached resolution, parallel writer, or background integration queue. Callers do not repeat World on operations. Repo stays an
 explicit separate coordinate for Contract selector and Dispatch association;
 neither coordinate is inferred from the other. Every filesystem, Alias,
@@ -202,7 +202,7 @@ caller-selected batch; kill accepts exactly one selector, which may expand throu
 a glob or Contract membership to several Akumas.
 Cancellation before admission preserves the native reason unchanged. After
 admission, exceptional Tell or stop evidence remains directly readable on the
-error with the reason retained as its cause. Standalone `idle` and plural or CLI
+error with the reason retained as its cause. Single-handle and plural or CLI
 `wait` name the same Akuma-owned completion judgment in their respective caller contexts. Wait freezes
 its subject set at entry in the caller's deduplicated selection order. Kill freezes
 its selector's expansion order and retains each member's native stop evidence. An

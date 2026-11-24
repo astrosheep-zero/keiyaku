@@ -1,8 +1,8 @@
+import { Akumas } from "../src/index.js";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { Akuma } from "../src/akuma/index.js";
 import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import { activitySlice, appendActivity, beginTurn } from "../src/akuma/heart/index.js";
 import { withHeartTransaction } from "../src/akuma/heart/storage.js";
@@ -33,7 +33,7 @@ test("native permission waits reach public status, clear on reply, and end with 
     seed: { id: allocated.id, akumaName: "opencode", provider: { name: "opencode", kind: "opencode-sdk" },
       options: {}, cwd: root, origin: { kind: "direct" } },
   }, "read outside the working directory", createOpencodeProvider(undefined, native.open), { world, signal: controller.signal });
-  const handle = Akuma.select(world, allocated.id);
+  const handle = Akumas.of(world).akuma(allocated.id);
   const path = "/outside/work/secret.txt";
   try {
     await waitForCondition("native prompt admission", () => native.prompts.length === 1);
@@ -90,7 +90,7 @@ test("open-work retention keeps the latest permission state, including its clear
   try {
     const body = await born.leash.recordBody(born.paths, { leashTakenAt: at });
     const turn = await beginTurn(born.paths, { bodySequence: body.sequence, startedAt: at });
-    const handle = Akuma.select(world, born.id);
+    const handle = Akumas.of(world).akuma(born.id);
     const retain = async (requests: Extract<AgentEvent, { type: "permission" }>["requests"]) => {
       await appendActivity(born.paths, { turnSequence: turn.sequence, at, event: { type: "permission", requests } });
       for (let index = 0; index < 8; index += 1)

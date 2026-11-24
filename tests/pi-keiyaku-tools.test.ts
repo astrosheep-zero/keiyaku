@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { Akuma, Keiyaku, World } from "../src/index.js";
+import { Akumas, Keiyaku, World } from "../src/index.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { readHeart, readLatestTurnForBody, readSoul, readTell } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
@@ -196,7 +196,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     const { akumaId: id, action } = Keiyaku.verbs.spawn.normal.parse(spawned.structuredContent);
     assert.equal(action?.kind, "started");
     assert.match(text(spawned), new RegExp(`started ${action.historyId}`, "u"));
-    const child = Akuma.select(world, id);
+    const child = Akumas.of(world).akuma(id);
     await native.run(`text(await tools.keiyaku_status({selector: "@native-child"}));`);
     const namedStatus = resultFor(native.results, "keiyaku_status");
     assert.equal(namedStatus.isError, false, text(namedStatus));
@@ -315,7 +315,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     // Session teardown did not kill the admitted Body; it finishes after its own barrier.
     assert.ok(processExists(pid));
     writeFileSync(join(root, "first.release"), "release");
-    assert.equal((await child.idle({ timeoutMs: 30_000 })).reason, "completed");
+    assert.equal((await child.wait({ timeoutMs: 30_000 })).reason, "completed");
     assert.equal((await child.status()).work.kind, "idle");
     assert.equal(process.env.PI_SESSION_ID, "inherited-parent");
     assert.equal(process.env.CODEX_THREAD_ID, "inherited-other-host");

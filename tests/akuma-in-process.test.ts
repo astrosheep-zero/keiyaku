@@ -118,7 +118,8 @@ test(
   async (t) => {
     const world = await nativeWorld(t);
     const host: { hosting: NonNullable<AkumaHostOptions["hosting"]> } = { hosting: "in-process" };
-    const first = await Akuma.birth("worker", { root: world, cwd: world, host });
+    const firstBirth = await Akumas.of(world, host).spawn({ akumaName: "worker", cwd: world });
+    const first = Akumas.of(world, host).akuma(firstBirth.akumaId);
     const api = Akumas.of(world, host);
     host.hosting = "detached"; // Both public constructions captured the original choice.
     assert.ok(first instanceof Akuma);
@@ -127,7 +128,7 @@ test(
     const second = await api.spawn({
       akumaName: "worker",
       cwd: world,
-      body: prompt(holdingCommand(world, "second")),
+      prompt: prompt(holdingCommand(world, "second")),
       mode: "wait",
       timeoutMs: 0,
       signal: t.signal,
@@ -145,13 +146,13 @@ test(
       const paths = pathsForAkumaId(world, second.akumaId);
       const running = await readLatestTurnForBody(paths, (await readHeart(paths)).latestBody!.sequence);
       assert.ok(running);
-      const telling = await api.tell({ akuma: second.akumaId, body: "keep going", signal: t.signal });
+      const telling = await api.tell({ akuma: second.akumaId, prompt: "keep going", signal: t.signal });
       assert.ok("result" in telling && telling.result === "told");
       assert.equal((await readTell(paths, telling.tellId))?.body, "keep going");
       writeFileSync(join(world, "second.release"), "release");
-      const secondHandle = Akuma.select(world, second.akumaId, { hosting: "in-process" });
+      const secondHandle = Akumas.of(world, { hosting: "in-process" }).akuma(second.akumaId);
       assert.ok(secondHandle instanceof Akuma);
-      assert.equal((await secondHandle.idle({ timeoutMs: 20_000, signal: t.signal })).reason, "completed");
+      assert.equal((await secondHandle.wait({ timeoutMs: 20_000, signal: t.signal })).reason, "completed");
       assert.equal((await readHeart(paths)).pending.length, 0);
       assert.ok((await readTell(paths, telling.tellId))?.binding);
       const outcome = (await readTurn(paths, running.sequence))?.end?.outcome;
@@ -180,7 +181,7 @@ test(
       writeFileSync(join(world, "second.release"), "release");
       await first.kill().catch(() => undefined);
       await firstAsk.catch(() => undefined);
-      await Akuma.select(world, second.akumaId)
+      await Akumas.of(world).akuma(second.akumaId)
         .kill()
         .catch(() => undefined);
     }
@@ -195,7 +196,7 @@ test(
     installHostAcpFixture(world);
     const scope = AkumaHost.inProcess();
     const api = Akumas.of(world, scope);
-    const called = await api.spawn({ akumaName: "acp-worker", cwd: world, body: "first", bare: true, signal: t.signal });
+    const called = await api.spawn({ akumaName: "acp-worker", cwd: world, prompt: "first", bare: true, signal: t.signal });
     const paths = pathsForAkumaId(world, called.akumaId);
     const proof = () =>
       readFileSync(join(world, "host-proof.jsonl"), "utf8")
@@ -205,7 +206,7 @@ test(
     try {
       await waitForCondition("first ACP session", () => existsSync(join(world, "first.ready")));
       const before = (await readHeart(paths)).latestBody!.sequence;
-      const telling = api.tell({ akuma: called.akumaId, body: "second", signal: t.signal });
+      const telling = api.tell({ akuma: called.akumaId, prompt: "second", signal: t.signal });
       await waitForCondition("second Tell is admitted behind the first ACP Turn", async () =>
         (await readHeart(paths)).pending.some((tell) => tell.body === "second"),
       );
@@ -263,7 +264,7 @@ export default pi => {
   const calling = api.spawn({
     akumaName: "worker",
     cwd: world,
-    body: prompt("printf should-not-run"),
+    prompt: prompt("printf should-not-run"),
     signal: t.signal,
   });
   try {
@@ -283,7 +284,7 @@ export default pi => {
     assert.ok(existsSync(join(world, "binding.finished")));
     assert.equal(existsSync(join(world, "late-prompt")), false);
     assert.equal(await probeLeash(pathsForAkumaId(world, called.akumaId)), "free");
-    const retained = await api.tell({ akuma: called.akumaId, body: "retained, but no host launch" });
+    const retained = await api.tell({ akuma: called.akumaId, prompt: "retained, but no host launch" });
     assert.ok("result" in retained && retained.result === "failed");
     assert.match(retained.failures[0].diagnostic, /scope is closed/u);
     assert.ok(
@@ -304,7 +305,7 @@ test(
     const world = await nativeWorld(t);
     const scope = AkumaHost.inProcess();
     const api = Akumas.of(world, scope);
-    const called = await api.spawn({ akumaName: "worker", cwd: world, body: prompt("stall"), signal: t.signal });
+    const called = await api.spawn({ akumaName: "worker", cwd: world, prompt: prompt("stall"), signal: t.signal });
     const paths = pathsForAkumaId(world, called.akumaId);
     try {
       await waitForCondition("noncooperative tool in scoped launch", () =>

@@ -58,7 +58,7 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   t.after(() => settleFixtureBodies(bodies));
   const api = akumasWithLauncher(world, (launch) => fixtureLauncher(bodies,
     new Map([[launch.paths.directory, { adapter: answering("exact text answer"), now: "2026-11-11T00:00:00.000Z" }]]))(launch));
-  const parent = await api.spawn({ akumaName: "worker", home, cwd: world, body: "source", mode: "wait" });
+  const parent = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: "source", mode: "wait" });
   assert.equal(parent.kind, "spawned");
   const git = await repositoryAt(world);
   assert.equal((await publishDispatch({ repository: git, akumaId: parent.akumaId, contractId: bound.contractId })).kind, "dispatched");
@@ -66,7 +66,7 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   await moveAlias({ world, alias, akumaId: parent.akumaId });
   writeFileSync(join(git.commonDirectory, "refs", "heads", "keiyaku-state.lock"), "fixture publication stop\n");
   const input = { akumaName: "worker", prompt: "answer" };
-  const result = await api.spawn({ akumaName: "worker", home, cwd: world, body: input.prompt, mode: "wait", contract: bound.kei, alias });
+  const result = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: input.prompt, mode: "wait", contract: bound.kei, alias });
   assert.ok(result.kind === "failed", "Dispatch must stop the operation");
   assert.deepEqual(result.failures.map(failure => failure.stage), ["dispatch"]);
   assert.equal(result.requestedContractId, bound.contractId);
@@ -83,7 +83,7 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.equal(text.split("\n")[0], `! ${result.akumaId} born · dispatch failed · do not respawn`);
   assert.ok(text.includes(`input ${result.tellId} admitted`), text);
 
-  const stopped = await api.spawn({ akumaName: "worker", home, cwd: world, body: "again", mode: "wait", contract: bound.kei,
+  const stopped = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: "again", mode: "wait", contract: bound.kei,
     observe: { observe() { throw new Error("observation unavailable"); } } });
   assert.ok(stopped.kind === "failed", "expected independent stops");
   assert.deepEqual(stopped.failures.map(failure => failure.stage), ["dispatch", "observation"]);
@@ -146,7 +146,7 @@ test("Ask returns its own Turn answer, not an earlier retained answer", async (t
   const bodies: Promise<unknown>[] = [];
   t.after(() => settleFixtureBodies(bodies));
   const launcher = fixtureLauncher(bodies, new Map([[paths.directory, { adapter: answering('{"answer":"own"}'), now: at }]]));
-  const result = await akumasWithLauncher(fixture.world, launcher).ask({ akuma: id, body: "own work", schema: {} });
+  const result = await akumasWithLauncher(fixture.world, launcher).ask({ akuma: id, prompt: "own work", schema: {} });
   assert.equal(result.kind, "answered");
   assert.deepEqual(result.answer, { answer: "own" });
   const tell = await readTell(paths, result.tellId);
@@ -177,7 +177,7 @@ test("an immediate schema Ask waits for the exact invalid-output Body to retire 
   }]])));
   const attempts: Promise<unknown>[] = [];
   const admit = (body: string, signal = t.signal) => {
-    const pending = ask.ask({ akuma: id, schema: { type: "object" }, body, signal });
+    const pending = ask.ask({ akuma: id, schema: { type: "object" }, prompt: body, signal });
     attempts.push(pending);
     void pending.catch(() => {});
     return pending;
@@ -255,7 +255,7 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
     { adapter: answering('{"ok":true}'), now: "2026-11-11T00:00:00.000Z" }]]));
   t.after(() => settleFixtureBodies(bodies));
   const api = akumasWithLauncher(fixture.world, launcher);
-  const original = await api.tell({ akuma: fixture.allocated.id, body: "answer", wait: true });
+  const original = await api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true });
 
   assert.ok("state" in original && original.state === "done");
   const fact = await readTell(fixture.allocated.paths, original.tellId);
@@ -265,7 +265,7 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   const nativeFailure = Object.freeze(new TypeError("unexpected wake rejection"));
   t.mock.method(AkumaOwner.prototype, "admitTell", async () => ({ kind: "recorded", tell: fact }));
   const rejected = t.mock.method(AkumaOwner.prototype, "settleTell", async () => { throw nativeFailure; });
-  await assert.rejects(api.tell({ akuma: fixture.allocated.id, body: "answer" }), (error: unknown) => {
+  await assert.rejects(api.tell({ akuma: fixture.allocated.id, prompt: "answer" }), (error: unknown) => {
     assert.ok(error instanceof KeiyakuError);
     assert.equal(error.cause, nativeFailure);
     assert.equal(error.tell?.tellId, original.tellId);
@@ -276,13 +276,13 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
     ...receipt, wake: { kind: "failed", diagnostic: "historical wake failed", logPath },
   }));
   const input = { akuma: fixture.allocated.id, prompt: "answer", schema: {} };
-  const told = await api.tell({ akuma: fixture.allocated.id, body: "answer", wait: true });
+  const told = await api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true });
   assert.ok("result" in told && told.result === "failed", "Tell must keep its wake stop");
   assert.deepEqual(told.failures, [{ stage: "wake", diagnostic: "historical wake failed", logPath }]);
   assert.deepEqual(told.outcome, { turn: original.turn, at: original.at, state: "done", answer: '{"ok":true}' });
   assert.equal(classifyVerb("tell", input, { kind: "returned", value: told }), "failed");
   const toldText = renderVerb("tell", input, { kind: "returned", value: told }, context);
-  const asked = await api.ask({ akuma: fixture.allocated.id, body: "answer", schema: {} });
+  const asked = await api.ask({ akuma: fixture.allocated.id, prompt: "answer", schema: {} });
   assert.ok(asked.kind === "answered", "exact answer must win");
   assert.deepEqual(asked.answer, { ok: true });
   assertWireConformance(Keiyaku.verbs.ask.normal, asked);
@@ -293,7 +293,7 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   const { wake: _wake, ...pure } = asked;
   assert.equal(renderVerb("ask", input, { kind: "returned", value: pure }, context), '{"ok":true}');
   const unavailable = new Error("could not observe retained delivery");
-  await assert.rejects(api.tell({ akuma: fixture.allocated.id, body: "answer", wait: true,
+  await assert.rejects(api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true,
     observe: { observe() { throw unavailable; } },
   }), (error: unknown) => {
     assert.ok(error instanceof KeiyakuError && error.cause === unavailable);

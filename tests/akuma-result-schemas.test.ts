@@ -1,3 +1,4 @@
+import { Akumas } from "../src/index.js";
 import test from "node:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ test("standalone public status shares one direct current-work observation and ke
   const world = await root.World.at(directory);
   writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
   const born = await bornBody(directory, "feed0020", "2026-10-30T00:00:00.000Z");
-  const aku = root.Akuma.select(world, born.allocated.id);
+  const aku = Akumas.of(world).akuma(born.allocated.id);
   const owner = new AkumaOwner(born.allocated.id, world);
   try {
     const turn = await beginTurn(born.allocated.paths, { bodySequence: born.body.sequence, startedAt: "2026-10-30T00:00:01.000Z" });
@@ -39,7 +40,7 @@ test("standalone public status shares one direct current-work observation and ke
     const exact = await root.Akumas.of(world).history({ akuma: aku.id, id: String(activeId) });
     assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
     assert.equal(exact.row.toolId, "native-long-tool");
-    const running = await aku.idle({ timeoutMs: 0 });
+    const running = await aku.wait({ timeoutMs: 0 });
     assert.equal(running.reason, "deadline");
     assert.equal(running.status.state, "running");
     assert.ok(running.status.state === "running");
@@ -66,7 +67,7 @@ test("standalone public status shares one direct current-work observation and ke
     assert.equal(idle.work.kind, "idle");
     const outcome = { state: "done", turn: `turn/${turn.sequence}`, at: "2026-10-30T00:00:04.000Z", answer };
     assert.deepEqual(idle.work.outcome, outcome);
-    const waited = await aku.idle({ timeoutMs: 0 });
+    const waited = await aku.wait({ timeoutMs: 0 });
     const betweenTurns = waited.status;
     assert.ok(betweenTurns.state === "running");
     assert.equal(betweenTurns.akuma, born.allocated.id);

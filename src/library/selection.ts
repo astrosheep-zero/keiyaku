@@ -43,7 +43,7 @@ export type AkumaWaitInput = AkumaSetAddressInput &
 
 export type AkumaTellInput = AkumaAddressInput &
   Readonly<{
-    body: string;
+    prompt: string;
     wait?: boolean;
     timeoutMs?: number;
     observe?: AskObserver;
@@ -272,14 +272,14 @@ export async function tellAkuma(
   for (const key of Object.keys(values)) {
     if (key === "schema") throw new KeiyakuError("invalid-input", "Akumas.tell does not accept schema; use Akumas.ask");
     if (
-      !["path", "akuma", "body", "repo", "interrupt", "initiator", "signal", "wait", "timeoutMs", "observe"].includes(
+      !["path", "akuma", "prompt", "repo", "interrupt", "initiator", "signal", "wait", "timeoutMs", "observe"].includes(
         key,
       )
     ) {
       throw new KeiyakuError("invalid-input", `Akumas.tell input has unknown field: ${key}`);
     }
   }
-  if (typeof values.body !== "string") throw new KeiyakuError("invalid-input", "body must be a string");
+  if (typeof values.prompt !== "string") throw new KeiyakuError("invalid-input", "prompt must be a string");
   if (values.interrupt !== undefined && typeof values.interrupt !== "boolean")
     throw new KeiyakuError("invalid-input", "interrupt must be a boolean");
   validateTellObservation(values);
@@ -289,7 +289,7 @@ export async function tellAkuma(
     spawn,
     path: addressed.path,
     id: addressed.id,
-    body: input.body,
+    body: input.prompt,
     ...(input.wait === undefined ? {} : { wait: input.wait }),
     ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     ...(input.observe === undefined ? {} : { onObserve: input.observe }),
@@ -316,7 +316,7 @@ export async function askAkuma(
   const values = requireInput(input, "Akumas.ask input", [
     "path",
     "akuma",
-    "body",
+    "prompt",
     "repo",
     "timeoutMs",
     "schema",
@@ -325,7 +325,7 @@ export async function askAkuma(
     "signal",
     "observe",
   ]);
-  if (typeof values.body !== "string") throw new KeiyakuError("invalid-input", "body must be a string");
+  if (typeof values.prompt !== "string") throw new KeiyakuError("invalid-input", "prompt must be a string");
   timeout(values.timeoutMs);
   if (values.interrupt !== undefined && typeof values.interrupt !== "boolean")
     throw new KeiyakuError("invalid-input", "interrupt must be a boolean");
@@ -342,7 +342,7 @@ export async function askAkuma(
         path: addressed.path,
         id: addressed.id,
         outcomeObserved: outcomePluginObserver({ world: addressed.path, reportDiagnostic }),
-        body: input.body,
+        body: input.prompt,
         ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
         schemaJson: schema.jsonText,
         ...(input.interrupt === true ? { interrupt: true } : {}),

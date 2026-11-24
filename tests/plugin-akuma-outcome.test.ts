@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DeliveryLedger, deliveryKeyPrefix, harnessOwner } from "@astrosheep/square";
 import squarePlugin from "../plugins/square/index.js";
 import test, { type TestContext } from "node:test";
-import { Akuma, Akumas, World, type AkumaTellResult, type WorldRoot } from "../src/index.js";
+import { Akumas, World, type AkumaTellResult, type WorldRoot } from "../src/index.js";
 import { cliJson } from "./support/cli-fixtures.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { readAkumaWork } from "../src/akuma/akuma.js";
@@ -205,7 +205,7 @@ test(
       await canceledStarted.promise;
       await recordTell(canceled.allocated.paths, { kind: "tell", id: "canceled-tell", body: "steer", recordedAt: AT });
       await bound.promise;
-      assert.equal(await Akuma.select(canceled.world, canceled.allocated.id).kill({ signal: t.signal }), "killed");
+      assert.equal(await Akumas.of(canceled.world).akuma(canceled.allocated.id).kill({ signal: t.signal }), "killed");
     } finally {
       closed.resolve();
       await canceledBody;
@@ -240,7 +240,7 @@ test("public hosts capture independent immutable sinks for native and plural obs
     },
   };
   const plural = Akumas.of(world, host);
-  const native = Akuma.select(world, value.allocated.id, host);
+  const native = Akumas.of(world, host).akuma(value.allocated.id);
   host.reportDiagnostic = (message) => {
     second.push(message);
   };
@@ -251,7 +251,7 @@ test("public hosts capture independent immutable sinks for native and plural obs
   assert.equal((await plural.wait({ akuma: [value.allocated.id], timeoutMs: 0 })).reason, "completed");
   await native.status();
   await native.history();
-  assert.equal((await native.idle({ timeoutMs: 0 })).reason, "completed");
+  assert.equal((await native.wait({ timeoutMs: 0 })).reason, "completed");
   assert.equal(first.length, 6);
   assert.deepEqual(second, []);
   await peer.status({ akuma: value.allocated.id });
@@ -272,12 +272,12 @@ test("host callback throws and async rejections cannot alter observation results
   await outcome(value, "unchanged answer");
   await finish(value);
   let thrown = 0;
-  const native = Akuma.select(world, value.allocated.id, {
+  const native = Akumas.of(world, {
     reportDiagnostic: () => {
       thrown += 1;
       throw new Error("broken host callback");
     },
-  });
+  }).akuma(value.allocated.id);
   assert.equal((await native.status()).life, "asleep");
   let rejected = 0;
   const plural = Akumas.of(world, {
@@ -306,7 +306,7 @@ test("local observations without a host keep the line-oriented stderr default", 
     diagnostics.push(message);
   });
   await Akumas.of(world).status({ akuma: value.allocated.id });
-  await Akuma.select(world, value.allocated.id).history();
+  await Akumas.of(world).akuma(value.allocated.id).history();
   assert.equal(diagnostics.length, 2);
   assert.ok(diagnostics.every((message) => message === "plugin record signal: observer deliberately failed"));
 });
@@ -331,11 +331,11 @@ test("activation diagnostics belong to the initiating host and are never replaye
       first.push(message);
     },
   }).status({ akuma: value.allocated.id });
-  await Akuma.select(world, value.allocated.id, {
+  await Akumas.of(world, {
     reportDiagnostic: (message) => {
       later.push(message);
     },
-  }).status();
+  }).akuma(value.allocated.id).status();
   assert.deepEqual(first, ["plugin record activation: activation failed"]);
   assert.deepEqual(later, []);
 });
@@ -374,7 +374,7 @@ test("public status observes committed identity, not idle or incidental internal
   await api.list();
   await readAkumaWork(world, value.allocated.id);
   assert.deepEqual(recorded.signals(), [], "lifecycle production, roster and internal reads are not observers");
-  assert.equal((await Akuma.select(world, empty.allocated.id).idle({ timeoutMs: 0 })).reason, "completed");
+  assert.equal((await Akumas.of(world).akuma(empty.allocated.id).wait({ timeoutMs: 0 })).reason, "completed");
   await api.status({ akuma: empty.allocated.id });
   await api.history({ akuma: value.allocated.id, id: "turn/9999" });
   assert.deepEqual(recorded.signals(), [], "idle and missing history have no invented result");
@@ -544,7 +544,7 @@ test("coalesced Tell and standing Owners receive reports and outcomes through on
   ), { now: () => AT });
   try {
     await Promise.race([ready.promise, body.then(() => assert.fail("Body stopped before the report"))]);
-    const akuma = Akuma.select(world, id);
+    const akuma = Akumas.of(world).akuma(id);
     assert.equal((await akuma.report("before withdrawal")).kind, "recorded");
     for (const owner of [observed.owner, observed.other, standingOnly]) {
       const cards = await observed.cards(owner);
@@ -601,7 +601,7 @@ for (const route of ["wait", "idle"] as const) {
     const api = Akumas.of(world);
     const result =
       route === "idle"
-        ? await Akuma.select(world, target.allocated.id).idle({ timeoutMs: 0 })
+        ? await Akumas.of(world).akuma(target.allocated.id).wait({ timeoutMs: 0 })
         : await api.wait({ akuma: [target.allocated.id], timeoutMs: 0, signal: t.signal });
     assert.equal(result.reason, "completed");
     const signal = {
@@ -625,7 +625,7 @@ test("a deadline without an established outcome releases deferral without consum
   const target = await bornBody(world, "0b500022", AT);
   t.after(() => target.holder.release());
   const observed = await squareObserver(t, world);
-  const result = await Akuma.select(world, target.allocated.id).idle({ timeoutMs: 0, signal: t.signal });
+  const result = await Akumas.of(world).akuma(target.allocated.id).wait({ timeoutMs: 0, signal: t.signal });
   assert.equal(result.reason, "deadline");
   const turn = await outcome(target, "after deadline");
   await finish(target);
@@ -680,7 +680,7 @@ for (const route of ["ask", "standalone-ask"] as const) {
             })
           : await akumasWithLauncher(source.world, spawn).ask({
               akuma: source.allocated.id,
-              body: "work",
+              prompt: "work",
               schema,
               initiator: observed.owner,
               signal: t.signal,
@@ -733,7 +733,7 @@ test(
         reportDiagnostic: (message) => {
           diagnostics.push(message);
         },
-      }).ask({ akuma: peer.allocated.id, body: "work", schema, signal: t.signal });
+      }).ask({ akuma: peer.allocated.id, prompt: "work", schema, signal: t.signal });
       assert.equal(pluralResult.kind, "answered");
       const peerTell = await readTell(peer.allocated.paths, pluralResult.tellId);
       assert.ok(peerTell?.binding);

@@ -40,7 +40,7 @@ Keis.of(repo, contractPolicy);
 
 const scope: AkumaHostScope = AkumaHost.inProcess({ reportDiagnostic: console.error });
 const scoped = Akumas.of(world, scope);
-const scopedSingle = Akuma.select(world, aku, scope);
+const scopedSingle = Akumas.of(world, scope).akuma(aku);
 const closed: Promise<void> = scope.close();
 void [scoped, scopedSingle, closed];
 
@@ -60,7 +60,7 @@ const status = plural.status({ akuma: aku });
 const killed = plural.kill({ akuma: "aku/*/*", repo });
 const waited = plural.wait({ akuma: [aku, "@peer"], completion: "all" });
 void [killed, waited];
-const single = Akuma.select(world, aku, host);
+const single = Akumas.of(world, host).akuma(aku);
 const singleStatus = await single.status();
 const entry = singleStatus.work.summary;
 if (entry !== undefined) {
@@ -76,7 +76,7 @@ if (nativeError instanceof Akuma) {
 // @ts-expect-error the public class keeps its private construction boundary
 new Akuma(aku, world, console.error);
 void [constructor, prototype];
-const born = Akuma.birth("worker", { root: world, host });
+const born = plural.spawn({ akumaName: "worker" });
 const reset = nuke({ world, confirm: world });
 
 void roster;
@@ -88,7 +88,7 @@ host.reportDiagnostic = () => {};
 // @ts-expect-error diagnostics are a host capability, not an operation input
 plural.status({ akuma: aku, reportDiagnostic: () => {} });
 // @ts-expect-error diagnostic callback must be callable
-Akuma.select(world, aku, { reportDiagnostic: "stderr" });
+Akumas.of(world, { reportDiagnostic: "stderr" }).akuma(aku);
 void reset;
 
 // @ts-expect-error Akumas captures World instead of accepting it per operation
@@ -102,7 +102,7 @@ Akumas.of(world, contractPolicy);
 // @ts-expect-error the removed execution carrier is not a public input
 Akumas.of(world, { execution: {} });
 // @ts-expect-error Keis exposes no Akuma creation operation
-Keis.of(repo).spawn({ akumaName: "worker", body: "not a Contract" });
+Keis.of(repo).spawn({ akumaName: "worker", prompt: "not a Contract" });
 // @ts-expect-error selection uses the Contract owner's `kei` verb
 Keis.of(repo).of({ id: "kei/example" as never });
 // @ts-expect-error old execution constructors are removed

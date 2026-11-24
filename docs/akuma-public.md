@@ -4,7 +4,7 @@ This chapter owns the small `Akuma` root product surface and its lifecycle
 evidence. Exact TypeScript shapes, field budgets, and rendering belong to
 declarations, help, and executable specifications.
 
-The public caller path is `Akuma.birth`, synchronous `Akuma.select`, then `Akuma.tell` or `Akuma.ask`. Birth submits no prompt; selection performs no read. A selected Akuma exposes its identity, status, Tell admission with optional text answer observation, and structured Ask, along with the lifecycle-only idle, history, and kill observations.
+The public caller path creates through `Akumas` and selects a handle synchronously with `Akumas.of(world, host?).akuma(id)`, then uses `Akuma.tell` or `Akuma.ask`. Selection performs no read. A selected Akuma exposes its identity, status, Tell admission with optional text answer observation, and structured Ask, along with the lifecycle-only wait, history, and kill observations.
 `Akumas` owns World selection, Alias and Contract selector resolution, Dispatch
 and DebtHolder association, and plural selection around this product;
 those concerns do not become single-Akuma handle methods. `Akuma` remains
@@ -90,7 +90,7 @@ Placement discharge of reported changes for an accepted associated Contract
 belongs to composite observation in [kanshi.md](kanshi.md) and never alters Heart
 evidence.
 
-Public status, idle, history, and input-bound answer observation may notify
+Public status, wait, history, and input-bound answer observation may notify
 optional plugins when they establish a retained committed outcome identity.
 That observation is not body consumption, acknowledgment, or an idle judgment;
 its absence or failure changes no Akuma result or fact. Internal reads do not
@@ -131,7 +131,7 @@ emission. An end request never queues behind a pull that an idle timeline would
 not settle: it ends that pull and releases in the same turn. A hard read
 failure ends the stream with that error, and an unborn
 identity fails with the existing unborn refusal. `history` remains the
-paginated execution-history read, and `idle` and `wait` remain completion
+paginated execution-history read, and single and plural `wait` remain completion
 observation.
 
 ## Handles And Lifecycle Evidence
@@ -143,7 +143,7 @@ custody; neither is a born handle. Waiting for a prepared birth Body to settle
 is a separate observation. Cancellation of that wait keeps the confirmed child
 and stops before first input admission; it does not stop the Body.
 
-Native selection or birth captures its launch hosting for the resulting handle.
+Handle selection captures its launch hosting for the resulting handle.
 Detached execution is the default; an explicit in-process choice runs future
 locally launched Bodies in that calling Node runtime. This does not select an observation bound, persist in Soul, or relocate existing
 execution. Shared-host lifetime and cancellation belong to

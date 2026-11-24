@@ -1,3 +1,4 @@
+import { Akumas } from "../src/index.js";
 import { temporaryDirectory } from "./support/process.js";
 import { deferred as promiseBarrier } from "./support/process.js";
 import { allocatedHeart, claudeBodyLaunch, driveWithTell, recordTell, insertLegacyPauseControl } from "./support/akuma-fixtures.js";
@@ -44,7 +45,6 @@ import {
 } from "../src/akuma/provider.js";
 import type { PluginSignal } from "../src/plugin/public.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
-import { Akuma } from "../src/akuma/index.js";
 import { World } from "../src/world.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -680,7 +680,7 @@ test("kill publishes cancellation only after provider closure and emits that com
       body: "continue later",
       recordedAt: new Date().toISOString(),
     });
-    const killing = Akuma.select(await World.at(root), allocated.id).kill({ signal: AbortSignal.timeout(5_000) });
+    const killing = Akumas.of(await World.at(root)).akuma(allocated.id).kill({ signal: AbortSignal.timeout(5_000) });
     await aborting;
     assert.equal((await readHeart(allocated.paths)).latestBody?.end, undefined);
     assert.deepEqual(await outcomes(allocated.paths), [], "stop request and abort acknowledgement are not closure proof");
@@ -699,7 +699,7 @@ test("kill publishes cancellation only after provider closure and emits that com
       assert.deepEqual(signal.audience, ["Alice"]);
     }
     assert.deepEqual(recorder.observations[0]?.outcomes, [{ kind: "canceled" }]);
-    const status = await Akuma.select(await World.at(root), allocated.id).status();
+    const status = await Akumas.of(await World.at(root)).akuma(allocated.id).status();
     assert.equal(status.work.kind, "idle");
     assert.equal(status.work.outcome?.state, "canceled");
   } finally {
@@ -745,7 +745,7 @@ test("public kill cancels a held outcome hook but still requires Attempt closure
     await waitForCondition("the real outcome hook to hold", () => participation !== undefined, { budgetMs: 5_000 });
     const committed = [{ ...answer, session: { sessionId } }];
     assert.deepEqual(recorder.observations[0]?.outcomes, committed);
-    const killing = Akuma.select(await World.at(root), allocated.id).kill();
+    const killing = Akumas.of(await World.at(root)).akuma(allocated.id).kill();
     await waitForCondition(
       "hook cancellation and provider abort",
       () => participation?.aborted === true && aborted === 1,

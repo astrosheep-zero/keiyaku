@@ -40,7 +40,6 @@ import { serializeDebtDocument, type DebtDocument } from "../src/debt/document.j
 import { Debts, type DebtId } from "../src/debt/index.js";
 import { World } from "../src/world.js";
 import { allocatedHeart, bornBody, bornDirectAkuma, driveWithTell } from "./support/akuma-fixtures.js";
-import { Akuma as NativeAkuma } from "../src/akuma/index.js";
 import { finishBodyIfIdle } from "../src/akuma/heart/index.js";
 import { answering, bornWorld, fixtureAdapter, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
 import { makeGitRepository, withGitShim } from "./support/git.js";
@@ -149,7 +148,7 @@ test(
       // bound and cancel a hang without racing loaded CI against a one-second observation.
       const result = await akumasWithLauncher(root, spawn).ask({
         akuma: "@worker",
-        body: "continue",
+        prompt: "continue",
         signal: t.signal,
         schema,
       });
@@ -159,7 +158,7 @@ test(
       if (result.kind !== "answered") throw new Error("expected answer");
       assert.deepEqual(result.answer, { ok: true });
       await assert.rejects(
-        Akumas.of(root).tell({ akuma: "@worker", body: "no schema", schema } as never),
+        Akumas.of(root).tell({ akuma: "@worker", prompt: "no schema", schema } as never),
         /use Akumas.ask/u,
       );
     } finally {
@@ -171,15 +170,15 @@ test(
 test("facade ask refuses path selection and invalid timeout before addressing", async (t) => {
   const root = fixtureRoot(t, "keiyaku-facade-ask-refusal-");
   assert.throws(
-    () => Akumas.of(root).ask({ path: root, akuma: "aku/worker/00000001", body: "x", timeoutMs: 0 } as never),
+    () => Akumas.of(root).ask({ path: root, akuma: "aku/worker/00000001", prompt: "x", timeoutMs: 0 } as never),
     /does not accept path/u,
   );
   await assert.rejects(
-    () => Akumas.of(root).ask({ akuma: "aku/worker/00000001", body: "x", schema: {}, timeoutMs: -1 }),
+    () => Akumas.of(root).ask({ akuma: "aku/worker/00000001", prompt: "x", schema: {}, timeoutMs: -1 }),
     /timeoutMs must be a nonnegative finite millisecond duration/u,
   );
   await assert.rejects(
-    () => Akumas.of(root).ask({ akuma: "aku/worker/00000001", body: "x", extra: true } as never),
+    () => Akumas.of(root).ask({ akuma: "aku/worker/00000001", prompt: "x", extra: true } as never),
     /Akumas\.ask input has unknown field: extra/u,
   );
 });
@@ -232,7 +231,7 @@ test(
     try {
       const api = akumasWithLauncher(world, spawn);
       const schema = { type: "object" };
-      const result = await api.ask({ akuma: source.allocated.id, body: "work", schema, signal: t.signal });
+      const result = await api.ask({ akuma: source.allocated.id, prompt: "work", schema, signal: t.signal });
       assert.equal(result.kind, "answered");
       const tell = await readTell(source.allocated.paths, result.tellId);
       assert.ok(tell?.binding);
@@ -296,7 +295,7 @@ for (const route of ["wait", "idle"] as const) {
     const ids = values.map((value) => value.allocated.id);
     const result =
       route === "idle"
-        ? await NativeAkuma.select(world, ids[0]!).idle({ timeoutMs: 0, signal: t.signal })
+        ? await Akumas.of(world).akuma(ids[0]!).wait({ timeoutMs: 0, signal: t.signal })
         : await Akumas.of(world).wait({ akuma: ids, completion: "all", timeoutMs: 0, signal: t.signal });
     assert.equal(result.reason, "completed");
     const selected = route === "idle" ? ids.slice(0, 1) : ids;
@@ -661,7 +660,7 @@ test("wait ignores a Dispatch published during polling", { timeout: 15_000 }, as
   const log = join(repository.path, "dispatch-channels.log");
   writeFileSync(log, "");
   try {
-    await akumasWithLauncher(world, spawn).tell({ akuma: allocated.id, body: "wait for Dispatch" });
+    await akumasWithLauncher(world, spawn).tell({ akuma: allocated.id, prompt: "wait for Dispatch" });
     await started.promise;
     await withGitShim(
       [

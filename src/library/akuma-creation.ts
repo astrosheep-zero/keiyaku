@@ -146,15 +146,15 @@ export type SpawnWaitObserver = Omit<AskObserver, "admitted"> &
 const spawnModeSchema = z.union([
   z.strictObject({
     mode: z.literal("wait"),
-    body: z.string(),
+    prompt: z.string(),
     timeoutMs: durationSchema.exactOptional(),
   }),
-  z.strictObject({ mode: z.literal("detach").exactOptional(), body: z.string().exactOptional() }),
+  z.strictObject({ mode: z.literal("detach").exactOptional(), prompt: z.string().exactOptional() }),
 ]);
 
 export type SpawnInput = Readonly<{
   akumaName: string;
-  body?: string;
+  prompt?: string;
   cwd?: string;
   mode?: "wait" | "detach";
   timeoutMs?: number;
@@ -278,7 +278,7 @@ async function callAlias(
 const CALL_INPUT_KEYS = [
   "path",
   "akumaName",
-  "body",
+  "prompt",
   "cwd",
   "mode",
   "timeoutMs",
@@ -295,7 +295,7 @@ const CALL_INPUT_KEYS = [
 
 export type SpawnCoordinates = Readonly<{ path: WorldRoot; cwd: string }>;
 
-type ParsedCallInput = Omit<SpawnInput, "alias" | "body" | "contract" | "cwd" | "mode" | "timeoutMs"> &
+type ParsedCallInput = Omit<SpawnInput, "alias" | "prompt" | "contract" | "cwd" | "mode" | "timeoutMs"> &
   Readonly<{
     alias?: AkumaAlias;
     mode: "wait" | "detach";
@@ -316,7 +316,7 @@ function initialCallTell(body: string | undefined, initiator: string | undefined
 
 function parseCallInput(input: SpawnInput, coordinates: SpawnCoordinates): ParsedCallInput {
   const options = validateAkumaInput(spawnModeSchema, {
-    ...(input.body === undefined ? {} : { body: input.body }),
+    ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
     ...(input.mode === undefined ? {} : { mode: input.mode }),
     ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
   });
@@ -332,7 +332,7 @@ function parseCallInput(input: SpawnInput, coordinates: SpawnCoordinates): Parse
   const alias = parseSpawnAlias(input.alias);
   const seat = contractSeat(input.contract);
   const observe = input.observe as AskObserver | undefined;
-  const initialTell = initialCallTell(options.body, initiator);
+  const initialTell = initialCallTell(options.prompt, initiator);
   return {
     ...coordinates,
     akumaName,

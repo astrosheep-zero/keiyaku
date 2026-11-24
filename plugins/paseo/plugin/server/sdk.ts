@@ -24,8 +24,8 @@ type PublicAkuma = {
 type KeiyakuSdk = {
   Akuma: {
     prototype: { stream: unknown };
-    select(world: string, akuId: string): PublicAkuma;
   };
+  Akumas: { of(world: string): { akuma(akuId: string): PublicAkuma } };
 };
 type PackageManifest = Record<string, unknown> & { name?: unknown; version?: unknown };
 type PackageRoot = Readonly<{ root: string; manifest: PackageManifest }>;
@@ -105,9 +105,9 @@ async function resolveEntry(explicit?: string): Promise<ResolvedEntry> {
 }
 
 function assertSdkSurface(sdk: KeiyakuSdk, version: string): void {
-  if (typeof sdk.Akuma?.select !== "function")
-    throw new Error(`Installed ${PACKAGE_NAME} version ${version} does not expose Akuma.select`);
-  if (typeof sdk.Akuma.prototype?.stream !== "function")
+  if (typeof sdk.Akumas?.of !== "function")
+    throw new Error(`Installed ${PACKAGE_NAME} version ${version} does not expose Akumas.of`);
+  if (typeof sdk.Akuma?.prototype?.stream !== "function")
     throw new Error(`Installed ${PACKAGE_NAME} version ${version} does not expose Akuma.prototype.stream`);
 }
 
@@ -169,7 +169,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
       return await withTimeout(scope, "any admitted work's outcome is uncertain", async () => {
         const installed = await loadSdk();
         scope.signal.throwIfAborted();
-        return await operation(installed.Akuma.select(world, akuId), scope.signal);
+        return await operation(installed.Akumas.of(world).akuma(akuId), scope.signal);
       });
     } finally {
       scope.dispose();
@@ -242,7 +242,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
               await withTimeout(currentScope, "the observation was released", async () => {
                 const installed = await loadSdk();
                 currentScope.signal.throwIfAborted();
-                iterator = installed.Akuma.select(world, akuId).stream({ signal: currentScope.signal })[Symbol.asyncIterator]();
+                iterator = installed.Akumas.of(world).akuma(akuId).stream({ signal: currentScope.signal })[Symbol.asyncIterator]();
               });
             }
             const frame = await raceAbort(currentScope.signal, () => iterator!.next(), abortReason);

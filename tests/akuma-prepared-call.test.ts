@@ -200,7 +200,7 @@ test(
 
     const result = await api.spawn({
       akumaName: "worker",
-      body: "work",
+      prompt: "work",
       mode: "wait",
       settings: selected,
       initiator: owner,
@@ -232,7 +232,7 @@ test(
     bounded = false;
     writeFileSync(output, "");
     await api.spawn({ akumaName: "worker", settings: selected, signal: t.signal });
-    await api.spawn({ akumaName: "worker", body: "detached", settings: selected, signal: t.signal });
+    await api.spawn({ akumaName: "worker", prompt: "detached", settings: selected, signal: t.signal });
     assert.equal(
       trace().some((row) => row[0] === "acquire" || row[0] === "close" || row[0] === "observe"),
       false,

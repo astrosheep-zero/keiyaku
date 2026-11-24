@@ -6,7 +6,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { Akuma } from "../src/akuma/index.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { type TellWakeRuntime } from "../src/akuma/body.js";
 import {
@@ -29,7 +28,7 @@ import { DatabaseSync } from "node:sqlite";
 import { insertActivityFact } from "../src/akuma/heart/rows.js";
 import { createProviderAttempt, type ProviderAdapter } from "../src/akuma/provider.js";
 import { executeAskAkuma, executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
-import { KeiyakuError } from "../src/index.js";
+import { Akumas, KeiyakuError } from "../src/index.js";
 import {
   deferred,
   installAkumaBodyPidReceipt,
@@ -43,7 +42,7 @@ import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
 
-test("Akuma.birth has no prompt and select is synchronous", async (context) => {
+test("spawn without prompt and synchronous handle selection", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-akuma-api-birth-");
   const bodyPidReceipt = join(root, "body-pids");
   const restoreBodyPidReceipt = installAkumaBodyPidReceipt(bodyPidReceipt);
@@ -52,11 +51,12 @@ test("Akuma.birth has no prompt and select is synchronous", async (context) => {
     mkdirSync(join(home, "akumas"), { recursive: true });
     writeFileSync(join(home, "akumas", "worker.md"), "---\nprovider: claude\n---\nWork.\n");
     const world = await World.at(root);
-    const born = await Akuma.birth("worker", { root: world, home, cwd: root });
-    const selected = Akuma.select(world, born.id);
+    const spawned = await Akumas.of(world).spawn({ akumaName: "worker", home, cwd: root });
+    const born = Akumas.of(world).akuma(spawned.akumaId);
+    const selected = Akumas.of(world).akuma(born.id);
     assert.equal(selected.id, born.id);
     assert.equal((await selected.status()).id, born.id);
-    await born.idle();
+    await born.wait();
     const page = await born.history();
     assert.equal(Array.isArray(page.rows), true);
     await born.kill();
@@ -81,7 +81,7 @@ test("standalone Akuma operations never read optional Alias or Debt authority", 
     const selected = akumaWithLauncher(value.world, value.allocated.id, value.spawn);
     assert.equal((await selected.status()).id, value.allocated.id);
     assert.equal(Array.isArray((await selected.history()).rows), true);
-    assert.equal((await selected.idle({ timeoutMs: 0 })).status.akuma, value.allocated.id);
+    assert.equal((await selected.wait({ timeoutMs: 0 })).status.akuma, value.allocated.id);
     const asked = await selected.tell("standalone", { wait: true, timeoutMs: 5_000 });
     assert.ok("state" in asked && asked.state === "done");
     assert.equal(asked.answer, "standalone answer");
@@ -409,7 +409,7 @@ test("idle returns untidy execution while preserving a pending tell", async (con
     body: "later",
     recordedAt: "2026-08-10T00:00:01.000Z",
   });
-  const timed = await akuma.idle({ timeoutMs: 100 });
+  const timed = await akuma.wait({ timeoutMs: 100 });
   assert.equal(timed.reason, "completed");
   assert.ok(timed.status.state === "failed");
   assert.equal(timed.status.reason, "untidy");

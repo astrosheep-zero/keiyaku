@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { renameSync, unlinkSync } from "node:fs";
-import { Akuma, type AkumaStreamSnapshot } from "../src/index.js";
+import { Akumas, type AkumaStreamSnapshot } from "../src/index.js";
 import { AkumaNotBornError } from "../src/akuma/akuma-errors.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import {
@@ -117,7 +117,7 @@ test("root-imported stream emits the initial window and each later semantic chan
   const root = temporaryDirectory(context, "keiyaku-akuma-stream-changes-");
   const fixture = await bornStreamFixture(root, "c0000011");
   const controller = new AbortController();
-  const akuma = Akuma.select(fixture.world, fixture.allocated.id);
+  const akuma = Akumas.of(fixture.world).akuma(fixture.allocated.id);
   const iterator = akuma.stream({ signal: controller.signal })[Symbol.asyncIterator]();
   try {
     const initial = await pull(iterator, "the initial window");
@@ -169,7 +169,7 @@ test("stream observes a commit made by another process", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-akuma-stream-process-");
   const fixture = await bornStreamFixture(root, "c0000012");
   const controller = new AbortController();
-  const akuma = Akuma.select(fixture.world, fixture.allocated.id);
+  const akuma = Akumas.of(fixture.world).akuma(fixture.allocated.id);
   const iterator = akuma.stream({ signal: controller.signal })[Symbol.asyncIterator]();
   try {
     const initial = await pull(iterator, "the initial window");
@@ -193,7 +193,7 @@ test("stream windows are complete, bounded, and keep retention metadata honest",
   const root = temporaryDirectory(context, "keiyaku-akuma-stream-window-");
   const fixture = await bornStreamFixture(root, "c0000013");
   const controller = new AbortController();
-  const akuma = Akuma.select(fixture.world, fixture.allocated.id);
+  const akuma = Akumas.of(fixture.world).akuma(fixture.allocated.id);
   const iterator = akuma.stream({ signal: controller.signal })[Symbol.asyncIterator]();
   try {
     const database = new DatabaseSync(fixture.allocated.paths.heart);
@@ -415,7 +415,7 @@ test("a hard read failure ends the stream with its error", async (context) => {
 test("an unborn identity fails with the existing unborn error", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-akuma-stream-unborn-");
   const allocated = await allocatedHeart(root, "claude", "c000001a");
-  const akuma = Akuma.select(await World.at(root), allocated.id);
+  const akuma = Akumas.of(await World.at(root)).akuma(allocated.id);
   await assert.rejects(
     pull(akuma.stream()[Symbol.asyncIterator](), "the unborn refusal"),
     (error: unknown) => error instanceof AkumaNotBornError,
