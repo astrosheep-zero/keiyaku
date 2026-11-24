@@ -12,36 +12,14 @@ import {
 } from "../../provider.js";
 import { akumaExecutionEnvironment } from "../execution-environment.js";
 import { providerTurn } from "../turn.js";
-import {
-  createAcpEventState,
-  emitAcpUpdate,
-  flushAcpEvents,
-  type AcpToolInterpreter,
-  type AcpToolUpdate,
-} from "./events.js";
-
-export type { AcpToolInterpreter, AcpToolUpdate };
+import { createAcpEventState, emitAcpUpdate, flushAcpEvents } from "./events.js";
 
 export type AcpStartInput =
   | Parameters<ProviderAdapter["start"]>[0]
   | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
 
-export type AcpSessionMeta = Readonly<Record<string, unknown>>;
-
 export type AcpDependencies = Readonly<{
   spawnProcess?: typeof spawnStdioProcess;
-  interpretTool?: AcpToolInterpreter;
-  freshSessionMeta?: AcpSessionMeta;
-  loadSessionMeta?: AcpSessionMeta;
-  configureClient?: (client: AcpSdk.ClientApp) => void;
-  onTerminal?: () => void;
-}>;
-
-export type AcpLiveSession = Readonly<{
-  session: Session;
-  agent: AcpSdk.ClientContext;
-  sessionId: string;
-  open(): boolean;
 }>;
 
 type AcpModule = typeof import("@agentclientprotocol/sdk");
@@ -75,15 +53,10 @@ function promptResult(response: AcpSdk.PromptResponse, answer: string): TurnResu
   return { kind: "failed", diagnostic: `ACP prompt ended ${response.stopReason}` };
 }
 
-function requestMeta(meta?: AcpSessionMeta): Readonly<{ _meta: AcpSessionMeta }> | Readonly<Record<string, never>> {
-  return meta === undefined || Object.keys(meta).length === 0 ? {} : { _meta: meta };
-}
-
 async function establishSession(
   acp: AcpModule,
   agent: AcpSdk.ClientContext,
   input: AcpStartInput,
-  dependencies: AcpDependencies,
   selections: NonNullable<AcpLaunch["sessionOptions"]>,
 ): Promise<string> {
   const initialized = await agent.request(acp.methods.agent.initialize, {
@@ -99,7 +72,6 @@ async function establishSession(
     const created = await agent.request(acp.methods.agent.session.new, {
       cwd: input.cwd,
       mcpServers: [],
-      ...requestMeta(dependencies.freshSessionMeta),
     });
     sessionId = created.sessionId;
     configOptions = created.configOptions;
@@ -111,7 +83,6 @@ async function establishSession(
       cwd: input.cwd,
       mcpServers: [],
       sessionId,
-      ...requestMeta(dependencies.loadSessionMeta),
     });
     configOptions = loaded.configOptions;
   }
@@ -181,14 +152,10 @@ function ownAcpTransport(
     }),
   });
   return {
-    connect(
-      onUpdate: (notification: AcpSdk.SessionNotification) => void,
-      configure?: AcpDependencies["configureClient"],
-    ): AcpSdk.ClientContext {
+    connect(onUpdate: (notification: AcpSdk.SessionNotification) => void): AcpSdk.ClientContext {
       const client = acp
         .client({ name: "keiyaku" })
         .onNotification(acp.methods.client.session.update, ({ params }) => onUpdate(params));
-      configure?.(client);
       connection = client.connect(
         acp.ndJsonStream(
           Writable.toWeb(child.input) as WritableStream<Uint8Array>,
@@ -206,17 +173,14 @@ export async function startAcpSession(
   input: AcpStartInput,
   dependencies: AcpDependencies,
   custody: AttemptCustody,
-): Promise<AcpLiveSession> {
+): Promise<Session> {
   const acp = await import("@agentclientprotocol/sdk");
   const { signal } = custody;
   signal.throwIfAborted();
   const events = new AgentEventChannel();
   const emit = events.emit.bind(events);
   const narration = createAcpEventState(emit);
-  const turn = providerTurn(events, () => {
-    dependencies.onTerminal?.();
-    flushAcpEvents(narration, emit);
-  });
+  const turn = providerTurn(events, () => flushAcpEvents(narration, emit));
   const child = (dependencies.spawnProcess ?? spawnStdioProcess)({
     argv: launch.argv,
     cwd: input.cwd,
@@ -236,12 +200,12 @@ export async function startAcpSession(
     agent = transport.connect((notification) => {
       if (turn.terminal || notification.sessionId !== sessionId) return;
       try {
-        emitAcpUpdate(notification.update, narration, emit, dependencies.interpretTool);
+        emitAcpUpdate(notification.update, narration, emit);
       } catch (error) {
         if (turn.fail(error)) void transport.close(false);
       }
-    }, dependencies.configureClient);
-    sessionId = await abortable(establishSession(acp, agent, input, dependencies, launch.sessionOptions ?? []), signal);
+    });
+    sessionId = await abortable(establishSession(acp, agent, input, launch.sessionOptions ?? []), signal);
     signal.throwIfAborted();
     events.emit({ type: "session", coordinate: { sessionId } });
     void agent
@@ -262,12 +226,7 @@ export async function startAcpSession(
         diagnostic: exit.stderr || `ACP process exited${exit.code === null ? "" : ` with code ${exit.code}`}`,
       }),
     );
-    return {
-      session: { admission: { fence: sessionId }, events, completion: turn.completion },
-      agent,
-      sessionId,
-      open: () => !turn.terminal,
-    };
+    return { admission: { fence: sessionId }, events, completion: turn.completion };
   } catch (error) {
     turn.fail(error);
     throw error;

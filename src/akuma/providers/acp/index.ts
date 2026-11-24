@@ -72,7 +72,7 @@ export function createAcpProvider(execution: ProviderExecution, dependencies: Ac
           : [{ field: "effort" as const, id: config.effortConfigId, value: input.options.effort }]),
       ],
     };
-    return (await startAcpSession(launch, input, dependencies, custody)).session;
+    return startAcpSession(launch, input, dependencies, custody);
   };
   return {
     admitOptions: (options) => optionAdmission(options, config),

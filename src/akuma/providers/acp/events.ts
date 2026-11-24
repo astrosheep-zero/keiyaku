@@ -13,8 +13,7 @@ import { ToolObservations } from "../tool-observations.js";
 
 type Emit = (event: AgentEvent) => void;
 type OpenBlock = { type: "assistant" | "thought"; text: string };
-export type AcpToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>;
-export type AcpToolInterpreter = (update: AcpToolUpdate) => ToolCall | undefined;
+type AcpToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>;
 export type AcpEventState = {
   answer: string;
   assistantMessageId: string | null;
@@ -79,12 +78,7 @@ function toolContinuation(update: AcpToolUpdate, state: AcpEventState) {
   return { previous, finished };
 }
 
-export function emitAcpUpdate(
-  update: SessionUpdate,
-  state: AcpEventState,
-  emit: Emit,
-  interpret?: AcpToolInterpreter,
-): void {
+export function emitAcpUpdate(update: SessionUpdate, state: AcpEventState, emit: Emit): void {
   switch (update.sessionUpdate) {
     case "agent_message_chunk":
       if (update.content.type === "text")
@@ -99,7 +93,7 @@ export function emitAcpUpdate(
       if (continuation === undefined) return;
       const { previous, finished } = continuation;
       const name = nonblank(update.name) ?? nonblank(update.title) ?? previous?.name ?? "ACP tool";
-      const call = standardCall(update) ?? interpret?.(update) ?? otherToolCall(name, update.rawInput);
+      const call = standardCall(update) ?? otherToolCall(name, update.rawInput);
       const observed = { name, call };
       if (finished || previous?.phase !== "started") flushAcpEvents(state, emit);
       if (finished) {

@@ -263,45 +263,6 @@ test("Archetype refuses unsupported frontmatter on definitions and inherited bas
   }
 });
 
-test("Archetype resolves grok-build as its own builtin protocol execution", async () => {
-  const value = fixture();
-  try {
-    writeFileSync(
-      join(value.home, "akumas", "grok.md"),
-      "---\nprovider: grok-build\nmodel: grok-4\neffort: high\n---\n",
-    );
-    const loaded = await loadNamed(value, "grok");
-    assert.deepEqual(loaded.provider, {
-      name: "grok-build",
-      kind: "grok-build",
-      executable: "grok",
-    });
-    assert.deepEqual(loaded.options, { model: "grok-4", effort: "high" });
-    writeFileSync(join(value.home, "akumas", "grok.md"), "---\nprovider: grok-build\n---\nBuild.\n");
-    const prompted = await loadNamed(value, "grok");
-    assert.deepEqual(prompted.options, { systemPrompt: "Build.\n", systemPromptMode: "append" });
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        providers: {
-          private: { kind: "grok-build", executable: "private-grok", env: { XAI_API_KEY: "test" } },
-        },
-      }),
-    );
-    writeFileSync(join(value.home, "akumas", "grok.md"), "---\nprovider: private\neffort: high\n---\n");
-    const custom = await loadNamed(value, "grok");
-    assert.deepEqual(custom.provider, {
-      name: "private",
-      kind: "grok-build",
-      executable: "private-grok",
-      env: { XAI_API_KEY: "test" },
-    });
-    assert.deepEqual(custom.options, { effort: "high" });
-  } finally {
-    value.close();
-  }
-});
-
 test("Archetype resolves Kimi ACP model and thinking selectors without a custom provider", async () => {
   const value = fixture();
   try {

@@ -13,8 +13,6 @@ async function adapterFor(execution: ProviderExecution): Promise<ProviderAdapter
   }
   if (execution.kind === "codex-app-server")
     return (await import("./codex-app-server/index.js")).createCodexAppServerProvider(execution);
-  if (execution.kind === "grok-build")
-    return (await import("./grok-build/index.js")).createGrokBuildProvider(execution);
   if (execution.kind === "opencode-sdk")
     return (await import("./opencode-sdk/index.js")).createOpencodeProvider(execution);
   if (execution.kind === "paseo") return (await import("./paseo/index.js")).createPaseoProvider(execution);

@@ -320,10 +320,6 @@ const BUILTIN_EXECUTIONS = {
   },
   paseo: { kind: "paseo" },
   pi: { kind: "pi" },
-  "grok-build": {
-    kind: "grok-build",
-    executable: "grok",
-  },
 } as const satisfies Readonly<Record<string, Omit<ProviderExecution, "name">>>;
 
 function providerExecution(settings: Settings, name: string): ProviderExecution {
