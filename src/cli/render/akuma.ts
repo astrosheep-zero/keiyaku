@@ -56,22 +56,8 @@ type SpawnPresentation = Readonly<{
   contractId?: string;
   surface?: "cli" | "mcp";
 }>;
-type PartialSpawn = Extract<SpawnResult, { kind: "failed" }>;
-
-function spawnRecovery(result: PartialSpawn, { prompt, surface }: SpawnPresentation): string[] {
-  if (result.tellId !== undefined) return [];
-  const birth = result.failures.find((stage) => stage.stage === "birth" && stage.tellNotAttemptedIn !== undefined);
-  if (birth?.stage !== "birth" || birth.tellNotAttemptedIn === undefined) return [];
-  const world = birth.tellNotAttemptedIn;
-  const evidence = [`initial input not attempted · World ${safeText(world)}`];
-  if (surface === "mcp" || prompt === undefined || prompt.trim() === "") return evidence;
-  const quote = (arg: string) => `'${arg.replaceAll("'", "'\"'\"'")}'`;
-  const call = `printf '%s' ${quote(prompt)} | keiyaku -C ${quote(world)} tell ${result.akumaId} -`;
-  return safeText(call) === call ? [...evidence, `available ${call}`] : evidence;
-}
-
 function spawnEvidence(result: SpawnResult, input: SpawnPresentation): readonly string[] {
-  const contractId = result.kind === "failed" ? result.contractId : input.contractId;
+  const contractId = result.kind === "spawned" ? input.contractId : undefined;
   const showInput = result.tellId !== undefined && (result.kind === "failed" || result.action === undefined);
   return [
     ...(contractId === undefined ? [] : [safeText(contractId)]),
@@ -97,16 +83,12 @@ export function renderCallText(result: SpawnResult, input: SpawnPresentation = {
     }).join("\n");
   }
   const stopped = [
-    ...(result.aliasName === undefined ? [] : [`alias ${result.aliasName}`]),
-    ...(result.requestedContractId === undefined ? [] : [`requested Contract ${result.requestedContractId}`]),
-    ...(result.requestedAlias === undefined ? [] : [`requested Alias ${result.requestedAlias}`]),
     ...evidence,
     ...callFailureLines(result.failures),
     ...(diagnostic === undefined ? [] : exactIndentedLines(`reason ${diagnostic}`, "")),
-    ...spawnRecovery(result, input),
   ];
   return [
-    `! ${result.akumaId} born · ${result.failures[0].stage} failed · do not respawn`,
+    `! ${result.akumaId} born · ${result.failures[0]!.stage} failed · do not respawn`,
     ...stopped.map((line) => (line === "" ? "" : `  ${line}`)),
   ].join("\n");
 }

@@ -23,6 +23,22 @@ function assertPublishedOutput(name: string, value: unknown) {
   assert.ok(result.valid, result.errorMessage);
 }
 
+test("spawn and ask publish compact flat native outputs", () => {
+  const spawn = published("spawn").outputSchema;
+  const ask = published("ask").outputSchema;
+  assert.ok(spawn && ask);
+  assert.ok(Buffer.byteLength(JSON.stringify(spawn)) + Buffer.byteLength(JSON.stringify(ask)) < 2700);
+  assert.equal(spawn.type, "object");
+  assert.equal(ask.type, "object");
+  assert.equal(spawn.anyOf, undefined);
+  assert.equal(ask.anyOf, undefined);
+  assertPublishedOutput("spawn", {
+    kind: "failed", akumaId: "aku/worker/feeda111", cwd: "/tmp",
+    failures: [{ stage: "dispatch", kind: "conflict", currentContractId: "kei/example", diagnostic: "conflict" }],
+  });
+  assertPublishedOutput("ask", { kind: "answered", akumaId: "aku/worker/feeda111", tellId: "tell", answer: { ok: true } });
+});
+
 test("publication removes only output safe-integer noise and leaves literal data opaque", () => {
   const authored = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
   const count = z.number().int().nonnegative();

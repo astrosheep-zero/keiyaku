@@ -5,7 +5,6 @@ import { pendingWakeSchema, tellActionSchema, type TellResult } from "../akuma/c
 import {
   completedTextObservationSchema,
   operationDiagnosticSchema,
-  tellFailureSchema,
   completeTell,
   tellAdmissionEvidence,
 } from "../akuma/selection-observation.js";
@@ -31,7 +30,7 @@ import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "../akuma/identit
 import { moveAlias } from "../alias/index.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { publishDispatch, readDispatch } from "../dispatch/index.js";
-import { akumaAliasSchema, parseSpawnAlias, type AkumaAlias } from "../identity/selector.js";
+import { parseSpawnAlias, type AkumaAlias } from "../identity/selector.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import type { Settings } from "../settings.js";
 import { World, type WorldRoot } from "../world.js";
@@ -43,29 +42,18 @@ import { scopeForRepo, type Repo } from "./repo.js";
 import { withSpawnFailureReceipt } from "./outcome.js";
 
 type IntegrationFailure = z.output<typeof operationDiagnosticSchema>;
-const dispatchFailureSchema = z.union([
-  z.strictObject({ kind: z.literal("conflict"), currentContractId: contractIdSchema }).readonly(),
-  z.strictObject({ kind: z.literal("publication-failed"), diagnostic: z.string() }).readonly(),
-  operationDiagnosticSchema,
-]);
-const dispatchStageSchema = z.strictObject({ stage: z.literal("dispatch"), failure: dispatchFailureSchema }).readonly();
-const aliasStageSchema = operationDiagnosticSchema
-  .unwrap()
-  .extend({ stage: z.literal("alias") })
+const spawnFailureSchema = z
+  .strictObject({
+    stage: z.enum(["birth", "tell", "dispatch", "alias", "wake", "confirmation", "observation"]),
+    kind: z.enum(["authority-corruption", "infrastructure", "conflict", "publication-failed"]).exactOptional(),
+    reason: z.enum(["undelivered", "deadline", "hung", "untidy", "stopped"]).exactOptional(),
+    diagnostic: z.string(),
+    currentContractId: contractIdSchema.exactOptional(),
+    logPath: z.string().exactOptional(),
+  })
   .readonly();
-const spawnFailureSchema = z.union([
-  operationDiagnosticSchema
-    .unwrap()
-    .extend({
-      stage: z.enum(["birth", "tell"]),
-      attemptedTellId: z.string().exactOptional(),
-      tellNotAttemptedIn: z.string().exactOptional(),
-    })
-    .readonly(),
-  dispatchStageSchema,
-  aliasStageSchema,
-  ...tellFailureSchema.options,
-]);
+type DispatchFailure = SpawnFailure & Readonly<{ stage: "dispatch" }>;
+type AliasFailure = SpawnFailure & Readonly<{ stage: "alias" }>;
 type SpawnFailure = z.output<typeof spawnFailureSchema>;
 const publicationFields = {
   dispatchWarning: z.string().exactOptional(),
@@ -84,8 +72,6 @@ export type SpawnWaitHead = PublicationFields &
   Readonly<{
     cwd: string;
     failures?: readonly SpawnFailure[];
-    contractId?: z.output<typeof contractIdSchema>;
-    aliasName?: AkumaAlias;
   }>;
 const spawnAnswer = {
   akumaId: akumaIdSchema,
@@ -102,19 +88,18 @@ const stoppedSpawnReceiptSchema = z
   .strictObject({
     kind: z.literal("failed"),
     ...spawnAnswer,
-    contractId: contractIdSchema.exactOptional(),
-    aliasName: akumaAliasSchema.exactOptional(),
-    requestedContractId: contractIdSchema.exactOptional(),
-    requestedAlias: akumaAliasSchema.exactOptional(),
-    failures: z.tuple([spawnFailureSchema], spawnFailureSchema).readonly(),
+    failures: z.array(spawnFailureSchema).min(1).readonly(),
   })
   .readonly();
 export const spawnResultSchema = z.union([spawnedReceiptSchema, stoppedSpawnReceiptSchema]);
 // The invocation does not observe an answer; a confirmed partial still carries its exact receipt.
-export const spawnNormalResultSchema = z.union([
-  spawnedReceiptSchema.unwrap().omit({ wake: true, input: true }).readonly(),
-  stoppedSpawnReceiptSchema,
-]);
+export const spawnNormalResultSchema = z
+  .strictObject({
+    kind: z.enum(["spawned", "failed"]),
+    ...spawnAnswer,
+    failures: z.array(spawnFailureSchema).min(1).readonly().exactOptional(),
+  })
+  .readonly();
 const parentFields = { parentAkumaId: akumaIdSchema.exactOptional() };
 export const forkNormalResultSchema = z
   .strictObject({
@@ -128,7 +113,7 @@ export type SpawnResult = z.output<typeof spawnResultSchema>;
 type ForkParent = Readonly<{ parentAkumaId?: AkumaId }>;
 export type ForkResult =
   | z.output<typeof forkNormalResultSchema>
-  | (Readonly<{ kind: "failed"; childAkumaId: AkumaId; failure: z.output<typeof dispatchStageSchema> }> & ForkParent)
+  | (Readonly<{ kind: "failed"; childAkumaId: AkumaId; failure: DispatchFailure }> & ForkParent)
   | (z.output<typeof forkFailureSchemas.unsupported> & ForkParent)
   | (z.output<typeof forkFailureSchemas.unknownHistory> & ForkParent)
   | (z.output<typeof forkFailureSchemas.failed> & ForkParent)
@@ -216,7 +201,7 @@ function callDiagnosticSink(
   };
 }
 
-type DispatchAnswer = Readonly<{ failure?: z.output<typeof dispatchStageSchema>; dispatchWarning?: string }>;
+type DispatchAnswer = Readonly<{ failure?: DispatchFailure; dispatchWarning?: string }>;
 async function publishSpawnDispatch(input: Parameters<typeof publishDispatch>[0]): Promise<DispatchAnswer> {
   try {
     const published = await publishDispatch(input);
@@ -228,12 +213,17 @@ async function publishSpawnDispatch(input: Parameters<typeof publishDispatch>[0]
       ...evidence,
       failure: {
         stage: "dispatch",
-        failure:
-          failure.kind === "conflict" ? { kind: "conflict", currentContractId: failure.current.contractId } : failure,
+        ...(failure.kind === "conflict"
+          ? {
+              kind: "conflict" as const,
+              currentContractId: failure.current.contractId,
+              diagnostic: "Dispatch conflict",
+            }
+          : failure),
       },
     };
   } catch (error) {
-    return { failure: { stage: "dispatch", failure: integrationFailure(error) } };
+    return { failure: { stage: "dispatch", ...integrationFailure(error) } };
   }
 }
 
@@ -248,7 +238,7 @@ async function forkDispatch(
       ? {}
       : await publishSpawnDispatch({ repository, akumaId: child, contractId: association.contractId });
   } catch (error) {
-    return { failure: { stage: "dispatch", failure: integrationFailure(error) } };
+    return { failure: { stage: "dispatch", ...integrationFailure(error) } };
   }
 }
 
@@ -257,9 +247,7 @@ async function callAlias(
   alias: AkumaAlias | undefined,
   akuma: AkumaId,
   signal?: AbortSignal,
-): Promise<
-  Readonly<{ alias?: SpawnResult["alias"]; aliasWarning?: string; failure?: z.output<typeof aliasStageSchema> }>
-> {
+): Promise<Readonly<{ alias?: SpawnResult["alias"]; aliasWarning?: string; failure?: AliasFailure }>> {
   if (alias === undefined) return {};
   try {
     const moved = await moveAlias({ world: path, alias, akumaId: akuma, ...(signal === undefined ? {} : { signal }) });
@@ -358,24 +346,13 @@ function callAdmissionFailures(admitted: AdmittedAkumaCall, parsed: ParsedCallIn
     const { failureStage: stage, failure } = admitted;
     const cause = integrationFailure(failure);
     if (stage === "wake") return [{ stage, diagnostic: cause.diagnostic }];
-    return [
-      {
-        stage,
-        ...cause,
-        ...(initialTell === undefined
-          ? {}
-          : stage === "birth"
-            ? { tellNotAttemptedIn: parsed.path }
-            : { attemptedTellId: initialTell.tellId }),
-      },
-    ];
+    return [{ stage, ...cause }];
   }
   return initialTell !== undefined && admitted.tell === undefined
     ? [
         {
           stage: "tell",
           kind: "infrastructure",
-          attemptedTellId: initialTell.tellId,
           diagnostic: `Akuma ${admitted.id} returned no exact initial Tell receipt`,
         },
       ]
@@ -428,11 +405,10 @@ async function settleCall(
   reportDiagnostic?: (message: string) => void,
 ): Promise<SpawnResult> {
   const receipt = admitted.tell;
-  const { contractId, aliasName, failures: associationFailures, ...publication } = head;
+  const { failures: associationFailures, ...publication } = head;
   const { evidence, failures } = callInputEvidence(admitted, parsed);
   failures.push(...(associationFailures ?? []));
   const answer = { akumaId: admitted.id, ...publication, ...evidence };
-  const requestedContract = parsed.seat?.id;
   let input: SpawnResult["input"];
   const result = (): SpawnResult => {
     const [first, ...rest] = failures;
@@ -443,15 +419,9 @@ async function settleCall(
           kind: "failed",
           ...observed,
           failures: [first, ...rest],
-          ...(contractId === undefined ? {} : { contractId }),
-          ...(aliasName === undefined ? {} : { aliasName }),
-          ...(requestedContract === undefined || contractId !== undefined
-            ? {}
-            : { requestedContractId: requestedContract }),
-          ...(parsed.alias === undefined || aliasName !== undefined ? {} : { requestedAlias: parsed.alias }),
         };
   };
-  const failed = (reason: unknown) => withSpawnFailureReceipt(reason, spawnResultSchema.parse(result()), parsed.signal);
+  const failed = (reason: unknown) => withSpawnFailureReceipt(reason, result(), parsed.signal);
   // The wake's native exception still leads if cancellation also stopped a later association.
   if (admitted.failureStage !== undefined && (parsed.initialTell === undefined || admitted.failureStage === "wake"))
     throw failed(admitted.failure);
@@ -516,10 +486,6 @@ export async function spawnAkumas(
       ...(alias.alias === undefined ? {} : { alias: alias.alias }),
       ...(alias.aliasWarning === undefined ? {} : { aliasWarning: alias.aliasWarning }),
       ...(failures.length === 0 ? {} : { failures }),
-      ...(seat === undefined || dispatch.failure !== undefined ? {} : { contractId: seat.id }),
-      ...(parsed.alias === undefined || dispatch.failure !== undefined || alias.failure !== undefined
-        ? {}
-        : { aliasName: parsed.alias }),
     };
     return await settleCall(parsed, admitted, head, reportDiagnostic);
   };

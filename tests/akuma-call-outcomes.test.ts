@@ -69,8 +69,8 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   const result = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: input.prompt, mode: "wait", contract: bound.kei, alias });
   assert.ok(result.kind === "failed", "Dispatch must stop the operation");
   assert.deepEqual(result.failures.map(failure => failure.stage), ["dispatch"]);
-  assert.equal(result.requestedContractId, bound.contractId);
-  assert.equal(result.requestedAlias, alias);
+  assert.equal(result.failures[0]?.kind, "publication-failed");
+  assert.ok(result.failures[0]?.diagnostic);
   assert.deepEqual(settledInput(result.input), { kind: "answered", answer: "exact text answer" });
   assert.equal((await readSoul(pathsForAkumaId(world, result.akumaId)))?.id, result.akumaId);
   assert.ok(result.tellId);
@@ -97,6 +97,8 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   const child = await api.fork({ akuma: parent.akumaId, at: latest.turn, repo });
   assert.ok(child.kind === "failed", "fork association must stop after birth");
   assert.equal(child.failure.stage, "dispatch");
+  assert.equal(child.failure.kind, "publication-failed");
+  assert.ok(child.failure.diagnostic);
   assert.equal((await readSoul(pathsForAkumaId(world, child.childAkumaId)))?.id, child.childAkumaId);
   assert.equal(classifyVerb("fork", { akuma: parent.akumaId, at: latest.turn }, { kind: "returned", value: child }), "failed");
 

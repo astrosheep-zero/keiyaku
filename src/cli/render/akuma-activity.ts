@@ -268,9 +268,10 @@ export function callFailureLines(
 ): readonly string[] {
   return failures.flatMap((failure) => {
     if (failure.stage === "dispatch")
-      return failure.failure.kind === "conflict"
-        ? [`! dispatch failed conflict ${failure.failure.currentContractId}`]
-        : exactIndentedLines(`! dispatch failed ${failure.failure.kind} ${failure.failure.diagnostic}`, "");
+      return exactIndentedLines(
+        `! dispatch failed ${failure.kind ?? ""}${failure.currentContractId === undefined ? "" : ` ${failure.currentContractId}`} ${failure.diagnostic}`,
+        "",
+      );
     if (failure.stage === "wake")
       return diagnosticLines(
         "tell delivery",
@@ -278,15 +279,10 @@ export function callFailureLines(
         failure.reason === undefined ? "failed" : `failed · ${failure.reason}`,
         failure.logPath === undefined ? "" : ` · log ${failure.logPath}`,
       );
-    return [
-      ...exactIndentedLines(
-        `! ${failure.stage} failed ${"kind" in failure ? `${failure.kind} ` : ""}${failure.diagnostic}`,
-        "",
-      ),
-      ...("attemptedTellId" in failure && failure.attemptedTellId !== undefined
-        ? [`attempted input ${safeText(failure.attemptedTellId)}`]
-        : []),
-    ];
+    return exactIndentedLines(
+      `! ${failure.stage} failed ${failure.kind === undefined ? "" : `${failure.kind} `}${failure.diagnostic}`,
+      "",
+    );
   });
 }
 
@@ -302,7 +298,8 @@ export function tellControlLines(
   if (result.action !== undefined) lines.push(`${result.action.kind} ${result.action.historyId}`);
   const wake = result.wake;
   if (wake?.kind === "failed") {
-    lines.push(...callFailureLines([{ ...wake, stage: "wake" }]));
+    const { kind: _kind, ...failure } = wake;
+    lines.push(...callFailureLines([{ ...failure, stage: "wake" }]));
   } else if (wake?.kind === "pending") lines.push("wake pending");
   const interrupt = result.interrupt;
   if (interrupt !== undefined)

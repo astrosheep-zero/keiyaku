@@ -391,8 +391,8 @@ test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and 
     assert.equal(reply._meta?.["keiyaku/disposition"], "failed");
     const value = Keiyaku.verbs.spawn.normal.parse(reply.structuredContent);
     assert.ok(value.kind === "failed");
-    assert.equal(value.requestedAlias, "@lane");
-    assert.deepEqual(value.failures.map(({ stage }) => stage), ["alias"]);
+    assert.deepEqual(value.failures?.map(({ stage }) => stage), ["alias"]);
+    assert.ok(value.failures?.[0]?.diagnostic);
     const head = `! ${value.akumaId} born · alias failed · do not respawn`;
     assert.equal((reply.content as { text: string }[])[0]?.text.split("\n")[0], head);
     assert.equal((await readSoul(pathsForAkumaId(root, value.akumaId)))?.id, value.akumaId);

@@ -126,12 +126,13 @@ const akumaTextObservationSchema = z.union([
   z.strictObject({ kind: z.literal("unanswered") }).readonly(),
   z.strictObject({ kind: z.literal("deadline") }).readonly(),
 ]);
-export const completedTextObservationSchema = z.union([
-  akumaTextObservationSchema.options[0],
-  akumaTextObservationSchema.options[2],
-  akumaTextObservationSchema.options[3],
-]);
-const askSubject = { akumaId: akumaIdSchema, tellId: z.string(), interrupt: interruptSchema.exactOptional() };
+export const completedTextObservationSchema = z
+  .strictObject({
+    kind: z.enum(["answered", "unanswered", "deadline"]),
+    answer: z.string().exactOptional(),
+    completedAt: z.string().exactOptional(),
+  })
+  .readonly();
 type TurnHistoryId = z.output<typeof turnHistoryIdSchema>;
 type TellSubject = Readonly<{ akumaId: AkumaId; tellId: string }>;
 export type AkumaTellResult =
@@ -162,17 +163,35 @@ export const akumaAskObservationSchema = z.union([
   akumaTextObservationSchema.options[2],
   akumaTextObservationSchema.options[3],
 ]);
-const settledAskSubject = { ...askSubject, wake: failedWakeSchema.exactOptional() };
-const pendingAskSubject = { ...askSubject, wake: z.union([pendingWakeSchema, failedWakeSchema]).exactOptional() };
 type AskSubject = Readonly<{ akumaId: AkumaId; tellId: string; interrupt?: z.output<typeof interruptSchema> }>;
 type SettledAskSubject = AskSubject & Readonly<{ wake?: z.output<typeof failedWakeSchema> }>;
 type PendingAskSubject = AskSubject &
   Readonly<{ wake?: z.output<typeof pendingWakeSchema> | z.output<typeof failedWakeSchema> }>;
-export const akumaAskNormalResultSchema = z.union([
-  akumaAskObservationSchema.options[0].unwrap().extend(settledAskSubject).readonly(),
-  akumaAskObservationSchema.options[3].unwrap().extend(pendingAskSubject).readonly(),
-  akumaAskObservationSchema.options[4].unwrap().extend(pendingAskSubject).readonly(),
-]);
+export const akumaAskNormalResultSchema = z
+  .strictObject({
+    kind: z.enum(["answered", "unanswered", "deadline"]),
+    akumaId: akumaIdSchema,
+    tellId: z.string(),
+    answer: z.json().exactOptional(),
+    completedAt: z.string().exactOptional(),
+    interrupt: z
+      .strictObject({
+        kind: z.enum(["pending", "unavailable"]),
+        evidence: z.enum(["hung", "untidy"]).exactOptional(),
+      })
+      .readonly()
+      .exactOptional(),
+    wake: z
+      .strictObject({
+        kind: z.enum(["pending", "failed"]),
+        diagnostic: z.string().exactOptional(),
+        reason: z.literal("undelivered").exactOptional(),
+        logPath: z.string().exactOptional(),
+      })
+      .readonly()
+      .exactOptional(),
+  })
+  .readonly();
 export type AkumaAskResult =
   | (z.output<(typeof akumaAskObservationSchema.options)[0]> & SettledAskSubject)
   | (z.output<(typeof akumaAskObservationSchema.options)[3]> & PendingAskSubject)

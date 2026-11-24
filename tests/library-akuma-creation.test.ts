@@ -341,9 +341,10 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
     akumaId = failed.akumaId;
     assert.equal(failed.kind, "failed");
     if (failed.kind !== "failed") assert.fail("expected initial Tell failure");
-    assert.equal(failed.failures[0].stage, "tell");
-    if (failed.failures[0].stage !== "tell") assert.fail("expected Tell stage");
-    assert.match(failed.failures[0].diagnostic, /frozen execution directory .* no longer exists/u);
+    const failure = failed.failures[0];
+    assert.ok(failure);
+    assert.equal(failure.stage, "tell");
+    assert.match(failure.diagnostic, /frozen execution directory .* no longer exists/u);
     assert.equal(admissionCalls, 1);
     const child = Akumas.of(world).akuma(failed.akumaId);
     assert.equal((await child.status()).life, "asleep");

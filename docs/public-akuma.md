@@ -102,9 +102,9 @@ answer observation stays with the submitting observer. Composition never
 rereads later state to infer the identity of an earlier observed answer. Ordinary
 creation answers omit routine stage inventories and repeated input, while a later
 integration or observation failure retains the born child, exact admitted input,
-requested and confirmed association coordinates, and ordered stage stops with
-native diagnostics. Lack of an input receipt does not prove non-admission; an
-already admitted Tell is not safe to submit again. A returned partial Spawn and
+confirmed association evidence, and ordered stage stops with native diagnostics.
+Lack of an input receipt does not prove non-admission; an already admitted Tell
+is not safe to submit again. A returned partial Spawn and
 an exceptional post-birth stop use the same native creation receipt. Attaching that evidence
 throws a fresh KeiyakuError with immutable, directly readable creation or Tell
 evidence and the previous native failure as its cause. This preserves frozen
