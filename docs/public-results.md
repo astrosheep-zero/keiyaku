@@ -31,10 +31,9 @@ is a distinct typed result, not a single-row snapshot page; the continuous
 typed observation is independent of that snapshot declaration.
 An unavailable activity observation never reverses the wait's conclusion or
 hides independently observed outcomes. Unobserved peers remain explicit even
-when the group completes. A standalone transport publishes routing answers with
-their producing owner's declaration, including incomplete Wait. It serializes
-the native answer directly, without reparsing it or declaring a second result
-model. Spawn also publishes a confirmed partial as a structured receipt,
+when the group completes. A standalone transport publishes compact routing projections, including incomplete Wait.
+The model boundary declares those projections and preserves the owner's judgment
+and diagnostic facts without reparsing trusted native answers. Spawn also publishes a confirmed partial as a structured receipt,
 whether returned or carried by an exception. This is successful receipt
 transport, not successful completion of the stopped operation. Pre-birth
 failures do not establish such a receipt.
@@ -85,9 +84,8 @@ use. Contract observations publish one compact owner-adjudicated verdict per
 selected gate. Addressed status also preserves each requirement's current
 evidence and stable identity; stale causes belong with that evidence, not the
 aggregate verdict. A current Verification position is additional display
-information, not evidence identity. Model discovery may omit input-validator representational constraints from
-published output schemas without weakening native validation, domain value
-ranges, map value schemas, or authored caller constraints and literal values.
+information, not evidence identity. Model discovery may omit validator constraints from published schemas without
+weakening native admission or changing authored literal values.
 Core does not depend on a schema implementation. The nearest
 schema-using owner projecting a core fact owns its declaration; shared
 declarations live below their consumers without cycles. Caller values are
@@ -111,8 +109,9 @@ native owner. Consumers share that projection rather than rebuilding native
 facts or declaring a second result authority. Exact guidance and addressed Debt
 detail remain complete native values. At the standalone transport edge they
 remain complete unclipped shared text, without a duplicate structured answer.
-Structured routing answers retain the native normal answer's detail,
-discriminants, associations, and nested observations through JSON serialization.
+Model-facing catalogues use shared text rather than a structured projection.
+Structured routing projections preserve native judgments, discriminants,
+associations, and diagnostic facts while presenting selected detail compactly.
 Process-local capabilities remain outside that wire form. Addressed status,
 thin catalogues, and waiting retain their producing owners' different detail.
 Transport schema reuse must remain locally resolvable by the actual consumer

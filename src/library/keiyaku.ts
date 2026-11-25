@@ -173,20 +173,14 @@ export class Keiyaku {
       }
       return await selected.contract.arc(input);
     },
-    deliver: async (
-      { contract, dryRun, includeDirty, showDiff, message, materializeConflict, overwrite },
-      controls,
-    ) => {
+    deliver: async ({ contract, dryRun, includeDirty, message, materializeConflict, overwrite }, controls) => {
       const selected = (await this.#selected(contract)).contract;
       const common = {
         ...executionSignal(controls),
         ...(includeDirty === undefined ? {} : { includeDirty }),
       };
       return dryRun === true
-        ? await selected.previewDelivery(
-            { ...common, ...(showDiff === undefined ? {} : { showDiff }) },
-            mutationProgress(controls),
-          )
+        ? await selected.previewDelivery(common, mutationProgress(controls))
         : await selected.deliver(
             {
               ...common,

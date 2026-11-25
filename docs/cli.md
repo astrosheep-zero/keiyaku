@@ -16,22 +16,24 @@ shadow business intent. MCP and Pi publish directly authored flat object inputs
 and their leaf constraints. Pure native invocation admission owns cross-field
 applicability and contradictions before coordinate or product observation;
 discovery does not derive a shared structure from input alternatives or alter
-authored JSON documents and default values. Both transports use the same owner
-validation as native invocation.
+authored JSON documents and default values. Discovery may omit validator noise;
+both transports use the same strict owner validation as native invocation.
 Protocol validation,
 connection lifetime, and cancellation remain at that edge; the facet and product
 owners retain their native admission, result, and retirement semantics. Text and
 outcome classification are shared with the CLI rather than re-decided by the
-transport. Structured output is reserved for routing operations and carries the
-producing owner's native answer in JSON wire form, described by that owner's
-schema. Incomplete Wait remains an ordinary structured observation. A
+transport. Structured output is reserved for routing operations and carries a compact
+model-boundary projection of the producing owner's answer, described by the
+same declaration used for discovery. Catalogues remain text-only on model
+transports; native and CLI JSON catalogues remain unchanged. Incomplete Wait
+remains an ordinary structured observation. A
 confirmed partial Spawn is a structured receipt of birth whether returned or
 carried by an exception. The receipt is not a transport error and
 does not erase the invocation's failed disposition, stopped stages, or causes.
 Other returned refusals and operational stops, like unrelated thrown failures,
 retain their classification-led text and known effects and causes without
-structured output. Serialization adds no result model, classification, or
-capability. Native callers and CLI JSON consumers retain the same owner value.
+structured output. Projection adds no classification or capability. Native callers and CLI JSON
+consumers retain the complete owner value.
 Guidance and Debt detail remain complete, unclipped text at this edge. Kanshi is
 always text-only. A disconnected caller cannot be promised a late receipt, even
 when an owner has admitted facts that remain available through ordinary reads.

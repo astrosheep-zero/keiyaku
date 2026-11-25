@@ -8,7 +8,7 @@ import { namedValueLines } from "../src/cli/render/value.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import { gateRequirementFacts } from "../src/cli/render/contract-observation.js";
 import { placementLines } from "../src/cli/render/receipt.js";
-import { modelOutputSchemas as mcpOutputSchemas } from "../src/library/model-tools.js";
+import { modelOutputSchemas as mcpOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { contractId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
@@ -233,7 +233,7 @@ test("stale snapshot observations retain identities while compact receipts retai
     placement: { placed: false, reason: "gates-unsatisfied" as const, unmet: [problem] },
   };
   assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
-  const projected = JSON.parse(JSON.stringify(value));
-  assert.deepEqual(mcpOutputSchemas.verify.parse(projected), projected);
-  assert.equal((projected as typeof value).placement.unmet[0]?.staleReason, reason.kind);
+  const projected = projectModelOutput("verify", value);
+  const compact = mcpOutputSchemas.verify.parse(projected);
+  assert.match(compact.details?.join(" ") ?? "", /snapshot-changed/u);
 });

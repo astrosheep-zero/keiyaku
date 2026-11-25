@@ -47,22 +47,20 @@ const idsSchema = z
   })
   .exactOptional();
 export const addDebtInputSchema = z.strictObject({
-  title: titleSchema.describe("Nonblank one-line summary of the unresolved problem or obligation."),
-  body: optionalText.describe("Detailed Markdown description, evidence, and scope."),
-  priority: debtPrioritySchema
-    .exactOptional()
-    .describe("Urgency from 0 (highest/critical) to 3 (lowest); defaults to 2."),
-  needs: idsSchema.describe("Distinct prerequisite Debt IDs (debt/<slug>-<hex>) that block this Debt until closed."),
+  title: titleSchema.describe("One-line summary."),
+  body: optionalText.describe("Markdown detail."),
+  priority: debtPrioritySchema.exactOptional().describe("0 is highest; default 2."),
+  needs: idsSchema.describe("Distinct prerequisite Debt IDs."),
 });
 const UPDATE_FIELDS = ["title", "body", "note", "state", "priority", "needs"] as const;
 export const updateDebtInputSchema = z
   .strictObject({
-    title: titleSchema.exactOptional().describe("Replacement nonblank one-line title."),
-    body: optionalText.describe("Complete replacement Markdown body; an empty string clears it."),
-    note: optionalText.describe("Replacement current status or closure explanation; an empty string clears it."),
-    state: debtStateSchema.exactOptional().describe('Target lifecycle state: "open", "done", or "drop".'),
-    priority: debtPrioritySchema.exactOptional().describe("Replacement priority from 0 (highest) to 3 (lowest)."),
-    needs: idsSchema.describe("Replace the entire needs list; an empty list clears it."),
+    title: titleSchema.exactOptional().describe("Replacement title."),
+    body: optionalText.describe("Replacement Markdown; empty clears."),
+    note: optionalText.describe("Replacement status or closure note; empty clears."),
+    state: debtStateSchema.exactOptional(),
+    priority: debtPrioritySchema.exactOptional().describe("0 is highest."),
+    needs: idsSchema.describe("Replacement prerequisites; [] clears."),
   })
   .refine((value) => UPDATE_FIELDS.some((field) => value[field] !== undefined), {
     message: "update requires at least one field",

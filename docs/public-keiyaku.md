@@ -10,12 +10,11 @@ cancellation, and observation semantics. A single described verb surface offers
 both typed methods and generic execution over the same caller boundary. The
 facet also owns the shared interpretation of returned and thrown outcomes for
 adapters; this classification does not replace or alter the native answer.
-Structural descriptions expose wire inputs and complete owner results alongside
-their owner-declared routing answers and progress, without validating trusted
-owner values as they flow through execution. Routing composes these descriptions
-without narrowing the native return value. Every
-described verb's output type is its producing owner's schema output; native
-process-local capabilities stay outside that wire description. Each result uses
+Structural descriptions expose model inputs and compact routing projections
+alongside owner-declared progress, without revalidating trusted owner values.
+Discovery may omit validator constraints while pure admission remains strict.
+Native return values and process-local capabilities remain independent of the
+model projection. Each result uses
 the native owner's single object answer. Invocation context can
 accompany text rendering without being echoed in that answer, and adapters
 consume the owner's outcome judgment rather than reconstructing authority from
@@ -53,14 +52,16 @@ and chapter narrative rather than imposing a generic name on unrelated intent.
 Observation bounds share duration semantics and never stop the observed work.
 Native Akuma SDK inputs and CLI flag grammar remain independent of this
 model-facing vocabulary.
-Structured output is reserved for routing operations and retains the producing
-owner's declared wire answer, including an answered negative verdict, an
-incomplete Wait, or an unanswered or deadline observation. The same declaration serves discovery and
-transport. Stops without a routing receipt remain classification-led text.
+Structured output is reserved for routing operations and projects the owner's
+answer compactly, including an answered negative verdict, an incomplete Wait,
+or an unanswered or deadline observation. The same declaration serves discovery
+and transport. Catalogues use shared text instead of structured model output;
+native catalogue values remain unchanged. Stops without a routing receipt remain
+classification-led text.
 A confirmed Spawn receipt follows [public-results.md](public-results.md); its
 transport does not change the failed disposition of a stopped Spawn.
-Serialization retains native discriminants, member observations, associations,
-and owner detail while excluding process-local capabilities. Guidance and Debt
+Projection retains native discriminants, member observations, associations,
+and diagnostic facts while excluding process-local capabilities. Guidance and Debt
 detail return complete unclipped text. Serialization supplies no new
 classification or authority. One failure receipt preserves the owner's failure
 category, classification, cause, and confirmed evidence. Model-facing text

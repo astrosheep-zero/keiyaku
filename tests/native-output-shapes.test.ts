@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { describeModelTools, modelOutputSchemas } from "../src/library/model-tools.js";
+import { describeModelTools, modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { assertWireConformance, assertWireRoundTrip } from "./support/schema-parity.js";
 
 type Schema = Readonly<Record<string, unknown>>;
@@ -53,8 +53,9 @@ test("Akuma wait, status and catalogue keep compact native wire evidence", () =>
   assert.equal(items.anyOf.length, 2);
   const akumaMember = node(items.anyOf[1]);
   assert.ok(akumaMember);
-  assert.ok(node(akumaMember.properties)?.events);
-  assert.ok(node(akumaMember.properties)?.last);
+  assert.ok(node(akumaMember.properties)?.details);
+  assert.ok(node(akumaMember.properties)?.report);
+  assert.equal(node(akumaMember.properties)?.last, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(wait)) < 2500);
   assert.ok(Array.isArray(status.anyOf));
   const akuma = status.anyOf.map(node).find((branch) => node(node(branch?.properties)?.kind)?.const === "akuma");
@@ -68,12 +69,12 @@ test("Akuma wait, status and catalogue keep compact native wire evidence", () =>
     ["wait", { kind: "wait", members: [{ akuma: id, state: "running", turn: "turn/2", last, events: [{ id: 1, text: "working" }] }] }],
     ["wait", { kind: "wait", members: [{ akuma: id, state: "running", events: { reason: "unavailable" } }] }],
     ["status", { kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", turn: "turn/2", outcome: last, warnings: ["Contract association unavailable: offline"]  }],
-    ["ls", { kind: "akuma-catalogue", observedAt: "2026-11-16T00:00:00.000Z", rows: [{ id, life: "running", warnings: ["Contract association unavailable"] }] }],
   ] as const;
   for (const [name, value] of values) {
-    assertWireRoundTrip(modelOutputSchemas[name], value);
-    assertWireConformance(modelOutputSchemas[name], value);
-    const result = new AjvJsonSchemaValidator().getValidator(output(name))(JSON.parse(JSON.stringify(value)));
+    const projected = projectModelOutput(name, value);
+    assertWireRoundTrip(modelOutputSchemas[name], projected);
+    assertWireConformance(modelOutputSchemas[name], projected);
+    const result = new AjvJsonSchemaValidator().getValidator(output(name))(JSON.parse(JSON.stringify(projected)));
     assert.ok(result.valid, result.errorMessage);
   }
 });

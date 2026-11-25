@@ -105,14 +105,13 @@ export const CONTRACT_COMMAND_SPECS = {
     flags: {
       message: "value",
       "dry-run": "boolean",
-      "show-diff": "boolean",
       "include-dirty": "boolean",
       "materialize-conflict": "boolean",
       overwrite: "boolean",
       json: "boolean",
     },
     usage:
-      "deliver [<contract>|@name] [--message <text>] [--include-dirty] [--materialize-conflict] [--overwrite] [--repo <path>]\ndeliver [<contract>|@name] --dry-run [--include-dirty] [--show-diff] [--repo <path>]",
+      "deliver [<contract>|@name] [--message <text>] [--include-dirty] [--materialize-conflict] [--overwrite] [--repo <path>]\ndeliver [<contract>|@name] --dry-run [--include-dirty] [--repo <path>]",
     purpose: "Submit work for a Contract and integrate it when its requirements are met.",
     details: [
       "Delivery is judged against the whole Contract, not the current Arc. It uses",
@@ -136,7 +135,6 @@ export const CONTRACT_COMMAND_SPECS = {
       "                          target followability. No Verification, hooks or",
       "                          integration; refs, index and worktrees stay untouched.",
       "                          Real delivery checks again; preview promises no acceptance.",
-      "  --show-diff             Include the proposed diff; requires --dry-run.",
       "  --materialize-conflict  Write the observed conflict as an uncommitted merge.",
       "                          With --include-dirty, preserve current changes first.",
       "  --overwrite             Bypass reuse of a pending candidate.",

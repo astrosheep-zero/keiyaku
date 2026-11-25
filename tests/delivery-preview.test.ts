@@ -104,16 +104,17 @@ test("native, invocation and CLI preview preserve authority, refs, real indexes 
     gate: "verified", requirement, state: "missing",
   });
   assert.equal(preview.target?.kind, "placeable");
+  const plainPreview = await native.previewDelivery({ includeDirty: true });
   const cli = await cliJson<DeliveryPreviewOutcome>(
-    ["-C", repository.path, "deliver", bound.contractId, "--dry-run", "--include-dirty", "--show-diff"],
+    ["-C", repository.path, "deliver", bound.contractId, "--dry-run", "--include-dirty"],
     { environment: {} },
   );
   assert.equal(cli.exit, 0, cli.stderr);
-  assert.deepEqual(cli.value, preview);
+  assert.deepEqual(cli.value, plainPreview);
   const facet = Keiyaku.for({ cwd: worktree, repo: repository.path, environment: {} });
-  const input = { contract: bound.contractId, dryRun: true as const, includeDirty: true, showDiff: true };
+  const input = { contract: bound.contractId, dryRun: true as const, includeDirty: true };
   const observations: ExecutionObservation[] = [];
-  assert.deepEqual(await facet.deliver(input, { observe: (event) => { observations.push(event); } }), preview);
+  assert.deepEqual(await facet.deliver(input, { observe: (event) => { observations.push(event); } }), plainPreview);
   assert.deepEqual(observations, [], "a preview emits no admission or mutation progress");
   assert.deepEqual(await native.history(), history);
   assert.deepEqual(custodySnapshot(repository, worktree), before);

@@ -61,9 +61,8 @@ export function formatNextCall(
   if (repo !== undefined) words.push("--repo", shellWord(repo));
   words.push(call.verb, shellWord(input.contract));
   if (call.verb === "deliver") {
-    const { dryRun, showDiff, materializeConflict, overwrite, message } = call.input;
+    const { dryRun, materializeConflict, overwrite, message } = call.input;
     if (dryRun === true) words.push("--dry-run");
-    if (showDiff === true) words.push("--show-diff");
     if (materializeConflict === true) words.push("--materialize-conflict");
     if (overwrite === true) words.push("--overwrite");
     if (message !== undefined) {

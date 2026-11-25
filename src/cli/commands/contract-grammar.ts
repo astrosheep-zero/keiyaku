@@ -101,8 +101,6 @@ function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
     for (const flag of ["materialize-conflict", "overwrite", "message"]) {
       if (parts.flags[flag] !== undefined) refuse("deliver", `--${flag} is not valid with --dry-run`);
     }
-  } else if (parts.flags["show-diff"] === true) {
-    refuse("deliver", "--show-diff requires --dry-run");
   }
   const selected = {
     ...(contract === undefined ? {} : { contract }),
@@ -111,7 +109,7 @@ function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
   return {
     name: "deliver",
     input: dryRun
-      ? { ...selected, dryRun: true, showDiff: parts.flags["show-diff"] === true }
+      ? { ...selected, dryRun: true }
       : {
           ...selected,
           ...(message === undefined ? {} : { message }),

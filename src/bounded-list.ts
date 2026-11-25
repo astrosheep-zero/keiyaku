@@ -21,7 +21,7 @@ export const boundedListLimitSchema = z
   .int()
   .min(1)
   .max(MAX_BOUNDED_LIST_LIMIT)
-  .describe(`Maximum rows to return (1..${MAX_BOUNDED_LIST_LIMIT}).`);
+  .describe("Maximum rows; default 50.");
 
 export type BoundedList<Row> = Readonly<{
   rows: readonly Row[];

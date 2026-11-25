@@ -12,6 +12,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { Akumas, Keiyaku, World } from "../src/index.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
+import { modelOutputSchemas } from "../src/library/model-tools.js";
 import { readHeart, readLatestTurnForBody, readSoul, readTell } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
@@ -181,7 +182,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       assert.match(text(rejected), /invocation cwd is not an existing directory/u, selector);
     }
     for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*/*", "aku/worker", "aku/worker/"])
-      assert.equal(ls({ selector }).valid, false, selector);
+      assert.equal(ls({ selector }).valid, true, selector);
     assert.equal(piValidator("kill")({ selector: "@worker" }).valid, true);
     assert.equal(piValidator("kill")({ akuma: "@worker" }).valid, false);
     assert.equal(piValidator("debt_update")({ debt: "debt/example-12345678" }).valid, true);
@@ -190,7 +191,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     for (const wait of [true, false])
       assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait }).valid, false);
     for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const)
-      assert.equal(piValidator(name)({ ...args, repo: root }).valid, false, name);
+      assert.equal(piValidator(name)({ ...args, repo: root }).valid, true, name);
     for (const [name, input] of [
       ["kill", { selector: "@worker" }],
       ["debt_update", { debt: "debt/example-12345678", title: "New title" }],
@@ -241,7 +242,10 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.match(text(read), new RegExp(`pi:${native.manager.getSessionId()}`, "u"));
     const expectedRead = await client.callTool({ name: "ls", arguments: { selector: "aku/" } });
     const nativeRead = resultFor(native.results, "keiyaku_ls");
-    assert.deepEqual(nativeRead.structuredContent, expectedRead.structuredContent);
+    assert.equal(nativeRead.structuredContent, undefined);
+    assert.equal(expectedRead.structuredContent, undefined);
+    assert.equal(native.session.getToolDefinition("keiyaku_ls")?.outputSchema, undefined);
+    assert.match(text(nativeRead), /acp-worker/u);
     await native.run(`text(await tools.keiyaku_spawn({akumaName: "acp-worker", prompt: "first", alias: "native-child", bare: true}));`);
     const spawned = resultFor(native.results, "keiyaku_spawn");
     assert.equal(spawned.isError, false, text(spawned));
@@ -263,12 +267,13 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.ok(turn);
     assert.equal(turn.initiator, process.env.KEIYAKU_INITIATOR);
     await native.run(`text(await tools.keiyaku_ls({selector: "aku/*", mine: true}));`);
-    const mine = resultFor(native.results, "keiyaku_ls").structuredContent as { rows: { id: string }[] };
-    assert.deepEqual(mine.rows.map((row) => row.id), [id]);
+    const mine = resultFor(native.results, "keiyaku_ls");
+    assert.equal(mine.structuredContent, undefined);
+    assert.ok(text(mine).includes(id));
     await native.run(`text(await tools.keiyaku_wait({selectors: [${JSON.stringify(id)}], for: "0ms"}));`);
     const immediate = resultFor(native.results, "keiyaku_wait");
     assert.equal(immediate.isError, false, text(immediate));
-    const { members: [running] } = Keiyaku.verbs.wait.normal.parse(immediate.structuredContent);
+    const { members: [running] } = modelOutputSchemas.wait.parse(immediate.structuredContent);
     assert.ok(running?.state === "running");
     assert.equal(running.akuma, id);
     assert.equal(running.turn, `turn/${turn.sequence}`);
@@ -292,12 +297,13 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       assert.ok(schema);
       const validation = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)))(wake.structuredContent);
       assert.equal(validation.valid, true, validation.errorMessage);
-      const { members: [member] } = Keiyaku.verbs.wait.normal.parse(wake.structuredContent);
+      const { members: [member] } = modelOutputSchemas.wait.parse(wake.structuredContent);
       assert.ok(member?.state === "running" && member.report);
       assert.equal(member.akuma, id);
-      assert.equal(member.report.report, recorded.reportId);
-      assert.match(member.report.text, /…$/u);
-      assert.ok(milestone.startsWith(member.report.text.slice(0, -1)) && member.report.text.length < milestone.length);
+      assert.ok(member.report.startsWith(`${recorded.reportId}: `));
+      const preview = member.report.slice(recorded.reportId.length + 2);
+      assert.match(preview, /…$/u);
+      assert.ok(milestone.startsWith(preview.slice(0, -1)) && preview.length < milestone.length);
       assert.ok(text(wake).includes(recorded.reportId));
       assert.match(text(wake), /worker reached the checkpoint[\s\S]*…/u);
       assert.ok(processExists(pid));

@@ -9,25 +9,16 @@ export const canonicalDecimalSchema = z
   });
 
 const historySequence = z.number().int().positive().safe();
-const historyLimit = historySequence
-  .max(5_000)
-  .exactOptional()
-  .describe("Maximum timeline entries (1..5000, default 12).");
+const historyLimit = historySequence.max(5_000).exactOptional().describe("Maximum entries; default 12.");
 
 /** The page leaves both history families accept: before/limit, then since/limit. */
 export const historyPageSchemas = [
   z.strictObject({
-    before: historySequence
-      .exactOptional()
-      .describe(
-        "Read the most recent entries strictly before this sequence; omit for the latest entries. Cannot be combined with since or item.",
-      ),
+    before: historySequence.exactOptional().describe("Most recent entries before this sequence; omit for latest."),
     limit: historyLimit,
   }),
   z.strictObject({
-    since: historySequence.describe(
-      "Read the earliest entries strictly after this sequence. Cannot be combined with before or item.",
-    ),
+    since: historySequence.describe("Earliest entries after this sequence."),
     limit: historyLimit,
   }),
 ] as const;

@@ -146,21 +146,21 @@ test("delivery dry-run parses preview options and rejects unused mutation option
   });
   assert.deepEqual(command(["deliver", "--dry-run"]), {
     name: "deliver",
-    input: { includeDirty: false, dryRun: true, showDiff: false },
+    input: { includeDirty: false, dryRun: true },
     output: "text",
   });
-  assert.deepEqual(command(["deliver", "kei/example", "--dry-run", "--show-diff", "--include-dirty"]), {
+  assert.deepEqual(command(["deliver", "kei/example", "--dry-run", "--include-dirty"]), {
     name: "deliver",
-    input: { contract: "kei/example", includeDirty: true, dryRun: true, showDiff: true },
+    input: { contract: "kei/example", includeDirty: true, dryRun: true },
     output: "text",
   });
-  assert.deepEqual(command(["deliver", "@example", "--dry-run", "--show-diff", "--json"]), {
+  assert.deepEqual(command(["deliver", "@example", "--dry-run", "--json"]), {
     name: "deliver",
-    input: { contract: "@example", includeDirty: false, dryRun: true, showDiff: true },
+    input: { contract: "@example", includeDirty: false, dryRun: true },
     output: "json",
   });
   assert.throws(() => parseArgv(["deliver", "--dry-run", "--diff"]), /option --diff is not valid for deliver/u);
-  assert.throws(() => parseArgv(["deliver", "--show-diff"]), /--show-diff requires --dry-run/u);
+  assert.throws(() => parseArgv(["deliver", "--dry-run", "--show-diff"]), /option --show-diff is not valid for deliver/u);
   for (const options of [["--overwrite"], ["--materialize-conflict"], ["--message", "unused"]]) {
     assert.throws(() => parseArgv(["deliver", "--dry-run", ...options]), /not valid with --dry-run/u);
   }

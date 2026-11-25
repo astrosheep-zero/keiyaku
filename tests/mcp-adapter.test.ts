@@ -20,7 +20,7 @@ import { classifyVerb, type VerbName } from "../src/library/keiyaku-verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { SERVER_DESCRIPTION } from "../src/mcp/description.js";
 import { MCP_HELP } from "../src/mcp/help.js";
-import { modelCoordinates, modelInputSchema as mcpInputSchema, modelJsonSchema, modelOutputSchemas } from "../src/library/model-tools.js";
+import { modelCoordinates, modelInputSchema as mcpInputSchema, modelJsonSchema, modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { Keiyaku } from "../src/library/keiyaku.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../src/cli/render/terminal.js";
@@ -85,7 +85,6 @@ test("schema cleanup retains authored property names and values", () => {
       defaults: { default: authored },
     },
     required: ["readOnly", "payload", "defaults"],
-    additionalProperties: false,
   });
 });
 
@@ -110,8 +109,8 @@ test("flat publication retains authored leaves while native admission owns contr
     { selector: "@worker", before: 0 },
     { selector: "@worker", since: 1.5 },
     { selector: "@worker", limit: 5001 },
-    { selector: "@worker", item: "turn/0" },
   ]) assert.equal(validator(input).valid, false, JSON.stringify(input));
+  assert.equal(Keiyaku.verbs.history.input.safeParse({ selector: "@worker", item: "turn/0" }).success, false);
 });
 
 test("MCP publishes the one verb table and carries native text and structured answers", async (t) => {
@@ -207,7 +206,12 @@ test("MCP publishes the one verb table and carries native text and structured an
   const facet = Keiyaku.for({ cwd, environment, home: cwd });
   const listed = await client.callTool({ name: "ls", arguments: { selector: "debt/" } });
   assert.equal(listed.isError, false);
-  assert.deepEqual(listed.structuredContent, JSON.parse(JSON.stringify(await facet.ls({ selector: "debt/" }))));
+  assert.equal(listed.structuredContent, undefined);
+  const catalogue = await facet.ls({ selector: "debt/" });
+  assert.equal(catalogue.kind, "debt-catalogue");
+  const listedText = (listed.content as { type: string; text?: string }[]).filter((item) => item.type === "text").map((item) => item.text).join("\n");
+  assert.equal(listedText, renderVerb("ls", { selector: "debt/" }, { kind: "returned", value: catalogue }, { columns: DEFAULT_CLI_COLUMNS, color: false }));
+  assert.match(listedText, /Fix the roof/u);
 
   const shown = await client.callTool({ name: "show", arguments: { selector: addedValue.id } });
   assert.equal(shown.isError, false);
@@ -256,7 +260,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.match(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, selector);
   }
   for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*/*", "aku/worker", "aku/worker/"]) {
-    assert.equal(ls({ selector }).valid, false, selector);
+    assert.equal(ls({ selector }).valid, true, selector);
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
   }
   const kill = validator("kill");
@@ -278,7 +282,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
   }
   for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const) {
-    assert.equal(validator(name)({ ...args, repo: cwd }).valid, false, name);
+    assert.equal(validator(name)({ ...args, repo: cwd }).valid, true, name);
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });
     assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
     assert.match(JSON.stringify(result.content), /repo/u, name);
@@ -579,10 +583,8 @@ test("MCP carries a terminal-negative verification and a retryable publication",
       assert.equal(response._meta?.["keiyaku/disposition"], "unsatisfied");
       const value = modelOutputSchemas.verify.parse(response.structuredContent);
       assert.equal(value.kind, "accepted");
-      assert.notEqual(value.checks[0]?.status, "stopped");
-      assert.equal(value.checks[0]?.status, "unsatisfied");
-      assert.equal(value.checks[0]?.admission, "unrecorded");
-      assert.equal(value.placement, undefined);
+      assert.match(value.checks[0] ?? "", /unsatisfied \(unrecorded\)/u);
+      assert.equal(value.placed, undefined);
 
       const amended = await client.callTool({
         name: "amend",
@@ -602,7 +604,7 @@ test("MCP carries a terminal-negative verification and a retryable publication",
       const status = await client.callTool({ name: "status", arguments: { selector: bound.contractId } });
       assert.equal(status.isError, false, JSON.stringify(status));
       const native = await facet.status({ selector: bound.contractId });
-      assert.deepEqual(status.structuredContent, JSON.parse(JSON.stringify(native)));
+      assert.deepEqual(status.structuredContent, JSON.parse(JSON.stringify(projectModelOutput("status", native))));
       assert.equal(native.kind, "contract");
       if (native.kind === "contract") {
         assert.equal(native.warnings?.length, 1);
