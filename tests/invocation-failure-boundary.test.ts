@@ -233,3 +233,21 @@ test("abandon keeps both ref-free recovery snapshots when cleanup throws after r
     assert.equal(existsSync(bound.worktreePath), false);
   });
 });
+
+
+test("exception after placement retains the enriched placement stat", async () => {
+  const repository = repositoryWithMain();
+  const marker = join(repository.path, ".git", "removed-before-broken-ref");
+  await withGitShim(failAfterTerminalRemoval, { KEIYAKU_REMOVAL_MARKER: marker }, async (gitPath) => {
+    const bound = accepted(await Keis.of(await Repo.at(repository.path, { gitPath })).bind({ terms: document(), target: null, gates: [] }));
+    commitCandidate(repository, bound.worktreePath);
+    await assert.rejects(bound.kei.deliver(), (error: unknown) => {
+      assert.ok(error instanceof KeiyakuError && error.outcome?.kind === "contract");
+      assert.equal(error.outcome.placement?.kind, "placed");
+      assert.match(error.outcome.placement.diff ?? "", /candidate\.txt/u);
+      return true;
+    });
+    const ordinary = Keis.of(await Repo.at(repository.path)).kei(bound.contractId);
+    assert.equal(present(await ordinary.state()).terminal?.kind, "claimed");
+  });
+});

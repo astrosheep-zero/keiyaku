@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ContractState, SnapshotId } from "../core/facts/types.js";
 import { snapshotIdSchema, contractIdSchema } from "../git/identity.js";
 import type { DeliveryDiffScope } from "../git/integration.js";
+export { readPlacementDiffStat } from "../git/integration.js";
 import { requirementIdSchema, gateSchema } from "./result-leaves.js";
 import type { GateReport } from "../core/facts/gate.js";
 import type { GitRepository } from "../git/process.js";
@@ -129,6 +130,7 @@ export const placedSchema = z
     integration: snapshotIdSchema,
     target: z.string().exactOptional(),
     predecessor: snapshotIdSchema.exactOptional(),
+    diff: z.string().exactOptional(),
   })
   .readonly();
 const unmetItemSchema = z
@@ -147,6 +149,7 @@ export const normalPlacementSchema = z
     integration: snapshotIdSchema.exactOptional(),
     target: z.string().exactOptional(),
     predecessor: snapshotIdSchema.exactOptional(),
+    diff: z.string().exactOptional(),
     unmet: z.array(unmetItemSchema).min(1).readonly().exactOptional(),
   })
   .readonly();

@@ -199,7 +199,9 @@ dependents. It executes through the same local owner.
 The observation is not a reservation: delivery observes again.
 
 `Delivery` is the captured candidate and integration value. An explicitly
-requested delivery preview is the sole presentation diff surface. Its diff may
+requested delivery preview is the sole full-patch presentation surface. Newly confirmed
+placement may additionally carry a compact diffstat from its integration pair, read
+outside the placement fence before snapshot custody retirement. Its diff may
 be unavailable when Git can no longer supply the captured bytes; that absence
 is not a lifecycle error and the diff is never persisted, gated, or cached as
 authority.

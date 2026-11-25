@@ -38,7 +38,8 @@ dependents, overlap observations, issues, and recovery coordinates in that order
 omitting absent collections. Contract-family paths stay complete regardless of
 terminal width; Git identities and refs use the shared short display. Placement
 names its destination and before/after movement before its native conclusion;
-an unplaced result names its reason and never claims Contract acceptance or
+a nonempty placement diffstat follows its placement; known empty or unavailable stats add no blank block.
+An unplaced result names its reason and never claims Contract acceptance or
 invents an awaiting event. Requirement evidence names the gate, supplied current
 position, native missing, stale or unsatisfied state, stale reason class, and
 unsatisfied summary. Prerequisites name the blocking identity and native state.

@@ -5,6 +5,7 @@ import { KeiyakuError } from "../src/index.js";
 import { classifyVerb, type VerbOutput } from "../src/library/keiyaku-verbs.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { contractWaitMemberText } from "../src/cli/render/contract-wait.js";
+import { placementLines, effectLines } from "../src/cli/render/receipt.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 
 const id = contractId("kei/compact-cli");
@@ -128,4 +129,20 @@ test("failed delivery keeps independent admitted work, placed movement and depen
   assert.match(text, /dependent  kei\/dependent\n  not placed · failed\n  diagnostic\n  dependent Git failed/u);
   assert.ok(text.includes("checkout cannot follow"));
   assert.equal(JSON.parse(JSON.stringify(value)).placement.kind, "placed");
+});
+
+test("placement stat renders beneath its movement without empty blocks or repeated effect scope", () => {
+  const base = { kind: "placed" as const, integration: snapshotId("a".repeat(40)) };
+  const diff = " file.txt | 1 +\n 1 file changed, 1 insertion(+)";
+  assert.deepEqual(placementLines({ ...base, diff }), [
+    "  placed (aaaaaaa)",
+    "     file.txt | 1 +",
+    "     1 file changed, 1 insertion(+)",
+  ]);
+  assert.deepEqual(placementLines({ ...base, diff: "" }), placementLines(base));
+  assert.deepEqual(effectLines({ ...base, contractId: id, diff }), [
+    "  kei/compact-cli · placed (aaaaaaa)",
+    "     file.txt | 1 +",
+    "     1 file changed, 1 insertion(+)",
+  ]);
 });

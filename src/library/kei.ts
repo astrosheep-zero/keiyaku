@@ -91,7 +91,7 @@ import { abandonOperation } from "../protocol/abandon.js";
 import { amendOperation } from "../protocol/amend.js";
 import { arcOperation } from "../protocol/arc.js";
 import { previewDeliveryOperation } from "../protocol/delivery-preview.js";
-import { completeCandidate } from "../protocol/completion.js";
+import { completeCandidate, readPlacementDiffStat } from "../protocol/completion.js";
 import { type ExecutionObserver } from "../protocol/execution-observation.js";
 import type { ContractCheckpoint } from "../protocol/progress.js";
 import { admitReviewOperation } from "../protocol/review.js";
@@ -857,20 +857,33 @@ async function advanceAndContinue(
   });
   const integration = completed.state.currentIntegration?.snapshot;
   if (placement.kind !== "placed") return { integration, tail: { placement } };
+  let resolvedPlacement = placement;
+  try {
+    const before = placement.predecessor ?? completed.state.currentIntegration?.predecessor;
+    const diff = before === undefined ? null : await readPlacementDiffStat(scope, before, placement.integration);
+    if (diff === null)
+      accumulator.recordPresentationDiagnostic(contractId, "placement diffstat unavailable: snapshots missing");
+    else resolvedPlacement = accumulator.enrichCompletion(contractId, diff);
+  } catch (error) {
+    accumulator.recordPresentationDiagnostic(
+      contractId,
+      `placement diffstat unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   accumulator.observe({ kind: "stage", contractId, stage: "continuation", state: "started" });
   const continuation = await continueDeliveredDependents({
     scope,
     channel,
     progress: accumulator,
     primary: contractId,
-    placed: placement,
+    placed: resolvedPlacement,
     ...(signal === undefined ? {} : { signal }),
   });
   accumulator.observe({ kind: "stage", contractId, stage: "continuation", state: "finished" });
   return {
     integration,
     tail: {
-      placement,
+      placement: resolvedPlacement,
       ...(continuation.claimed === undefined && continuation.stopped === undefined ? {} : { continuation }),
     },
   };

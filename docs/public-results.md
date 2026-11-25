@@ -128,7 +128,7 @@ sections and independently changed target, obligations, and prerequisites, rathe
 returning the entire replacement document. Arc reports its admitted chapter
 identity; its supplied title remains invocation context. Binding preserves its
 native Contract capability. Delivery returns the captured identities; explicitly
-requested preview is the sole presentation diff surface.
+requested preview is the sole full-patch presentation surface.
 
 Classification belongs to the owner judgment. Invocation adapters consume it
 without rereading authority or reconstructing required work from an incomplete
@@ -196,7 +196,7 @@ supplied diagnostic rather than repeating its placement detail. A stop belongs t
 an independent failure after a confirmed claim is an issue, not another
 placement conclusion. Successful placement retains the destination and before
 and after movement. A Contract destination is named as a Contract, not a branch or private
-reference. Known movement survives later presentation failure. Unmet gates and
+reference. Newly confirmed placement may include a compact plain-text diffstat; known emptiness and unavailability remain distinct. Presentation failure is optional diagnostic evidence and cannot reverse placement. Known movement survives later presentation failure. Unmet gates and
 prerequisites retain their ordered actionable identities and distinguish
 missing, stale, and unsatisfied testimony; already satisfied evidence need not
 be repeated. Consumers never recompute currentness or eligibility.

@@ -169,6 +169,18 @@ export class InvocationAccumulator implements ProtocolProgress {
     return placement;
   }
 
+  enrichCompletion(contract: ContractId, diff: string): Placed {
+    const retained = this.placements.get(contract);
+    if (retained?.kind !== "placed") throw new Error("cannot enrich an unconfirmed placement");
+    const placement: Placed = { ...retained, diff };
+    this.placements.set(contract, placement);
+    return placement;
+  }
+
+  recordPresentationDiagnostic(contract: ContractId, diagnostic: string): void {
+    this.recordDiagnostic(contract, { diagnostic });
+  }
+
   /** Physical residue a continuation's dependent reconciliation observed. */
   recordPhysical(contract: ContractId, physical: ReconcileResult): void {
     this.recordReconciliation(contract, physical);

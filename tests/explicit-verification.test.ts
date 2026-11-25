@@ -129,6 +129,7 @@ test("distinct admitted snapshots survive GC and repair through exact delivery a
   assert.equal(review.placement?.kind, "gates-unsatisfied");
   const final = accepted(await contract.verify({ index: 2 }));
   assert.ok(final.placement?.kind === "placed" && final.placement.integration === first.snapshot);
+  assert.match(final.placement.diff ?? "", /candidate\.txt/u);
   assert.deepEqual(pinnedSnapshots(repository), []);
   assert.equal(
     repository.run(["rev-parse", "refs/heads/main", "refs/foreign/retain"]),

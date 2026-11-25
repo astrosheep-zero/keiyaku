@@ -33,6 +33,8 @@ test("a child lands into the appointed parent without changing parent authority 
   const delivered = accepted(await child.deliver());
   assert.equal(present(await child.state()).terminal?.kind, "claimed", JSON.stringify(delivered));
   assert.equal(delivered.placement?.kind, "placed");
+  assert.equal(delivered.placement.target, parentBefore.id);
+  assert.match(delivered.placement.diff ?? "", /child\.txt/u);
   assert.equal(raw.run(["-C", parentPath, "rev-parse", "HEAD"]).trim(), delivered.integration);
   assert.equal(raw.run(["rev-parse", "main"]).trim(), mainBefore);
   assert.equal(readFileSync(join(parentPath, "child.txt"), "utf8"), "landed\n");
@@ -114,6 +116,7 @@ test("siblings reintegrate against a moved parent without losing reviewed or opt
   accepted(await secondBind.kei.deliver());
   const reviewed = accepted(await firstBind.kei.review({ verdict: "satisfied", summary: "Landing review passed" }));
   assert.equal(reviewed.placement?.kind, "placed");
+  assert.match(reviewed.placement.diff ?? "", /first\.txt/u);
   const firstState = present(await firstBind.kei.state());
   assert.equal(firstState.terminal?.kind, "claimed");
   assert.equal(firstState.attestations.filter((entry) => entry.data.gate === "verified").length, 1);
@@ -401,4 +404,64 @@ test("parent cleanup waits for an already admitted child follow and retains its 
       );
     },
   );
+});
+
+test("targetless and empty landings retain their actual diff without inventing movement", async () => {
+  for (const changed of [true, false]) {
+    const raw = repositoryWithMain();
+    const bound = accepted(await Keis.of(await Repo.at(raw.path)).bind({ terms: document(), target: null, gates: [] }));
+    if (changed) {
+      writeFileSync(join(bound.worktreePath!, "new.txt"), "new\n");
+      raw.run(["-C", bound.worktreePath!, "add", "new.txt"]);
+      raw.run(["-C", bound.worktreePath!, "commit", "-qm", "candidate"]);
+    }
+    const result = accepted(await bound.kei.deliver());
+    assert.equal(result.placement?.kind, "placed");
+    assert.equal(result.placement.target, undefined);
+    assert.equal(result.placement.predecessor, undefined);
+    if (changed) assert.match(result.placement.diff ?? "", /new\.txt/u);
+    else assert.equal(result.placement.diff, "");
+  }
+});
+
+test("diffstat command failure is optional and cannot undo a branch placement", async () => {
+  const raw = repositoryWithMain();
+  await withGitShim(
+    'if [ "$1 $2 $3 $4" = "diff --no-ext-diff --no-color --stat=80" ]; then echo stat-failed >&2; exit 73; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
+    {},
+    async (gitPath) => {
+      const bound = accepted(
+        await Keis.of(await Repo.at(raw.path, { gitPath })).bind({ terms: document(), target: "main", gates: [] }),
+      );
+      writeFileSync(join(bound.worktreePath!, "new.txt"), "new\n");
+      raw.run(["-C", bound.worktreePath!, "add", "new.txt"]);
+      raw.run(["-C", bound.worktreePath!, "commit", "-qm", "candidate"]);
+      const result = accepted(await bound.kei.deliver());
+      assert.equal(result.placement?.kind, "placed");
+      assert.equal(result.placement.diff, undefined);
+      assert.ok(
+        result.issues?.some(
+          (issue) =>
+            issue.kind === "diagnostic" && issue.severity === undefined && issue.diagnostic.includes("stat-failed"),
+        ),
+      );
+      assert.equal(present(await bound.kei.state()).terminal?.kind, "claimed");
+    },
+  );
+});
+
+
+test("branch placement reports its stat on whichever operation satisfies the gate", async () => {
+  for (const gate of [false, true]) {
+    const raw = repositoryWithMain();
+    const bound = accepted(await Keis.of(await Repo.at(raw.path)).bind({ terms: document(), target: "main", gates: gate ? ["reviewed"] : [] }));
+    writeFileSync(join(bound.worktreePath!, "branch.txt"), "branch\n");
+    raw.run(["-C", bound.worktreePath!, "add", "branch.txt"]);
+    raw.run(["-C", bound.worktreePath!, "commit", "-qm", "branch"]);
+    const delivered = accepted(await bound.kei.deliver());
+    const placed = gate ? accepted(await bound.kei.review({ verdict: "satisfied", summary: "Reviewed" })) : delivered;
+    assert.equal(placed.placement?.kind, "placed");
+    assert.equal(placed.placement.target, "refs/heads/main");
+    assert.match(placed.placement.diff ?? "", /branch\.txt/u);
+  }
 });

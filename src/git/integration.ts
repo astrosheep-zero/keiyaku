@@ -446,3 +446,30 @@ export async function readDeliveryDiff(
     throw error;
   }
 }
+
+/** Read the compact stat for a confirmed integration pair while its snapshots are in custody. */
+export async function readPlacementDiffStat(
+  repository: GitRepository,
+  predecessor: SnapshotId,
+  candidate: SnapshotId,
+): Promise<string | null> {
+  if ((await deliverySnapshotAvailability(repository, predecessor, candidate)) === "unavailable") return null;
+  try {
+    return (
+      await executeGit(repository, [
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        "--stat=80",
+        "--stat-count=15",
+        gitObjectIdForSnapshot(predecessor),
+        gitObjectIdForSnapshot(candidate),
+      ])
+    )
+      .toString("utf8")
+      .replace(/\n$/u, "");
+  } catch (error) {
+    if ((await deliverySnapshotAvailability(repository, predecessor, candidate)) === "unavailable") return null;
+    throw error;
+  }
+}

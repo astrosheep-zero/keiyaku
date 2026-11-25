@@ -144,7 +144,7 @@ export function placementLines(
   const after = displayGitId("integration" in placement ? placement.integration : (integration ?? ""), ids);
   const range = placement.predecessor === undefined ? after : `${displayGitId(placement.predecessor, ids)}..${after}`;
   const destination = placement.target === undefined ? "" : ` -> ${shortBranchRef(placement.target)}`;
-  return [`  placed${destination} (${range})`];
+  return [`  placed${destination} (${range})`, ...(placement.diff ? exactIndentedLines(placement.diff, "    ") : [])];
 }
 
 type Effect = MeaningfulEffect | NonNullable<PartialContract["effects"]>[number];
@@ -159,8 +159,10 @@ export function effectLines(effect: Effect, ids: GitAbbreviations = new Map()): 
     return [`  ${scope}checkout  ${effect.path} -> ${shortBranchRef(effect.target)}`];
   if (effect.kind === "recovery-snapshot") return [`  ${scope}recovery snapshot  ${short(effect.snapshot)}`];
   if (effect.kind === "debt-settled") return [`  ${scope}debt settled  ${effect.debtId}`];
-  if (effect.kind === "placed")
-    return placementLines(effect, undefined, ids).map((line) => `  ${scope}${line.slice(2)}`);
+  if (effect.kind === "placed") {
+    const [first, ...details] = placementLines(effect, undefined, ids);
+    return [`  ${scope}${first!.slice(2)}`, ...details];
+  }
   return [`  ${scope}${kindWords(effect.kind)}  ${effect.path}`];
 }
 
