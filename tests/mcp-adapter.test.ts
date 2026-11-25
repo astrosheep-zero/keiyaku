@@ -228,6 +228,16 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
   const { client, tools } = await mcpFixture(t, { cwd, environment: { HOME: cwd, KEIYAKU_HOME: cwd }, version: "test" });
   assert.equal(client.getInstructions(), SERVER_DESCRIPTION);
   assert.match(SERVER_DESCRIPTION, /surveillance/u);
+  assert.match(SERVER_DESCRIPTION, /\bcwd\b.*\brepo\b/u);
+  const statusCoords = tools.find((entry) => entry.name === "status")?.inputSchema.properties as Record<string, unknown>;
+  assert.deepEqual(statusCoords.cwd, { type: "string" });
+  assert.deepEqual(statusCoords.repo, { type: "string" });
+  for (const blank of [{ cwd: "   " }, { repo: "   " }]) {
+    const result = await client.callTool({ name: "whoami", arguments: blank });
+    assert.equal(result.isError, true);
+    assert.equal(result._meta?.["keiyaku/disposition"], "usage");
+    assert.match(JSON.stringify(result.content), /nonblank/u);
+  }
   assert.match(MCP_HELP, /Status requires a complete Contract or Akuma identity or @name/u);
   assert.match(MCP_HELP, /World-only\s+operations accept cwd but not repo/u);
   assert.match(MCP_HELP, /composite operations accept repo only when\s+the selected branch uses a Contract repository/u);

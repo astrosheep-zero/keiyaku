@@ -40,21 +40,32 @@ test("spawn and ask publish compact flat native outputs", () => {
   assertPublishedOutput("ask", { kind: "answered", akumaId: "aku/worker/feeda111", tellId: "tell", answer: { ok: true } });
 });
 
-test("publication removes only output safe-integer noise and leaves literal data opaque", () => {
+test("publication removes output validator noise while keeping domain ranges, maps, and literal data", () => {
   const authored = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
   const count = z.number().int().nonnegative();
   const output = modelJsonSchema(
     z.strictObject({
       count,
       requiredPosition: z.number().int().positive(),
+      priority: z.number().int().min(0).max(3),
+      title: z.string().min(1),
+      id: z.string().regex(/^turn\/-?\d+$/u),
+      items: z.array(z.string()).min(1).max(3),
+      map: z.record(z.string(), z.boolean()),
       constant: z.unknown().meta({ const: authored }),
       defaults: z.unknown().meta({ default: authored }),
     }),
     "output",
   );
+  assert.equal(output.additionalProperties, undefined);
   assert.deepEqual(output.properties, {
     count: { type: "integer" },
-    requiredPosition: { type: "integer", exclusiveMinimum: 0 },
+    requiredPosition: { type: "integer" },
+    priority: { type: "integer", minimum: 0, maximum: 3 },
+    title: { type: "string" },
+    id: { type: "string" },
+    items: { type: "array", items: { type: "string" } },
+    map: { type: "object", propertyNames: { type: "string" }, additionalProperties: { type: "boolean" } },
     constant: { const: authored },
     defaults: { default: authored },
   });

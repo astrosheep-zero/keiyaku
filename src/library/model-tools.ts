@@ -46,17 +46,14 @@ export function modelToolOutput(
 
 const excluded = new Set<VerbName>(["nuke", "settings", "debt.doctor", "debt.addDocument"]);
 
+const coordinate = z
+  .string()
+  .refine((value) => /\S/u.test(value), "must be a nonblank string")
+  .exactOptional();
+
 const coordinates = {
-  cwd: z
-    .string()
-    .regex(/\S/u)
-    .exactOptional()
-    .describe("Invocation directory, relative to startup cwd; selects the World."),
-  repo: z
-    .string()
-    .regex(/\S/u)
-    .exactOptional()
-    .describe("Contract repository path, relative to cwd; does not change the World."),
+  cwd: coordinate,
+  repo: coordinate,
 };
 
 export function modelCoordinates(name: VerbName) {
@@ -83,9 +80,17 @@ export function modelJsonSchema(schema: z.ZodType, position: "input" | "output" 
     override: ({ jsonSchema }) => {
       delete jsonSchema.$schema;
       if (typeof jsonSchema.readOnly === "boolean") delete jsonSchema.readOnly;
-      if (position === "output" && jsonSchema.type === "integer" && jsonSchema.maximum === Number.MAX_SAFE_INTEGER) {
-        delete jsonSchema.maximum;
-        if (jsonSchema.minimum === 0) delete jsonSchema.minimum;
+      if (position === "output") {
+        if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+        delete jsonSchema.minItems;
+        delete jsonSchema.maxItems;
+        delete jsonSchema.minLength;
+        delete jsonSchema.exclusiveMinimum;
+        delete jsonSchema.pattern;
+        if (jsonSchema.type === "integer" && jsonSchema.maximum === Number.MAX_SAFE_INTEGER) {
+          delete jsonSchema.maximum;
+          if (jsonSchema.minimum === 0) delete jsonSchema.minimum;
+        }
       }
       if (
         jsonSchema.anyOf?.every((branch) => typeof branch === "object" && branch.type === "string") &&

@@ -46,7 +46,9 @@ catalogue, subject to the administration and raw-import exclusion owned by
 [cli.md](cli.md). Model-facing names describe what the caller supplies, with one
 vocabulary for the same intent across verbs. Descriptions explain supplied
 values, observable effects, and returned evidence, never hosting or persistence
-mechanics. Text payloads distinguish complete Contract terms, section edits,
+mechanics. Shared invocation coordinates are explained once at the server or
+namespace level rather than repeated on every tool schema, while invocation
+admission still enforces nonblank coordinates before discovery. Text payloads distinguish complete Contract terms, section edits,
 and chapter narrative rather than imposing a generic name on unrelated intent.
 Observation bounds share duration semantics and never stop the observed work.
 Native Akuma SDK inputs and CLI flag grammar remain independent of this

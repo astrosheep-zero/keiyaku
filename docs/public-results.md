@@ -85,9 +85,9 @@ use. Contract observations publish one compact owner-adjudicated verdict per
 selected gate. Addressed status also preserves each requirement's current
 evidence and stable identity; stale causes belong with that evidence, not the
 aggregate verdict. A current Verification position is additional display
-information, not evidence identity. Model discovery may omit representational
-constraints generated for output numbers without weakening native validation or
-changing authored caller constraints and literal values.
+information, not evidence identity. Model discovery may omit input-validator representational constraints from
+published output schemas without weakening native validation, domain value
+ranges, map value schemas, or authored caller constraints and literal values.
 Core does not depend on a schema implementation. The nearest
 schema-using owner projecting a core fact owns its declaration; shared
 declarations live below their consumers without cycles. Caller values are
