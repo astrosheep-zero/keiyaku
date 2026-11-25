@@ -31,6 +31,8 @@ export type {
   AkumaAskOptions,
   AkumaAskResult,
   AkumaHistoryOptions,
+  AkumaHistoryPageOptions,
+  SurveillanceAudience,
   AkumaHostOptions,
   AkumaWaitOptions,
   AkumaWaitOutcome,
@@ -48,7 +50,6 @@ export type {
 } from "./akuma/index.js";
 export type { AskObserver } from "./akuma/akuma-selection-execution.js";
 export type { LiveStatusObservation } from "./akuma/akuma-observe.js";
-export type { TellResult } from "./akuma/call-initial-tell.js";
 export type { SpawnWaitObserver } from "./library/akuma-creation.js";
 export type { ContractId, ContractState } from "./core/facts/types.js";
 export { Kanshi } from "./kanshi/index.js";

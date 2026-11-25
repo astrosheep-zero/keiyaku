@@ -80,10 +80,10 @@ test("an ordinary Tell waits for provider closure and drains under the same Body
     const { paths } = launches[0]!;
     const current = (await readHeart(paths)).latestBody!;
     const opening = (await readTell(paths, result.tellId))!.deliveries[0]!;
-    assert.deepEqual(result.action, { kind: "started", historyId: `turn/${opening.turnSequence}` });
+    assert.equal(result.turn, `turn/${opening.turnSequence}`);
     assert.equal((await readTurn(paths, opening.turnSequence))?.end, undefined);
     const next = await api.tell({ akuma: result.akumaId, prompt: "second", signal: context.signal });
-    assert.deepEqual(next, { result: "told", akumaId: result.akumaId, tellId: next.tellId });
+    assert.deepEqual(next, { kind: "told", akumaId: result.akumaId, tellId: next.tellId });
     const queued = await readTell(paths, next.tellId);
     assert.equal(queued?.state, "pending", "durable admission does not require provider submission");
     assert.deepEqual(queued?.deliveries, []);
@@ -251,9 +251,9 @@ test("an ended successor without this Tell cannot hide its known launch failure"
     };
   });
   const response = await akumasWithLauncher(world, launch).tell({ akuma: allocated.id, prompt: "remember this" });
-  assert.ok("result" in response && response.result === "failed");
+  assert.ok(response.kind === "failed");
   assert.equal(response.turn, undefined);
-  assert.deepEqual(response.failures, [{ stage: "wake", diagnostic: "successor exited before binding", logPath: allocated.paths.log }]);
+  assert.deepEqual(response.errors, [`wake failed: successor exited before binding; log ${allocated.paths.log}`]);
   assert.equal(launch.mock.callCount(), 1);
   const admitted = await readTell(allocated.paths, response.tellId);
   assert.equal(admitted?.body, "remember this");
@@ -271,9 +271,9 @@ test("a rejected wake stays failed when another Body delivers the exact admitted
   const tell = await readTell(allocated.paths, result.tellId);
   assert.equal(tell?.state, "told");
   assert.ok(tell.binding);
-  assert.ok("result" in result && result.result === "failed");
+  assert.ok(result.kind === "failed");
   assert.equal(result.turn, `turn/${tell.binding.turnSequence}`);
-  assert.deepEqual(result.failures, [{ stage: "wake", diagnostic: "original wake rejected" }]);
+  assert.deepEqual(result.errors, ["wake failed: original wake rejected"]);
 });
 
 test("native wake exits do not replace an independent exact answer or erase an actual failure", async (t) => {
@@ -316,12 +316,12 @@ test("native wake exits do not replace an independent exact answer or erase an a
         const turn = `turn/${tell.binding.turnSequence}` as const;
         const outcome = { state: "done", turn, at, answer };
         if (code === 7) {
-          assert.ok("result" in result && result.result === "failed");
+          assert.ok(result.kind === "failed");
           assert.equal(result.turn, turn);
           assert.deepEqual(result.outcome, outcome);
-          assert.deepEqual(result.failures, [{ stage: "wake", diagnostic: "pre-admission exit 7", logPath: allocated.paths.log }]);
+          assert.deepEqual(result.errors, [`wake failed: pre-admission exit 7; log ${allocated.paths.log}`]);
         } else {
-          assert.deepEqual(result, { akumaId: allocated.id, tellId: result.tellId, ...outcome });
+          assert.deepEqual(result, { kind: "told", akumaId: allocated.id, tellId: result.tellId, turn, outcome });
         }
       } finally {
         if (priorOptions === undefined) delete process.env.NODE_OPTIONS;
@@ -340,7 +340,7 @@ test("a clean native exit without a Turn leaves admission pending rather than re
   process.env.NODE_OPTIONS = appendNodeOptionsImport(pathToFileURL(preload).href, priorOptions ?? "");
   try {
     const result = await akuma.tell("remain admitted");
-    assert.deepEqual(result, { result: "told", akumaId: allocated.id, tellId: result.tellId });
+    assert.deepEqual(result, { kind: "told", akumaId: allocated.id, tellId: result.tellId });
     const tell = await readTell(allocated.paths, result.tellId);
     assert.equal(tell?.state, "pending");
     assert.equal(tell.binding, undefined);
@@ -365,7 +365,7 @@ test("finite Tell releases its live wake observer without canceling the admitted
     const pending = api.tell({ akuma: allocated.id, prompt: "retain this", wait: true, timeoutMs: 500, signal: controller.signal });
     await Promise.race([acquired.promise, pending.then(() => assert.fail("wake never reached the launcher"))]);
     const result = await pending;
-    assert.ok("state" in result && result.state === "waiting");
+    assert.ok(result.kind === "told" && result.observation === "deadline");
     assert.equal(release.mock.callCount(), 1);
     assert.equal(cancel.mock.callCount(), 0);
     assert.equal((await readTell(allocated.paths, result.tellId))?.state, "pending");
@@ -401,13 +401,9 @@ test("detached wake retains native exit, signal, and bounded log evidence", asyn
       process.env.NODE_OPTIONS = appendNodeOptionsImport(pathToFileURL(preload).href, priorOptions ?? "");
       writeFileSync(allocated.paths.log, "prior log\n");
       const result = await Akumas.of(world).akuma(allocated.id).tell("pending");
-      assert.ok("result" in result && result.result === "failed", "missing detached evidence");
+      assert.ok(result.kind === "failed", "missing detached evidence");
       assert.equal((await readTell(allocated.paths, result.tellId))?.state, "pending");
-      const wake = result.failures[0];
-      assert.equal(wake.stage, "wake");
-      if (wake.stage !== "wake") throw new Error("missing wake evidence");
-      assert.equal(wake.diagnostic, `pre-admission ${scenario.status}`);
-      assert.equal(wake.logPath, allocated.paths.log, "the failed wake names its retained run-log evidence");
+      assert.equal(result.errors[0], `wake failed: pre-admission ${scenario.status}; log ${allocated.paths.log}`);
       const log = readFileSync(allocated.paths.log);
       assert.deepEqual(
         log.subarray(Buffer.byteLength("prior log\n")),

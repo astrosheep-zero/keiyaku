@@ -45,8 +45,8 @@ const deliveredTell = (sequence: number, turnSequence: number, tellId: string, t
   sequence, at, tellId, text, state: "told", deliveries: [{ route: "launch", turnSequence, deliveredAt: at }] });
 function receipt(id: string, failed = false): TellAdmission {
   const subject = { akumaId: AKUMA_ID, tellId: id };
-  return failed ? { result: "failed", ...subject, failures: [{ stage: "wake", diagnostic: "test wake failed" }] }
-    : { result: "told", ...subject };
+  return failed ? { kind: "failed", ...subject, errors: ["wake failed: test wake failed"] }
+    : { kind: "told", ...subject };
 }
 
 /** One bridge mutation as the typed transport sees it; there is no command line left to record. */

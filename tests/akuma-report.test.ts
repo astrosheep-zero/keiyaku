@@ -72,7 +72,7 @@ test("a driven Body supplies exact execution to a real reporting CLI child befor
   const akuma = Akumas.of(world).akuma(allocated.id);
   assert.equal((await akuma.status()).life, "asleep");
   const history = await akuma.history();
-  assert.ok(history.rows.some(row => row.text.includes("milestone from actual child")));
+  assert.ok(history.events.some(row => row.text.includes("milestone from actual child")));
   const latest = await Akumas.of(world).history({ akuma: akuma.id, last: true });
   assert.ok(latest.kind === "akuma-answer");
   assert.equal(latest.answer, "final, not the report");
@@ -99,11 +99,11 @@ test("native report is a distinct durable history/stream row and does not comple
         turnSequence: value.turn.sequence, at: report.at, text });
       assert.equal(changed.value.rows.some(row => row.kind === "outcome"), false);
       const history = await akuma.history();
-      const item = history.rows.find(row => row.id === report.sequence);
+      const item = history.events.find(row => row.id === report.sequence);
       assert.match(item?.text ?? "", new RegExp(recorded.reportId, "u"));
       const status = await akuma.status();
       assert.equal(status.life, "running");
-      assert.equal(status.work.kind, "open");
+      assert.ok(status.turn);
       assert.deepEqual(status.recent?.at(-1), item);
       const idle = await akuma.wait({ timeoutMs: 0 });
       assert.equal(idle.reason, "deadline");
@@ -191,7 +191,7 @@ test("exact report history selects retained identity without observing outcomes"
     assert.equal(secondReport.text, ` second\n  ${"complete ".repeat(80)}\n`);
     assert.equal(exactFirst.report.text, "first");
     const page = await akuma.history();
-    const item = page.rows.at(-1);
+    const item = page.events.at(-1);
     assert.equal(item?.id, secondReport.sequence);
     assert.ok(item?.text.includes(id) && item.text.endsWith("…"));
     const decimal = String(secondReport.sequence);
@@ -329,8 +329,8 @@ test("reports use the existing retention sequence and do not acquire a second hi
     assert.equal(report.text, "retained");
     const oldSequence = Number(old.reportId.slice("report/".length));
     const history = await akuma.history({ since: oldSequence, limit: 2 });
-    assert.equal(history.historyLost, true);
-    assert.ok(history.rows.every(row => row.id > oldSequence));
+    assert.equal(history.retentionLost, true);
+    assert.ok(history.events.every(row => row.id > oldSequence));
     assert.equal((await readHeart(value.allocated.paths)).latestBody?.end, undefined);
   } finally { value.holder.release(); }
 });
@@ -364,8 +364,9 @@ export default { manifest: { id: 'report-test', apiVersion: 1 }, activate() {
     const turn = await beginTurn(value.allocated.paths, { bodySequence: value.body.sequence, startedAt: AT, initiator: "Alice" });
     const recorded = await akuma.report("exact\nreport", {});
     if (recorded.kind !== "recorded") assert.fail("report refused");
-    const report = await Akumas.of(world).history({ akuma: akuma.id, id: recorded.reportId });
+    const report = await akuma.history({ id: recorded.reportId });
     assert.ok(report.kind === "akuma-report");
+    assert.deepEqual(await Akumas.of(world).history({ akuma: akuma.id, id: recorded.reportId }), report);
     assert.equal(recorded.reportId, `report/${report.sequence}`);
     assert.deepEqual(JSON.parse(readFileSync(trace, "utf8").trim()), {
       kind: "akuma.reported", akumaId: value.allocated.id, bodySequence: value.body.sequence,
@@ -397,14 +398,15 @@ test("an unreadable audience stays diagnostic without discarding native status o
   try {
     await withHeartTransaction(value.allocated.paths, (db) => db.exec("DROP TABLE surveillance"));
     const status = await akuma.status();
-    assert.equal(status.surveillants?.kind, "unavailable");
+    assert.equal(status.life, "running");
+    assert.equal((await akuma.surveillants()).kind, "unavailable");
     const report = await akuma.report("recorded without audience");
     assert.equal(report.kind, "recorded");
     assert.ok(diagnostics.some((message) => /audience unavailable.*no such table/u.test(message)));
     const retained = await Akumas.of(value.world).history({ akuma: akuma.id, id: report.reportId });
     assert.equal(retained.kind, "akuma-report");
     assert.equal(retained.text, "recorded without audience");
-    assert.ok((await akuma.history()).rows.some(({ id }) => id === retained.sequence));
+    assert.ok((await akuma.history()).events.some(({ id }) => id === retained.sequence));
   } finally {
     value.holder.release();
   }
@@ -420,5 +422,6 @@ test("retained report corruption fails observation instead of becoming a partial
       database.prepare("UPDATE reports SET at = 'not a timestamp'").run();
     });
     await assert.rejects(akuma.history(), /expected report timestamp/u);
+    assert.deepEqual(await akuma.surveillants(), { kind: "known", owners: [] });
   } finally { value.holder.release(); }
 });

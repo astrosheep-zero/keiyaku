@@ -8,7 +8,12 @@ import {
   withAkumaWaitDeferrals,
 } from "../plugin/akuma-signals.js";
 import type { AkumaStreamSnapshot } from "./akuma-stream.js";
-import { AkumaOwner } from "./akuma-owner.js";
+import {
+  AkumaOwner,
+  type AkumaHistoryOptions,
+  type AkumaHistoryPageOptions,
+  type AkumaHistoryResult,
+} from "./akuma-owner.js";
 import { executeAskAkuma, executeTellAkuma } from "./akuma-selection-execution.js";
 import { type AkumaStatus } from "./akuma.js";
 import { type KillEvidence } from "./heart/index.js";
@@ -16,7 +21,6 @@ import { captureAkumaHost, type AkumaHostOptions } from "../body-host.js";
 export type { AkumaHostOptions } from "../body-host.js";
 import type { BodyLauncher } from "./body-launch.js";
 import { parseAkumaId, type AkumaId } from "./identity.js";
-import type { ActivityHistory } from "./projection.js";
 import { canonicalDocument, type JsonSchemaDocument } from "./schema.js";
 import { type AkumaAskResult, type AkumaTellResult } from "./selection-observation.js";
 
@@ -27,7 +31,7 @@ export type AkumaWaitOutcome = Readonly<{
   reason: "completed" | "deadline";
   status: Exclude<AkumaWaitItem, { state: "missing" | "unavailable" }>;
 }>;
-export type AkumaHistoryOptions = Readonly<{ before?: number; since?: number; limit?: number }>;
+export type { AkumaHistoryOptions, AkumaHistoryResult };
 export type AkumaSignalOptions = Readonly<{ signal?: AbortSignal }>;
 
 /** Capture the observer capability, not the caller's mutable options object. */
@@ -53,20 +57,27 @@ function signalOption(value: unknown): AbortSignal | undefined {
 }
 
 class AkumaHandle {
+  readonly #root: WorldRoot;
+  readonly #reportDiagnostic: (message: string) => void;
+  readonly #spawn: BodyLauncher;
+
   constructor(
     readonly id: AkumaId,
-    private readonly root: WorldRoot,
-    private readonly reportDiagnostic: (message: string) => void,
-    private readonly spawn: BodyLauncher,
+    root: WorldRoot,
+    reportDiagnostic: (message: string) => void,
+    spawn: BodyLauncher,
   ) {
+    this.#root = root;
+    this.#reportDiagnostic = reportDiagnostic;
+    this.#spawn = spawn;
     Object.freeze(this);
   }
 
-  private owner(observing = false): AkumaOwner {
+  #owner(observing = false): AkumaOwner {
     return new AkumaOwner(
       this.id,
-      this.root,
-      observing ? outcomePluginObserver({ world: this.root, reportDiagnostic: this.reportDiagnostic }) : undefined,
+      this.#root,
+      observing ? outcomePluginObserver({ world: this.#root, reportDiagnostic: this.#reportDiagnostic }) : undefined,
     );
   }
 
@@ -85,15 +96,15 @@ class AkumaHandle {
     signal?.throwIfAborted();
     const input = {
       ...options,
-      spawn: this.spawn,
-      path: this.root,
+      spawn: this.#spawn,
+      path: this.#root,
       id: this.id,
       body: prompt,
-      outcomeObserved: outcomePluginObserver({ world: this.root, reportDiagnostic: this.reportDiagnostic }),
+      outcomeObserved: outcomePluginObserver({ world: this.#root, reportDiagnostic: this.#reportDiagnostic }),
     };
     return options.wait === true
       ? await withAkumaWaitDeferrals(
-          { world: this.root, reportDiagnostic: this.reportDiagnostic },
+          { world: this.#root, reportDiagnostic: this.#reportDiagnostic },
           { akumaIds: [this.id] },
           signal,
           async () => await executeTellAkuma(input),
@@ -115,15 +126,15 @@ class AkumaHandle {
     signal?.throwIfAborted();
     const schema = canonicalDocument(options.schema);
     return await withAkumaWaitDeferrals(
-      { world: this.root, reportDiagnostic: this.reportDiagnostic },
+      { world: this.#root, reportDiagnostic: this.#reportDiagnostic },
       { akumaIds: [this.id] },
       signal,
       async () => {
         return await executeAskAkuma({
-          spawn: this.spawn,
-          path: this.root,
+          spawn: this.#spawn,
+          path: this.#root,
           id: this.id,
-          outcomeObserved: outcomePluginObserver({ world: this.root, reportDiagnostic: this.reportDiagnostic }),
+          outcomeObserved: outcomePluginObserver({ world: this.#root, reportDiagnostic: this.#reportDiagnostic }),
           body: prompt,
           ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
           schemaJson: schema.jsonText,
@@ -144,20 +155,20 @@ class AkumaHandle {
     if (unknown !== undefined)
       throw new KeiyakuError("invalid-input", `Akuma report options has unknown field: ${unknown}`);
     const signal = signalOption(options.signal);
-    const result = await this.owner().report({ text, at: new Date().toISOString() }, signal);
+    const result = await this.#owner().report({ text, at: new Date().toISOString() }, signal);
     if (result.kind !== "recorded") return result;
     const { report, audience } = result;
     if (audience.kind === "unavailable") {
       try {
         void Promise.resolve(
-          this.reportDiagnostic(`Akuma ${this.id} report audience unavailable: ${audience.diagnostic}`),
+          this.#reportDiagnostic(`Akuma ${this.id} report audience unavailable: ${audience.diagnostic}`),
         ).catch(() => {});
       } catch {
         // Optional diagnostics cannot change an admitted report.
       }
     }
     await emitPluginSignal(
-      { world: this.root, reportDiagnostic: this.reportDiagnostic },
+      { world: this.#root, reportDiagnostic: this.#reportDiagnostic },
       {
         kind: "akuma.reported",
         akumaId: this.id,
@@ -173,7 +184,7 @@ class AkumaHandle {
   }
 
   async status(): Promise<AkumaStatus> {
-    return await this.owner(true).status();
+    return await this.#owner(true).status();
   }
 
   async wait(options: AkumaWaitOptions = {}): Promise<AkumaWaitOutcome> {
@@ -186,11 +197,11 @@ class AkumaHandle {
     validateAkumaInput(durationSchema.optional(), options.timeoutMs);
     const signal = signalOption(options.signal);
     return await withAkumaWaitDeferrals(
-      { world: this.root, reportDiagnostic: this.reportDiagnostic },
+      { world: this.#root, reportDiagnostic: this.#reportDiagnostic },
       { akumaIds: [this.id] },
       signal,
       async () => {
-        return await this.owner(true).waitReceipt({
+        return await this.#owner(true).waitReceipt({
           ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
           ...(signal === undefined ? {} : { signal }),
         });
@@ -198,18 +209,14 @@ class AkumaHandle {
     );
   }
 
-  async history(options: AkumaHistoryOptions = {}): Promise<ActivityHistory> {
-    if (typeof options !== "object" || options === null || Array.isArray(options)) {
-      throw new KeiyakuError("invalid-input", "Akuma history options must be an object");
-    }
-    const unknown = Object.keys(options).find((key) => !["before", "since", "limit"].includes(key));
-    if (unknown !== undefined)
-      throw new KeiyakuError("invalid-input", `Akuma history options has unknown field: ${unknown}`);
-    return (await this.owner(true).history({
-      ...(options.before === undefined ? {} : { before: options.before }),
-      ...(options.since === undefined ? {} : { since: options.since }),
-      ...(options.limit === undefined ? {} : { limit: options.limit }),
-    })) as ActivityHistory;
+  history(options?: AkumaHistoryPageOptions): Promise<Extract<AkumaHistoryResult, { kind: "akuma" }>>;
+  history(options: AkumaHistoryOptions): Promise<AkumaHistoryResult>;
+  history(options: AkumaHistoryOptions = {}): Promise<AkumaHistoryResult> {
+    return this.#owner(true).historyResult(options);
+  }
+
+  surveillants() {
+    return this.#owner().surveillants();
   }
 
   stream(options: AkumaSignalOptions = {}): AsyncIterable<AkumaStreamSnapshot> {
@@ -220,7 +227,7 @@ class AkumaHandle {
     if (unknown !== undefined)
       throw new KeiyakuError("invalid-input", `Akuma stream options has unknown field: ${unknown}`);
     const signal = signalOption(options.signal);
-    return this.owner(true).stream(signal === undefined ? {} : { signal });
+    return this.#owner(true).stream(signal === undefined ? {} : { signal });
   }
 
   async kill(options: Readonly<{ signal?: AbortSignal; initiator?: string }> = {}): Promise<KillEvidence> {
@@ -231,7 +238,7 @@ class AkumaHandle {
       throw new KeiyakuError("invalid-input", "Akuma kill initiator must be a nonblank string");
     const signal = signalOption(options.signal);
     signal?.throwIfAborted();
-    return await this.owner().kill({
+    return await this.#owner().kill({
       ...(signal === undefined ? {} : { signal }),
       ...(options.initiator === undefined ? {} : { initiator: options.initiator }),
     });

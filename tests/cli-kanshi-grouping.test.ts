@@ -19,7 +19,7 @@ function worker(suffix: string, contract?: AkumaKanshiRow["contract"]): AkumaKan
   };
 }
 function associated(id: string): NonNullable<AkumaKanshiRow["contract"]> {
-  return { kind: "associated", contractId: contractId(id) };
+  return contractId(id);
 }
 function report(rows: readonly AkumaKanshiRow[]): KanshiReport {
   return {
@@ -47,7 +47,7 @@ test("World keeps three flat owner-ordered sections with complete links and nati
   const peer = worker("00000002", associated(second.id));
   const free = worker("00000003");
   const outside = worker("00000004", associated("kei/outside-page"));
-  const unknown = worker("00000005", { kind: "unavailable" });
+  const unknown = { ...worker("00000005"), warnings: ["contract association unavailable"] };
   const input: KanshiReport = {
     ...report([peer, child, free, outside, unknown]),
     contracts: {
@@ -98,7 +98,7 @@ test("World keeps three flat owner-ordered sections with complete links and nati
 
 test("unavailable Contract authority leaves every selected Akuma visible and preserves failure evidence", () => {
   const child = worker("00000001", associated(first.id));
-  const unknown = worker("00000002", { kind: "unavailable" });
+  const unknown = { ...worker("00000002"), warnings: ["contract association unavailable"] };
   const input: KanshiReport = {
     ...report([child, unknown]),
     contracts: { kind: "failed", diagnostic: "Repo unreadable" },

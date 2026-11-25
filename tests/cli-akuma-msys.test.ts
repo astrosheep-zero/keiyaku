@@ -4,6 +4,7 @@ import { parseAkumaId, type AkumaId } from "../src/akuma/identity.js";
 import type { SpawnResult } from "../src/library/akuma-creation.js";
 import type { WorldRoot } from "../src/world.js";
 import { renderCallText } from "../src/cli/render/akuma.js";
+import { parseAkumaAlias } from "../src/identity/selector.js";
 import { contractId } from "../src/core/facts/types.js";
 
 const world = "D:\\dev\\repo with $tag\\it's" as WorldRoot;
@@ -18,8 +19,8 @@ function spawned(
 test("a contract-bound spawn receipt indents contract, invocation context, and alias displacement alike", () => {
   const previous = parseAkumaId("aku/worker/0000beef").id;
   const text = renderCallText(
-    spawned({ alias: { kind: "moved", previousAkumaId: previous } }),
-    { showCwd: true, contractId: contractId("kei/tree-receipt"), alias: "@sapling" },
+    spawned({ alias: parseAkumaAlias("@sapling"), previousAkumaId: previous, contract: contractId("kei/tree-receipt") }),
+    { showCwd: true },
   );
   assert.equal(
     text,
@@ -37,20 +38,18 @@ test("a detached call keeps its born child, execution directory, and native fail
   const text = renderCallText(
     spawned({
       tellId: "tell/msys",
-      kind: "failed", failures: [{ stage: "tell", kind: "infrastructure", diagnostic: "window lost" }],
+      kind: "failed", errors: ["tell failed (infrastructure): window lost"],
     }),
-    { showCwd: true, prompt: "prompt" },
+    { showCwd: true },
   );
   assert.equal(
     text,
     [
-      `! ${akuma} born · tell failed · do not respawn`,
+      `! born (spawn failed) ${akuma}`,
       `  ${world}`,
-      "  input tell/msys admitted",
-      "  prompt",
-      "  ! tell failed infrastructure window lost",
+      "  input tell/msys",
+      "  ! tell failed (infrastructure): window lost",
     ].join("\n"),
     "a failed Tell stage stays an action receipt over the admitted child, its directory, and its Tell input",
   );
-  assert.equal((text.match(/^  prompt$/gmu) ?? []).length, 1, "the submitted Tell payload is not replayed");
 });

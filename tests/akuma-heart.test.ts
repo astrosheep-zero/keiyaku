@@ -474,7 +474,7 @@ test("retired frozen directory refuses new Tell without changing an exact previo
       assert.ok(isKeiyakuError(error, "akuma-workdir-missing"));
       assert.deepEqual(projectFailure(error).frozenWorkdir, { id, cwd: vanishedCwd });
       assert.ok(error.message.startsWith(`Cannot wake ${id}: frozen execution directory ${vanishedCwd}`));
-      assert.match(error.message, /Spawn a fresh Akuma in a live workdir/u);
+      assert.match(error.message, /may have retired the worktree/u);
       return true;
     });
     const replay = await owner.tell("keep the original", input.tellId, input.recordedAt, {
@@ -543,22 +543,21 @@ test("frozen directory lost after admission reports the exact Tell and settles i
         return await spawnAkumaBody(launch);
       } });
       if (settlementFails) renameSync(retiredLeash, paths.leash);
-      assert.ok("result" in result && result.result === "failed" && result.tellId === tellId);
-      const [wake] = result.failures;
-      assert.ok(wake.stage === "wake");
-      assert.ok(wake.diagnostic.startsWith(`Cannot wake ${id}: frozen execution directory ${cwd}`));
+      assert.ok(result.kind === "failed" && result.tellId === tellId);
+      const [wake] = result.errors;
+      assert.ok(wake.includes(`Cannot wake ${id}: frozen execution directory ${cwd}`));
       if (settlementFails) {
-        assert.equal(wake.reason, undefined);
-        assert.ok(wake.diagnostic.includes(`Could not settle the exact Tell: Akuma Heart database is absent: ${paths.leash}`));
+        assert.equal(result.undelivered, undefined);
+        assert.ok(wake.includes(`Could not settle the exact Tell: Akuma Heart database is absent: ${paths.leash}`));
         assert.equal((await readTellAction(paths, tellId)).kind, "pending");
       } else {
-        assert.equal(wake.reason, "undelivered");
-        const text = tellText(result, "continue", undefined);
-        assert.ok(text.includes("! tell delivery failed · undelivered"));
-        assert.ok(text.includes(wake.diagnostic));
+        assert.equal(result.undelivered, true);
+        const text = tellText(result, undefined);
+        assert.ok(text.includes("wake failed (undelivered)"));
+        assert.ok(text.includes(wake));
         assert.deepEqual(await readTellAction(paths, tellId), { kind: "undelivered" });
         const owner = new AkumaOwner(id, value.root);
-        assert.equal((await owner.status()).work.kind, "idle");
+        assert.equal((await owner.status()).turn, undefined);
         assert.equal((await owner.waitReceipt({ timeoutMs: 0 })).reason, "completed");
       }
       assert.equal(await readLatestTurnForBody(paths, body.sequence), null);

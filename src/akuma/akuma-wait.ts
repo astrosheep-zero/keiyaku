@@ -70,7 +70,11 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
 
 function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): AkumaWaitItem {
   const { id: akuma, life, outcome, lastActivityAt, openTurn, activity, activityDiagnostic } = snapshot;
-  const subject = { akuma, ...(lastActivityAt === null ? {} : { lastActivityAt }) };
+  const subject = {
+    akuma,
+    ...(lastActivityAt === null ? {} : { lastActivityAt }),
+    ...(snapshot.hasPendingTell ? { pending: true as const } : {}),
+  };
   const last = outcome === undefined ? undefined : projectSettledTurn(outcome);
   const history = last === undefined ? {} : { last };
   if (life === "running")
@@ -94,6 +98,7 @@ function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): 
     ...subject,
     ...history,
     state: life === "killed" ? "canceled" : "failed",
+    life,
     reason: snapshot.latestBody?.hung?.diagnostic ?? life,
   };
 }

@@ -99,10 +99,10 @@ compact final native evidence; ask carries exact input-bound evidence alongside
 its private live observation. Neither retains an alternate full-status answer
 merely to discard it later. Bounded spawn
 answer observation stays with the submitting observer. Composition never
-rereads later state to infer the identity of an earlier observed answer. Ordinary
-creation answers omit routine stage inventories and repeated input, while a later
-integration or observation failure retains the born child, exact admitted input,
-confirmed association evidence, and ordered stage stops with native diagnostics.
+rereads later state to infer the identity of an earlier observed answer. Ordinary creation answers omit routine stage inventories and repeated input.
+A later integration or observation failure retains the born child, exact admitted
+input, confirmed association evidence, and ordered diagnostics. Required stops
+are distinct from optional warnings; neither conceals independently confirmed facts.
 Lack of an input receipt does not prove non-admission; an already admitted Tell
 is not safe to submit again. A returned partial Spawn and
 an exceptional post-birth stop use the same native creation receipt. Attaching that evidence
@@ -172,9 +172,8 @@ selection resolves and freezes identities once, then fans out the same lower
 owner operations or one shared set-observation algorithm. Addressed status
 projects the native life and current actionable work, adding separate read-only
 Dispatch associations where available; it never intersects them into
-Akuma state or re-evaluates lifecycle. Native current work, bounded recent
-detail, and advisory lexical reported changes remain independent of association
-enrichment. Debt creation establishes no Akuma
+Akuma state or re-evaluates lifecycle. Native current work and bounded recent detail remain independent of association
+enrichment. Unavailable associations are explicit diagnostics, not inferred links. Debt creation establishes no Akuma
 association. Execution history preserves requested
 historical content and correlation independently of current associations.
 Latest-answer selection keeps the actual answered Turn coordinate beside its full
@@ -223,6 +222,9 @@ failure or unknown observation.
 Akuma wait refuses Contract selectors: Contract journal change observation belongs
 to the Contract product. Kill retains Contract-to-Dispatch selection.
 Tell and kill return their primary evidence; ask returns its input-bound observation.
+An observed Tell retains its exact outcome alongside admission rather than changing
+the meaning of admission according to its observation. Ask preserves its native
+answer judgment even when an independently witnessed launch caveat accompanies it.
 
 `Akumas.list` is one bounded recent-activity roster observation and preserves
 the owner's membership, semantic order, and observed extent; it does not count

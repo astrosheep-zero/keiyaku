@@ -51,8 +51,6 @@ const akumaCallDisposition = {
   deadline: "accepted",
   failed: "failed",
   "invalid-output": "failed",
-  "fork-failed": "failed",
-  "provider-forked-local-birth-failed": "failed",
   "provider-cannot-fork": "refused",
   "unknown-history": "refused",
 } as const;
@@ -122,15 +120,7 @@ export function classifyVerb<K extends VerbName>(
       return akumaCallDisposition[(value as SpawnResult | ForkResult | AkumaAskResult).kind];
     case "tell": {
       const tell = value as AkumaTellResult;
-      return "result" in tell
-        ? tell.result === "failed"
-          ? "failed"
-          : "accepted"
-        : tell.state === "failed"
-          ? "failed"
-          : tell.state === "waiting"
-            ? "incomplete"
-            : "accepted";
+      return tell.kind === "failed" ? "failed" : tell.observation === "deadline" ? "incomplete" : "accepted";
     }
     case "kill":
       return (value as AkumaKillResult).results.some(

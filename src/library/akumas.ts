@@ -115,7 +115,7 @@ class AkumasHandle {
     const limit = boundedListLimit(native.limit);
     const path = await World.prove(this.#world);
     const [roster, aliases] = await Promise.all([
-      akumaRowsAt(path, limit, selection.akumaName, selection.caller, { selection: selection.selection ?? "active" }),
+      thinAkumaRowsAt(path, limit, selection.akumaName, selection.caller, selection.selection ?? "active"),
       aliasesAt(path),
     ]);
     if (repo === undefined) return joinedAkumas(roster, aliases, { kind: "absent" });
@@ -233,31 +233,58 @@ export async function dispatchesAt(observation: GitReadObservation): Promise<Sec
     return { kind: "failed", failure: { message: diagnostic(error) } };
   }
 }
-/** Shared catalogue projection; World bounds snapshots by original roster position. */
+async function thinAkumaRowsAt(
+  world: WorldRoot,
+  limit: number,
+  name?: string,
+  caller?: AkumaCaller,
+  selection?: LifecycleSelection,
+): Promise<AkumaList> {
+  const { rows: source, ...extent } = await observeAkumaRoster(world, limit, name, caller, selection);
+  const rows = (source ?? []).map((row) => {
+    if (row.kind === "unborn") {
+      const { kind: _kind, diagnostic, ...summary } = row;
+      return { ...summary, ...(diagnostic === undefined ? {} : { warnings: [diagnostic] }) };
+    }
+    const { kind: _kind, caller, ...facts } = row;
+    return { ...facts, ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}) };
+  });
+  return { ...extent, kind: "akuma-catalogue", ...(rows.length === 0 ? {} : { rows }) };
+}
+
+/** Kanshi bounds separate work snapshots by original roster position. */
 export async function akumaRowsAt(
   world: WorldRoot,
   limit: number,
   name?: string,
   caller?: AkumaCaller,
   options: Readonly<{ snapshotRows?: number; selection?: LifecycleSelection }> = {},
-): Promise<AkumaList> {
-  const source = await observeAkumaRoster(world, limit, name, caller, options.selection);
-  const rows = await boundedMap([...(source.rows ?? []).entries()], async ([index, row]): Promise<AkumaKanshiRow> => {
-    if (row.kind === "unborn") {
-      const { kind: _kind, ...summary } = row;
-      return summary;
-    }
-    const { kind: _kind, caller, ...facts } = row;
-    const summary = { ...facts, ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}) };
-    if (index >= (options.snapshotRows ?? 0)) return summary;
+): Promise<AkumaList & AkumaKanshiWorld> {
+  const catalogue = await thinAkumaRowsAt(world, limit, name, caller, options.selection);
+  if (catalogue.rows === undefined || !options.snapshotRows) return catalogue;
+  const rows = await boundedMap([...catalogue.rows.entries()], async ([index, row]): Promise<AkumaKanshiRow> => {
+    if (index >= options.snapshotRows! || row.life === "unborn" || row.life === "stillborn") return row;
     try {
-      return { ...summary, work: await readAkumaWork(world, row.id) };
+      return { ...row, work: await readAkumaWork(world, row.id) };
     } catch (error) {
-      return { ...summary, work: { kind: "unavailable", diagnostic: diagnostic(error) } };
+      return { ...row, work: { kind: "unavailable", diagnostic: diagnostic(error) } };
     }
   });
-  return { ...source, kind: "akuma-catalogue", ...(rows.length === 0 ? {} : { rows }) };
+  return { ...catalogue, rows };
 }
+function akumaAssociationWarnings(aliases: Section<unknown>, dispatches: Section<unknown>): readonly string[] {
+  return (
+    [
+      ["akuma association", dispatches],
+      ["aliases", aliases],
+    ] as const
+  ).flatMap(([source, section]) => {
+    if (section.kind !== "failed") return [];
+    const { message, coordinate } = section.failure;
+    return [`${source} unavailable: ${coordinate === undefined ? message : `${coordinate}: ${message}`}`];
+  });
+}
+
 export function joinedAkumas<T extends AkumaKanshiWorld>(
   product: T,
   aliases: Section<readonly AliasBinding[]>,
@@ -274,16 +301,17 @@ export function joinedAkumas<T extends AkumaKanshiWorld>(
       ...row,
       ...(names.length === 0 ? {} : { aliases: names }),
       ...(dispatches.kind === "failed"
-        ? { contract: { kind: "unavailable" } }
+        ? { warnings: [...(row.warnings ?? []), "contract association unavailable"] }
         : dispatch === undefined
           ? {}
-          : { contract: { kind: "associated", contractId: dispatch.contractId } }),
+          : { contract: dispatch.contractId }),
     };
   });
+  const warnings = akumaAssociationWarnings(aliases, dispatches);
   return {
     ...product,
     ...(rows.length === 0 ? {} : { rows }),
-    ...(aliases.kind === "failed" ? { aliasesError: aliases.failure.message } : {}),
+    ...(warnings.length === 0 ? {} : { warnings: [...(product.warnings ?? []), ...warnings] }),
   };
 }
 

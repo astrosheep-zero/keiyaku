@@ -700,8 +700,8 @@ test("kill publishes cancellation only after provider closure and emits that com
     }
     assert.deepEqual(recorder.observations[0]?.outcomes, [{ kind: "canceled" }]);
     const status = await Akumas.of(await World.at(root)).akuma(allocated.id).status();
-    assert.equal(status.work.kind, "idle");
-    assert.equal(status.work.outcome?.state, "canceled");
+    assert.equal(status.turn, undefined);
+    assert.equal(status.outcome?.state, "canceled");
   } finally {
     close();
     await driven?.catch(() => undefined);

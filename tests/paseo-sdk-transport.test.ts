@@ -168,8 +168,8 @@ export class Akuma {
     // A non-cooperative Tell never settles on its own; close owns the outcome.
     if (values.tellPending === true) await new Promise(() => {});
     if (values.tellDelayMs !== undefined) await wait(values.tellDelayMs, options.signal);
-    if (values.tellMismatch === true) return { result: "told", akumaId: "aku/other/11111111", tellId: "tell/1" };
-    return values.tell ?? { result: "told", akumaId: this.aku, tellId: "tell/1" };
+    if (values.tellMismatch === true) return { kind: "told", akumaId: "aku/other/11111111", tellId: "tell/1" };
+    return values.tell ?? { kind: "told", akumaId: this.aku, tellId: "tell/1" };
   }
   async kill() { return (await control()).evidence ?? "already-stopped"; }
   async status() { return (await control()).status ?? {}; }
@@ -312,7 +312,7 @@ test("SDK isolates bad records within trusted windows and continues to a real ou
 });
 
 const AKU = "aku/test/11111111";
-const RECEIPT = { result: "told", akumaId: AKU, tellId: "tell/7" } as const;
+const RECEIPT = { kind: "told", akumaId: AKU, tellId: "tell/7" } as const;
 
 test("a Tell receipt that does not name the submitted Akuma is an uncertain outcome", async (t) => {
   const { transport, set } = await fakeTransport(t);
@@ -595,8 +595,8 @@ test("the installed SDK admits one Tell before submission and correlates its lat
   const pending = (await readHeart(paths)).pending;
   assert.equal(pending.length, 1);
   const tellId = pending[0]!.id;
-  assert.deepEqual(admitted, { result: "told", akumaId: value.allocated.id, tellId });
-  const coreTellFitsMirror: [Extract<AkumaTellResult, { result: string }>] extends [zod.input<typeof tellSchema>] ? true : false = true;
+  assert.deepEqual(admitted, { kind: "told", akumaId: value.allocated.id, tellId });
+  const coreTellFitsMirror: [AkumaTellResult] extends [zod.output<typeof tellSchema>] ? true : false = true;
   assert.ok(coreTellFitsMirror);
   assert.deepEqual(tellSchema.parse(admitted), admitted);
 

@@ -711,7 +711,7 @@ test("wait ignores a Dispatch published during polling", { timeout: 15_000 }, as
             akuma: allocated.id,
             repo: await Repo.at(world, { gitPath }),
           });
-          assert.deepEqual(status.contract, { kind: "associated", contractId: owner });
+          assert.equal(status.contract, owner);
         } finally {
           t.mock.restoreAll();
         }
@@ -729,7 +729,7 @@ test("Akumas catalogue preserves readable rows through corrupt Alias authority",
   mkdirSync(join(root, ".keiyaku", "akuma"), { recursive: true });
   writeFileSync(join(root, ".keiyaku", "akuma", "alias.json"), "not json\n");
   const catalogue = await Akumas.of(await World.at(root)).list({ selection: "all" });
-  assert.match(catalogue.aliasesError!, /invalid Alias JSON/u);
+  assert.match(catalogue.warnings?.[0]!, /invalid Alias JSON/u);
   assert.deepEqual(catalogue.rows?.map((row) => row.id), [source.id]);
   assert.equal(catalogue.rows?.[0]?.aliases, undefined);
 });

@@ -1,6 +1,6 @@
 import type { AkumaKanshiRow, KanshiReport } from "../../kanshi/report.js";
 import type { AkumaList } from "../../index.js";
-import { currentWorkLines } from "./akuma-activity.js";
+import { currentWorkLines, warningLines } from "./akuma-activity.js";
 import { akumaMark } from "./marks.js";
 import { ageText, emptyCatalogue, identityLine, safeText, type TextRenderContext } from "./terminal.js";
 
@@ -8,7 +8,9 @@ export function akumaLabel({ aliases }: Pick<AkumaKanshiRow, "aliases">): string
   return aliases === undefined ? "" : `(${aliases.join(" ")})`;
 }
 
-export function associationFact(contract: NonNullable<AkumaKanshiRow["contract"]>): string {
+export function associationFact(
+  contract: Readonly<{ kind: "unavailable" }> | Readonly<{ kind: "associated"; contractId: string }>,
+): string {
   if (contract.kind === "unavailable") return "contract association unavailable";
   return contract.contractId;
 }
@@ -23,8 +25,7 @@ function akumaRowLines(row: AkumaKanshiRow, observedAt: string, caller?: string)
     ...(lifeAge === undefined ? [] : [lifeAge]),
     ...(activityAge === undefined || activityAge === lifeAge ? [] : [`activity ${activityAge}`]),
     ...(row.pending === undefined || pending !== undefined ? [] : [`pending input ${row.pending}`]),
-    ...(row.diagnostic === undefined ? [] : [`diagnostic ${row.diagnostic}`]),
-    ...(row.contract === undefined ? [] : [associationFact(row.contract)]),
+    ...(row.contract === undefined ? [] : [row.contract]),
     ...(caller !== undefined && row.parentAkumaId !== undefined && row.parentAkumaId !== caller
       ? [`by ${row.parentAkumaId}`]
       : []),
@@ -37,7 +38,7 @@ function akumaRowLines(row: AkumaKanshiRow, observedAt: string, caller?: string)
         : currentWorkLines(work);
   return [
     identityLine(akumaMark(row.life), row.id, `${akumaLabel(row)} · ${facts.join(" · ")}`.trim()),
-    ...preview.map((line) => `  ${line}`),
+    ...[...preview, ...warningLines(row.warnings)].map((line) => `  ${line}`),
   ];
 }
 
@@ -48,12 +49,7 @@ export function renderAkumaBoard(
   context: TextRenderContext & Readonly<{ caller?: string }>,
   standalone = true,
 ): readonly string[] {
-  const diagnostics = [
-    ...("warnings" in section ? (section.warnings ?? []).map((warning) => `! ${safeText(warning)}`) : []),
-    ...("aliasesError" in section && section.aliasesError !== undefined
-      ? [`! aliases unavailable · ${safeText(section.aliasesError)}`]
-      : []),
-  ];
+  const diagnostics = warningLines(section.warnings);
   if ("kind" in section && section.kind === "absent") return ["AKUMA // absent", ...diagnostics];
   if ("kind" in section && section.kind === "failed") {
     const diagnostic =

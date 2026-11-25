@@ -50,28 +50,15 @@ function missing(operation: string, contract: string | undefined): string {
   return renderRefusal({ operation, contract: id, refusal: { kind: "contract-missing" } });
 }
 
-function actionFailure(
-  name: string,
-  failure: FailureProjection,
-  input: VerbInput<VerbName>,
-  context: TextRenderContext,
-): string | undefined {
+function actionFailure(name: string, failure: FailureProjection, input: VerbInput<VerbName>): string | undefined {
   if (name === "spawn" && failure.spawn !== undefined)
-    return renderCallText(failure.spawn, spawnPresentation(input as VerbInput<"spawn">, context), failure.diagnostic);
+    return renderCallText(failure.spawn, spawnPresentation(input as VerbInput<"spawn">), failure.diagnostic);
   if (failure.frozenWorkdir !== undefined)
     return renderStructuredRefusal(name, "input not admitted", [failure.diagnostic]);
   if (failure.tell !== undefined)
-    return [
-      `× ${name} failed`,
-      tellText(
-        failure.tell,
-        "prompt" in input && typeof input.prompt === "string" ? input.prompt : "",
-        undefined,
-        true,
-      ),
-      `  input ${failure.tell.tellId}`,
-      `  reason ${safeText(failure.diagnostic)}`,
-    ].join("\n");
+    return [`× ${name} failed`, tellText(failure.tell, undefined), `  reason ${safeText(failure.diagnostic)}`].join(
+      "\n",
+    );
   if (failure.kill !== undefined) {
     const alias = name === "kill" ? aliasSelector((input as VerbInput<"kill">).akuma) : undefined;
     return [
@@ -116,7 +103,7 @@ function akumaFailure(name: string, error: unknown, context: RenderVerbContext):
 
 function thrown(name: string, error: unknown, context: RenderVerbContext, input: VerbInput<VerbName>): string {
   const failure = context.failure ?? projectFailure(error);
-  const action = actionFailure(name, failure, input, context) ?? akumaFailure(name, error, context);
+  const action = actionFailure(name, failure, input) ?? akumaFailure(name, error, context);
   if (action !== undefined) return action;
   if (isKeiyakuError(error, "usage")) return failure.diagnostic;
   if (name === "nuke" && error instanceof KeiyakuError && error.reset !== undefined) return renderNukeText(error.reset);
@@ -234,20 +221,19 @@ function renderKill(input: VerbInput<"kill">, value: VerbOutput<"kill">): string
   return renderKillText(value, aliasSelector(input.akuma));
 }
 
-function renderInput(input: VerbInput<"ask" | "tell">, result: VerbOutput<"ask" | "tell">): string {
-  const selectedAlias = aliasSelector(input.akuma);
-  if (!("kind" in result)) return tellText(result, input.prompt, selectedAlias);
-  return renderAskText(result, selectedAlias);
+function renderAkumaInput(
+  name: "ask" | "tell",
+  input: VerbInput<"ask" | "tell">,
+  result: VerbOutput<"ask" | "tell">,
+): string {
+  const alias = aliasSelector(input.akuma);
+  return name === "tell"
+    ? tellText(result as VerbOutput<"tell">, alias)
+    : renderAskText(result as VerbOutput<"ask">, alias);
 }
 
-function spawnPresentation(input: VerbInput<"spawn">, context: TextRenderContext) {
-  return {
-    ...(context.surface === undefined ? {} : { surface: context.surface }),
-    ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
-    ...(input.workdir === undefined ? {} : { showCwd: true }),
-    ...(input.alias === undefined ? {} : { alias: input.alias }),
-    ...(input.contract === undefined ? {} : { contractId: input.contract }),
-  };
+function spawnPresentation(input: VerbInput<"spawn">) {
+  return { showCwd: input.workdir !== undefined };
 }
 
 function renderReport(result: VerbOutput<"report">, context: TextRenderContext): string {
@@ -330,12 +316,12 @@ export function renderVerb<K extends VerbName>(
           : renderKanshiText(result, context);
     }
     case "spawn":
-      return renderCallText(value as VerbOutput<"spawn">, spawnPresentation(input as VerbInput<"spawn">, context));
+      return renderCallText(value as VerbOutput<"spawn">, spawnPresentation(input as VerbInput<"spawn">));
     case "fork":
       return renderForkText(value as VerbOutput<"fork">, input as VerbInput<"fork">);
     case "tell":
     case "ask":
-      return renderInput(input as VerbInput<"ask" | "tell">, value as VerbOutput<"ask" | "tell">);
+      return renderAkumaInput(name, input as VerbInput<"ask" | "tell">, value as VerbOutput<"ask" | "tell">);
     case "kill":
       return renderKill(input as VerbInput<"kill">, value as VerbOutput<"kill">);
     case "wait":

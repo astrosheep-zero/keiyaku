@@ -37,7 +37,6 @@ import {
   installAkumaBodyPidReceipt,
 } from "./support/process.js";
 import { AkumaOwner, isolateSquareFixtureLedger } from "./support/akuma-composition.js";
-import { settledInput } from "./support/akuma-tell.js";
 import { makeGitRepository } from "./support/git.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -341,15 +340,12 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
     akumaId = failed.akumaId;
     assert.equal(failed.kind, "failed");
     if (failed.kind !== "failed") assert.fail("expected initial Tell failure");
-    const failure = failed.failures[0];
-    assert.ok(failure);
-    assert.equal(failure.stage, "tell");
-    assert.match(failure.diagnostic, /frozen execution directory .* no longer exists/u);
+    assert.match(failed.errors[0], /tell failed.*frozen execution directory .* no longer exists/u);
     assert.equal(admissionCalls, 1);
     const child = Akumas.of(world).akuma(failed.akumaId);
     assert.equal((await child.status()).life, "asleep");
     const history = await child.history();
-    assert.deepEqual(history.rows, []);
+    assert.deepEqual(history.events, []);
     restoreAdmission();
     await child.kill().catch(() => undefined);
 
@@ -363,10 +359,10 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
       timeoutMs: 10_000,
       observe: {
         admitted: async (tell, id) => {
-          observedTellId = tell.admission.tellId;
+          observedTellId = tell.tellId;
           const paths = pathsForAkumaId(world, id);
           await waitForCondition("the call's admitted Turn to settle", async () => {
-            const persisted = await readTell(paths, tell.admission.tellId);
+            const persisted = await readTell(paths, tell.tellId);
             if (persisted?.binding === undefined) return false;
             return (await readTurn(paths, persisted.binding.turnSequence))?.end !== undefined;
           });
@@ -381,7 +377,7 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
           try {
             const at = new Date().toISOString();
             const body = await leash.recordBody(paths, { leashTakenAt: at });
-            const laterTellId = `${tell.admission.tellId}-later`;
+            const laterTellId = `${tell.tellId}-later`;
             const laterTell = await recordTell(paths, {
               kind: "tell",
               id: laterTellId,
@@ -416,8 +412,9 @@ test("Akumas.spawn preserves its child when initial Tell admission fails and bin
         },
       },
     });
-    assert.equal(result.input?.kind, "answered");
-    assert.deepEqual(settledInput(result.input), { kind: "answered", answer: '{"ok":true}' });
+    assert.equal(result.answerState, "answered");
+    assert.equal(result.answer, '{"ok":true}');
+    assert.equal(typeof result.completedAt, "string");
     assert.equal(result.tellId, observedTellId);
   } finally {
     restoreAdmission();

@@ -50,12 +50,7 @@ export function waitDisposition(result: z.output<typeof waitResult>) {
   return hasState(result, incompleteStates) ? "incomplete" : hasState(result, failedStates) ? "failed" : "accepted";
 }
 
-const containsState = (states: readonly InvocationWaitMember["state"][]) => ({
-  properties: { members: { contains: { properties: { state: { enum: states } }, required: ["state"] } } },
-});
-export const invocationWaitNormalResultSchema = waitResult
-  .refine((answer) => waitDisposition(answer) !== "failed")
-  .meta({ anyOf: [containsState(incompleteStates), { not: containsState(failedStates) }] });
+export const invocationWaitNormalResultSchema = waitResult;
 
 type Subject = Readonly<{ kind: "contract"; id: ContractId }> | Readonly<{ kind: "akuma"; id: AkumaId }>;
 

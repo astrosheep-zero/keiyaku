@@ -134,20 +134,20 @@ test(
       signal: t.signal,
     });
     try {
-      assert.equal(second.input?.kind, "deadline");
+      assert.equal(second.answerState, "deadline");
       await waitForCondition(
         "both native tools to start",
         () => existsSync(join(world, "first.ready")) && existsSync(join(world, "second.ready")),
       );
       assert.equal(await first.kill({ signal: t.signal }), "killed");
       const stopped = await firstAsk;
-      assert.ok("state" in stopped && stopped.state === "canceled");
+      assert.ok(stopped.kind === "told" && stopped.outcome?.state === "canceled");
       assert.equal((await api.status({ akuma: second.akumaId })).life, "running");
       const paths = pathsForAkumaId(world, second.akumaId);
       const running = await readLatestTurnForBody(paths, (await readHeart(paths)).latestBody!.sequence);
       assert.ok(running);
       const telling = await api.tell({ akuma: second.akumaId, prompt: "keep going", signal: t.signal });
-      assert.ok("result" in telling && telling.result === "told");
+      assert.ok(telling.kind === "told");
       assert.equal((await readTell(paths, telling.tellId))?.body, "keep going");
       writeFileSync(join(world, "second.release"), "release");
       const secondHandle = Akumas.of(world, { hosting: "in-process" }).akuma(second.akumaId);
@@ -213,7 +213,7 @@ test(
       writeFileSync(join(world, "first.release"), "release");
       await waitForCondition("second ACP Turn", () => existsSync(join(world, "second.ready")));
       const tell = await telling;
-      assert.ok("result" in tell && tell.result === "told");
+      assert.ok(tell.kind === "told");
       const second = await readTell(paths, tell.tellId);
       assert.equal(second?.state, "told");
       assert.ok(second.binding);
@@ -285,8 +285,8 @@ export default pi => {
     assert.equal(existsSync(join(world, "late-prompt")), false);
     assert.equal(await probeLeash(pathsForAkumaId(world, called.akumaId)), "free");
     const retained = await api.tell({ akuma: called.akumaId, prompt: "retained, but no host launch" });
-    assert.ok("result" in retained && retained.result === "failed");
-    assert.match(retained.failures[0].diagnostic, /scope is closed/u);
+    assert.ok(retained.kind === "failed");
+    assert.match(retained.errors[0], /scope is closed/u);
     assert.ok(
       (await readHeart(pathsForAkumaId(world, called.akumaId))).pending.length > 0,
       "scope closure is not Tell rollback",

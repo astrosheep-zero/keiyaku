@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { rm, symlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Akumas } from "../src/library/akumas.js";
 import { akumaObservationSchema } from "../src/akuma/selection-observation.js";
 import { World } from "../src/world.js";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { recordTell, soulFixture } from "./support/akuma-fixtures.js";
 import { bornStatus } from "../src/akuma/akuma-observe.js";
 import { executeWaitAkuma } from "../src/akuma/akuma-wait.js";
 import { projectFact } from "../src/akuma/projection.js";
-import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import {
   HeldAkumaLeash,
   activitySlice,
@@ -30,20 +26,11 @@ import {
 } from "../src/akuma/heart/index.js";
 import { insertTellFact } from "../src/akuma/heart/tells.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
-import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/events.js";
-import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
-import type { AgentEvent } from "../src/akuma/provider.js";
-
-/** One attempt-local Pi tool book narrating into the collector the caller reads. */
-function piState(emitted: AgentEvent[]): PiEventState {
-  return { answer: "", assistantSeen: false, tools: new ToolObservations((event) => void emitted.push(event)) };
-}
-
 async function fixture() {
   return await soulFixture("keiyaku-akuma-observation-");
 }
 
-test("chatty status keeps latest intent, observed activity age, current tools and worktree changes", async () => {
+test("chatty status keeps latest intent, observed activity age, current tools and retained outcome", async () => {
   const value = await fixture();
   const { paths, id } = value.allocated;
   const leash = (await HeldAkumaLeash.try(paths))!;
@@ -77,16 +64,15 @@ test("chatty status keeps latest intent, observed activity age, current tools an
     const view = await api.status({ akuma: id });
     const json = akumaObservationSchema.parse(JSON.parse(JSON.stringify(view)));
     assert.equal(json.lastActivityAt, at);
-    assert.deepEqual(json.changes?.map(change => change.path), inside.slice(1));
-    assert.equal(json.moreChanges, true);
-    assert.equal(json.outsideChanges, outside.length);
+    assert.equal(json.turn, `turn/${turn.sequence}`);
+    assert.equal(json.outcome, undefined);
     const frontier = (await readStatusFacts(paths)).map(projectFact);
     assert.deepEqual(
       json.recent?.map(row => row.id),
       frontier.slice(-3).map(row => row.sequence),
       "status carries exactly the latest Turn's three newest retained rows",
     );
-    assert.equal(json.work.summary?.text, "run $ watch current work");
+    assert.equal(json.activity, "run $ watch current work");
     const settledAt = "2026-08-08T00:00:02.000Z";
     await endTurn(paths, { turnSequence: turn.sequence, completedAt: settledAt,
       outcome: { kind: "answered", answer: "done", session: { sessionId: "status-trunk" } } });
@@ -101,58 +87,6 @@ test("chatty status keeps latest intent, observed activity age, current tools an
   } finally {
     leash.release();
     value.close();
-  }
-});
-
-test("reported changes partition by lexical path spelling without canonicalization", async () => {
-  const value = await fixture();
-  const { paths, id } = value.allocated;
-  const outsideRoot = mkdtempSync(join(tmpdir(), "keiyaku-outside-"));
-  const aliasRoot = mkdtempSync(join(tmpdir(), "keiyaku-alias-"));
-  const alias = join(aliasRoot, "worktree");
-  const leash = (await HeldAkumaLeash.try(paths))!;
-  try {
-    await leash.birth(paths, value.soul);
-    const api = Akumas.of(await World.at(value.root));
-    const body = await leash.recordBody(paths, { leashTakenAt: value.soul.createdAt });
-    const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: value.soul.createdAt });
-    const at = "2026-08-08T00:00:01.000Z";
-    const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
-      appendActivity(paths, { turnSequence: turn.sequence, at, event });
-
-    // A symlink spelling the very same directory is still a foreign path: containment
-    // reads the reported spelling and never asks the filesystem to canonicalize it.
-    await symlink(value.root, alias, "dir");
-    await writeFile(join(value.root, "kept.ts"), "kept\n");
-    const deleted = join(value.root, "deleted.ts");
-    await writeFile(deleted, "gone\n");
-    await rm(deleted);
-    const escape = join(value.root, "escape");
-    await symlink(outsideRoot, escape, "dir");
-    const swapCase = (text: string): string =>
-      [...text].map((letter) => (letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase())).join("");
-    // Case-folded spellings are foreign too, even where the filesystem would fold them.
-    const caseAlias = join(dirname(value.root), swapCase(basename(value.root)), "Case-Alias.ts");
-
-    const inside = [join(value.root, "kept.ts"), join(value.root, "deleted.ts"), join(escape, "leak.ts")];
-    const outside = [
-      join(alias, "kept.ts"),
-      join(alias, "deleted.ts"),
-      join(outsideRoot, "scratch.ts"),
-      caseAlias,
-    ];
-    await append({ type: "tool", phase: "completed", id: "changes", name: "Edit",
-      call: { kind: "fileChange", changes: [...inside, ...outside].map(path => ({ op: "update", path })) },
-      result: { status: "ok" } });
-
-    const json = akumaObservationSchema.parse(JSON.parse(JSON.stringify(await api.status({ akuma: id }))));
-    assert.deepEqual(json.changes?.map(change => change.path), inside);
-    assert.equal(json.outsideChanges, outside.length);
-  } finally {
-    leash.release();
-    value.close();
-    rmSync(outsideRoot, { recursive: true, force: true });
-    rmSync(aliasRoot, { recursive: true, force: true });
   }
 });
 
@@ -305,11 +239,11 @@ test("wait refreshes its Heart read under free-seat custody when a Tell arrives"
     assert.equal(result.reason, "deadline", "new pending work invalidates the completed probe");
     assert.equal(probes, 2, "the protected read finishes without another probe at expiry");
     const item = result.results[0]!;
-    assert.deepEqual(item, { akuma: id, state: "waiting", lastActivityAt: value.soul.createdAt });
+    assert.deepEqual(item, { akuma: id, state: "waiting", pending: true, lastActivityAt: value.soul.createdAt });
     assert.equal((await readTell(paths, "new-pending"))?.state, "pending");
     const status = await bornStatus(paths, id);
-    assert.equal(status.work.kind, "idle");
-    assert.equal(status.work.pending?.[0]?.id, (await readTell(paths, "new-pending"))?.sequence);
+    assert.equal(status.turn, undefined);
+    assert.equal(status.pending?.[0]?.id, (await readTell(paths, "new-pending"))?.sequence);
   } finally {
     leash.release();
     value.close();
@@ -341,102 +275,16 @@ test("wait returns stranded failure without consuming pending input", async () =
     const item = result.results[0]!;
     assert.ok(item.state === "failed" && "last" in item);
     assert.equal(item.reason, "stranded");
+    assert.equal("life" in item && item.life, "stranded");
+    assert.equal(item.pending, true);
     assert.equal((await readTell(paths, "undelivered"))?.state, "pending");
     assert.deepEqual(item.last, { turn: `turn/${turn.sequence}`, state: "failed", at: value.soul.createdAt, reason: "session creation: 405" });
     const status = await bornStatus(paths, id);
     assert.equal(status.life, "stranded");
-    assert.equal(status.work.kind, "idle");
-    assert.deepEqual(status.work.outcome, item.last);
-    assert.equal(status.work.pending?.[0]?.id, (await readTell(paths, "undelivered"))?.sequence);
+    assert.equal(status.turn, undefined);
+    assert.deepEqual(status.outcome, item.last);
+    assert.equal(status.pending?.[0]?.id, (await readTell(paths, "undelivered"))?.sequence);
     assert.match(status.recent?.at(-1)?.text ?? "", /^! turn\/\d+\n +session creation: 405/u);
-  } finally {
-    leash.release();
-    value.close();
-  }
-});
-
-test("reported changes retain native Pi writes and aggregate a write-then-edit path", async () => {
-  const value = await fixture();
-  const { paths } = value.allocated;
-  const leash = (await HeldAkumaLeash.try(paths))!;
-  try {
-    await leash.birth(paths, value.soul);
-    const body = await leash.recordBody(paths, { leashTakenAt: value.soul.createdAt });
-    const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: value.soul.createdAt });
-    const emitted: AgentEvent[] = [];
-    const state = piState(emitted);
-    const emit = (event: AgentEvent): void => void emitted.push(event);
-    let ticks = 0;
-    const observe = async (event: AgentSessionEvent): Promise<void> => {
-      translatePiEvent(event, state, emit);
-      for (const translated of emitted.splice(0))
-        await appendActivity(paths, {
-          turnSequence: turn.sequence,
-          at: new Date(Date.parse(value.soul.createdAt) + (ticks += 1) * 1_000).toISOString(),
-          event: translated,
-        });
-    };
-    const write = async (id: string, path: string): Promise<void> => {
-      await observe({
-        type: "tool_execution_start",
-        toolCallId: id,
-        toolName: "write",
-        args: { path, content: "x\n" },
-      });
-      await observe({
-        type: "tool_execution_end",
-        toolCallId: id,
-        toolName: "write",
-        isError: false,
-        result: { content: [{ type: "text", text: `Successfully wrote to ${path}` }] },
-      });
-    };
-    await write("write-create", "src/created.ts");
-    await write("write-overwrite", "src/overwritten.ts");
-    await observe({
-      type: "tool_execution_start",
-      toolCallId: "write-failed",
-      toolName: "write",
-      args: { path: "src/failed.ts", content: "x\n" },
-    });
-    await observe({
-      type: "tool_execution_end",
-      toolCallId: "write-failed",
-      toolName: "write",
-      isError: true,
-      result: { content: [{ type: "text", text: "EPERM: operation not permitted" }] },
-    });
-    await write("write-then-edit", "src/mixed.ts");
-    await observe({
-      type: "tool_execution_start",
-      toolCallId: "edit-mixed",
-      toolName: "edit",
-      args: { path: "src/mixed.ts", edits: [{ oldText: "x", newText: "y" }] },
-    });
-    await observe({
-      type: "tool_execution_end",
-      toolCallId: "edit-mixed",
-      toolName: "edit",
-      isError: false,
-      result: { details: { patch: "@@ -1 +1,2 @@\n-x\n+y\n+z" } },
-    });
-    const frontier = summarizeFrontier((await activitySlice(paths)).rows.map(projectFact), value.root);
-    assert.equal(frontier.work.kind, "open");
-    const reported = (frontier.changes ?? []).map((change) => ({
-      path: change.path,
-      ...(change.diffstat === undefined ? {} : { diffstat: change.diffstat }),
-    }));
-    assert.deepEqual(reported, [
-      { path: "src/created.ts" },
-      { path: "src/overwritten.ts" },
-      // A write then an edit on one path stay one summary; the write's unknown
-      // diffstat leaves the aggregated group without fabricated numbers.
-      { path: "src/mixed.ts" },
-    ]);
-    assert.equal(
-      reported.some((change) => change.path === "src/failed.ts"),
-      false,
-    );
   } finally {
     leash.release();
     value.close();
@@ -499,9 +347,10 @@ test("status reads retain delivered frontier Tells without a global told substit
       [opening.tell.id, live.tell.id],
     );
     const status = await bornStatus(paths, id);
-    assert.equal(status.work.kind, "open");
+    assert.equal(status.turn, `turn/${frontier.sequence}`);
+    assert.deepEqual(status.outcome, { turn: `turn/${earlier.sequence}`, state: "failed", at, reason: "earlier finished" });
     assert.deepEqual(status.recent?.map(row => row.id), [opening.tell.sequence, frontier.sequence, live.tell.sequence]);
-    assert.equal(status.work.summary?.id, live.tell.sequence);
+    assert.equal(status.activityId, live.tell.sequence);
   } finally {
     leash.release();
     value.close();

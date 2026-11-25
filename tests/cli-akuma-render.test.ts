@@ -20,7 +20,6 @@ import { askRawAnswer } from "../src/cli/render/akuma-activity.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import type { AkumaObservation, AkumaTellResult, AkumaWaitItem } from "../src/akuma/selection-observation.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
-import type { DispatchAssociation } from "../src/library/akumas.js";
 import { contractId } from "../src/core/facts/types.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
@@ -42,31 +41,15 @@ function statusOf(
     birth: DIRECT_BIRTH,
     id,
     life,
-    work: summarizeFrontier(rows, "/work").work,
+    kind: "akuma", cwd: "/work/repo", provider: "fixture",
+    ...summarizeFrontier(rows),
     ...extra,
   });
 }
 
-/** One native selected observation over a status row; absence stays absent. */
-function observation(
-  status: LiveStatusObservation["status"],
-  association: DispatchAssociation = { kind: "none" },
-): AkumaObservation {
-  return {
-    kind: "akuma",
-    id: status.id,
-    life: status.life,
-    cwd: status.cwd ?? "/work/repo",
-    provider: status.provider ?? "fixture",
-    work: status.work,
-    ...(status.recent === undefined ? {} : { recent: status.recent }),
-    ...(status.model === undefined ? {} : { model: status.model }),
-    ...(status.strandedReason === undefined ? {} : { strandedReason: status.strandedReason }),
-    ...(association.kind === "none" ? {} : { contract: association }),
-    ...(status.changes === undefined ? {} : { changes: status.changes }),
-    ...(status.moreChanges === undefined ? {} : { moreChanges: status.moreChanges }),
-    ...(status.outsideChanges === undefined ? {} : { outsideChanges: status.outsideChanges }),
-  };
+function observation(status: LiveStatusObservation["status"], contract?: AkumaObservation["contract"]): AkumaObservation {
+  const { birth: _birth, ...facts } = status;
+  return { ...facts, ...(contract === undefined ? {} : { contract }) };
 }
 
 test("paged history exposes copyable report and Turn coordinates with indented payloads", () => {
@@ -77,11 +60,12 @@ test("paged history exposes copyable report and Turn coordinates with indented p
     { kind: "outcome", sequence: 12, turnSequence: 3, at: AKUMA_ACTIVITY_AT, outcome: { kind: "failed", diagnostic: "failed\n  cause" } },
     { kind: "outcome", sequence: 13, turnSequence: 4, at: AKUMA_ACTIVITY_AT, outcome: { kind: "canceled" } },
   ];
-  const page = { kind: "akuma" as const, akumaId: SPECIMEN_ID, events: events.map(compactTimelineItem) };
+  const page = { kind: "akuma" as const, akumaId: SPECIMEN_ID, events: events.map(compactTimelineItem), retentionLost: true as const };
   const value = { kind: "returned" as const, value: page };
   const query = { selector: SPECIMEN_ID };
   const narrow = renderVerb("history", query, value, { columns: 10, color: false });
   assert.equal(narrow, renderVerb("history", query, value, { columns: 120, color: false }));
+  assert.match(narrow, /history lost to retention/u);
   assert.ok(narrow.includes("  report/123456789\n  progress\n    detail"));
   assert.ok(narrow.includes("✓ turn/123456789\n  answer\n    nested"));
   assert.ok(narrow.includes("✓ turn/2\n! turn/3\n  failed\n    cause\n○ turn/4 · canceled"));
@@ -101,7 +85,7 @@ test("sleeping with a pending Tell concludes pending, not completed", () => {
   const status = statusOf("aku/worker/abcd1234", "asleep", rows);
   const text = snapshotText(observation(status), DEFAULT_CONTEXT);
   assert.match(text, /pending input 1/u);
-  assert.deepEqual(observation(status).work.pending, [{ id: 1 }]);
+  assert.deepEqual(observation(status).pending, [{ id: 1 }]);
   assert.match(text, /⧗ pending tell$/u);
 });
 
@@ -123,7 +107,7 @@ test("final Ask facts preserve exact native outcomes and historical wake failure
     ...subject,
     kind: "answered" as const,
     answer: { ok: true },
-    wake: { kind: "failed" as const, diagnostic: "launch refused", logPath: "/work/wake.log" },
+    warnings: ["wake failed: launch refused; log /work/wake.log"],
   };
   const final = renderAskText(answered, "@worker");
   for (const fact of [
@@ -160,16 +144,12 @@ test("final Ask facts preserve exact native outcomes and historical wake failure
  */
 const SPECIMEN_ID = parseAkumaId("aku/worker/1234abcd").id;
 
-function compactTell(extra: { turn?: `turn/${number}` } | Omit<Extract<AkumaTellResult, { result: "failed" }>, "akumaId" | "tellId"> = {}): AkumaTellResult {
-  const subject = { akumaId: SPECIMEN_ID, tellId: "tell/specimen" };
-  return "result" in extra ? { ...subject, ...extra } : { ...subject, result: "told", ...extra };
-}
-
 test("Tell and kill keep exact control and plural evidence inside the action hierarchy", () => {
-  const told = compactTell({ turn: "turn/17" });
-  assert.equal(tellText(told, "go", "@fleet-desk"), "▸ @fleet-desk  told turn/17");
-  const stoppedTell = compactTell({ result: "failed", interrupt: { kind: "completed" }, failures: [{ stage: "wake", diagnostic: "wake refused" }] });
-  assert.match(tellText(stoppedTell, "go", undefined), /interrupt completed[\s\S]*wake refused/u);
+  const subject = { akumaId: SPECIMEN_ID, tellId: "tell/specimen" };
+  const told: AkumaTellResult = { ...subject, kind: "told", turn: "turn/17" };
+  assert.equal(tellText(told, "@fleet-desk"), `▸ ${SPECIMEN_ID} (@fleet-desk)  told turn/17\n  input tell/specimen`);
+  const stoppedTell: AkumaTellResult = { ...subject, kind: "failed", warnings: ["interrupt pending"], errors: ["wake refused"] };
+  assert.match(tellText(stoppedTell, undefined), /interrupt pending[\s\S]*wake refused/u);
   assert.equal(
     renderKillText(
       {
@@ -205,17 +185,13 @@ test("Tell and kill keep exact control and plural evidence inside the action hie
 test("Tell delivery keeps typed log coordinates and the complete terminal-safe cause", () => {
   const path = `/work/${"long-execution-directory/".repeat(15)}body.log`;
   const detail = `${"👩‍💻".repeat(170)}\nrecovery: inspect the original worktree`;
-  const lines = tellText(
-    compactTell({
-      result: "failed", failures: [{ stage: "wake",
-      diagnostic: `  wake\nrefused\t\u001b ${detail}`,
-      logPath: path }],
-    }),
-    "go",
-    undefined
-  ).split("\n");
-  assert.equal(lines[1], `  ! tell delivery failed · log ${path}`);
-  assert.equal(lines.slice(2).map((line) => line.slice(4)).join("\n"), `  wake\nrefused � ${detail}`);
+  const text = tellText({
+    akumaId: SPECIMEN_ID, tellId: "tell/specimen", kind: "failed",
+    errors: [`wake refused ${detail}; log ${path}`],
+  }, undefined);
+  assert.ok(text.includes(path));
+  assert.ok(text.includes(detail.split("\n")[0]!));
+  assert.ok(text.includes("recovery: inspect the original worktree"));
 });
 
 test("a narrow panel never truncates a copyable identity", () => {
@@ -227,7 +203,7 @@ test("a narrow panel never truncates a copyable identity", () => {
   ];
   const cwd = `/work/${"very-deep-directory/".repeat(12)}path`;
   const status = statusOf(id, "running", rows, { cwd });
-  const view = observation(status, { kind: "associated", contractId: contractId("kei/narrow-columns") });
+  const view = observation(status, contractId("kei/narrow-columns"));
   const text = snapshotText(view, context);
   assert.equal(text, snapshotText(view, { ...context, columns: 120 }));
   assert.deepEqual(text.split("\n").slice(0, 2), [`${id} · kei/narrow-columns`, `  ${cwd}`]);

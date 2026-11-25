@@ -35,7 +35,7 @@ test("spawn and ask publish compact flat native outputs", () => {
   assert.equal(ask.anyOf, undefined);
   assertPublishedOutput("spawn", {
     kind: "failed", akumaId: "aku/worker/feeda111", cwd: "/tmp",
-    failures: [{ stage: "dispatch", kind: "conflict", currentContractId: "kei/example", diagnostic: "conflict" }],
+    errors: ["dispatch failed (conflict): kei/example"],
   });
   assertPublishedOutput("ask", { kind: "answered", akumaId: "aku/worker/feeda111", tellId: "tell", answer: { ok: true } });
 });

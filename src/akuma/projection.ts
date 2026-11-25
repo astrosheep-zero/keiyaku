@@ -119,13 +119,6 @@ export const settledTurnSchema = z
   })
   .readonly()
   .meta({ id: "SettledTurn" });
-export const turnOutcomeSchema = z
-  .strictObject({
-    ...settledTurnSchema.unwrap().shape,
-    at: timestampSchema.exactOptional(),
-    state: z.enum(["done", "failed", "canceled", "running"]),
-  })
-  .readonly() as z.ZodType<TurnOutcome>;
 type TurnIdentity = Readonly<{ turn: z.output<typeof turnHistoryIdSchema>; at: string }>;
 export type SettledTurn = TurnIdentity &
   (
@@ -133,12 +126,7 @@ export type SettledTurn = TurnIdentity &
     | Readonly<{ state: "failed"; reason: string }>
     | Readonly<{ state: "canceled" }>
   );
-export type TurnOutcome = SettledTurn | Readonly<{ turn: z.output<typeof turnHistoryIdSchema>; state: "running" }>;
-
-export function retainedTurnOutcome(row: OutcomeRow): SettledTurn;
-export function retainedTurnOutcome(row: TurnStartRow): Extract<TurnOutcome, { state: "running" }>;
-export function retainedTurnOutcome(row: OutcomeRow | TurnStartRow): TurnOutcome {
-  if (row.kind === "turn") return { turn: `turn/${row.sequence}`, state: "running" };
+export function retainedTurnOutcome(row: OutcomeRow): SettledTurn {
   const { turnSequence, at, outcome } = row;
   const turn = `turn/${turnSequence}` as const;
   switch (outcome.kind) {

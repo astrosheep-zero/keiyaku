@@ -2,10 +2,9 @@
 import { akumaObservationError, akumaNotBornError } from "../akuma/akuma-errors.js";
 import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
-import type { AkumaId } from "../akuma/identity.js";
-import type { ActivityHistory, ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "../akuma/projection.js";
 import { HeartUnbornError } from "../akuma/heart/facts.js";
-import { AkumaOwner, historyInputSchemas } from "../akuma/akuma-owner.js";
+import { AkumaOwner, historyInputSchemas, type AkumaHistoryResult } from "../akuma/akuma-owner.js";
+export type { AkumaHistoryResult } from "../akuma/akuma-owner.js";
 import { durationSchema, validateTellObservation, validateAkumaInput } from "../akuma/call-input.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
 import {
@@ -26,8 +25,6 @@ import type {
 } from "../akuma/selection-observation.js";
 import type { DispatchAssociation } from "../akuma/dispatch-association.js";
 import { observeDispatchAssociations } from "../dispatch/index.js";
-import { observeContractAt } from "../git/observe.js";
-import { withGitDecodeChannel } from "../git/read-observation.js";
 import type { WorldRoot } from "../world.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import { addressAkuma, addressAkumaSet, type AkumaAddressInput, type AkumaSetAddressInput } from "./address.js";
@@ -74,26 +71,6 @@ export const historySelectionSchemas = [
 ] as const;
 const historySelectionSchema = z.union(historySelectionSchemas);
 
-export type AkumaHistoryResult =
-  | Readonly<{
-      kind: "akuma";
-      akumaId: AkumaId;
-      events: readonly TimelineItem[];
-      omitted?: number;
-      retentionLost?: true;
-      lowestRetainedSequence?: number;
-      highestSequence?: number;
-    }>
-  | Readonly<{ kind: "akuma-activity"; akumaId: AkumaId; row: ExactActivityRow }>
-  | Readonly<{ kind: "akuma-exact"; akumaId: AkumaId; outcome: SettledTurn }>
-  | (Omit<ReportRow, "kind"> & Readonly<{ kind: "akuma-report"; akumaId: AkumaId }>)
-  | Readonly<{ kind: "akuma-unknown-history"; akumaId: AkumaId }>
-  | (Omit<Extract<SettledTurn, { state: "done" }>, "kind"> & Readonly<{ kind: "akuma-answer"; akumaId: AkumaId }>)
-  | Readonly<{ kind: "akuma-no-answer"; akumaId: AkumaId }>;
-
-// `akumaId` is the one field every history page carries directly.
-type HistorySubject = Pick<AkumaHistoryResult, "akumaId">;
-
 function observationError(id: AkumaStatus["id"], error: unknown): Error {
   if (isKeiyakuError(error, "akuma-not-born") || isKeiyakuError(error, "akuma-observation")) return error;
   return akumaObservationError(id, error instanceof Error ? error.message : String(error));
@@ -106,44 +83,16 @@ export async function dispatchAssociations(
   return await observeDispatchAssociations(repo === undefined ? undefined : scopeForRepo(repo), ids);
 }
 
-/**
- * Read-time placement discharge. Reported changes describe a candidate that a
- * claimed Contract has already placed in Git, so once the associated Contract
- * is claimed the composed observation no longer presents them as pending. The
- * judgment derives only from existing facts — the Dispatch association and the
- * Contract journal's terminal — and writes none. An unassociated Akuma, an
- * active or abandoned Contract, and an unproven Contract read all keep the
- * reported changes: unplaced work still matters.
- */
-async function placementDischarged(repo: Repo | undefined, contract: DispatchAssociation): Promise<boolean> {
-  if (repo === undefined || contract.kind !== "associated") return false;
-  try {
-    const scope = scopeForRepo(repo);
-    return await withGitDecodeChannel(
-      scope,
-      async (channel) =>
-        (await observeContractAt(scope, channel, contract.contractId)).state?.terminal?.kind === "claimed",
-    );
-  } catch {
-    return false;
-  }
-}
-
 async function observeAkuma(status: AkumaStatus, repo?: Repo): Promise<AkumaObservation> {
   const contract = (await dispatchAssociations(repo, [status.id])).get(status.id)!;
-  const { birth: _birth, cwd, provider, ...native } = status;
-  if (cwd === undefined || provider === undefined)
-    throw new Error(`Born Akuma ${status.id} lacks its frozen execution context`);
-  const observation: AkumaObservation = {
-    kind: "akuma",
+  const { birth: _birth, ...native } = status;
+  return {
     ...native,
-    cwd,
-    provider,
-    ...(contract.kind === "none" ? {} : { contract }),
+    ...(contract.kind === "associated" ? { contract: contract.contractId } : {}),
+    ...(contract.kind === "failed"
+      ? { warnings: [...(native.warnings ?? []), `Contract association unavailable: ${contract.diagnostic}`] }
+      : {}),
   };
-  if (!(await placementDischarged(repo, contract))) return observation;
-  const { changes: _changes, moreChanges: _more, outsideChanges: _outside, ...discharged } = observation;
-  return discharged;
 }
 
 function timeout(value: unknown): number | undefined {
@@ -354,19 +303,6 @@ export async function askAkuma(
   );
 }
 
-function historyPage(subject: HistorySubject, page: ActivityHistory): AkumaHistoryResult {
-  return {
-    kind: "akuma",
-    ...subject,
-    events: page.rows,
-    ...(page.omitted === 0 ? {} : { omitted: page.omitted }),
-
-    ...(page.historyLost ? { retentionLost: true } : {}),
-    ...(page.lowestRetained === null ? {} : { lowestRetainedSequence: page.lowestRetained }),
-    ...(page.highest === null ? {} : { highestSequence: page.highest }),
-  };
-}
-
 export async function historyAkuma(
   input: AkumaHistoryInput & Readonly<{ path: WorldRoot }>,
   reportDiagnostic: (message: string) => void = stderrPluginDiagnostic,
@@ -381,27 +317,7 @@ export async function historyAkuma(
       addressed.path,
       outcomePluginObserver({ world: addressed.path, reportDiagnostic }),
     );
-    const subject: HistorySubject = { akumaId: addressed.id };
-    if (last === true) {
-      const answer = await handle.lastAnswer();
-      if (answer.kind !== "answer") return { kind: "akuma-no-answer", ...subject };
-      const { kind: _kind, ...outcome } = answer;
-      return { kind: "akuma-answer", ...subject, ...outcome };
-    }
-    const history = await handle.history(options);
-    if ("id" in options) {
-      if ("kind" in history && history.kind === "exact-activity")
-        return { kind: "akuma-activity", ...subject, row: history.row };
-      if ("kind" in history && history.kind === "exact")
-        return { kind: "akuma-exact", ...subject, outcome: history.outcome };
-      if ("kind" in history && history.kind === "exact-report") {
-        const { kind: _kind, ...row } = history.report;
-        return { kind: "akuma-report", ...subject, ...row };
-      }
-      return { kind: "akuma-unknown-history", ...subject };
-    }
-    const page = history as ActivityHistory;
-    return historyPage(subject, page);
+    return await handle.historyResult(last === true ? { id: "answer" } : options);
   } catch (error) {
     throw observationError(addressed.id, error);
   }

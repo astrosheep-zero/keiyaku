@@ -272,7 +272,8 @@ test(
         /^✓ spawned aku\/worker\/[0-9a-f]{8} \(@notes\)$/mu,
         "spawn identifies the born Akuma",
       );
-      assert.match(started.stdout, /^  started turn\/[1-9][0-9]*$/mu);
+      assert.match(started.stdout, /^  turn\/[1-9][0-9]*$/mu);
+      assert.match(started.stdout, /^  input \S+$/mu);
       assert.doesNotMatch(started.stdout, /attempt \d+|answered|● running/u, "spawn waits for no answer");
       assert.equal(started.stderr, "", "spawn writes no live progress");
 
@@ -346,7 +347,7 @@ test(
         env,
       });
       assert.equal(tell.code, 0, tell.stderr);
-      assert.match(tell.stdout, new RegExp(`^▸ ${finisherId} +told(?: turn/[1-9][0-9]*)?\\n$`, "u"));
+      assert.match(tell.stdout, new RegExp(`^▸ ${finisherId} +told(?: turn/[1-9][0-9]*)?\\n  input \\S+\\n$`, "u"));
       assert.doesNotMatch(tell.stdout, /the answer/u, "tell returns admission, not an answer");
       assert.equal(tell.stderr, "");
       const toldWait = await runPackagedCli(["-C", world, "wait", finisherId!, "--for", "20s"], {
@@ -367,8 +368,9 @@ test(
         env,
       });
       assert.equal(waitedTell.code, 0, waitedTell.stderr);
-      const exactTell = waitedTell.stdout.match(/done (turn\/[1-9][0-9]*)/u);
+      const exactTell = waitedTell.stdout.match(/told (turn\/[1-9][0-9]*)/u);
       assert.ok(exactTell && exactTell[1] !== followingOutcome[1]);
+      assert.match(waitedTell.stdout, /^  done$/mu);
       assert.match(waitedTell.stdout, /^[ \t]*the answer$/mu);
 
       const silent = await runPackagedCli(

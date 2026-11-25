@@ -8,23 +8,24 @@ import test, { type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Keis, Repo, World, Keiyaku } from "../src/index.js";
-import { spawnResultSchema } from "../src/library/akuma-creation.js";
+import { spawnNormalResultSchema } from "../src/library/akuma-creation.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { pendingTellReceipt } from "../src/akuma/call-initial-tell.js";
 import { claudeProvider } from "../src/akuma/providers/claude/index.js";
 import { createProviderAttempt, type DriveInput, type TurnResult } from "../src/akuma/provider.js";
 import { HeldAkumaLeash, activitySlice, beginTurn, endTurn, finishBodyIfIdle, probeLeash, readHeart, readSoul, readTell, readTurn } from "../src/akuma/heart/index.js";
-import { pathsForAkumaId } from "../src/akuma/identity.js";
-import { readAliases, moveAlias } from "../src/alias/index.js";
+import { parseAkumaId, pathsForAkumaId } from "../src/akuma/identity.js";
+import { executeKillAkuma } from "../src/akuma/akuma-selection-execution.js";
+import { akumaKillError } from "../src/akuma/akuma-errors.js";
+import { readAliases } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { publishDispatch } from "../src/dispatch/index.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { classifyVerb, type VerbInput, type VerbOutput } from "../src/library/keiyaku-verbs.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { KeiyakuError } from "../src/index.js";
-import { answering, bornWorld, fixtureAdapter, fixtureLauncher, settleFixtureBodies, settledInput } from "./support/akuma-tell.js";
+import { answering, bornWorld, fixtureAdapter, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
 import { assertWireRoundTrip, assertWireConformance } from "./support/schema-parity.js";
@@ -58,36 +59,40 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   t.after(() => settleFixtureBodies(bodies));
   const api = akumasWithLauncher(world, (launch) => fixtureLauncher(bodies,
     new Map([[launch.paths.directory, { adapter: answering("exact text answer"), now: "2026-11-11T00:00:00.000Z" }]]))(launch));
-  const parent = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: "source", mode: "wait" });
-  assert.equal(parent.kind, "spawned");
-  const git = await repositoryAt(world);
-  assert.equal((await publishDispatch({ repository: git, akumaId: parent.akumaId, contractId: bound.contractId })).kind, "dispatched");
   const alias = parseAkumaAlias("@unchanged");
-  await moveAlias({ world, alias, akumaId: parent.akumaId });
+  const parent = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: "source", mode: "wait", contract: bound.kei, alias });
+  assert.equal(parent.kind, "spawned");
+  assert.equal(parent.contract, bound.contractId);
+  assert.equal(parent.alias, alias);
+  assertWireRoundTrip(spawnNormalResultSchema, parent);
+  const git = await repositoryAt(world);
   writeFileSync(join(git.commonDirectory, "refs", "heads", "keiyaku-state.lock"), "fixture publication stop\n");
   const input = { akumaName: "worker", prompt: "answer" };
   const result = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: input.prompt, mode: "wait", contract: bound.kei, alias });
   assert.ok(result.kind === "failed", "Dispatch must stop the operation");
-  assert.deepEqual(result.failures.map(failure => failure.stage), ["dispatch"]);
-  assert.equal(result.failures[0]?.kind, "publication-failed");
-  assert.ok(result.failures[0]?.diagnostic);
-  assert.deepEqual(settledInput(result.input), { kind: "answered", answer: "exact text answer" });
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /dispatch failed \(publication-failed\)/u);
+  assert.equal(result.answerState, "answered");
+  assert.equal(result.answer, "exact text answer");
+  assert.equal(typeof result.completedAt, "string");
   assert.equal((await readSoul(pathsForAkumaId(world, result.akumaId)))?.id, result.akumaId);
   assert.ok(result.tellId);
   assert.equal((await readTell(pathsForAkumaId(world, result.akumaId), result.tellId))?.body, "answer");
   assert.deepEqual(await readAliases(world), [{ alias, akumaId: parent.akumaId }]);
-  assertWireRoundTrip(spawnResultSchema, result);
+  assertWireRoundTrip(spawnNormalResultSchema, result);
   const completion = { kind: "returned" as const, value: result };
   assert.equal(classifyVerb("spawn", input, completion), "failed");
   const text = renderVerb("spawn", input, completion, context);
-  assert.equal(text.split("\n")[0], `! ${result.akumaId} born · dispatch failed · do not respawn`);
-  assert.ok(text.includes(`input ${result.tellId} admitted`), text);
+  assert.equal(text.split("\n")[0], `! born (spawn failed) ${result.akumaId}`);
+  assert.ok(text.includes(`input ${result.tellId}`), text);
 
   const stopped = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: "again", mode: "wait", contract: bound.kei,
     observe: { observe() { throw new Error("observation unavailable"); } } });
   assert.ok(stopped.kind === "failed", "expected independent stops");
-  assert.deepEqual(stopped.failures.map(failure => failure.stage), ["dispatch", "observation"]);
-  assertWireRoundTrip(spawnResultSchema, stopped);
+  assert.equal(stopped.errors.length, 2);
+  assert.match(stopped.errors[0], /dispatch failed/u);
+  assert.match(stopped.errors[1]!, /observation failed/u);
+  assertWireRoundTrip(spawnNormalResultSchema, stopped);
 
   const originalFork = claudeProvider.fork;
   Reflect.set(claudeProvider, "fork", () => createProviderAttempt(undefined, async () => ({ session: { sessionId: "forked-session" } })));
@@ -96,9 +101,8 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.ok(latest.kind === "akuma-answer");
   const child = await api.fork({ akuma: parent.akumaId, at: latest.turn, repo });
   assert.ok(child.kind === "failed", "fork association must stop after birth");
-  assert.equal(child.failure.stage, "dispatch");
-  assert.equal(child.failure.kind, "publication-failed");
-  assert.ok(child.failure.diagnostic);
+  assert.match(child.errors[0], /dispatch failed \(publication-failed\)/u);
+  assert.ok(child.childAkumaId);
   assert.equal((await readSoul(pathsForAkumaId(world, child.childAkumaId)))?.id, child.childAkumaId);
   assert.equal(classifyVerb("fork", { akuma: parent.akumaId, at: latest.turn }, { kind: "returned", value: child }), "failed");
 
@@ -126,6 +130,29 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.equal((await readSoul(pathsForAkumaId(world, forkedChild)))?.id, forkedChild);
   Reflect.set(claudeProvider, "fork", originalFork);
 
+});
+
+test("plural kill preserves every failing member and every witnessed stop", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "plural-kill-failures-"));
+  const first = parseAkumaId("aku/worker/11111111").id;
+  const second = parseAkumaId("aku/worker/22222222").id;
+  const third = parseAkumaId("aku/worker/33333333").id;
+  const ids = [first, second, third];
+  const firstFailure = new Error("first failure");
+  const thirdFailure = new Error("third failure");
+  t.mock.method(AkumaOwner.prototype, "kill", async function(this: AkumaOwner) {
+    if (this.id === first) throw akumaKillError(firstFailure, [{ id: first, outcome: "stop-admitted" }]);
+    if (this.id === third) throw thirdFailure;
+    return "killed";
+  });
+  await assert.rejects(executeKillAkuma({ path: world, ids }), (error: unknown) => {
+    assert.ok(error instanceof KeiyakuError);
+    assert.ok(error.cause instanceof AggregateError);
+    assert.deepEqual(error.cause.errors, [firstFailure, thirdFailure]);
+    assert.deepEqual(error.kill, [{ id: first, outcome: "stop-admitted" }, { id: second, outcome: "killed" }]);
+    assert.ok(error.message.includes(`${first}: first failure`) && error.message.includes(`${third}: third failure`));
+    return true;
+  });
 });
 
 test("Ask returns its own Turn answer, not an earlier retained answer", async (t) => {
@@ -259,7 +286,7 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   const api = akumasWithLauncher(fixture.world, launcher);
   const original = await api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true });
 
-  assert.ok("state" in original && original.state === "done");
+  assert.ok(original.kind === "told" && original.outcome?.state === "done");
   const fact = await readTell(fixture.allocated.paths, original.tellId);
   assert.ok(fact);
   const receipt = pendingTellReceipt(fact);
@@ -279,9 +306,9 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   }));
   const input = { akuma: fixture.allocated.id, prompt: "answer", schema: {} };
   const told = await api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true });
-  assert.ok("result" in told && told.result === "failed", "Tell must keep its wake stop");
-  assert.deepEqual(told.failures, [{ stage: "wake", diagnostic: "historical wake failed", logPath }]);
-  assert.deepEqual(told.outcome, { turn: original.turn, at: original.at, state: "done", answer: '{"ok":true}' });
+  assert.ok(told.kind === "failed", "Tell must keep its wake stop");
+  assert.deepEqual(told.errors, [`wake failed: historical wake failed; log ${logPath}`]);
+  assert.deepEqual(told.outcome, { turn: original.turn, at: original.outcome.at, state: "done", answer: '{"ok":true}' });
   assert.equal(classifyVerb("tell", input, { kind: "returned", value: told }), "failed");
   const toldText = renderVerb("tell", input, { kind: "returned", value: told }, context);
   const asked = await api.ask({ akuma: fixture.allocated.id, prompt: "answer", schema: {} });
@@ -292,7 +319,7 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   const askText = renderVerb("ask", input, { kind: "returned", value: asked }, context);
   for (const text of [toldText, askText]) for (const evidence of [fixture.allocated.id, "historical wake failed", logPath]) assert.ok(text.includes(evidence), text);
   for (const evidence of [original.tellId, '{"ok":true}']) assert.ok(askText.includes(evidence), askText);
-  const { wake: _wake, ...pure } = asked;
+  const { warnings: _warnings, ...pure } = asked;
   assert.equal(renderVerb("ask", input, { kind: "returned", value: pure }, context), '{"ok":true}');
   const unavailable = new Error("could not observe retained delivery");
   await assert.rejects(api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true,
@@ -300,10 +327,10 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   }), (error: unknown) => {
     assert.ok(error instanceof KeiyakuError && error.cause === unavailable);
     const stopped = error.tell;
-    assert.ok(stopped && "result" in stopped && stopped.result === "failed");
+    assert.ok(stopped && stopped.kind === "failed");
     assert.equal(stopped.tellId, original.tellId);
     assert.deepEqual(stopped.outcome, told.outcome);
-    assert.deepEqual(stopped.failures, [...told.failures, { stage: "observation", diagnostic: unavailable.message }]);
+    assert.deepEqual(stopped.errors, [...told.errors, `observation failed: ${unavailable.message}`]);
     return true;
   });
   const response = await mcpCall(t, root, "tell", input, told);

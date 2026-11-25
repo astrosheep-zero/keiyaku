@@ -17,7 +17,6 @@ export const modelOutputSchemas = {
   ask: verbs.ask.normal,
   wait: verbs.wait.normal,
   status: verbs.status.normal,
-  surveil: verbs.surveil.normal,
   ls: verbs.ls.normal,
   "debt.add": verbs["debt.add"].normal,
 } as const;

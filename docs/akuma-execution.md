@@ -197,6 +197,8 @@ stopped, and only an already witnessed Body receipts already killed. Hung takes
 precedence over an end; untidy, held, or changed custody cannot prove a stop.
 Stop confirmation remains finite with or without a caller signal. Cancellation
 or a confirmation deadline can leave a known admitted stop without a kill witness.
+For a selected set, independent member failures remain visible alongside every
+confirmed stop; a later failure cannot erase an earlier one.
 Stop and interrupt remain distinct controls and never authorize external signaling.
 For an externally hosted persistent runtime, kill and interrupt control current
 native execution while preserving the runtime for later resume. Ordinary Turn

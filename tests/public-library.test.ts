@@ -24,8 +24,8 @@ test("a root SDK error keeps its exact Tell failure receipt and native cause", a
   const cause = new TypeError("native cause");
   const options: KeiyakuErrorOptions = {
     cause,
-    tell: { result: "failed", akumaId: id, tellId: "exact-input",
-      failures: [{ stage: "observation", diagnostic: cause.message }] },
+    tell: { kind: "failed", akumaId: id, tellId: "exact-input",
+      errors: [cause.message] },
   };
   const error = new KeiyakuError("invalid-input", "caller error", options);
   assert.equal(error.cause, cause);

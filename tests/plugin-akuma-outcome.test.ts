@@ -385,9 +385,9 @@ test("public status observes committed identity, not idle or incidental internal
   const failed = await outcome(value);
   await beginTurn(value.allocated.paths, { bodySequence: value.body.sequence, startedAt: AT });
   const open = await api.status({ akuma: value.allocated.id });
-  assert.equal(open.work.kind, "open");
-  assert.equal(open.work.outcome?.turn, `turn/${failed.sequence}`);
-  assert.equal(open.work.outcome?.state, "failed");
+  assert.ok(open.turn);
+  assert.equal(open.outcome?.turn, `turn/${failed.sequence}`);
+  assert.equal(open.outcome?.state, "failed");
   assert.deepEqual(recorded.signals(), [signal(value.allocated.id, failed.sequence)],
     "status exposes its latest retained outcome even while a newer Turn is open");
 });
@@ -515,7 +515,7 @@ test("coalesced Tell and standing Owners receive reports and outcomes through on
       environment: { PI_SESSION_ID: session, SQUARE_DELIVERY: process.env.SQUARE_DELIVERY },
     });
     assert.equal(result.exit, 0, result.stderr);
-    assert.ok("result" in result.value && result.value.result === "told");
+    assert.ok("kind" in result.value && result.value.kind === "told");
     const fact = await readTell(target.allocated.paths, result.value.tellId);
     assert.equal(fact?.state, "pending");
     assert.equal(fact.body, prompt);

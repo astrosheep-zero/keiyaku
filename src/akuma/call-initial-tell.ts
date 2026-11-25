@@ -1,5 +1,4 @@
-import { z } from "zod";
-import { turnHistoryIdSchema } from "./projection.js";
+type TurnHistoryId = `turn/${number}`;
 import type { PauseFact, TellFact } from "./heart/index.js";
 import type { AkumaId } from "./identity.js";
 
@@ -15,31 +14,12 @@ export type InitialTellAdmissionInput = Readonly<{
   signal?: AbortSignal;
 }>;
 
-export const tellActionSchema = z
-  .strictObject({
-    kind: z.enum(["started", "steering"]),
-    historyId: turnHistoryIdSchema,
-  })
-  .readonly();
-export const tellConfirmationStopSchema = z
-  .strictObject({
-    kind: z.literal("confirmation-stopped"),
-    reason: z.enum(["deadline", "hung", "untidy", "stopped"]),
-    diagnostic: z.string(),
-  })
-  .readonly();
-export const pendingWakeSchema = z.strictObject({ kind: z.literal("pending") }).readonly();
-export const failedWakeSchema = z
-  .strictObject({
-    kind: z.literal("failed"),
-    diagnostic: z.string(),
-    reason: z.literal("undelivered").exactOptional(),
-    logPath: z.string().exactOptional(),
-  })
-  .readonly();
-const tellWakeSchema = z.union([tellActionSchema, tellConfirmationStopSchema, pendingWakeSchema, failedWakeSchema]);
-
-export type TellWake = z.output<typeof tellWakeSchema>;
+type TellAction = Readonly<{ kind: "started" | "steering"; historyId: TurnHistoryId }>;
+export type TellWake =
+  | TellAction
+  | Readonly<{ kind: "confirmation-stopped"; reason: "deadline" | "hung" | "untidy" | "stopped"; diagnostic: string }>
+  | Readonly<{ kind: "pending" }>
+  | Readonly<{ kind: "failed"; diagnostic: string; reason?: "undelivered"; logPath?: string }>;
 
 /** The progress receipt carries only the Tell coordinates progress needs; Heart keeps the native row. */
 export type TellResult = Readonly<{
@@ -51,7 +31,7 @@ export type TellResult = Readonly<{
     | Readonly<{ kind: "pending"; bodySequence: number }>
     | Readonly<{ kind: "unavailable"; bodySequence: number; evidence: "hung" | "untidy" }>;
 }>;
-export type TellSettlement = TellResult & Readonly<{ action?: z.output<typeof tellActionSchema> }>;
+export type TellSettlement = TellResult & Readonly<{ action?: TellAction }>;
 
 /** Freeze known admission before waiting for wake; no later read can replace it. */
 export function pendingTellReceipt(tell: TellFact, barrier?: PauseFact): TellResult {

@@ -3,7 +3,7 @@ import { akumaBirthSchema, akumaCallerKey, decodeAkumaCaller, type AkumaCaller }
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
 import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
-import { akumaLifecycle, surveillanceAudienceSchema } from "./heart/facts.js";
+import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { readBornLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
@@ -19,7 +19,7 @@ import {
 } from "./identity.js";
 import { validateAkumaName } from "../identity/normalize.js";
 import { timelineItemSchema } from "./projection.js";
-import { addressedWorkSchema, reportedFileChangeSchema } from "./status-projection.js";
+import { statusWorkFields } from "./status-projection.js";
 import { boundedMap } from "./read-pool.js";
 
 type BornLife = AkumaStatus["life"];
@@ -62,20 +62,17 @@ export type AkumaRosterInput = Readonly<{
 
 export const akumaStatusSchema = z
   .object({
+    kind: z.literal("akuma"),
     id: akumaIdSchema,
     birth: akumaBirthSchema,
     life: z.enum(["running", "asleep", "stranded", "hung", "untidy", "killed"]),
-    cwd: z.string().exactOptional(),
-    provider: z.string().exactOptional(),
+    cwd: z.string(),
+    provider: z.string(),
     model: z.string().exactOptional(),
-    surveillants: surveillanceAudienceSchema.exactOptional(),
     lastActivityAt: z.string().exactOptional(),
-    work: addressedWorkSchema,
+    ...statusWorkFields,
     recent: z.array(timelineItemSchema).max(3).readonly().exactOptional(),
-    changes: z.array(reportedFileChangeSchema).nonempty().readonly().exactOptional(),
-    moreChanges: z.literal(true).exactOptional(),
-    outsideChanges: z.number().int().positive().exactOptional(),
-    strandedReason: z.literal("resume-unsupported").exactOptional(),
+    warnings: z.array(z.string()).nonempty().readonly().exactOptional(),
   })
   .strict()
   .readonly();

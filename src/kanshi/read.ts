@@ -14,7 +14,6 @@ import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settle
 import { observeRecentDebtStatus } from "../debt/index.js";
 import type { WorldRoot } from "../world.js";
 import type {
-  AkumaKanshiWorld,
   BoardSection,
   ContractKanshiRow,
   DebtKanshiRow,
@@ -279,21 +278,19 @@ export async function observeKanshi(
     holders: Holders,
     dispatches: Dispatches,
   ): KanshiReport => {
-    let akumas: BoardSection<AkumaKanshiRow> = akumaProduct;
-    if (!("kind" in akumaProduct)) {
-      const { aliasesError: _aliasesError, ...joined } = joinedAkumas<AkumaKanshiWorld>(
-        akumaProduct,
-        aliases,
-        dispatches,
-      );
-      akumas = joined;
-    }
+    const akumas =
+      "kind" in akumaProduct
+        ? withWarnings<AkumaKanshiRow>(akumaProduct, [
+            ...warning("akuma association", dispatches),
+            ...warning("aliases", aliases),
+          ])
+        : joinedAkumas(akumaProduct, aliases, dispatches);
     return {
       kind: "world",
       observedAt,
       contracts,
       debts: joinedDebts(debts, holders),
-      akumas: withWarnings(akumas, [...warning("akuma association", dispatches), ...warning("aliases", aliases)]),
+      akumas,
     };
   };
   if (repo === undefined)

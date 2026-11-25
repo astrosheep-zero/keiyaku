@@ -17,7 +17,7 @@ import {
   type WaitFacts,
 } from "./heart/index.js";
 import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
-import type { LeashProbe, SurveillanceAudience } from "./heart/facts.js";
+import type { LeashProbe } from "./heart/facts.js";
 import { projectFact, type ActivityRow, type TimelineItem } from "./projection.js";
 import { compactTimelineItem } from "./timeline-text.js";
 import { projectCurrentWork, summarizeFrontier, type CurrentWork } from "./status-projection.js";
@@ -120,15 +120,14 @@ export async function observeOutcomeRows(
   if (ids.length > 0) await observer?.(id, ids);
 }
 export async function observeStatusOutcome(status: AkumaStatus, observer?: OutcomeObserver): Promise<void> {
-  const outcome = status.work.outcome;
-  if (outcome !== undefined && outcome.state !== "running") await observer?.(status.id, [outcome.turn]);
+  if (status.outcome !== undefined) await observer?.(status.id, [status.outcome.turn]);
 }
 
 export type LiveStatusObservation = Readonly<{ status: AkumaStatus; rows: readonly TimelineItem[] }>;
 export type WaitStatusObservation = WaitFacts & Readonly<{ id: AkumaId; life: AkumaStatus["life"] }>;
 
 async function projectStatus(
-  snapshot: Pick<HeartSnapshot, "latestSession" | "lastActivityAt"> & Readonly<{ surveillants?: SurveillanceAudience }>,
+  snapshot: Pick<HeartSnapshot, "latestSession" | "lastActivityAt">,
   soul: Soul,
   currentLife: AkumaStatus["life"],
   rows: readonly ActivityRow[],
@@ -138,15 +137,15 @@ async function projectStatus(
     snapshot.latestSession?.provider === soul.provider.name &&
     (await resolveProviderExecution(soul.provider)).adapter.resume === undefined;
   return {
+    kind: "akuma",
     id: soul.id,
     birth: projectAkumaBirth(soul),
     life: currentLife,
     cwd: soul.cwd,
     provider: soul.provider.name,
     ...(soul.options.model === undefined ? {} : { model: soul.options.model }),
-    ...(snapshot.surveillants === undefined ? {} : { surveillants: snapshot.surveillants }),
-    ...(resumeUnsupported ? { strandedReason: "resume-unsupported" as const } : {}),
-    ...summarizeFrontier(rows, soul.cwd),
+    ...(resumeUnsupported ? { warnings: ["resume-unsupported"] } : {}),
+    ...summarizeFrontier(rows),
     ...(snapshot.lastActivityAt === null ? {} : { lastActivityAt: snapshot.lastActivityAt }),
   };
 }
@@ -163,7 +162,7 @@ export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
   const reader = createStatusFactReader(paths);
   const readStatus = async (signal?: AbortSignal) => {
     try {
-      const { snapshot, soul, currentLife } = await bornObservation(paths, expected, () => reader.read(signal, true));
+      const { snapshot, soul, currentLife } = await bornObservation(paths, expected, () => reader.read(signal));
       const rows = snapshot.timeline.map(projectFact);
       return { status: await projectStatus(snapshot, soul, currentLife, rows), rows };
     } catch (error) {
@@ -282,7 +281,7 @@ export function waitComplete(life: AkumaStatus["life"], pending: boolean): boole
   return executionProgress(life, pending) !== "advancing";
 }
 export function defaultWaitComplete(status: AkumaStatus): boolean {
-  return waitComplete(status.life, status.work.pending !== undefined);
+  return waitComplete(status.life, status.pending !== undefined);
 }
 
 export type WaitReason = "completed" | "deadline";

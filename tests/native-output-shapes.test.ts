@@ -37,6 +37,9 @@ function objects(schema: Schema, root: Schema): boolean {
 
 test("Akuma wait, status and catalogue keep compact native wire evidence", () => {
   const tools = describeModelTools();
+  const surveil = tools.find(tool => tool.name === "surveil");
+  assert.ok(surveil);
+  assert.equal("outputSchema" in surveil, false);
   const output = (name: string): Schema => {
     const schema = node(tools.find((tool) => tool.name === name)?.outputSchema);
     assert.ok(schema);
@@ -57,15 +60,15 @@ test("Akuma wait, status and catalogue keep compact native wire evidence", () =>
   const akuma = status.anyOf.map(node).find((branch) => node(node(branch?.properties)?.kind)?.const === "akuma");
   assert.ok(akuma);
   assert.ok(Buffer.byteLength(JSON.stringify(akuma)) <= 3820 - 700);
-  assert.equal(node(node(akuma.properties)?.contract)?.type, "object");
+  assert.equal(node(node(akuma.properties)?.contract)?.type, "string");
 
   const id = "aku/worker/feeda111";
   const last = { turn: "turn/1", at: "2026-11-16T00:00:00.000Z", state: "done", answer: "ok" };
   const values = [
     ["wait", { kind: "wait", members: [{ akuma: id, state: "running", turn: "turn/2", last, events: [{ id: 1, text: "working" }] }] }],
     ["wait", { kind: "wait", members: [{ akuma: id, state: "running", events: { reason: "unavailable" } }] }],
-    ["status", { kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", work: { kind: "open", outcome: last }, contract: { kind: "failed", diagnostic: "offline" } }],
-    ["ls", { kind: "akuma-catalogue", observedAt: "2026-11-16T00:00:00.000Z", rows: [{ id, life: "running", contract: { kind: "unavailable" } }] }],
+    ["status", { kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", turn: "turn/2", outcome: last, warnings: ["Contract association unavailable: offline"]  }],
+    ["ls", { kind: "akuma-catalogue", observedAt: "2026-11-16T00:00:00.000Z", rows: [{ id, life: "running", warnings: ["Contract association unavailable"] }] }],
   ] as const;
   for (const [name, value] of values) {
     assertWireRoundTrip(modelOutputSchemas[name], value);

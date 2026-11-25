@@ -8,7 +8,7 @@ import { addDebtInputSchema, updateDebtInputSchema } from "../debt/input.js";
 import { amendInputSchema } from "./input.js";
 import type { AskProgress } from "../akuma/akuma-selection-execution.js";
 import type { AkumaReportResult } from "../akuma/akuma-instance.js";
-import { akumaSurveillanceResultSchema, type AkumaSurveillanceResult } from "../akuma/akuma-owner.js";
+import type { AkumaSurveillanceResult } from "../akuma/akuma-owner.js";
 import { akumaIdSchema } from "../akuma/identity.js";
 import { contractIdSchema } from "../git/identity.js";
 import { akumaNameCatalogSchema, type AkumaNameCatalog } from "../akuma/archetype.js";
@@ -398,7 +398,6 @@ export const verbs = Object.freeze({
         off: optBool.describe("Remove your surveillance rather than add it."),
       })
       .readonly(),
-    normal: akumaSurveillanceResultSchema,
     effect: "write",
   },
   kill: {

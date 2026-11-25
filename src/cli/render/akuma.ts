@@ -1,7 +1,7 @@
 import type { AkumaAskResult, AkumaKillResult } from "../../akuma/selection-observation.js";
 import type { ForkResult, SpawnResult } from "../../library/akuma-creation.js";
-import { actionReceipt, killResultText, callFailureLines, askRawAnswer, tellControlLines } from "./akuma-activity.js";
-import { exactIndentedLines, previewLines, safeText } from "./terminal.js";
+import { actionReceipt, killResultText, askRawAnswer, warningLines } from "./akuma-activity.js";
+import { exactIndentedLines, safeText } from "./terminal.js";
 import type { AkumaStatus } from "../../akuma/akuma.js";
 import type { AkumaId } from "../../akuma/identity.js";
 
@@ -10,13 +10,12 @@ export function askFrame(
   elapsedMs: number,
   id: AkumaId,
   alias: string | undefined,
-  status?: Pick<AkumaStatus, "life" | "work">,
+  status?: Pick<AkumaStatus, "life" | "activity" | "activityId">,
 ): string {
   const subject = alias === undefined ? id : `${id} (${alias})`;
   const clock = `ask ${Math.floor(elapsedMs / 1_000)}s`;
   const last = status === undefined ? "" : ` last ${status.life}`;
-  const work = status?.work.summary;
-  const frame = `${subject} ${clock}${last}${work === undefined ? "" : ` | activity ${work.id} ${work.text}`}`;
+  const frame = `${subject} ${clock}${last}${status?.activity === undefined ? "" : ` | activity ${status.activityId} ${status.activity}`}`;
   return frame.replace(/[^ -~]|\\/gu, (character) =>
     character === "\\" ? "\\\\" : `\\u{${character.codePointAt(0)!.toString(16)}}`,
   );
@@ -33,10 +32,12 @@ export function askResultText(result: AkumaAskResult, alias: string | undefined)
     ...(alias === undefined ? {} : { alias }),
     evidence: [
       `input ${result.tellId}`,
-      ...tellControlLines(result),
-      ...(result.kind === "failed" || result.kind === "invalid-output"
-        ? exactIndentedLines(result.diagnostic, "")
-        : []),
+      ...warningLines(result.warnings),
+      ...(result.kind === "failed"
+        ? warningLines(result.errors)
+        : result.kind === "invalid-output"
+          ? exactIndentedLines(result.diagnostic, "")
+          : []),
       ...(result.kind === "invalid-output" ? ["invalid answer", ...exactIndentedLines(result.answer, "")] : []),
     ],
   }).join("\n");
@@ -45,83 +46,57 @@ export function askResultText(result: AkumaAskResult, alias: string | undefined)
 /** Shared final text keeps the answer raw unless native controls require context. */
 export function renderAskText(result: AkumaAskResult, alias: string | undefined): string {
   const answer = askRawAnswer(result);
-  if (answer !== undefined && tellControlLines(result).length === 0) return answer;
+  if (answer !== undefined && result.warnings === undefined) return answer;
   return [askResultText(result, alias), ...(answer === undefined ? [] : [answer])].join("\n");
 }
 
-type SpawnPresentation = Readonly<{
-  prompt?: string;
-  showCwd?: boolean;
-  alias?: string;
-  contractId?: string;
-  surface?: "cli" | "mcp";
-}>;
-function spawnEvidence(result: SpawnResult, input: SpawnPresentation): readonly string[] {
-  const contractId = result.kind === "spawned" ? input.contractId : undefined;
-  const showInput = result.tellId !== undefined && (result.kind === "failed" || result.action === undefined);
-  return [
-    ...(contractId === undefined ? [] : [safeText(contractId)]),
-    ...(input.showCwd === true ? [safeText(result.cwd)] : []),
-    ...(result.dispatchWarning === undefined ? [] : [`dispatch lag ${safeText(result.dispatchWarning)}`]),
-    ...(result.alias === undefined ? [] : [`alias moved · previous ${result.alias.previousAkumaId}`]),
-    ...(result.aliasWarning === undefined ? [] : [`alias lag ${safeText(result.aliasWarning)}`]),
-    ...tellControlLines({ action: result.action, wake: result.wake }),
-    ...(showInput ? [`input ${result.tellId}${result.kind === "failed" ? " admitted" : ""}`] : []),
-    ...(showInput && input.prompt !== undefined ? previewLines(input.prompt, "", 1).filter(Boolean) : []),
-  ];
-}
-
+type SpawnPresentation = Readonly<{ showCwd?: boolean }>;
 export function renderCallText(result: SpawnResult, input: SpawnPresentation = {}, diagnostic?: string): string {
-  const evidence = spawnEvidence(result, input);
-  if (result.kind === "spawned") {
-    return actionReceipt({
-      mark: "✓",
-      verb: "spawned",
-      id: result.akumaId,
-      ...(input.alias === undefined ? {} : { alias: input.alias }),
-      evidence,
-    }).join("\n");
-  }
-  const stopped = [
-    ...evidence,
-    ...callFailureLines(result.failures),
+  const evidence = [
+    ...(result.contract === undefined ? [] : [safeText(result.contract)]),
+    ...(input.showCwd === true || result.kind === "failed" ? [safeText(result.cwd)] : []),
+    ...(result.previousAkumaId === undefined ? [] : [`alias moved · previous ${result.previousAkumaId}`]),
+    ...(result.tellId === undefined
+      ? []
+      : [`input ${result.tellId}${result.undelivered === true ? " undelivered" : ""}`]),
+    ...(result.turn === undefined ? [] : [result.turn]),
+    ...(result.answerState === undefined ? [] : [result.answerState]),
+    ...(result.answer === undefined ? [] : exactIndentedLines(result.answer, "")),
+    ...warningLines(result.warnings),
+    ...(result.kind === "failed" ? warningLines(result.errors) : []),
     ...(diagnostic === undefined ? [] : exactIndentedLines(`reason ${diagnostic}`, "")),
   ];
-  return [
-    `! ${result.akumaId} born · ${result.failures[0]!.stage} failed · do not respawn`,
-    ...stopped.map((line) => (line === "" ? "" : `  ${line}`)),
-  ].join("\n");
+  return actionReceipt({
+    mark: result.kind === "spawned" ? "✓" : "!",
+    verb: result.kind === "spawned" ? "spawned" : "born (spawn failed)",
+    id: result.akumaId,
+    ...(result.alias === undefined ? {} : { alias: result.alias }),
+    evidence,
+  }).join("\n");
 }
 
 export function renderForkText(receipt: ForkResult, input: Readonly<{ akuma: string; at: string }>): string {
   const parent = receipt.parentAkumaId ?? input.akuma;
-  if (receipt.kind !== "forked" && receipt.kind !== "failed") {
+  if (receipt.kind === "unknown-history" || receipt.kind === "provider-cannot-fork") {
     const reason =
       receipt.kind === "unknown-history"
         ? `${input.at} has no matching retained answered turn`
-        : receipt.kind === "provider-cannot-fork"
-          ? "provider cannot fork"
-          : receipt.diagnostic;
-    const session =
-      receipt.kind === "provider-forked-local-birth-failed" ? [`session ${JSON.stringify(receipt.session)}`] : [];
-    return actionReceipt({
-      mark: "!",
-      verb: "fork",
-      id: parent,
-      evidence: [...exactIndentedLines(reason, ""), ...session],
-    }).join("\n");
+        : "provider cannot fork";
+    return actionReceipt({ mark: "!", verb: "fork", id: parent, evidence: [reason] }).join("\n");
   }
   return actionReceipt({
     mark: receipt.kind === "forked" ? "✓" : "!",
-    verb: "forked",
-    id: receipt.childAkumaId,
+    verb: receipt.kind === "forked" ? "forked" : "fork failed",
+    id: receipt.childAkumaId ?? parent,
     evidence: [
-      `from ${parent}`,
+      ...(receipt.childAkumaId === undefined ? [] : [`from ${parent}`]),
+      ...warningLines(receipt.warnings),
       ...(receipt.kind === "failed"
-        ? callFailureLines([receipt.failure])
-        : receipt.dispatchWarning === undefined
-          ? []
-          : [`dispatch lag ${safeText(receipt.dispatchWarning)}`]),
+        ? [
+            ...warningLines(receipt.errors),
+            ...(receipt.session === undefined ? [] : [`session ${JSON.stringify(receipt.session)}`]),
+          ]
+        : []),
     ],
   }).join("\n");
 }

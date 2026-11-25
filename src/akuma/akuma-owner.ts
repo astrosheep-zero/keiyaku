@@ -32,6 +32,7 @@ import {
   readForkPoint,
   readInterruptCompletion,
   readStopEvidence,
+  readSurveillants,
   readLastAnsweredTurn,
   readSoul,
   readSoulForTell,
@@ -51,22 +52,23 @@ import {
   type TurnOutcome,
   type PauseFact,
 } from "./heart/index.js";
-import {
-  akumaIdSchema,
-  parseExactHistorySelector,
-  pathsForAkumaId,
-  type AkumaId,
-  type AkumaPaths,
-} from "./identity.js";
+import { parseExactHistorySelector, pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
 import { HeartUnbornError, type ReportAdmission, heartCorruptionError } from "./heart/facts.js";
-import type { ActivityHistory, ExactHistory, SettledTurn } from "./projection.js";
+import type {
+  ActivityHistory,
+  ExactHistory,
+  ExactActivityRow,
+  ReportRow,
+  SettledTurn,
+  TimelineItem,
+} from "./projection.js";
 import { projectFact, projectSettledTurn, selectExactHistory, selectHistory } from "./projection.js";
 import { compactTimelineItem } from "./timeline-text.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { resolveProviderExecution } from "./providers/index.js";
 import { publishAkuma } from "./publication.js";
 import { z } from "zod";
-import { publicSessionCoordinate, publicSessionCoordinateSchema, type PublicSessionCoordinate } from "./coordinate.js";
+import { publicSessionCoordinate, type PublicSessionCoordinate } from "./coordinate.js";
 
 import { historyPageSchemas } from "../history.js";
 
@@ -83,27 +85,30 @@ export const historyInputSchemas = [
   ...historyPageSchemas,
 ] as const;
 const historyInputSchema = z.union(historyInputSchemas);
+const answerHistoryInputSchema = z.strictObject({ id: z.literal("answer") });
 
-export const akumaSurveillanceResultSchema = z
-  .strictObject({ id: akumaIdSchema, kind: z.enum(["recorded", "unchanged"]) })
-  .readonly();
+export type AkumaSurveillanceResult = Readonly<{ id: AkumaId; kind: "recorded" | "unchanged" }>;
 
-export type AkumaSurveillanceResult = z.output<typeof akumaSurveillanceResultSchema>;
+export type AkumaHistoryPageOptions = Readonly<{ before?: number; since?: number; limit?: number }>;
+export type AkumaHistoryOptions = AkumaHistoryPageOptions | Readonly<{ id: string }>;
+export type AkumaHistoryResult =
+  | Readonly<{
+      kind: "akuma";
+      akumaId: AkumaId;
+      events: readonly TimelineItem[];
+      omitted?: number;
+      retentionLost?: true;
+      lowestRetainedSequence?: number;
+      highestSequence?: number;
+    }>
+  | Readonly<{ kind: "akuma-activity"; akumaId: AkumaId; row: ExactActivityRow }>
+  | Readonly<{ kind: "akuma-exact"; akumaId: AkumaId; outcome: SettledTurn }>
+  | (Omit<ReportRow, "kind"> & Readonly<{ kind: "akuma-report"; akumaId: AkumaId }>)
+  | Readonly<{ kind: "akuma-unknown-history"; akumaId: AkumaId }>
+  | (Extract<SettledTurn, { state: "done" }> & Readonly<{ kind: "akuma-answer"; akumaId: AkumaId }>)
+  | Readonly<{ kind: "akuma-no-answer"; akumaId: AkumaId }>;
 
 export type InterruptReceipt = TellResult | Extract<InterruptTellAdmission, { kind: "unavailable" }>;
-
-export const forkFailureSchemas = {
-  unsupported: z.strictObject({ kind: z.literal("provider-cannot-fork") }).readonly(),
-  unknownHistory: z.strictObject({ kind: z.literal("unknown-history") }).readonly(),
-  failed: z.strictObject({ kind: z.literal("fork-failed"), diagnostic: z.string() }).readonly(),
-  upstream: z
-    .strictObject({
-      kind: z.literal("provider-forked-local-birth-failed"),
-      session: publicSessionCoordinateSchema,
-      diagnostic: z.string(),
-    })
-    .readonly(),
-};
 
 export type ForkReceipt =
   | Readonly<{ kind: "forked"; childAkumaId: AkumaId }>
@@ -257,6 +262,45 @@ export class AkumaOwner {
     return status;
   }
 
+  async surveillants() {
+    try {
+      return await readSurveillants(this.paths, this.id);
+    } catch (error) {
+      if (error instanceof HeartUnbornError) throw akumaNotBornError(this.id);
+      throw error;
+    }
+  }
+
+  async historyResult(input: AkumaHistoryOptions = {}): Promise<AkumaHistoryResult> {
+    const subject = { akumaId: this.id };
+    if (typeof input === "object" && input !== null && "id" in input && input.id === "answer") {
+      validateAkumaInput(answerHistoryInputSchema, input);
+      const answer = await this.lastAnswer();
+      if (answer.kind !== "answer") return { kind: "akuma-no-answer", ...subject };
+      const { kind: _kind, ...outcome } = answer;
+      return { kind: "akuma-answer", ...subject, ...outcome };
+    }
+    const history = await this.history(input);
+    if ("kind" in history) {
+      if (history.kind === "exact-activity") return { kind: "akuma-activity", ...subject, row: history.row };
+      if (history.kind === "exact") return { kind: "akuma-exact", ...subject, outcome: history.outcome };
+      if (history.kind === "exact-report") {
+        const { kind: _kind, ...row } = history.report;
+        return { kind: "akuma-report", ...subject, ...row };
+      }
+      return { kind: "akuma-unknown-history", ...subject };
+    }
+    return {
+      kind: "akuma",
+      ...subject,
+      events: history.rows,
+      ...(history.omitted === 0 ? {} : { omitted: history.omitted }),
+      ...(history.historyLost ? { retentionLost: true } : {}),
+      ...(history.lowestRetained === null ? {} : { lowestRetainedSequence: history.lowestRetained }),
+      ...(history.highest === null ? {} : { highestSequence: history.highest }),
+    };
+  }
+
   async history(
     input: Readonly<{ id?: string; before?: number; since?: number; limit?: number }> = {},
   ): Promise<ActivityHistory | ExactHistory> {
@@ -393,6 +437,7 @@ export class AkumaOwner {
       signal?: AbortSignal;
       observe?: (observation: LiveStatusObservation) => void | Promise<void>;
       witness?: (end: TurnEndFact) => void;
+      witnessTurn?: (turn: `turn/${number}`) => void;
       wake?: () => "launching" | "settled" | "failed";
     }> = {},
   ): Promise<
@@ -438,8 +483,9 @@ export class AkumaOwner {
             clock?.beforeRead,
             witness,
           );
-          const progress = executionProgress(life, true, options.wake?.());
           if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
+          if (tell.binding !== undefined) options.witnessTurn?.(`turn/${tell.binding.turnSequence}`);
+          const progress = executionProgress(life, true, options.wake?.());
           await announce();
           if (live !== undefined) await observe?.(await live());
           return (

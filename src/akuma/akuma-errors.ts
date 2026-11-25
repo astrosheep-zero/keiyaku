@@ -28,10 +28,15 @@ declare module "../errors.js" {
   interface KeiyakuErrorOptions extends Pick<KeiyakuError, "kill" | "frozenWorkdir" | "id" | "diagnostic" | "answer"> {}
 }
 
-export function akumaKillError(reason: unknown, members: readonly KillAdmission[], signal?: AbortSignal): KeiyakuError {
-  return new KeiyakuError(errorCategory(reason, signal), reason instanceof Error ? reason.message : String(reason), {
+export function akumaKillError(
+  reason: unknown,
+  members: readonly KillAdmission[],
+  signal?: AbortSignal,
+  cause = reason,
+): KeiyakuError {
+  return new KeiyakuError(errorCategory(reason, signal), cause instanceof Error ? cause.message : String(cause), {
     code: "akuma-kill",
-    cause: reason,
+    cause,
     kill: Object.freeze(members.map((member) => Object.freeze({ ...member }))),
   });
 }
@@ -48,7 +53,7 @@ export function akumaWorkdirMissingError(
     "internal",
     `Cannot wake ${id}: frozen execution directory ${cwd} no longer exists` +
       (executableDiagnostic === undefined ? "" : `; ${executableDiagnostic}`) +
-      "; an accepted or abandoned Contract may have retired the worktree. Spawn a fresh Akuma in a live workdir.",
+      "; an accepted or abandoned Contract may have retired the worktree.",
     { ...options, code: "akuma-workdir-missing", frozenWorkdir: { id, cwd } },
   );
 }

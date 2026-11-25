@@ -33,10 +33,10 @@ test("standalone public status shares one direct current-work observation and ke
     const active = await aku.status();
     assert.deepEqual(active, native, "the standalone face serves the owner's one native observation");
     assertWireRoundTrip(akumaStatusSchema, active);
-    assert.deepEqual(active.recent, (await aku.history({ limit: 3 })).rows);
-    assert.ok(active.work.summary?.id === activeId && active.work.summary.clipped);
-    assert.match(active.work.summary.text, /^run \$ npm test 🙂+…$/u);
-    assert.equal(Array.from(active.work.summary.text).length, 300);
+    assert.deepEqual(active.recent, (await aku.history({ limit: 3 })).events);
+    assert.ok(active.activityId === activeId);
+    assert.match(active.activity!, /^run \$ npm test 🙂+…$/u);
+    assert.equal(Array.from(active.activity!).length, 300);
     const exact = await root.Akumas.of(world).history({ akuma: aku.id, id: String(activeId) });
     assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
     assert.equal(exact.row.toolId, "native-long-tool");
@@ -52,7 +52,7 @@ test("standalone public status shares one direct current-work observation and ke
       turnSequence: turn.sequence, at: "2026-10-30T00:00:03.000Z", event: { type: "permission", requests: [request] },
     });
     const pending = await aku.status();
-    assert.deepEqual(pending.work.awaiting?.requests, [request]);
+    assert.deepEqual(pending.awaiting?.requests, [request]);
     const preview = pending.recent?.at(-1);
     assert.ok(preview?.id === approval);
     assert.match(preview.text, /Awaiting approval:.*external_directory.*read.*…$/u);
@@ -64,9 +64,9 @@ test("standalone public status shares one direct current-work observation and ke
     await endTurn(born.allocated.paths, { turnSequence: turn.sequence, completedAt: "2026-10-30T00:00:04.000Z", outcome: { kind: "answered", answer, session: { sessionId: "compact-status" } } });
     const idle = await aku.status();
     assertWireRoundTrip(akumaStatusSchema, idle);
-    assert.equal(idle.work.kind, "idle");
+    assert.equal(idle.turn, undefined);
     const outcome = { state: "done", turn: `turn/${turn.sequence}`, at: "2026-10-30T00:00:04.000Z", answer };
-    assert.deepEqual(idle.work.outcome, outcome);
+    assert.deepEqual(idle.outcome, outcome);
     const waited = await aku.wait({ timeoutMs: 0 });
     const betweenTurns = waited.status;
     assert.ok(betweenTurns.state === "running");

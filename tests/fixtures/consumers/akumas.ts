@@ -42,11 +42,10 @@ const waited = plural.wait({ akuma: [aku, "@peer"], completion: "all" });
 void [killed, waited];
 const single = Akumas.of(world, host).akuma(aku);
 const singleStatus = await single.status();
-const entry = singleStatus.work.summary;
-if (entry !== undefined) {
-  // @ts-expect-error public current-work summaries retain the owner's readonly projection
-  entry.text = "changed";
-}
+// @ts-expect-error public status is immutable
+singleStatus.activity = "changed";
+void single.surveillants();
+void single.history({ id: "answer" });
 const constructor: Function = Akuma;
 const prototype: Akuma = Akuma.prototype;
 if (nativeError instanceof Akuma) {

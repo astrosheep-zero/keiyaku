@@ -22,10 +22,10 @@ An exact retained report is independently readable by its own timeline identity,
 even while its Turn is open. That read observes no Turn outcome; a pruned or
 wrong-kind coordinate remains unknown rather than selecting other evidence.
 
-Addressed status observes the Akuma's current Heart surveillance audience from
-its own frontier. A known empty audience is not unavailable. This is an open
-observation of membership, not a delivery receipt or a lifecycle predicate.
-Wait, the board, and the roster do not enrich their observations with it.
+A selected handle independently observes its current Heart surveillance audience.
+A known empty audience is not unavailable. This is an open observation of
+membership, not a delivery receipt or a lifecycle predicate. Status, wait, the
+board, and the roster do not enrich their observations with it.
 
 ## One Public Timeline
 
@@ -37,8 +37,7 @@ replaces the start, and observation synthesizes no tool duration or execution
 state. Narration remains visible even when it equals a later final answer.
 Recent status, paged history, and live snapshots share the Akuma owner's bounded
 text projection of retained activity. The snapshot keeps the retained identity
-and makes omission visible; it is not a machine transcript. Current work and
-reported changes derive from the same evidence without interpreting preview text.
+and makes omission visible; it is not a machine transcript. Current work derives from retained evidence without interpreting preview text.
 A born status reports its frozen execution directory and provider, and the
 Akuma's one current model. The model is the selection its birth admitted until
 the running Body's own native evidence replaces it, and that evidence afterwards.
@@ -58,8 +57,8 @@ permission policy, or a channel for answering the request. Absence of such
 evidence never proves that the provider cannot be waiting.
 
 A status reports semantic current work directly from the retained frontier:
-open or idle work, pending input, the latest Turn and known outcome, and
-coordinates that address retained evidence rather than internal execution mirrors.
+an open Turn, pending input, and the latest settled outcome are independent
+facts. Their coordinates address retained evidence rather than internal execution mirrors.
 A bounded current-action summary prioritizes pending approval, then the latest unmatched tool start on an open Turn, then the latest
 speech or delivered input. Its clipping remains visible. Optional recent detail
 is a fixed small tail of frontier rows, independent of approval, tool, and input
@@ -69,13 +68,7 @@ inactivity nor idle. Its latest retained activity time has the same Heart-owned
 meaning as roster activity ([akuma-heart.md](akuma-heart.md)). Exact reads and
 native timeline streams preserve the complete typed evidence.
 
-Reported changes summarize successful file-change completions on the latest
-Turn. Distinct paths retain their latest-change order and accumulate known
-sizes; any constituent with unknown size leaves that path's total unknown.
-The bounded summary prefers changes lexically inside the frozen execution
-directory and counts outside paths separately. Containment uses path spelling,
-without filesystem, symlink, or case canonicalization, and grants no filesystem
-authority. This advisory summary is neither a file ledger nor a retained fact.
+Status does not infer a file ledger from tool activity. Exact retained tool evidence remains independently readable.
 
 Live consumers may present the native current-work summary as a replaceable
 observation, replacing all prior work and life facts on each callback. Ask uses
@@ -85,10 +78,6 @@ and its conclusion belongs only to the exact admitted input's native outcome.
 Status and history are frozen projections, so they never assert liveness. Native
 timeline streams retain their complete windows and ordinary retention semantics;
 consumer presentation neither expands nor removes that capability.
-
-Placement discharge of reported changes for an accepted associated Contract
-belongs to composite observation in [kanshi.md](kanshi.md) and never alters Heart
-evidence.
 
 Public status, wait, history, and input-bound answer observation may notify
 optional plugins when they establish a retained committed outcome identity.
@@ -169,8 +158,7 @@ stop keeps known admission and control evidence and the native cause, without
 exposing Body identity or promising that pending work cannot advance.
 
 A proved missing frozen execution directory refuses new input with the exact
-Akuma and directory on a coded `KeiyakuError`; fresh work requires a new Akuma
-in a live directory. Distinguished Akuma failures use that same public error
+Akuma and directory on a coded `KeiyakuError`. Distinguished Akuma failures use that same public error
 class, preserving their owner evidence and category.
 When that directory instead disappears after admission and the exact input is
 proved undelivered, the wake receipt retains the diagnosis. Status and Wait
@@ -250,8 +238,7 @@ untimestamped rows following timestamped rows. A lifecycle-selected roster uses
 the Akuma owner's active or settled classification before bounding, together with
 any caller selection. The observation says whether another readable matching member
 lies beyond its bounded result without claiming a total or a frozen continuation.
-It observes native life and activity without loading history. World composition
-owns Alias and current-work enrichment. Ordinary roster observation omits the
+It observes native life and activity without loading history. World composition owns Alias and association enrichment; composite current-work observation is separate from the roster. Ordinary roster observation omits the
 birth recipe. Recognized
 unborn or stillborn allocation state remains visible; a hard direct-read failure
 may omit that roster row without suppressing readable peers and without

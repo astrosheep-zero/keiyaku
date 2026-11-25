@@ -9,9 +9,9 @@ import { cliExitCode } from "../src/cli/streams.js";
 import { captureOutput } from "./support/cli-fixtures.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { akumaStatusSchema } from "../src/akuma/akuma.js";
-import type { TellResult } from "../src/akuma/body.js";
-import { startedTool, turnStarted, AKUMA_ACTIVITY_AT } from "./support/kanshi-activity.js";
-import { projectCurrentWork } from "../src/akuma/status-projection.js";
+import type { AkumaTellResult } from "../src/akuma/selection-observation.js";
+import { startedTool, turnStarted } from "./support/kanshi-activity.js";
+import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import { withTellFailureReceipt } from "../src/akuma/akuma-errors.js";
 import type { VerbInput, VerbName, VerbRunFor } from "../src/library/keiyaku-verbs.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
@@ -404,11 +404,7 @@ test("StatusLine finishing inside formatting cannot leave a timer running", () =
 
 test("Ask replaces one TTY observation and closes on return, failure and cancellation", async (t) => {
   const id = parseAkumaId("aku/worker/abcd1234").id;
-  const tell: TellResult = {
-    admission: { tellId: "tell/current" },
-    row: { sequence: 2, at: AKUMA_ACTIVITY_AT, text: "question" },
-    wake: { kind: "pending" },
-  };
+  const tell: AkumaTellResult = { kind: "told", akumaId: id, tellId: "tell/current" };
   const input = { akuma: "@delegate", prompt: "question", schema: {} };
   const command = `first work ${"a".repeat(170)} path-tail`;
   for (const mode of ["answered", "error", "cancel", "non-TTY", "json"] as const) {
@@ -429,14 +425,14 @@ test("Ask replaces one TTY observation and closes on return, failure and cancell
       akumaId: id,
       tellId: "tell/current",
       answer: { ok: true },
-      wake: { kind: "failed" as const, diagnostic: "historical wake refused" },
+      warnings: ["wake failed: historical wake refused"],
     };
     const diagnostic = mode === "cancel" ? "caller canceled" : "read failed";
     const reason = withTellFailureReceipt(new Error(diagnostic), {
-      result: "failed",
+      kind: "failed",
       akumaId: id,
       tellId: "tell/current",
-      failures: [{ stage: "observation", diagnostic }],
+      errors: [`observation failed: ${diagnostic}`],
     });
     let now = 0;
     const clock = t.mock.method(performance, "now", () => now);
@@ -452,13 +448,13 @@ test("Ask replaces one TTY observation and closes on return, failure and cancell
           birth: { origin: { kind: "direct" }, caller: { kind: "unknown" } },
           id,
           life: "running",
-          work: projectCurrentWork([turnStarted(), startedTool(3, "bash", { kind: "run", command })]),
+          kind: "akuma", cwd: "/work", provider: "fixture", ...summarizeFrontier([turnStarted(), startedTool(3, "bash", { kind: "run", command })]),
         });
         observe?.({ kind: "live", observation: { status, rows: [] } });
         observe?.({
           kind: "live",
           observation: {
-            status: { ...status, life: "asleep", work: { kind: "idle" } },
+            status: akumaStatusSchema.parse({ kind: "akuma", birth: status.birth, id, cwd: "/work", provider: "fixture", life: "asleep" }),
             rows: [],
           },
         });
@@ -505,7 +501,7 @@ test("Ask replaces one TTY observation and closes on return, failure and cancell
         assert.equal(captured.stdout, JSON.stringify(result.answer));
         assert.ok(
           captured.stderr.endsWith(
-            `✓ answered ${id} (@delegate)\n  input tell/current\n  ! tell delivery failed\n    historical wake refused\n`,
+            `✓ answered ${id} (@delegate)\n  input tell/current\n  ! wake failed: historical wake refused\n`,
           ),
         );
       }

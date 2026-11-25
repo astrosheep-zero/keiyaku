@@ -196,9 +196,9 @@ for (const observation of ["status", "wait", "roster"] as const) {
       } else {
         assert.equal(result.life, "asleep");
         if ("lifeAt" in result) assert.equal(result.lifeAt, "2026-08-12T00:05:00.000Z");
-        if ("work" in result) {
-          assert.equal(result.work.kind, "idle");
-          assert.equal(result.work.outcome?.state, "done");
+        if ("outcome" in result) {
+          assert.equal(result.turn, undefined);
+          assert.equal(result.outcome?.state, "done");
         }
       }
     } finally {
@@ -338,7 +338,7 @@ test("wait timeout returns compact running evidence and its exact retained outco
     const status = await handle.status();
     const last = { turn: "turn/2", state: "done", at: "2026-08-08T00:00:00.000Z", answer: "public answer" };
     assert.equal(status.life, "running");
-    assert.deepEqual(status.work.outcome, last);
+    assert.deepEqual(status.outcome, last);
     assert.deepEqual(await handle.wait({ timeoutMs: 0 }), {
       akuma: source.id, state: "running", lastActivityAt: status.lastActivityAt, last,
     });
@@ -493,15 +493,15 @@ test("public Akuma handles separate compact list rows from full status and wait"
   assert.equal("akumaName" in status, false);
   assert.equal("description" in status, false);
   assert.equal("pending" in status, false);
-  assert.equal(status.work.kind, "idle");
-  assert.equal(status.work.outcome?.state, "done");
-  assert.equal(status.work.turn?.sequence, 2);
+  assert.equal(status.turn, undefined);
+  assert.equal(status.outcome?.state, "done");
+  assert.equal(status.outcome?.turn, "turn/2");
   assert.equal("history" in status, false);
   assert.match(historyPage(await handle.history()).rows.at(-1)?.text ?? "", /✓ turn\/2\n +public answer/u);
   const exact = await handle.history({ id: "turn/2" });
   if (!("kind" in exact) || exact.kind !== "exact") throw new Error("expected exact history");
   assert.deepEqual(exact.outcome, { turn: "turn/2", state: "done", at: "2026-08-08T00:00:00.000Z", answer: "public answer" });
-  assert.deepEqual(status.work.outcome, exact.outcome);
+  assert.deepEqual(status.outcome, exact.outcome);
   assert.ok((status.recent?.length ?? 0) <= 3);
   const { akuma, lastActivityAt, ...waited } = await handle.wait();
   assert.equal(akuma, status.id);
@@ -510,7 +510,7 @@ test("public Akuma handles separate compact list rows from full status and wait"
   assert.equal(await handle.kill(), "already-stopped");
   assert.equal((await handle.status()).life, "asleep");
   const finalStatus = await handle.status();
-  assert.deepEqual(finalStatus.work.outcome, exact.outcome);
+  assert.deepEqual(finalStatus.outcome, exact.outcome);
   assert.equal(await handle.kill(), "already-stopped");
   assert.equal((await readHeart(allocated.paths)).pause, null);
   assert.deepEqual((await timeline(allocated.paths)).find((fact) => fact.kind === "turn-end")?.outcome, {
@@ -796,7 +796,7 @@ test("ordinary Tell wakes a successor for a barrier-free untidy Akuma", async (c
   try {
     assert.equal((await api.status({ akuma: id })).life, "untidy");
     const receipt = await api.tell({ akuma: id, prompt: text });
-    assert.ok("result" in receipt && receipt.result === "told", JSON.stringify(receipt));
+    assert.ok(receipt.kind === "told", JSON.stringify(receipt));
     await Promise.all(bodies);
     const { latestBody: successor, latestKill } = await readHeart(paths);
     assert.ok(successor && successor.sequence > body.sequence);

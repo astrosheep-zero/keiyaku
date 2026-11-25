@@ -18,7 +18,7 @@ import { tellWakeRuntime } from "./body.js";
 import type { BodyLauncher } from "./body-launch.js";
 import {
   interruptedTellAnswer,
-  tellAdmissionEvidence,
+  tellCaveats,
   tellAnswerResult,
   type AkumaAskResult,
   type AkumaKillResult,
@@ -26,11 +26,11 @@ import {
 } from "./selection-observation.js";
 
 export type AskProgress =
-  | Readonly<{ kind: "admitted"; tell: TellResult; id: AkumaStatus["id"] }>
+  | Readonly<{ kind: "admitted"; tell: AkumaTellResult; id: AkumaStatus["id"] }>
   | Readonly<{ kind: "live"; observation: LiveStatusObservation }>;
 
 export type AskObserver = Readonly<{
-  admitted?: (tell: TellResult, id: AkumaStatus["id"]) => void | Promise<void>;
+  admitted?: (tell: AkumaTellResult, id: AkumaStatus["id"]) => void | Promise<void>;
   observe?: (observation: LiveStatusObservation) => void | Promise<void>;
 }>;
 
@@ -64,11 +64,13 @@ async function admitExecutionTell(input: AskExecutionInput) {
 
 export async function executeTellAkuma(input: TellExecutionInput): Promise<AkumaTellResult> {
   if (input.wait === true) {
-    const { receipt, observation, end } = await executeObservedTellAkuma(input, true);
+    const { receipt, observation, end, turn } = await executeObservedTellAkuma(input, true);
     return tellAnswerResult(
       input.id,
       receipt,
-      end === undefined ? { state: observation.kind === "deadline" ? "waiting" : "idle" } : projectSettledTurn(end),
+      end === undefined ? (observation.kind === "deadline" ? "deadline" : "unanswered") : projectSettledTurn(end),
+      undefined,
+      turn,
     );
   }
   const { owner, admission, receipt } = await admitExecutionTell(input);
@@ -97,20 +99,6 @@ function tellObservation({ outcome, reason, completedAt }: Awaited<ReturnType<Ak
   return kind === "failed" ? { kind, diagnostic, ...time } : { kind, diagnostic, answer: outcome.answer, ...time };
 }
 
-function observedTellEvidence(id: AkumaStatus["id"], tell: TellSettlement) {
-  const { action: _action, wake, interrupt, ...base } = tellAdmissionEvidence(id, tell);
-  const failed =
-    wake?.kind === "confirmation-stopped" ? { kind: "failed" as const, diagnostic: wake.diagnostic } : wake;
-  return {
-    subject: {
-      ...base,
-      ...(interrupt === undefined || interrupt.kind === "completed" ? {} : { interrupt }),
-      ...(failed?.kind === "failed" ? { wake: failed } : {}),
-    },
-    pending: wake?.kind === "pending" ? { wake } : {},
-  };
-}
-
 async function retireTellWake(
   stop: AbortController | undefined,
   wake: Promise<TellSettlement> | undefined,
@@ -130,6 +118,7 @@ function observedTellFailure(
   receipt: TellSettlement,
   failures: readonly unknown[],
   witnessed: TurnEndFact | undefined,
+  turn: `turn/${number}` | undefined,
 ) {
   const primary = failures[0];
   const cause =
@@ -141,7 +130,12 @@ function observedTellFailure(
           { cause: primary },
         );
   const outcome = witnessed === undefined ? undefined : projectSettledTurn(witnessed);
-  return withTellFailureReceipt(primary, interruptedTellAnswer(input.id, receipt, cause, outcome), input.signal, cause);
+  return withTellFailureReceipt(
+    primary,
+    interruptedTellAnswer(input.id, receipt, cause, outcome, turn),
+    input.signal,
+    cause,
+  );
 }
 
 export async function observeAdmittedTellAkuma(
@@ -184,13 +178,17 @@ export async function observeAdmittedTellAkuma(
       ? input.timeoutMs
       : Math.max(0, input.timeoutMs - elapsed);
   let witnessed: TurnEndFact | undefined;
+  let turn: `turn/${number}` | undefined;
   let observed: Awaited<ReturnType<AkumaOwner["tellOutcome"]>> | undefined;
   const failures: unknown[] = [];
   try {
-    await input.onObserve?.admitted?.(tell, input.id);
+    await input.onObserve?.admitted?.(tellAnswerResult(input.id, tell), input.id);
     observed = await owner.tellOutcome(tell.admission.tellId, {
       witness: (end) => {
         witnessed = end;
+      },
+      witnessTurn: (known) => {
+        turn = known;
       },
       ...(boundStartedAt === undefined ? {} : { boundStartedAt }),
       wake: () => {
@@ -205,15 +203,26 @@ export async function observeAdmittedTellAkuma(
     failures.push(error);
   }
   await retireTellWake(input.stopWake, input.wake, failures);
-  if (observed === undefined || failures.length > 0) throw observedTellFailure(input, known(), failures, witnessed);
-  return { receipt: known(), observation: tellObservation(observed), end: observed.end };
+  if (observed === undefined || failures.length > 0)
+    throw observedTellFailure(input, known(), failures, witnessed, turn);
+  return { receipt: known(), observation: tellObservation(observed), end: observed.end, turn };
 }
 
 export async function executeAskAkuma(input: AskExecutionInput): Promise<AkumaAskResult> {
   const { receipt, observation } = await executeObservedTellAkuma(input);
-  const { subject, pending } = observedTellEvidence(input.id, receipt);
-  if (observation.kind === "unanswered" || observation.kind === "deadline")
-    return { ...subject, ...pending, ...observation };
+  const { errors, warnings } = tellCaveats(receipt);
+  warnings.push(...errors);
+  if ((observation.kind === "unanswered" || observation.kind === "deadline") && receipt.wake.kind === "pending")
+    warnings.push("wake pending");
+  const subject = {
+    akumaId: input.id,
+    tellId: receipt.admission.tellId,
+    ...(warnings.length === 0 ? {} : { warnings }),
+  };
+  if (observation.kind === "failed") {
+    const { diagnostic, ...rest } = observation;
+    return { ...subject, ...rest, errors: [diagnostic] };
+  }
   return observation.kind === "answered" && input.schemaJson !== undefined
     ? { ...subject, ...observation, answer: JSON.parse(observation.answer) }
     : { ...subject, ...observation };
@@ -263,12 +272,23 @@ export async function executeKillAkuma(input: KillExecutionInput): Promise<Akuma
       try {
         return { kind: "settled" as const, value: { id, outcome: await new AkumaOwner(id, input.path).kill(options) } };
       } catch (reason) {
-        return { kind: "failed" as const, reason };
+        return { kind: "failed" as const, id, reason };
       }
     }),
   );
-  const failed = members.find((member) => member.kind === "failed");
-  if (failed === undefined)
+  const failures = members.flatMap((member) =>
+    member.kind === "settled"
+      ? []
+      : [
+          {
+            id: member.id,
+            reason: isKeiyakuError(member.reason, "akuma-kill")
+              ? (member.reason.cause ?? member.reason)
+              : member.reason,
+          },
+        ],
+  );
+  if (failures.length === 0)
     return { results: members.flatMap((member) => (member.kind === "settled" ? [member.value] : [])) };
   const known = members.flatMap<KillAdmission>((member) =>
     member.kind === "settled"
@@ -277,11 +297,17 @@ export async function executeKillAkuma(input: KillExecutionInput): Promise<Akuma
         ? (member.reason.kill ?? [])
         : [],
   );
-  const reason = isKeiyakuError(failed.reason, "akuma-kill") ? failed.reason.cause : failed.reason;
-  if (known.length === 0) throw reason;
-  throw akumaKillError(reason, known, input.signal);
+  const primary = failures[0]!.reason;
+  const cause =
+    failures.length === 1
+      ? primary
+      : new AggregateError(
+          failures.map(({ reason }) => reason),
+          failures
+            .map(({ id, reason }) => `${id}: ${reason instanceof Error ? reason.message : String(reason)}`)
+            .join("; "),
+          { cause: primary },
+        );
+  if (known.length === 0) throw cause;
+  throw akumaKillError(primary, known, input.signal, cause);
 }
-
-/* ---------------------------------------------------------------------------
- * Native roster, akumaName listing and the one prepared call recipe
- * ------------------------------------------------------------------------ */

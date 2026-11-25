@@ -95,9 +95,9 @@ test("live Ask shares its exact witness and retires the retained Heart reader", 
     const result = await owner.tellOutcome("asked", {
       timeoutMs: 3000,
       observe: async ({ status }) => {
-        assert.equal(status.work.turn?.sequence, turnSequence, "notification may run after the snapshot, not split it");
-        if (status.work.outcome?.state === "running") await endTurn(paths, { turnSequence, outcome, completedAt: AT });
-        else assert.deepEqual(status.work.outcome, { turn: exact, at: AT, state: "failed", reason: outcome.diagnostic });
+        assert.equal(status.turn ?? status.outcome?.turn, exact, "notification may run after the snapshot, not split it");
+        if (status.turn !== undefined) await endTurn(paths, { turnSequence, outcome, completedAt: AT });
+        else assert.deepEqual(status.outcome, { turn: exact, at: AT, state: "failed", reason: outcome.diagnostic });
       },
     });
     assert.equal(result.reason, "completed");

@@ -58,7 +58,7 @@ test("spawn without prompt and synchronous handle selection", async (context) =>
     assert.equal((await selected.status()).id, born.id);
     await born.wait();
     const page = await born.history();
-    assert.equal(Array.isArray(page.rows), true);
+    assert.equal(Array.isArray(page.events), true);
     await born.kill();
     // The cooperative stop settles Heart and releases the leash before the real
     // provider Body process finishes departing; the temp tree must outlive that
@@ -80,11 +80,24 @@ test("standalone Akuma operations never read optional Alias or Debt authority", 
     writeFileSync(brokenDebt, "not a debt document\n");
     const selected = akumaWithLauncher(value.world, value.allocated.id, value.spawn);
     assert.equal((await selected.status()).id, value.allocated.id);
-    assert.equal(Array.isArray((await selected.history()).rows), true);
+    assert.deepEqual(Object.keys(selected), ["id"]);
+    assert.deepEqual(await selected.surveillants(), { kind: "known", owners: [] });
+    assert.equal(Array.isArray((await selected.history()).events), true);
     assert.equal((await selected.wait({ timeoutMs: 0 })).status.akuma, value.allocated.id);
     const asked = await selected.tell("standalone", { wait: true, timeoutMs: 5_000 });
-    assert.ok("state" in asked && asked.state === "done");
-    assert.equal(asked.answer, "standalone answer");
+    assert.ok(asked.kind === "told" && asked.outcome?.state === "done");
+    assert.equal(asked.outcome.answer, "standalone answer");
+    assert.deepEqual(await selected.history({ id: asked.outcome.turn }), {
+      kind: "akuma-exact", akumaId: selected.id, outcome: asked.outcome,
+    });
+    assert.deepEqual(await selected.history({ id: "answer" }), {
+      kind: "akuma-answer", akumaId: selected.id, ...asked.outcome,
+    });
+    const page = await selected.history();
+    const input = page.events.find(({ text }) => text.includes("standalone"));
+    assert.ok(input);
+    const exact = await selected.history({ id: String(input.id) });
+    assert.ok(exact.kind === "akuma-activity");
     assert.ok(["killed", "already-stopped", "already-killed"].includes(await selected.kill()));
   });
 });
@@ -173,9 +186,9 @@ test("waited Tell cancellation preserves exact admission", async () => {
         assert.equal(error.tell?.tellId, tellId);
         assert.equal(error.tell?.akumaId, canceled.allocated.id);
         assert.ok(Object.isFrozen(error.tell));
-        assert.ok(error.tell && "result" in error.tell && error.tell.result === "failed");
-        assert.ok(Object.isFrozen(error.tell.failures));
-        assert.deepEqual(error.tell.failures, [{ stage: "observation", diagnostic: reason.message }]);
+        assert.ok(error.tell && error.tell.kind === "failed");
+        assert.ok(Object.isFrozen(error.tell.errors));
+        assert.deepEqual(error.tell.errors, [`observation failed: ${reason.message}`]);
         assert.throws(() => Object.assign(error, { tell: undefined }), TypeError);
         return true;
       });
@@ -205,7 +218,7 @@ test(
       try {
         const result = await waitTell(value, { body: "bounded interrupt", interrupt: true, timeoutMs: 0 });
         assert.equal(result.kind, "deadline");
-        assert.equal(result.interrupt?.kind, "pending");
+        assert.ok(result.warnings?.includes("interrupt pending"));
         assert.equal((await readTell(value.allocated.paths, result.tellId))?.body, "bounded interrupt");
         const heart = await readHeart(value.allocated.paths);
         assert.equal(heart.pause?.bodySequence, body.sequence);
@@ -257,7 +270,7 @@ test("an exact canceled Ask is unanswered even after the same pending Tell binds
       assert.deepEqual(observed, [[`turn/${turn.sequence}`]]);
       assert.equal((await readTurn(paths, next.sequence))?.end, undefined);
       const page = await value.akuma.history();
-      assert.ok(page.rows.some(row => row.text === `○ turn/${turn.sequence} · canceled`));
+      assert.ok(page.events.some(row => row.text === `○ turn/${turn.sequence} · canceled`));
       const stream = value.akuma.stream()[Symbol.asyncIterator]();
       try {
         const first = await stream.next();
@@ -283,9 +296,9 @@ test("standalone tell admits and optionally observes its text answer", async () 
     await settle();
     const second = await born("a1000021", answering("second answer"));
     const asked = await second.akuma.tell("await answer", { wait: true });
-    assert.ok("state" in asked && asked.state === "done");
-    assert.equal(asked.answer, "second answer");
-    assert.equal(asked.at, WAITED_TELL_NOW);
+    assert.ok(asked.kind === "told" && asked.outcome?.state === "done");
+    assert.equal(asked.outcome.answer, "second answer");
+    assert.equal(asked.outcome.at, WAITED_TELL_NOW);
     const recorded = await readTell(second.allocated.paths, asked.tellId);
     assert.ok(recorded?.binding);
     assert.equal(asked.turn, `turn/${recorded.binding.turnSequence}`);
@@ -338,7 +351,7 @@ test("schema ask parses JSON and typed failures stay distinct", async () => {
     const failed = await born("a1000005", failing);
     const failedAsk = await failed.akuma.ask("structured", { schema });
     assert.equal(failedAsk.kind, "failed");
-    assert.equal(failedAsk.diagnostic, "provider broke");
+    assert.deepEqual(failedAsk.errors, ["provider broke"]);
   });
 });
 
@@ -416,7 +429,7 @@ test("idle returns untidy execution while preserving a pending tell", async (con
   assert.equal(timed.status.akuma, allocated.id);
   assert.equal((await readTell(allocated.paths, "queued"))?.state, "pending");
   assert.ok(queued.kind === "recorded");
-  assert.equal((await akuma.status()).work.pending?.[0]?.id, queued.tell.sequence);
+  assert.equal((await akuma.status()).pending?.[0]?.id, queued.tell.sequence);
 });
 
 const LIVE_WAIT_AT = "2026-10-01T00:00:00.000Z";

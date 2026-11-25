@@ -1,11 +1,10 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
-  publicFileChangeSchema,
   publicPermissionRequestSchema,
   retainedTurnOutcome,
-  turnOutcomeSchema,
+  settledTurnSchema,
   turnHistoryIdSchema,
+  type SettledTurn,
   type PermissionRow,
   type ActivityRow,
   type ToolRow,
@@ -45,11 +44,14 @@ export const currentWorkSchema = z
   })
   .readonly();
 export type CurrentWork = z.output<typeof currentWorkSchema>;
-export const addressedWorkSchema = currentWorkSchema
-  .unwrap()
-  .extend({ outcome: turnOutcomeSchema.exactOptional() })
-  .readonly();
-export type AddressedWork = z.output<typeof addressedWorkSchema>;
+export const statusWorkFields = {
+  turn: turnHistoryIdSchema.exactOptional(),
+  pending: currentWorkSchema.unwrap().shape.pending,
+  awaiting: currentWorkSchema.unwrap().shape.awaiting,
+  activity: z.string().exactOptional(),
+  activityId: sequence.exactOptional(),
+  outcome: (settledTurnSchema as z.ZodType<SettledTurn>).exactOptional(),
+};
 
 function currentAction(row: ActivityRow): CurrentWork["summary"] {
   let source: string;
@@ -135,50 +137,15 @@ export function projectCurrentWork(rows: readonly ActivityRow[]): CurrentWork {
   return { ...work, outcome: { historyId: `turn/${outcome.turnSequence}`, verdict: outcome.outcome.kind } };
 }
 
-export const reportedFileChangeSchema = publicFileChangeSchema.unwrap().pick({ path: true, diffstat: true }).readonly();
-type ReportedFileChange = z.output<typeof reportedFileChangeSchema>;
-
-function accumulateChange(previous: ReportedFileChange | undefined, change: ReportedFileChange): ReportedFileChange {
-  if (previous === undefined) return change;
-  const before = previous.diffstat;
-  const after = change.diffstat;
-  return before === undefined || after === undefined
-    ? { path: change.path }
-    : { path: change.path, diffstat: { added: before.added + after.added, removed: before.removed + after.removed } };
-}
-
-/** Native status derives its detail and advisory changes on the same work frontier. */
-export function summarizeFrontier(rows: readonly ActivityRow[], executionDir: string) {
+export function summarizeFrontier(rows: readonly ActivityRow[]) {
   const { work, turn, outcome } = workFrontier(rows);
-  const retained =
-    outcome !== undefined ? retainedTurnOutcome(outcome) : turn === undefined ? undefined : retainedTurnOutcome(turn);
   const recent = frontierTail(rows);
-  const changes = new Map<string, ReportedFileChange>();
-  for (const row of rows) {
-    if (
-      row.kind !== "tool" ||
-      !belongsToTurn(row, work.turn?.sequence) ||
-      row.phase !== "completed" ||
-      row.result?.status !== "ok" ||
-      row.call.kind !== "fileChange"
-    )
-      continue;
-    for (const { path, diffstat } of row.call.changes) {
-      const combined = accumulateChange(changes.get(path), { path, ...(diffstat === undefined ? {} : { diffstat }) });
-      changes.delete(path);
-      changes.set(path, combined);
-    }
-  }
-  const inside = [...changes.values()].filter((change) => {
-    const path = relative(executionDir, resolve(executionDir, change.path));
-    return path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-  });
-  const outside = changes.size - inside.length;
   return {
-    work: { ...work, ...(retained === undefined ? {} : { outcome: retained }) },
+    ...(work.kind !== "open" || turn === undefined ? {} : { turn: `turn/${turn.sequence}` as const }),
+    ...(work.pending === undefined ? {} : { pending: work.pending }),
+    ...(work.awaiting === undefined ? {} : { awaiting: work.awaiting }),
+    ...(work.summary === undefined ? {} : { activity: work.summary.text, activityId: work.summary.id }),
+    ...(outcome === undefined ? {} : { outcome: retainedTurnOutcome(outcome) }),
     ...(recent.length === 0 ? {} : { recent }),
-    ...(inside.length === 0 ? {} : { changes: inside.slice(-5) }),
-    ...(inside.length > 5 ? { moreChanges: true as const } : {}),
-    ...(outside === 0 ? {} : { outsideChanges: outside }),
   };
 }

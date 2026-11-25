@@ -81,19 +81,9 @@ test("canceled outcomes render as canceled in CLI history and snapshots", () => 
 
 const DIRECT_BIRTH = { origin: { kind: "direct" }, caller: { kind: "unknown" } } as const;
 
-/** One native selected observation over a status row; absent fields stay absent. */
 function observation(status: LiveStatusObservation["status"]): AkumaObservation {
-  return {
-    kind: "akuma",
-    id: status.id,
-    life: status.life,
-    cwd: status.cwd ?? "/work/repo",
-    provider: status.provider ?? "fixture",
-    work: status.work,
-    ...(status.recent === undefined ? {} : { recent: status.recent }),
-    ...(status.model === undefined ? {} : { model: status.model }),
-    ...(status.strandedReason === undefined ? {} : { strandedReason: status.strandedReason }),
-  };
+  const { birth: _birth, ...facts } = status;
+  return facts;
 }
 
 /** Shared text projection context for the native Contract result family. */
@@ -121,13 +111,6 @@ function placedDelivery(
   return { integration, placement: { kind: "placed" as const, predecessor, target: "refs/heads/main" } };
 }
 
-function statusFields(rows: readonly ActivityRow[]) {
-  return {
-    work: summarizeFrontier(rows, "/work").work,
-
-  };
-}
-
 function statusOf(
   id: string,
   life: LiveStatusObservation["status"]["life"],
@@ -138,7 +121,8 @@ function statusOf(
     birth: DIRECT_BIRTH,
     id,
     life,
-    ...statusFields(rows),
+    kind: "akuma", cwd: "/work/repo", provider: "fixture",
+    ...summarizeFrontier(rows),
     ...extra,
   });
 }

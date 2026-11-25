@@ -290,15 +290,8 @@ export function createStatusFactReader(paths: AkumaPaths) {
         }
       }, signal),
     clear: reader.clear,
-    read: (signal?: AbortSignal, includeSurveillance = false) =>
-      reader.read((heart) => {
-        const snapshot = lifeSnapshot(heart);
-        const { latestBody } = snapshot;
-        const surveillants = includeSurveillance
-          ? observeSurveillance(() => surveillanceAudience(heart, latestBody && { bodySequence: latestBody.sequence }))
-          : undefined;
-        return { ...snapshot, timeline: statusFacts(heart), ...(surveillants === undefined ? {} : { surveillants }) };
-      }, signal),
+    read: (signal?: AbortSignal) =>
+      reader.read((heart) => ({ ...lifeSnapshot(heart), timeline: statusFacts(heart) }), signal),
   };
 }
 
@@ -511,6 +504,19 @@ export async function recordTell(
   const final = await judge(newTellStop, first.bodySequence);
   if (final.kind === "retiring") throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
   return final;
+}
+
+export async function readSurveillants(paths: AkumaPaths, id: Soul["id"]) {
+  try {
+    return await withReadOnlyHeart(paths, (heart) => {
+      if (soulAt(heart, id) === null) throw new HeartUnbornError(id);
+      const body = latestBodyFact(heart);
+      return observeSurveillance(() => surveillanceAudience(heart, body && { bodySequence: body.sequence }));
+    });
+  } catch (error) {
+    if (isHeartAbsent(error)) throw new HeartUnbornError(id);
+    throw error;
+  }
 }
 
 export async function recordSurveillance(

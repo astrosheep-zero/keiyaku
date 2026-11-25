@@ -1,8 +1,8 @@
 import type { AkumaStatus } from "../../akuma/akuma.js";
 import type { KillAdmission } from "../../akuma/akuma-errors.js";
-import type { AddressedWork, CurrentWork } from "../../akuma/status-projection.js";
+import type { CurrentWork } from "../../akuma/status-projection.js";
 import type { SettledTurn } from "../../akuma/projection.js";
-import { approvalLines, exactActivityText, renderDiffstat } from "../../akuma/timeline-text.js";
+import { approvalLines, exactActivityText } from "../../akuma/timeline-text.js";
 import type {
   AkumaAskResult,
   AkumaTellResult,
@@ -10,15 +10,12 @@ import type {
   AkumaWaitItem,
 } from "../../akuma/selection-observation.js";
 import type { AkumaObservation } from "../../index.js";
-import type { SpawnResult } from "../../library/akuma-creation.js";
 import type { AkumaHistoryResult } from "../../library/selection.js";
 import {
   ageText,
   DEFAULT_CLI_COLUMNS,
   exactIndentedLines,
   omissionText,
-  opaqueCoordinate,
-  previewLines,
   safeText,
   type TextRenderContext,
 } from "./terminal.js";
@@ -54,10 +51,11 @@ function subordinateLines(lines: readonly string[]): readonly string[] {
 export function panelHead(
   id: string,
   alias: string | undefined,
-  contract: DisplayAssociation | undefined,
+  contract: DisplayAssociation | string | undefined,
   context: readonly string[] = [],
 ): readonly string[] {
-  const contractId = contract?.kind === "associated" ? contract.contractId : undefined;
+  const contractId =
+    typeof contract === "string" ? contract : contract?.kind === "associated" ? contract.contractId : undefined;
   const line = `${identity(id, alias)}${contractId === undefined ? "" : `${FACT_SEPARATOR}${contractId}`}`;
   return [line, ...subordinateLines(context)];
 }
@@ -86,20 +84,7 @@ function lifeConclusion(life: AkumaStatus["life"], pending: boolean): Readonly<{
   return { mark: "!", verb: life };
 }
 
-function renderReportedChangeLines(view: AkumaObservation): readonly string[] {
-  const changes = view.changes ?? [];
-  if (changes.length === 0 && view.moreChanges !== true && view.outsideChanges === undefined) return [];
-  return [
-    "changes",
-    ...changes.map((change) => `  ${renderDiffstat(change.diffstat)}  ${safeText(change.path)}`),
-    ...(view.moreChanges === true ? [`  ${omissionText()}`] : []),
-    ...(view.outsideChanges === undefined ? [] : [`  ${view.outsideChanges} outside worktree`]),
-  ];
-}
-
-type SnapshotView = AkumaObservation;
-
-export function currentWorkLines(work: CurrentWork | AddressedWork): readonly string[] {
+export function currentWorkLines(work: CurrentWork): readonly string[] {
   const { awaiting, summary, outcome } = work;
   return [
     ...(awaiting !== undefined
@@ -108,28 +93,17 @@ export function currentWorkLines(work: CurrentWork | AddressedWork): readonly st
         ? []
         : [`${summary.id} ${safeText(summary.text)}`]),
     ...(work.pending === undefined ? [] : [`pending input ${work.pending.map((item) => item.id).join(" ")}`]),
-    ...(outcome === undefined
-      ? []
-      : "state" in outcome
-        ? outcome.state === "running"
-          ? []
-          : [
-              `${outcome.state} ${outcome.turn}`,
-              ...("reason" in outcome ? exactIndentedLines(outcome.reason, "  ") : []),
-            ]
-        : [`${outcome.verdict} ${outcome.historyId}`]),
+    ...(outcome === undefined ? [] : [`${outcome.verdict} ${outcome.historyId}`]),
   ];
 }
 
 function snapshotConclusion(status: AkumaObservation): string {
-  const conclusion = lifeConclusion(status.life, status.work.pending !== undefined);
-  const outcome = status.work.outcome;
-  const turn = outcome?.state === "running" ? ` ${outcome.turn}` : "";
-  return `${conclusion.mark} ${conclusion.verb}${turn}${status.strandedReason === undefined ? "" : ` · ${status.strandedReason}`}`;
+  const conclusion = lifeConclusion(status.life, status.pending !== undefined);
+  return `${conclusion.mark} ${conclusion.verb}${status.turn === undefined ? "" : ` ${status.turn}`}`;
 }
 
 export function snapshotText(
-  view: SnapshotView,
+  view: AkumaObservation,
   context: TextRenderContext,
   options: Readonly<{ alias?: string }> = {},
 ): string {
@@ -145,22 +119,20 @@ export function snapshotText(
       ? []
       : [`${view.life} · last activity ${activityAge === "now" ? activityAge : `${activityAge} ago`}`]),
   ]);
-  const { surveillants } = view;
+  const { awaiting, activity, activityId, pending, outcome } = view;
   return [
     ...head,
-    ...currentWorkLines(view.work),
-    snapshotConclusion(view),
-    ...subordinateLines([
-      ...renderReportedChangeLines(view),
-      ...(surveillants === undefined
+    ...(awaiting !== undefined
+      ? [`${awaiting.id} approval`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped))]
+      : activity === undefined
         ? []
-        : surveillants.kind === "unavailable"
-          ? diagnosticLines("surveillants", surveillants.diagnostic)
-          : surveillants.owners.length === 0
-            ? ["surveillants none"]
-            : ["surveillants", ...subordinateLines(surveillants.owners.map(opaqueCoordinate))]),
-      ...(view.contract?.kind === "failed" ? diagnosticLines("contract association", view.contract.diagnostic) : []),
-    ]),
+        : [`${activityId ?? ""} ${safeText(activity)}`.trimStart()]),
+    ...(pending === undefined ? [] : [`pending input ${pending.map(({ id }) => id).join(" ")}`]),
+    ...(outcome === undefined
+      ? []
+      : [`${outcome.state} ${outcome.turn}`, ...("reason" in outcome ? exactIndentedLines(outcome.reason, "  ") : [])]),
+    snapshotConclusion(view),
+    ...subordinateLines(warningLines(view.warnings)),
   ].join("\n");
 }
 
@@ -217,7 +189,8 @@ export function akumaWaitMemberText(member: AkumaWaitItem, alias?: string): stri
   const { state } = member;
   const recent = state === "running" ? member.events : undefined;
   return [
-    `${waitStateMark(state)} ${identity(member.akuma, alias)}  ${state}${"turn" in member && member.turn !== undefined ? ` ${member.turn}` : ""}`,
+    `${waitStateMark(state)} ${identity(member.akuma, alias)}  ${state}${"turn" in member && member.turn !== undefined ? ` ${member.turn}` : ""}${"life" in member ? ` · ${member.life}` : ""}`,
+    ...("pending" in member && member.pending === true ? ["  pending input"] : []),
     ...("answer" in member
       ? exactIndentedLines(member.answer, "  ")
       : "reason" in member && member.reason !== undefined
@@ -250,7 +223,10 @@ export function historyText(
   if (result.kind === "akuma-report") return result.text;
   if (result.kind === "akuma-no-answer") return "no answer retained";
   if (result.kind === "akuma-unknown-history") return `${presentation.id} has no matching retained history`;
-  const omitted = result.omitted === undefined ? [] : [`  ${omissionText(result.omitted)}`];
+  const omitted = [
+    ...(result.omitted === undefined ? [] : [`  ${omissionText(result.omitted)}`]),
+    ...(result.retentionLost === true ? ["  earlier history lost to retention"] : []),
+  ];
   return [
     ...panelHead(result.akumaId, presentation.alias, undefined),
     ...(presentation.since === undefined ? omitted : []),
@@ -263,73 +239,29 @@ function diagnosticLines(subject: string, cause: string, status = "unavailable",
   return [`! ${subject} ${status}${safeText(suffix)}`, ...exactIndentedLines(cause, "  ")];
 }
 
-export function callFailureLines(
-  failures: readonly Extract<SpawnResult, { kind: "failed" }>["failures"][number][],
-): readonly string[] {
-  return failures.flatMap((failure) => {
-    if (failure.stage === "dispatch")
-      return exactIndentedLines(
-        `! dispatch failed ${failure.kind ?? ""}${failure.currentContractId === undefined ? "" : ` ${failure.currentContractId}`} ${failure.diagnostic}`,
-        "",
-      );
-    if (failure.stage === "wake")
-      return diagnosticLines(
-        "tell delivery",
-        failure.diagnostic,
-        failure.reason === undefined ? "failed" : `failed · ${failure.reason}`,
-        failure.logPath === undefined ? "" : ` · log ${failure.logPath}`,
-      );
-    return exactIndentedLines(
-      `! ${failure.stage} failed ${failure.kind === undefined ? "" : `${failure.kind} `}${failure.diagnostic}`,
-      "",
-    );
-  });
+export function warningLines(warnings: readonly string[] | undefined): readonly string[] {
+  return (warnings ?? []).flatMap((warning) => exactIndentedLines(`! ${warning}`, ""));
 }
 
-export function tellControlLines(
-  result: Readonly<{
-    action?: SpawnResult["action"];
-    wake?: AkumaAskResult["wake"];
-    interrupt?: Extract<AkumaTellResult, { result: "failed" }>["interrupt"];
-    failures?: Extract<AkumaTellResult, { result: "failed" }>["failures"];
-  }>,
-): readonly string[] {
-  const lines: string[] = [];
-  if (result.action !== undefined) lines.push(`${result.action.kind} ${result.action.historyId}`);
-  const wake = result.wake;
-  if (wake?.kind === "failed") {
-    const { kind: _kind, ...failure } = wake;
-    lines.push(...callFailureLines([{ ...failure, stage: "wake" }]));
-  } else if (wake?.kind === "pending") lines.push("wake pending");
-  const interrupt = result.interrupt;
-  if (interrupt !== undefined)
-    lines.push(`interrupt ${interrupt.kind}${interrupt.kind === "unavailable" ? ` · ${interrupt.evidence}` : ""}`);
-  return [...lines, ...callFailureLines(result.failures ?? [])];
-}
-
-export function tellText(
-  result: AkumaTellResult,
-  prompt: string,
-  alias: string | undefined,
-  exceptional = false,
-): string {
-  if ("result" in result) {
-    const turn = result.turn === undefined ? "" : ` ${result.turn}`;
-    if (result.result === "told" && !exceptional) return `▸ ${alias ?? result.akumaId}  told${turn}`;
-    const head = `! ${result.akumaId}  tell${turn}`;
-    const [preview] = previewLines(prompt, "", 1);
-    return [
-      preview ? `${head} — ${preview}` : head,
-      ...(result.result === "failed" ? subordinateLines(tellControlLines(result)) : []),
-      ...(result.result === "failed" && result.outcome !== undefined ? turnOutcomeLines(result.outcome, "  ") : []),
-    ].join("\n");
-  }
+export function tellText(result: AkumaTellResult, alias: string | undefined): string {
+  const { outcome, turn } = result;
+  const observation = result.kind === "told" ? result.observation : undefined;
+  const mark =
+    result.kind === "failed"
+      ? "!"
+      : observation === "deadline"
+        ? "⧗"
+        : outcome === undefined
+          ? "▸"
+          : waitStateMark(outcome.state);
   return [
-    `${waitStateMark(result.state)} ${alias ?? result.akumaId}  ${result.state}${"turn" in result ? ` ${result.turn}` : ""}`,
-    ...("answer" in result
-      ? exactIndentedLines(result.answer, "  ")
-      : "reason" in result
-        ? exactIndentedLines(result.reason, "  ")
-        : []),
+    `${mark} ${identity(result.akumaId, alias)}  ${result.kind}${turn === undefined ? "" : ` ${turn}`}`,
+    `  input ${result.tellId}${result.kind === "failed" && result.undelivered === true ? " undelivered" : ""}`,
+    ...(observation === undefined ? [] : [`  ${observation}`]),
+    ...subordinateLines(warningLines(result.warnings)),
+    ...(result.kind === "failed" ? subordinateLines(warningLines(result.errors)) : []),
+    ...(outcome === undefined
+      ? []
+      : [`  ${outcome.state}`, ...("answer" in outcome ? exactIndentedLines(outcome.answer, "  ") : [])]),
   ].join("\n");
 }
