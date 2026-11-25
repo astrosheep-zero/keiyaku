@@ -93,7 +93,7 @@ const word: string = customGate;
 
 const category: KeiyakuErrorCategory = error.category;
 if (reset.kind === "refused") void reset.world;
-if (reset.kind === "accepted") void [reset.refsRemoved, reset.worktreesRemoved, reset.debtsRemoved, reset.issues];
+if (reset.kind === "reset") void [reset.refs, reset.worktrees, reset.debts, reset.akumas, reset.warnings];
 void repair.contractId;
 void [word, arbitraryGate, category];
 `,

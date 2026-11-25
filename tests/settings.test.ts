@@ -74,6 +74,25 @@ test("Settings.load keeps omitted cwd user-only and canonical equal coordinates 
   }
 });
 
+test("Settings freezes nested scope, failure, and opaque values", async () => {
+  const value = fixture();
+  try {
+    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ sample: { nested: { a: [{ b: 1 }] } }, broken: [] }));
+    writeFileSync(join(value.project, ".keiyaku", "settings.json"), "[]");
+    const settings = await Settings.load({ cwd: value.project, home: value.home });
+    const assertFrozen = (item: unknown): void => {
+      if (item === null || typeof item !== "object") return;
+      assert.ok(Object.isFrozen(item));
+      for (const child of Object.values(item)) assertFrozen(child);
+    };
+    assertFrozen(settings);
+    assertFrozen(settings.namespace("sample"));
+    assertFrozen(settings.namespace("broken"));
+  } finally {
+    value.close();
+  }
+});
+
 test("Settings namespaces match individual resolution, including provenance and failures", async () => {
   const value = fixture();
   try {
@@ -391,7 +410,8 @@ test("settings CLI retains scoped failures and available opaque observations", a
     assert.equal(text.stderr, "");
     assert.match(text.stdout, /  user  read/u);
     assert.match(text.stdout, /  project  failed[\s\S]*settings root must be an object\n  namespace/u);
-    assert.match(text.stdout, /  namespace  future  failed\n    failure  project\n      settings root must be an object/u);
+    assert.match(text.stdout, /  namespace  future  failed\n    failure  project\n/u);
+    assert.equal(text.stdout.match(/settings root must be an object/gu)?.length, 1);
     assert.match(text.stdout, /    entry  local · user\n      value  object \(1\)\n        token  "synthetic"/u);
     assert.doesNotMatch(text.stdout, /shadows user|redacted/u);
     const json = await cliJson<Pick<Settings, "scopes" | "namespaces">>(["-C", value.project, "settings"], runtime);

@@ -40,6 +40,7 @@ public Debt value, not a reduced text-derived format. Addressed receipts use the
 caller's selection for identity. Update receipts identify actual semantic field
 changes, including a known unchanged result; they do not carry a projection-file
 difference.
+A no-op update is presented as unchanged, not as a newly written fact.
 Catalogue presentation shares one concise row between standalone lists and
 World: complete identity, disposition, priority, title, and any supplied
 association, each stated once without a width-dependent variant. Exact activity

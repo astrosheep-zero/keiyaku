@@ -34,15 +34,10 @@ test("mutation nuke confirmed seat-close failure remains a typed outcome", async
 
     raw.run(["update-ref", "refs/heads/keiyaku-state", "HEAD"]);
     const publicResult = await nukeWithGit({ world, confirm: world }, { onPrivateStateSeatClose: close });
-    assert.equal(publicResult.kind, "accepted");
-    assert.ok(publicResult.kind === "accepted");
-    assert.equal(publicResult.refsRemoved, 1);
-    assert.deepEqual((publicResult.issues ?? []), [
-      {
-        kind: "reset-residue",
-        diagnostic: "nuke seat close failed after publication",
-      },
-    ]);
+    assert.equal(publicResult.kind, "reset");
+    assert.ok(publicResult.kind === "reset");
+    assert.equal(publicResult.refs, 1);
+    assert.deepEqual(publicResult.warnings, ["nuke seat close failed after publication"]);
   } finally {
     rmSync(raw.path, { recursive: true, force: true });
   }

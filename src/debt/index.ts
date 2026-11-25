@@ -39,7 +39,9 @@ import { readBoard } from "./store.js";
 import { addDocumentInput, addInput, fields, debtId as id, updateInput } from "./input.js";
 
 export type DebtAbsent = Readonly<{ kind: "absent" }>;
-export type DebtReadResult = Readonly<{ kind: "present" } & DebtDetail> | Readonly<{ kind: "missing" }>;
+export type DebtReadResult =
+  | Readonly<{ kind: "present"; id: DebtId } & DebtDetail>
+  | Readonly<{ kind: "missing"; id: DebtId }>;
 export type DebtShowItem =
   | Readonly<{ kind: "found"; id: DebtId } & DebtDetail>
   | Readonly<{ kind: "missing"; id: DebtId }>;
@@ -47,10 +49,11 @@ export type DebtShowNormalResult = Readonly<{
   kind: "debt-complete";
   items: readonly Extract<DebtShowItem, { kind: "found" }>[];
 }>;
-export type DebtShowResult =
+export type DebtBatchResult =
   | DebtShowNormalResult
   | Readonly<{ kind: "debt-partial"; items: readonly DebtShowItem[] }>
   | Readonly<{ kind: "debt-missing"; items: readonly Extract<DebtShowItem, { kind: "missing" }>[] }>;
+export type DebtShowResult = DebtReadResult;
 export type DebtDoctorReport = Readonly<{ kind: "present"; issues?: readonly DebtDoctorIssue[] }>;
 export const debtListSchema = z
   .strictObject({
@@ -84,48 +87,53 @@ export { observeRecentDebtStatus, type RecentDebtSummary } from "./catalog.js";
 export { boundedListLimit as debtRowViewLimit } from "../bounded-list.js";
 
 class DebtHandle {
+  readonly #world: WorldRoot;
   constructor(
     readonly id: DebtId,
-    private readonly world: WorldRoot,
-  ) {}
+    world: WorldRoot,
+  ) {
+    this.#world = world;
+  }
   async read(): Promise<DebtReadResult> {
-    const debt = await readDebtDetail(this.world, this.id);
-    return debt === null ? { kind: "missing" } : { kind: "present", ...debt };
+    const debt = await readDebtDetail(this.#world, this.id);
+    return debt === null ? { kind: "missing", id: this.id } : { kind: "present", id: this.id, ...debt };
   }
   update(input: UpdateDebtInput): Promise<DebtUpdateResult> {
-    return updateDebt(this.world, this.id, updateInput(input));
+    return updateDebt(this.#world, this.id, updateInput(input));
   }
 }
 export type Debt = DebtHandle;
 
 class DebtsHandle {
   readonly root: WorldRoot;
-  constructor(private readonly world: WorldRoot) {
+  readonly #world: WorldRoot;
+  constructor(world: WorldRoot) {
     this.root = world;
+    this.#world = world;
   }
   debt(value: string): Debt {
-    return new DebtHandle(id(value), this.world);
+    return new DebtHandle(id(value), this.#world);
   }
   add(input: AddDebtInput): Promise<DebtMutationResult> {
-    return addDebt(this.world, addInput(input));
+    return addDebt(this.#world, addInput(input));
   }
   addDocument(input: AddDebtDocumentInput): Promise<DebtMutationResult> {
-    return addDebtDocument(this.world, addDocumentInput(input));
+    return addDebtDocument(this.#world, addDocumentInput(input));
   }
   async list(input: Readonly<{ selection?: LifecycleSelection; limit?: number }> = {}): Promise<DebtList> {
     const v = fields(input, ["selection", "limit"], "list input");
     const selection = lifecycleSelection(v.selection);
     return {
-      ...(await listDebts(this.world, selection, boundedListLimit(v.limit))),
+      ...(await listDebts(this.#world, selection, boundedListLimit(v.limit))),
       kind: "debt-catalogue",
     };
   }
-  async read(input: Readonly<{ ids: readonly string[] }>): Promise<DebtShowResult> {
+  async read(input: Readonly<{ ids: readonly string[] }>): Promise<DebtBatchResult> {
     const v = fields(input, ["ids"], "read input");
     if (!Array.isArray(v.ids) || v.ids.length === 0)
       throw new KeiyakuError("invalid-input", "ids requires at least one DebtId");
     const ids = v.ids.map(id);
-    const board = (await readBoard(this.world)).board;
+    const board = (await readBoard(this.#world)).board;
     const items = ids.map((id): DebtShowItem => {
       const detail = projectDebtDetail(board, id);
       return detail === null ? { kind: "missing", id } : { kind: "found", id, ...detail };
@@ -139,7 +147,7 @@ class DebtsHandle {
         : { kind: "debt-partial", items };
   }
   async doctor(): Promise<DebtDoctorReport> {
-    const issues = nonEmptyDebtValues(diagnoseBoard((await readBoard(this.world)).board));
+    const issues = nonEmptyDebtValues(diagnoseBoard((await readBoard(this.#world)).board));
     return { kind: "present", ...(issues === undefined ? {} : { issues }) };
   }
 }

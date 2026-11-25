@@ -87,7 +87,7 @@ active work; callers may explicitly select settled work or all work. Lifecycle s
 are ordered by priority and then canonical identity. Debt offers native listing
 and graph views without an expression language or caller-selected sorting.
 Catalogues summarize current work rather than repeat
-its full document or activity testimony. Native singular reads retain resolved
+its full document or activity testimony. Native singular reads retain their addressed identity and resolved
 prerequisites; unavailable endpoints remain explicit. Batch reads distinguish
 complete, partial and missing selection while preserving readable peers and the
 identity of each missing member. Listing identifies ready and blocked work;

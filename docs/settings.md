@@ -49,7 +49,7 @@ product cannot prevent another product or a future version from reading its
 own material. Settings never imports Contract, Git, Akuma, or provider
 vocabulary to validate it.
 
-Settings observations are immutable input to a consumer's own decision. A
+Settings observations, including nested values and diagnostic evidence, are immutable input to a consumer's own decision. A
 consumer may freeze the resolved value it used for a durable decision, but
 later edits do not rewrite that decision. Settings itself has no write command,
 no mutation API, no secrets-redaction fiction for the local trusted-user

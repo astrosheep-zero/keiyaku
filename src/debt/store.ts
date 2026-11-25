@@ -214,14 +214,13 @@ function preserveCommittedResult<T>(result: T, errors: readonly unknown[]): T {
   if (typeof result === "object" && result !== null && "kind" in result) {
     const kind = (result as { kind?: unknown }).kind;
     if (kind === "accepted" || kind === "changed") {
-      const key = kind === "accepted" ? "warning" : "cleanup";
-      const previous = (result as Record<string, string | undefined>)[key];
-      return {
-        ...(result as object),
-        [key]: [previous, `Debt lock release failed: ${errors.map(errorDetail).join("; ")}`]
-          .filter((value) => value !== undefined)
-          .join("; "),
-      } as T;
+      const diagnostic = `Debt lock release failed: ${errors.map(errorDetail).join("; ")}`;
+      return kind === "accepted"
+        ? ({ ...result, warnings: [...((result as { warnings?: readonly string[] }).warnings ?? []), diagnostic] } as T)
+        : ({
+            ...result,
+            cleanup: [(result as { cleanup?: string }).cleanup, diagnostic].filter(Boolean).join("; "),
+          } as T);
     }
   }
   throw new AggregateError(errors, "Debt lock cleanup failed");

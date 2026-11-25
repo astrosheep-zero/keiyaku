@@ -35,9 +35,9 @@ export type DebtDetail = Readonly<{
 export type DebtBoard = Readonly<{ debts: ReadonlyMap<DebtId, DebtDocument> }>;
 
 export type DebtDoctorIssue =
-  | Readonly<{ kind: "missing-target"; debtId: DebtId; relation: "needs"; target: DebtId }>
-  | Readonly<{ kind: "self-relation"; debtId: DebtId; relation: "needs" }>
-  | Readonly<{ kind: "cycle"; relation: "needs"; debts: readonly DebtId[] }>;
+  | Readonly<{ kind: "missing-target"; debtId: DebtId; target: DebtId }>
+  | Readonly<{ kind: "self-relation"; debtId: DebtId }>
+  | Readonly<{ kind: "cycle"; debts: readonly DebtId[] }>;
 
 const terminal = (state: DebtState): boolean => debtLifecycle(state) === "settled";
 const sorted = <T extends { id: string }>(values: Iterable<T>): readonly T[] =>
@@ -155,10 +155,9 @@ export function diagnoseBoard(board: DebtBoard): readonly DebtDoctorIssue[] {
   const issues: DebtDoctorIssue[] = [];
   for (const debt of sorted(board.debts.values()))
     for (const target of debt.needs) {
-      if (target === debt.id) issues.push({ kind: "self-relation", debtId: debt.id, relation: "needs" });
-      else if (!board.debts.has(target))
-        issues.push({ kind: "missing-target", debtId: debt.id, relation: "needs", target });
+      if (target === debt.id) issues.push({ kind: "self-relation", debtId: debt.id });
+      else if (!board.debts.has(target)) issues.push({ kind: "missing-target", debtId: debt.id, target });
     }
-  for (const debts of cycleComponents(board)) issues.push({ kind: "cycle", relation: "needs", debts });
+  for (const debts of cycleComponents(board)) issues.push({ kind: "cycle", debts });
   return issues;
 }

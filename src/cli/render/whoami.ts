@@ -16,7 +16,7 @@ function selfHead(facts: WhoamiFacts): string[] {
       identity,
       undefined,
       facts.dispatchContract === undefined ? undefined : { kind: "associated", contractId: facts.dispatchContract },
-      facts.workdir === undefined ? [] : [facts.workdir],
+      facts.cwd === undefined ? [] : [facts.cwd],
     ).map(safeText);
   }
   const value =
@@ -45,9 +45,14 @@ export function renderWhoami(facts: WhoamiFacts): string {
   const context = contextText(facts.contextContract);
   if (context !== facts.dispatchContract) lines.push(row("context", context));
   if (self.kind === "akuma") {
-    if (facts.profileUnavailable !== undefined) lines.push(row("profile", `unavailable · ${facts.profileUnavailable}`));
+    if (
+      facts.profileUnavailable !== undefined &&
+      !(typeof facts.initiator === "object" && facts.initiator.diagnostic === facts.profileUnavailable)
+    )
+      lines.push(row("profile", `unavailable · ${facts.profileUnavailable}`));
     if (facts.profileUnavailable === undefined || facts.provider !== undefined || facts.model !== undefined)
       lines.push(row("runtime", `${facts.provider ?? "unknown"} · ${facts.model ?? "unknown"}`));
   }
+  for (const warning of facts.warnings ?? []) lines.push(row("warning", warning));
   return lines.join("\n");
 }

@@ -12,7 +12,6 @@ import type { ForkResult, SpawnResult } from "./akuma-creation.js";
 import { waitDisposition, type InvocationWaitResult } from "./keiyaku-wait.js";
 import type { VerbInput, VerbName, VerbOutput } from "./keiyaku-verbs.js";
 import { contractOutcomeDisposition, invocationIssueIsFailure } from "./outcome.js";
-import { resetIssueIsRequired } from "./nuke.js";
 
 export type VerbDisposition = "accepted" | "incomplete" | "unsatisfied" | "refused" | "retryable" | "failed" | "usage";
 
@@ -25,9 +24,8 @@ export type VerbCompletion<O> = Readonly<{ kind: "returned"; value: O }> | Reado
 type DebtNativeResult = DebtMutationResult | DebtUpdateResult | DebtShowResult | DebtDoctorReport | DebtAbsent;
 
 function classifyDebt(result: DebtNativeResult): VerbDisposition {
-  if ("items" in result) return result.kind === "debt-complete" ? "accepted" : "refused";
   if (result.kind === "retry") return "retryable";
-  if (result.kind === "refused" || result.kind === "absent") return "refused";
+  if (result.kind === "refused" || result.kind === "absent" || result.kind === "missing") return "refused";
   return "issues" in result && (result.issues?.length ?? 0) > 0 ? "failed" : "accepted";
 }
 
@@ -88,7 +86,7 @@ function classifyHistory(value: VerbOutput<"history">): VerbDisposition {
 
 function classifyNuke(result: VerbOutput<"nuke">): VerbDisposition {
   if (result.kind === "refused") return "refused";
-  return result.issues?.some(resetIssueIsRequired) === true ? "retryable" : "accepted";
+  return result.kind === "failed" ? (result.retryable ? "retryable" : "failed") : "accepted";
 }
 
 /** Classify the native completion without changing or reconstructing its evidence. */

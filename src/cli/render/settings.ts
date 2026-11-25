@@ -8,8 +8,7 @@ export function renderSettingsText(value: Omit<Settings, "namespace">): string {
     lines.push(`  namespace  ${fieldName(name)}  ${view.kind}`);
     if (view.kind === "failed") {
       for (const failure of view.failures) {
-        const scope = value.scopes[failure.scope];
-        const diagnostic = failure.diagnostic ?? (scope.kind === "failed" ? scope.diagnostic : undefined);
+        const diagnostic = failure.diagnostic;
         lines.push(
           `    failure  ${failure.scope}`,
           ...(diagnostic === undefined ? [] : previewLines(diagnostic, "      ")),

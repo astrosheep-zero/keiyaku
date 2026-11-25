@@ -71,8 +71,9 @@ World composition has no fixed cross-owner deletion order, storage inventory, or
 residue-specific knowledge. Git alone applies its state-first local reset rule;
 that rule does not create a World-wide lock or transaction.
 
-A confirmed reset reports owner-confirmed removals and trailing owner stops in
-one accepted World answer. World reset owns that answer independently of
+A confirmed reset reports owner-confirmed removals and every owner stop in
+one World answer. A required stop is a failed reset, with retryability when the
+stop is operational; optional residue remains a warning. World reset owns that answer independently of
 Contract admission and evidence custody. It does not invent Contract identity,
 head, journal facts, or another reset authority. Owner completion and retirement
 are independently awaited even when another owner fails; each confirmed removal

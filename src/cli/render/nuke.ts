@@ -2,17 +2,6 @@ import type { NukeResult } from "../../index.js";
 import { renderStructuredRefusal } from "./refusal.js";
 
 export function renderNukeText(result: NukeResult, input: Readonly<{ confirm?: string }> = {}): string {
-  if (result.kind === "accepted") {
-    const issues = (result.issues ?? []).flatMap((issue) => [`  lag  ${issue.kind}`, `  reason  ${issue.diagnostic}`]);
-    return [
-      `✓ nuke${input.confirm === undefined ? "" : `  ${input.confirm}`}`,
-      ...(result.refsRemoved === undefined ? [] : [`  refs removed  ${result.refsRemoved}`]),
-      ...(result.worktreesRemoved === undefined ? [] : [`  worktrees removed  ${result.worktreesRemoved}`]),
-      ...(result.debtsRemoved === undefined ? [] : [`  debt stores removed  ${result.debtsRemoved}`]),
-      "  locks  may remain · concurrent writers may hold them",
-      ...issues,
-    ].join("\n");
-  }
   if (result.kind === "refused") {
     return renderStructuredRefusal(
       "nuke",
@@ -24,5 +13,12 @@ export function renderNukeText(result: NukeResult, input: Readonly<{ confirm?: s
       ],
     );
   }
-  return "";
+  return [
+    `${result.kind === "reset" ? "✓ nuke" : result.retryable ? "? nuke retry" : "! nuke failed"}${input.confirm === undefined ? "" : `  ${input.confirm}`}`,
+    ...(["refs", "worktrees", "debts", "akumas"] as const).flatMap((key) =>
+      result[key] === undefined ? [] : [`  ${key} removed  ${result[key]}`],
+    ),
+    ...(result.kind === "failed" ? result.errors.map((error) => `  error  ${error}`) : []),
+    ...(result.warnings ?? []).map((warning) => `  warning  ${warning}`),
+  ].join("\n");
 }

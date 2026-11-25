@@ -83,7 +83,8 @@ export type WhoamiFacts = Readonly<{
   initiator?: string | Unavailable;
   contextContract?: ContractId | Readonly<{ kind: "ambiguous" }> | Unavailable;
   aliases?: readonly string[];
-  workdir?: string;
+  cwd?: string;
+  warnings?: readonly string[];
   provider?: string;
   model?: string;
   dispatchContract?: ContractId;
@@ -122,7 +123,7 @@ async function contextualContract(
 async function observeActor({ world, akumaId }: Extract<AkumaCaller, { kind: "akuma" }>) {
   try {
     const actor = await readActorObservation(pathsForAkumaId(world, akumaId), akumaId);
-    if (actor === null) return { profileUnavailable: akumaNotBornError(akumaId).message };
+    if (actor === null) return { initiator: undefined, profileUnavailable: akumaNotBornError(akumaId).message };
     const { soul, initiator } = actor;
     const { caller, origin } = projectAkumaBirth(soul);
     const { model } = soul.options;
@@ -130,7 +131,7 @@ async function observeActor({ world, akumaId }: Extract<AkumaCaller, { kind: "ak
       ...(initiator === undefined ? {} : { initiator }),
       provider: soul.provider.name,
       ...(model === undefined ? {} : { model }),
-      workdir: soul.cwd,
+      cwd: soul.cwd,
       birthCaller: caller.kind === "unknown" ? caller : callerFact(caller),
       ...(origin.kind === "fork" ? { forkOrigin: origin.parent } : {}),
     };
@@ -186,7 +187,7 @@ export async function whoami(
   const dispatch = await observeActorDispatch(actorWorld, akumaId, coordinates.repo, environment.KEIYAKU_GIT_PATH);
   if (dispatch.kind === "failed") failures.push(dispatch.diagnostic);
   else if (dispatch.kind === "associated") facts.dispatchContract = dispatch.contractId;
-  if (profileUnavailable !== undefined) failures.push(profileUnavailable);
-  if (failures.length > 0) facts.profileUnavailable = failures.join("; ");
+  if (profileUnavailable !== undefined) facts.profileUnavailable = profileUnavailable;
+  if (failures.length > 0) facts.warnings = failures;
   return { ...facts, ...profile };
 }

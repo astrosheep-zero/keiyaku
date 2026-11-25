@@ -2,7 +2,7 @@ import type {
   DebtAbsent,
   DebtCatalogue,
   DebtSummary,
-  DebtShowItem,
+  DebtReadResult,
   DebtDoctorIssue,
   DebtDoctorReport,
   DebtMutationResult,
@@ -13,7 +13,6 @@ import type {
   DebtWarning,
 } from "../../debt/index.js";
 import type { DebtKanshiRow } from "../../kanshi/report.js";
-import { associationFact } from "./kanshi-akuma.js";
 import { debtMark } from "./marks.js";
 import { renderStructuredRefusal } from "./refusal.js";
 import { emptyCatalogue, exactIndentedLines, safeText } from "./terminal.js";
@@ -58,7 +57,9 @@ export function debtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">)
     dispositionText(row.disposition),
     `P${row.priority}`,
     row.title,
-    ...(row.contract === undefined ? [] : [associationFact(row.contract)]),
+    ...(row.contract === undefined
+      ? []
+      : [row.contract.kind === "unavailable" ? "contract association unavailable" : row.contract.contractId]),
   ];
   return [`${debtMark(row.disposition)} ${safeText(facts.join(" · "))}`];
 }
@@ -73,7 +74,7 @@ function textTimestamp(timestamp: string): string {
   return timestamp.replace(/\.\d+(?=Z$)/u, "");
 }
 
-function renderShowDetail(id: string, debt: Extract<DebtShowItem, { kind: "found" }>): string {
+function renderShowDetail(id: string, debt: Extract<DebtReadResult, { kind: "present" }>): string {
   const lines = [
     `${debtMark(debt.state)} ${id} · ${dispositionText(debt.state)} · P${debt.priority} — ${safeText(debt.title)}`,
     `  created  ${textTimestamp(debt.createdAt)}`,
@@ -90,19 +91,15 @@ function renderShowDetail(id: string, debt: Extract<DebtShowItem, { kind: "found
 /** Each item corresponds to the same invocation position, including missing targets. */
 export function renderDebtShow(result: DebtShowResult | DebtAbsent): string {
   if (result.kind === "absent") return "debt world absent";
-  return result.items
-    .map((item) =>
-      item.kind === "found"
-        ? renderShowDetail(item.id, item)
-        : renderStructuredRefusal("show", "debt missing", [`debt  ${item.id}`]),
-    )
-    .join("\n\n");
+  return result.kind === "present"
+    ? renderShowDetail(result.id, result)
+    : renderStructuredRefusal("show", "debt missing", [`debt  ${result.id}`]);
 }
 
 function doctorIssue(issue: DebtDoctorIssue): string {
-  if (issue.kind === "missing-target") return `! missing-target ${issue.debtId} ${issue.relation} ${issue.target}`;
-  if (issue.kind === "self-relation") return `! self-relation ${issue.debtId} ${issue.relation}`;
-  return `! cycle ${issue.relation} ${issue.debts.join(" ")}`;
+  if (issue.kind === "missing-target") return `! missing-target ${issue.debtId} needs ${issue.target}`;
+  if (issue.kind === "self-relation") return `! self-relation ${issue.debtId} needs`;
+  return `! cycle needs ${issue.debts.join(" ")}`;
 }
 
 export function renderDoctor(report: DebtDoctorReport | DebtAbsent): string {
@@ -117,8 +114,10 @@ export function renderDebtUpdate(id: string | undefined, result: DebtUpdateResul
   if (result.kind !== "accepted") return renderFailure("update", result, id);
   const changes = result.changes ?? [];
   const suffix = changes.length === 0 ? "" : ` · ${changes.join(", ")}`;
-  const lines = [`✓ ${PAST_VERBS.update!}${id === undefined ? "" : `  ${safeText(id)}`}${suffix}`];
-  if (result.warning !== undefined) lines.push(...warningLines(result.warning));
+  const lines = [
+    `✓ ${changes.length === 0 ? "unchanged" : PAST_VERBS.update!}${id === undefined ? "" : `  ${safeText(id)}`}${suffix}`,
+  ];
+  for (const warning of result.warnings ?? []) lines.push(...warningLines(warning));
   return lines.join("\n");
 }
 
@@ -126,6 +125,6 @@ export function renderDebtUpdate(id: string | undefined, result: DebtUpdateResul
 export function renderDebtMutation(verb: string, result: DebtMutationResult): string {
   if (result.kind !== "accepted") return renderFailure(verb, result);
   const lines = [`✓ ${PAST_VERBS[verb] ?? verb}  ${safeText(result.id)}`];
-  if (result.warning !== undefined) lines.push(...warningLines(result.warning));
+  for (const warning of result.warnings ?? []) lines.push(...warningLines(warning));
   return lines.join("\n");
 }

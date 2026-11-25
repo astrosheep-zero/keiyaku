@@ -31,6 +31,17 @@ async function readDetail(debts: ReturnType<typeof Debts.of>, id: DebtId) {
   return read;
 }
 
+test("Debt handles keep World custody private and addressed reads retain identity", async (t) => {
+  const { root, debts } = await world();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(Object.keys(debts), ["root"]);
+  const id = acceptedId(await debts.add({ title: "Private custody" }));
+  const handle = debts.debt(id);
+  assert.deepEqual(Object.keys(handle), ["id"]);
+  assert.equal((await handle.read()).id, id);
+  assert.deepEqual(await debts.debt("debt/missing").read(), { kind: "missing", id: "debt/missing" });
+});
+
 test("fields and every lifecycle transition publish together once while same state preserves authority", async (t) => {
   const { root, debts } = await world();
   t.after(() => rmSync(root, { recursive: true, force: true }));

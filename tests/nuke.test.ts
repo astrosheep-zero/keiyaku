@@ -14,6 +14,7 @@ import { createProviderAttempt, type ProviderAdapter } from "../src/akuma/provid
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { main } from "../src/cli/main.js";
+import { renderNukeText } from "../src/cli/render/nuke.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { nukeGit } from "../src/git/nuke.js";
 import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
@@ -135,6 +136,17 @@ async function runningAkuma(world: Awaited<ReturnType<typeof testWorld>>) {
   return { allocated, body };
 }
 
+test("failed reset renders every error without claiming success", () => {
+  for (const retryable of [true, false]) {
+    const result = { kind: "failed" as const, errors: ["git: stopped", "debt: stopped"] as const, ...(retryable ? { retryable: true as const } : {}) };
+    const text = renderNukeText(result);
+    assert.doesNotMatch(text, /✓ nuke/u);
+    assert.match(text, /git: stopped/u);
+    assert.match(text, /debt: stopped/u);
+    assert.equal(classifyVerb("nuke", {}, { kind: "returned", value: result }), retryable ? "retryable" : "failed");
+  }
+});
+
 test("confirmed nuke stops live writers and removes owned state while preserving boundaries", async () => {
   const fixture = await gitNukeFixture({ foreign: true });
   const foreign = fixture.foreign!;
@@ -168,7 +180,7 @@ test("confirmed nuke stops live writers and removes owned state while preserving
     writeFileSync(foreignByte, "retain\n");
 
     assert.deepEqual(await nuke({ world, confirm: world }), {
-      kind: "accepted", refsRemoved: 3, worktreesRemoved: 1, debtsRemoved: 1,
+      kind: "reset", refs: 3, worktrees: 1, debts: 1, akumas: 1,
     });
     await running.body;
     assert.equal(existsSync(running.allocated.paths.heart), false);
@@ -190,7 +202,7 @@ test("confirmed nuke stops live writers and removes owned state while preserving
     assert.equal(readFileSync(join(unknownRun, "bytes.bin"), "utf8"), "foreign runtime\n");
     assert.equal(readFileSync(join(orphanRun, "leash.db"), "utf8"), "orphan leash\n");
     assert.equal(readFileSync(foreignByte, "utf8"), "retain\n");
-    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "accepted" });
+    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset" });
   } finally {
     rmSync(fixture.raw.path, { recursive: true, force: true });
     rmSync(foreign, { recursive: true, force: true });
@@ -208,7 +220,7 @@ test("confirmed nuke removes known stopped-entry artifacts and empty run roots",
     const lineageCache = join(world, ".keiyaku", "akuma", "run", "lineage-cache.sqlite");
     writeFileSync(lineageCache, "disposable\n");
     writeFileSync(`${lineageCache}-wal`, "wal\n");
-    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "accepted" });
+    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset", akumas: 1 });
     assert.equal(existsSync(allocated.paths.heart), false);
     assert.equal(existsSync(allocated.paths.leash), false);
     assert.equal(existsSync(allocated.paths.log), false);
@@ -218,7 +230,7 @@ test("confirmed nuke removes known stopped-entry artifacts and empty run roots",
     assert.equal(existsSync(lineageCache), false);
     assert.equal(existsSync(`${lineageCache}-wal`), false);
     assert.equal(existsSync(join(world, ".keiyaku", "akuma", "run")), false);
-    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "accepted" });
+    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset" });
   } finally {
     rmSync(world, { recursive: true, force: true });
   }
@@ -245,7 +257,7 @@ test("confirmed nuke cleans a legacy Heart schema", async () => {
     writeFileSync(legacyRequest, "{}\n");
     const recognizedUnknown = join(allocated.paths.directory, "unknown.bin");
     writeFileSync(recognizedUnknown, "preserve recognized unknown\n");
-    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "accepted" });
+    assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset", akumas: 1 });
     assert.equal(existsSync(allocated.paths.heart), false);
     assert.equal(existsSync(allocated.paths.leash), false);
     assert.equal(existsSync(allocated.paths.log), false);
@@ -282,17 +294,11 @@ test("confirmed nuke preserves recognized entries when stop cannot take custody"
       const unknown = join(allocated.paths.directory, "unknown.bin");
       writeFileSync(unknown, "retain\n");
       const result = await nuke({ world, confirm: world });
-      assert.ok(result.kind === "accepted");
-      assert.equal(result.refsRemoved, undefined, "no deletion owner ran before live-writer stop failed");
-      assert.equal(result.worktreesRemoved, undefined);
-      assert.equal(result.debtsRemoved, undefined);
-      assert.deepEqual(result.issues, [
-        {
-          kind: "reset-owner-stopped",
-          owner: "akuma",
-          diagnostic: `Akuma ${allocated.id} could not be stopped: unavailable`,
-        },
-      ]);
+      assert.ok(result.kind === "failed");
+      assert.equal(result.refs, undefined, "no deletion owner ran before live-writer stop failed");
+      assert.equal(result.worktrees, undefined);
+      assert.equal(result.debts, undefined);
+      assert.deepEqual(result.errors, [`akuma: Akuma ${allocated.id} could not be stopped: unavailable`]);
       assert.equal(classifyVerb("nuke", {}, { kind: "returned", value: result }), "retryable");
       assert.equal(refPresent(raw, "refs/heads/keiyaku-state"), true);
       assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), true);
@@ -320,19 +326,13 @@ test("native reset returns a required partial stop after confirmed deletion and 
     mkdirSync(managedPath, { recursive: true });
     writeFileSync(join(managedPath, "foreign.txt"), "not owned by Git cleanup\n");
     const result = await nuke({ world, confirm: world });
-    assert.ok(result.kind === "accepted");
-    assert.equal(result.refsRemoved, 1);
-    assert.equal(result.worktreesRemoved, 0);
-    assert.equal(result.debtsRemoved, 1);
+    assert.ok(result.kind === "failed");
+    assert.equal(result.refs, 1);
+    assert.equal(result.worktrees, 0);
+    assert.equal(result.debts, 1);
     assert.equal(classifyVerb("nuke", {}, { kind: "returned", value: result }), "retryable");
-    assert.deepEqual(result.issues, [
-      {
-        kind: "reset-owner-stopped",
-        owner: "git",
-        diagnostic: `managed Place path has foreign custody: ${managedPath}`,
-      },
-    ]);
-    assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing" });
+    assert.deepEqual(result.errors, [`git: managed Place path has foreign custody: ${managedPath}`]);
+    assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing", id: debt.id });
     assert.equal(refPresent(raw, "refs/heads/keiyaku-state"), false);
     assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), true);
     assert.equal(readFileSync(join(managedPath, "foreign.txt"), "utf8"), "not owned by Git cleanup\n");
@@ -513,12 +513,14 @@ test("native reset awaits independent removals and keeps their counts on an exce
         assert.ok(error instanceof KeiyakuError);
         assert.equal(error.category, "internal");
         assert.equal(error.cause, original);
-        assert.ok(error.outcome?.kind === "world");
-        assert.deepEqual(error.outcome.removed, { refs: 2, worktrees: 1, debts: 1 });
+        assert.ok(error.reset?.kind === "failed");
+        assert.equal(error.reset.refs, 2);
+        assert.equal(error.reset.worktrees, 1);
+        assert.equal(error.reset.debts, 1);
         return true;
       },
     );
-    assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing" });
+    assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing", id: debt.id });
     assert.equal(existsSync(fixture.managedPath), false);
     assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), false);
     assert.equal(refPresent(raw, "refs/heads/business-branch"), true);

@@ -195,7 +195,7 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
   assert.deepEqual(result.value.aliases, ["@backup", "@worker"]);
   assert.equal(result.value.provider, "claude");
   assert.equal(result.value.model, "fixture-model");
-  assert.equal(result.value.workdir, worktreePath);
+  assert.equal(result.value.cwd, worktreePath);
   assert.equal(result.value.dispatchContract, bound.contractId);
   assert.deepEqual(result.value.birthCaller, { kind: "external", id: "fixture:parent" });
   assert.equal(result.value.forkOrigin, undefined);
@@ -224,7 +224,7 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
     "aliases",
     "provider",
     "model",
-    "workdir",
+    "cwd",
     "dispatchContract",
     "birthCaller",
     "forkOrigin",
@@ -258,14 +258,14 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
   writeFileSync(aliasPath, "corrupt\n");
   const unreadableAliases = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], { environment });
   assert.equal(unreadableAliases.exit, 0, unreadableAliases.stderr);
-  assert.match(unreadableAliases.value.profileUnavailable ?? "", /alias/u);
+  assert.match(unreadableAliases.value.warnings?.join("; ") ?? "", /alias/u);
   assert.equal(unreadableAliases.value.initiator, "OnlyWhileOpen");
   assert.equal(unreadableAliases.value.contextContract, bound.contractId);
   assert.equal(unreadableAliases.value.aliases, undefined);
   assert.equal(unreadableAliases.value.dispatchContract, bound.contractId);
   assert.equal(unreadableAliases.value.provider, "claude");
   assert.equal(unreadableAliases.value.model, "fixture-model");
-  assert.match(renderWhoami(unreadableAliases.value), /profile\s+unavailable · .*invalid Alias JSON[\s\S]*runtime\s+claude · fixture-model/u);
+  assert.match(renderWhoami(unreadableAliases.value), /runtime\s+claude · fixture-model[\s\S]*warning\s+invalid Alias JSON/u);
   await breakBody(allocated.paths, { sequence: body.sequence, end: "put-down", at: AT });
   const endedBody = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], { environment });
   assert.equal(endedBody.value.initiator, undefined, "an open historical Turn in an ended Body is not current");
@@ -377,10 +377,10 @@ test("whoami preserves current WAL and keeps Alias and Heart readable when Dispa
   assert.deepEqual(result.value.self, { kind: "akuma", akumaId: id, world });
   assert.deepEqual(result.value.aliases, ["@kept"]);
   assert.equal(result.value.dispatchContract, undefined);
-  assert.match(result.value.profileUnavailable ?? "", /Dispatch has invalid fields/u);
+  assert.match(result.value.warnings?.join("; ") ?? "", /Dispatch has invalid fields/u);
   assert.equal(result.value.provider, "claude");
   assert.equal(result.value.model, "current-model");
-  assert.equal(result.value.workdir, world);
+  assert.equal(result.value.cwd, world);
   assert.deepEqual(result.value.birthCaller, { kind: "external", id: "current:parent" });
   assert.equal(result.value.initiator, "CurrentSeat");
   assert.deepEqual(files.map((file) => readFileSync(file)), before);

@@ -71,7 +71,7 @@ test("Debt, Settings, World, region and reset results remain plain runtime value
   const debt = debts.debt(first.id);
   const missing = debts.debt("debt/missing");
   assert.deepEqual((await debt.read()).kind, "present");
-  assert.deepEqual(await missing.read(), { kind: "missing" });
+  assert.deepEqual(await missing.read(), { kind: "missing", id: "debt/missing" });
   const updated = await debt.update({ note: "updated" });
   assert.deepEqual(updated, { kind: "accepted", changes: ["note"] });
   assert.deepEqual(await missing.update({ note: "missing" }), { kind: "refused", reason: "debt-missing" });
@@ -92,7 +92,7 @@ test("Debt, Settings, World, region and reset results remain plain runtime value
     kind: "present",
   });
   assert.deepEqual(await nukeWorld({ world }), { kind: "refused", world });
-  assert.equal((await nukeWorld({ world, confirm: world })).kind, "accepted");
+  assert.equal((await nukeWorld({ world, confirm: world })).kind, "reset");
 });
 
 test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and absent sections", async (t) => {

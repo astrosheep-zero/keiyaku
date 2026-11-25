@@ -448,8 +448,9 @@ test("held Reset refuses v31 and requests an exact stop after explicit conversio
     await appendActivity(paths, { turnSequence: 11, event: { type: "note", text: "explicit write" }, at });
     assert.equal((await readHeart(paths)).stop, null);
     assert.deepEqual(await nuke({ world: root, confirm: root }), {
-      kind: "accepted",
-      issues: [{ kind: "reset-owner-stopped", owner: "akuma", diagnostic: `Akuma ${id} could not be stopped: unavailable` }],
+      kind: "failed",
+      retryable: true,
+      errors: [`akuma: Akuma ${id} could not be stopped: unavailable`],
     });
     assert.equal(await HeldAkumaLeash.try(paths), null);
     const { latestBody, stop } = await readHeart(paths);

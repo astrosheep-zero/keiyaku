@@ -72,7 +72,11 @@ function boardWith(board: DebtBoard, document: DebtDocument): DebtBoard {
   debts.set(document.id, document);
   return { debts };
 }
-async function create(world: WorldRoot, base: DebtCreationDocument, signal?: AbortSignal): Promise<DebtMutationResult> {
+export async function create(
+  world: WorldRoot,
+  base: DebtCreationDocument,
+  signal?: AbortSignal,
+): Promise<DebtMutationResult> {
   const result = await withDebtLocks(
     { world, allocation: true, ids: [], ...(signal === undefined ? {} : { signal }) },
     async () => {

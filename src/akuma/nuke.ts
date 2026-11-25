@@ -54,7 +54,7 @@ async function nukeAkumaEntries(world: WorldRoot): Promise<readonly KnownAkuma[]
   return entries;
 }
 
-export async function stopAkuma(world: WorldRoot): Promise<() => Promise<void>> {
+export async function stopAkuma(world: WorldRoot, onRemoved?: (count: number) => void): Promise<() => Promise<void>> {
   const entries = await nukeAkumaEntries(world);
   const held: HeldAkumaLeash[] = [];
   let prepared = false;
@@ -83,7 +83,10 @@ export async function stopAkuma(world: WorldRoot): Promise<() => Promise<void>> 
     return async () => {
       try {
         await nukeAliases(world);
-        for (const entry of entries) await removeAkumaCustody(entry);
+        for (const entry of entries) {
+          await removeAkumaCustody(entry);
+          onRemoved?.(1);
+        }
         await removeEmptyAkumaRunRoot(world);
       } finally {
         for (const leash of held.reverse()) leash.release();

@@ -249,13 +249,13 @@ test("Debt receipts name identity, preserve exact content, and report field chan
   assert.equal(update, "✓ updated  debt/alpha · note");
   assert.doesNotMatch(update, /diff|updatedAt|debt\/alpha\.md/u);
   const noop = renderDebtUpdate(id, { kind: "accepted" });
-  assert.equal(noop, "✓ updated  debt/alpha");
+  assert.equal(noop, "✓ unchanged  debt/alpha");
   const added = renderDebtMutation("add", { kind: "accepted", id });
   assert.equal(added, "✓ added  debt/alpha");
   const warned = renderDebtMutation("add", {
     kind: "accepted",
     id,
-    warning: "could not release debt.lock",
+    warnings: ["could not release debt.lock"],
   });
   assert.match(warned, /^  ! warning$/mu);
   assert.match(warned, /^    could not release debt\.lock$/mu);
@@ -268,25 +268,21 @@ test("Debt receipts name identity, preserve exact content, and report field chan
   assert.match(refused, /^  reason  invalid graph$/mu);
   assert.match(refused, /^  detail  cycle$/mu);
   assert.equal(renderDebtMutation("add", { kind: "retry", reason: "busy" }), "? add retry\nbusy");
-  const shown = renderDebtShow({ kind: "debt-complete", items: [{ kind: "found", id, ...debt }] });
+  const shown = renderDebtShow({ kind: "present", id, ...debt });
   assert.match(shown, /^  created  2026-08-12T00:00:00Z$/mu);
   assert.match(shown, /^  updated  2026-08-12T00:01:00Z$/mu);
   assert.match(shown, /^  note\n  new note/mu);
   assert.match(shown, /^  body\n  first line/mu);
-  const partial = renderDebtShow({
-    kind: "debt-partial",
-    items: [{ kind: "missing", id: "debt/gone" }, { kind: "found", id, ...debt }],
-  });
-  assert.match(partial, /^× show refused\n  reason  debt missing\n  debt  debt\/gone/mu);
-  assert.match(partial, /debt\/alpha · open · P2 — Alpha/u);
+  const missing = renderDebtShow({ kind: "missing", id: "debt/gone" });
+  assert.match(missing, /^× show refused\n  reason  debt missing\n  debt  debt\/gone/mu);
+  assert.match(shown, /debt\/alpha · open · P2 — Alpha/u);
   assert.equal(renderDebtShow({ kind: "absent" }), "debt world absent");
 });
 
 test("Debt show and doctor render native prerequisite facts", () => {
   const shown = renderDebtShow(
     {
-      kind: "debt-complete", items: [{
-        kind: "found",
+        kind: "present",
         id: "debt/root",
         ...debtDetail({
           title: "Root",
@@ -295,7 +291,6 @@ test("Debt show and doctor render native prerequisite facts", () => {
             { id: "debt/gone", state: "missing" },
           ],
         }),
-      }],
     },
   );
   assert.match(shown, /^○ debt\/root · open · P2 — Root$/mu);
@@ -305,9 +300,9 @@ test("Debt show and doctor render native prerequisite facts", () => {
   const issues = renderDoctor({
     kind: "present",
     issues: [
-      { kind: "missing-target", debtId: "debt/a", relation: "needs", target: "debt/b" },
-      { kind: "self-relation", debtId: "debt/a", relation: "needs" },
-      { kind: "cycle", relation: "needs", debts: ["debt/a", "debt/c"] },
+      { kind: "missing-target", debtId: "debt/a", target: "debt/b" },
+      { kind: "self-relation", debtId: "debt/a" },
+      { kind: "cycle", debts: ["debt/a", "debt/c"] },
     ],
   });
   assert.match(issues, /^! doctor$/mu);

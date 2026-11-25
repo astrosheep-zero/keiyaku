@@ -119,6 +119,7 @@ function thrown(name: string, error: unknown, context: RenderVerbContext, input:
   const action = actionFailure(name, failure, input, context) ?? akumaFailure(name, error, context);
   if (action !== undefined) return action;
   if (isKeiyakuError(error, "usage")) return failure.diagnostic;
+  if (name === "nuke" && error instanceof KeiyakuError && error.reset !== undefined) return renderNukeText(error.reset);
   if (error instanceof KeiyakuError && error.outcome?.kind === "world")
     return resetFailureLines(name, error.outcome, failure).join("\n");
   return `× ${name} failed\n  reason  ${safeText(failure.diagnostic)}`;
@@ -261,8 +262,8 @@ function renderSurveil(input: VerbInput<"surveil">, result: VerbOutput<"surveil"
 }
 
 function renderShow(input: VerbInput<"show">, result: VerbOutput<"show">): string {
-  if (result.kind === "present") return result.guidance;
-  if (result.kind === "missing") return missing("show", input.selector);
+  if (result.kind === "present" && "guidance" in result) return result.guidance;
+  if (result.kind === "missing" && !("id" in result)) return missing("show", input.selector);
   return renderDebtShow(result);
 }
 

@@ -7,7 +7,7 @@ import {
   type DebtAbsent,
   type DebtShowResult,
 } from "../debt/index.js";
-import { addDebt, addDebtDocument } from "../debt/operations.js";
+import { addDebt, create } from "../debt/operations.js";
 import { addInput, addDocumentInput, record, debtId, updateInput } from "../debt/input.js";
 import { parseDebtCreationDocument } from "../debt/document.js";
 import { invocationCoordinates } from "./keiyaku-coordinates.js";
@@ -25,10 +25,10 @@ const absent: DebtAbsent = { kind: "absent" };
 
 export async function debtAdd(at: KeiyakuFor, input: AddDebtInput | AddDebtDocumentInput, document: boolean) {
   const parsed = document ? addDocumentInput(input) : addInput(input);
-  if (document) parseDebtCreationDocument((parsed as AddDebtDocumentInput).markdown);
+  const creation = document ? parseDebtCreationDocument((parsed as AddDebtDocumentInput).markdown) : undefined;
   const coord = await coordinates(at);
   const world = coord.world ?? (await coord.establishWorld());
-  return document ? addDebtDocument(world, parsed as AddDebtDocumentInput) : addDebt(world, parsed as AddDebtInput);
+  return creation === undefined ? addDebt(world, parsed as AddDebtInput) : create(world, creation, parsed.signal);
 }
 export async function debtUpdate(at: KeiyakuFor, input: DebtUpdateInvocation) {
   const { id: raw, ...rest } = record(input, "update input");
@@ -43,7 +43,7 @@ export async function debtUpdate(at: KeiyakuFor, input: DebtUpdateInvocation) {
 }
 export async function debtShow(at: KeiyakuFor, id: string): Promise<DebtShowResult | DebtAbsent> {
   const coord = await coordinates(at);
-  return coord.world === null ? absent : Debts.of(coord.world).read({ ids: [id] });
+  return coord.world === null ? absent : Debts.of(coord.world).debt(id).read();
 }
 export async function debtLs(at: KeiyakuFor, input: DebtListInvocation) {
   debtRowViewLimit(input.limit);

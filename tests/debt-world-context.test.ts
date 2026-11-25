@@ -40,8 +40,9 @@ test("real CLI shares one flat ledger across managed worktrees and nested invoca
     process.execPath, [cli, "-C", nested, "show", child.id, "--json"],
     { env: environment, encoding: "utf8" },
   )) as DebtShowResult;
-  assert.ok(shown.kind === "debt-complete" && shown.items[0]?.kind === "found");
-  assert.deepEqual(shown.items[0].needs, [{ id: added.id, state: "done" }]);
+  assert.equal(shown.kind, "present");
+  assert.ok(shown.kind === "present");
+  assert.deepEqual(shown.needs, [{ id: added.id, state: "done" }]);
   assert.ok(existsSync(join(repository.path, ".keiyaku", "debts", `${added.id.slice(5)}.md`)));
   assert.equal(existsSync(join(worktree, ".keiyaku", "debts")), false);
 });
@@ -67,6 +68,6 @@ test("Debt stdin document and body use one acquisition and preserve empty cleari
   assert.equal(updated.value.kind, "accepted");
   assert.equal(reads, 3);
   const shown = await cliJson<DebtShowResult>(["-C", repository.path, "show", id], { environment });
-  assert.ok(shown.value.kind === "debt-complete" && shown.value.items[0]?.kind === "found");
-  assert.equal(shown.value.items[0].body, undefined);
+  assert.ok(shown.value.kind === "present");
+  assert.equal(shown.value.body, undefined);
 });

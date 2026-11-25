@@ -13,7 +13,11 @@ export type DebtRefusal =
   | Readonly<{ kind: "refused"; reason: "debt-missing" }>
   | Readonly<{ kind: "refused"; reason: "invalid-graph"; diagnostic: string }>;
 export const debtMutationNormalResultSchema = z
-  .strictObject({ kind: z.literal("accepted"), id: debtIdSchema, warning: z.string().exactOptional() })
+  .strictObject({
+    kind: z.literal("accepted"),
+    id: debtIdSchema,
+    warnings: z.array(z.string()).readonly().exactOptional(),
+  })
   .readonly();
 export type DebtMutationNormalResult = z.output<typeof debtMutationNormalResultSchema>;
 export type DebtMutationResult =
@@ -22,7 +26,7 @@ export type DebtMutationResult =
   | Readonly<{ kind: "retry"; reason: DebtRetry }>;
 export type DebtChange = "title" | "body" | "note" | "state" | "priority" | "needs";
 export type DebtUpdateResult =
-  | Readonly<{ kind: "accepted"; changes?: readonly DebtChange[]; warning?: DebtWarning }>
+  | Readonly<{ kind: "accepted"; changes?: readonly DebtChange[]; warnings?: readonly string[] }>
   | DebtRefusal
   | Readonly<{ kind: "retry"; reason: DebtRetry }>;
 /** Settlement alone retains a private drop refusal; public updates accept every state transition. */

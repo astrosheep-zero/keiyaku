@@ -150,7 +150,7 @@ function settingsFromScopes(project: LoadedScope, user: LoadedScope): Settings {
         }),
       ),
     );
-    const failures = Object.freeze(
+    const failures = freezeJson(
       [fromUser.failure, fromProject.failure].filter(
         (failure): failure is SettingsNamespaceFailure => failure !== undefined,
       ),
@@ -167,7 +167,7 @@ function settingsFromScopes(project: LoadedScope, user: LoadedScope): Settings {
   }
   const names = [...new Set([user, project].flatMap((scope) => Object.keys(scope.root ?? {})))].sort();
   return Object.freeze({
-    scopes: Object.freeze({ project: project.state, user: user.state }),
+    scopes: freezeJson({ project: project.state, user: user.state }),
     ...(names.length === 0
       ? {}
       : { namespaces: Object.freeze(Object.fromEntries(names.map((name) => [name, resolveNamespace(name)]))) }),
