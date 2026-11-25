@@ -9,7 +9,7 @@ import {
   type ToolResult,
 } from "./heart/activity-schema.js";
 import type { TimelineFact, TurnEndFact } from "./heart/index.js";
-import { projectTell, type ReportFactWire, type SurveillanceFact, type TellRow } from "./heart/facts.js";
+import type { ReportFactWire, SurveillanceFact, TellDelivery } from "./heart/facts.js";
 
 const countSchema = z.number().int().nonnegative();
 const timestampSchema = z.string().refine((value) => Number.isFinite(Date.parse(value)), "expected timestamp");
@@ -95,6 +95,15 @@ export type ToolRow = Readonly<{
   toolId: string;
   truncated?: true;
 }>;
+export type TellRow = Readonly<{
+  kind: "tell";
+  sequence: number;
+  at: string;
+  tellId: string;
+  text: string;
+  state: "pending" | "told";
+  deliveries: readonly Omit<TellDelivery, "receipt">[];
+}>;
 export type ExactActivityRow = PermissionRow | CallRow | ReportRow | SurveillanceFact | TextRow | TellRow | ToolRow;
 export type ActivityRow = TurnStartRow | ExactActivityRow | OutcomeRow;
 
@@ -157,7 +166,6 @@ type HistoryWindow = Readonly<{
 }>;
 export type ActivityHistory = HistoryWindow & Readonly<{ rows: readonly TimelineItem[] }>;
 export type ActivityStreamSnapshot = HistoryWindow & Readonly<{ rows: readonly ActivityRow[] }>;
-export type { TellRow } from "./heart/facts.js";
 export type ExactHistory =
   | Readonly<{ kind: "exact"; outcome: SettledTurn }>
   | Readonly<{ kind: "exact-report"; report: ReportRow }>
@@ -242,10 +250,16 @@ export function projectFact(fact: TimelineFact): ActivityRow {
     case "report":
     case "surveillance":
       return fact;
-    case "tell": {
-      const tell = projectTell(fact);
-      return { ...tell, deliveries: tell.deliveries.map(({ receipt: _receipt, ...delivery }) => delivery) };
-    }
+    case "tell":
+      return {
+        kind: "tell",
+        sequence: fact.sequence,
+        at: fact.recordedAt,
+        tellId: fact.id,
+        text: fact.body,
+        state: fact.state,
+        deliveries: fact.deliveries.map(({ receipt: _receipt, ...delivery }) => delivery),
+      };
     case "activity": {
       const event = fact.event;
       const coordinate = { sequence: fact.sequence, turnSequence: fact.turnSequence, at: fact.at };

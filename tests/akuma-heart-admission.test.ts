@@ -188,6 +188,38 @@ test("Heart read admission yields through an exclusive WAL reader lock and execu
   }
 });
 
+test("Tell projection exposes only public input and delivery evidence", () => {
+  assert.deepEqual(
+    projectFact({
+      kind: "tell",
+      sequence: 4,
+      id: "tell-id",
+      body: "hello",
+      initiator: "private-owner",
+      schemaJson: "{}",
+      recordedAt: "2026-08-08T00:00:00.000Z",
+      state: "told",
+      binding: { turnSequence: 7, boundAt: "2026-08-08T00:00:01.000Z" },
+      deliveries: [
+        { turnSequence: 7, route: "launch", deliveredAt: "2026-08-08T00:00:02.000Z" },
+        { turnSequence: 8, route: "live", receipt: "required", deliveredAt: "2026-08-08T00:00:03.000Z" },
+      ],
+    }),
+    {
+      kind: "tell",
+      sequence: 4,
+      at: "2026-08-08T00:00:00.000Z",
+      tellId: "tell-id",
+      text: "hello",
+      state: "told",
+      deliveries: [
+        { turnSequence: 7, route: "launch", deliveredAt: "2026-08-08T00:00:02.000Z" },
+        { turnSequence: 8, route: "live", deliveredAt: "2026-08-08T00:00:03.000Z" },
+      ],
+    },
+  );
+});
+
 test("Heart retains observed tool output and per-change patches beside rows written without them", async () => {
   const value = await heartFixture("keiyaku-heart-observed-output-");
   const { allocated, holder, body } = await bornBody(value.root, "c0ffee01", "2026-08-08T00:00:00.000Z");

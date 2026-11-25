@@ -104,7 +104,7 @@ export {
   readSoulForTell,
 } from "./storage.js";
 
-export { BodyControlledError, life, lifeAt, projectTell } from "./facts.js";
+export { BodyControlledError, life, lifeAt } from "./facts.js";
 export { drainPendingTells } from "./tells.js";
 export type {
   AbnormalBodyEnd,
