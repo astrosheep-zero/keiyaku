@@ -127,12 +127,6 @@ of Settlement and Dispatch. Kanshi never writes an association, infers one
 from names or directories, or uses an attachment as permission to change any
 product.
 
-Reported changes belong to the addressed Akuma observation, not to every
-catalogue row. Its containment is lexical and advisory, granting no filesystem
-authority. Placement discharge of pending work uses the Contract owner's
-observed phase without changing Heart evidence. Missing, failed, or unproven
-Contract authority cannot establish that work was placed.
-
 Callers may select a complete Contract or Akuma identity, request a
 catalogue, or ask the Region owner for declared planning regions and their
 intersections. A selection narrows the already described observation; it does

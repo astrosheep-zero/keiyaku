@@ -9,7 +9,7 @@ import { AkumaOwner, settleAkumaKill } from "../src/akuma/akuma-owner.js";
 import { isKeiyakuError } from "../src/errors.js";
 import { executeKillAkuma, executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
 import { tellText } from "../src/cli/render/akuma-activity.js";
-import { projectFailure } from "../src/library/outcome.js";
+import { failureReceipt } from "../src/library/outcome.js";
 import type { LiveBodyLaunch } from "../src/akuma/body-launch.js";
 import { tellWakeRuntime } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
@@ -275,7 +275,7 @@ test("cancellation after kill admission stops observation without retracting the
       await assert.rejects(executeKillAkuma({ path: value.root, ids: [id], signal: controller.signal }), (error) => {
         assert.ok(isKeiyakuError(error, "akuma-kill"));
         assert.equal(error.cause, reason);
-        const failure = projectFailure(error);
+        const failure = failureReceipt(error);
         assert.equal(failure.category, "aborted");
         assert.equal(failure.causeDiagnostic, reason.message);
         assert.deepEqual(failure.kill, [{ id, outcome: "stop-admitted" }]);
@@ -472,7 +472,7 @@ test("retired frozen directory refuses new Tell without changing an exact previo
     rmdirSync(vanishedCwd);
     await assert.rejects(owner.tell("new input", "never-admitted", input.recordedAt, tellWakeRuntime(spawnAkumaBody)), (error: unknown) => {
       assert.ok(isKeiyakuError(error, "akuma-workdir-missing"));
-      assert.deepEqual(projectFailure(error).frozenWorkdir, { id, cwd: vanishedCwd });
+      assert.deepEqual(failureReceipt(error).frozenWorkdir, { id, cwd: vanishedCwd });
       assert.ok(error.message.startsWith(`Cannot wake ${id}: frozen execution directory ${vanishedCwd}`));
       assert.match(error.message, /may have retired the worktree/u);
       return true;

@@ -343,7 +343,7 @@ test("native spawn failure after Soul durability retains TypeError cause and dir
     assert.throws(() => Object.assign(error, { spawn: undefined }), TypeError);
     const completion = { kind: "threw" as const, error };
     const input = { akumaName: "worker", workdir: world };
-    assert.equal(classifyVerb("spawn", input, completion), "failed");
+    assert.equal(classifyVerb("spawn", completion), "failed");
     const text = renderVerb("spawn", input, completion, { columns: 120, color: false });
     assert.ok(text.includes(receipt.akumaId) && text.includes(world) && text.includes(failure.message));
     return true;

@@ -215,7 +215,8 @@ test("exact report history selects retained identity without observing outcomes"
     const missing = await runCli(["history", value.allocated.id, "--id", "report/999999"], { cwd: root });
     assert.notEqual(missing.exit, 0);
     for (const invalid of ["report/0", "report/01", "report/9007199254740992", "report/-1"]) {
-      assert.throws(() => parseArgv(["history", value.allocated.id, "--id", invalid]));
+      const response = await runCli(["history", value.allocated.id, "--id", invalid], { cwd: root });
+      assert.equal(response.exit, 64, invalid);
       await assert.rejects(
         owner.history({ id: invalid }),
         (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input",

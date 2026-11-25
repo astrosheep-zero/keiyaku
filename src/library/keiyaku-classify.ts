@@ -9,7 +9,7 @@ import type {
 } from "../debt/index.js";
 import type { ForkResult, SpawnResult } from "./akuma-creation.js";
 import { waitDisposition, type InvocationWaitResult } from "./keiyaku-wait.js";
-import type { VerbInput, VerbName, VerbOutput } from "./keiyaku-verbs.js";
+import type { VerbName, VerbOutput } from "./keiyaku-verbs.js";
 import { classifyThrown, contractOutcomeDisposition } from "./outcome.js";
 
 export type VerbDisposition = "accepted" | "incomplete" | "unsatisfied" | "refused" | "retryable" | "failed" | "usage";
@@ -78,11 +78,7 @@ function classifyNuke(result: VerbOutput<"nuke">): VerbDisposition {
 }
 
 /** Classify the native completion without changing or reconstructing its evidence. */
-export function classifyVerb<K extends VerbName>(
-  name: K,
-  _input: VerbInput<K>,
-  completion: VerbCompletion<VerbOutput<K>>,
-): VerbDisposition {
+export function classifyVerb<K extends VerbName>(name: K, completion: VerbCompletion<VerbOutput<K>>): VerbDisposition {
   if (completion.kind === "threw") return classifyThrown(name, completion.error);
 
   const value = completion.value;

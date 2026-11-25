@@ -3,7 +3,7 @@ import { Debts, Keiyaku, World, type DebtShowResult, type DebtUpdateResult } fro
 const facet = Keiyaku.for({ cwd: "/tmp", environment: {} });
 const catalogue = facet.ls({ selector: "debt/", lifecycle: "all" });
 const one = facet.show({ selector: "debt/example" });
-const completed: Promise<DebtUpdateResult> = facet.debtUpdate({ id: "debt/example", state: "done" });
+const completed: Promise<DebtUpdateResult> = facet.debtUpdate({ debt: "debt/example", state: "done" });
 
 async function native(world: import("@astrosheep/keiyaku").WorldRoot) {
   const debts = Debts.of(world);

@@ -19,8 +19,9 @@ unsatisfied verdict answers the requested check negatively; incomplete
 observation and failure to complete the operation remain distinct.
 The CLI owns its numeric exit projection; changing either the classification or
 its exit mapping is a product change, and ordinary receipt text never carries
-the numeric map. Final text rendering is shared, pure projection of native
-answers and supplied presentation context. Native recovery facts and diagnostics
+the numeric map. Wait follows that same mapping: an unfinished observation is
+not a refusal or a failed completed observation. Final text rendering is shared,
+pure projection of native answers and supplied presentation context. Native recovery facts and diagnostics
 are syntax-neutral. Render a recovery call only when the surface can preserve
 the repository context, addressed subject, and intent; otherwise show the evidence alone.
 
@@ -67,7 +68,9 @@ Concrete recovery calls and bind draft preservation remain visible without
 capture or staging tutorials, which belong to leaf help.
 
 Text is the primary readable projection and JSON remains the complete typed
-projection of the same result. Journal blobs, entry ids, and storage envelopes
+projection of the same result. Every exceptional JSON receipt shares the
+invocation owner's failure serialization; model transports render that evidence
+as text without appending a duplicate JSON block. Journal blobs, entry ids, and storage envelopes
 stay out of ordinary text. Historical attestation subjects retain their labeled
 semantic facts; unrecognized representations remain literal terminal-safe
 evidence. Contract history retains the same semantic record in page and exact
@@ -123,11 +126,7 @@ the label is omitted without another observation or a new result envelope.
 Ordinary catalogue rows keep their shape.
 
 Kanshi owns what a composite report means; this chapter owns its terminal
-projection. The active-work summary states the independent section totals and
-availability without rendering any roster or expanding the current appointment.
-Incomplete conflict evidence stays visible beside any known conflicts, never as
-a zero total. A present empty section reports zero in this counting view.
-World presents independent flat Contract, Akuma, and Debt sections
+projection. World presents independent flat Contract, Akuma, and Debt sections
 in that order, preserving each owner's native row order and catalogue aperture.
 World and standalone catalogues share each family's thin row projection. An
 Akuma's supplied Contract association stays inline with its complete identity,
@@ -198,19 +197,15 @@ new birth failed.
 One Akuma action family covers spawns, forks, tells, and kills, including plural
 and partial outcomes. Receipts lead with the action verdict and complete Akuma
 identity; aliases supplement identity. A partial Spawn instead leads with the
-born child, the stage that stopped, and a warning against respawning. Returned
-and exceptional partials share this presentation and keep the failed process
-outcome. Requested and confirmed associations stay distinct. A Tell recovery
-call requires proof the original input was not admitted, and must preserve the
-World, exact child and input; otherwise the receipt shows evidence alone.
+born child and the stage that stopped. Returned and exceptional partials share
+this presentation and keep the failed process outcome. Requested and confirmed
+associations stay distinct.
 Association, source, execution directory, admitted input, and diagnostics
 remain distinct supporting facts. An explicitly selected execution directory
 appears as the canonical directory the child was born in, never the caller's
 spelling of it. No receipt claims success over a failed
-required stage. Ordinary Tell leads with the addressed selector and its
-admission, naming an exact Turn once only when already known. Transport
-correlation identity is not a text Turn address. Admission claims neither
-submission, an answer, nor liveness. Failed and exceptional actions preserve
+required stage. Ordinary Tell names the admitted input without fabricating
+submission, an answer, or liveness. Failed and exceptional actions preserve
 known admission, control evidence and cause. Kill preserves
 each member's native outcome in frozen selection order instead of collapsing
 partial failures into one verdict.
@@ -228,16 +223,13 @@ lines and indentation with terminal-safe handling where appropriate, and raw
 reads keep their bytes.
 
 Akuma panels place complete identity and known context before native work or
-chronological activity, life, changes, and diagnostics. Coordinates appear once;
+chronological activity, life, and diagnostics. Coordinates appear once;
 unknown facts stay absent. Status foregrounds retained activity age, never Turn
 opening or inferred liveness, and renders the owner's bounded current-action
 summary with exact detail coordinates. Status and World do not expand a chat
-timeline. Thin catalogue and World rows share the native projection. History
-and live observation preserve owner order,
-selection, omissions, payloads, and attribution. Changes in the execution directory
-take priority over separately summarized outside changes; unknown directory keeps
-the unpartitioned summary. Identity, conclusion, changes, and actionable pending
-or failure evidence stay visible. Diagnostics keep subject, availability, cause,
+timeline. Thin catalogue and World rows share the native projection. History and live observation preserve owner order,
+selection, omissions, payloads, and attribution. Identity, conclusion, and
+pending or failure evidence stay visible. Diagnostics keep subject, availability, cause,
 and recovery together. A timeline conclusion is not repeated.
 
 History is immutable: it neither fabricates current state nor reads extra state
@@ -251,8 +243,7 @@ and authored payloads, without terminal clipping or substitution by current
 guidance. Unavailable Dispatch enrichment stays beside readable page rows.
 Status consumes the same completion judgment as wait,
 including outstanding input on a sleeping Akuma. Only an observed input wait
-justifies elapsed-duration text; unknown change size never implies additions or
-removals. Activity omits wall-clock timestamps while retaining witnessed tool
+justifies elapsed-duration text. Activity omits wall-clock timestamps while retaining witnessed tool
 and wait durations.
 
 Bounded free-text previews preserve multiline paragraphs and indentation, fold

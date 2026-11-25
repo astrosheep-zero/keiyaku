@@ -294,13 +294,16 @@ test("an unestablished Git World is absent, and usage/help need no World", async
   for (const args of [
     ["whoami", "extra"],
     ["whoami", "--unknown"],
-    ["whoami", "--json", "--json"],
   ]) {
     const refused = await captureOutput(() => main(["-C", root, ...args]));
     assert.equal(refused.exit, 64, args.join(" "));
     assert.match(refused.stderr, /usage\s+keiyaku whoami/u);
     assert.equal(refused.stdout, "");
   }
+  const jsonRefusal = await captureOutput(() => main(["-C", root, "whoami", "--json", "--json"]));
+  assert.equal(jsonRefusal.exit, 64);
+  assert.equal(jsonRefusal.stderr, "");
+  assert.equal(JSON.parse(jsonRefusal.stdout).disposition, "usage");
   for (const args of [["--help"], ["whoami", "--help"]]) {
     const help = await captureOutput(() => main(["-C", "/missing/whoami/world", ...args]));
     assert.equal(help.exit, 0, help.stderr);

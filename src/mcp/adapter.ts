@@ -9,7 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { VerbName } from "../library/keiyaku-verbs.js";
 import { describeModelTools } from "../library/model-tools.js";
-import { callModelTool } from "../cli/render/verbs.js";
+import { callModelTool } from "./call.js";
 import { SERVER_DESCRIPTION } from "./description.js";
 
 type McpAdapterInput = Readonly<{

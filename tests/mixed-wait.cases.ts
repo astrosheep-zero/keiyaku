@@ -154,7 +154,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
         report: reportId,
         text: `${head}${"🙂".repeat(299 - head.length)}…`,
       });
-      assert.equal(classifyVerb("wait", { ...reportInput, for: "10s" }, { kind: "returned", value: reported }), "incomplete");
+      assert.equal(classifyVerb("wait", { kind: "returned", value: reported }), "incomplete");
 
       // One fresh invocation after the retained report, with an unrelated report admitted during
       // that same wait, proves both refusals together: no replayed report and no foreign wake.
@@ -169,7 +169,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
     const incomplete = await facet.wait(missingInput);
     assert.deepEqual(incomplete.members[0], { contract: "kei/not-present", state: "missing" });
     assert.equal(incomplete.members[1]?.state, "running");
-    assert.equal(classifyVerb("wait", missingInput, { kind: "returned", value: incomplete }), "incomplete");
+    assert.equal(classifyVerb("wait", { kind: "returned", value: incomplete }), "incomplete");
 
     barrier.reset();
     const second = facet.wait({ selectors, for: "10s" });
@@ -187,7 +187,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
     const failed = await facet.wait(missingInput);
     assert.equal(failed.members[0]?.state, "missing");
     assert.equal(failed.members[1]?.state, "done");
-    assert.equal(classifyVerb("wait", missingInput, { kind: "returned", value: failed }), "failed");
+    assert.equal(classifyVerb("wait", { kind: "returned", value: failed }), "failed");
   });
 });
 
@@ -245,7 +245,7 @@ test("a failed peer observation remains identified failure, not group completion
     assert.ok(peer?.state === "unavailable" && "akuma" in peer);
     assert.equal(peer.akuma, f.worker.allocated.id);
     assert.match(peer.reason ?? "", /not a database/u);
-    assert.equal(classifyVerb("wait", input, { kind: "returned", value: result }), "failed");
+    assert.equal(classifyVerb("wait", { kind: "returned", value: result }), "failed");
     assertWireConformance(Keiyaku.verbs.wait.normal, result);
   });
 });

@@ -6,7 +6,6 @@ import {
   type CliUsageGuide,
 } from "../usage.js";
 import { scanArgs, type ScanFlagKind, type ScanSpec, type ScannedArgs } from "../scan.js";
-import { canonicalDebtId } from "../../debt/identity.js";
 import type { DebtId, DebtPriority, DebtState } from "../../debt/index.js";
 import type { CliRequest } from "../parse.js";
 
@@ -128,17 +127,6 @@ function validateUpdate(scanned: ScannedDebt, fail: (message: string) => never):
   if (Object.keys(flags).every((name) => name === "json")) fail("debt update requires at least one update option");
 }
 
-/** Validate every addressed DebtId positional through the native owner before any read or write. */
-function validateDebtIdPositionals(positionals: readonly string[], fail: (message: string) => never): void {
-  for (const debtId of positionals) {
-    try {
-      canonicalDebtId(debtId);
-    } catch (error) {
-      fail(error instanceof Error ? error.message : String(error));
-    }
-  }
-}
-
 function validateDebtScan(action: DebtAction, scanned: ScannedDebt, fail: (message: string) => never): void {
   const spec = DEBT_COMMAND_SPECS[action],
     { positionals, flags, stdin } = scanned;
@@ -155,7 +143,6 @@ function validateDebtScan(action: DebtAction, scanned: ScannedDebt, fail: (messa
   if (action === "add" && stdin === "document" && Object.keys(flags).some((name) => name !== "json"))
     fail("debt add document input owns its creation fields");
   if (action === "update") {
-    validateDebtIdPositionals(positionals, fail);
     validateUpdate(scanned, fail);
   }
 }
@@ -199,7 +186,7 @@ export function parseDebtCommand(argv: readonly string[]): CliRequest {
     note = value("note"),
     state = value("state") as DebtState | undefined;
   const input = {
-    id: positionals[0]!,
+    debt: positionals[0]!,
     ...fields,
     ...(title === undefined ? {} : { title }),
     ...(body === undefined || stdin === "body" ? {} : { body }),

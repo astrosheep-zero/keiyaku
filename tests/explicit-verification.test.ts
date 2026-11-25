@@ -291,7 +291,7 @@ test("literal bytes govern checkout, admission, and repair in the presence of re
     const check = result.checks[0];
     assert.ok(check?.status === "satisfied" && typeof check.admission !== "string");
     assert.equal(check.admission.kind, "candidate-unavailable");
-    assert.equal(classifyVerb("verify", {}, { kind: "returned", value: result }), "failed");
+    assert.equal(classifyVerb("verify", { kind: "returned", value: result }), "failed");
     assert.equal(repository.run(["rev-parse", "--verify", pin]).trim(), snapshot);
     renameSync(displaced, loose);
     assert.deepEqual(present(await contract.state()), before);
@@ -430,7 +430,7 @@ test("a later setup stop preserves an earlier red admission and outranks its ver
   const testimony = present(await contract.state()).attestations;
   assert.equal(testimony.length, 1);
   assert.equal(testimony[0]?.data.requirement, red.requirement);
-  assert.equal(classifyVerb("verify", {}, { kind: "returned", value: result }), "failed");
+  assert.equal(classifyVerb("verify", { kind: "returned", value: result }), "failed");
   const wire = JSON.parse(JSON.stringify(result));
   assert.deepEqual(wire, result);
   assertWireConformance(verifyNormalOutcomeSchema, result, false);
@@ -459,7 +459,7 @@ test("normal red checks retain optional retirement residue while required retire
   try {
     const normal = accepted(await contract.verify());
     assert.ok(normal.warnings?.length);
-    assert.equal(classifyVerb("verify", {}, { kind: "returned", value: normal }), "unsatisfied");
+    assert.equal(classifyVerb("verify", { kind: "returned", value: normal }), "unsatisfied");
     assertWireConformance(verifyNormalOutcomeSchema, normal);
     const trailing = new InvocationAccumulator();
     trailing.recordResidue(normal.contractId, {
@@ -476,7 +476,7 @@ test("normal red checks retain optional retirement residue while required retire
     const stopped = projected.outcome;
     assert.ok(stopped.checks.some((check) => check.status === "unsatisfied"));
     assert.ok(stopped.errors?.length);
-    assert.equal(classifyVerb("verify", {}, { kind: "returned", value: stopped }), "failed");
+    assert.equal(classifyVerb("verify", { kind: "returned", value: stopped }), "failed");
     assert.deepEqual(JSON.parse(JSON.stringify(stopped)), stopped);
     assertWireConformance(verifyNormalOutcomeSchema, stopped, false);
   } finally {

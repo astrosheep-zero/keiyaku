@@ -26,6 +26,12 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return cliExitCode("accepted");
     }
   } catch (error) {
+    const endOptions = argv.indexOf("--");
+    if (argv.slice(0, endOptions < 0 ? argv.length : endOptions).includes("--json")) {
+      const { failureReceipt } = await import("../library/outcome.js");
+      process.stdout.write(`${JSON.stringify(failureReceipt(error))}\n`);
+      return cliExitCode(error instanceof CliUsageError ? "usage" : "failed");
+    }
     const diagnostic =
       error instanceof CliUsageError
         ? renderUsageMessage(error.diagnostic, error.guide)

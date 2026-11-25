@@ -230,7 +230,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "none",
     stdin: "none",
     flags: { json: "boolean" },
-    usage: "kanshi",
+    usage: "kanshi [--repo <path>]",
     purpose: "Show the World board.",
     details: "Read the composite World observation; --json retains its native section availability and current work.",
   },
@@ -238,7 +238,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { json: "boolean" },
-    usage: "status <kei/...|aku/...|@name>",
+    usage: "status <kei/...|aku/...|@name> [--repo <path>]",
     purpose: "Show one Contract or Akuma.",
     details: [
       "Use kanshi for the World board.",
@@ -266,6 +266,7 @@ export const CONTRACT_COMMAND_SPECS = {
       "--mine selects the caller identity of this process and lists that caller's direct and transitive descendants in this World.",
       "Caller scoping is World-local, composes with lifecycle selection, and refuses for Contract, Debt, or Akuma-name catalogues. Lifecycle selection also refuses for Akuma-name catalogues.",
       "Descendant rows name their immediate calling Akuma beside the row.",
+      "--repo selects a repository for Contract lists and optional Akuma instance enrichment; it is not accepted for Debts or Akuma names.",
     ].join("\n"),
   },
   reconcile: {

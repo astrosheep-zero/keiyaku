@@ -160,12 +160,12 @@ test("ls --mine JSON usage failure retains a single-line native diagnostic", asy
     diagnostic = error.message;
     return true;
   });
-  const result = await cliJson<{ kind: string; category: string; diagnostic: string }>(
+  const result = await cliJson<{ disposition: string; category: string; diagnostic: string }>(
     ["-C", root, "ls", "--mine"], { environment: {} },
   );
   assert.equal(result.exit, 64);
   assert.equal(result.stderr, "");
-  assert.equal(result.value.kind, "failed");
+  assert.equal(result.value.disposition, "usage");
   assert.equal(result.value.category, "invalid-input");
   assert.equal(result.value.diagnostic, diagnostic);
   assert.doesNotMatch(result.value.diagnostic, /[\r\n]/u);

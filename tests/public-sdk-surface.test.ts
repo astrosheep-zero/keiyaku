@@ -35,9 +35,8 @@ const banned = new Set([
   "ScopedAkumaHost",
   "BodyLauncher",
   "createKeiHandle",
-  "projectFailure",
+  "failureReceipt",
   "classifyVerb",
-  "FailureProjection",
   "KanshiObservation",
   "KanshiInput",
   "KanshiCountsInput",
@@ -294,12 +293,20 @@ api.show();
 api.show({});
 // @ts-expect-error generic show also requires explicit selection
 api.run("show", {});
+// @ts-expect-error generic show also requires an input argument
+api.run("show");
+api.run("amend"); api.run("deliver", undefined, run); api.run("verify"); api.run("abandon");
+api.run("reconcile"); api.run("debt.doctor"); api.run("kanshi"); api.run("region");
+api.run("whoami"); api.run("settings"); api.run("nuke");
 // @ts-expect-error id is not an invocation show input
 api.show({ id: "kei/example" });
 api.settings(); api.nuke(); api.kanshi(); api.region(); api.debtDoctor();
 api.debtAdd({ title: "caller" }, run);
 api.debtAddDocument({ markdown: "document" }, run);
-api.debtUpdate({ id: "debt/caller", note: "update" }, run);
+api.debtUpdate({ debt: "debt/caller", note: "update" }, run);
+api.kill({ selector: "aku/worker/*" }); api.tell({ akuma: "@worker", prompt: "go", wait: "30s" });
+// @ts-expect-error invocation Tell only observes for a duration
+api.tell({ akuma: "@worker", prompt: "go", wait: true });
 // @ts-expect-error construction custody is private
 new Kei();
 // @ts-expect-error public reset has one business input
@@ -311,7 +318,7 @@ const add: VerbInput<"debt.add"> = { title: "caller", signal: run.signal };
 // @ts-expect-error cancellation belongs to execution
 const document: VerbInput<"debt.addDocument"> = { markdown: "document", signal: run.signal };
 // @ts-expect-error cancellation belongs to execution
-const update: VerbInput<"debt.update"> = { id: "debt/caller", note: "note", signal: run.signal };
+const update: VerbInput<"debt.update"> = { debt: "debt/caller", note: "note", signal: run.signal };
 `;
   const host = memoryHost({ [file]: source });
   host.resolveModuleNames = (names, containingFile) =>

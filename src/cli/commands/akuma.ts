@@ -26,7 +26,7 @@ async function schemaFromFile(path: string) {
 }
 
 async function promptBody(
-  action: "spawn" | "tell" | "ask",
+  action: "spawn" | "tell" | "ask" | "report",
   prompt: AkumaPromptSource,
   runtime: CliRuntime,
 ): Promise<string> {
@@ -37,12 +37,12 @@ async function promptBody(
 }
 
 export async function acquireAkumaRequest(
-  request: Extract<PendingRequest, { name: "spawn" | "tell" | "ask" }>,
-  workdir: string | undefined,
+  request: Extract<PendingRequest, { name: "spawn" | "tell" | "ask" | "report" }>,
   runtime: CliRuntime,
-): Promise<VerbRequest<"spawn" | "tell" | "ask">> {
+): Promise<VerbRequest<"spawn" | "tell" | "ask" | "report">> {
   const prompt =
     request.acquire.prompt === undefined ? undefined : await promptBody(request.name, request.acquire.prompt, runtime);
+  if (request.name === "report") return { name: "report", input: { text: prompt! }, output: request.output };
   if (request.name === "tell")
     return { name: "tell", input: { ...request.input, prompt: prompt! }, output: request.output };
   if (request.name === "ask")
@@ -54,7 +54,6 @@ export async function acquireAkumaRequest(
   const parsed = {
     ...request.input,
     ...(prompt === undefined ? {} : { prompt }),
-    ...(workdir === undefined ? {} : { workdir }),
   };
   return { name: "spawn", input: parsed, output: request.output };
 }
@@ -95,7 +94,7 @@ export async function runAsk(request: VerbRequest<"ask">, runtime: CliRuntime): 
       const answer = askRawAnswer(result);
       if (answer !== undefined) stdout.write(answer);
     }
-    return classifyVerb(request.name, input, completion);
+    return classifyVerb(request.name, completion);
   } finally {
     status?.finish();
   }
@@ -121,5 +120,5 @@ export async function runAkumaHistory(request: VerbRequest<"history">, runtime: 
       result.kind === "akuma-answer";
     emitAnswer(renderVerb("history", input, completion, displayContext()), raw);
   }
-  return classifyVerb("history", input, completion);
+  return classifyVerb("history", completion);
 }

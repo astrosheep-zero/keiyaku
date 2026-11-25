@@ -38,7 +38,7 @@ export type AkumaWaitInput = AkumaSetAddressInput &
     signal?: AbortSignal;
   }>;
 
-export type AkumaTellInput = AkumaAddressInput &
+export type AkumaTellInput = Omit<AkumaAddressInput, "repo"> &
   Readonly<{
     prompt: string;
     wait?: boolean;
@@ -57,7 +57,7 @@ export type {
   AkumaWaitResult,
 } from "../akuma/selection-observation.js";
 export type AkumaKillInput = AkumaAddressInput & Readonly<{ initiator?: string; signal?: AbortSignal }>;
-export type AkumaHistoryInput = AkumaAddressInput &
+export type AkumaHistoryInput = Omit<AkumaAddressInput, "repo"> &
   Readonly<{
     id?: string;
     before?: number;
@@ -100,18 +100,20 @@ function timeout(value: unknown): number | undefined {
 }
 
 function addressInput(values: Record<string, unknown>): Parameters<typeof addressAkuma>[0] {
-  return {
-    path: values.path,
-    akuma: values.akuma,
-    ...(values.repo === undefined ? {} : { repo: values.repo }),
-  };
+  return { path: values.path, akuma: values.akuma };
+}
+
+function setAddressInput(values: Record<string, unknown>): Parameters<typeof addressAkumaSet>[0] {
+  return { ...addressInput(values), ...(values.repo === undefined ? {} : { repo: values.repo }) };
 }
 
 export async function statusAkuma(
   input: AkumaAddressInput & Readonly<{ path: WorldRoot }>,
   reportDiagnostic: (message: string) => void = stderrPluginDiagnostic,
 ): Promise<AkumaObservation> {
-  const addressed = await addressAkuma(input);
+  const values = requireInput(input, "Akumas.status input", ["path", "akuma", "repo"]);
+  if (values.repo !== undefined) scopeForRepo(values.repo);
+  const addressed = await addressAkuma(addressInput(values));
   try {
     return await observeAkuma(
       await new AkumaOwner(
@@ -173,7 +175,7 @@ export async function waitAkuma(
   const selected = completionMode(values.completion);
   const timeoutMs = timeout(values.timeoutMs);
   const callerSignal = optionalSignal(values.signal);
-  const addressed = await addressAkumaSet(addressInput(values), { contractSelectors: false });
+  const addressed = await addressAkumaSet(setAddressInput(values), { contractSelectors: false });
   return await withAkumaWaitDeferrals(
     { world: addressed.path, reportDiagnostic },
     { akumaIds: addressed.orderedIds },
@@ -195,7 +197,7 @@ export async function killAkuma(input: AkumaKillInput & Readonly<{ path: WorldRo
     throw new KeiyakuError("invalid-input", "akuma must be a nonblank string");
   const initiator = optionalNonblank(values.initiator, "initiator");
   const callerSignal = optionalSignal(values.signal);
-  const addressed = await addressAkumaSet({ ...addressInput(values), akuma: [values.akuma] }, { forWrite: true });
+  const addressed = await addressAkumaSet({ ...setAddressInput(values), akuma: [values.akuma] }, { forWrite: true });
   return await executeKillAkuma({
     path: addressed.path,
     ids: addressed.orderedIds,
@@ -221,9 +223,7 @@ export async function tellAkuma(
   for (const key of Object.keys(values)) {
     if (key === "schema") throw new KeiyakuError("invalid-input", "Akumas.tell does not accept schema; use Akumas.ask");
     if (
-      !["path", "akuma", "prompt", "repo", "interrupt", "initiator", "signal", "wait", "timeoutMs", "observe"].includes(
-        key,
-      )
+      !["path", "akuma", "prompt", "interrupt", "initiator", "signal", "wait", "timeoutMs", "observe"].includes(key)
     ) {
       throw new KeiyakuError("invalid-input", `Akumas.tell input has unknown field: ${key}`);
     }
@@ -266,7 +266,6 @@ export async function askAkuma(
     "path",
     "akuma",
     "prompt",
-    "repo",
     "timeoutMs",
     "schema",
     "interrupt",
@@ -308,7 +307,7 @@ export async function historyAkuma(
   reportDiagnostic: (message: string) => void = stderrPluginDiagnostic,
 ): Promise<AkumaHistoryResult> {
   const values = requireInput(input, "Akumas.history input");
-  const { path: _path, akuma: _akuma, repo: _repo, ...selection } = values;
+  const { path: _path, akuma: _akuma, ...selection } = values;
   const { last, ...options } = validateAkumaInput(historySelectionSchema, selection);
   const addressed = await addressAkuma(addressInput(values));
   try {

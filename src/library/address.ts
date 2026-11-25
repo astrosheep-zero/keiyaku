@@ -30,11 +30,8 @@ export type AkumaSetAddressInput = Readonly<{
   repo?: Repo;
 }>;
 
-type UncheckedAkumaAddressInput = Readonly<{
-  path: unknown;
-  akuma: unknown;
-  repo?: unknown;
-}>;
+type UncheckedAkumaAddressInput = Readonly<{ path: unknown; akuma: unknown }>;
+type UncheckedAkumaSetAddressInput = UncheckedAkumaAddressInput & Readonly<{ repo?: unknown }>;
 
 export type AkumaWorldScopeRefusal = Readonly<{
   kind: "akuma-not-in-world";
@@ -176,8 +173,7 @@ type AddressedAkuma = Readonly<{
 
 /** Resolve one selector and prove its birth through the native addressability owner. */
 export async function addressAkuma(input: UncheckedAkumaAddressInput, forWrite = false): Promise<AddressedAkuma> {
-  const values = requireInput(input, "Akuma address input", ["path", "akuma", "repo"]);
-  if (values.repo !== undefined) scopeForRepo(values.repo);
+  const values = requireInput(input, "Akuma address input", ["path", "akuma"]);
   const path = await World.prove(nonblank(values.path, "path"));
   const id = await directId(path, nonblank(values.akuma, "akuma"));
   await requireBornAkuma(path, id, forWrite);
@@ -268,7 +264,7 @@ type ResolvedAkumaSet = Readonly<{
 type AkumaSetOptions = Readonly<{ contractSelectors?: boolean; forWrite?: boolean }>;
 
 export async function readAkumaSet(
-  input: UncheckedAkumaAddressInput,
+  input: UncheckedAkumaSetAddressInput,
   options: AkumaSetOptions = {},
 ): Promise<ResolvedAkumaSet> {
   const values = requireInput(input, "Akuma set address input", ["path", "akuma", "repo"]);
@@ -313,7 +309,7 @@ export async function readAkumaSet(
 }
 
 export async function addressAkumaSet(
-  input: UncheckedAkumaAddressInput,
+  input: UncheckedAkumaSetAddressInput,
   options: AkumaSetOptions = {},
 ): Promise<ResolvedAkumaSet> {
   const resolved = await readAkumaSet(input, options);

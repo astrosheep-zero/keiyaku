@@ -1,10 +1,10 @@
-import { isKeiyakuError, errorCategory } from "../../errors.js";
-import { KeiyakuError } from "../../index.js";
+import { isKeiyakuError } from "../../errors.js";
 import { classifyVerb } from "../../library/keiyaku-verbs.js";
 import { renderVerb } from "../render/verbs.js";
 import { resolveInvocationCwd } from "../coordinates.js";
 import { BindDraftError, preserveBindDraft } from "../draft.js";
-import { renderBindDraftReceipt, type RenderableRefusal } from "../render/refusal.js";
+import { renderBindDraftReceipt } from "../render/refusal.js";
+import { failureReceipt } from "../../library/outcome.js";
 import type { CliRuntime } from "../runtime.js";
 import type { PendingRequest, VerbRequest } from "../parse.js";
 import { type CliOutcome, displayContext, emit } from "../streams.js";
@@ -18,13 +18,12 @@ async function bindDraftReceipt(world: () => Promise<string>, markdown: string) 
   try {
     return await preserveBindDraft(await world(), markdown);
   } catch (error) {
-    if (error instanceof Error && "executionReceipt" in error) throw error;
     return draftWarning(error);
   }
 }
 
 export async function acquireContractRequest(
-  request: Exclude<PendingRequest, { name: "spawn" | "tell" | "ask" }>,
+  request: Exclude<PendingRequest, { name: "spawn" | "tell" | "ask" | "report" }>,
   runtime: CliRuntime,
 ): Promise<VerbRequest> {
   const bytes = await runtime.readStdin();
@@ -46,23 +45,16 @@ export async function acquireContractRequest(
 async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promise<CliOutcome> {
   const progressing = request.name === "deliver" || request.name === "verify" || request.name === "review";
   const driver = progressing && request.output === "text" ? await runtime.progress() : undefined;
-  const cancellable =
-    progressing ||
-    request.name === "wait" ||
-    request.name === "spawn" ||
-    request.name === "tell" ||
-    request.name === "fork" ||
-    request.name === "kill";
   const value = await runtime.facet
     .run(request.name, request.input, {
-      ...(cancellable ? { signal: runtime.signal } : {}),
+      signal: runtime.signal,
       ...(driver === undefined ? {} : { observe: driver.observe }),
     })
     .finally(async () => {
       if (driver !== undefined) await driver.finish().catch(() => undefined);
     });
   const completion = { kind: "returned" as const, value };
-  const disposition = classifyVerb(request.name, request.input, completion);
+  const disposition = classifyVerb(request.name, completion);
   return emit(
     request.output,
     value,
@@ -71,6 +63,9 @@ async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promi
         ...displayContext(),
         disposition,
         recoveryCoordinates: runtime.recoveryCoordinates,
+        ...(request.name === "report" && runtime.environment.KEIYAKU_ACTOR_ID !== undefined
+          ? { actor: runtime.environment.KEIYAKU_ACTOR_ID }
+          : {}),
         ...(request.name === "ls" &&
         "mine" in request.input &&
         request.input.mine === true &&
@@ -87,10 +82,10 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
   if (input.forkOf !== undefined || input.terms === undefined) return invokeAndFinish(request, runtime);
   const markdown = input.terms;
   try {
-    const answer = await runtime.facet.run("bind", input);
+    const answer = await runtime.facet.run("bind", input, { signal: runtime.signal });
     const completion = { kind: "returned" as const, value: answer };
     const draft = answer.kind === "refused" ? await bindDraftReceipt(runtime.draftWorld, markdown) : undefined;
-    const disposition = classifyVerb("bind", input, completion);
+    const disposition = classifyVerb("bind", completion);
     return emit(
       output,
       answer,
@@ -99,12 +94,7 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
       disposition,
     );
   } catch (error) {
-    if (error instanceof Error && "executionReceipt" in error) throw error;
-    if (isKeiyakuError(error, "usage")) throw error;
-    // A selected Settings namespace failure is the owner's invalid input, not a bad draft.
-    if (error instanceof KeiyakuError && error.category === "invalid-input" && isKeiyakuError(error.cause, "settings"))
-      throw error;
-    if (errorCategory(error) !== "invalid-input") throw error;
+    if (classifyVerb("bind", { kind: "threw", error }) !== "refused") throw error;
     throw new BindDraftError(
       error,
       await bindDraftReceipt(() => resolveInvocationCwd(runtime.recoveryCoordinates), markdown),
@@ -120,11 +110,10 @@ export async function runContractRequest(request: VerbRequest, runtime: CliRunti
     } catch (error) {
       if (!isKeiyakuError(error, "arc-document")) throw error;
       const completion = { kind: "threw" as const, error };
-      const refusal: RenderableRefusal = { kind: "invalid-document", diagnostic: error.message };
-      const disposition = classifyVerb("arc", request.input, completion);
+      const disposition = classifyVerb("arc", completion);
       return emit(
         request.output,
-        { kind: "refused", contractId: error.contract, reason: refusal },
+        failureReceipt(error, "arc"),
         () => renderVerb("arc", request.input, completion, { ...displayContext(), disposition }),
         disposition,
       );

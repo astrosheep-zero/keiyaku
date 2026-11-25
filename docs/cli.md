@@ -43,9 +43,9 @@ between an omitted selector and an explicit one. Leaf help and the executable
 parser are the only owners of that grammar. A parse or acquisition refusal
 performs no product operation and does not create runtime state. The edge
 supplies explicit invocation inputs to [public-keiyaku.md](public-keiyaku.md),
-which owns coordinate discovery, selection, and caller attribution. Standalone
-coordinate composition omits repository selection for World-only Debt mutations
-and Akuma progress reporting. When draft
+which owns coordinate discovery, selection, and caller attribution. All invocation edges honor the same repository-selection applicability,
+refusing a repository override for World-only work before observation. An Akuma's
+execution directory is a birth choice, not a global invocation coordinate. When draft
 preservation fails, the edge presents that failure's diagnostic without
 replacing the original operation outcome or claiming the draft was saved.
 
@@ -72,7 +72,7 @@ owner's judgment, and returns the owner result or an edge-level usage refusal.
 | bind, amend, arc | Present Contract material for the Contract owner's admission judgment; refuse an impossible or contradictory invocation. | Return the Contract admission result. |
 | deliver, review, verify, abandon, reconcile | Request lifecycle, evidence production, or repair judgment, or delivery preview; refuse an absent or ambiguous Contract selector. | Return the owning operation result unchanged. |
 | kanshi | Read the selector-free composite World report. | Render independent section availability without changing classification for section failure. |
-| status, ls | Summarize active work, read one addressed Contract or Akuma, or list one owner's catalogue. | Render the owner observation without manufacturing facts. |
+| status, ls | Read one addressed Contract or Akuma, or list one owner's catalogue. | Render the owner observation without manufacturing facts. |
 | show | Read one explicitly selected Debt or Contract's guidance; refuse absent or plural selection before reading. | Return the selected owner's native value without an envelope. |
 | region | Read declared Contract file patterns, optionally for selected paths. | Return the owner region observation or an edge refusal. |
 | settings | Read the shared Settings resource for the invocation World. | Return its read-only observation, including scoped failure or absence. |
@@ -128,10 +128,9 @@ the Akuma profile is descriptive, not live execution status.
 selected Contract's guidance. Omitted selection refuses before coordinate
 discovery or product reads, even inside a Contract worktree. Plural selection,
 Akuma, category, and glob selection refuse before reading. The returned text and
-JSON are the selected owner's own value. Status without a selector reads the
-active-work summary, including inside a Contract worktree. A supplied selector
-addresses one Contract or Akuma without guidance. The Kanshi board is a separate
-read. Invalid, plural, and category status requests refuse before authority
+JSON are the selected owner's own value. Status requires one Contract or Akuma
+selector and reads that subject without guidance. The Kanshi board is a separate
+unselected read. Invalid, plural, and category status requests refuse before authority
 observation. The edge forwards
 status selection to the shared invocation owner, which resolves named addresses
 once through the existing Address authority before exact observation. Text may
@@ -164,9 +163,8 @@ The ask edge acquires a required JSON Schema from a caller-selected file and
 passes its document to the public Akuma surface. Schema acquisition failures are
 usage or input failures. Ask returns parsed JSON; tell and spawn admit text only.
 Spawn keeps its native creation and submission judgment. Ordinary Tell reports
-admission; observing its outcome is a separate caller intent. Tell and Wait
-have no implicit observation bound. Kill returns native stop evidence. Wait
-observes existing work; Ask
+admission; observing that input requires an explicit bound. Kill returns native
+stop evidence. Wait observes existing work, with or without a caller bound; Ask
 observes its exact structured answer. Deadlines bound observation only.
 
 Spawn, fork, tell, ask, and surveillance use the invocation facet's existing

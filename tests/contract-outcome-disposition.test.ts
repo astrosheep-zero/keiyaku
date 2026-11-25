@@ -25,7 +25,7 @@ test("delivery accepts an identical target through native and MCP outcomes", asy
   const input = { contract: bound.contractId };
   const pending = accepted(await facet.deliver(input));
   assert.ok(pending.placement?.placed === false && pending.placement.reason === "gates-unsatisfied");
-  assert.equal(classifyVerb("deliver", input, { kind: "returned", value: pending }), "accepted");
+  assert.equal(classifyVerb("deliver", { kind: "returned", value: pending }), "accepted");
 
   // The target independently acquires the candidate's tree under a different commit.
   writeFileSync(join(repository.path, "candidate.txt"), "candidate\n");
@@ -33,7 +33,7 @@ test("delivery accepts an identical target through native and MCP outcomes", asy
   repository.run(["commit", "--quiet", "-m", "target independently acquires candidate"]);
   const delivered = accepted(await facet.deliver(input));
   assert.ok(delivered.placement?.placed === false && delivered.placement.reason === "target-content-identical");
-  assert.equal(classifyVerb("deliver", input, { kind: "returned", value: delivered }), "accepted");
+  assert.equal(classifyVerb("deliver", { kind: "returned", value: delivered }), "accepted");
 
   const adapter = createKeiyakuMcpServer({ cwd: repository.path, environment, version: "test" });
   const client = new Client({ name: "contract-disposition", version: "1" });

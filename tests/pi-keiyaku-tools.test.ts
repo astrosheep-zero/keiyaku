@@ -167,6 +167,54 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     const tools = native.session.getAllTools().filter((tool) => tool.namespace?.name === "keiyaku");
     assert.deepEqual(tools.map((tool) => tool.name), catalogue.map((tool) => `keiyaku_${tool.name}`));
     assert.ok(tools.every((tool) => tool.exposure === "codemode"));
+    const piValidator = (name: string) => {
+      const schema = native.session.getToolDefinition(`keiyaku_${name}`)?.parameters;
+      assert.ok(schema, name);
+      return new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)));
+    };
+    const ls = piValidator("ls");
+    for (const selector of ["kei/", "debt/", "aku/", "aku/*", "aku/worker/*"]) {
+      assert.equal(ls({ selector }).valid, true, selector);
+      await native.run(`await tools.keiyaku_ls(${JSON.stringify({ cwd: join(root, "missing"), selector })});`, true);
+      const rejected = resultFor(native.results, "keiyaku_ls");
+      assert.equal(rejected.isError, true, selector);
+      assert.match(text(rejected), /invocation cwd is not an existing directory/u, selector);
+    }
+    for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*/*", "aku/worker", "aku/worker/"])
+      assert.equal(ls({ selector }).valid, false, selector);
+    assert.equal(piValidator("kill")({ selector: "@worker" }).valid, true);
+    assert.equal(piValidator("kill")({ akuma: "@worker" }).valid, false);
+    assert.equal(piValidator("debt_update")({ debt: "debt/example-12345678" }).valid, true);
+    assert.equal(piValidator("debt_update")({ id: "debt/example-12345678" }).valid, false);
+    assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait: "30s" }).valid, true);
+    for (const wait of [true, false])
+      assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait }).valid, false);
+    for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const)
+      assert.equal(piValidator(name)({ ...args, repo: root }).valid, false, name);
+    for (const [name, input] of [
+      ["kill", { selector: "@worker" }],
+      ["debt_update", { debt: "debt/example-12345678", title: "New title" }],
+      ["tell", { akuma: "@worker", prompt: "work", wait: "30s" }],
+    ] as const) {
+      await native.run(`await tools.keiyaku_${name}(${JSON.stringify({ ...input, cwd: join(root, "missing") })});`, true);
+      const rejected = resultFor(native.results, `keiyaku_${name}`);
+      assert.match(text(rejected), /invocation cwd is not an existing directory/u, name);
+    }
+    for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const) {
+      const rejected = await native.run(`text(await tools.keiyaku_${name}(${JSON.stringify({ ...args, cwd: join(root, "missing"), repo: root })}));`, true);
+      assert.equal(rejected.isError, true, name);
+      assert.match(text(rejected), /repo|additional/iu, name);
+      assert.doesNotMatch(text(rejected), /invocation cwd is not an existing directory/u, name);
+    }
+    const invalidTell = await native.run(`text(await tools.keiyaku_tell({ akuma: "@worker", prompt: "work", wait: true }));`, true);
+    assert.equal(invalidTell.isError, true);
+    assert.match(text(invalidTell), /wait|string/iu);
+    assert.doesNotMatch(text(invalidTell), /invocation cwd is not an existing directory/u);
+    await native.run(`await tools.keiyaku_kill(${JSON.stringify({ cwd: join(root, "missing"), repo: root, selector: "@worker" })});`, true);
+    const repoRefusal = resultFor(native.results, "keiyaku_kill");
+    assert.equal(repoRefusal.isError, true);
+    assert.match(text(repoRefusal), /repo has no consumer/u);
+    assert.doesNotMatch(text(repoRefusal), /invocation cwd is not an existing directory/u);
     for (const [name, input] of [
       ["bind", { terms: "terms", forkOf: "kei/source" }],
     ] as const) {
@@ -175,10 +223,14 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       const rejected = resultFor(native.results, `keiyaku_${name}`);
       assert.equal(rejected.isError, true);
       assert.equal(rejected.structuredContent, undefined);
-      const failure = rejected.content[1];
-      assert.ok(failure?.type === "text");
-      assert.equal(JSON.parse(failure.text).category, "invalid-input");
+      assert.equal(rejected.content.length, 1);
+      assert.match(text(rejected), /^usage\n/u);
     }
+    await native.run(`await tools.keiyaku_spawn({akumaName: "missing"});`, true);
+    const missingSpawn = resultFor(native.results, "keiyaku_spawn");
+    assert.equal(missingSpawn.isError, true);
+    assert.equal(missingSpawn.content.length, 1);
+    assert.ok(text(missingSpawn).includes(`ls ${JSON.stringify({ cwd: root, selector: "aku/" })}`));
     const read = await native.run(`
       const ns = await describeNamespace("keiyaku");
       text(ns);
@@ -298,14 +350,12 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
         const retainedInput = await readTell(paths, receipt.tellId);
         assert.equal(retainedInput?.body, prompt);
         assert.equal(retainedInput.state, "pending");
-        const [summary, cause] = reply.content;
-        assert.ok(summary?.type === "text" && cause?.type === "text");
+        const [summary] = reply.content;
+        assert.equal(reply.content.length, 1);
+        assert.ok(summary?.type === "text");
         assert.equal(summary.text.split("\n")[0], `! born (spawn failed) ${receipt.akumaId}`);
         assert.ok(summary.text.includes(`input ${receipt.tellId}`));
-        const projected = JSON.parse(cause.text);
-        assert.equal(projected.causeClass, "HeartAbsentError");
-        assert.equal(projected.causeDiagnostic, `Akuma Heart database is absent: ${paths.leash}`);
-        assert.deepEqual(projected.spawn, reply.structuredContent);
+        assert.ok(summary.text.includes(`Akuma Heart database is absent: ${paths.leash}`));
       } finally {
         hook.mock.restore();
         if (leash !== undefined) renameSync(`${leash}.fixture`, leash);

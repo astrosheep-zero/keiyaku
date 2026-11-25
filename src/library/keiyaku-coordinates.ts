@@ -4,6 +4,53 @@ import { resolve } from "node:path";
 import { World, type WorldRoot } from "../world.js";
 import { Repo } from "./repo.js";
 import type { ContractId } from "../core/facts/types.js";
+import type { VerbName } from "./keiyaku-verbs.js";
+
+export type RepoUse = "none" | "optional" | "required";
+type Selection = Readonly<{ selector?: string; selectors?: readonly string[]; contract?: string }>;
+type RepoPolicy = RepoUse | ((input: Selection) => RepoUse);
+const contractSelection = ({ selector }: Selection) => (selector?.startsWith("kei/") ? "required" : "none");
+const repoPolicies: Record<VerbName, RepoPolicy> = {
+  bind: "required",
+  amend: "required",
+  arc: "required",
+  deliver: "required",
+  verify: "required",
+  review: "required",
+  abandon: "required",
+  reconcile: "required",
+  region: "required",
+  report: "none",
+  surveil: "none",
+  tell: "none",
+  ask: "none",
+  settings: "none",
+  nuke: "none",
+  "debt.add": "none",
+  "debt.addDocument": "none",
+  "debt.update": "none",
+  "debt.doctor": "none",
+  kanshi: "optional",
+  whoami: "optional",
+  fork: "optional",
+  status: ({ selector }) => (selector?.startsWith("kei/") ? "required" : "optional"),
+  show: ({ selector }) => (selector?.startsWith("debt/") ? "none" : "required"),
+  ls: ({ selector }) =>
+    selector === "kei/" ? "required" : selector === "debt/" || selector === "aku/" ? "none" : "optional",
+  history: contractSelection,
+  kill: contractSelection,
+  wait: ({ selectors }) => (selectors?.some((selector) => selector.startsWith("kei/")) ? "required" : "none"),
+  spawn: ({ contract }) => (contract === undefined ? "none" : "required"),
+};
+
+export function acceptsRepo(name: VerbName): boolean {
+  return repoPolicies[name] !== "none";
+}
+
+export function repoUse(name: VerbName, input: object): RepoUse {
+  const policy = repoPolicies[name];
+  return typeof policy === "function" ? policy(input as Selection) : policy;
+}
 
 export function usageError(message: string): KeiyakuError {
   return new KeiyakuError("invalid-input", message, { code: "usage" });
@@ -38,15 +85,27 @@ async function discoverRepo(path: string, gitPath?: string): Promise<RepoDiscove
   }
 }
 
-export async function invocationCoordinates(
-  input: Readonly<{
-    cwd: string;
-    repo?: string;
-    environment: Readonly<Record<string, string | undefined>>;
-    use: "none" | "optional" | "required";
-    contractWait?: boolean;
-  }>,
-): Promise<InvocationCoordinates> {
+type CoordinateInput = Readonly<{
+  cwd: string;
+  repo?: string;
+  environment: Readonly<Record<string, string | undefined>>;
+  use: RepoUse;
+  contractWait?: boolean;
+}>;
+
+async function selectRepo(input: CoordinateInput, cwd: string, invocation?: RepoDiscovery): Promise<Repo | undefined> {
+  if (input.use === "none") return undefined;
+  const gitPath = input.environment.KEIYAKU_GIT_PATH;
+  const selected =
+    input.repo === undefined
+      ? (invocation ?? (await discoverRepo(cwd, gitPath)))
+      : await discoverRepo(resolve(cwd, input.repo), gitPath);
+  if (selected.kind === "present") return selected.repo;
+  if (input.use === "required" || input.repo !== undefined) throw selected.error;
+  return undefined;
+}
+
+export async function invocationCoordinates(input: CoordinateInput): Promise<InvocationCoordinates> {
   const gitPath = input.environment.KEIYAKU_GIT_PATH;
   if (gitPath !== undefined && gitPath.trim() === "") throw usageError("KEIYAKU_GIT_PATH requires a nonblank value");
   let cwd: string;
@@ -56,12 +115,7 @@ export async function invocationCoordinates(
     throw usageError(`invocation cwd is not an existing directory: ${input.cwd}`);
   }
   const invocation = input.contractWait === true ? undefined : await discoverRepo(cwd, gitPath);
-  const selected =
-    input.repo === undefined && invocation !== undefined
-      ? invocation
-      : await discoverRepo(input.repo === undefined ? cwd : resolve(cwd, input.repo), gitPath);
-  if (input.use === "required" && selected.kind === "absent") throw selected.error;
-  const repo = input.use !== "none" && selected.kind === "present" ? selected.repo : undefined;
+  const repo = await selectRepo(input, cwd, invocation);
   if (input.contractWait === true) {
     return {
       cwd,

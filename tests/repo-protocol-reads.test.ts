@@ -137,7 +137,7 @@ test("readable Contract catalogue skips one malformed journal while exact author
   assert.equal(section.skipped, 2);
   const region = await Kanshi.of({ world: null, repo }).region();
   assert.equal(region.kind, "failed");
-  assert.equal(classifyVerb("region", {}, { kind: "returned", value: region }), "failed");
+  assert.equal(classifyVerb("region", { kind: "returned", value: region }), "failed");
 });
 
 test("counts and selection observe only their membership authority", async () => {

@@ -142,13 +142,13 @@ describe("settlement isolated worlds", { concurrency: 2 }, () => {
       assert.deepEqual(first?.effects, [{ kind: "debt-settled", debtId }]);
       assert.equal(first?.retryable, true);
       assert.ok(first);
-      assert.equal(classifyVerb("reconcile", { contract: state.id }, { kind: "returned", value: { ...first, kind: "contract" } }), "retryable");
+      assert.equal(classifyVerb("reconcile", { kind: "returned", value: { ...first, kind: "contract" } }), "retryable");
       const contention = first.errors?.[0];
       assert.ok(contention?.includes(debtId));
       assert.match(contention ?? "", /settlement-failed: debt-holder: .*Debt holder release requires retry: SQLite lock timed out/u);
       const laterReport = report.contracts?.find((row) => row.contractId === later.state.id);
       assert.equal(laterReport?.retryable, undefined);
-      assert.equal(classifyVerb("reconcile", {}, { kind: "returned", value: report }), "failed");
+      assert.equal(classifyVerb("reconcile", { kind: "returned", value: report }), "failed");
       const next = laterReport?.errors?.[0];
       assert.ok(next?.includes(later.debtId));
       assert.match(next ?? "", /settlement-failed: debt: .*Debt settlement refused: .*\(drop\)$/u);

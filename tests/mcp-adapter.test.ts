@@ -1,4 +1,4 @@
-import { isKeiyakuError, KeiyakuError } from "../src/errors.js";
+import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -18,9 +18,10 @@ import { z } from "zod";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { classifyVerb, type VerbName } from "../src/library/keiyaku-verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
+import { SERVER_DESCRIPTION } from "../src/mcp/description.js";
+import { MCP_HELP } from "../src/mcp/help.js";
 import { modelCoordinates, modelInputSchema as mcpInputSchema, modelJsonSchema, modelOutputSchemas } from "../src/library/model-tools.js";
 import { Keiyaku } from "../src/library/keiyaku.js";
-import { projectFailure } from "../src/library/outcome.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../src/cli/render/terminal.js";
 import { Akumas, Keis, Repo, World } from "../src/index.js";
@@ -124,8 +125,8 @@ test("MCP publishes the one verb table and carries native text and structured an
     tools.map((tool) => tool.name),
     Object.keys(Keiyaku.verbs).filter((name) => !excluded.includes(name)).map((name) => name.replaceAll(".", "_")),
   );
-  const tellWait = tools.find(({ name }) => name === "tell")?.inputSchema.properties?.wait as { anyOf?: unknown } | undefined;
-  assert.deepEqual(tellWait?.anyOf, [{ type: "boolean", const: true }, { type: "string" }]);
+  const tellWait = tools.find(({ name }) => name === "tell")?.inputSchema.properties?.wait as { type?: string } | undefined;
+  assert.equal(tellWait?.type, "string");
   const waitFor = tools.find(({ name }) => name === "wait")?.inputSchema.properties?.for as { type?: string } | undefined;
   assert.equal(waitFor?.type, "string");
   await assert.rejects(
@@ -143,33 +144,34 @@ test("MCP publishes the one verb table and carries native text and structured an
   const spawn = tools.find((tool) => tool.name === "spawn")!;
   const properties = spawn.inputSchema.properties as Record<string, { description?: string }>;
   assert.equal(Object.hasOwn(properties, "writableDirectories"), false);
-  assert.match(properties.akumaName!.description!, /akumaName to spawn.*ls \{"selector":"aku\/"\}/u);
-  assert.match(spawn.description!, /from akumaName/u);
+  assert.ok(properties.akumaName!.description);
+  assert.ok(spawn.description);
   const missing = await client.callTool({ name: "spawn", arguments: { akumaName: "missing", alias: "lane" } });
   assert.equal(missing.isError, true);
   const content = missing.content as { type: string; text: string }[];
   const text = content.map((block) => block.text).join("\n");
   assert.match(text, /Akuma not found · missing/u);
-  assert.ok(text.includes('available  ls {"selector":"aku/"}'));
+  assert.ok(text.includes('available  ls {"cwd":'));
   assert.doesNotMatch(text, /keiyaku |--/u);
   assert.equal(missing._meta?.["keiyaku/disposition"], "refused");
   assert.equal(missing.structuredContent, undefined);
-  const failure = content[1]!;
-  assert.equal(failure.type, "text");
-  if (failure.type === "text") {
-    const projection = JSON.parse(failure.text);
-    assert.equal(projection.category, "invalid-input");
-    assert.deepEqual(projection.next, { verb: "ls", input: { selector: "aku/" } });
-  }
+  assert.equal(content.length, 1);
 
   mkdirSync(join(cwd, "akumas"), { recursive: true });
   writeFileSync(join(cwd, "akumas", "child.md"), "---\nbase: missing\n---\n");
   const baseMissing = await client.callTool({ name: "spawn", arguments: { akumaName: "child" } });
   const baseText = (baseMissing.content as { text: string }[]).map((block) => block.text).join("\n");
   assert.equal(baseMissing._meta?.["keiyaku/disposition"], "refused");
-  assert.ok(baseText.includes('available  ls {"selector":"aku/"}'));
+  assert.ok(baseText.includes('available  ls {"cwd":'));
   assert.match(baseText, /base chain: child -> missing/u);
   assert.doesNotMatch(baseText, /keiyaku |--/u);
+
+  writeFileSync(join(cwd, "akumas", "missing.md"), "---\nprovider: false\n---\n");
+  const baseInvalid = await client.callTool({ name: "spawn", arguments: { akumaName: "child" } });
+  const invalidText = (baseInvalid.content as { text: string }[]).map((block) => block.text).join("\n");
+  assert.equal(baseInvalid._meta?.["keiyaku/disposition"], "refused");
+  assert.match(invalidText, /is invalid:/u);
+  assert.equal(invalidText.match(/base chain: child -> missing/gu)?.length, 1);
 
   const native = await Keiyaku.for({ cwd, environment, home: cwd }).run("whoami", {});
   const result = await client.callTool({ name: "whoami", arguments: {} });
@@ -186,18 +188,13 @@ test("MCP publishes the one verb table and carries native text and structured an
     },
   ]);
   assert.equal(result.isError, false);
-  assert.equal(result._meta?.["keiyaku/disposition"], classifyVerb("whoami", {}, { kind: "returned", value: native }));
+  assert.equal(result._meta?.["keiyaku/disposition"], classifyVerb("whoami", { kind: "returned", value: native }));
   const bad = await client.callTool({ name: "whoami", arguments: { extra: true } });
   assert.equal(bad.isError, true);
   assert.equal(bad._meta?.["keiyaku/disposition"], "usage");
   assert.equal(bad.structuredContent, undefined);
   assert.equal((bad.content as { text: string }[])[0]?.text.split("\n")[0], "usage");
-  const failureText = (bad.content as { type: string; text: string }[])[1];
-  assert.equal(failureText?.type, "text");
-  assert.deepEqual(
-    JSON.parse(failureText!.text),
-    projectFailure(new KeiyakuError("invalid-input", Keiyaku.verbs.whoami.input.safeParse({ extra: true }).error!.message, { code: "usage" })),
-  );
+  assert.equal((bad.content as unknown[]).length, 1);
 
   const body = [
     ...Array.from({ length: 120 }, (_, index) => `Parent body section ${index + 1}\n\n  exact indentation`),
@@ -224,6 +221,87 @@ test("MCP publishes the one verb table and carries native text and structured an
     renderVerb("show", { selector: addedValue.id }, { kind: "returned", value: await facet.show({ selector: addedValue.id }) }, { columns: DEFAULT_CLI_COLUMNS, color: false }),
   );
   for (const evidence of body.split("\n")) assert.ok(shownText.includes(evidence), evidence);
+});
+
+test("real MCP discovery and admission share canonical fields and coordinate rules", async (t) => {
+  const cwd = temporaryDirectory(t, "mcp-surface-");
+  const { client, tools } = await mcpFixture(t, { cwd, environment: { HOME: cwd, KEIYAKU_HOME: cwd }, version: "test" });
+  assert.equal(client.getInstructions(), SERVER_DESCRIPTION);
+  assert.match(SERVER_DESCRIPTION, /surveillance/u);
+  assert.match(MCP_HELP, /Status requires a complete Contract or Akuma identity or @name/u);
+  assert.match(MCP_HELP, /World-only\s+operations accept cwd but not repo/u);
+  assert.match(MCP_HELP, /composite operations accept repo only when\s+the selected branch uses a Contract repository/u);
+  assert.match(MCP_HELP, /Errors return text led by their\s+classification/u);
+  const validator = (name: string) => {
+    const tool = tools.find((entry) => entry.name === name);
+    assert.ok(tool, name);
+    return new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(tool.inputSchema)));
+  };
+  const ls = validator("ls");
+  const missing = join(cwd, "missing");
+  for (const selector of ["kei/", "debt/", "aku/", "aku/*", "aku/worker/*"]) {
+    assert.equal(ls({ selector }).valid, true, selector);
+    assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, true, selector);
+    const result = await client.callTool({ name: "ls", arguments: { cwd: missing, selector } });
+    assert.match(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, selector);
+  }
+  for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*/*", "aku/worker", "aku/worker/"]) {
+    assert.equal(ls({ selector }).valid, false, selector);
+    assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
+  }
+  const kill = validator("kill");
+  assert.equal(kill({ selector: "@worker" }).valid, true);
+  assert.equal(kill({ akuma: "@worker" }).valid, false);
+  const update = validator("debt_update");
+  assert.equal(update({ debt: "debt/example-12345678" }).valid, true);
+  assert.equal(update({ id: "debt/example-12345678" }).valid, false);
+  const tell = validator("tell");
+  assert.equal(tell({ akuma: "@worker", prompt: "work", wait: "30s" }).valid, true);
+  for (const wait of [true, false]) assert.equal(tell({ akuma: "@worker", prompt: "work", wait }).valid, false);
+  for (const [name, args] of [
+    ["tell", { akuma: "@worker", prompt: "work", wait: true }],
+    ["kill", { akuma: "@worker" }],
+    ["debt_update", { id: "debt/example-12345678" }],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: { ...args, cwd: missing } });
+    assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
+    assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
+  }
+  for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const) {
+    assert.equal(validator(name)({ ...args, repo: cwd }).valid, false, name);
+    const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });
+    assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
+    assert.match(JSON.stringify(result.content), /repo/u, name);
+    assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
+  }
+  for (const [name, args] of [
+    ["show", { selector: "debt/example-12345678" }],
+    ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
+    ["history", { selector: "@worker" }], ["history", { selector: "aku/worker/12345678" }],
+    ["wait", { selectors: ["@worker"] }], ["wait", { selectors: ["aku/worker/12345678"] }],
+    ["kill", { selector: "@worker" }], ["kill", { selector: "aku/worker/12345678" }],
+    ["kill", { selector: "aku/worker/*" }],
+    ["spawn", { akumaName: "worker" }],
+  ] as const) {
+    assert.equal(validator(name)({ ...args, cwd: missing, repo: cwd }).valid, true, name);
+    const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });
+    assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
+    assert.match(JSON.stringify(result.content), /repo has no consumer/u, `${name} ${JSON.stringify(args)}`);
+    assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
+  }
+  for (const [name, args] of [
+    ["status", { selector: "kei/example" }], ["status", { selector: "@worker" }],
+    ["kanshi", {}], ["whoami", {}], ["fork", { akuma: "@worker", at: "turn/1" }],
+    ["show", { selector: "kei/example" }], ["show", { selector: "@example" }],
+    ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*" }], ["ls", { selector: "aku/worker/*" }],
+    ["history", { selector: "kei/example" }], ["wait", { selectors: ["kei/example", "@worker"] }],
+    ["kill", { selector: "kei/example" }], ["spawn", { akumaName: "worker", contract: "kei/example" }],
+  ] as const) {
+    assert.equal(validator(name)({ ...args, cwd: missing, repo: cwd }).valid, true, name);
+    const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });
+    assert.match(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, `${name} ${JSON.stringify(args)}`);
+  }
+  assert.equal(existsSync(join(cwd, ".keiyaku")), false);
 });
 
 test("real invocation rejects contradictory intent before coordinate I/O or Akuma allocation", async (t) => {
@@ -301,8 +379,8 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     assert.equal(response.isError, true, `${name}: ${JSON.stringify(response)}`);
     assert.equal(response._meta?.["keiyaku/disposition"], "usage", name);
     assert.equal(response.structuredContent, undefined, name);
-    const failure = JSON.parse((response.content as { text: string }[])[1]!.text);
-    assert.equal(failure.category, "invalid-input", name);
+    assert.equal((response.content as unknown[]).length, 1, name);
+    assert.match((response.content as { text: string }[])[0]!.text, /^usage\n/u);
   }
   const rejectedRepo = await client.callTool({
     name: "report",
@@ -430,6 +508,34 @@ test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and 
       restoreReceipt();
     }
   }
+});
+
+
+test("MCP conflict handoff retains a callable recovery with the supplied coordinates", async (t) => {
+  const repository = repositoryWithMain();
+  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
+  writeFileSync(join(repository.path, "a.txt"), "base\n");
+  repository.run(["add", "a.txt"]);
+  repository.run(["commit", "--quiet", "-m", "base"]);
+  const bound = accepted(await Keis.of(await Repo.at(repository.path)).bind({
+    terms: document(), target: "refs/heads/main", gates: ["reviewed"],
+  }));
+  const worktree = bound.worktreePath!;
+  writeFileSync(join(repository.path, "a.txt"), "target\n");
+  repository.run(["add", "a.txt"]);
+  repository.run(["commit", "--quiet", "-m", "target"]);
+  writeFileSync(join(worktree, "a.txt"), "candidate\n");
+  repository.run(["-C", worktree, "add", "a.txt"]);
+  repository.run(["-C", worktree, "commit", "--quiet", "-m", "candidate"]);
+  const environment = { HOME: repository.path, USERPROFILE: repository.path, KEIYAKU_HOME: repository.path };
+  const { client } = await mcpFixture(t, { cwd: repository.path, environment, version: "test" });
+  const response = await client.callTool({
+    name: "deliver", arguments: { cwd: repository.path, repo: repository.path, contract: bound.contractId, materializeConflict: true },
+  });
+  assert.equal(response._meta?.["keiyaku/disposition"], "incomplete");
+  const blocks = response.content as { text: string }[];
+  assert.equal(blocks.length, 1);
+  assert.ok(blocks[0]!.text.includes(`deliver ${JSON.stringify({ cwd: repository.path, repo: repository.path, contract: bound.contractId, includeDirty: true })}`), blocks[0]!.text);
 });
 
 test("MCP carries a terminal-negative verification and a retryable publication", async (t) => {

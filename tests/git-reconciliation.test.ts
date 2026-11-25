@@ -32,7 +32,7 @@ test("Git reconciliation retains typed retryability when the publication seat is
     assert.ok(report.kind === "contract");
     assert.equal(report.retryable, true);
     assert.match(report.errors?.[0] ?? "", /SQLite lock timed out/u);
-    assert.equal(classifyVerb("reconcile", { contract: bound.contractId }, { kind: "returned", value: report }), "retryable");
+    assert.equal(classifyVerb("reconcile", { kind: "returned", value: report }), "retryable");
   } finally {
     seat.close();
   }

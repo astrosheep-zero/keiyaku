@@ -81,7 +81,7 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.deepEqual(await readAliases(world), [{ alias, akumaId: parent.akumaId }]);
   assertWireRoundTrip(spawnNormalResultSchema, result);
   const completion = { kind: "returned" as const, value: result };
-  assert.equal(classifyVerb("spawn", input, completion), "failed");
+  assert.equal(classifyVerb("spawn", completion), "failed");
   const text = renderVerb("spawn", input, completion, context);
   assert.equal(text.split("\n")[0], `! born (spawn failed) ${result.akumaId}`);
   assert.ok(text.includes(`input ${result.tellId}`), text);
@@ -104,7 +104,7 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.match(child.errors[0], /dispatch failed \(publication-failed\)/u);
   assert.ok(child.childAkumaId);
   assert.equal((await readSoul(pathsForAkumaId(world, child.childAkumaId)))?.id, child.childAkumaId);
-  assert.equal(classifyVerb("fork", { akuma: parent.akumaId, at: latest.turn }, { kind: "returned", value: child }), "failed");
+  assert.equal(classifyVerb("fork", { kind: "returned", value: child }), "failed");
 
   const forkFailure = new Error("launcher failed after fork Soul");
   let forkedChild: typeof child.childAkumaId | undefined;
@@ -309,13 +309,13 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   assert.ok(told.kind === "failed", "Tell must keep its wake stop");
   assert.deepEqual(told.errors, [`wake failed: historical wake failed; log ${logPath}`]);
   assert.deepEqual(told.outcome, { turn: original.turn, at: original.outcome.at, state: "done", answer: '{"ok":true}' });
-  assert.equal(classifyVerb("tell", input, { kind: "returned", value: told }), "failed");
+  assert.equal(classifyVerb("tell", { kind: "returned", value: told }), "failed");
   const toldText = renderVerb("tell", input, { kind: "returned", value: told }, context);
   const asked = await api.ask({ akuma: fixture.allocated.id, prompt: "answer", schema: {} });
   assert.ok(asked.kind === "answered", "exact answer must win");
   assert.deepEqual(asked.answer, { ok: true });
   assertWireConformance(Keiyaku.verbs.ask.normal, asked);
-  assert.equal(classifyVerb("ask", input, { kind: "returned", value: asked }), "accepted");
+  assert.equal(classifyVerb("ask", { kind: "returned", value: asked }), "accepted");
   const askText = renderVerb("ask", input, { kind: "returned", value: asked }, context);
   for (const text of [toldText, askText]) for (const evidence of [fixture.allocated.id, "historical wake failed", logPath]) assert.ok(text.includes(evidence), text);
   for (const evidence of [original.tellId, '{"ok":true}']) assert.ok(askText.includes(evidence), askText);

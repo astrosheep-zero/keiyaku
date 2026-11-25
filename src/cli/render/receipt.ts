@@ -2,7 +2,7 @@ import type { Diagnostics, MovementEffect, PartialOutcomeEnvelope, RecoverySnaps
 import type { KeiyakuRefusal } from "../../library/refusal.js";
 import type { PlacementReceipt } from "../../protocol/completion.js";
 import type { VerificationCheck } from "../../protocol/verify.js";
-import type { FailureProjection } from "../../library/outcome.js";
+import type { FailureReceipt } from "../../library/outcome.js";
 import {
   compactRequirement,
   displayGitId,
@@ -182,23 +182,7 @@ export function admissionLines(
   return [`  admitted ${admission.kind}${scope}${detail}`];
 }
 
-export function resetFailureLines(
-  operation: string,
-  receipt: Extract<PartialOutcomeEnvelope, { kind: "world" }>,
-  failure: FailureProjection,
-): string[] {
-  const lines = [`! ${operation} failed`, ...failureLines(failure)];
-  fact(lines, "world", receipt.world);
-  for (const [owner, count] of Object.entries(receipt.removed ?? {})) fact(lines, `${owner} removed`, count);
-  for (const issue of receipt.issues ?? []) {
-    fact(lines, "issue", kindWords(issue.kind));
-    if (issue.kind === "reset-owner-stopped") fact(lines, "owner", issue.owner);
-    payload(lines, "diagnostic", issue.diagnostic);
-  }
-  return lines;
-}
-
-export function failureLines(failure: FailureProjection): string[] {
+export function failureLines(failure: FailureReceipt): string[] {
   const lines: string[] = [];
   fact(lines, "category", failure.category);
   payload(lines, "diagnostic", failure.diagnostic);

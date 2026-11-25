@@ -85,7 +85,7 @@ export class CliUsageError extends KeiyakuError {
     readonly diagnostic: string,
     readonly guide?: CliUsageGuide,
   ) {
-    super("invalid-input", diagnostic);
+    super("invalid-input", diagnostic, { code: "usage" });
     this.name = "CliUsageError";
   }
 }

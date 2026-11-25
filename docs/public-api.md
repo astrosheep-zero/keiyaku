@@ -35,8 +35,11 @@ complete. Pure value work and construction over resolved coordinates remain
 synchronous. Callers pass ordinary JavaScript values; the owning boundary
 validates them once rather than requiring callers to forge brands.
 
-Malformed caller input and Markdown fail before repository observation. Domain
-non-admission is a returned refusal or retry, never an expected exception.
+Malformed caller input and Markdown fail before repository observation. The
+invocation facet admits the same caller values on its typed and generic faces,
+including omitted empty input, and refuses inapplicable coordinate selection
+before discovering a World or Repo. Domain non-admission is a returned refusal
+or retry, never an expected exception.
 Exceptional failures distinguish caller mistakes, corrupt authority, uncertain
 publication, cancellation before admission, and unexpected internal failures.
 Distinguished public SDK errors use one KeiyakuError class, with an optional
@@ -44,8 +47,10 @@ typed code identifying the owner condition and the owner's category retained.
 A public guard recognizes that class and optionally tests a code. Structured
 owner evidence remains immutable and directly readable. Contract boundaries
 still wrap lower-owner corruption and selected Settings failures with the
-native error as their cause; the shared class does not remove that boundary. Exact input and error shapes belong
-to generated declarations, leaf help, and executable specifications.
+native error as their cause; the shared class does not remove that boundary. Invocation adapters share one failure serialization preserving the owner's
+category, disposition, causes, and confirmed effects. Exact input and error
+shapes belong to generated declarations, leaf help, and executable
+specifications.
 
 ## Contract Surface
 

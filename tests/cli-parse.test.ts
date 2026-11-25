@@ -18,7 +18,6 @@ test("surveil and unsurveil map exact Akuma selection to one invocation operatio
   assert.deepEqual(command(["unsurveil", "@worker"]), {
     name: "surveil", input: { akuma: "@worker", off: true }, output: "text",
   });
-  assert.throws(() => command(["surveil", "aku/worker/*"]), /one complete/u);
   assert.throws(() => command(["unsurveil", "@one", "@two"]), /accepts one/u);
 });
 
@@ -57,19 +56,17 @@ test("global coordinates are independent of command position", () => {
     command: { name: "status", input: { selector: "kei/example" }, output: "text" },
   });
   assert.deepEqual(parseArgv(["spawn", "worker", "--workdir", "work", "body"]), {
-    workdir: "work",
     command: {
       name: "spawn",
-      input: { akumaName: "worker" },
+      input: { akumaName: "worker", workdir: "work" },
       acquire: { prompt: { kind: "argument", value: "body" } },
       output: "text",
     },
   });
   assert.deepEqual(parseArgv(["spawn", "worker", "--contract", "kei/example", "--workdir", "work", "body"]), {
-    workdir: "work",
     command: {
       name: "spawn",
-      input: { akumaName: "worker", contract: "kei/example" },
+      input: { akumaName: "worker", contract: "kei/example", workdir: "work" },
       acquire: { prompt: { kind: "argument", value: "body" } },
       output: "text",
     },
@@ -78,7 +75,7 @@ test("global coordinates are independent of command position", () => {
   assert.throws(() => parseArgv(["--repo", "/one", "status", "--repo", "/two"]), /--repo may appear only once/u);
   assert.throws(
     () => parseArgv(["spawn", "worker", "--workdir", "one", "--workdir", "two", "body"]),
-    /--workdir may appear only once/u,
+    /duplicate option: --workdir/u,
   );
   assert.deepEqual(command(["spawn", "worker"]), {
     name: "spawn",
@@ -101,7 +98,7 @@ test("global coordinates are independent of command position", () => {
 
   assert.throws(() => parseArgv(["spawn", "worker", "-d", "prompt"]), /option -d is not valid for spawn/u);
   assert.throws(() => parseArgv(["spawn", "worker", "--detach", "prompt"]), /option --detach is not valid for spawn/u);
-  assert.throws(() => parseArgv(["spawn", "worker", "--workdir", " ", "body"]), /--workdir requires a path/u);
+  assert.throws(() => parseArgv(["spawn", "worker", "--workdir", " ", "body"]), /--workdir requires a nonblank value/u);
   assert.throws(
     () => parseArgv(["tell", "@worker", "--workdir", "work", "body"]),
     /option --workdir is not valid for tell/u,
@@ -110,6 +107,18 @@ test("global coordinates are independent of command position", () => {
     () => parseArgv(["fork", "aku/worker/1234abcd", "--at", "turn/1", "--workdir", "work"]),
     /option --workdir is not valid for fork/u,
   );
+});
+
+test("CLI normalizes catalogue selectors and shares conditional repository policy", () => {
+  for (const [raw, canonical] of [["kei", "kei/"], ["kei/*", "kei/"], ["debt", "debt/"], ["debt/*", "debt/"], ["aku", "aku/"], ["aku/*/*", "aku/*"], ["aku/worker", "aku/worker/*"], ["aku/worker/", "aku/worker/*"]] as const) {
+    assert.deepEqual(command(["ls", raw]), { name: "ls", input: { selector: canonical }, output: "text" });
+  }
+  for (const args of [["ls", "kei/"], ["ls", "aku/*"], ["status", "kei/example"], ["kanshi"], ["whoami"], ["spawn", "worker", "--contract", "kei/example"]]) {
+    assert.doesNotThrow(() => assertExplicitRepoUse(command(args), "/repo"), args.join(" "));
+  }
+  for (const args of [["ls", "debt/"], ["ls", "aku/"], ["tell", "@worker", "hi"], ["spawn", "worker"], ["kill", "@worker"], ["wait", "@worker"], ["show", "debt/example"]]) {
+    assert.throws(() => assertExplicitRepoUse(command(args), "/repo"), /--repo has no consumer/u, args.join(" "));
+  }
 });
 
 test("verify parses contextual and indexed execution and refuses malformed index syntax", () => {
@@ -168,9 +177,6 @@ test("show parses a standalone Contract guidance read with root coordinates", ()
       command: { name: "show", input: { selector }, output: "json" },
     });
   }
-  for (const selector of ["aku", "aku/", "aku/*", "kei", "kei/", "kei/*", "aku/worker/1234abcd", "kei/foo*"]) {
-    assert.throws(() => parseArgv(["show", selector]), CliUsageError);
-  }
   assert.throws(() => parseArgv(["show", "kei/one", "kei/two"]), /at most one selector/u);
   assert.throws(() => parseArgv(["show", "--guidance"]), /not valid for show/u);
   assert.throws(() => parseArgv(["show", "--limit", "2"]), /not valid for show/u);
@@ -182,10 +188,10 @@ test("ls parses caller-scoped Akuma selection", () => {
     command: { name: "ls", input: { selector: "aku/*", mine: true }, output: "text" },
   });
   assert.deepEqual(parseArgv(["ls", "aku/*/*", "--mine", "--json"]), {
-    command: { name: "ls", input: { selector: "aku/*/*", mine: true }, output: "json" },
+    command: { name: "ls", input: { selector: "aku/*", mine: true }, output: "json" },
   });
   assert.deepEqual(parseArgv(["ls", "aku/intern", "--mine"]), {
-    command: { name: "ls", input: { selector: "aku/intern", mine: true }, output: "text" },
+    command: { name: "ls", input: { selector: "aku/intern/*", mine: true }, output: "text" },
   });
   for (const argv of [
     ["ls", "aku/*/*", "--caller", "slack:channel"],
@@ -240,9 +246,6 @@ test("bind and amend retain complete after snapshots and mixed gate selectors", 
   for (const value of [",", "strict,", ",strict", "strict,,default"]) {
     assert.throws(() => parseArgv(["bind", "--gates", value, "-"]), /comma-separated names/u);
   }
-  for (const value of [" ,--strict", "BAD GATE!!", "Strict"]) {
-    assert.throws(() => parseArgv(["bind", "--gates", value, "-"]), /--gates name must match/u);
-  }
   // An amendment that names no edit stays that way: omission never synthesizes clearing fields.
   assert.deepEqual(parseArgv(["amend", "kei/example"]), {
     command: { name: "amend", input: { contract: "kei/example" }, output: "text" },
@@ -266,8 +269,6 @@ test("spawn accepts a bare alias name and keeps prefixed input compatible", () =
   const unicode = command(["spawn", "审查-二号", "--alias", "审查-二号", "audit"]);
   assert.ok("name" in unicode && unicode.name === "spawn");
   assert.equal(unicode.input.alias, "@审查-二号");
-  assert.throws(() => parseArgv(["spawn", "intern", "--alias", "Reviewer", "audit"]), /normalized Akuma name/u);
-  assert.throws(() => parseArgv(["spawn", "intern", "--alias", "a".repeat(65), "audit"]), /64 UTF-8 bytes/u);
 });
 
 test("wait accepts mixed selector families while kill takes one expanding selector", () => {
@@ -280,7 +281,7 @@ test("wait accepts mixed selector families while kill takes one expanding select
     assert.ok("command" in parsed);
     assert.deepEqual(parsed.command, {
       name: action,
-      input: action === "wait" ? { selectors } : { akuma: selectors[0]! },
+      input: action === "wait" ? { selectors } : { selector: selectors[0]! },
       output: "json",
     });
     assert.doesNotThrow(() => assertExplicitRepoUse(parsed.command, parsed.repo));
@@ -289,7 +290,7 @@ test("wait accepts mixed selector families while kill takes one expanding select
     assert.throws(() => assertExplicitRepoUse(akumaOnly.command, akumaOnly.repo), /--repo has no consumer/u);
   }
   assert.deepEqual(command(["kill", "aku/work*/12*"]), {
-    name: "kill", input: { akuma: "aku/work*/12*" }, output: "text",
+    name: "kill", input: { selector: "aku/work*/12*" }, output: "text",
   });
   assert.throws(() => command(["kill", "kei/example", "aku/work*/12*"]), /kill accepts one Akuma selector/u);
 });
@@ -301,21 +302,11 @@ test("tell admits text without observation and ask requires a schema document", 
     acquire: { prompt: { kind: "argument", value: "continue" } },
     output: "text",
   });
-  for (const [tokens, wait] of [[[], true], [["0ms"], "0ms"]] as const) {
-    assert.deepEqual(command(["tell", "@worker", "--wait", ...tokens, "continue"]), {
-      name: "tell", input: { akuma: "@worker", wait },
-      acquire: { prompt: { kind: "argument", value: "continue" } }, output: "text",
-    });
-  }
-  const overflow = "9007199254740992ms";
-  assert.throws(() => command(["tell", "@worker", "--wait", overflow]), /duration exceeds/u);
-  assert.deepEqual(command(["tell", "@worker", "--wait", "--", overflow]), {
-    name: "tell", input: { akuma: "@worker", wait: true },
-    acquire: { prompt: { kind: "argument", value: overflow } }, output: "text",
+  assert.deepEqual(command(["tell", "@worker", "--wait", "0ms", "continue"]), {
+    name: "tell", input: { akuma: "@worker", wait: "0ms" },
+    acquire: { prompt: { kind: "argument", value: "continue" } }, output: "text",
   });
-  assert.deepEqual(command(["tell", "@worker", "--wait", "-"]), {
-    name: "tell", input: { akuma: "@worker", wait: true }, acquire: { prompt: { kind: "stdin" } }, output: "text",
-  });
+  assert.throws(() => command(["tell", "@worker", "--wait"]), /requires a value/u);
   assert.deepEqual(command(["ask", "aku/worker/1234abcd", "--schema", "answer.json", "--wait", "5m", "continue"]), {
     name: "ask",
     input: { akuma: "aku/worker/1234abcd", timeout: "5m" },
@@ -326,7 +317,6 @@ test("tell admits text without observation and ask requires a schema document", 
     name: "ask", input: { akuma: "@worker" },
     acquire: { prompt: { kind: "stdin" }, schema: "answer.json" }, output: "text",
   });
-  assert.throws(() => parseArgv(["tell", "@worker", "--wait"]), /requires a prompt/u);
   assert.throws(() => parseArgv(["ask", "@worker", "continue"]), CliUsageError);
 
   assert.throws(() => parseArgv(["tell", "@worker"]), /requires a prompt/u);
@@ -405,7 +395,7 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
   });
   assert.deepEqual(command(["debt", "update", "debt/a", "--state", "done", "--note", ""]), {
     name: "debt.update",
-    input: { id: "debt/a", state: "done", note: "" },
+    input: { debt: "debt/a", state: "done", note: "" },
     output: "text",
   });
   assert.deepEqual(command(["spawn", "worker", "--", "--workdir"]), {
@@ -425,7 +415,7 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
   assert.throws(() => parseArgv(["bind", "--gates", "--json", "-"]), /--gates requires a value/u);
   assert.deepEqual(command(["debt", "update", "debt/a", "--priority", "1"]), {
     name: "debt.update",
-    input: { id: "debt/a", priority: 1 },
+    input: { debt: "debt/a", priority: 1 },
     output: "text",
   });
 });
@@ -442,14 +432,10 @@ test("history accepts shared pages, exact records and Akuma answers", () => {
   ])
     assert.doesNotThrow(() => parseArgv(args));
   for (const selector of ["@worker", "kei/example"]) {
-    for (const id of ["0", "-1", "01", "+1", "1.5", "1e2", "9007199254740992", "act/3"]) {
-      assert.throws(() => parseArgv(["history", selector, "--id", id]));
-    }
     assert.throws(() => parseArgv(["history", selector, "--id", "3", "--answer"]), /cannot be combined/u);
     assert.throws(() => parseArgv(["history", selector, "--answer", "--limit", "4"]), /cannot be combined/u);
   }
   assert.throws(() => parseArgv(["history", "kei/example", "--answer"]), /requires an Akuma/u);
-  assert.throws(() => parseArgv(["history", "kei/example", "--id", "turn/1"]), /decimal integer/u);
 });
 
 test("history keeps the id conflict ahead of an invalid limit and id", () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Akumas } from "../src/index.js";
@@ -55,6 +55,27 @@ test("show reads native bytes once for explicit Contract selection and refuses o
   assert.equal(omitted.exit, 64);
   assert.match(omitted.stderr, /show requires one explicit selector/u);
   assert.equal(read.mock.callCount(), 1);
+});
+
+test("wait uses the shared failed exit and input errors retain JSON receipts", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-cli-edge-");
+  await World.at(root);
+  const missing = await cliJson<{ kind: string }>(["-C", root, "wait", "aku/worker/1234abcd", "--for", "0ms"], { environment: {} });
+  assert.equal(missing.exit, 3);
+  assert.equal(missing.value.kind, "wait");
+  const invalid = await cliJson<{ disposition: string; category: string }>(["-C", root, "kill", "invalid"], { environment: {} });
+  assert.equal(invalid.exit, 64);
+  assert.equal(invalid.value.disposition, "usage");
+  assert.equal(invalid.value.category, "invalid-input");
+  const untouched = temporaryDirectory(t, "keiyaku-cli-cancel-");
+  const controller = new AbortController();
+  controller.abort(new Error("cancelled by caller"));
+  const cancelled = await cliJson<{ disposition: string }>(["-C", untouched, "debt", "add", "never written"], {
+    environment: {}, signal: controller.signal,
+  });
+  assert.equal(cancelled.exit, 3);
+  assert.equal(cancelled.value.disposition, "failed");
+  assert.equal(existsSync(join(untouched, ".keiyaku")), false);
 });
 
 test("show preserves native absence", async (t) => {

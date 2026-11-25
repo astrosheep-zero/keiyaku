@@ -18,7 +18,7 @@ type DebtListInvocation = Readonly<{
   selection?: LifecycleSelection;
   limit?: number;
 }>;
-export type DebtUpdateInvocation = UpdateDebtInput & Readonly<{ id: string }>;
+export type DebtUpdateInvocation = UpdateDebtInput & Readonly<{ debt: string }>;
 
 const coordinates = (at: KeiyakuFor) => invocationCoordinates({ ...at, use: "none" });
 const absent: DebtAbsent = { kind: "absent" };
@@ -31,7 +31,7 @@ export async function debtAdd(at: KeiyakuFor, input: AddDebtInput | AddDebtDocum
   return creation === undefined ? addDebt(world, parsed as AddDebtInput) : create(world, creation, parsed.signal);
 }
 export async function debtUpdate(at: KeiyakuFor, input: DebtUpdateInvocation) {
-  const { id: raw, ...rest } = record(input, "update input");
+  const { debt: raw, ...rest } = record(input, "update input");
   const id = debtId(raw),
     coord = await coordinates(at);
   if (coord.world !== null)

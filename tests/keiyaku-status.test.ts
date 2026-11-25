@@ -41,7 +41,7 @@ test("named status preserves unknown and unavailable authority without establish
   await assert.rejects(facet.status({ selector: "@unknown" }), (error: unknown) => {
     assert.ok(isKeiyakuError(error, "akuma-address"));
     assert.equal(error.refusal?.kind, "akuma-alias-not-found");
-    assert.equal(classifyVerb("status", { selector: "@unknown" }, { kind: "threw", error }), "refused");
+    assert.equal(classifyVerb("status", { kind: "threw", error }), "refused");
     return true;
   });
   assert.equal(existsSync(join(cwd, ".keiyaku")), false);

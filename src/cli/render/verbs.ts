@@ -1,8 +1,5 @@
-import { usageError } from "../../library/keiyaku-coordinates.js";
 import { isKeiyakuError } from "../../errors.js";
-import { resolve } from "node:path";
 import type { ContractId, Guidance } from "../../index.js";
-import { Keiyaku, type KeiyakuFor } from "../../library/keiyaku.js";
 import {
   classifyVerb,
   type VerbCompletion,
@@ -11,8 +8,7 @@ import {
   type VerbName,
   type VerbOutput,
 } from "../../library/keiyaku-verbs.js";
-import { modelCoordinates, modelToolOutput } from "../../library/model-tools.js";
-import { KeiyakuError, projectFailure, type FailureProjection } from "../../library/outcome.js";
+import { KeiyakuError, failureReceipt, type FailureReceipt } from "../../library/outcome.js";
 import { akumaWaitMemberText, historyText, killResultText, snapshotText, tellText } from "./akuma-activity.js";
 import { renderCallText, renderForkText, renderKillText, renderAskText } from "./akuma.js";
 import { renderAkumaNameCatalogue, renderContractCatalogue } from "./catalog.js";
@@ -23,22 +19,14 @@ import { contractWaitMemberText } from "./contract-wait.js";
 import { renderDebtList, renderDebtMutation, renderDebtShow, renderDebtUpdate, renderDoctor } from "./debt.js";
 import { renderKanshiText } from "./kanshi.js";
 import { renderNukeText } from "./nuke.js";
-import { resetFailureLines } from "./receipt.js";
 import { renderRefusal, renderStructuredRefusal } from "./refusal.js";
 import { renderRegionText } from "./region.js";
 import { renderSettingsText } from "./settings.js";
-import {
-  DEFAULT_CLI_COLUMNS,
-  exactIndentedLines,
-  formatNextCall,
-  safeText,
-  shellWord,
-  type TextRenderContext,
-} from "./terminal.js";
+import { exactIndentedLines, formatNextCall, safeText, shellWord, type TextRenderContext } from "./terminal.js";
 import { renderWhoami } from "./whoami.js";
 
 export type RenderVerbContext = TextRenderContext &
-  Readonly<{ alias?: string; disposition?: VerbDisposition; failure?: FailureProjection }>;
+  Readonly<{ alias?: string; disposition?: VerbDisposition; failure?: FailureReceipt }>;
 
 export function aliasSelector(selector: string | undefined): string | undefined {
   return selector?.startsWith("@") === true ? selector : undefined;
@@ -50,7 +38,7 @@ function missing(operation: string, contract: string | undefined): string {
   return renderRefusal({ operation, contract: id, refusal: { kind: "contract-missing" } });
 }
 
-function actionFailure(name: string, failure: FailureProjection, input: VerbInput<VerbName>): string | undefined {
+function actionFailure(name: string, failure: FailureReceipt, input: VerbInput<VerbName>): string | undefined {
   if (name === "spawn" && failure.spawn !== undefined)
     return renderCallText(failure.spawn, spawnPresentation(input as VerbInput<"spawn">), failure.diagnostic);
   if (failure.frozenWorkdir !== undefined)
@@ -60,7 +48,7 @@ function actionFailure(name: string, failure: FailureProjection, input: VerbInpu
       "\n",
     );
   if (failure.kill !== undefined) {
-    const alias = name === "kill" ? aliasSelector((input as VerbInput<"kill">).akuma) : undefined;
+    const alias = name === "kill" ? aliasSelector((input as VerbInput<"kill">).selector) : undefined;
     return [
       `× ${name} failed`,
       ...failure.kill.map((member) => killResultText(member.id, member.outcome, alias)),
@@ -68,6 +56,10 @@ function actionFailure(name: string, failure: FailureProjection, input: VerbInpu
     ].join("\n");
   }
   return undefined;
+}
+
+function baseChainReason(reason: string | undefined): string[] {
+  return reason?.includes("base chain:") ? [`reason  ${reason}`] : [];
 }
 
 function akumaFailure(name: string, error: unknown, context: RenderVerbContext): string | undefined {
@@ -94,6 +86,7 @@ function akumaFailure(name: string, error: unknown, context: RenderVerbContext):
   if (name === "spawn" && isKeiyakuError(error, "akuma-name") && error.searched !== undefined) {
     const available = error.next === undefined ? undefined : formatNextCall(error.next, context);
     return renderStructuredRefusal("spawn", `${error.absent ? "Akuma not found" : error.reason} · ${error.akumaName}`, [
+      ...(error.absent ? baseChainReason(error.reason) : []),
       ...error.searched.map((path) => `searched  ${path}`),
       ...(available === undefined ? [] : [`available  ${available}`]),
     ]);
@@ -102,13 +95,11 @@ function akumaFailure(name: string, error: unknown, context: RenderVerbContext):
 }
 
 function thrown(name: string, error: unknown, context: RenderVerbContext, input: VerbInput<VerbName>): string {
-  const failure = context.failure ?? projectFailure(error);
+  const failure = context.failure ?? failureReceipt(error, name);
   const action = actionFailure(name, failure, input) ?? akumaFailure(name, error, context);
   if (action !== undefined) return action;
   if (isKeiyakuError(error, "usage")) return failure.diagnostic;
   if (name === "nuke" && error instanceof KeiyakuError && error.reset !== undefined) return renderNukeText(error.reset);
-  if (error instanceof KeiyakuError && error.outcome?.kind === "world")
-    return resetFailureLines(name, error.outcome, failure).join("\n");
   return `× ${name} failed\n  reason  ${safeText(failure.diagnostic)}`;
 }
 
@@ -122,7 +113,7 @@ function renderRegion(result: VerbOutput<"region">): string {
 function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, context: RenderVerbContext): string {
   const selectedAlias = input.selectors.length === 1 ? aliasSelector(input.selectors[0]) : undefined;
   const incomplete =
-    (context.disposition ?? classifyVerb("wait", input, { kind: "returned", value: result })) === "incomplete";
+    (context.disposition ?? classifyVerb("wait", { kind: "returned", value: result })) === "incomplete";
   const rows = result.members.map((member) => {
     if ("contract" in member) return contractWaitMemberText(member);
     const row = akumaWaitMemberText(member, selectedAlias);
@@ -208,7 +199,7 @@ function renderDebtVerb(name: DebtVerbName, input: VerbInput<DebtVerbName>, valu
       return renderDebtMutation("add", value as VerbOutput<"debt.add">);
     case "debt.update": {
       const query = input as VerbInput<"debt.update">;
-      return renderDebtUpdate(query.id, value as VerbOutput<"debt.update">);
+      return renderDebtUpdate(query.debt, value as VerbOutput<"debt.update">);
     }
     case "debt.doctor":
       return renderDoctor(value as VerbOutput<"debt.doctor">);
@@ -218,7 +209,7 @@ function renderDebtVerb(name: DebtVerbName, input: VerbInput<DebtVerbName>, valu
 }
 
 function renderKill(input: VerbInput<"kill">, value: VerbOutput<"kill">): string {
-  return renderKillText(value, aliasSelector(input.akuma));
+  return renderKillText(value, aliasSelector(input.selector));
 }
 
 function renderAkumaInput(
@@ -276,7 +267,7 @@ export function renderVerb<K extends VerbName>(
         name,
         input as VerbInput<ContractResultName>,
         completion as VerbCompletion<VerbOutput<ContractResultName>>,
-        context.disposition ?? classifyVerb(name, input, completion),
+        context.disposition ?? classifyVerb(name, completion),
         context,
       );
   }
@@ -335,56 +326,4 @@ export function renderVerb<K extends VerbName>(
     default:
       return renderDebtVerb(name, input as VerbInput<DebtVerbName>, value as VerbOutput<DebtVerbName>);
   }
-}
-
-/** Execute one model-facing tool call and project its answer exactly once for MCP and Pi. */
-export async function callModelTool(
-  name: VerbName,
-  args: Readonly<Record<string, unknown>> | undefined,
-  invocation: KeiyakuFor,
-  signal?: AbortSignal,
-) {
-  const { cwd, repo, ...business } = args ?? {};
-  const input = business as VerbInput<VerbName>;
-  let completion: VerbCompletion<VerbOutput<VerbName>>;
-  let recoveryCoordinates: RenderVerbContext["recoveryCoordinates"];
-  try {
-    const parsed = modelCoordinates(name).safeParse({
-      ...(cwd === undefined ? {} : { cwd }),
-      ...(repo === undefined ? {} : { repo }),
-    });
-    if (!parsed.success) throw usageError(parsed.error.message);
-    const coordinates = { ...parsed.data, cwd: resolve(invocation.cwd, parsed.data.cwd ?? ".") };
-    if (name === "wait") recoveryCoordinates = coordinates;
-    const value = await Keiyaku.for({ ...invocation, ...coordinates }).run(
-      name,
-      input,
-      signal === undefined ? {} : { signal },
-    );
-    completion = { kind: "returned", value };
-  } catch (error) {
-    completion = { kind: "threw", error };
-  }
-  const disposition = classifyVerb(name, input, completion);
-  const failure = completion.kind === "threw" ? projectFailure(completion.error) : undefined;
-  const actor = invocation.environment.KEIYAKU_ACTOR_ID;
-  const text = renderVerb(name, input, completion, {
-    surface: "mcp",
-    disposition,
-    ...(failure === undefined ? {} : { failure }),
-    ...(recoveryCoordinates === undefined ? {} : { recoveryCoordinates }),
-    columns: DEFAULT_CLI_COLUMNS,
-    color: false,
-    now: Date.now(),
-    ...(actor === undefined ? {} : { actor }),
-  });
-  const output = modelToolOutput(name, completion, disposition, failure?.spawn);
-  return {
-    content: [
-      { type: "text" as const, text: output.isError ? `${disposition}\n${text}` : text },
-      ...(failure === undefined ? [] : [{ type: "text" as const, text: JSON.stringify(failure) }]),
-    ],
-    ...output,
-    disposition,
-  };
 }

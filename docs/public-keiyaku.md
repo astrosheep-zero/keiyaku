@@ -60,8 +60,11 @@ transport does not change the failed disposition of a stopped Spawn.
 Serialization retains native discriminants, member observations, associations,
 and owner detail while excluding process-local capabilities. Guidance and Debt
 detail return complete unclipped text. Serialization supplies no new
-classification or authority. Runtime recovery guidance uses MCP calls in
-MCP syntax, derived from the same native recovery facts used by other surfaces.
+classification or authority. One failure receipt preserves the owner's failure
+category, classification, cause, and confirmed evidence. Model-facing text
+projects that receipt without duplicating it as a raw payload. Recovery uses the
+same native recovery facts across surfaces, preserving invocation coordinates
+in the applicable call syntax.
 An unsatisfied verification verdict is an answered negative, distinct from an
 operation failure, and is not a transport error. Published names are safe
 for model APIs and are the only callable transport names. Read-only annotations
@@ -76,14 +79,19 @@ delivery admission. Both return their existing native answers without an envelop
 and the selected mode supplies presentation context without becoming authority.
 
 Invocation Spawn confirms birth and any first input's submission. Ordinary
-Tell acknowledges durable admission; explicit Tell observation follows only that
-input's retained Turn. Kill confirms selected stops. Wait observes existing
-work; Ask admits structured input and observes its exact answer.
+Tell acknowledges durable admission; explicit Tell observation has a caller
+bound and follows only that input's retained Turn. Unbounded observation of
+existing work belongs to Wait. Kill confirms selected stops; Ask admits
+structured input and observes its exact answer.
 Standalone Akuma and Akumas SDK observation and hosting remain independent
 capabilities, not invocation conveniences.
 
 The invocation World is distinct from an explicitly selected Contract Repo:
-selecting a Repo never retargets the World. The facet adapts caller-supplied
+selecting a Repo never retargets the World. Every invocation face applies the
+same repository-selection rule before coordinate discovery: a Repo is required
+for Contract operations, optional for composite observation or association
+where it can contribute evidence, and refused for a selection that consumes
+only World authority. The facet adapts caller-supplied
 coordinates, Contract selection, and an optional host Owner supplied once as
 invocation identity. The identity is host context, never model business input.
 Construction validates and snapshots it synchronously, without reading product
@@ -131,21 +139,16 @@ variable so the caller can identify the competing declarations without disclosin
 their values.
 
 Debt invocation resolves the caller's World independently of a selected Repo.
-World-only Debt mutations and Akuma progress reports do not accept repository
-selection at the standalone transport edge.
 Every Debt catalogue covers that World's flat ledger. Creation alone
 establishes a missing World.
 Debt reads retain native absence and refusal distinctions, including prerequisite
 availability in complete detail; listing defaults to open work.
 
-Each list and addressed status operation selects one producing owner before
-observation. Omitted status selection requests the Kanshi active-work summary,
-even inside an active Contract appointment. Repo and World retain independent
-invocation scope; the actual enclosing Git worktree supplies appointment context,
-not the worktree named by a Repo override. Invocation identity does not narrow the
-summary. The Kanshi board and running-count observation remain separate reads.
-Supplied status selection asks for one complete Contract or Akuma identity or
-one named selector and never falls back to the summary. Named selection reuses the
+Each catalogue and addressed status operation selects one producing owner before
+observation. Repo and World retain independent invocation scope; the actual
+invoking Git worktree supplies appointment context, not the worktree named by a
+Repo override. Status requires one complete Contract or Akuma identity or one
+named selector; Kanshi is the separate unselected composite observation. Named selection reuses the
 Address authority and its cross-family collision judgment, freezing the resolved
 identity once before exact observation. Later alias movement cannot retarget that
 read. Exact selection consults no named authority; native exact-owner operations
@@ -211,7 +214,7 @@ satisfaction or report. Otherwise failed, canceled, missing, or unavailable
 members make it a failure. The same judgment governs classification at the
 invocation edges; an incomplete answer remains a normal transport result. This is a read, not a stream or a delivery guarantee; it creates no
 facts and does not depend on optional notification. Standalone completion waits
-are unchanged. Waiting is not a full status read or reported-change observation.
+are unchanged. Waiting is not a full status read.
 History selects one subject and either a bounded timeline page or one exact item.
 Both families share cursor direction and bounds while keeping native sequence,
 absence, retention, and failure meanings. Copyable page addresses open complete

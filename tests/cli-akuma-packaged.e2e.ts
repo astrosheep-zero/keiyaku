@@ -363,7 +363,7 @@ test(
         /^[ \t]*the answer$/mu,
         "the told answer stays whole in its own block",
       );
-      const waitedTell = await runPackagedCli(["-C", world, "tell", finisherId!, "--wait", "answer this too"], {
+      const waitedTell = await runPackagedCli(["-C", world, "tell", finisherId!, "--wait", "30s", "answer this too"], {
         cwd: world,
         env,
       });

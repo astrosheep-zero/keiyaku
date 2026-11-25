@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { harnessOwner } from "@astrosheep/square";
 import { registerKeiyakuStatus } from "./status.js";
 import { describeModelTools } from "../library/model-tools.js";
-import { callModelTool } from "../cli/render/verbs.js";
+import { callModelTool } from "../mcp/call.js";
 import { SERVER_DESCRIPTION } from "../mcp/description.js";
 
 function invocationContext(ctx: ExtensionContext) {

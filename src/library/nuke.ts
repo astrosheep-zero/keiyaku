@@ -12,10 +12,6 @@ import { validated } from "./outcome.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 
 type ResetOwner = "akuma" | "git" | "debt" | "world";
-export type ResetIssue =
-  | Readonly<{ kind: "reset-owner-stopped"; owner: ResetOwner; diagnostic: string }>
-  | Readonly<{ kind: "reset-residue"; diagnostic: string }>;
-export type ResetCounts = Readonly<{ refs: number; worktrees: number; debts: number }>;
 export type NukeInput = Readonly<{ world: WorldRoot; confirm?: string }>;
 type ResetRemovals = Readonly<{ refs?: number; worktrees?: number; debts?: number; akumas?: number }>;
 export type ResetReceipt =

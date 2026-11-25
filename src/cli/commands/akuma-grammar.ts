@@ -1,15 +1,9 @@
 import { CliUsageError, commandGuide, usageLine, type CliUsageGuide } from "../usage.js";
 import { scanArgs, type ScanFlagKind, type ScanSpec } from "../scan.js";
-import { parseDuration as decodeDuration } from "../../duration.js";
-import { parseAkumaAlias, parseAkumaGlob, parseReadableAkumaAlias, type AkumaAlias } from "../../identity/selector.js";
-import { canonicalDecimalSchema } from "../../history.js";
-import { parseAkumaId, parseExactHistorySelector } from "../../akuma/identity.js";
 
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
 
 export type AkumaPromptSource = Readonly<{ kind: "argument"; value: string }> | Readonly<{ kind: "stdin" }>;
-export type ReportCommand = Readonly<{ command: "report"; output: "text" | "json"; prompt: AkumaPromptSource }>;
-export type AkumaParseResult = CliRequest | ReportCommand;
 
 export type AkumaAction = keyof typeof AKUMA_COMMAND_SPECS;
 type FlagValue = string | true | readonly string[];
@@ -44,6 +38,7 @@ const AKUMA_COMMAND_SPECS = {
     flags: {
       contract: "value",
       alias: "value",
+      workdir: "value",
       bare: "boolean",
       json: "boolean",
     },
@@ -79,13 +74,13 @@ const AKUMA_COMMAND_SPECS = {
   tell: {
     arity: 1,
     stdin: true,
-    flags: { interrupt: "boolean", wait: "optional-value", json: "boolean" },
-    usage: "tell <aku/...|@name> [--interrupt] [--wait [<duration>]] (<prompt> | -)",
+    flags: { interrupt: "boolean", wait: "value", json: "boolean" },
+    usage: "tell <aku/...|@name> [--interrupt] [--wait <duration>] (<prompt> | -)",
     purpose: "Submit new orders to an Akuma.",
     details: [
       "Give <prompt> as one argument, or use - to read stdin.",
       "--interrupt admits the Tell and asks current work to yield; the Tell remains admitted even if yielding cannot be confirmed.",
-      "Returns durable admission without waiting for provider submission. --wait observes this Tell's exact outcome; a bare --wait has no time limit. Use -- before a duration-shaped prompt following a bare --wait.",
+      "Returns durable admission without waiting for provider submission. --wait observes this Tell's exact outcome up to the supplied bound; use wait for unbounded observation.",
     ].join("\n"),
   },
   ask: {
@@ -173,19 +168,10 @@ export function akumaUsageGuide(action: AkumaAction): CliUsageGuide {
 }
 
 /** The prompt is the only stdin reader. */
-function scanSpec(action: AkumaAction, spec: AkumaCommandSpec, fail: (message: string) => never): ScanSpec {
+function scanSpec(action: AkumaAction, spec: AkumaCommandSpec): ScanSpec {
   return {
     subject: action,
     flags: spec.flags,
-    ...(action === "tell"
-      ? {
-          acceptsOptionalValue(value: string) {
-            const duration = decodeDuration(value);
-            if (duration.kind === "overflow") fail("--wait duration exceeds the safe millisecond range");
-            return duration.kind === "parsed";
-          },
-        }
-      : {}),
     ...(spec.stdin ? { stdin: "prompt" } : {}),
     stdinRefusal: `stdin marker '-' is not valid for ${action}`,
     refused: { "-d": `option -d is not valid for ${action}` },
@@ -197,29 +183,10 @@ function stringFlag(value: FlagValue | undefined, diagnostic: string, fail: (mes
   return value as string;
 }
 
-function parseDuration(raw: FlagValue, option: string, fail: (message: string) => never): number {
-  if (typeof raw !== "string") fail(`${option} requires an integer duration with unit ms, s, m, or h`);
-  const duration = decodeDuration(raw);
-  if (duration.kind === "invalid") fail(`${option} requires an integer duration with unit ms, s, m, or h`);
-  if (duration.kind === "overflow") fail(`${option} duration exceeds the safe millisecond range`);
-  return duration.milliseconds;
-}
-
 function positiveIndex(raw: FlagValue, option: string, fail: (message: string) => never): number {
   if (typeof raw !== "string" || !/^[1-9][0-9]*$/u.test(raw)) fail(`${option} requires a positive integer`);
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) fail(`${option} exceeds the safe integer range`);
-  return value;
-}
-
-function validateSet(value: string, fail: (message: string) => never): string {
-  if (!value.startsWith("kei/") && value.includes("*")) {
-    try {
-      parseAkumaGlob(value);
-    } catch (error) {
-      fail(error instanceof Error ? error.message : `invalid Akuma glob: ${value}`);
-    }
-  }
   return value;
 }
 
@@ -231,13 +198,11 @@ function parseWait(
 ): VerbRequest<"wait"> {
   if (flags.any === true && flags.all === true) fail("wait --any and --all are mutually exclusive");
   const completion = flags.any === true ? ("any" as const) : flags.all === true ? ("all" as const) : undefined;
-  const selectors = rawSelectors.map((value) => validateSet(value, fail));
   const bound = flags.for === undefined ? undefined : stringFlag(flags.for, "--for requires a duration", fail);
-  if (bound !== undefined) parseDuration(bound, "--for", fail);
   return {
     name: "wait",
     input: {
-      selectors,
+      selectors: rawSelectors,
       ...(completion === undefined ? {} : { completion }),
       ...(bound === undefined ? {} : { for: bound }),
     },
@@ -265,15 +230,6 @@ function parseHistory(
   if (page.limit !== undefined && page.limit > 5_000) fail("--limit must be no greater than 5000");
   const id =
     flags.id === undefined ? undefined : stringFlag(flags.id, "history --id requires a nonblank historyId", fail);
-  if (
-    id !== undefined &&
-    (selector.startsWith("kei/")
-      ? !canonicalDecimalSchema.safeParse(id).success
-      : parseExactHistorySelector(id) === null)
-  )
-    fail(
-      "history --id requires a positive safe decimal integer for a Contract; Akumas also accept turn/<positive safe integer> or report/<positive safe integer>",
-    );
   return {
     name: "history",
     input: {
@@ -292,21 +248,14 @@ function parseAddressed(
   output: "text" | "json",
   fail: (message: string) => never,
 ): CliRequest {
-  if (action === "kill") return { name: action, input: { akuma: validateSet(rawSelectors[0]!, fail) }, output };
+  if (action === "kill") return { name: action, input: { selector: rawSelectors[0]! }, output };
   if (action === "wait") return parseWait(rawSelectors, flags, output, fail);
   if (action === "history") {
     const selector = rawSelectors[0]!;
-    if (selector.includes("*")) fail("history accepts one complete aku/..., @name, or kei/... selector");
     return parseHistory(selector, flags, output, fail);
   }
   const akuma = rawSelectors[0]!;
   if (action === "surveil" || action === "unsurveil") {
-    try {
-      if (akuma.startsWith("@")) parseReadableAkumaAlias(akuma);
-      else parseAkumaId(akuma);
-    } catch {
-      fail(`${action} accepts one complete aku/... or @name selector`);
-    }
     return { name: "surveil", input: { akuma, ...(action === "unsurveil" ? { off: true } : {}) }, output };
   }
   const at = stringFlag(flags.at, "fork requires --at <historyId>", fail);
@@ -349,11 +298,10 @@ function parseTell(
     ...(flags.interrupt === true ? { interrupt: true } : {}),
   };
   if (action === "tell") {
-    const wait = flags.wait === true || typeof flags.wait === "string" ? flags.wait : undefined;
+    const wait = typeof flags.wait === "string" ? flags.wait : undefined;
     return { name: action, input: { ...input, ...(wait === undefined ? {} : { wait }) }, acquire: { prompt }, output };
   }
   const wait = flags.wait === undefined ? undefined : stringFlag(flags.wait, "--wait requires a duration", fail);
-  if (wait !== undefined) parseDuration(wait, "--wait", fail);
   return {
     name: action,
     input: { ...input, ...(wait === undefined ? {} : { timeout: wait }) },
@@ -369,21 +317,15 @@ function parseSpawn(
   output: "text" | "json",
   fail: (message: string) => never,
 ): Extract<PendingRequest, { name: "spawn" }> {
-  let alias: AkumaAlias | undefined;
-  if (flags.alias !== undefined) {
-    try {
-      const name = stringFlag(flags.alias, "--alias requires a name", fail);
-      alias = parseAkumaAlias(name.startsWith("@") ? name : `@${name}`);
-    } catch (error) {
-      fail(error instanceof Error ? error.message : "invalid Akuma alias");
-    }
-  }
+  const name = flags.alias === undefined ? undefined : stringFlag(flags.alias, "--alias requires a name", fail);
+  const alias = name === undefined ? undefined : name.startsWith("@") ? name : `@${name}`;
   return {
     name: "spawn",
     input: {
       akumaName,
       ...(typeof flags.contract === "string" ? { contract: flags.contract } : {}),
       ...(alias === undefined ? {} : { alias }),
+      ...(typeof flags.workdir === "string" ? { workdir: flags.workdir } : {}),
       ...(flags.bare === true ? { bare: true } : {}),
     },
     acquire: { ...(prompt === undefined ? {} : { prompt }) },
@@ -396,15 +338,20 @@ function parseReport(
   stdin: boolean,
   output: "text" | "json",
   fail: (message: string) => never,
-): ReportCommand {
+): Extract<PendingRequest, { name: "report" }> {
   if (stdin ? positionals.length !== 0 : positionals.length !== 1)
     fail("report requires one text argument or stdin, not both");
   const value = positionals[0];
   if (value !== undefined && value.trim() === "") fail("report requires nonblank text");
-  return { command: "report", output, prompt: stdin ? { kind: "stdin" } : { kind: "argument", value: value! } };
+  return {
+    name: "report",
+    input: {},
+    output,
+    acquire: { prompt: stdin ? { kind: "stdin" } : { kind: "argument", value: value! } },
+  };
 }
 
-export function parseAkumaCommand(argv: readonly string[]): AkumaParseResult {
+export function parseAkumaCommand(argv: readonly string[]): CliRequest {
   const candidate = argv[0];
   if (!isAkumaAction(candidate)) throw new CliUsageError(`unknown command: ${candidate ?? ""}`);
   const action = candidate;
@@ -412,7 +359,7 @@ export function parseAkumaCommand(argv: readonly string[]): AkumaParseResult {
   const fail = (message: string): never => {
     throw new CliUsageError(message, akumaUsageGuide(action));
   };
-  const { flags, positionals, stdin } = scanArgs(argv, scanSpec(action, spec, fail), fail);
+  const { flags, positionals, stdin } = scanArgs(argv, scanSpec(action, spec), fail);
   const output = flags.json === true ? ("json" as const) : ("text" as const);
   if (action === "report") return parseReport(positionals, stdin !== undefined, output, fail);
   if (action === "spawn" || action === "tell" || action === "ask") {

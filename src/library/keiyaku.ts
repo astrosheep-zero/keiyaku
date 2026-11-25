@@ -1,5 +1,5 @@
 /** @architectureCompositionRoot */
-import { arcDocumentError, invocationCoordinates, usageError } from "./keiyaku-coordinates.js";
+import { arcDocumentError, invocationCoordinates, repoUse, usageError, type RepoUse } from "./keiyaku-coordinates.js";
 import { isKeiyakuError, errorCategory } from "../errors.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
@@ -36,8 +36,6 @@ import { validateArcMarkdown } from "./input.js";
 import { nukeKeiyaku } from "./nuke.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import * as debt from "./keiyaku-debt.js";
-import { validateAkumaName } from "../identity/normalize.js";
-import { parseSpawnAlias } from "../identity/selector.js";
 
 export type KeiyakuFor = Readonly<{
   cwd: string;
@@ -48,6 +46,7 @@ export type KeiyakuFor = Readonly<{
 }>;
 
 type ParsedInput<K extends VerbName> = z.output<(typeof verbs)[K]["input"]>;
+type EmptyVerb = { [K in VerbName]: {} extends VerbInput<K> ? K : never }[VerbName];
 
 /** Invocation composition captures caller coordinates, never ambient process state. */
 type VerbRequest = { [K in VerbName]: Readonly<{ name: K; input: ParsedInput<K> }> }[VerbName];
@@ -106,19 +105,24 @@ export class Keiyaku {
     )
       throw usageError("environment must be a string record");
     if (input.home !== undefined && typeof input.home !== "string") throw usageError("home must be a string");
-    if (input.repo !== undefined && typeof input.repo !== "string") throw usageError("repo must be a string");
+    if (input.repo !== undefined && (typeof input.repo !== "string" || !input.repo.trim()))
+      throw usageError("repo must be a nonblank string");
     return new Keiyaku(input);
   }
 
-  async run<K extends VerbName>(name: K, input: VerbInput<K>, run?: VerbRunFor<K>): Promise<VerbOutput<K>> {
+  run<K extends EmptyVerb>(name: K, input?: VerbInput<NoInfer<K>>, run?: VerbRunFor<K>): Promise<VerbOutput<K>>;
+  run<K extends VerbName>(name: K, input: VerbInput<NoInfer<K>>, run?: VerbRunFor<K>): Promise<VerbOutput<K>>;
+  async run<K extends VerbName>(name: K, input?: VerbInput<K>, run?: VerbRunFor<K>): Promise<VerbOutput<K>> {
     run?.signal?.throwIfAborted();
     let parsed: ParsedInput<K>;
     try {
-      parsed = verbs[name].input.parse(input) as ParsedInput<K>;
+      parsed = verbs[name].input.parse(input === undefined ? {} : input) as ParsedInput<K>;
     } catch (error) {
       if (error instanceof ZodError) throw usageError(error.message);
       throw error;
     }
+    if (this.#input.repo !== undefined && repoUse(name, parsed) === "none")
+      throw usageError(`repo has no consumer for ${name}`);
     const observe = run?.observe;
     const notify = (event: VerbProgress<K>): void => {
       try {
@@ -139,14 +143,14 @@ export class Keiyaku {
       const document = forkOf === undefined ? prepareContractTerms(terms!) : undefined;
       const { library, scope, composition } = await this.#keis();
       const destination = target === undefined ? {} : { target };
-      if (forkOf !== undefined) return await library.bind({ forkOf: this.#fullId(library, forkOf), ...destination });
+      if (forkOf !== undefined) return await library.bind({ forkOf, ...destination });
       return await bindKei(
         scope,
         {
           terms: terms!,
           ...destination,
           ...(debt === undefined ? {} : { debt }),
-          ...(after === undefined ? {} : { after: after.map((id) => this.#fullId(library, id)) }),
+          ...(after === undefined ? {} : { after }),
           ...(gates === undefined ? {} : { gates }),
         },
         createKeiHandle,
@@ -157,11 +161,7 @@ export class Keiyaku {
     amend: async ({ contract, ...input }) => {
       const { cwd, library } = await this.#keis();
       const id = await this.#resolve(library, contract, cwd);
-      const { after, ...rest } = input;
-      return await library.kei(id).amend({
-        ...rest,
-        ...(after === undefined ? {} : { after: after.map((value) => this.#fullId(library, value)) }),
-      });
+      return await library.kei(id).amend(input);
     },
     arc: async ({ contract, ...input }) => {
       const selected = await this.#selected(contract);
@@ -221,12 +221,8 @@ export class Keiyaku {
       return await library.reconcile({ ...input, contract: id });
     },
     spawn: async ({ prompt, contract, workdir, alias, ...input }, controls) => {
-      const at = await this.#coordinates(contract === undefined ? "none" : "required");
-      const selected =
-        contract === undefined ? undefined : Keis.of(at.repo!).kei(this.#fullId(Keis.of(at.repo!), contract));
-      // The spawn's own identity precedes the World it would establish.
-      validateAkumaName(input.akumaName);
-      const aliasName = parseSpawnAlias(alias);
+      const at = await this.#coordinates(repoUse("spawn", { contract }));
+      const selected = contract === undefined ? undefined : Keis.of(at.repo!).kei(contract);
       const cwd =
         workdir === undefined
           ? at.cwd
@@ -239,7 +235,7 @@ export class Keiyaku {
         {
           ...input,
           ...(prompt === undefined ? {} : { prompt }),
-          ...(aliasName === undefined ? {} : { alias: aliasName }),
+          ...(alias === undefined ? {} : { alias }),
           ...(selected === undefined ? {} : { contract: selected }),
           ...executionSignal(controls),
           settings: configuration,
@@ -250,12 +246,14 @@ export class Keiyaku {
         { path: world, cwd },
       );
     },
-    fork: async (input) => {
+    fork: async (input, controls) => {
       const { at, akumas } = await this.#akumas();
       const caller = await this.#caller();
       const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
+      controls.signal?.throwIfAborted();
       return await akumas.fork({
         ...input,
+        ...executionSignal(controls),
         ...(at.repo === undefined ? {} : { repo: at.repo }),
         ...(caller === undefined ? {} : { caller }),
         ...(initiator === undefined ? {} : { initiator }),
@@ -284,11 +282,11 @@ export class Keiyaku {
       if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
       return await surveilAkuma(at.world, akuma, owner, off === true, controls.signal);
     },
-    kill: async (input, controls) => {
-      const { at, akumas } = await this.#akumas();
+    kill: async ({ selector }, controls) => {
+      const { at, akumas } = await this.#akumas(repoUse("kill", { selector }));
       const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
       return await akumas.kill({
-        ...input,
+        akuma: selector,
         ...executionSignal(controls),
         ...(at.repo === undefined ? {} : { repo: at.repo }),
         ...(initiator === undefined ? {} : { initiator }),
@@ -297,7 +295,7 @@ export class Keiyaku {
     wait: async ({ selectors, for: bound, ...input }, controls) => {
       const hasContracts = selectors.some((selector) => selector.startsWith("kei/"));
       const contractOnly = selectors.every((selector) => selector.startsWith("kei/"));
-      const at = await this.#coordinates(hasContracts ? "required" : "optional", contractOnly);
+      const at = await this.#coordinates(repoUse("wait", { selectors }), contractOnly);
       if (hasContracts && at.repo === undefined) throw usageError("Contract wait requires a repository");
       if (!contractOnly && at.world === null) throw usageError("Akuma wait requires a World");
       return await waitInvocation({
@@ -319,13 +317,12 @@ export class Keiyaku {
         const at = await this.#coordinates("required");
         if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
         const library = Keis.of(at.repo);
-        return await library.kei(this.#fullId(library, selector)).history(item === undefined ? page : { item });
+        return await library.kei(contractId(selector)).history(item === undefined ? page : { item });
       }
-      const { at, akumas } = await this.#akumas();
+      const { akumas } = await this.#akumas("none");
       return await akumas.history({
         akuma: selector,
         ...(item === undefined ? page : item === "answer" ? { last: true } : { id: item }),
-        ...(at.repo === undefined ? {} : { repo: at.repo }),
       });
     },
     report: async (input, controls) => {
@@ -362,7 +359,7 @@ export class Keiyaku {
       return Kanshi.of({ world: at.world, ...(at.repo === undefined ? {} : { repo: at.repo }) }).board();
     },
     status: async ({ selector }) => {
-      const at = await this.#coordinates("optional");
+      const at = await this.#coordinates(repoUse("status", { selector }));
       const id = selector.startsWith("@")
         ? resolveNamedAddress({
             selector,
@@ -398,16 +395,16 @@ export class Keiyaku {
     ls: async (input) => {
       const bound = input.limit === undefined ? {} : { limit: input.limit };
       const lifecycle = input.lifecycle === undefined ? {} : { selection: input.lifecycle };
-      if (input.selector === "kei" || input.selector === "kei/" || input.selector === "kei/*") {
+      if (input.selector === "kei/") {
         const at = await this.#coordinates("required");
         return Keis.of(at.repo!).list({ ...bound, ...lifecycle });
       }
-      if (input.selector === "debt" || input.selector === "debt/" || input.selector === "debt/*")
+      if (input.selector === "debt/")
         return debt.debtLs(this.#input, {
           ...bound,
           ...lifecycle,
         });
-      if (input.selector === "aku" || input.selector === "aku/") {
+      if (input.selector === "aku/") {
         const at = await this.#coordinates("none");
         return Akumas.akumaNames({
           ...bound,
@@ -416,7 +413,7 @@ export class Keiyaku {
         });
       }
       const name = input.selector.split("/")[1]!;
-      const akumaName = name === "*" ? undefined : validateAkumaName(name);
+      const akumaName = name === "*" ? undefined : name;
       const { at, akumas } = await this.#akumas();
       const caller = await this.#resolveLsCaller(input.mine);
       return akumas.list({
@@ -476,7 +473,7 @@ export class Keiyaku {
     return (input: VerbInput<K> = empty!, run?: VerbRunFor<K>): Promise<VerbOutput<K>> => this.run(name, input, run);
   }
 
-  #coordinates(use: "none" | "optional" | "required", contractWait = false) {
+  #coordinates(use: RepoUse, contractWait = false) {
     return invocationCoordinates({ ...this.#input, use, contractWait });
   }
 
@@ -499,15 +496,6 @@ export class Keiyaku {
       scope: scopeForRepo(at.repo),
       composition,
     };
-  }
-
-  #fullId(library: Keis, value: string): ContractId {
-    try {
-      library.kei(value as ContractId);
-      return value as ContractId;
-    } catch (error) {
-      throw usageError(error instanceof Error ? error.message : String(error));
-    }
   }
 
   async #resolve(library: Keis, selector: string | undefined, cwd: string): Promise<ContractId> {
@@ -542,7 +530,7 @@ export class Keiyaku {
     return akumaCallerFromEnvironment(this.#input.environment, this.#input.identity?.owner);
   }
 
-  async #akumas(use: "optional" | "required" = "optional") {
+  async #akumas(use: RepoUse = "optional") {
     const at = await this.#coordinates(use);
     if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
     return { at, akumas: Akumas.of(at.world) };
@@ -557,12 +545,11 @@ export class Keiyaku {
     request: Extract<VerbRequest, { name: "tell" | "ask" }>,
     controls: KeiyakuRunOptions & Readonly<{ observe?: AskObserver }>,
   ) {
-    const { at, akumas } = await this.#akumas();
+    const { akumas } = await this.#akumas("none");
     const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
     const common = {
       ...controls,
       prompt: request.input.prompt,
-      ...(at.repo === undefined ? {} : { repo: at.repo }),
       ...(initiator === undefined ? {} : { initiator }),
     };
     if (request.name === "ask") {
@@ -577,8 +564,7 @@ export class Keiyaku {
     return akumas.tell({
       ...input,
       ...common,
-      ...(wait === undefined ? {} : { wait: true }),
-      ...(typeof wait === "string" ? { timeoutMs: observationTimeout(wait) } : {}),
+      ...(wait === undefined ? {} : { wait: true, timeoutMs: observationTimeout(wait) }),
     });
   }
 

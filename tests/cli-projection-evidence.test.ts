@@ -26,15 +26,20 @@ test("spawn preserves a definition failure instead of reporting a missing Akuma"
   const missing = await runCli(["spawn", "missing", "go"], runtime);
   assert.equal(missing.exit, 1);
   assert.match(missing.stdout, /reason  Akuma not found · missing/u);
-  assert.match(missing.stdout, /available  keiyaku ls aku\//u);
+  assert.ok(missing.stdout.includes(`available  keiyaku -C ${root} ls aku/`));
   const missingJson = await runCli(["spawn", "missing", "go", "--json"], runtime);
   assert.equal(missingJson.exit, 1);
   assert.deepEqual(JSON.parse(missingJson.stdout), {
-    kind: "refused",
-    diagnostic: "Akuma not found",
+    disposition: "refused",
+    category: "invalid-input",
+    diagnostic: "`missing` was not found",
+    causeClass: "KeiyakuError",
+    causeDiagnostic: "`missing` was not found",
+    code: "akuma-name",
     akumaName: "missing",
     searched: [join(realpathSync(root), ".keiyaku", "akumas", "missing.md"), join(definitions, "missing.md")],
-    available: "keiyaku ls aku/",
+    reason: "was not found",
+    absent: true,
     next: { verb: "ls", input: { selector: "aku/" } },
   });
   const invalid = await runCli(["spawn", "broken", "go"], runtime);
@@ -44,10 +49,16 @@ test("spawn preserves a definition failure instead of reporting a missing Akuma"
   const json = await runCli(["spawn", "broken", "go", "--json"], runtime);
   assert.equal(json.exit, 1);
   assert.deepEqual(JSON.parse(json.stdout), {
-    kind: "refused",
-    diagnostic: "is invalid: Akuma provider must be a nonblank string",
+    disposition: "refused",
+    category: "internal",
+    diagnostic: "`broken` is invalid: Akuma provider must be a nonblank string",
+    causeClass: "KeiyakuError",
+    causeDiagnostic: "`broken` is invalid: Akuma provider must be a nonblank string",
+    code: "akuma-name",
     akumaName: "broken",
     searched: [invalidPath],
+    reason: "is invalid: Akuma provider must be a nonblank string",
+    absent: false,
   });
 });
 

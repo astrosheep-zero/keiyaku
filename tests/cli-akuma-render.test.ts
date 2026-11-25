@@ -121,7 +121,7 @@ test("final Ask facts preserve exact native outcomes and historical wake failure
   ])
     assert.ok(final.includes(fact), final);
   assert.equal(
-    classifyVerb("ask", { akuma: SPECIMEN_ID, prompt: "go", schema: {} }, { kind: "returned", value: answered }),
+    classifyVerb("ask", { kind: "returned", value: answered }),
     "accepted",
   );
   for (const kind of ["deadline", "unanswered"] as const) {
@@ -174,7 +174,7 @@ test("Tell and kill keep exact control and plural evidence inside the action hie
     { id: parseAkumaId("aku/worker/5678abcd").id, outcome: "stop-admitted" },
   ]);
   const context = { columns: 100, color: false };
-  assert.equal(renderVerb("kill", { akuma: "aku/worker/*" }, { kind: "threw", error: stopped }, context), [
+  assert.equal(renderVerb("kill", { selector: "aku/worker/*" }, { kind: "threw", error: stopped }, context), [
     "× kill failed",
     "✓ killed aku/worker/1234abcd",
     "! stop admitted aku/worker/5678abcd",

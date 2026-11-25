@@ -1,19 +1,16 @@
-import { isKeiyakuError, errorCategory } from "../errors.js";
+import { errorCategory, isKeiyakuError } from "../errors.js";
 import { resolve } from "node:path";
 import { Keiyaku } from "../index.js";
-import { projectFailure, KeiyakuError } from "../library/outcome.js";
+import { failureReceipt, KeiyakuError } from "../library/outcome.js";
 import { classifyVerb, type VerbInput, type VerbName } from "../library/keiyaku-verbs.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
 import { acquireAkumaRequest, runAsk, runAkumaHistory } from "./commands/akuma.js";
 import { acquireContractRequest, runContractRequest } from "./commands/contract.js";
 import { installOutcome, installHarnesses, renderInstallText } from "./commands/install.js";
-import { runReport } from "./commands/report.js";
-import { runWhoami } from "./commands/whoami.js";
 import { resolveInvocationCoordinates } from "./coordinates.js";
 import { BindDraftError } from "./draft.js";
 import {
   assertExplicitRepoUse,
-  commandName,
   CliUsageError,
   usageGuideForCommand,
   type ParsedCommand,
@@ -24,7 +21,7 @@ import {
 import { createExecutionProgressRenderer } from "./render/execution-progress.js";
 import { renderVerb } from "./render/verbs.js";
 import { renderRefusal } from "./render/refusal.js";
-import { formatNextCall, safeText, type RecoveryCoordinates } from "./render/terminal.js";
+import { safeText, type RecoveryCoordinates } from "./render/terminal.js";
 import { cliExitCode, displayContext, emit, writeJson, writeStderr, writeStdout, type CliOutcome } from "./streams.js";
 import { isBlankInput, renderUsageMessage, usageAcceptanceLines } from "./usage.js";
 
@@ -85,14 +82,18 @@ function cliCancellation(signal: AbortSignal | undefined): Readonly<{ signal: Ab
 }
 
 // Acquisition may fail before the parsed input has all its required fields.
-function thrownCompletion(error: unknown, command: Exclude<ParsedCommand, { command: "install" }>) {
-  const name = ("name" in command ? command.name : command.command) as VerbName;
-  const input = ("input" in command ? command.input : {}) as VerbInput<VerbName>;
+function thrownCompletion(
+  error: unknown,
+  command: Exclude<ParsedCommand, { command: "install" }>,
+  recoveryCoordinates: RecoveryCoordinates,
+) {
+  const name = command.name;
+  const input = command.input as VerbInput<VerbName>;
   const completion = { kind: "threw", error } as const;
-  const outcome = classifyVerb(name, input, completion);
+  const outcome = classifyVerb(name, completion);
   return {
     outcome,
-    text: () => renderVerb(name, input, completion, { ...displayContext(), disposition: outcome }),
+    text: () => renderVerb(name, input, completion, { ...displayContext(), disposition: outcome, recoveryCoordinates }),
   };
 }
 
@@ -101,63 +102,32 @@ function writeBindDraftFailure(error: BindDraftError, command: ParsedCommand): C
     kind: "invalid-document" as const,
     diagnostic: error.original instanceof Error ? error.original.message : String(error.original),
   };
-  if (command.output === "json") writeJson({ kind: "refused", reason: refusal, draft: error.draft });
+  const receipt = failureReceipt(error.original, "bind");
+  if (command.output === "json") writeJson({ ...receipt, draft: error.draft });
   else writeStdout(renderRefusal({ operation: "bind", refusal }, error.draft));
-  return error.original instanceof CliUsageError ? "usage" : "refused";
+  return receipt.disposition;
 }
 
-function writeAkumaFailure(
-  error: KeiyakuError,
-  command: ParsedCommand,
-  shared: ReturnType<typeof thrownCompletion>,
-): CliOutcome {
-  if (command.output === "json")
-    writeStderr(error.code === "akuma-world-scope" ? JSON.stringify(error.refusal) : error.message);
-  else {
-    const guide = error.code === "akuma-observation" ? [] : usageAcceptanceLines(usageGuideForCommand(command));
-    writeStderr([shared.text(), ...guide].join("\n"));
-  }
-  return shared.outcome;
-}
-
-function writeArchetypeFailure(
-  error: KeiyakuError,
-  command: ParsedCommand,
-  shared: ReturnType<typeof thrownCompletion>,
-): CliOutcome {
-  const missing = error.absent;
-  if (command.output === "json") {
-    writeJson({
-      kind: "refused",
-      diagnostic: missing ? "Akuma not found" : error.reason,
-      akumaName: error.akumaName,
-      searched: error.searched,
-      ...(error.next === undefined ? {} : { available: formatNextCall(error.next), next: error.next }),
-    });
-  } else writeStdout([shared.text(), ...usageAcceptanceLines(usageGuideForCommand(command))].join("\n"));
-  return shared.outcome;
-}
-
-function writeFailure(error: unknown, command: ParsedCommand): CliOutcome {
+function writeFailure(error: unknown, command: ParsedCommand, recoveryCoordinates: RecoveryCoordinates): CliOutcome {
   if (error instanceof BindDraftError) return writeBindDraftFailure(error, command);
-  const shared =
-    "command" in command && command.command === "install"
-      ? {
-          outcome: errorCategory(error) === "invalid-input" ? ("usage" as const) : ("failed" as const),
-          text: () => `× install failed\n  reason  ${safeText(error instanceof Error ? error.message : String(error))}`,
-        }
-      : thrownCompletion(error, command);
-  if (
+  const shared = !("name" in command)
+    ? {
+        outcome: errorCategory(error) === "invalid-input" ? ("usage" as const) : ("failed" as const),
+        text: () => `× install failed\n  reason  ${safeText(error instanceof Error ? error.message : String(error))}`,
+      }
+    : thrownCompletion(error, command, recoveryCoordinates);
+  if (command.output === "json") writeJson(failureReceipt(error, "name" in command ? command.name : command.command));
+  else if (
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-address") ||
     isKeiyakuError(error, "akuma-world-scope") ||
     isKeiyakuError(error, "akuma-observation")
-  )
-    return writeAkumaFailure(error, command, shared);
-  if (isKeiyakuError(error, "akuma-name") && commandName(command) === "spawn")
-    return writeArchetypeFailure(error, command, shared);
-  if (command.output === "json") writeJson(projectFailure(error));
-  else if (error instanceof KeiyakuError && error.outcome !== undefined) writeStdout(shared.text());
+  ) {
+    const guide = isKeiyakuError(error, "akuma-observation") ? [] : usageAcceptanceLines(usageGuideForCommand(command));
+    writeStderr([shared.text(), ...guide].join("\n"));
+  } else if (isKeiyakuError(error, "akuma-name") && "name" in command && command.name === "spawn") {
+    writeStdout([shared.text(), ...usageAcceptanceLines(usageGuideForCommand(command))].join("\n"));
+  } else if (error instanceof KeiyakuError && error.outcome !== undefined) writeStdout(shared.text());
   else if (shared.outcome === "usage")
     writeStderr(
       renderUsageMessage(
@@ -206,12 +176,12 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
   const home = environment.KEIYAKU_HOME?.trim() || undefined;
   const cancellation = cliCancellation(input.signal);
   let progress: Promise<ExecutionProgressDriver> | undefined;
+  const recoveryCoordinates = {
+    cwd: resolve(input.cwd ?? process.cwd(), invocation.cwd ?? "."),
+    ...(invocation.repo === undefined ? {} : { repo: invocation.repo }),
+  };
   try {
     assertExplicitRepoUse(command, invocation.repo);
-    const recoveryCoordinates = {
-      cwd: resolve(input.cwd ?? process.cwd(), invocation.cwd ?? "."),
-      ...(invocation.repo === undefined ? {} : { repo: invocation.repo }),
-    };
     const runtime: CliRuntime = {
       environment,
       facet: Keiyaku.for({ ...recoveryCoordinates, environment, ...(home === undefined ? {} : { home }) }),
@@ -221,45 +191,24 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       signal: cancellation.signal,
       progress: () => (progress ??= writeExecutionProgress()),
     };
-    if ("command" in command) {
-      if (command.command === "install") {
-        const result = await installHarnesses(command.harnesses, environment);
-        return emit(command.output, result, () => renderInstallText(result), installOutcome(result));
-      }
-      if (command.command === "report") return await runReport(command, runtime);
-      if (command.command === "whoami") return await runWhoami(command, runtime);
+    if (!("name" in command)) {
+      const result = await installHarnesses(command.harnesses, environment);
+      return emit(command.output, result, () => renderInstallText(result), installOutcome(result));
     }
     const request: VerbRequest =
       "acquire" in command
         ? command.name === "debt.addDocument" || command.name === "debt.update"
           ? await acquireDebtRequest(command, runtime)
-          : command.name === "spawn" || command.name === "tell" || command.name === "ask"
-            ? await acquireAkumaRequest(command, invocation.workdir, runtime)
+          : command.name === "spawn" || command.name === "tell" || command.name === "ask" || command.name === "report"
+            ? await acquireAkumaRequest(command, runtime)
             : await acquireContractRequest(command, runtime)
         : command;
-    if (request.name === "wait") {
-      const value = await runtime.facet.run("wait", request.input, { signal: runtime.signal });
-      const completion = { kind: "returned", value } as const;
-      const disposition = classifyVerb("wait", request.input, completion);
-      emit(
-        request.output,
-        value,
-        () =>
-          renderVerb("wait", request.input, completion, {
-            ...displayContext(),
-            disposition,
-            recoveryCoordinates,
-          }),
-        disposition,
-      );
-      return disposition === "failed" ? 1 : cliExitCode(disposition);
-    }
     if (request.name === "ask") return await runAsk(request, runtime);
     if (request.name === "history" && !request.input.selector.startsWith("kei/"))
       return await runAkumaHistory(request, runtime);
     return await runContractRequest(request, runtime);
   } catch (error) {
-    return writeFailure(error, command);
+    return writeFailure(error, command, recoveryCoordinates);
   } finally {
     cancellation.close();
   }

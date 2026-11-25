@@ -90,6 +90,16 @@ test("CLI preserves malformed bind terms in the invocation directory without a R
   assert.doesNotMatch(result.stdout, /draft warning/u);
   const digest = createHash("sha256").update(markdown, "utf8").digest("hex");
   assert.equal(readFileSync(join(root, ".keiyaku", "draft", `bind-${digest}.md`), "utf8"), markdown);
+  const json = await runCli(["bind", "-", "--json"], {
+    cwd: root,
+    environment: {},
+    readStdin: async () => markdown,
+  });
+  const receipt = JSON.parse(json.stdout);
+  assert.equal(json.exit, cliExitCode(receipt.disposition));
+  assert.equal(receipt.disposition, "refused");
+  assert.match(receipt.diagnostic, /H1/u);
+  assert.ok(receipt.draft.path);
 });
 
 test("BindDraftError keeps the original failure when draft custody is a warning", async (context) => {

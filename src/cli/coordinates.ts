@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { invocationCoordinates, type InvocationCoordinates, usageError } from "../library/keiyaku-coordinates.js";
-import { commandRepoPolicy, type ParsedCommand } from "./parse.js";
+import { commandRepoUse, type ParsedCommand } from "./parse.js";
 
 export type CliCoordinates = InvocationCoordinates;
 
@@ -32,6 +32,6 @@ export async function resolveInvocationCoordinates(
     cwd,
     ...(invocation.repo === undefined ? {} : { repo: invocation.repo }),
     environment,
-    use: commandRepoPolicy(invocation.command).use,
+    use: commandRepoUse(invocation.command),
   });
 }

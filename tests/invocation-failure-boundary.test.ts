@@ -7,7 +7,7 @@ import { withGitShim } from "./support/git.js";
 import { KeiyakuError, Repo, Keis } from "../src/index.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { createKeiHandle } from "../src/library/kei.js";
-import { withOutcomeReceipt, projectFailure, failureReceipt, withSpawnFailureReceipt } from "../src/library/outcome.js";
+import { withOutcomeReceipt, failureReceipt, withSpawnFailureReceipt } from "../src/library/outcome.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { reconcileException } from "../src/library/reconcile.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
@@ -96,7 +96,7 @@ test("native review publications survive observer mutation and preserve independ
   assert.equal(conflict.category, "authority-corruption");
   assert.equal(conflict.cause, inner);
   assert.ok(conflict.outcome?.kind === "contract");
-  const projected = projectFailure(conflict);
+  const projected = failureReceipt(conflict);
   assert.equal(projected.causeClass, "KeiyakuError");
   assert.equal(projected.diagnostic, "conflicting invocation receipt");
   assert.deepEqual(conflict.outcome, expected);
@@ -113,7 +113,7 @@ test("exceptional evidence attachment preserves classification, owner evidence a
   assert.equal(wrapped.category, original.category);
   assert.equal(original.outcome, undefined);
   const receipt = failureReceipt(wrapped, "spawn");
-  assert.equal(receipt.disposition, classifyVerb("spawn", { akumaName: "missing" }, { kind: "threw", error: wrapped }));
+  assert.equal(receipt.disposition, classifyVerb("spawn", { kind: "threw", error: wrapped }));
   assert.equal(receipt.disposition, "refused");
   assert.deepEqual(receipt.next, original.next);
   assert.deepEqual(receipt.searched, original.searched);
@@ -231,7 +231,7 @@ test("a pre-admission finite read failure keeps its native cause without claimin
         assert.equal(error.outcome.contractId, id);
         assert.equal(error.outcome.admitted, undefined);
         assert.equal(error.outcome.errors, undefined);
-        assert.equal(classifyVerb("deliver", { contract: id }, { kind: "threw", error }), "failed");
+        assert.equal(classifyVerb("deliver", { kind: "threw", error }), "failed");
         return true;
       });
     },

@@ -18,7 +18,8 @@ test("the runtime maps the six process outcomes", () => {
 
 test("command family and leaf help expose executable usage and flags", () => {
   assert.match(renderRootHelp(), /^usage  keiyaku <command> \[options\]$/mu);
-  assert.match(renderRootHelp(), /--workdir <path>/u);
+  assert.doesNotMatch(renderRootHelp(), /--workdir <path>/u);
+  assert.match(renderRootHelp(), /75 incomplete/u);
   assert.match(renderRootHelp(), /--version/u);
   assert.match(renderDebtHelp("add"), /usage  keiyaku debt add/u);
   assert.match(renderAkumaHelp("tell"), /usage  keiyaku tell/u);

@@ -17,16 +17,32 @@ type TypedMethod<K extends VerbName> = K extends "debt.add"
       : K extends "debt.doctor"
         ? "debtDoctor"
         : K;
-type VerbParameters<K extends VerbName> =
-  K extends "bind"
-    ? [input: VerbInput<K>, run?: VerbRunFor<K> | undefined]
-    : {} extends VerbInput<K>
-      ? [input?: VerbInput<K> | undefined, run?: VerbRunFor<K> | undefined]
-      : [input: VerbInput<K>, run?: VerbRunFor<K> | undefined];
+type VerbParameters<K extends VerbName> = K extends "bind"
+  ? [input: VerbInput<K>, run?: VerbRunFor<K> | undefined]
+  : {} extends VerbInput<K>
+    ? [input?: VerbInput<K> | undefined, run?: VerbRunFor<K> | undefined]
+    : [input: VerbInput<K>, run?: VerbRunFor<K> | undefined];
 export type TypedVerbParity = Assert<
   {
     [K in VerbName]: Exact<Parameters<Keiyaku[TypedMethod<K>]>, VerbParameters<K>>;
   }[VerbName]
+>;
+export type RequiredBusinessInputsStayRequired = Assert<
+  Exact<
+    {
+      [K in
+        | "arc"
+        | "spawn"
+        | "fork"
+        | "tell"
+        | "ask"
+        | "kill"
+        | "history"
+        | "ls"
+        | "debt.update"]: {} extends VerbInput<K> ? K : never;
+    }["arc" | "spawn" | "fork" | "tell" | "ask" | "kill" | "history" | "ls" | "debt.update"],
+    never
+  >
 >;
 export type DebtCancellationIsExecution = Assert<
   Exact<
@@ -38,6 +54,54 @@ export type DebtCancellationIsExecution = Assert<
   >
 >;
 
+test("discovery admits canonical selections and pure owner input", async () => {
+  for (const selector of ["kei/", "debt/", "aku/", "aku/*", "aku/worker/*", "aku/猫/*"]) {
+    assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, true, selector);
+  }
+  for (const selector of ["kei", "kei/*", "debt", "aku", "aku/*/*", "aku/worker", "aku/Bad Name/*"]) {
+    assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
+  }
+  assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: true }).success, false);
+  assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: "30s" }).success, true);
+  assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "aku/worker/*" }).success, true);
+  assert.equal(Keiyaku.verbs.kill.input.safeParse({ akuma: "@worker" }).success, false);
+  assert.equal(
+    Keiyaku.verbs["debt.update"].input.safeParse({ debt: "debt/foo-12345678", state: "done" }).success,
+    true,
+  );
+  assert.equal(Keiyaku.verbs["debt.update"].input.safeParse({ id: "debt/foo-12345678", state: "done" }).success, false);
+
+  const facet = Keiyaku.for({ cwd: "/nonexistent-keiyaku-admission", environment: {} });
+  for (const [name, input] of [
+    ["bind", { forkOf: "@short" }],
+    ["bind", { terms: "x", gates: ["invalid gate"] }],
+    ["amend", { after: ["bad"] }],
+    ["spawn", { akumaName: "Bad Name" }],
+    ["spawn", { akumaName: "worker", alias: "Bad Name" }],
+    ["fork", { akuma: "@worker", at: "turn/0" }],
+    ["tell", { akuma: "bad", prompt: "hello" }],
+    ["kill", { selector: "aku/Bad/**" }],
+    ["history", { selector: "bad" }],
+    ["reconcile", { contract: "bad" }],
+    ["region", { contract: "bad" }],
+  ] as const) {
+    await assert.rejects(
+      facet.run(name, input as never),
+      (error: unknown) => isKeiyakuError(error, "usage") && !error.message.includes("invocation cwd"),
+      name,
+    );
+  }
+  const withRepo = Keiyaku.for({ cwd: "/nonexistent-keiyaku-admission", repo: "/also-missing", environment: {} });
+  await assert.rejects(
+    withRepo.run("tell", { akuma: "@worker", prompt: "hello" }),
+    (error: unknown) => isKeiyakuError(error, "usage") && error.message.includes("repo has no consumer"),
+  );
+  await assert.rejects(
+    withRepo.run("ls", { selector: "debt/" }),
+    (error: unknown) => isKeiyakuError(error, "usage") && error.message.includes("repo has no consumer"),
+  );
+});
+
 test("verb runner preserves native bind, show and review results", async (t) => {
   const home = temporaryDirectory(t, "keiyaku-verbs-home-");
   const repository = repositoryWithMain();
@@ -45,7 +109,7 @@ test("verb runner preserves native bind, show and review results", async (t) => 
   const bindInput = { terms: document(), target: null, gates: ["reviewed"] };
   assert.equal(Keiyaku.verbs.bind.input.safeParse(bindInput).success, true);
   const bound = accepted(await facet.bind(bindInput));
-  assert.equal(classifyVerb("bind", bindInput, { kind: "returned", value: bound }), "accepted");
+  assert.equal(classifyVerb("bind", { kind: "returned", value: bound }), "accepted");
   // Serializing the wire form cannot preserve the native handle's methods.
   const wire = JSON.parse(JSON.stringify(bound));
   assert.equal(typeof bound.kei.state, "function");
@@ -60,13 +124,15 @@ test("verb runner preserves native bind, show and review results", async (t) => 
   const guidance = await facet.run("show", showInput);
   assert.deepEqual(guidance, await bound.kei.guidance());
   assert.ok(guidance.kind === "present" && guidance.guidance.includes("Library verbs"));
-  assert.equal(classifyVerb("show", showInput, { kind: "returned", value: guidance }), "accepted");
+  assert.equal(classifyVerb("show", { kind: "returned", value: guidance }), "accepted");
 
   const contextual = Keiyaku.for({ cwd: bound.worktreePath, environment: {}, home });
   assert.deepEqual(await contextual.show(showInput), guidance);
   await assert.rejects(contextual.show({} as never), (error: unknown) => isKeiyakuError(error, "usage"));
   await assert.rejects(contextual.run("show", {} as never), (error: unknown) => isKeiyakuError(error, "usage"));
-  await assert.rejects((contextual.show as () => Promise<unknown>)(), (error: unknown) => isKeiyakuError(error, "usage"));
+  await assert.rejects((contextual.show as () => Promise<unknown>)(), (error: unknown) =>
+    isKeiyakuError(error, "usage"),
+  );
 
   const reviewInput = {
     contract: bound.contractId,
@@ -74,7 +140,7 @@ test("verb runner preserves native bind, show and review results", async (t) => 
     summary: "Reviewed the candidate changes",
   };
   const reviewed = accepted(await facet.run("review", reviewInput));
-  assert.equal(classifyVerb("review", reviewInput, { kind: "returned", value: reviewed }), "accepted");
+  assert.equal(classifyVerb("review", { kind: "returned", value: reviewed }), "accepted");
   const history = await bound.kei.history();
   assert.ok(history.kind === "contract");
   assert.ok(history.events.some((event) => event.kind === "attestation"));

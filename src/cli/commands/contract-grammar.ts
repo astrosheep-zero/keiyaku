@@ -1,8 +1,3 @@
-import { validateAkumaName } from "../../identity/normalize.js";
-import { parseAkumaId } from "../../akuma/identity.js";
-import { contractId } from "../../core/facts/types.js";
-import { parseReadableAkumaAlias } from "../../identity/selector.js";
-import { canonicalDebtId } from "../../debt/identity.js";
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
 import { CliUsageError, commandGuide } from "../usage.js";
 import { CONTRACT_COMMAND_SPECS, type ContractCommand } from "./contract-help.js";
@@ -24,10 +19,6 @@ export function refuse(command: ContractCommand, message: string): never {
   throw new CliUsageError(message, commandGuide(command, CONTRACT_COMMAND_SPECS[command].usage));
 }
 
-// The CLI restates the literal gate-word grammar its help prints; the corpus
-// pin in cli-parse.test.ts keeps this shape honest against the owner's gateWord.
-const GATE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
-
 function parseGateNames(parts: ContractTokens, command: "bind" | "amend"): readonly string[] | undefined {
   const value = optionalFlag(parts.flags, "gates");
   if (value === undefined) return undefined;
@@ -35,10 +26,6 @@ function parseGateNames(parts: ContractTokens, command: "bind" | "amend"): reado
   const names = value.split(",");
   if (names.some((name) => name.length === 0)) {
     refuse(command, '--gates requires comma-separated names or "" to clear gates');
-  }
-  const invalid = names.find((name) => !GATE_NAME_PATTERN.test(name));
-  if (invalid !== undefined) {
-    refuse(command, `--gates name must match ^[a-z][a-z0-9-]{0,63}$: ${invalid}`);
   }
   return names;
 }
@@ -173,9 +160,6 @@ function showSelector(parts: ContractTokens): string {
   if (parts.positionals.length > 1) refuse("show", "show accepts at most one selector");
   const selected = parts.positionals[0];
   if (selected === undefined) refuse("show", "show requires one explicit selector");
-  if (["aku/", "kei", "kei/", "kei/*"].includes(selected)) refuse("show", "show cannot select a category");
-  if (selected === "aku" || selected.startsWith("aku/")) refuse("show", "show cannot select an Akuma");
-  if (!selected.startsWith("@") && /[*?\[\]]/u.test(selected)) refuse("show", `unsupported show glob: ${selected}`);
   return selected;
 }
 
@@ -183,15 +167,6 @@ function parseStatus(parts: ContractTokens): VerbRequest<"status"> {
   if (parts.positionals.length > 1) refuse("status", "status accepts at most one complete identity or @name");
   const selector = parts.positionals[0];
   if (selector === undefined) refuse("status", "status requires one complete Contract or Akuma identity or @name");
-  if (/[*?\[\]]/u.test(selector)) refuse("status", `unsupported status glob: ${selector}`);
-  try {
-    if (selector.startsWith("@")) parseReadableAkumaAlias(selector);
-    else if (selector.startsWith("kei/")) contractId(selector);
-    else if (selector.startsWith("aku/")) parseAkumaId(selector);
-    else refuse("status", "status requires one complete Contract or Akuma identity or @name");
-  } catch (error) {
-    refuse("status", error instanceof Error ? error.message : String(error));
-  }
   return { name: "status", input: { selector }, output: parts.output };
 }
 
@@ -214,16 +189,13 @@ function listLimit(parts: ContractTokens): number | undefined {
   return limit === undefined ? undefined : Number(limit);
 }
 
-function validateInstanceCatalogue(selector: string): void {
-  const match = /^aku\/([^/]+)(?:\/\*|\/)?$/u.exec(selector);
-  if (match === null || (match[1] === "*" && selector === "aku/*/"))
-    refuse("ls", "ls requires a supported identity directory selector");
-  if (match[1] === "*") return;
-  try {
-    validateAkumaName(match[1]!);
-  } catch (error) {
-    refuse("ls", error instanceof Error ? error.message : String(error));
-  }
+function canonicalCatalogue(selector: string): string {
+  if (selector === "kei" || selector === "kei/*") return "kei/";
+  if (selector === "debt" || selector === "debt/*") return "debt/";
+  if (selector === "aku") return "aku/";
+  if (selector === "aku/*/*") return "aku/*";
+  if (/^aku\/[^/]+\/?$/u.test(selector) && selector !== "aku/*") return `${selector.replace(/\/$/u, "")}/*`;
+  return selector;
 }
 
 function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
@@ -239,11 +211,11 @@ function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
     refuse("ls", "--all and --settled select Contract, Debt, or Akuma-instance lifecycles only");
   if (["debt", "debt/", "debt/*", "kei", "kei/", "kei/*", "aku", "aku/"].includes(selector)) {
     if (mine) refuse("ls", "--mine selects Akuma instances only");
-  } else validateInstanceCatalogue(selector);
+  }
   return {
     name: "ls",
     input: {
-      selector,
+      selector: canonicalCatalogue(selector),
       ...bound,
       ...(mine ? { mine: true } : {}),
       ...(all ? { lifecycle: "all" } : settled ? { lifecycle: "settled" } : {}),
@@ -275,13 +247,6 @@ export function parseContractCommand(parts: ContractTokens): CliRequest {
     }
     case "show": {
       const selector = showSelector(parts);
-      if (selector.startsWith("debt/")) {
-        try {
-          canonicalDebtId(selector);
-        } catch (error) {
-          refuse("show", error instanceof Error ? error.message : String(error));
-        }
-      }
       return { name: "show", input: { selector }, output };
     }
     case "kanshi":

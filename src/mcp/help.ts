@@ -3,13 +3,13 @@ export const MCP_HELP = `keiyaku-mcp — standalone Keiyaku MCP server over stdi
 usage  keiyaku-mcp [--help]
 
 Each tool accepts coordinates and business fields as one object. World-only
-Debt mutations and report accept cwd; other tools accept cwd and repo.
-Kanshi has no business fields. Status summarizes active work without a selector;
-supply a complete Contract or Akuma identity or @name for exact status.
+operations accept cwd but not repo; composite operations accept repo only when
+the selected branch uses a Contract repository. Kanshi has no business fields.
+Status requires a complete Contract or Akuma identity or @name.
 Unknown fields and incompatible options are usage errors.
 Relative cwd is resolved from the server startup directory; repo independently
 selects the Contract repository. Tool results share
-Keiyaku's CLI text. Nine routing tools publish compact JSON decision facts;
+Keiyaku's CLI text. Routing tools publish native structured decision facts;
 other tools return text only. Show returns complete unclipped guidance or Debt
 detail. Native calls and CLI --json retain complete owner answers. Errors return text led by their
 classification. An unsatisfied verification verdict is a normal answer.

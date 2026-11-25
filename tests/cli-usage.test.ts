@@ -51,7 +51,7 @@ test("spawn rejects an invalid akuma name without establishing a World", async (
   const result = await captureOutput(() => main(["-C", root, "spawn", "!!!", "prompt"]));
   assert.equal(result.exit, 64);
   assert.equal(result.stdout, "");
-  assert.match(result.stderr, /Akuma name must be one normalized human identity segment/u);
+  assert.match(result.stderr, /invalid akumaName/u);
   assert.equal(existsSync(join(root, ".keiyaku")), false);
 });
 
@@ -61,7 +61,7 @@ test("spawn rejects an invalid Alias without establishing a World", async (conte
   const result = await captureOutput(() => main(["-C", root, "spawn", "worker", "--alias", "@!", "prompt"]));
   assert.equal(result.exit, 64);
   assert.equal(result.stdout, "");
-  assert.match(result.stderr, /Akuma alias name must be a normalized Akuma name/u);
+  assert.match(result.stderr, /invalid spawn alias/u);
   assert.equal(existsSync(join(root, ".keiyaku")), false);
 });
 

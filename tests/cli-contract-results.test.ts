@@ -88,7 +88,7 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
   assert.equal(preview.split("\n")[0], `deliver --dry-run accepted  ${id}`);
   assert.equal(
     exceptional.split("\n")[0],
-    `× deliver ${classifyVerb("deliver", { contract: id }, completion)}  ${id}`,
+    `× deliver ${classifyVerb("deliver", completion)}  ${id}`,
   );
   assert.ok(
     exceptional.includes(`  admitted deliver  ${candidate.slice(0, 7)} -> ${integration.slice(0, 7)}`),

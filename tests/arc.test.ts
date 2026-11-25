@@ -114,7 +114,9 @@ test("Arc CLI admits explicit chapters", async () => {
     kind?: string;
     contractId?: ContractId;
     chapter?: number;
-    reason?: Readonly<{ kind: string }>;
+    disposition?: string;
+    code?: string;
+    diagnostic?: string;
   }>;
 
   const command = (argv: readonly string[], source = "") =>
@@ -145,8 +147,10 @@ test("Arc CLI admits explicit chapters", async () => {
     body: "Any text before a section.\n\n## Delivery\nDone.\n",
   });
   const invalid = await command(["arc", contract, "-"], "#  \n");
-  assert.equal(invalid.value.kind, "refused");
-  assert.equal(invalid.value.reason?.kind, "invalid-document");
+  assert.equal(invalid.exit, 1, JSON.stringify(invalid.value));
+  assert.equal(invalid.value.disposition, "refused", JSON.stringify(invalid.value));
+  assert.equal(invalid.value.code, "arc-document");
+  assert.ok(invalid.value.diagnostic);
 });
 
 test("stored old-shape arc bytes normalize at decode and render as one chapter body", () => {

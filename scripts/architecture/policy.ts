@@ -195,19 +195,41 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     { source: "errors.ts", allow: [] },
     {
       source: "library/model-tools.ts",
-      allow: [any("library/keiyaku-verbs.ts"), runtime("protocol/result-leaves.ts", ["snapshotChangeSchema"])],
+      allow: [
+        any("library/keiyaku-verbs.ts"),
+        runtime("library/keiyaku-coordinates.ts", ["acceptsRepo"]),
+        runtime("protocol/result-leaves.ts", ["snapshotChangeSchema"]),
+      ],
+    },
+    {
+      source: "mcp/call.ts",
+      allow: [
+        any("library/keiyaku.ts"),
+        any("library/keiyaku-coordinates.ts", ["usageError"]),
+        any("library/keiyaku-verbs.ts"),
+        any("library/model-tools.ts"),
+        any("library/outcome.ts", ["failureReceipt"]),
+        any("cli/render/verbs.ts"),
+        any("cli/render/terminal.ts", ["DEFAULT_CLI_COLUMNS", "RecoveryCoordinates"]),
+      ],
     },
     {
       source: "mcp/**",
       allow: [
         any("mcp/**"),
-        any("library/keiyaku.ts"),
-        any("library/keiyaku-verbs.ts"),
-        any("library/model-tools.ts"),
-        any("library/outcome.ts", ["projectFailure"]),
-        any("cli/render/verbs.ts"),
-        any("cli/render/terminal.ts", ["DEFAULT_CLI_COLUMNS"]),
+        types("library/keiyaku-verbs.ts", ["VerbName"]),
+        any("library/model-tools.ts", ["describeModelTools"]),
         any("cli/version.ts", ["installedPackageVersion"]),
+      ],
+    },
+    {
+      source: "cli/render/verbs.ts",
+      allow: [
+        errorBase,
+        types("index.ts"),
+        any("library/keiyaku-verbs.ts"),
+        any("library/outcome.ts", ["KeiyakuError", "failureReceipt", "FailureReceipt"]),
+        any("cli/render/**"),
       ],
     },
     {
@@ -215,17 +237,14 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [
         errorBase,
         any("pi/**"),
+        types("library/keiyaku.ts", ["KeiyakuFor"]),
         any("kanshi/index.ts", ["Kanshi"]),
         any("library/repo.ts", ["Repo"]),
         any("world.ts", ["World"]),
         runtime("library/keiyaku-identity.ts", ["akumaCallerFromEnvironment"]),
-        any("library/keiyaku.ts"),
-        any("library/keiyaku-verbs.ts"),
         any("library/model-tools.ts"),
-        any("library/outcome.ts", ["projectFailure"]),
-        any("cli/render/verbs.ts"),
-        any("cli/render/terminal.ts", ["DEFAULT_CLI_COLUMNS"]),
         any("mcp/description.ts", ["SERVER_DESCRIPTION"]),
+        any("mcp/call.ts", ["callModelTool"]),
       ],
     },
     { source: "scripts/**", allow: [any("scripts/**")] },
@@ -450,7 +469,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     },
     {
       source: "library/outcome.ts",
-      allow: [...outcomeOwner.allow, types("library/nuke.ts", ["ResetCounts", "ResetIssue"])],
+      allow: [...outcomeOwner.allow],
     },
     {
       source: "library/invocation.ts",

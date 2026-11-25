@@ -149,7 +149,7 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
   assert.ok(enriched.kind === "contract");
   assert.equal(enriched.dispatches, undefined);
   assert.equal(
-    classifyVerb("history", { selector: bound.contractId }, { kind: "returned", value: enriched }),
+    classifyVerb("history", { kind: "returned", value: enriched }),
     "accepted",
   );
 

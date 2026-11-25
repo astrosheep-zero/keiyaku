@@ -55,9 +55,9 @@ test("named status resolves Contract shorthand and refuses Alias collisions", as
   assert.equal(selected.value.kind, "contract");
   const born = await bornLineageAkuma({ root: world, akumaName: "worker", draw: "a0000001", createdAt: "2026-08-09T00:00:00.000Z" });
   await moveAlias({ world, alias: parseAkumaAlias(name), akumaId: born.id });
-  const collision = await cliJson<{ kind: string; category: string; diagnostic: string }>(["-C", world, "status", name], { environment: {} });
+  const collision = await cliJson<{ disposition: string; category: string; diagnostic: string }>(["-C", world, "status", name], { environment: {} });
   assert.equal(collision.exit, 64, collision.stderr);
-  assert.equal(collision.value.kind, "failed");
+  assert.equal(collision.value.disposition, "usage");
   assert.equal(collision.value.category, "invalid-input");
   assert.match(collision.value.diagnostic, /ambiguous selector/u);
   // A failed Contract source cannot erase a readable Alias or pretend an unresolved name is absent.

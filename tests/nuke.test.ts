@@ -143,7 +143,7 @@ test("failed reset renders every error without claiming success", () => {
     assert.doesNotMatch(text, /✓ nuke/u);
     assert.match(text, /git: stopped/u);
     assert.match(text, /debt: stopped/u);
-    assert.equal(classifyVerb("nuke", {}, { kind: "returned", value: result }), retryable ? "retryable" : "failed");
+    assert.equal(classifyVerb("nuke", { kind: "returned", value: result }), retryable ? "retryable" : "failed");
   }
 });
 
@@ -299,7 +299,7 @@ test("confirmed nuke preserves recognized entries when stop cannot take custody"
       assert.equal(result.worktrees, undefined);
       assert.equal(result.debts, undefined);
       assert.deepEqual(result.errors, [`akuma: Akuma ${allocated.id} could not be stopped: unavailable`]);
-      assert.equal(classifyVerb("nuke", {}, { kind: "returned", value: result }), "retryable");
+      assert.equal(classifyVerb("nuke", { kind: "returned", value: result }), "retryable");
       assert.equal(refPresent(raw, "refs/heads/keiyaku-state"), true);
       assert.equal(refPresent(raw, "refs/keiyaku/delivery/nuke-managed"), true);
       assert.equal(existsSync(fixture.managedPath), true);
@@ -330,7 +330,7 @@ test("native reset returns a required partial stop after confirmed deletion and 
     assert.equal(result.refs, 1);
     assert.equal(result.worktrees, 0);
     assert.equal(result.debts, 1);
-    assert.equal(classifyVerb("nuke", {}, { kind: "returned", value: result }), "retryable");
+    assert.equal(classifyVerb("nuke", { kind: "returned", value: result }), "retryable");
     assert.deepEqual(result.errors, [`git: managed Place path has foreign custody: ${managedPath}`]);
     assert.deepEqual(await Debts.of(world).debt(debt.id).read(), { kind: "missing", id: debt.id });
     assert.equal(refPresent(raw, "refs/heads/keiyaku-state"), false);

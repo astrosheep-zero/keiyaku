@@ -122,6 +122,7 @@ export type ForkInput = Readonly<{
   repo?: Repo;
   caller?: AkumaCaller;
   initiator?: string;
+  signal?: AbortSignal;
 }>;
 
 function settingsOption(value: unknown): Settings | undefined {
@@ -509,7 +510,10 @@ export async function forkAkumas(
     "repo",
     "caller",
     "initiator",
+    "signal",
   ]);
+  const signal = optionalSignal(values.signal);
+  signal?.throwIfAborted();
   const bare = bareOption(values.bare);
   const caller = decodeAkumaCaller(values.caller);
   const initiator = values.initiator === undefined ? undefined : text(values.initiator, "initiator");
@@ -518,6 +522,7 @@ export async function forkAkumas(
   const { path, id: akuma } = await addressAkuma({ path: values.path, akuma: selector });
   const parent = selector === akuma ? {} : { parentAkumaId: akuma };
   const repository = values.repo === undefined ? undefined : scopeForRepo(values.repo);
+  signal?.throwIfAborted();
 
   const receipt = await new AkumaOwner(akuma, path).fork(
     {

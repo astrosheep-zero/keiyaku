@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptsRepo } from "./keiyaku-coordinates.js";
 import {
   verbDispositionIsError,
   verbs,
@@ -43,7 +44,6 @@ export function modelToolOutput(
     : { isError };
 }
 
-const NO_REPO_TOOLS = new Set<VerbName>(["debt.add", "debt.update", "report", "surveil"]);
 const excluded = new Set<VerbName>(["nuke", "settings", "debt.doctor", "debt.addDocument"]);
 
 const coordinates = {
@@ -51,20 +51,16 @@ const coordinates = {
     .string()
     .regex(/\S/u)
     .exactOptional()
-    .describe(
-      "Directory to use for this call; relative paths are relative to your current directory. Selects the World.",
-    ),
+    .describe("Invocation directory, relative to startup cwd; selects the World."),
   repo: z
     .string()
     .regex(/\S/u)
     .exactOptional()
-    .describe(
-      "Contract repository path (resolved from cwd when relative); selects the Contract repo without changing the World.",
-    ),
+    .describe("Contract repository path, relative to cwd; does not change the World."),
 };
 
 export function modelCoordinates(name: VerbName) {
-  return z.strictObject(NO_REPO_TOOLS.has(name) ? { cwd: coordinates.cwd } : coordinates);
+  return z.strictObject(acceptsRepo(name) ? coordinates : { cwd: coordinates.cwd });
 }
 
 /** Extend the authored strict business object without dropping pure refinements. */
@@ -107,7 +103,7 @@ export function modelJsonSchema(schema: z.ZodType, position: "input" | "output" 
 export function describeModelTools() {
   const entries = Object.entries(verbs).filter(([name]) => !excluded.has(name as VerbName));
   return entries.map(([name, entry]) => {
-    const schema = modelJsonSchema(modelInputSchema(entry.input, NO_REPO_TOOLS.has(name as VerbName)));
+    const schema = modelJsonSchema(modelInputSchema(entry.input, !acceptsRepo(name as VerbName)));
     const outputSchema = hasOutputSchema(name) ? modelJsonSchema(modelOutputSchemas[name], "output") : undefined;
     return {
       verb: name as VerbName,

@@ -18,8 +18,6 @@ import { compactDelivery } from "../protocol/result-leaves.js";
 import { verificationAdmissionOutcome, type VerificationCheck } from "../protocol/verify.js";
 import { publicationKey } from "../protocol/progress.js";
 
-import type { WorldRoot } from "../world.js";
-import type { ResetCounts, ResetIssue } from "./nuke.js";
 import { compactContinuationStop, type ContinuationReport } from "./continuation.js";
 import type { SpawnResult } from "./akuma-creation.js";
 export { KeiyakuError, errorCategory } from "../errors.js";
@@ -203,9 +201,6 @@ type PartialContractEnvelope = Readonly<{
   Diagnostics;
 type WorldFailureReceipt = Readonly<{
   kind: "world";
-  world?: WorldRoot;
-  removed?: Partial<ResetCounts>;
-  issues?: readonly ResetIssue[];
   contracts?: readonly import("./reconcile.js").RepoContractReconcileReport[];
 }>;
 export type PartialOutcomeEnvelope = PartialContractEnvelope | WorldFailureReceipt;
@@ -513,6 +508,15 @@ export function withSpawnFailureReceipt(reason: unknown, spawn: SpawnResult, sig
 export function classifyThrown(name: string | undefined, error: unknown): "refused" | "usage" | "failed" {
   if (name === "spawn" && error instanceof KeiyakuError && error.spawn?.kind === "failed") return "failed";
   if (
+    name === "bind" &&
+    error instanceof KeiyakuError &&
+    error.category === "invalid-input" &&
+    error.outcome === undefined &&
+    error.code === undefined &&
+    !isKeiyakuError(error.cause, "settings")
+  )
+    return "refused";
+  if (
     isKeiyakuError(error, "akuma-address") ||
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-workdir-missing") ||
@@ -547,7 +551,6 @@ type FailureDetails = Readonly<{
 export type FailureReceipt = FailureDetails &
   Readonly<{ disposition: ReturnType<typeof classifyThrown> }> &
   Pick<KeiyakuError, (typeof ownerKeys)[number]>;
-export type FailureProjection = FailureDetails & Readonly<{ kind: "failed" }>;
 
 function presentEvidence<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
   return Object.fromEntries(keys.flatMap((key) => (source[key] === undefined ? [] : [[key, source[key]]]))) as Pick<
@@ -571,14 +574,5 @@ export function failureReceipt(error: unknown, verb?: string): FailureReceipt {
     diagnostic: errorDiagnostic(error),
     ...(cause instanceof Error ? { causeClass: cause.name, causeDiagnostic: cause.message } : {}),
     ...(error instanceof KeiyakuError ? presentEvidence(error, [...retainedKeys, ...ownerKeys]) : {}),
-  };
-}
-
-/** Compatibility projection for adapters migrating to FailureReceipt. */
-export function projectFailure(error: unknown): FailureProjection {
-  const receipt = failureReceipt(error);
-  return {
-    kind: "failed",
-    ...presentEvidence(receipt, ["category", "diagnostic", "causeClass", "causeDiagnostic", ...retainedKeys]),
   };
 }

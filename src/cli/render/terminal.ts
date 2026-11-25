@@ -35,15 +35,27 @@ export function shellWord(value: string): string {
   return /^[a-zA-Z0-9_./:@-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
+function formatCatalogueCall(
+  call: Extract<RecoveryCall, { verb: "ls" }>,
+  surface: TextRenderContext["surface"],
+  recoveryCoordinates: RecoveryCoordinates | undefined,
+): string {
+  const cwd = recoveryCoordinates?.cwd;
+  if (surface !== "mcp") {
+    const prefix = cwd === undefined ? "keiyaku" : `keiyaku -C ${shellWord(cwd)}`;
+    return `${prefix} ls ${call.input.selector}`;
+  }
+  return `${call.verb} ${JSON.stringify({ ...(cwd === undefined ? {} : { cwd }), ...call.input })}`;
+}
+
 export function formatNextCall(
   call: RecoveryCall,
   { surface, recoveryCoordinates }: Pick<TextRenderContext, "surface" | "recoveryCoordinates"> = {},
 ): string | undefined {
-  if (call.verb === "ls") {
-    return surface === "mcp" ? `${call.verb} ${JSON.stringify(call.input)}` : `keiyaku ls ${call.input.selector}`;
-  }
+  if (call.verb === "ls") return formatCatalogueCall(call, surface, recoveryCoordinates);
   const { input } = call;
-  if (surface === "mcp" || recoveryCoordinates === undefined || input.contract === undefined) return undefined;
+  if (recoveryCoordinates === undefined || input.contract === undefined) return undefined;
+  if (surface === "mcp") return `${call.verb} ${JSON.stringify({ ...recoveryCoordinates, ...input })}`;
   const { cwd, repo } = recoveryCoordinates;
   const words = ["keiyaku", "-C", shellWord(cwd)];
   if (repo !== undefined) words.push("--repo", shellWord(repo));
@@ -80,8 +92,6 @@ export function gitShortStat(stat: GitShortStat): string {
   return parts.join(", ");
 }
 
-export type SemanticTone = "dim" | "attention" | "alert";
-
 /**
  * Compact age wording shared by catalog and kanshi renderers. A source later than the
  * observation is reported as `future`, so each surface chooses whether clock skew is
@@ -95,12 +105,6 @@ export function ageText(source: string, observedAt: string, future: "now" | "fut
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-}
-
-export function tone(value: string, kind: SemanticTone, color: boolean): string {
-  if (!color) return value;
-  const code = kind === "dim" ? 2 : kind === "attention" ? 33 : 31;
-  return `\u001b[${code}m${value}\u001b[0m`;
 }
 
 /** One machine kind as words; every receipt vocabulary spells kinds through this one rule. */

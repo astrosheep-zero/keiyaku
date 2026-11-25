@@ -1,4 +1,5 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
+import { repoUse } from "../library/keiyaku-coordinates.js";
 import {
   isDebtAction,
   parseDebtCommand,
@@ -13,7 +14,6 @@ import {
   renderAkumaHelp,
   renderAkumaRootRows,
   type AkumaAction,
-  type AkumaParseResult,
   type AkumaPromptSource,
 } from "./commands/akuma-grammar.js";
 import {
@@ -50,8 +50,8 @@ const ROOT_USAGE = [
   "      keiyaku <command> --help   shows that command's complete usage",
 ].join("\n");
 
-const INVOCATION_PATH_OPTIONS = new Set(["-C", "--cwd", "--repo", "--workdir"]);
-const WHOAMI_USAGE = "whoami [--json]";
+const INVOCATION_PATH_OPTIONS = new Set(["-C", "--cwd", "--repo"]);
+const WHOAMI_USAGE = "whoami [--repo <path>] [--json]";
 const WHOAMI_PURPOSE = "Observe self, current Turn initiator, and Akuma profile.";
 
 export function renderRootHelp(): string {
@@ -81,10 +81,9 @@ export function renderRootHelp(): string {
     "",
     "Global options:",
     "  -C, --cwd <path>    Set the invocation working directory.",
-    "  --repo <path>       Select the Git repository coordinate.",
-    "  --workdir <path>    Set the execution directory for spawn only.",
+    "  --repo <path>       Select the Git repository coordinate where applicable.",
     "",
-    "Outcomes:  exit 0 accepted · 1 refused · 2 retryable · 3 failed · 4 unsatisfied · 64 usage",
+    "Outcomes:  exit 0 accepted · 1 refused · 2 retryable · 3 failed · 4 unsatisfied · 64 usage · 75 incomplete",
   ].join("\n");
 }
 
@@ -116,8 +115,7 @@ export function renderHelp(coordinate: CliHelpCoordinate): string {
 }
 
 type RequestOutput = Readonly<{ output: "text" | "json" }>;
-export type CliVerb = Exclude<VerbName, "report" | "whoami">;
-export type VerbRequest<K extends CliVerb = CliVerb> = {
+export type VerbRequest<K extends VerbName = VerbName> = {
   [P in K]: RequestOutput & Readonly<{ name: P; input: VerbInput<P> }>;
 }[K];
 type DocumentBind = Extract<VerbInput<"bind">, { terms: string }>;
@@ -132,6 +130,7 @@ type Acquisitions = {
   };
   tell: { input: Omit<VerbInput<"tell">, "prompt">; acquire: { prompt: AkumaPromptSource } };
   ask: { input: Omit<VerbInput<"ask">, "prompt" | "schema">; acquire: { prompt: AkumaPromptSource; schema: string } };
+  report: { input: {}; acquire: { prompt: AkumaPromptSource } };
 };
 export type PendingRequest = {
   [K in keyof Acquisitions]: RequestOutput & Readonly<{ name: K }> & Readonly<Acquisitions[K]>;
@@ -142,12 +141,7 @@ export type DebtPendingRequest =
       Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "body">; acquire: { body: true } }>);
 export type CliRequest = VerbRequest | PendingRequest | DebtPendingRequest;
 
-export type ParsedWhoamiCommand = Readonly<{ command: "whoami"; output: "text" | "json" }>;
-export type ParsedCommand =
-  | CliRequest
-  | ParsedInstallCommand
-  | Extract<AkumaParseResult, { command: "report" }>
-  | ParsedWhoamiCommand;
+export type ParsedCommand = CliRequest | ParsedInstallCommand;
 
 export function commandName(command: ParsedCommand) {
   if (!("name" in command)) return command.command;
@@ -164,74 +158,12 @@ type CliHelpCoordinate =
   | Readonly<{ kind: "akuma"; action: AkumaAction }>;
 
 export type ParsedInvocation =
-  | Readonly<{ cwd?: string; repo?: string; workdir?: string; command: ParsedCommand }>
+  | Readonly<{ cwd?: string; repo?: string; command: ParsedCommand }>
   | Readonly<{ help: CliHelpCoordinate }>
   | Readonly<{ version: true }>;
 
-export function commandRepoPolicy(
-  command: ParsedCommand,
-): Readonly<{ use: "none" | "optional" | "required"; acceptsExplicit: boolean }> {
-  if (!("name" in command)) return { use: command.command === "whoami" ? "optional" : "none", acceptsExplicit: false };
-  switch (command.name) {
-    case "bind":
-    case "amend":
-    case "deliver":
-    case "verify":
-    case "review":
-    case "arc":
-    case "abandon":
-    case "reconcile":
-    case "region":
-      return { use: "required", acceptsExplicit: true };
-    case "show": {
-      const debt = command.input.selector.startsWith("debt/");
-      return { use: debt ? "none" : "required", acceptsExplicit: !debt };
-    }
-    case "ls":
-      return {
-        use: command.input.selector.startsWith("kei")
-          ? "required"
-          : command.input.selector === "aku" ||
-              command.input.selector === "aku/" ||
-              command.input.selector.startsWith("debt")
-            ? "none"
-            : "optional",
-        acceptsExplicit: false,
-      };
-    case "kanshi":
-    case "status":
-    case "tell":
-    case "ask":
-      return { use: "optional", acceptsExplicit: false };
-    case "history":
-      return {
-        use: command.input.selector.startsWith("kei/") ? "required" : "optional",
-        acceptsExplicit: command.input.selector.startsWith("kei/"),
-      };
-    case "fork":
-      return { use: "optional", acceptsExplicit: true };
-    case "wait": {
-      const contractSelector = command.input.selectors.some((selector) => selector.startsWith("kei/"));
-      return { use: contractSelector ? "required" : "optional", acceptsExplicit: contractSelector };
-    }
-    case "kill": {
-      const contractSelector = command.input.akuma.startsWith("kei/");
-      return { use: contractSelector ? "required" : "optional", acceptsExplicit: contractSelector };
-    }
-    case "spawn":
-      return {
-        use: command.input.contract === undefined ? "none" : "required",
-        acceptsExplicit: command.input.contract !== undefined,
-      };
-    case "debt.add":
-    case "debt.addDocument":
-    case "debt.update":
-    case "debt.doctor":
-    case "settings":
-    case "nuke":
-    case "surveil":
-      return { use: "none", acceptsExplicit: false };
-  }
+export function commandRepoUse(command: ParsedCommand) {
+  return "name" in command ? repoUse(command.name, command.input) : "none";
 }
 
 function refuseUnusedRepo(command: ParsedCommand): never {
@@ -240,7 +172,7 @@ function refuseUnusedRepo(command: ParsedCommand): never {
 }
 
 export function assertExplicitRepoUse(command: ParsedCommand, repo: string | undefined): void {
-  if (repo !== undefined && !commandRepoPolicy(command).acceptsExplicit) refuseUnusedRepo(command);
+  if (repo !== undefined && commandRepoUse(command) === "none") refuseUnusedRepo(command);
 }
 
 /** The contract surfaces' one scan spec: `-` carries the edge's own stdin input. */
@@ -288,10 +220,9 @@ function scanArgv(argv: readonly string[]): ContractTokens {
 
 function invocationOptions(
   argv: readonly string[],
-): Readonly<{ cwd?: string; repo?: string; workdir?: string; commandArgv: readonly string[] }> {
+): Readonly<{ cwd?: string; repo?: string; commandArgv: readonly string[] }> {
   let cwd: string | undefined;
   let repo: string | undefined;
-  let workdir: string | undefined;
   const commandArgv: string[] = [];
   let positionalOnly = false;
   for (let index = 0; index < argv.length; index += 1) {
@@ -308,15 +239,11 @@ function invocationOptions(
       if ((token === "-C" || token === "--cwd") && cwd !== undefined) {
         throw new CliUsageError("-C/--cwd may appear only once", ROOT_USAGE_GUIDE);
       }
-      if (token === "--workdir" && workdir !== undefined) {
-        throw new CliUsageError("--workdir may appear only once", ROOT_USAGE_GUIDE);
-      }
       const value = argv[index + 1];
       if (invalidInvocationPath(value)) {
         throw new CliUsageError(`${token} requires a path`, ROOT_USAGE_GUIDE);
       }
       if (token === "--repo") repo = value;
-      else if (token === "--workdir") workdir = value;
       else cwd = value;
       index += 1;
       continue;
@@ -326,7 +253,6 @@ function invocationOptions(
   return {
     ...(cwd === undefined ? {} : { cwd }),
     ...(repo === undefined ? {} : { repo }),
-    ...(workdir === undefined ? {} : { workdir }),
     commandArgv,
   };
 }
@@ -355,7 +281,7 @@ function helpCoordinate(argv: readonly string[]): CliHelpCoordinate | null {
   return { kind: "root" };
 }
 
-function parseWhoami(argv: readonly string[]): ParsedWhoamiCommand {
+function parseWhoami(argv: readonly string[]): VerbRequest<"whoami"> {
   const fail = (message: string): never => {
     throw new CliUsageError(message, commandGuide("whoami", WHOAMI_USAGE));
   };
@@ -365,7 +291,7 @@ function parseWhoami(argv: readonly string[]): ParsedWhoamiCommand {
     fail,
   );
   if (scanned.positionals.length > 0) fail("whoami accepts no arguments");
-  return { command: "whoami", output: scanned.flags.json === true ? "json" : "text" };
+  return { name: "whoami", input: {}, output: scanned.flags.json === true ? "json" : "text" };
 }
 
 export function parseArgv(argv: readonly string[]): ParsedInvocation {
@@ -382,13 +308,9 @@ export function parseArgv(argv: readonly string[]): ParsedInvocation {
     invocation.commandArgv[0] === "install" ? parseInstallCommand(invocation.commandArgv.slice(1)) : undefined;
   const akuma = isAkumaAction(invocation.commandArgv[0]) ? parseAkumaCommand(invocation.commandArgv) : undefined;
   const command = whoami ?? debt ?? akuma ?? install ?? parseContractCommand(scanArgv(invocation.commandArgv));
-  if (invocation.workdir !== undefined && commandName(command) !== "spawn") {
-    throw new CliUsageError(`option --workdir is not valid for ${commandName(command)}`, usageGuideForCommand(command));
-  }
   return {
     ...(invocation.cwd === undefined ? {} : { cwd: invocation.cwd }),
     ...(invocation.repo === undefined ? {} : { repo: invocation.repo }),
-    ...(invocation.workdir === undefined ? {} : { workdir: invocation.workdir }),
     command,
   };
 }
