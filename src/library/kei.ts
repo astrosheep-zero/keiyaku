@@ -107,7 +107,7 @@ import { readContractObservationAt, type ContractObservation } from "../protocol
 /** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
 type AmendConclusion = AmendOutcome | Readonly<{ kind: "unchanged"; contractId: ContractId }>;
 
-export type Guidance = Readonly<{ kind: "present"; guidance: string }> | Readonly<{ kind: "missing" }>;
+export type Guidance = Readonly<{ kind: "present"; guidance: string }> | Readonly<{ kind: "missing"; id: ContractId }>;
 
 const KEIYAKU_HANDLE = Symbol("Kei handle");
 
@@ -194,7 +194,9 @@ export class Kei {
     return await readContractValue(() =>
       withGitDecodeChannel(this.scope, async (channel) => {
         const state = await stateOperation({ scope: this.scope, channel, contractId: this.id });
-        return state === null ? { kind: "missing" } : { kind: "present", guidance: renderContractGuidance(state) };
+        return state === null
+          ? { kind: "missing", id: this.id }
+          : { kind: "present", guidance: renderContractGuidance(state) };
       }),
     );
   }
@@ -611,6 +613,7 @@ function journalRecord(
         ...historyTarget(coordinates.target),
         document: bound.document.bytes,
         gates: bound.gates,
+        requirements: bound.requirements,
         after: bound.after,
       };
     }
@@ -621,6 +624,7 @@ function journalRecord(
         ...historyTarget(entry.data.target),
         document: entry.data.document.bytes,
         gates: entry.data.gates,
+        requirements: entry.data.requirements,
         after: entry.data.after,
       };
     case "deliver": {

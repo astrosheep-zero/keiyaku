@@ -112,7 +112,7 @@ test("native Contract reads tag lawful absence while corrupt fork terms remain e
   const missing = Keis.of(repo).kei(contractId("kei/missing"));
   assert.equal(await missing.state(), null);
   assert.deepEqual(await missing.history(), { kind: "contract-missing", contractId: contractId("kei/missing") });
-  assert.deepEqual(await missing.guidance(), { kind: "missing" });
+  assert.deepEqual(await missing.guidance(), { kind: "missing", id: missing.id });
   assert.equal(await missing.delivery(), null);
   const source = await bind(repository);
   const id = present(await source.state()).id;

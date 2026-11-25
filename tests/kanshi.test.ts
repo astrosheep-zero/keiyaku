@@ -103,7 +103,7 @@ test("Kanshi captures immutable coordinates without observation and reads fresh 
   scope.world = null;
   scope.repo = null;
   assert.equal((await view.counts()).contracts, 0);
-  assert.deepEqual(await view.region(), { kind: "present" });
+  assert.deepEqual(await view.region(), { kind: "region-declarations" });
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [] }));
   const id = present(await bound.kei.state()).id;
   const debts = Debts.of(world);
@@ -244,21 +244,24 @@ test("World selects active Akumas before bounding and exposes native work under 
     await replacePrivateState(repository, new Map([["dispatch", "not a Dispatch tree\n"]]));
     const failed = worldReport(await view.board());
     assert.ok(!("kind" in failed.contracts) && !("kind" in failed.akumas) && !("kind" in failed.debts));
-    const boardLinks = failed.contracts.rows?.find(row => row.id === bound.contractId)?.associations;
-    assert.deepEqual(boardLinks?.[0], { kind: "debt", debtId: held.id });
-    const roster = boardLinks?.find(link => "kind" in link && link.kind === "unavailable" && link.source === "roster");
-    assert.ok(roster && "diagnostic" in roster && roster.diagnostic.length > 0);
+    const boardRow = failed.contracts.rows?.find(row => row.id === bound.contractId);
+    assert.equal(boardRow?.debt, held.id);
+    assert.equal(boardRow?.akumas, undefined);
+    assert.equal(failed.akumas.warnings?.length, 1);
+    assert.match(failed.akumas.warnings![0]!, /akuma association unavailable.*Dispatch/iu);
     const heldRow = "kind" in failed.debts ? undefined : failed.debts.rows?.find(row => row.id === held.id);
     assert.deepEqual(heldRow?.contract, {
       kind: "associated",
       contractId: bound.contractId,
     });
-    assert.deepEqual(contractReport(await view.contract(bound.contractId)).associations, boardLinks);
+    const exact = contractReport(await view.contract(bound.contractId));
+    assert.equal(exact.debt, held.id);
+    assert.deepEqual(exact.warnings, failed.akumas.warnings);
     const failedChild = failed.akumas.rows?.find(row => row.id === child);
     assert.deepEqual(failedChild?.contract, { kind: "unavailable" });
     assert.deepEqual(failedChild?.aliases, ["@watch"]);
     const failedText = renderKanshiText(failed, { columns: 100, color: false });
-    assert.match(failedText, /roster association unavailable/u);
+    assert.equal(failedText.match(/akuma association unavailable/gu)?.length, 1);
     assert.match(failedText, /contract association unavailable/u);
   } finally { for (const worker of workers) worker.holder.release(); }
 });
@@ -270,8 +273,11 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
   const { contracts } = await view.board();
   assert.ok(!("kind" in contracts));
   assert.equal(selected.id, contract.id);
-  assert.deepEqual(selected.associations, [{ kind: "debt", debtId }, { akumaId, aliases: ["@watch"] }]);
-  assert.deepEqual(contracts.rows?.find((row) => row.id === contract.id)?.associations, selected.associations);
+  assert.equal(selected.debt, debtId);
+  assert.deepEqual(selected.akumas, [{ id: akumaId, aliases: ["@watch"] }]);
+  const boardRow = contracts.rows?.find((row) => row.id === contract.id);
+  assert.equal(boardRow?.debt, selected.debt);
+  assert.deepEqual(boardRow?.akumas, selected.akumas);
   assert.match(renderKanshiText(selected, { columns: 100, color: false }), new RegExp(`holder  ${debtId}`, "u"));
   assert.match(renderKanshiText(selected, { columns: 60, color: false }), new RegExp(debtId, "u"));
 
@@ -280,12 +286,12 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
   const debtSelected = contractReport(await view.contract(contract.id));
   assert.ok(!("kind" in debtFailed.contracts) && !("kind" in debtFailed.akumas));
   assert.ok("kind" in debtFailed.debts && debtFailed.debts.kind === "failed");
-  assert.deepEqual(debtSelected.associations?.[0], { kind: "debt", debtId }, "the holder remains independent of Debt board failure");
-  assert.equal("issue" in debtSelected, false);
+  assert.equal(debtSelected.debt, debtId, "the holder remains independent of Debt board failure");
+  assert.equal(debtSelected.warnings, undefined);
   assert.equal(debtFailed.akumas.rows?.some((row) => row.id === akumaId), true);
   const debtText = renderKanshiText(debtFailed, { columns: 80, color: false });
   assert.equal(
-    (debtText.match(/debt\/bad · failed debt document must begin with YAML front matter/gu) ?? []).length,
+    (debtText.match(/debt\/bad · debt document must begin with YAML front matter/gu) ?? []).length,
     1,
   );
   rmSync(join(repository.path, ".keiyaku", "debts", "bad.md"));
@@ -307,10 +313,9 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
     world: await World.at(repository.path),
     repo: await Repo.at(repository.path),
   });
-  const report = worldReport(observation.report);
+  const report = worldReport(observation);
   assert.ok("kind" in report.contracts && report.contracts.kind === "failed");
   assert.match(report.contracts.diagnostic, /Git format is not current: meta\/format\.json/u);
-  assert.equal(observation.aliases.kind, "present");
   assert.ok(!("kind" in report.debts) && !("kind" in report.akumas));
 
   assert.equal(
@@ -327,6 +332,32 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
   const text = renderKanshiText(report, { columns: 100, color: false });
   assert.match(text, /contract association unavailable/u);
   assert.match(text, /@watch/u);
+});
+
+test("shared holder and Alias read failures retain their causes once across Contracts", async (t) => {
+  const { repository, contract, debtId, akumaId } = await populatedWorld(t);
+  const world = await World.at(repository.path);
+  const repo = await Repo.at(repository.path);
+  const peer = accepted(await Keis.of(repo).bind({ terms: document("Peer"), gates: [] }));
+  const view = Kanshi.of({ world, repo });
+  await replacePrivateState(repository, new Map([["settlement/task-holders", "invalid holder tree\n"]]));
+  writeFileSync(join(world, ".keiyaku", "akuma", "alias.json"), "invalid Alias\n");
+  const board = await view.board();
+  assert.ok(!("kind" in board.contracts) && !("kind" in board.debts) && !("kind" in board.akumas));
+  assert.deepEqual(new Set(board.contracts.rows?.map(row => row.id)), new Set([contract.id, peer.contractId]));
+  assert.deepEqual(board.debts.rows?.find(row => row.id === debtId)?.contract, { kind: "unavailable" });
+  assert.deepEqual(board.akumas.rows?.find(row => row.id === akumaId)?.contract, { kind: "associated", contractId: contract.id });
+  assert.equal(board.debts.warnings?.length, 1);
+  assert.match(board.debts.warnings![0]!, /holder association unavailable.*DebtHolder/iu);
+  assert.equal(board.akumas.warnings?.length, 1);
+  assert.match(board.akumas.warnings![0]!, /aliases unavailable.*invalid Alias/u);
+  const selected = contractReport(await view.contract(contract.id));
+  assert.deepEqual(selected.akumas, [{ id: akumaId }]);
+  assert.equal(selected.debt, undefined);
+  assert.deepEqual(selected.warnings, [...board.debts.warnings!, ...board.akumas.warnings!]);
+  const text = renderKanshiText(board);
+  assert.equal(text.match(/holder association unavailable/gu)?.length, 1);
+  assert.equal(text.match(/aliases unavailable/gu)?.length, 1);
 });
 
 test("exact target movement names only the owner-witnessed predecessor", async (t) => {
@@ -358,11 +389,8 @@ test("exact target movement names only the owner-witnessed predecessor", async (
   assert.equal(integration.predecessor, unchanged, "the admitted candidate integrated against the main head");
 
   const still = contractReport(await Kanshi.of({ world, repo }).contract(id));
-  assert.equal(
-    still.targetObservation,
-    undefined,
-    "an unchanged target is not drift merely because a candidate integrated against it",
-  );
+  assert.equal(still.targetHead, unchanged);
+  assert.equal(still.expectedTargetHead, unchanged);
   assert.doesNotMatch(renderKanshiText(still, { columns: 100, color: false }), /target moved/u);
 
   writeFileSync(join(repository.path, "advance.txt"), "advance\n");
@@ -371,14 +399,10 @@ test("exact target movement names only the owner-witnessed predecessor", async (
   const movedHead = repository.run(["rev-parse", "refs/heads/main"]).trim();
 
   const moved = contractReport(await Kanshi.of({ world, repo }).contract(id));
-  assert.deepEqual(moved.targetObservation, {
-    kind: "moved",
-    before: integration.predecessor,
-    after: movedHead,
-  });
-  assert.equal(moved.workspace.kind, "present");
-  assert.equal(moved.targetLag, 1);
-  assert.equal(moved.targetLagUnavailable, undefined);
+  assert.equal(moved.expectedTargetHead, integration.predecessor);
+  assert.equal(moved.targetHead, movedHead);
+  assert.equal(moved.worktreeState, "clean");
+  assert.equal(moved.targetBehind, 1);
   const movement = new RegExp(`^  target moved  ${integration.predecessor.slice(0, 7)} -> ${movedHead.slice(0, 7)}$`, "mu");
   assert.match(renderKanshiText(moved), movement);
 });
@@ -462,7 +486,7 @@ test("catalogue Alias failures survive empty and readable membership; source fai
   assert.equal(empty.rows, undefined);
   assert.ok(empty.aliasesError);
   const emptyReport = worldReport(await Kanshi.of({ world }).board());
-  assert.ok(!("kind" in emptyReport.akumas) && emptyReport.akumas.aliasesError);
+  assert.ok(!("kind" in emptyReport.akumas) && emptyReport.akumas.warnings?.length);
   assert.equal(emptyReport.akumas.rows, undefined, "an empty roster omits rows");
   const emptyText = renderKanshiText(emptyReport, { columns: 100, color: false });
   assert.match(emptyText, /^AKUMA$/mu);
@@ -474,7 +498,7 @@ test("catalogue Alias failures survive empty and readable membership; source fai
   assert.ok(nonempty.aliasesError);
   assert.equal(nonempty.rows![0]!.aliases, undefined);
   const readableReport = worldReport(await Kanshi.of({ world }).board());
-  assert.ok(!("kind" in readableReport.akumas) && readableReport.akumas.aliasesError);
+  assert.ok(!("kind" in readableReport.akumas) && readableReport.akumas.warnings?.length);
   assert.equal(readableReport.akumas.rows?.find(row => row.id === born)?.aliases, undefined);
   // The actual roster root is replaced with a file, making enumeration fail.
   const { akumaRunRoot } = await import("../src/akuma/identity.js");
@@ -485,7 +509,7 @@ test("catalogue Alias failures survive empty and readable membership; source fai
   const report = await Kanshi.of({ world }).board();
   assert.ok("kind" in report.akumas && report.akumas.kind === "failed");
   assert.match(report.akumas.diagnostic, /ENOTDIR/u);
-  assert.equal(report.akumas.aliasesError, nonempty.aliasesError);
+  assert.deepEqual(report.akumas.warnings, [`aliases unavailable: ${nonempty.aliasesError}`]);
   assert.deepEqual(report.contracts, { kind: "absent" });
   assert.deepEqual(report.debts, {});
   const text = renderKanshiText(report);

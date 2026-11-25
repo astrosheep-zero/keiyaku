@@ -1,22 +1,8 @@
-import { regionsOverlapWithRelation } from "../document/region.js";
+import { regionOverlap } from "../protocol/read/documents.js";
 import type { KanshiRegionSelection, RegionDeclaration, RegionOverlap, RegionRead } from "./report.js";
 
 function regionOverlaps(mine: readonly string[], declarations: readonly RegionDeclaration[]): readonly RegionOverlap[] {
-  return declarations.flatMap((declaration) => {
-    const pairs = regionsOverlapWithRelation(mine, declaration.patterns);
-    return pairs.length === 0
-      ? []
-      : [
-          {
-            contractId: declaration.id,
-            patterns: pairs.map(([minePattern, theirsPattern, relation]) => ({
-              mine: minePattern,
-              theirs: theirsPattern,
-              ...(relation === "same" ? {} : { relation }),
-            })),
-          },
-        ];
-  });
+  return declarations.flatMap(({ id, patterns }) => regionOverlap(id, mine, patterns));
 }
 
 export function selectRegion(
@@ -24,7 +10,7 @@ export function selectRegion(
 ): RegionRead {
   const { declarations, selection } = input;
   if (selection.kind === "declarations")
-    return { kind: "present", ...(declarations.length === 0 ? {} : { declarations }) };
+    return { kind: "region-declarations", ...(declarations.length === 0 ? {} : { declarations }) };
   if (selection.kind === "contract") {
     const declaration = declarations.find((value) => value.id === selection.contract);
     if (declaration === undefined) return { kind: "contract-missing", id: selection.contract };
@@ -32,8 +18,8 @@ export function selectRegion(
       declaration.patterns,
       declarations.filter((value) => value.id !== selection.contract),
     );
-    return { kind: "present", ...declaration, ...(overlaps.length === 0 ? {} : { overlaps }) };
+    return { kind: "contract-region", ...declaration, ...(overlaps.length === 0 ? {} : { overlaps }) };
   }
   const overlaps = regionOverlaps(selection.patterns, declarations);
-  return { kind: "present", ...(overlaps.length === 0 ? {} : { overlaps }) };
+  return { kind: "region-overlaps", ...(overlaps.length === 0 ? {} : { overlaps }) };
 }

@@ -110,8 +110,8 @@ test("CLI accepts native repository coordinate spellings through managed worktre
     assert.ok(result.value.contractId !== undefined);
     const observed = await Keis.of(await Repo.at(path)).kei(contractId(result.value.contractId)).observe();
     assert.equal(observed.kind, "contract");
-    const workspace = observed.workspace;
-    assert.ok(workspace.kind !== "unappointed" && "path" in workspace);
-    assert.equal(existsSync(workspace.path), true);
+    assert.notEqual(observed.worktreeState, "unappointed");
+    assert.ok(observed.worktree);
+    assert.equal(existsSync(observed.worktree), true);
   }
 });

@@ -1,10 +1,4 @@
-import type { KanshiStatusSummary } from "../../kanshi/counts.js";
-import type {
-  KanshiContractReport,
-  KanshiReport,
-  ContractKanshiDetail,
-  ObservationSection,
-} from "../../kanshi/report.js";
+import type { KanshiContractReport, KanshiReport, ContractKanshiDetail, BoardSection } from "../../kanshi/report.js";
 import {
   afterWording,
   displayGitId,
@@ -14,7 +8,6 @@ import {
   shortRequirementId,
   receiptAbbreviations,
   targetFacts,
-  workspaceState,
 } from "./contract-observation.js";
 import { DEFAULT_CLI_COLUMNS, previewLines, safeText, type TextRenderContext } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
@@ -27,49 +20,29 @@ function payload(label: string, text: string): readonly string[] {
 
 function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[] {
   const abbreviations = receiptAbbreviations(row);
-  const associations = row.associations ?? [];
-  const [holder = "none"] = associations.flatMap((link) => {
-    if ("debtId" in link) return [link.debtId];
-    return "kind" in link && link.source === "holder" ? [`unavailable · ${link.diagnostic}`] : [];
-  });
   const facts = [
-    `holder  ${holder}`,
-    ...(row.delivery === undefined
-      ? []
-      : [
-          `candidate  ${displayGitId(row.delivery.candidate, abbreviations)}`,
-          `integration result  ${displayGitId(row.delivery.integration, abbreviations)}`,
-        ]),
-    ...(row.gates ?? []).flatMap(gateRequirementFacts),
-    ...(row.after ?? []).map(afterWording),
-    ...(row.workspace.kind === "unappointed" ? [] : [`worktree  ${row.workspace.path}`]),
-    workspaceState(row.workspace),
+    ...(row.debt === undefined ? [] : [`holder  ${row.debt}`]),
+    ...(row.delivered === undefined ? [] : [`candidate  ${displayGitId(row.delivered, abbreviations)}`]),
+    ...(row.integration === undefined ? [] : [`integration result  ${displayGitId(row.integration, abbreviations)}`]),
+    ...(row.gateDetails ?? []).flatMap(gateRequirementFacts),
+    ...(row.blockedBy ?? []).map(afterWording),
+    ...(row.worktree === undefined ? [] : [`worktree  ${row.worktree}`]),
+    `workspace  ${row.worktreeState}`,
     ...targetFacts(row, abbreviations),
-    ...[mergeSummary(row.workspace)].filter((fact) => fact !== undefined),
-    ...(row.workspace.kind === "present" ? (row.workspace.merge ?? []).map((path) => `conflict  ${path}`) : []),
-    ...(row.issue === undefined
-      ? []
-      : [
-          row.issue.kind === "target-checkout-retained"
-            ? "checkout behind"
-            : `checkout unavailable · ${row.issue.diagnostic}`,
-        ]),
-    ...associations.flatMap((link) => {
-      if ("akumaId" in link) return [`akuma  ${link.akumaId} ${akumaLabel(link)}`.trimEnd()];
-      if (link.kind === "unavailable" && link.source !== "holder")
-        return [`${link.source === "roster" ? "akuma association" : "aliases"} unavailable · ${link.diagnostic}`];
-      return [];
-    }),
+    ...[mergeSummary(row.conflicts)].filter((fact) => fact !== undefined),
+    ...(row.conflicts ?? []).map((path) => `conflict  ${path}`),
+    ...(row.akumas ?? []).map(({ id, aliases }) =>
+      `akuma  ${id} ${akumaLabel(aliases === undefined ? {} : { aliases })}`.trimEnd(),
+    ),
+    ...(row.warnings ?? []).map((warning) => `! ${warning}`),
   ];
   return [
     `${safeText(row.id)} · ${lifecycleWord(row.phase)} · ${safeText(row.title ?? "title unavailable")}`,
     ...facts.map((fact) => `  ${safeText(fact)}`),
-    ...(row.gates ?? []).flatMap((gate) =>
-      gate.requirements.flatMap((requirement) =>
-        requirement.current.kind === "attested" && requirement.current.summary !== undefined
-          ? payload(`${shortRequirementId(gate.gate, requirement)} summary`, requirement.current.summary)
-          : [],
-      ),
+    ...(row.gateDetails ?? []).flatMap((requirement) =>
+      requirement.current.kind === "attested" && requirement.current.summary !== undefined
+        ? payload(`${shortRequirementId(requirement.gate, requirement)} summary`, requirement.current.summary)
+        : [],
     ),
     ...(row.abandonNote === undefined ? [] : payload("note", row.abandonNote)),
   ];
@@ -83,42 +56,24 @@ function renderSelectedContract(report: KanshiContractReport): readonly string[]
   return renderSelectedContractRow(report);
 }
 
-function countLine<Value extends object>(
+function boardBlock<Row>(
   label: string,
-  section: ObservationSection<Value>,
-  render: (value: Value) => string,
-): string {
-  if (!("kind" in section)) return `${label}  ${render(section)}`;
-  if (section.kind === "absent") return `${label}  absent`;
-  const { message, coordinate } = section.failure;
-  return `${label}  unavailable · ${safeText(coordinate === undefined ? message : `${coordinate} · ${message}`)}`;
-}
-
-export function renderStatusSummary(report: KanshiStatusSummary): string {
-  const lines = [
-    countLine("Contracts", report.contracts, ({ total, awaitingReview, conflicts }) => {
-      const facts = [`${total} active`, `${awaitingReview} awaiting review`];
-      const { known, unavailable } = conflicts;
-      if (unavailable === 0 || known > 0)
-        facts.push(`${known}${unavailable === 0 ? "" : " known"} conflict${known === 1 ? "" : "s"}`);
-      if (unavailable > 0) facts.push(`conflict evidence unavailable for ${unavailable}`);
-      return facts.join(" · ");
-    }),
-    countLine("Akumas", report.akumas, ({ total, byLife }) =>
-      [`${total} active`, ...Object.entries(byLife).map(([life, count]) => `${count} ${life}`)].join(" · "),
-    ),
-    countLine(
-      "Debts",
-      report.debts,
-      ({ total, ready, blocked }) => `${total} open · ${ready} ready · ${blocked} blocked`,
-    ),
-  ];
-  const current = report.currentContract;
-  if (current !== undefined) {
-    const state = current.state === "awaiting-review" ? "awaiting review" : current.state;
-    lines.push(`Current Contract  ${safeText(current.id)} · ${state}`);
+  section: BoardSection<Row>,
+  rowLines: (row: Row) => readonly string[],
+): readonly string[] {
+  const warnings = (section.warnings ?? []).map((warning) => `! ${safeText(warning)}`);
+  if ("kind" in section) {
+    if (section.kind === "absent") return [`${label} // absent`, ...warnings];
+    const diagnostic =
+      section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
+    return [`${label} // unavailable`, "", `! ${safeText(diagnostic)}`, ...warnings];
   }
-  return lines.join("\n");
+  const rows = section.rows ?? [];
+  const skipped =
+    section.skipped === undefined ? [] : [`! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
+  return rows.length === 0 && section.more === undefined && skipped.length === 0 && warnings.length === 0
+    ? []
+    : [label, "", ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
 }
 
 export function renderKanshiText(
@@ -126,35 +81,10 @@ export function renderKanshiText(
   context: TextRenderContext = { columns: DEFAULT_CLI_COLUMNS, color: false },
 ): string {
   if (!("contracts" in report)) return renderSelectedContract(report).join("\n");
-  const contracts = report.contracts;
-  const debts = report.debts;
   const blocks = [
-    "kind" in contracts
-      ? contracts.kind === "absent"
-        ? ["CONTRACTS // absent"]
-        : ["CONTRACTS // unavailable", "", `! ${safeText(contracts.diagnostic)}`]
-      : (contracts.rows ?? []).length === 0 && contracts.more !== true
-        ? []
-        : [
-            "CONTRACTS",
-            "",
-            ...(contracts.rows ?? []).flatMap((row) => contractRowLines(row, report.observedAt)),
-            ...(contracts.more === true ? ["…"] : []),
-          ],
+    boardBlock("CONTRACTS", report.contracts, contractRowLines),
     renderAkumaBoard(report.akumas, report.observedAt, context, false),
-    "kind" in debts
-      ? debts.kind === "absent"
-        ? ["DEBTS // absent"]
-        : [
-            "DEBTS // unavailable",
-            "",
-            `! ${safeText(
-              debts.coordinate === undefined ? debts.diagnostic : `${debts.coordinate} · failed ${debts.diagnostic}`,
-            )}`,
-          ]
-      : (debts.rows ?? []).length === 0 && debts.more !== true
-        ? []
-        : ["DEBTS", "", ...(debts.rows ?? []).flatMap(debtRowLines), ...(debts.more === true ? ["…"] : [])],
+    boardBlock("DEBTS", report.debts, debtRowLines),
   ].filter((block) => block.length > 0);
   return blocks.length === 0 ? "○ world empty" : blocks.map((block) => block.join("\n")).join("\n\n");
 }

@@ -1,11 +1,5 @@
-import type {
-  ContractAfterEdge,
-  ContractDetail,
-  ContractGateReport,
-  ContractSummary,
-} from "../../protocol/read/status.js";
+import type { ContractAfterEdge, ContractDetail, ContractGateReport } from "../../protocol/read/status.js";
 import type { RequirementProblem } from "../../protocol/completion.js";
-import type { ContractDetailWorkspace } from "../../protocol/read/status.js";
 
 const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/iu;
 const VERIFICATION_DIGEST = /^verification:sha256:([0-9a-f]{64})$/u;
@@ -36,36 +30,6 @@ export function lifecycleWord(phase: ContractDetail["phase"]): string {
   return phase === "claimed" ? "accepted" : phase;
 }
 
-/** Delivery presence and supplied gate verdicts, without another judgment. */
-export function progressStrip(row: Pick<ContractSummary, "delivered" | "gates">): string {
-  return [
-    `delivery ${row.delivered === true ? "present" : "absent"}`,
-    ...(row.gates ?? []).map(
-      ({ gate, current }) =>
-        `${gateDisplayName(gate)} ${current === "applicability-pending" ? "applicability pending" : current}`,
-    ),
-  ].join(" · ");
-}
-
-export function contractAttentionFacts(row: Pick<ContractSummary, "attention">): readonly string[] {
-  return (row.attention ?? []).map((issue) => {
-    switch (issue.kind) {
-      case "workspace-unavailable":
-        return "workspace unavailable";
-      case "workspace-unappointed":
-        return "workspace unappointed";
-      case "workspace-failed":
-        return `workspace unavailable · ${issue.diagnostic}`;
-      case "merge-in-progress":
-        return issue.conflicts === undefined ? "merge in progress" : `merge conflict (${issue.conflicts} paths)`;
-      case "target-behind":
-        return `target behind ${issue.behind}`;
-      case "target-unknown":
-        return "target lag unknown";
-    }
-  });
-}
-
 export function shortRequirementId(
   gate: string,
   requirement: Readonly<{ requirement?: string | undefined; index?: number | undefined }>,
@@ -91,9 +55,7 @@ export function compactRequirement(problem: RequirementProblem): string {
   return `${name} stale${changed === "" ? "" : ` (${changed} changed)`}`;
 }
 
-export function staleReasonFact(
-  reason: NonNullable<ContractGateReport["requirements"][number]["current"]["reason"]>,
-): string {
+export function staleReasonFact(reason: NonNullable<ContractGateReport["current"]["reason"]>): string {
   if (reason.kind === "snapshot-changed") {
     if (reason.previousSnapshot === undefined || reason.currentSnapshot === undefined) return "snapshot changed";
     const ids = abbreviateGitIds([reason.previousSnapshot, reason.currentSnapshot]);
@@ -105,19 +67,17 @@ export function staleReasonFact(
 }
 
 /** Currentness is supplied by the owner for every requirement; rendering never aggregates testimony. */
-export function gateRequirementFacts(report: ContractGateReport): readonly string[] {
-  return report.requirements.map((requirement) => {
-    const current = requirement.current;
-    const state =
-      current.kind === "attested"
-        ? `current · ${current.verdict}`
-        : current.kind === "applicability-pending"
-          ? `recorded ${current.priorVerdict} · applicability pending (no delivery)`
-          : current.kind;
-    const reason =
-      current.kind === "stale" && current.reason !== undefined ? ` · ${staleReasonFact(current.reason)}` : "";
-    return `${shortRequirementId(report.gate, requirement)} · ${state}${reason}`;
-  });
+export function gateRequirementFacts(requirement: ContractGateReport): readonly string[] {
+  const current = requirement.current;
+  const state =
+    current.kind === "attested"
+      ? `current · ${current.verdict}`
+      : current.kind === "applicability-pending"
+        ? `recorded ${current.priorVerdict} · applicability pending (no delivery)`
+        : current.kind;
+  const reason =
+    current.kind === "stale" && current.reason !== undefined ? ` · ${staleReasonFact(current.reason)}` : "";
+  return [`${shortRequirementId(requirement.gate, requirement)} · ${state}${reason}`];
 }
 
 /** Every unresolved prerequisite edge names the condition that still blocks the candidate. */
@@ -125,17 +85,11 @@ export function afterWording(edge: ContractAfterEdge): string {
   return `blocked by  ${edge.contractId} · ${edge.state}`;
 }
 
-export function mergeSummary(workspace: ContractDetailWorkspace): string | undefined {
-  if (workspace.kind !== "present" || workspace.merge === undefined) return undefined;
-  const count = workspace.merge.length;
-  return count > 0 ? `merge conflict in worktree (${count} paths)` : "merge in progress (resolution staged)";
-}
-
-export function workspaceState(workspace: ContractDetailWorkspace): string {
-  if (workspace.kind === "unappointed") return "workspace  unappointed";
-  if (workspace.kind === "unavailable") return "workspace  unavailable";
-  const counts = Object.entries(workspace.counts ?? {}).map(([name, count]) => `${name} ${count}`);
-  return counts.length === 0 ? "workspace  clean" : `workspace  dirty · ${counts.join(" · ")}`;
+export function mergeSummary(conflicts: readonly string[] | undefined): string | undefined {
+  if (conflicts === undefined) return undefined;
+  return conflicts.length > 0
+    ? `merge conflict in worktree (${conflicts.length} paths)`
+    : "merge in progress (resolution staged)";
 }
 
 function abbreviateGitIds(ids: readonly string[]): ReadonlyMap<string, string> {
@@ -163,21 +117,21 @@ export const receiptAbbreviations = (value: unknown): GitAbbreviations =>
  * that owner supplied the moved-from identity, never by comparing a head against a current candidate.
  */
 export function targetFacts(
-  row: Pick<ContractDetail, "target" | "targetObservation" | "targetLag" | "targetLagUnavailable">,
+  row: Pick<ContractDetail, "target" | "targetHead" | "expectedTargetHead" | "targetBehind">,
   abbreviations: ReadonlyMap<string, string>,
 ): readonly string[] {
-  const observation = row.targetObservation;
-  const lag = row.targetLag;
+  const { target, targetHead, expectedTargetHead, targetBehind } = row;
   return [
-    ...(row.target === undefined ? [] : [`target  ${shortBranchRef(row.target)}`]),
-    ...(observation?.kind === "moved" && observation.before !== undefined && observation.after !== undefined
+    ...(target === undefined ? [] : [`target  ${shortBranchRef(target)}`]),
+    ...(expectedTargetHead !== undefined && targetHead !== undefined && expectedTargetHead !== targetHead
       ? [
-          `target moved  ${displayGitId(observation.before, abbreviations)} -> ${displayGitId(observation.after, abbreviations)}`,
+          `target moved  ${displayGitId(expectedTargetHead, abbreviations)} -> ${displayGitId(targetHead, abbreviations)}`,
         ]
-      : observation?.kind === "unknown"
+      : target !== undefined && targetHead === undefined
         ? ["target observation unavailable"]
         : []),
-    ...(lag === undefined ? [] : [`target behind ${lag}`]),
-    ...(row.targetLagUnavailable ? ["target lag unknown"] : []),
+    ...(targetBehind === undefined
+      ? []
+      : [targetBehind === "unknown" ? "target lag unknown" : `target behind ${targetBehind}`]),
   ];
 }

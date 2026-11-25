@@ -20,7 +20,7 @@ class KanshiHandle {
   }
 
   async board(options: KanshiBoardOptions = {}): Promise<KanshiReport> {
-    return (await observeKanshi(this.#scope, options)).report;
+    return observeKanshi(this.#scope, options);
   }
 
   counts(options: KanshiCountsOptions = {}): Promise<KanshiCountsReport> {
@@ -32,7 +32,7 @@ class KanshiHandle {
   }
 
   async contract(id: ContractId): Promise<KanshiContractReport> {
-    return (await observeKanshi({ ...this.#scope, contract: contractId(id) })).report;
+    return observeKanshi({ ...this.#scope, contract: contractId(id) });
   }
 }
 
@@ -42,16 +42,16 @@ export const Kanshi = Object.freeze({
   },
 });
 
-export type { KanshiCountsOptions, KanshiCountsReport, KanshiStatusSummary } from "./counts.js";
+export type { KanshiCountsOptions, KanshiCountsReport } from "./counts.js";
 export type { KanshiBoardOptions, KanshiScopeInput } from "./read.js";
 export type {
   AkumaKanshiRow,
   ContractStatus,
   RegionResult,
   AkumaKanshiWorld,
-  ContractEndpointObservation,
-  ContractAssociation,
-  ContractKanshiBoard,
+  BoardSection,
+  Unavailable,
+  ContractKanshiRow,
   ContractKanshiDetail,
   KanshiContractReport,
   KanshiResult,
@@ -59,7 +59,6 @@ export type {
   ObservationSection,
   Section,
   DebtKanshiRow,
-  DebtKanshiWorld,
   KanshiRegionSelection,
   RegionDeclaration,
   RegionOverlap,

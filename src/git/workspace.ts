@@ -16,8 +16,6 @@ import {
 } from "./repository.js";
 import type { GitReadObservation } from "./read-observation.js";
 
-export type ContractWorkspaceLocation = Readonly<{ kind: "worktree"; path: string }>;
-
 const WORKTREE_DIRECTORY = [".keiyaku", "wt"] as const;
 
 type WorkspaceChanges = Readonly<{
@@ -77,28 +75,20 @@ async function workspaceRevision(
   }
 }
 
-/** Read the appointed linked index, not a containing checkout or a proposed merge. */
-export async function workspaceHasUnmergedPaths(repository: GitRepository, workspace: string): Promise<boolean> {
+/** Prove the appointed linked index, not a containing checkout. */
+async function linkedWorkspaceIndex(repository: GitRepository, workspace: string): Promise<string> {
   const admin = await worktreeGitDirectory(repository, workspace);
   if (dirname(admin) !== join(repository.commonDirectory, "worktrees") || (await realpath(workspace)) !== workspace)
     throw new Error(`Cannot prove linked Git worktree at ${workspace}`);
   const reverse = (await readFile(join(admin, "gitdir"), "utf8")).trim();
   if ((await realpath(resolve(admin, reverse))) !== join(workspace, ".git"))
     throw new Error(`Cannot prove linked Git worktree at ${workspace}`);
-  // Git reads a missing index as an empty one; that does not prove absence of conflicts.
-  const index = join(admin, "index");
+  return join(admin, "index");
+}
+
+async function requireWorkspaceIndex(index: string): Promise<void> {
+  // Git treats a missing index as empty; it is not evidence of a conflict-free workspace.
   if (!(await stat(index)).isFile()) throw new Error(`Cannot read linked Git index at ${index}`);
-  const unmerged = await executeGit(repository, [
-    "-C",
-    workspace,
-    `--git-dir=${admin}`,
-    "ls-files",
-    "--unmerged",
-    "-z",
-  ]);
-  if (unmerged.length > 0) return true;
-  if (!(await stat(index)).isFile()) throw new Error(`Cannot read linked Git index at ${index}`);
-  return false;
 }
 
 async function workspaceOperationState(
@@ -265,8 +255,6 @@ export async function unmergedWorkspacePaths(repository: GitRepository, workspac
   return (await workspaceStatus(repository, workspace)).unmergedPaths;
 }
 
-type WorkspaceChangeCounts = Extract<ContractWorkspaceObservation, { kind: "clean" | "dirty" }>["counts"];
-
 export type ConflictRecovery = Readonly<{
   materialize: Readonly<{ kind: "deliver"; materializeConflict: true; includeDirty: true }>;
   deliver: Readonly<{ kind: "deliver"; includeDirty: true }>;
@@ -279,49 +267,42 @@ export const conflictRecovery: ConflictRecovery = Object.freeze({
 
 export type WorktreeWorkspace = Readonly<{ kind: "worktree"; path: string }>;
 export type ContractWorkspaceObservation =
-  | Readonly<{
-      kind: "clean" | "dirty";
-      location: WorktreeWorkspace;
-      counts: Readonly<{ staged: number; unstaged: number; untracked: number; submodules: number }>;
-      merge: Readonly<{
-        head: SnapshotId;
-        unmergedPaths: readonly string[];
-        handoffBase?: SnapshotId;
-        recovery?: ConflictRecovery;
-      }> | null;
-    }>
-  | Readonly<{ kind: "unavailable"; location: WorktreeWorkspace }>
-  | Readonly<{ kind: "unappointed" }>
+  | Readonly<{ kind: "clean" | "dirty"; conflicts?: readonly string[] }>
+  | Readonly<{ kind: "unavailable" }>
   | Readonly<{ kind: "failed"; diagnostic: string }>;
 export type ContractTargetLag =
   | Readonly<{ kind: "none" }>
   | Readonly<{ kind: "unknown"; subject?: WorktreeWorkspace }>
   | Readonly<{ kind: "counted"; behind: number; subject?: WorktreeWorkspace }>;
 
-function countsOf(changes: WorkspaceChanges): WorkspaceChangeCounts {
-  return {
-    staged: changes.staged.length,
-    unstaged: changes.unstaged.length,
-    untracked: changes.untracked.length,
-    submodules: changes.submodules.length,
-  };
-}
-
 export async function observeWorkspace(
   repository: GitRepository,
-  location: ContractWorkspaceLocation,
   workspace: string,
 ): Promise<ContractWorkspaceObservation> {
+  let index: string;
+  try {
+    index = await linkedWorkspaceIndex(repository, workspace);
+    await requireWorkspaceIndex(index);
+  } catch (error) {
+    if (error instanceof GitPlumbingError) return { kind: "unavailable" };
+    return { kind: "failed", diagnostic: error instanceof Error ? error.message : String(error) };
+  }
   try {
     const status = await workspaceStatus(repository, workspace);
-    const counts = countsOf(status);
-    const dirty = counts.staged > 0 || counts.unstaged > 0 || counts.untracked > 0 || counts.submodules > 0;
     const head = await workspaceMergeHead(repository, workspace);
-    const merge = head === undefined ? null : { head, unmergedPaths: status.unmergedPaths };
-    return { kind: dirty ? "dirty" : "clean", location, counts, merge };
+    try {
+      await requireWorkspaceIndex(index);
+    } catch (error) {
+      return { kind: "failed", diagnostic: error instanceof Error ? error.message : String(error) };
+    }
+    const dirty = Object.values(status).some((paths) => paths.length > 0);
+    return {
+      kind: dirty ? "dirty" : "clean",
+      ...(head === undefined && status.unmergedPaths.length === 0 ? {} : { conflicts: status.unmergedPaths }),
+    };
   } catch (error) {
     if (!(error instanceof GitPlumbingError)) throw error;
-    return { kind: "unavailable", location };
+    return { kind: "unavailable" };
   }
 }
 

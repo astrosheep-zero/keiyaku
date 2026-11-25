@@ -62,7 +62,7 @@ test("show preserves native absence", async (t) => {
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   const json = await cliJson(["-C", repository.path, "show", "kei/missing"], { environment: {} });
   assert.equal(json.exit, 1);
-  assert.deepEqual(json.value, { kind: "missing" });
+  assert.deepEqual(json.value, { kind: "missing", id: "kei/missing" });
 });
 
 test("CLI ask returns the exact parsed JSON on stdout", { timeout: 60_000 }, async (t) => {

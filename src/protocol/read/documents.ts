@@ -1,3 +1,4 @@
+import { regionsOverlapWithRelation } from "../../document/region.js";
 import { observeActiveContractWorld } from "../../git/observe.js";
 import type { GitReadObservation } from "../../git/read-observation.js";
 import type { ContractId } from "../../core/facts/types.js";
@@ -19,4 +20,21 @@ export async function readDocuments(observation: GitReadObservation): Promise<re
     });
   }
   return documents;
+}
+
+/** Project one peer's matching pattern pairs, keeping the native relationship. */
+export function regionOverlap(contractId: ContractId, mine: readonly string[], theirs: readonly string[]) {
+  const pairs = regionsOverlapWithRelation(mine, theirs);
+  return pairs.length === 0
+    ? []
+    : [
+        {
+          contractId,
+          patterns: pairs.map(([mine, theirs, relation]) => ({
+            mine,
+            theirs,
+            ...(relation === "same" ? {} : { relation }),
+          })),
+        },
+      ];
 }

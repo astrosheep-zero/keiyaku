@@ -10,53 +10,37 @@ import type { RegionOverlap } from "../library/region.js";
 import type { ContractId } from "../core/facts/types.js";
 export type { CurrentPhysicalIssue } from "../protocol/read/observation.js";
 
-const absent = z
-  .strictObject({ kind: z.literal("absent") })
-  .readonly()
-  .meta({ id: "sectionAbsent" });
-const sectionFailure = z
-  .strictObject({
-    kind: z.literal("failed"),
-    failure: z.strictObject({ message: z.string(), coordinate: z.string().exactOptional() }).readonly(),
-  })
-  .readonly()
-  .meta({ id: "sectionFailure" });
-export function observationSectionSchema<S extends z.ZodType>(value: S) {
-  return z.union([value, absent, sectionFailure]);
-}
-type SectionFailure = Readonly<{
-  kind: "failed";
-  failure: Readonly<{ message: string; coordinate?: string }>;
-}>;
-export type ObservationSection<Value> = Value | Readonly<{ kind: "absent" }> | SectionFailure;
-/** Internal independent authority observations, before board composition. */
-export type Section<Value> = ObservationSection<Readonly<{ kind: "present"; value: Value }>>;
-export type ContractEndpointObservation = "active" | "terminal" | "missing" | "unavailable";
-export type BoardSection<Value> =
+// Native count and association producers retain their own observation boundary.
+export type ObservationSection<Value> =
   | Value
   | Readonly<{ kind: "absent" }>
-  | Readonly<{ kind: "failed"; diagnostic: string }>;
-export type DebtSection<Value> =
-  | Value
+  | Readonly<{
+      kind: "failed";
+      failure: Readonly<{ message: string; coordinate?: string }>;
+    }>;
+export type Section<Value> = ObservationSection<Readonly<{ kind: "present"; value: Value }>>;
+export type Unavailable =
   | Readonly<{ kind: "absent" }>
   | Readonly<{ kind: "failed"; diagnostic: string; coordinate?: string }>;
+export type BoardSection<Row> = Readonly<{ warnings?: readonly string[] }> &
+  (Readonly<{ rows?: readonly Row[]; more?: true; skipped?: number }> | Unavailable);
 export type Association = Readonly<{ kind: "associated"; contractId: ContractId }> | Readonly<{ kind: "unavailable" }>;
-const contractAssociationSchema = z
-  .strictObject({
-    kind: z.enum(["debt", "unavailable"]).exactOptional(),
-    debtId: debtIdSchema.exactOptional(),
-    akumaId: akumaCatalogueRowSchema.unwrap().shape.id.exactOptional(),
-    aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
-    source: z.enum(["holder", "roster", "aliases"]).exactOptional(),
-    diagnostic: z.string().exactOptional(),
-  })
-  .readonly();
-const contractAssociations = z.array(contractAssociationSchema).min(1).readonly().exactOptional();
-export type ContractAssociation = z.output<typeof contractAssociationSchema>;
-export const contractNormalStatusSchema = contractDetailSchema
-  .unwrap()
-  .extend({ associations: contractAssociations })
-  .readonly();
+const contractLinksSchema = z.strictObject({
+  debt: debtIdSchema.exactOptional(),
+  akumas: z
+    .array(
+      z
+        .strictObject({
+          id: akumaCatalogueRowSchema.unwrap().shape.id,
+          aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
+        })
+        .readonly(),
+    )
+    .min(1)
+    .readonly()
+    .exactOptional(),
+});
+export const contractNormalStatusSchema = contractDetailSchema.unwrap().extend(contractLinksSchema.shape).readonly();
 export type ContractKanshiDetail = z.output<typeof contractNormalStatusSchema>;
 export type ContractStatus =
   | ContractKanshiDetail
@@ -64,11 +48,8 @@ export type ContractStatus =
   | Readonly<{ kind: "contract-missing"; id: ContractId }>;
 // Standalone Kanshi can be constructed without a Repo; the invocation Contract read requires one.
 export type KanshiContractReport = ContractStatus | Readonly<{ kind: "contract-absent"; id: ContractId }>;
-type ContractAssociations = NonNullable<ContractKanshiDetail["associations"]>;
-export type ContractKanshiRow = ContractSummary & Readonly<{ associations?: ContractAssociations }>;
-export type ContractKanshiBoard = Readonly<{ rows?: readonly ContractKanshiRow[]; more?: true }>;
+export type ContractKanshiRow = ContractSummary & z.output<typeof contractLinksSchema>;
 export type DebtKanshiRow = DebtSummary & Readonly<{ disposition: "ready" | "blocked"; contract?: Association }>;
-export type DebtKanshiWorld = Readonly<{ rows?: readonly DebtKanshiRow[]; more?: true }>;
 export type AkumaKanshiRow = z.output<typeof akumaCatalogueRowSchema> &
   Readonly<{
     work?: z.output<typeof currentWorkSchema> | Readonly<{ kind: "unavailable"; diagnostic: string }>;
@@ -78,12 +59,9 @@ export type AkumaKanshiWorld = Omit<z.output<typeof akumaCatalogueSchema>, "kind
 export type KanshiReport = Readonly<{
   kind: "world";
   observedAt: string;
-  contracts: BoardSection<ContractKanshiBoard>;
-  debts: DebtSection<DebtKanshiWorld>;
-  akumas:
-    | AkumaKanshiWorld
-    | Readonly<{ kind: "absent" }>
-    | Readonly<{ kind: "failed"; diagnostic: string; aliasesError?: string }>;
+  contracts: BoardSection<ContractKanshiRow>;
+  debts: BoardSection<DebtKanshiRow>;
+  akumas: BoardSection<AkumaKanshiRow>;
 }>;
 
 export type KanshiRegionSelection =
@@ -93,9 +71,14 @@ export type KanshiRegionSelection =
 export type RegionDeclaration = Readonly<{ id: ContractId; patterns: readonly string[] }>;
 export type { RegionOverlap };
 export type RegionResult =
-  | Readonly<{ kind: "present"; declarations?: readonly RegionDeclaration[] }>
-  | Readonly<{ kind: "present"; id: ContractId; patterns: readonly string[]; overlaps?: readonly RegionOverlap[] }>
-  | Readonly<{ kind: "present"; overlaps?: readonly RegionOverlap[] }>
+  | Readonly<{ kind: "region-declarations"; declarations?: readonly RegionDeclaration[] }>
+  | Readonly<{
+      kind: "contract-region";
+      id: ContractId;
+      patterns: readonly string[];
+      overlaps?: readonly RegionOverlap[];
+    }>
+  | Readonly<{ kind: "region-overlaps"; overlaps?: readonly RegionOverlap[] }>
   | Readonly<{ kind: "failed"; diagnostic: string }>
   | Readonly<{ kind: "contract-missing"; id: ContractId }>
   | Readonly<{ kind: "contract-terminal"; id: ContractId }>;

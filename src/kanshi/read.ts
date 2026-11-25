@@ -16,11 +16,10 @@ import type { WorldRoot } from "../world.js";
 import type {
   AkumaKanshiWorld,
   BoardSection,
-  DebtSection,
-  ContractKanshiBoard,
-  ContractAssociation,
+  ContractKanshiRow,
+  DebtKanshiRow,
+  AkumaKanshiRow,
   ContractKanshiDetail,
-  DebtKanshiWorld,
   KanshiContractReport,
   KanshiRegionSelection,
   KanshiReport,
@@ -37,10 +36,6 @@ export type KanshiBoardOptions = Readonly<{ akumaLimit?: number }>;
 
 export type KanshiCoordinates = Readonly<{ world: WorldRoot | null; repo?: Repo }>;
 type KanshiInput = KanshiCoordinates & Readonly<{ contract?: ContractId }>;
-export type KanshiObservation = Readonly<{
-  report: KanshiReport | KanshiContractReport;
-  aliases: Section<readonly AliasBinding[]>;
-}>;
 type Holders = Section<DebtHolderProjection>;
 type Dispatches = Section<readonly Dispatch[]>;
 type AssociationSources = Readonly<{
@@ -62,15 +57,18 @@ function failure(error: unknown): Extract<Section<never>, { kind: "failed" }> {
   };
 }
 function boardFailure(error: unknown): Extract<BoardSection<never>, { kind: "failed" }> {
-  return { kind: "failed", diagnostic: diagnostic(error) };
+  const {
+    failure: { message, coordinate },
+  } = failure(error);
+  return { kind: "failed", diagnostic: message, ...(coordinate === undefined ? {} : { coordinate }) };
 }
-function debtFailure(error: unknown): Extract<DebtSection<never>, { kind: "failed" }> {
-  const failed = failure(error);
-  return {
-    kind: "failed",
-    diagnostic: failed.failure.message,
-    ...(failed.failure.coordinate === undefined ? {} : { coordinate: failed.failure.coordinate }),
-  };
+function warning(source: string, section: Section<unknown>): readonly string[] {
+  if (section.kind !== "failed") return [];
+  const { message, coordinate } = section.failure;
+  return [`${source} unavailable: ${coordinate === undefined ? message : `${coordinate}: ${message}`}`];
+}
+function withWarnings<Row>(section: BoardSection<Row>, warnings: readonly string[]): BoardSection<Row> {
+  return warnings.length === 0 ? section : { ...section, warnings: [...(section.warnings ?? []), ...warnings] };
 }
 function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -134,7 +132,7 @@ async function holdersAt(observation: GitReadObservation): Promise<Holders> {
     return failure(error);
   }
 }
-async function debtRowsAt(world: WorldRoot | null): Promise<DebtSection<DebtKanshiWorld>> {
+async function debtRowsAt(world: WorldRoot | null): Promise<BoardSection<DebtKanshiRow>> {
   if (world === null) return absent;
   try {
     const recent = await observeRecentDebtStatus(world, { limit: 10 });
@@ -143,11 +141,12 @@ async function debtRowsAt(world: WorldRoot | null): Promise<DebtSection<DebtKans
       ...(recent.hasMore ? { more: true } : {}),
     };
   } catch (error) {
-    return debtFailure(error);
+    return boardFailure(error);
   }
 }
-function joinedDebts(debts: DebtSection<DebtKanshiWorld>, holders: Holders): DebtSection<DebtKanshiWorld> {
-  if ("kind" in debts || debts.rows === undefined) return debts;
+function joinedDebts(debts: BoardSection<DebtKanshiRow>, holders: Holders): BoardSection<DebtKanshiRow> {
+  const warnings = warning("holder association", holders);
+  if ("kind" in debts || debts.rows === undefined) return withWarnings(debts, warnings);
   const byDebt = new Map(
     holders.kind === "present"
       ? [...holders.value.values()]
@@ -166,44 +165,40 @@ function joinedDebts(debts: DebtSection<DebtKanshiWorld>, holders: Holders): Deb
           : { contract: { kind: "associated" as const, contractId: id } }),
     };
   });
-  return { ...debts, rows };
+  return withWarnings({ ...debts, rows }, warnings);
 }
 function contractAssociations(
   id: ContractId,
   { holders, dispatches, aliases }: AssociationSources,
-): Pick<ContractKanshiDetail, "associations"> {
-  const items: ContractAssociation[] = [];
-  if (holders.kind === "failed")
-    items.push({ kind: "unavailable", source: "holder", diagnostic: holders.failure.message });
-  else if (holders.kind === "present") {
-    const holder = holders.value.get(id);
-    if (holder?.disposition === "held") items.push({ kind: "debt", debtId: holder.debtId });
-  }
-  if (dispatches.kind === "failed")
-    items.push({ kind: "unavailable", source: "roster", diagnostic: dispatches.failure.message });
-  else if (dispatches.kind === "present")
-    for (const item of dispatches.value) {
-      if (item.contractId !== id) continue;
-      const names =
-        aliases.kind === "present"
-          ? aliases.value.filter((binding) => binding.akumaId === item.akumaId).map((binding) => binding.alias)
-          : [];
-      items.push({ akumaId: item.akumaId, ...(names.length === 0 ? {} : { aliases: names }) });
-    }
-  if (aliases.kind === "failed")
-    items.push({ kind: "unavailable", source: "aliases", diagnostic: aliases.failure.message });
-  return items.length === 0 ? {} : { associations: items };
+): Pick<ContractKanshiDetail, "debt" | "akumas"> {
+  const holder = holders.kind === "present" ? holders.value.get(id) : undefined;
+  const akumas =
+    dispatches.kind === "present"
+      ? dispatches.value.flatMap((item) => {
+          if (item.contractId !== id) return [];
+          const names =
+            aliases.kind === "present"
+              ? aliases.value.filter((binding) => binding.akumaId === item.akumaId).map((binding) => binding.alias)
+              : [];
+          return [{ id: item.akumaId, ...(names.length === 0 ? {} : { aliases: names }) }];
+        })
+      : [];
+  return {
+    ...(holder?.disposition === "held" ? { debt: holder.debtId } : {}),
+    ...(akumas.length === 0 ? {} : { akumas }),
+  };
 }
 async function contractsAt(
   observation: GitReadObservation,
   limit: number,
   links: AssociationSources,
-): Promise<BoardSection<ContractKanshiBoard>> {
+): Promise<BoardSection<ContractKanshiRow>> {
   try {
-    const { rows, more } = await readContractCatalogue(observation, limit, "active");
+    const { rows, more, skipped } = await readContractCatalogue(observation, limit, "active");
     return {
       ...(rows === undefined ? {} : { rows: rows.map((row) => ({ ...row, ...contractAssociations(row.id, links) })) }),
       ...(more === undefined ? {} : { more }),
+      ...(skipped === undefined ? {} : { skipped }),
     };
   } catch (error) {
     return boardFailure(error);
@@ -217,7 +212,13 @@ async function selectedContract(
   try {
     const selected = await readContractObservation(observation, id);
     if (selected.kind === "missing") return { kind: "contract-missing", id };
-    return { ...selected, ...contractAssociations(id, links) };
+    const warnings = [
+      ...(selected.warnings ?? []),
+      ...warning("holder association", links.holders),
+      ...warning("akuma association", links.dispatches),
+      ...warning("aliases", links.aliases),
+    ];
+    return { ...selected, ...contractAssociations(id, links), ...(warnings.length === 0 ? {} : { warnings }) };
   } catch (error) {
     return { kind: "contract-failed", id, diagnostic: diagnostic(error) };
   }
@@ -249,12 +250,15 @@ export async function readKanshiRegion(
 export function observeKanshi(
   input: KanshiInput & Readonly<{ contract: ContractId }>,
   options?: KanshiBoardOptions,
-): Promise<KanshiObservation & Readonly<{ report: KanshiContractReport }>>;
+): Promise<KanshiContractReport>;
 export function observeKanshi(
   input: KanshiInput & Readonly<{ contract?: undefined }>,
   options?: KanshiBoardOptions,
-): Promise<KanshiObservation & Readonly<{ report: KanshiReport }>>;
-export async function observeKanshi(input: KanshiInput, options: KanshiBoardOptions = {}): Promise<KanshiObservation> {
+): Promise<KanshiReport>;
+export async function observeKanshi(
+  input: KanshiInput,
+  options: KanshiBoardOptions = {},
+): Promise<KanshiReport | KanshiContractReport> {
   const { world, repo, contract } = input;
   const board = record(options, "board options");
   exactKeys(board, ["akumaLimit"], "board options");
@@ -266,58 +270,52 @@ export async function observeKanshi(input: KanshiInput, options: KanshiBoardOpti
       ? akumaRowsAt(world, akumaLimit, undefined, undefined, {
           selection: "active",
           snapshotRows: ROSTER_SNAPSHOT_ROWS,
-        }).then(
-          ({ kind: _kind, observedAt: _observedAt, ...rows }): BoardSection<AkumaKanshiWorld> => rows,
-          boardFailure,
-        )
+        }).then(({ kind: _kind, observedAt: _observedAt, ...rows }): BoardSection<AkumaKanshiRow> => rows, boardFailure)
       : Promise.resolve(absent),
     contract === undefined ? debtRowsAt(world) : Promise.resolve(absent),
   ]);
   const worldReport = (
-    contracts: BoardSection<ContractKanshiBoard>,
+    contracts: BoardSection<ContractKanshiRow>,
     holders: Holders,
     dispatches: Dispatches,
-  ): KanshiReport => ({
-    kind: "world",
-    observedAt,
-    contracts,
-    debts: joinedDebts(debts, holders),
-    akumas: !("kind" in akumaProduct)
-      ? joinedAkumas(akumaProduct, aliases, dispatches)
-      : akumaProduct.kind === "failed" && aliases.kind === "failed"
-        ? { ...akumaProduct, aliasesError: aliases.failure.message }
-        : akumaProduct,
-  });
-  if (repo === undefined)
+  ): KanshiReport => {
+    let akumas: BoardSection<AkumaKanshiRow> = akumaProduct;
+    if (!("kind" in akumaProduct)) {
+      const { aliasesError: _aliasesError, ...joined } = joinedAkumas<AkumaKanshiWorld>(
+        akumaProduct,
+        aliases,
+        dispatches,
+      );
+      akumas = joined;
+    }
     return {
-      report: contract === undefined ? worldReport(absent, absent, absent) : { kind: "contract-absent", id: contract },
-      aliases,
+      kind: "world",
+      observedAt,
+      contracts,
+      debts: joinedDebts(debts, holders),
+      akumas: withWarnings(akumas, [...warning("akuma association", dispatches), ...warning("aliases", aliases)]),
     };
+  };
+  if (repo === undefined)
+    return contract === undefined ? worldReport(absent, absent, absent) : { kind: "contract-absent", id: contract };
   let observed: KanshiReport | KanshiContractReport | undefined;
   try {
     return await withGitDecodeChannel(scopeForRepo(repo), (channel) =>
       withGitReadObservation(scopeForRepo(repo), channel, async (observation) => {
         const [holders, dispatches] = await Promise.all([holdersAt(observation), dispatchesAt(observation)]);
-        if (contract !== undefined) {
-          observed = await selectedContract(observation, contract, { holders, dispatches, aliases });
-        } else {
-          const contracts = await contractsAt(observation, 10, { holders, dispatches, aliases });
-          observed = worldReport(contracts, holders, dispatches);
-        }
-        return { report: observed, aliases };
+        const links = { holders, dispatches, aliases };
+        observed =
+          contract !== undefined
+            ? await selectedContract(observation, contract, links)
+            : worldReport(await contractsAt(observation, 10, links), holders, dispatches);
+        return observed;
       }),
     );
   } catch (error) {
     const failed = failure(error);
-    if (observed !== undefined && "contracts" in observed) {
-      return { report: { ...observed, contracts: boardFailure(error) }, aliases };
-    }
-    return {
-      report:
-        contract === undefined
-          ? worldReport(boardFailure(error), failed, failed)
-          : { kind: "contract-failed", id: contract, diagnostic: failed.failure.message },
-      aliases,
-    };
+    if (observed !== undefined && "contracts" in observed) return { ...observed, contracts: boardFailure(error) };
+    return contract === undefined
+      ? worldReport(boardFailure(error), failed, failed)
+      : { kind: "contract-failed", id: contract, diagnostic: failed.failure.message };
   }
 }

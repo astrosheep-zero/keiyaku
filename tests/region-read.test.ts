@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Keis, Repo } from "../src/index.js";
 import { Kanshi, type KanshiRegionSelection, type RegionRead } from "../src/kanshi/index.js";
+import { renderRegionText } from "../src/cli/render/region.js";
 import { World } from "../src/world.js";
 
 function document(title: string, patterns: readonly string[]): string {
@@ -43,7 +44,7 @@ test("Kanshi Region reads own declarations, grouped contract overlaps, and query
 
   const own = await read(repository, { kind: "contract", contract: first.id });
   assert.deepEqual(own, {
-    kind: "present",
+    kind: "contract-region",
     id: first.id,
     patterns: ["src/**", "docs/guide/**"],
     overlaps: [
@@ -53,7 +54,7 @@ test("Kanshi Region reads own declarations, grouped contract overlaps, and query
 
   const path = await read(repository, { kind: "path", patterns: ["src/cli/invoke.ts"] });
   assert.deepEqual(path, {
-    kind: "present",
+    kind: "region-overlaps",
     overlaps: firstIsLeft
       ? [
           {
@@ -76,4 +77,18 @@ test("Kanshi Region reads own declarations, grouped contract overlaps, and query
           },
         ],
   });
+});
+
+test("Region text preserves exact and containment pairs in the same peer", async () => {
+  const repository = repositoryWithMain();
+  const first = await bind(repository, "Mixed overlap", ["src/**"]);
+  const result = await read(repository, { kind: "path", patterns: ["src/**", "src/file.ts"] });
+  assert.deepEqual(result, { kind: "region-overlaps", overlaps: [{ contractId: first.id, patterns: [
+    { mine: "src/**", theirs: "src/**" },
+    { mine: "src/file.ts", theirs: "src/**", relation: "mine-within-theirs" },
+  ] }] });
+  assert.ok(result.kind === "region-overlaps");
+  const text = renderRegionText(result);
+  assert.match(text, /src\/\*\* ~ src\/\*\* \(exact match\)/u);
+  assert.match(text, /src\/file.ts ~ src\/\*\* \(mine-within-theirs\)/u);
 });

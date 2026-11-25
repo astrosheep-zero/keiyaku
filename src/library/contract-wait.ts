@@ -8,7 +8,7 @@ import { withGitDecodeChannel, withGitTargetedReadObservation } from "../git/rea
 import type { RepositoryScope } from "../protocol/operations.js";
 import { callerContractId, optionalSignal, requireInput } from "./input.js";
 import { readContractValue } from "./outcome.js";
-import { summaryFor, type ContractSummary } from "../protocol/read/status.js";
+import { journalSummaryFor, type ContractJournalSummary } from "../protocol/read/status.js";
 
 const waitDurationDiagnostic = "timeoutMs must be a nonnegative finite integer millisecond duration";
 export const contractWaitDurationSchema = z
@@ -25,7 +25,7 @@ export type ContractWaitMember = Readonly<{
   changed?: true;
   presence?: "missing" | "unknown";
   terminal?: "claimed" | "abandoned";
-  summary?: ContractSummary;
+  summary?: ContractJournalSummary;
 }>;
 export type ContractWaitResult = Readonly<{
   kind: "contract";
@@ -39,7 +39,7 @@ type WaitObservation = Readonly<{
   changed: boolean;
   present: boolean | null;
   terminal: "claimed" | "abandoned" | null;
-  summary?: ContractSummary;
+  summary?: ContractJournalSummary;
 }>;
 
 export type ValidatedWait = Readonly<{
@@ -149,14 +149,14 @@ export function createContractWaitObserver(scope: RepositoryScope, ids: readonly
             // Evidence already decoded belongs to this round, even if another
             // owner stopped the observation before the read scope retired.
             members = members.map(({ id, baseline, changed }) => {
-              const { state, entries } = contractJournal(journals, id);
+              const { state } = contractJournal(journals, id);
               return {
                 id,
                 baseline: initialized ? baseline : (state?.head ?? null),
                 changed: changed || (initialized && state !== null && state.head !== baseline),
                 present: state !== null,
                 terminal: state?.terminal?.kind ?? null,
-                ...(state === null ? {} : { summary: summaryFor({ state, bindAt: entries[0]!.at }) }),
+                ...(state === null ? {} : { summary: journalSummaryFor(state) }),
               };
             });
             initialized = true;

@@ -513,14 +513,8 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
   assert.ok(detail.kind === "contract");
   const currentSnapshot = present(await contract.state()).currentIntegration!.snapshot;
   const stale = { kind: "stale", priorVerdict: "satisfied", reason: { kind: reason, previousSnapshot: original.snapshot, currentSnapshot } };
-  assert.deepEqual(
-    detail.gates?.find(({ gate }) => gate === "verified"),
-    {
-      gate: "verified",
-      current: "stale",
-      requirements: original.checks.map(({ requirement, index }) => ({ requirement, index, current: stale })),
-    },
-  );
+  assert.deepEqual(detail.gates?.find(({ gate }) => gate === "verified"), { gate: "verified", current: "stale" });
+  assert.deepEqual(detail.gateDetails?.filter(({ gate }) => gate === "verified"), original.checks.map(({ requirement, index }) => ({ gate: "verified", requirement, index, current: stale })));
   const next = accepted(await contract.verify({ index: 1 }));
   assert.notEqual(next.snapshot, original.snapshot);
   assert.equal(next.placement?.kind, "gates-unsatisfied");
@@ -657,42 +651,28 @@ test("addressed status keeps native Verification evidence as declarations reorde
   const passed = { kind: "attested", verdict: "satisfied", at: passAttestation.at };
   const failed = { kind: "attested", verdict: "unsatisfied", at: failAttestation.at, summary: fail.summary };
   const checked = { gate: "verified", current: "unsatisfied" };
-  const passedRequirement = { requirement: pass.requirement, current: passed };
-  const failedRequirement = { requirement: fail.requirement, current: failed };
+  const passedRequirement = { gate: "verified", requirement: pass.requirement, current: passed };
+  const failedRequirement = { gate: "verified", requirement: fail.requirement, current: failed };
   const amend = async (...scripts: string[]) =>
     accepted(await contract.amend({ edits: `## Replace: Verification\n\n${verificationFences(scripts)}` }));
-  const readGate = async (checkWire = false) => {
+  const readDetail = async (checkWire = false) => {
     const detail = await contracts.kei(contract.id).observe();
     if (checkWire) assert.deepEqual(JSON.parse(JSON.stringify(detail)), detail);
     assert.ok(detail.kind === "contract");
-    return detail.gates?.find(({ gate }) => gate === "verified");
+    return detail;
   };
-
-  assert.deepEqual(await readGate(true), {
-    ...checked,
-    requirements: [
-      { ...passedRequirement, index: 1 },
-      { ...failedRequirement, index: 2 },
-    ],
-  });
+  let detail = await readDetail(true);
+  assert.deepEqual(detail.gates?.filter(({ gate }) => gate === "verified"), [checked]);
+  assert.deepEqual(detail.gateDetails?.filter(({ gate }) => gate === "verified"), [{ ...passedRequirement, index: 1 }, { ...failedRequirement, index: 2 }]);
   await amend(failing, passing);
-  assert.deepEqual(await readGate(), {
-    ...checked,
-    requirements: [
-      { ...failedRequirement, index: 1 },
-      { ...passedRequirement, index: 2 },
-    ],
-  });
+  detail = await readDetail();
+  assert.deepEqual(detail.gates?.filter(({ gate }) => gate === "verified"), [checked]);
+  assert.deepEqual(detail.gateDetails?.filter(({ gate }) => gate === "verified"), [{ ...failedRequirement, index: 1 }, { ...passedRequirement, index: 2 }]);
   await amend(passing, "echo changed");
-  assert.deepEqual(
-    (await readGate())?.requirements.map(({ current }) => current.kind),
-    ["attested", "missing"],
-  );
+  assert.deepEqual((await readDetail()).gateDetails?.filter(({ gate }) => gate === "verified").map(({ current }) => current.kind), ["attested", "missing"]);
   await amend(passing);
-  assert.deepEqual(await readGate(), {
-    gate: "verified",
-    current: "satisfied",
-    requirements: [{ ...passedRequirement, index: 1 }],
-  });
+  detail = await readDetail();
+  assert.deepEqual(detail.gates?.filter(({ gate }) => gate === "verified"), [{ gate: "verified", current: "satisfied" }]);
+  assert.deepEqual(detail.gateDetails?.filter(({ gate }) => gate === "verified"), [{ ...passedRequirement, index: 1 }]);
   accepted(await contract.abandon());
 });

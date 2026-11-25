@@ -58,6 +58,7 @@ const akumaCallDisposition = {
 } as const;
 
 function classifyRegion(value: RegionRead): VerbDisposition {
+  if (value.kind === "failed") return "failed";
   return value.kind === "contract-missing" || value.kind === "contract-terminal" ? "refused" : "accepted";
 }
 

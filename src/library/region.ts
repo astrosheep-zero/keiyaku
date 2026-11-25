@@ -1,43 +1,29 @@
 import { z } from "zod";
 import { contractIdSchema } from "../git/identity.js";
 import { decodeContractDocument } from "../document/decode.js";
-import { regionsOverlapWithRelation } from "../document/region.js";
+import { regionOverlap } from "../protocol/read/documents.js";
 import type { ContractId } from "../core/facts/types.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { documentsOperationAt, type RepositoryScope } from "../protocol/operations.js";
 
-export const regionOverlapSchema = z
-  .object({
+export const regionOverlapResultSchema = z
+  .strictObject({
     contractId: contractIdSchema,
     patterns: z
       .array(
         z
-          .object({
+          .strictObject({
             mine: z.string(),
             theirs: z.string(),
             relation: z.enum(["mine-within-theirs", "theirs-within-mine", "intersect"]).exactOptional(),
           })
-          .strict(),
-      )
-      .min(1)
-      .readonly(),
-  })
-  .strict();
-export type RegionOverlap = z.infer<typeof regionOverlapSchema>;
-
-const regionPatternSchema = regionOverlapSchema.shape.patterns.unwrap().element;
-export const regionOverlapResultSchema = regionOverlapSchema
-  .extend({
-    patterns: z
-      .array(
-        regionPatternSchema
-          .extend({ relation: regionPatternSchema.shape.relation.unwrap().exactOptional() })
           .readonly(),
       )
       .min(1)
       .readonly(),
   })
   .readonly();
+export type RegionOverlap = z.output<typeof regionOverlapResultSchema>;
 
 export type RegionObservation = Readonly<{ overlaps?: readonly RegionOverlap[]; overlapError?: string }>;
 
@@ -56,16 +42,7 @@ export async function observeRegion(
     for (const peer of await documentsOperationAt(scope, channel)) {
       if (peer.contract === self) continue;
       try {
-        const pairs = regionsOverlapWithRelation(mine, decodeContractDocument(peer.documentBytes).region);
-        if (pairs.length > 0)
-          overlaps.push({
-            contractId: peer.contract,
-            patterns: pairs.map(([minePattern, theirsPattern, relation]) => ({
-              mine: minePattern,
-              theirs: theirsPattern,
-              ...(relation === "same" ? {} : { relation }),
-            })),
-          });
+        overlaps.push(...regionOverlap(peer.contract, mine, decodeContractDocument(peer.documentBytes).region));
       } catch (error) {
         return { overlapError: `${peer.contract}: ${diagnostic(error)}` };
       }

@@ -758,9 +758,9 @@ test("named Address resolves a retained Alias outside Kanshi roster rows", async
   await moveAlias({ world: root, alias: parseAkumaAlias("@outside"), akumaId: id });
   const observation = await observeKanshi({ world: root });
   const authority = await observeNamedAddress({ world: root, repo: null, selectors: [] });
-  assert.ok("akumas" in observation.report);
-  if (!("akumas" in observation.report)) throw new Error("expected a world report");
-  const akumas = observation.report.akumas;
+  assert.ok("akumas" in observation);
+  if (!("akumas" in observation)) throw new Error("expected a world report");
+  const akumas = observation.akumas;
   assert.ok(!("kind" in akumas));
   assert.equal(
     akumas.rows,

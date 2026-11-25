@@ -71,6 +71,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.equal(binding.event.start, state.coordinates.start);
   assert.equal(binding.event.document, original);
   assert.deepEqual(binding.event.gates, ["reviewed"]);
+  assert.deepEqual(binding.event.requirements, state.terms.requirements);
   assert.deepEqual(binding.event.after, []);
   assert.equal(binding.event.target, undefined);
   assert.deepEqual(JSON.parse(JSON.stringify(binding)), binding);
@@ -84,6 +85,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
     at: amendment.event.at,
     document: state.terms.document.bytes,
     gates: ["reviewed"],
+    requirements: state.terms.requirements,
     after: [parent.contractId],
     target: { kind: "contract", contractId: parent.contractId },
     targetIncarnation: target.worktree,

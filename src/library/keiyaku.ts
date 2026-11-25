@@ -16,7 +16,6 @@ import {
 } from "./keiyaku-verbs.js";
 import { canonicalBirthCwd } from "../akuma/call-input.js";
 import { Kanshi, type KanshiRegionSelection } from "../kanshi/index.js";
-import { kanshiStatusSummary } from "../kanshi/counts.js";
 import { Akumas, spawnAkumaAt } from "./akumas.js";
 import { observeNamedAddress, resolveNamedAddress } from "./address.js";
 import { waitInvocation } from "./keiyaku-wait.js";
@@ -364,7 +363,6 @@ export class Keiyaku {
     },
     status: async ({ selector }) => {
       const at = await this.#coordinates("optional");
-      if (selector === undefined) return kanshiStatusSummary(at, at.contractWorktree);
       const id = selector.startsWith("@")
         ? resolveNamedAddress({
             selector,
@@ -463,7 +461,7 @@ export class Keiyaku {
   debtUpdate = this.#verb("debt.update");
   debtDoctor = this.#verb("debt.doctor", {});
   kanshi = this.#verb("kanshi", {});
-  status = this.#verb("status", {});
+  status = this.#verb("status");
   region = this.#verb("region", {});
   whoami = this.#verb("whoami", {});
   settings = this.#verb("settings", {});

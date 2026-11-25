@@ -11,16 +11,16 @@ export async function observeCurrentPhysicalIssue(
   row: Readonly<{
     phase: ContractDetail["phase"];
     target: ContractState["coordinates"]["target"];
-    delivery: ContractDetail["delivery"];
+    integration: ContractDetail["integration"];
     observedHead: SnapshotId | null;
   }>,
   predecessor?: SnapshotId,
 ): Promise<CurrentPhysicalIssue | undefined> {
   const target = row.target;
-  const delivery = row.delivery;
-  if (row.phase !== "claimed" || target === undefined || delivery === undefined || predecessor === undefined)
+  const integration = row.integration;
+  if (row.phase !== "claimed" || target === undefined || integration === undefined || predecessor === undefined)
     return undefined;
-  if (row.observedHead !== delivery.integration) return undefined;
-  const shape = await observeTargetCheckoutShape(repository, { target, predecessor, candidate: delivery.integration });
+  if (row.observedHead !== integration) return undefined;
+  const shape = await observeTargetCheckoutShape(repository, { target, predecessor, candidate: integration });
   return shape === "retained" ? { kind: "target-checkout-retained" } : undefined;
 }

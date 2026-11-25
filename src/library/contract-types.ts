@@ -15,6 +15,7 @@ type HistoryTarget = string | Readonly<{ kind: "contract"; contractId: ContractI
 type HistoryIncarnation = Readonly<{ id: string; identity: string }>;
 type HistoryTerms = Readonly<{
   gates: readonly Gate[];
+  requirements: Readonly<Record<string, readonly RequirementId[]>>;
   after: readonly ContractId[];
   document: string;
 }>;

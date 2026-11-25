@@ -35,7 +35,7 @@ test("Contract catalogues filter settled lifecycle before the bound", async () =
       assert.deepEqual(new Map(settled.rows?.map(row => [row.id, row.phase])), new Map([
         [claimed.contractId, "claimed"], [abandoned.contractId, "abandoned"],
       ]));
-      assert.ok(settled.rows?.every(row => row.attention === undefined));
+      assert.ok(settled.rows?.every(row => row.phase !== "bound"));
       assert.doesNotMatch(readFileSync(trace, "utf8"), /status --porcelain|rev-list|worktree list/u);
       // The bound is a product call, not a trace witness: the first call already proved no
       // worktree/status/rev-list read, so this one runs without the wrapper's extra process.

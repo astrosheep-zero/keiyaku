@@ -90,12 +90,18 @@ function semanticBody(event: ContractHistoryEvent): readonly string[] {
         `  start commit  ${shortGitId(event.start)}`,
         `  target  ${targetName(event.target)}`,
         ...listFact("gates", event.gates),
+        ...Object.entries(event.requirements).flatMap(([gate, ids]) =>
+          listFact(`${gateDisplayName(gate)} requirements`, ids),
+        ),
         ...listFact("after", event.after),
       ];
     case "amend":
       return [
         ...(event.target === undefined ? [] : [`  target  ${targetName(event.target)}`]),
         ...listFact("gates", event.gates),
+        ...Object.entries(event.requirements).flatMap(([gate, ids]) =>
+          listFact(`${gateDisplayName(gate)} requirements`, ids),
+        ),
         ...listFact("after", event.after),
       ];
     case "deliver": {

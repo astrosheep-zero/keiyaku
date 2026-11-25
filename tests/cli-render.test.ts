@@ -211,6 +211,7 @@ test("exact Contract history renders complete historical terms", () => {
     start,
     document: bytes,
     gates: [],
+    requirements: {},
     after: [],
   };
   const history = { kind: "contract" as const, contractId: id, events: [event] };
@@ -279,6 +280,18 @@ test("Debt receipts name identity, preserve exact content, and report field chan
   assert.equal(renderDebtShow({ kind: "absent" }), "debt world absent");
 });
 
+test("show dispatches missing native identities to their own renderer", () => {
+  const contract = renderVerb("show", { selector: "@contract" }, {
+    kind: "returned", value: { kind: "missing", id: contractId("kei/gone") },
+  }, RECEIPT_CONTEXT);
+  assert.match(contract, /contract missing/u);
+  assert.match(contract, /kei\/gone/u);
+  const debt = renderVerb("show", { selector: "debt/gone" }, {
+    kind: "returned", value: { kind: "missing", id: "debt/gone" },
+  }, RECEIPT_CONTEXT);
+  assert.equal(debt, renderDebtShow({ kind: "missing", id: "debt/gone" }));
+});
+
 test("Debt show and doctor render native prerequisite facts", () => {
   const shown = renderDebtShow(
     {
@@ -339,18 +352,19 @@ test("Debt listings retain empty and absent observations", () => {
 
 
 test("selected Contract roster preserves terminal associations and unavailable observations", () => {
-  const attached = { akumaId: parseAkumaId("aku/worker/11110001").id, aliases: [parseAkumaAlias("@lead")] };
-  const peer = { akumaId: parseAkumaId("aku/worker/22220002").id };
+  const attached = { id: parseAkumaId("aku/worker/11110001").id, aliases: [parseAkumaAlias("@lead")] };
+  const peer = { id: parseAkumaId("aku/worker/22220002").id };
   const report = contractReport(
     contractDetail({
       phase: "claimed",
-      associations: [attached, peer, { kind: "unavailable", source: "aliases", diagnostic: "Alias read failed" }],
+      akumas: [attached, peer],
+      warnings: ["aliases unavailable: Alias read failed"],
     }),
   );
   const text = renderKanshiText(report, { columns: 80, color: false });
   assert.match(text, /aku\/worker\/11110001 \(@lead\)/u);
   assert.match(text, /aku\/worker\/22220002/u);
-  assert.match(text, /aliases unavailable · Alias read failed/u);
+  assert.match(text, /aliases unavailable: Alias read failed/u);
   assert.match(text, /worktree  \/tmp\/wt/u);
   assert.doesNotMatch(text, /activity|candidate/u);
 });
@@ -361,24 +375,24 @@ test("a terminal Contract keeps its retained or unavailable target checkout issu
       contractDetail({
         phase: "claimed",
         target: "refs/heads/main",
-        issue: { kind: "target-checkout-retained" },
+        warnings: ["checkout behind"],
       }),
     ),
     { columns: 80, color: false },
   );
-  assert.match(retained, /^ {2}checkout behind$/mu);
+  assert.match(retained, /^ {2}! checkout behind$/mu);
   assert.match(retained, /^ {2}target  main$/mu);
   assert.match(retained, /workspace  clean/u);
   const unavailable = renderKanshiText(
     contractReport(
       contractDetail({
         phase: "abandoned",
-        issue: { kind: "unavailable", diagnostic: "status read failed" },
+        warnings: ["checkout unavailable: status read failed"],
       }),
     ),
     { columns: 80, color: false },
   );
-  assert.match(unavailable, /^ {2}checkout unavailable · status read failed$/mu);
+  assert.match(unavailable, /^ {2}! checkout unavailable: status read failed$/mu);
   assert.match(unavailable, /worktree  \/tmp\/wt/u);
 });
 
@@ -826,13 +840,13 @@ test("failed sections preserve each owner diagnostic", () => {
     { columns: 120, color: false },
   );
   assert.match(text, /CONTRACTS \/\/ unavailable\n\n! contract read failed/u);
-  assert.match(text, /DEBTS \/\/ unavailable\n\n! \/work\/debts · failed debt read failed/u);
+  assert.match(text, /DEBTS \/\/ unavailable\n\n! \/work\/debts · debt read failed/u);
   assert.match(text, /AKUMA \/\/ unavailable\n\n! akuma read failed/u);
 });
 
 test("a selected Contract renders its explicit held Debt and unavailable association", () => {
-  const report = contractReport(contractDetail({ associations: [{ kind: "debt", debtId: "debt/held-work" }] }));
+  const report = contractReport(contractDetail({ debt: "debt/held-work" }));
   assert.match(renderKanshiText(report, { columns: 120, color: false }), /holder  debt\/held-work/u);
-  const failed = contractReport(contractDetail({ associations: [{ kind: "unavailable", source: "holder", diagnostic: "Holder read failed" }] }));
-  assert.match(renderKanshiText(failed, { columns: 120, color: false }), /holder  unavailable · Holder read failed/u);
+  const failed = contractReport(contractDetail({ warnings: ["holder association unavailable: Holder read failed"] }));
+  assert.match(renderKanshiText(failed, { columns: 120, color: false }), /holder association unavailable: Holder read failed/u);
 });

@@ -12,13 +12,9 @@ import {
   withContractReadObservationAt,
 } from "../../git/observe.js";
 import { decodeContractDocument } from "../../document/decode.js";
-import { observeTargetLag, observeWorkspace, workspaceHasUnmergedPaths, worktreePath } from "../../git/workspace.js";
+import { observeTargetLag, observeWorkspace, worktreePath } from "../../git/workspace.js";
 import { readPlaceRegister, type PlaceRegister } from "../../workspace-place.js";
-import type {
-  ContractTargetLag as GitContractTargetLag,
-  ContractWorkspaceObservation,
-  HandoffReceiptCoordinate,
-} from "../../git/workspace.js";
+import type { ContractWorkspaceObservation, HandoffReceiptCoordinate } from "../../git/workspace.js";
 import type { GitRepository } from "../../git/process.js";
 import {
   withGitTargetedReadObservation,
@@ -45,42 +41,25 @@ export function contractLifecycle(phase: ContractPhase): "active" | "settled" {
   return phase === "bound" ? "active" : "settled";
 }
 
-export const contractAttentionSchema = z
+export const contractJournalSummarySchema = z
   .strictObject({
-    kind: z.enum([
-      "workspace-unavailable",
-      "workspace-unappointed",
-      "workspace-failed",
-      "merge-in-progress",
-      "target-behind",
-      "target-unknown",
-    ]),
-    path: z.string().min(1).exactOptional(),
-    diagnostic: z.string().exactOptional(),
-    conflicts: z.number().int().positive().exactOptional(),
-    behind: z.number().int().positive().exactOptional(),
-    subject: z.string().min(1).exactOptional(),
-  })
-  .readonly();
-export type ContractAttention = z.output<typeof contractAttentionSchema>;
-
-export const contractSummarySchema = z
-  .strictObject({
-    id: contractIdSchema,
     title: z.string().min(1).exactOptional(),
     phase: phaseSchema,
-    phaseAt: z.string(),
-    delivered: z.literal(true).exactOptional(),
     gates: z.array(gateReportSchema).min(1).readonly().exactOptional(),
-    attention: z.array(contractAttentionSchema).min(1).readonly().exactOptional(),
   })
+  .readonly();
+export type ContractJournalSummary = z.output<typeof contractJournalSummarySchema>;
+
+export const contractSummarySchema = contractJournalSummarySchema
+  .unwrap()
+  .omit({ gates: true })
+  .extend({ id: contractIdSchema, delivered: z.literal(true).exactOptional() })
   .readonly();
 export type ContractSummary = z.output<typeof contractSummarySchema>;
 
 export const contractCatalogueSchema = z
   .strictObject({
     kind: z.literal("contract-catalogue"),
-    observedAt: z.string(),
     rows: z.array(contractSummarySchema).min(1).readonly().exactOptional(),
     more: z.literal(true).exactOptional(),
     skipped: z.number().int().positive().exactOptional(),
@@ -88,141 +67,53 @@ export const contractCatalogueSchema = z
   .readonly();
 export type ContractCatalogue = z.output<typeof contractCatalogueSchema>;
 
-const indexedRequirementSchema = requirementReportSchema
+const statusGateSchema = requirementReportSchema
   .unwrap()
-  .extend({ index: z.number().int().positive().exactOptional() })
+  .extend({ gate: gateReportSchema.unwrap().shape.gate, index: z.number().int().positive().exactOptional() })
   .readonly();
-const statusGateSchema = gateReportSchema
+
+export const contractDetailSchema = contractJournalSummarySchema
   .unwrap()
-  .extend({ requirements: z.array(indexedRequirementSchema).readonly() })
-  .readonly();
-const workspaceCountsSchema = z
-  .strictObject({
-    staged: z.number().int().positive().exactOptional(),
-    unstaged: z.number().int().positive().exactOptional(),
-    untracked: z.number().int().positive().exactOptional(),
-    submodules: z.number().int().positive().exactOptional(),
-  })
-  .readonly();
-export const contractDetailWorkspaceSchema = z
-  .strictObject({
-    kind: z.enum(["present", "unavailable", "unappointed"]),
-    path: z.string().min(1).exactOptional(),
-    counts: workspaceCountsSchema.exactOptional(),
-    merge: z.array(z.string()).readonly().exactOptional(),
-  })
-  .readonly();
-export type ContractDetailWorkspace = z.output<typeof contractDetailWorkspaceSchema>;
-
-export const contractDetailTargetObservationSchema = z
-  .strictObject({
-    kind: z.enum(["moved", "unknown"]),
-    before: snapshotIdSchema.exactOptional(),
-    after: snapshotIdSchema.exactOptional(),
-  })
-  .readonly();
-export type ContractDetailTargetObservation = z.output<typeof contractDetailTargetObservationSchema>;
-
-export const contractDetailSchema = z
-  .strictObject({
+  .extend({
     kind: z.literal("contract"),
     id: contractIdSchema,
-    title: z.string().min(1).exactOptional(),
-    phase: phaseSchema,
-    workspace: contractDetailWorkspaceSchema,
+    worktree: z.string().min(1).exactOptional(),
+    worktreeState: z.enum(["clean", "dirty", "unavailable", "unappointed"]),
+    conflicts: z.array(z.string()).readonly().exactOptional(),
     target: z.string().exactOptional(),
-    targetLag: z.number().int().nonnegative().exactOptional(),
-    targetLagUnavailable: z.literal(true).exactOptional(),
-    delivery: z.strictObject({ candidate: snapshotIdSchema, integration: snapshotIdSchema }).readonly().exactOptional(),
-    targetObservation: contractDetailTargetObservationSchema.exactOptional(),
-    gates: z.array(statusGateSchema).min(1).readonly().exactOptional(),
-    after: z
+    targetBehind: z.union([z.number().int().nonnegative(), z.literal("unknown")]).exactOptional(),
+    targetHead: snapshotIdSchema.exactOptional(),
+    expectedTargetHead: snapshotIdSchema.exactOptional(),
+    delivered: snapshotIdSchema.exactOptional(),
+    integration: snapshotIdSchema.exactOptional(),
+    gateDetails: z.array(statusGateSchema).min(1).readonly().exactOptional(),
+    blockedBy: z
       .array(
         z.strictObject({ contractId: contractIdSchema, state: z.enum(["active", "abandoned", "missing"]) }).readonly(),
       )
       .min(1)
       .readonly()
       .exactOptional(),
-    issue: z
-      .strictObject({
-        kind: z.enum(["target-checkout-retained", "unavailable"]),
-        diagnostic: z.string().exactOptional(),
-      })
-      .readonly()
-      .exactOptional(),
     abandonNote: z.string().exactOptional(),
+    warnings: z.array(z.string()).min(1).readonly().exactOptional(),
   })
   .readonly();
 export type ContractDetail = z.output<typeof contractDetailSchema>;
-
 export type ContractGate = z.output<typeof gateReportSchema>;
 export type ContractGateCurrent = z.output<typeof gateCurrentSchema>;
 export type ContractGateReport = z.output<typeof statusGateSchema>;
 export type { ContractWorkspaceObservation };
-export type ContractAfterEdge = NonNullable<ContractDetail["after"]>[number];
+export type ContractAfterEdge = NonNullable<ContractDetail["blockedBy"]>[number];
 export type ContractObservation = Readonly<{ kind: "missing"; id: ContractId }> | ContractDetail;
 
-export type ContractMembership = Pick<ContractDetail, "id" | "phase" | "workspace">;
+export type ContractMembership = Readonly<{
+  id: ContractId;
+  phase: ContractPhase;
+  workspace: Readonly<{ kind: "unappointed" }> | Readonly<{ kind: "present"; path: string }>;
+}>;
 
 export function readContractCount(observation: GitReadObservation): number {
   return countActiveContractJournals(observation);
-}
-
-const count = z.number().int().nonnegative();
-export const activeContractCountsSchema = z
-  .strictObject({
-    total: count,
-    awaitingReview: count,
-    conflicts: z.strictObject({ known: count, unavailable: count }).readonly(),
-  })
-  .readonly();
-export const currentContractSummarySchema = z
-  .strictObject({ id: contractIdSchema, state: z.enum(["bound", "delivered", "awaiting-review", "conflict"]) })
-  .readonly();
-
-type ActiveContractSummary = Readonly<{
-  counts: z.output<typeof activeContractCountsSchema>;
-  currentContract?: z.output<typeof currentContractSummarySchema>;
-}>;
-
-/** Count one complete active journal observation, with only the needed workspace evidence. */
-export async function readActiveContractSummary(
-  observation: GitReadObservation,
-  invocationWorktree?: string,
-): Promise<ActiveContractSummary> {
-  const { repository } = observation;
-  const active = [...(await observeContractJournals(observation, "active")).values()].flatMap(({ state }) =>
-    state !== null && contractLifecycle(phaseFor(state)) === "active" ? [state] : [],
-  );
-  const register = active.length === 0 ? undefined : await readPlaceRegister(repository).catch(() => undefined);
-  const conflicts = { known: 0, unavailable: 0 };
-  let awaitingReview = 0;
-  let currentContract: ActiveContractSummary["currentContract"];
-  for (const state of active) {
-    const delivered = state.delivery !== null;
-    const awaitsReview =
-      delivered &&
-      gateReports(state).reports.some(
-        (report) =>
-          report.gate === "reviewed" && report.requirements.some(({ current }) => current.kind !== "attested"),
-      );
-    if (awaitsReview) awaitingReview++;
-    const path = register === undefined ? undefined : appointedWorkspace(repository, register, state)?.workspace;
-    const conflict =
-      path === undefined ? undefined : await workspaceHasUnmergedPaths(repository, path).catch(() => undefined);
-    if (conflict === undefined) conflicts.unavailable++;
-    else if (conflict) conflicts.known++;
-    if (path !== undefined && path === invocationWorktree) {
-      currentContract = {
-        id: state.id,
-        state: conflict ? "conflict" : awaitsReview ? "awaiting-review" : delivered ? "delivered" : "bound",
-      };
-    }
-  }
-  return {
-    counts: { total: active.length, awaitingReview, conflicts },
-    ...(currentContract === undefined ? {} : { currentContract }),
-  };
 }
 
 /** Selection observes journals and appointments, never physical state or dependencies. */
@@ -281,10 +172,6 @@ function phaseFor(state: ContractState): ContractPhase {
   return "bound";
 }
 
-function phaseAtFor(state: Pick<ContractState, "terminal" | "delivery">, bindAt: string): string {
-  return state.terminal?.at ?? state.delivery?.at ?? bindAt;
-}
-
 function lastJournalAtFor(entries: readonly Pick<JournalEntry, "at">[]): string {
   const last = entries.at(-1);
   if (last === undefined) throw new Error("present Contract journal is empty");
@@ -295,17 +182,23 @@ function compactGate({ gate, current }: GateReport): ContractGate {
   return { gate, current: current.kind === "attested" ? current.verdict : current.kind };
 }
 
-export function summaryFor({ state, bindAt }: Pick<SelectedContractState, "state" | "bindAt">): ContractSummary {
-  const document = documentFor(state);
-  const title = titleFor(document);
+export function journalSummaryFor(state: ContractState): ContractJournalSummary {
+  const title = titleFor(documentFor(state));
   const gates = gateReports(state).reports.map(compactGate);
+  return {
+    ...(title === undefined ? {} : { title }),
+    phase: phaseFor(state),
+    ...(gates.length === 0 ? {} : { gates }),
+  };
+}
+
+function summaryFor(state: ContractState): ContractSummary {
+  const title = titleFor(documentFor(state));
   return {
     id: state.id,
     ...(title === undefined ? {} : { title }),
     phase: phaseFor(state),
-    phaseAt: phaseAtFor(state, bindAt),
     ...(state.delivery === null ? {} : { delivered: true }),
-    ...(gates.length === 0 ? {} : { gates }),
   };
 }
 
@@ -318,51 +211,6 @@ function appointedWorkspace(
   return place === undefined ? undefined : { contractId: state.id, place, workspace: worktreePath(repository, place) };
 }
 
-function detailCounts(
-  counts: Extract<ContractWorkspaceObservation, { kind: "clean" | "dirty" }>["counts"],
-): NonNullable<ContractDetailWorkspace["counts"]> {
-  return {
-    ...(counts.staged === 0 ? {} : { staged: counts.staged }),
-    ...(counts.unstaged === 0 ? {} : { unstaged: counts.unstaged }),
-    ...(counts.untracked === 0 ? {} : { untracked: counts.untracked }),
-    ...(counts.submodules === 0 ? {} : { submodules: counts.submodules }),
-  };
-}
-
-function detailWorkspace(path: string, observed: ContractWorkspaceObservation): ContractDetailWorkspace {
-  switch (observed.kind) {
-    case "clean":
-    case "dirty": {
-      const counts = detailCounts(observed.counts);
-      return {
-        kind: "present",
-        path,
-        ...(Object.keys(counts).length === 0 ? {} : { counts }),
-        ...(observed.merge === null ? {} : { merge: observed.merge.unmergedPaths }),
-      };
-    }
-    case "unavailable":
-      return { kind: "unavailable", path };
-    case "unappointed":
-      return { kind: "unappointed" };
-    case "failed":
-      throw new Error(observed.diagnostic);
-  }
-}
-
-function detailTargetObservation(
-  observed: Readonly<{ head: SnapshotId | null; drift: boolean }> | null,
-  state: ContractState,
-): ContractDetailTargetObservation | undefined {
-  if (observed === null) return undefined;
-  if (observed.head === null) return { kind: "unknown" };
-  const integration = state.currentIntegration;
-  const expected = state.terminal?.kind === "claimed" ? integration?.snapshot : integration?.predecessor;
-  return observed.drift && expected !== undefined
-    ? { kind: "moved", before: expected, after: observed.head }
-    : undefined;
-}
-
 type RawTargetObservation = Readonly<{ head: SnapshotId | null; drift: boolean }> | null;
 
 async function managedWorkspaceFacts(
@@ -370,57 +218,31 @@ async function managedWorkspaceFacts(
   state: ContractState,
   appointed: HandoffReceiptCoordinate | undefined,
   targetObservation: RawTargetObservation,
-): Promise<
-  Readonly<{
-    workspace: ContractDetailWorkspace;
-    targetLag: GitContractTargetLag;
-  }>
-> {
+): Promise<Pick<ContractDetail, "worktree" | "worktreeState" | "conflicts" | "targetBehind" | "warnings">> {
   if (appointed === undefined) {
     return {
-      workspace: { kind: "unappointed" },
-      targetLag: { kind: state.coordinates.target === undefined ? "none" : "unknown" },
+      worktreeState: "unappointed",
+      ...(state.coordinates.target === undefined ? {} : { targetBehind: "unknown" }),
     };
   }
   const path = appointed.workspace;
-  const [workspaceObservation, targetLag] = await Promise.all([
-    observeWorkspace(repository, { kind: "worktree", path }, path),
+  const [workspace, lag] = await Promise.all([
+    observeWorkspace(repository, path),
     observeTargetLag(repository, path, targetObservation?.head),
   ]);
-  return { workspace: detailWorkspace(path, workspaceObservation), targetLag };
-}
-
-function summaryAttention({
-  workspace,
-  targetLag,
-}: Awaited<ReturnType<typeof managedWorkspaceFacts>>): readonly ContractAttention[] {
-  const attention: ContractAttention[] = [];
-  switch (workspace.kind) {
-    case "unavailable":
-      attention.push({
-        kind: "workspace-unavailable",
-        ...(workspace.path === undefined ? {} : { path: workspace.path }),
-      });
-      break;
-    case "unappointed":
-      attention.push({ kind: "workspace-unappointed" });
-      break;
-    case "present":
-      if (workspace.merge !== undefined) {
-        const conflicts = workspace.merge.length;
-        attention.push({
-          kind: "merge-in-progress",
-          ...(workspace.path === undefined ? {} : { path: workspace.path }),
-          ...(conflicts === 0 ? {} : { conflicts }),
-        });
-      }
-  }
-  if (targetLag.kind !== "none") {
-    const subject = targetLag.subject === undefined ? {} : { subject: targetLag.subject.path };
-    if (targetLag.kind === "unknown") attention.push({ kind: "target-unknown", ...subject });
-    else if (targetLag.behind > 0) attention.push({ kind: "target-behind", behind: targetLag.behind, ...subject });
-  }
-  return attention;
+  return {
+    worktree: path,
+    worktreeState: workspace.kind === "failed" ? "unavailable" : workspace.kind,
+    ...(workspace.kind === "failed" ? { warnings: [`workspace unavailable: ${workspace.diagnostic}`] } : {}),
+    ...((workspace.kind === "clean" || workspace.kind === "dirty") && workspace.conflicts !== undefined
+      ? { conflicts: workspace.conflicts }
+      : {}),
+    ...(lag.kind === "counted"
+      ? { targetBehind: lag.behind }
+      : lag.kind === "unknown"
+        ? { targetBehind: "unknown" }
+        : {}),
+  };
 }
 
 function afterEndpoint(state: ContractState | null): ContractAfterEdge["state"] | undefined {
@@ -437,6 +259,20 @@ function afterEdges(
     const endpoint = afterEndpoint(contractState(endpoints, contractId));
     return endpoint === undefined ? [] : [{ contractId, state: endpoint }];
   });
+}
+
+function targetSnapshotFacts(
+  state: ContractState,
+  observed: RawTargetObservation,
+): Pick<ContractDetail, "target" | "targetHead" | "expectedTargetHead"> {
+  if (state.coordinates.target === undefined) return {};
+  const integration = state.currentIntegration;
+  const expected = state.terminal?.kind === "claimed" ? integration?.snapshot : integration?.predecessor;
+  return {
+    target: targetName(state.coordinates.target),
+    ...(observed?.head == null ? {} : { targetHead: observed.head }),
+    ...(expected === undefined ? {} : { expectedTargetHead: expected }),
+  };
 }
 
 /** Observe one Contract and its target from one fresh ref epoch. */
@@ -459,41 +295,32 @@ export async function readContractObservation(
     if (!indexes.has(requirement)) indexes.set(requirement, index + 1);
   });
   const facts = await managedWorkspaceFacts(repository, state, workspace, rawTargetObservation);
-  const gates = gateReports(state).reports.map((report) => {
-    const requirements =
-      report.gate !== "verified"
-        ? report.requirements
-        : report.requirements.map((requirement) => {
-            const index = indexes.get(requirement.requirement);
-            return index === undefined ? requirement : { ...requirement, index };
-          });
-    return { ...compactGate(report), requirements };
-  });
+  const reports = gateReports(state).reports;
+  const gates = reports.map(compactGate);
+  const gateDetails = reports.flatMap(({ gate, requirements }) =>
+    requirements.map((requirement) => {
+      const index = gate === "verified" ? indexes.get(requirement.requirement) : undefined;
+      return { gate, ...requirement, ...(index === undefined ? {} : { index }) };
+    }),
+  );
   const title = titleFor(document);
-  const targetObservation = detailTargetObservation(rawTargetObservation, state);
+  const integration = state.currentIntegration;
   const row: ContractDetail = {
     kind: "contract",
     id: state.id,
     ...(title === undefined ? {} : { title }),
     phase: phaseFor(state),
-    workspace: facts.workspace,
-    ...(state.coordinates.target === undefined ? {} : { target: targetName(state.coordinates.target) }),
-    ...(facts.targetLag.kind === "counted"
-      ? { targetLag: facts.targetLag.behind }
-      : facts.targetLag.kind === "unknown"
-        ? { targetLagUnavailable: true }
-        : {}),
+    ...facts,
+    ...targetSnapshotFacts(state, rawTargetObservation),
     ...(state.delivery === null
       ? {}
       : {
-          delivery: {
-            candidate: state.delivery.data.tenderSnapshot,
-            integration: (state.currentIntegration ?? state.delivery.data.integration).snapshot,
-          },
+          delivered: state.delivery.data.tenderSnapshot,
+          integration: (integration ?? state.delivery.data.integration).snapshot,
         }),
-    ...(targetObservation === undefined ? {} : { targetObservation }),
     ...(gates.length === 0 ? {} : { gates }),
-    ...(after.length === 0 ? {} : { after }),
+    ...(gateDetails.length === 0 ? {} : { gateDetails }),
+    ...(after.length === 0 ? {} : { blockedBy: after }),
     ...(state.terminal?.kind === "abandoned" && state.terminal.data.note !== undefined
       ? { abandonNote: state.terminal.data.note }
       : {}),
@@ -503,7 +330,6 @@ export async function readContractObservation(
 
 type SelectedContractState = Readonly<{
   state: ContractState;
-  bindAt: string;
   lastJournalAt: string;
 }>;
 
@@ -523,57 +349,30 @@ function selectedContractStates(
       : [
           {
             state: record.state,
-            bindAt: record.entries[0]!.at,
             lastJournalAt: lastJournalAtFor(record.entries),
           },
         ],
   );
 }
 
-export type ContractCatalogueReadPolicy = "strict" | "readable";
-
 /**
  * Observe selected lifecycle classes under one recent-journal order and bound,
- * from one immutable Git observation. Settled rows never observe physical state.
+ * from one immutable journal observation. No row observes physical state.
  */
 export async function readContractCatalogue(
   observation: GitReadObservation,
   limit?: number,
   selection: LifecycleSelection = "active",
-  policy: ContractCatalogueReadPolicy = "strict",
 ): Promise<ContractCatalogue> {
-  const observedAt = new Date().toISOString();
   const journalSelection = selection === "all" ? undefined : selection === "active" ? "active" : "terminal";
-  const { journals: contracts, skipped } =
-    policy === "readable"
-      ? await observeReadableContractJournals(observation, journalSelection)
-      : { journals: await observeContractJournals(observation, journalSelection), skipped: 0 };
+  const { journals: contracts, skipped } = await observeReadableContractJournals(observation, journalSelection);
   const matching = selectedContractStates(contracts)
     .filter(({ state }) => selection === "all" || contractLifecycle(phaseFor(state)) === selection)
     .sort(compareRecentContracts);
   const selected = limit === undefined ? { rows: matching, hasMore: false } : projectBoundedList(matching, limit);
-  const register = selected.rows.some(({ state }) => contractLifecycle(phaseFor(state)) === "active")
-    ? await readPlaceRegister(observation.repository)
-    : undefined;
-  const observeTarget = deliveryTargetObserver(observation);
-  const rows = await Promise.all(
-    selected.rows.map(async (selected) => {
-      const { state } = selected;
-      if (contractLifecycle(phaseFor(state)) === "settled") return summaryFor(selected);
-      const attention = summaryAttention(
-        await managedWorkspaceFacts(
-          observation.repository,
-          state,
-          appointedWorkspace(observation.repository, register!, state),
-          await observeTarget(state),
-        ),
-      );
-      return { ...summaryFor(selected), ...(attention.length === 0 ? {} : { attention }) };
-    }),
-  );
+  const rows = selected.rows.map(({ state }) => summaryFor(state));
   return {
     kind: "contract-catalogue",
-    observedAt,
     ...(rows.length === 0 ? {} : { rows }),
     ...(selected.hasMore ? { more: true as const } : {}),
     ...(skipped === 0 ? {} : { skipped }),
@@ -608,16 +407,19 @@ async function selectedDetailWithIssue(
       {
         phase: row.phase,
         target: state.coordinates.target,
-        delivery: row.delivery,
+        integration: row.integration,
         observedHead: targetObservation?.head ?? null,
       },
       integration.predecessor,
     );
-    return issue === undefined ? row : { ...row, issue };
+    return issue === undefined ? row : { ...row, warnings: [...(row.warnings ?? []), "checkout behind"] };
   } catch (error) {
     return {
       ...row,
-      issue: { kind: "unavailable", diagnostic: error instanceof Error ? error.message : String(error) },
+      warnings: [
+        ...(row.warnings ?? []),
+        `checkout unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      ],
     };
   }
 }

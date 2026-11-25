@@ -489,10 +489,10 @@ test("MCP carries a terminal-negative verification and a retryable publication",
       assert.deepEqual(status.structuredContent, JSON.parse(JSON.stringify(native)));
       assert.equal(native.kind, "contract");
       if (native.kind === "contract") {
-        assert.deepEqual(native.associations?.map((link) => "kind" in link && link.kind === "unavailable" && link.source), ["aliases"]);
-        assert.ok(native.associations?.every((link) => "diagnostic" in link && link.diagnostic.length > 0));
-        assert.equal(native.workspace.kind, "unavailable");
-        if (native.workspace.kind === "unavailable") assert.equal(native.workspace.path, worktreePath);
+        assert.equal(native.warnings?.length, 1);
+        assert.match(native.warnings![0]!, /aliases unavailable/u);
+        assert.equal(native.worktreeState, "unavailable");
+        assert.equal(native.worktree, worktreePath);
       }
       assert.match(JSON.stringify(status.content), /association unavailable|aliases unavailable/u);
     },

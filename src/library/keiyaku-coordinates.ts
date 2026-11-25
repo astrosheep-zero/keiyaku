@@ -22,21 +22,12 @@ export function arcDocumentError(contract: ContractId, cause: Error): KeiyakuErr
 export type InvocationCoordinates = Readonly<{
   cwd: string;
   repo?: Repo;
-  contractWorktree?: string;
   world: WorldRoot | null;
   candidateWorld: WorldRoot | null;
   establishWorld: () => Promise<WorldRoot>;
 }>;
 
 type RepoDiscovery = Readonly<{ kind: "present"; repo: Repo }> | Readonly<{ kind: "absent"; error: KeiyakuError }>;
-
-function contractCoordinates(
-  repo: Repo | undefined,
-  invocation: Repo | undefined,
-): Pick<InvocationCoordinates, "repo" | "contractWorktree"> {
-  if (repo === undefined) return {};
-  return invocation?.root === repo.root ? { repo, contractWorktree: invocation.cwd } : { repo };
-}
 
 async function discoverRepo(path: string, gitPath?: string): Promise<RepoDiscovery> {
   try {
@@ -87,7 +78,7 @@ export async function invocationCoordinates(
     const world = await World.resolve({ cwd, ...(worldRepo === undefined ? {} : { repositoryRoot: worldRepo.root }) });
     return {
       cwd,
-      ...contractCoordinates(repo, worldRepo),
+      ...(repo === undefined ? {} : { repo }),
       world: world.root,
       candidateWorld: world.candidate,
       establishWorld: async () => {

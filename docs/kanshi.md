@@ -37,9 +37,10 @@ product. A failed DebtHolder or Dispatch observation makes affected links
 unavailable; it does not fail readable Debt or Akuma rows or establish that no
 link exists. Alias availability belongs to the observation, not to any single Akuma: a
 failed Alias read leaves readable Akumas and an observed empty roster intact.
-Contract catalogue and addressed reads use the same projection from frozen
-association observations. Holder, roster, and Alias failures remain independent,
-with their causes, even when no Akuma row is attached.
+Contract board and addressed reads enrich from frozen association observations.
+Holder, roster, and Alias failures remain independent, with their causes, even
+when no Akuma row is attached. Shared authority failure belongs to the section
+once rather than being repeated for every related Contract.
 
 The World Debt section is a bounded active catalogue, using the Debt owner's
 selection before its display limit. It attaches only relationships already
@@ -76,32 +77,23 @@ association evidence, and bounded omissions remain independently visible. No
 priority, responsibility, or need for intervention is inferred from age or lack
 of motion.
 
-Contract catalogue rows retain physical attention and availability rather than
-expanded addressed detail. Akuma catalogue rows
-retain life and associations; a bounded separate current-work observation adds
-the native semantic frontier and concrete current-action summary from the same
-read. Current work derives directly from the latest retained frontier rather
-than a selected timeline window; optional recent detail never controls its
-approval or pending-input evidence. No terminal-chat timeline or answer preview
-belongs in the World report.
+A Contract catalogue is strictly journal-only. It identifies and orders readable
+members, retaining bounded omissions and unreadable records independently. It
+never observes targets, appointed workspaces, or current requirement detail.
+The board reuses that catalogue and may enrich it with already observed links.
+Physical evidence belongs to addressed status, which requires selection of a
+single Contract or Akuma rather than standing in for the board or counts.
+Unmerged index evidence remains visible even without a live merge operation;
+an unavailable index never proves a conflict-free workspace.
+Contract wait observes the journal without enriching it with physical evidence.
+Akuma catalogue rows retain life and associations; a bounded separate current-work
+observation adds the native semantic frontier and concrete current-action summary
+from the same read. Optional recent detail never controls approval or pending-input
+evidence. No terminal-chat timeline or answer preview belongs in the World report.
 Unborn allocations have no frontier, and failed frontier observation remains
 explicit without changing roster membership. The bounded report retains owner
-order and whether more rows exist without claiming totals or supplying a
-complete selector set.
-
-Active-work status is a roster-free observation over each owner's complete
-active membership, before any display bound. It counts Contracts whose delivered
-work awaits current review testimony, distinguishes witnessed workspace conflicts
-from unavailable conflict evidence, counts active Akumas by their observed life,
-and splits open Debts by the Debt owner's readiness judgment. A current negative
-review is a verdict, not missing testimony. Conflict evidence comes from the
-appointed workspace, never target lag or a prospective merge. An absent index
-is unavailable evidence, not an observed empty index. Unavailable workspace
-evidence does not erase known Contract membership or known conflicts;
-incomplete product membership does not become a total. Section availability
-remains independent. The report may name the active Contract appointed to the
-invocation's canonical enclosing Git worktree with only a short current state;
-context does not change any count. It establishes no World and records nothing.
+order and whether more rows exist without claiming totals or supplying a complete
+selector set.
 
 The separate running-count observation observes the complete owner-classified running Akumas and
 open Debts, and counts active Contract journal membership in the observed Git
@@ -151,8 +143,8 @@ refusal, while a well-formed unmatched selector is an explicit missing result.
 The report preserves complete identities and the owner-provided facts needed
 to understand current availability, lifecycle, declared evidence, and
 association. Catalogue observations share the native owner's concise summary,
-including physical attention and unavailable observations for the selected rows;
-composition neither drops that evidence nor re-observes it. Selected detail retains
+including its bounded omissions and skipped journal evidence; composition neither
+drops that evidence nor re-observes it. Selected detail retains
 workspace appointment even when its physical
 observation fails. Missing links, unavailable link authority, and unrequested
 detail remain distinct, including when independently observed partial links
@@ -161,7 +153,7 @@ new status law. The report has no destructive or mutating operation.
 
 ## Presentation boundary
 
-Kanshi defines the semantic content available to world status and inspection.
+Kanshi defines the semantic content available to the World board and inspection.
 [cli-output.md](cli-output.md) decides how that report is rendered for people
 or JSON consumers, without rereading authority or removing failure evidence.
 Kanshi has no independent text grammar, glyph set, output schema, or terminal

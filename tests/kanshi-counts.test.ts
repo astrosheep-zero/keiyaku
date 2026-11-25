@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { breakBody, finishBodyIfIdle, readSoul, recordTell } from "../src/akuma/heart/index.js";
@@ -19,7 +19,8 @@ import type { AkumaCaller, BindOutcome, KanshiCountsOptions, KanshiScopeInput } 
 import { bornDirectAkuma } from "./support/akuma-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
 import { accepted, commitCandidate, document, repositoryWithMain } from "./support/library-verbs.js";
-import { runCli } from "./support/cli-fixtures.js";
+import { captureOutput } from "./support/cli-fixtures.js";
+import { main } from "../src/cli/main.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
@@ -87,48 +88,21 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
   const sleepingBody = await sleeping.leash.recordBody(sleeping.paths, { leashTakenAt: sleeping.soul.createdAt });
   await finishBodyIfIdle(sleeping.paths, { sequence: sleepingBody.sequence, at: sleeping.soul.createdAt });
   sleeping.leash.release();
-  const summaryAt = (cwd: string, repo?: string) => Keiyaku.for({
-    cwd,
-    environment: { KEIYAKU_ACTOR_ID: stopped.id, KEIYAKU_ACTOR_WORLD: world },
-    ...(repo === undefined ? {} : { repo }),
-  }).status();
-  const worktree = waiting.worktreePath;
-  assert.ok(worktree);
-  const child = join(worktree, "child");
-  mkdirSync(child);
-  const contextual = await summaryAt(child, world);
-  assert.deepEqual(contextual, {
-    kind: "active-work-summary",
-    contracts: { total: 11, awaitingReview: 1, conflicts: { known: 0, unavailable: 0 } },
-    akumas: { total: 12, byLife: { running: 11, stranded: 1 } },
-    debts: { total: 12, ready: 11, blocked: 1 },
-    currentContract: { id: waiting.contractId, state: "awaiting-review" },
-  });
   const report = await Kanshi.of({ world, repo }).counts();
   assert.deepEqual([report.akuma, report.contracts, report.debts], [11, 11, 12]);
-  assert.deepEqual(
-    [contextual.contracts.total, contextual.debts.total, contextual.akumas.byLife.running],
-    [report.contracts, report.debts, report.akuma],
-  );
 
-  await context.test("World observation bounds physical worktree reads before detail", async (t) => {
+  await context.test("Board and catalogue read journals without physical Git reads", async () => {
     const view = Kanshi.of({ world, repo });
     const tracePath = join(repository.path, ".git", "status-trace.jsonl");
     const observed = await traceGit(tracePath, () => view.board());
     const board = observed.value.contracts;
     assert.ok(!("kind" in board), JSON.stringify(board));
     assert.equal(board.more, true);
-    const status = observed.commands.filter((args) => args.includes("--porcelain=v2"));
-    const lag = observed.commands.filter((args) => args.includes("rev-list"));
-    assert.equal(status.length, 10, "only the ten selected catalogue workspaces are observed");
-    assert.equal(lag.length, 10, "target lag is observed only for selected rows");
-    const selectedPaths = new Set(board.rows!.map(row => active.find(candidate => candidate.contractId === row.id)!.worktreePath));
-    assert.ok(status.every(args => selectedPaths.has(args[args.indexOf("-C") + 1]!)));
-    t.diagnostic(JSON.stringify({
-      stage: "bare", worktrees: active.length, processes: observed.commands.length,
-      status: status.length, lag: lag.length, wallMs: observed.wallMs,
-    }));
-
+    const physical = (commands: string[][]) => commands.filter(args => args.includes("--porcelain=v2") || args.includes("rev-list") || args[0] === "-C");
+    assert.deepEqual(physical(observed.commands), []);
+    const catalogue = await traceGit(tracePath, () => Keis.of(repo).list({ limit: 10 }));
+    assert.deepEqual(physical(catalogue.commands), []);
+    assert.deepEqual(catalogue.value.rows, board.rows);
     const selected = active.at(-1)!;
     const path = selected.worktreePath!;
     const targetPath = active[2]!.worktreePath;
@@ -136,22 +110,21 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     const detail = exact.value;
     assert.ok(detail.kind === "contract");
     assert.equal(detail.id, selected.contractId);
-    assert.equal(detail.workspace.kind, "present");
-    assert.equal(detail.workspace.counts, undefined);
-    assert.equal(detail.targetLag, 0);
+    assert.equal(detail.worktreeState, "clean");
+    assert.equal(detail.worktree, path);
+    assert.equal(detail.targetBehind, 0);
     assert.equal(exact.commands.filter((args) => args.includes("--porcelain=v2")).length, 1);
     assert.ok(exact.commands.filter((args) => args[0] === "-C").every((args) => args[1] === path || args[1] === targetPath));
-    t.diagnostic(JSON.stringify({
-      stage: "selected", processes: exact.commands.length,
-      status: exact.commands.filter((args) => args.includes("--porcelain=v2")).length, wallMs: exact.wallMs,
-    }));
+
 
     renameSync(path, `${path}-missing`);
     try {
       const missing = await view.contract(selected.contractId);
-      assert.ok(missing.kind === "contract" && missing.workspace.kind === "unavailable");
-      assert.equal(missing.workspace.path, path);
-      assert.equal(missing.targetLag, undefined);
+      assert.ok(missing.kind === "contract" && missing.worktreeState === "unavailable");
+      assert.equal(missing.worktree, path);
+      assert.equal(missing.targetBehind, "unknown");
+      assert.equal((await view.counts()).contracts, 11);
+      assert.deepEqual((await Keis.of(repo).list({ limit: 10 })).rows, catalogue.value.rows);
     } finally {
       renameSync(`${path}-missing`, path);
     }
@@ -171,12 +144,10 @@ test("absence, explicit Repo and crossing validation remain independent", async 
   const absent = await Kanshi.of({ world }).counts();
   assert.deepEqual([absent.akuma, absent.contracts, absent.debts], Array(3).fill({ kind: "absent" }));
   const invocation = Keiyaku.for({ cwd: directory, environment: {} });
-  assert.deepEqual(await invocation.status(), {
-    kind: "active-work-summary",
-    contracts: { kind: "absent" },
-    akumas: { kind: "absent" },
-    debts: { kind: "absent" },
-  });
+  await assert.rejects(invocation.run("status", {} as never), /selector/u);
+  const status = await captureOutput(() => main(["-C", directory, "status"]));
+  assert.equal(status.exit, 64);
+  assert.match(status.stderr, /status requires/u);
   assert.equal(existsSync(join(directory, ".keiyaku")), false);
   const repository = makeGitRepository();
   context.after(() => rmSync(repository.path, { recursive: true, force: true }));
@@ -201,12 +172,8 @@ test("absence, explicit Repo and crossing validation remain independent", async 
   await assert.rejects(Kanshi.of({ world }).counts({ akumaCaller: {} } as KanshiCountsOptions),
     (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input");
   await World.at(world);
-  assert.deepEqual(await Keiyaku.for({ cwd: world, repo: repository.path, environment: {} }).status(), {
-    kind: "active-work-summary",
-    contracts: { total: 0, awaitingReview: 0, conflicts: { known: 0, unavailable: 0 } },
-    akumas: { total: 0, byLife: {} },
-    debts: { total: 0, ready: 0, blocked: 0 },
-  });
+  const established = await Kanshi.of({ world, repo }).counts();
+  assert.deepEqual([established.contracts, established.akuma, established.debts], [0, 0, 0]);
   assert.equal(existsSync(join(repository.path, ".keiyaku")), false);
   mkdirSync(join(world, ".keiyaku", "akuma"), { recursive: true });
   writeFileSync(join(world, ".keiyaku", "akuma", "run"), "not a directory");
@@ -215,74 +182,43 @@ test("absence, explicit Repo and crossing validation remain independent", async 
   assert.equal(unavailable.debts, 0);
 });
 
-async function divergentFixture() {
+test("addressed status retains unmerged index evidence after merge metadata is removed and refuses a missing index", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const contracts = Keis.of(await Repo.at(repository.path));
-  const bind = () => contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }).then(accepted);
-  const conflicting = await bind();
-  const lagging = await bind();
-  const conflictPath = conflicting.worktreePath;
-  const lagPath = lagging.worktreePath;
-  assert.ok(conflictPath && lagPath);
-  writeFileSync(join(conflictPath, "shared.txt"), "candidate\n");
-  repository.run(["-C", conflictPath, "commit", "-qam", "candidate"]);
+  const repo = await Repo.at(repository.path);
+  const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: "main", gates: ["reviewed"] }));
+  const path = bound.worktreePath!;
+  writeFileSync(join(path, "shared.txt"), "candidate\n");
+  repository.run(["-C", path, "commit", "-qam", "candidate"]);
   writeFileSync(join(repository.path, "shared.txt"), "target\n");
   repository.run(["commit", "-qam", "target"]);
-  const invocation = Keiyaku.for({ cwd: repository.path, environment: {} });
-  const admin = repository.run(["-C", conflictPath, "rev-parse", "--path-format=absolute", "--git-dir"]).trim();
-  return { repository, invocation, conflicting, conflictPath, lagPath, admin };
-}
-
-test("active status counts a relative linked-worktree conflict and unavailable evidence independently", async () => {
-  const { repository, invocation, conflicting, conflictPath, lagPath, admin } = await divergentFixture();
-  const before = await invocation.status();
-  assert.equal(before.kind, "active-work-summary");
-  assert.deepEqual(before.contracts, {
-    total: 2, awaitingReview: 0, conflicts: { known: 0, unavailable: 0 },
-  });
-  assert.equal((await conflicting.kei.deliver({ materializeConflict: true })).kind, "handoff");
-  repository.run(["-c", "worktree.useRelativePaths=true", "worktree", "repair", conflictPath]);
-  const backlinkPath = join(admin, "gitdir");
-  if (isAbsolute(readFileSync(backlinkPath, "utf8").trim())) {
-    // Older Git accepts the real linked index but does not produce a relative backlink.
-    writeFileSync(backlinkPath, `${relative(admin, join(conflictPath, ".git"))}\n`);
-  }
-  const backlink = readFileSync(backlinkPath, "utf8").trim();
-  assert.equal(isAbsolute(backlink), false);
-  assert.equal(resolve(admin, backlink), join(conflictPath, ".git"));
-  repository.run(["-C", conflictPath, "merge", "--quit"]);
-  // A second appointed worktree in a real merge with its index absent is
-  // unavailable conflict evidence, not a zero conflict total.
-  writeFileSync(join(lagPath, "shared.txt"), "lagging\n");
-  repository.run(["-C", lagPath, "commit", "-qam", "lagging"]);
+  assert.equal((await bound.kei.deliver({ materializeConflict: true })).kind, "handoff");
+  const admin = repository.run(["-C", path, "rev-parse", "--path-format=absolute", "--git-dir"]).trim();
+  repository.run(["-c", "worktree.useRelativePaths=true", "worktree", "repair", path]);
+  const backlink = join(admin, "gitdir");
+  if (isAbsolute(readFileSync(backlink, "utf8").trim())) writeFileSync(backlink, `${relative(admin, join(path, ".git"))}\n`);
+  repository.run(["-C", path, "merge", "--quit"]);
+  const index = join(admin, "index");
+  const unmerged = repository.run(["-C", path, "ls-files", "-u"]);
+  assert.notEqual(unmerged, "");
+  const view = Kanshi.of({ repo });
+  const status = await view.contract(bound.contractId);
+  assert.ok(status.kind === "contract");
+  assert.equal(status.worktreeState, "dirty");
+  assert.deepEqual(status.conflicts, ["shared.txt"]);
+  assert.deepEqual(await bound.kei.observe(), status);
+  assert.equal(repository.run(["-C", path, "ls-files", "-u"]), unmerged);
+  renameSync(index, `${index}.fixture`);
   try {
-    repository.run(["-C", lagPath, "merge", "main"]);
-  } catch {
-    // The fixture merge conflicts on purpose.
-  }
-  const lagAdmin = repository.run(["-C", lagPath, "rev-parse", "--path-format=absolute", "--git-dir"]).trim();
-  const lagIndex = join(lagAdmin, "index");
-  const displacedLagIndex = join(lagAdmin, "index.fixture");
-  renameSync(lagIndex, displacedLagIndex);
-  try {
-    assert.notEqual(repository.run(["-C", lagPath, "rev-parse", "--verify", "MERGE_HEAD"]).trim(), "");
-    assert.equal(repository.run(["-C", lagPath, "ls-files", "--unmerged"]), "");
-    assert.equal(existsSync(lagIndex), false);
-    const refs = repository.run(["show-ref"]);
-    const index = repository.run(["-C", conflictPath, "ls-files", "-u"]);
-    assert.notEqual(index, "");
-    const observed = await invocation.status();
-    assert.equal(observed.kind, "active-work-summary");
-    assert.deepEqual(observed.contracts, {
-      total: 2, awaitingReview: 0, conflicts: { known: 1, unavailable: 1 },
-    });
-    const text = await runCli(["-C", repository.path, "status"], { environment: {} });
-    assert.equal(text.exit, 0, text.stderr);
-    assert.match(text.stdout, /1 known conflict · conflict evidence unavailable for 1/u);
-    assert.equal(repository.run(["show-ref"]), refs);
-    assert.equal(repository.run(["-C", conflictPath, "ls-files", "-u"]), index);
+    const unavailable = await view.contract(bound.contractId);
+    assert.ok(unavailable.kind === "contract");
+    assert.equal(unavailable.worktree, path);
+    assert.equal(unavailable.worktreeState, "unavailable");
+    assert.equal(unavailable.conflicts, undefined);
+    assert.match(unavailable.warnings?.join("\n") ?? "", /index/u);
+    assert.equal((await view.counts()).contracts, 1);
+    assert.equal(existsSync(index), false);
   } finally {
-    renameSync(displacedLagIndex, lagIndex);
+    renameSync(`${index}.fixture`, index);
   }
 });
 

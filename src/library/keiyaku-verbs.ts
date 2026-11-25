@@ -27,7 +27,6 @@ import {
   type KanshiReport,
   type RegionResult,
 } from "../kanshi/report.js";
-import { kanshiStatusSummarySchema, type KanshiStatusSummary } from "../kanshi/counts.js";
 import type { Settings } from "../settings.js";
 import { contractCatalogueSchema, type ContractCatalogue } from "../protocol/read/status.js";
 import type { ExecutionObservation } from "../protocol/execution-observation.js";
@@ -515,20 +514,18 @@ export const verbs = Object.freeze({
     effect: "read",
   },
   status: {
-    description:
-      "Summarize active Contracts, Akumas and Debts without listing them, or select one Contract or Akuma for its exact status and canonical identity.",
+    description: "Read one Contract or Akuma for its exact status and canonical identity.",
     input: z
       .strictObject({
         selector: z
           .union([contractIdSchema, akumaIdSchema, akumaAliasSchema])
           .refine((value) => !/[*?\[\]]/u.test(value), "status does not accept globs")
-          .exactOptional()
           .describe(
-            "Omit for the active-work summary, even inside a Contract worktree. Otherwise: one complete Contract ID (kei/...), Akuma ID (aku/<name>/<hex>), or @name (Contract shorthand or World-local Akuma alias). Ambiguous names, globs and categories are refused.",
+            "One complete Contract ID (kei/...), Akuma ID (aku/<name>/<hex>), or @name (Contract shorthand or World-local Akuma alias). Ambiguous names, globs and categories are refused.",
           ),
       })
       .readonly(),
-    normal: z.union([kanshiStatusSummarySchema, contractNormalStatusSchema, akumaObservationSchema]),
+    normal: z.union([contractNormalStatusSchema, akumaObservationSchema]),
     effect: "read",
   },
   ls: {
@@ -614,7 +611,7 @@ export type VerbOutputs = Readonly<{
   settings: Settings;
   nuke: NukeResult;
   kanshi: KanshiReport;
-  status: KanshiStatusSummary | ContractStatus | AkumaObservation;
+  status: ContractStatus | AkumaObservation;
   ls: ContractCatalogue | z.output<typeof akumaCatalogueSchema> | AkumaNameCatalog | DebtCatalogue;
   region: RegionResult;
   "debt.add": DebtMutationResult;

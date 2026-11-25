@@ -86,10 +86,10 @@ test("Debt, Settings, World, region and reset results remain plain runtime value
   await debt.update({ state: "open" });
   await debts.debt(second.id).update({ state: "drop" });
   assert.deepEqual(selectRegionValue({ declarations: [], selection: { kind: "declarations" } }), {
-    kind: "present",
+    kind: "region-declarations",
   });
   assert.deepEqual(selectRegionValue({ declarations: [], selection: { kind: "path", patterns: ["src/**"] } }), {
-    kind: "present",
+    kind: "region-overlaps",
   });
   assert.deepEqual(await nukeWorld({ world }), { kind: "refused", world });
   assert.equal((await nukeWorld({ world, confirm: world })).kind, "reset");
@@ -132,8 +132,8 @@ test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and ab
   assert.deepEqual(empty.debts, { kind: "absent" });
   assert.deepEqual(empty.akumas, { kind: "absent" });
   const emptyObservation = await observeComposite({ world: null });
-  assert.equal(emptyObservation.report.kind, "world");
-  assert.deepEqual(emptyObservation.aliases, { kind: "absent" });
+  assert.equal(emptyObservation.kind, "world");
+  assert.deepEqual(emptyObservation.akumas, { kind: "absent" });
   const report = await Kanshi.of({ world, repo }).board();
   assert.equal(report.kind, "world");
   assert.ok(!("kind" in report.contracts));
@@ -147,17 +147,17 @@ test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and ab
   assert.ok(selected.kind === "contract" && native.kind === "contract");
   assert.ok(native.gates?.length);
   assert.deepEqual(selected.gates, native.gates);
-  assert.equal((await observeComposite({ world, repo })).aliases.kind, "present");
+  assert.deepEqual(selected, native);
   const declarations = [{ id: bound.contractId, patterns: ["src/**"] }];
   const selectedRegion = selectRegionValue({
     declarations,
     selection: { kind: "contract", contract: bound.contractId },
   });
-  assert.ok(selectedRegion.kind === "present" && "id" in selectedRegion && selectedRegion.id === bound.contractId);
+  assert.ok(selectedRegion.kind === "contract-region" && selectedRegion.id === bound.contractId);
   const overlapRegion = selectRegionValue({
     declarations,
     selection: { kind: "path", patterns: ["src/file.ts"] },
   });
-  assert.ok(overlapRegion.kind === "present" && "overlaps" in overlapRegion);
+  assert.ok(overlapRegion.kind === "region-overlaps");
   assert.equal(overlapRegion.overlaps?.[0]?.contractId, bound.contractId);
 });

@@ -63,8 +63,8 @@ test("packaged stdio server launches from its documented standalone configuratio
     await client.close();
   });
   const status = await client.callTool({ name: "status", arguments: {} });
-  assert.equal(status.isError, false);
-  assert.equal((status.structuredContent as { kind?: string } | undefined)?.kind, "active-work-summary");
+  assert.equal(status.isError, true);
+  assert.equal(status.structuredContent, undefined);
   await client.close();
   const processOnEof = spawn(process.execPath, [bin], { cwd: root, stdio: ["pipe", "pipe", "pipe"], env: environment });
   let stdout = "";

@@ -1,11 +1,6 @@
 import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
-import {
-  activeAkumaCountsSchema,
-  countActiveAkumas,
-  countCallerRunningAkuma,
-  countRunningAkuma,
-} from "../akuma/akuma.js";
+import { countCallerRunningAkuma, countRunningAkuma } from "../akuma/akuma.js";
 import { akumaCallerSchema } from "../akuma/caller.js";
 import { observeDebtBoard } from "../debt/operations.js";
 import {
@@ -14,14 +9,9 @@ import {
   type GitReadObservation,
 } from "../git/read-observation.js";
 import { scopeForRepo, type Repo } from "../library/repo.js";
-import {
-  activeContractCountsSchema,
-  currentContractSummarySchema,
-  readActiveContractSummary,
-  readContractCount,
-} from "../protocol/read/status.js";
+import { readContractCount } from "../protocol/read/status.js";
 import { World, type WorldRoot } from "../world.js";
-import { observationSectionSchema, type ObservationSection } from "./report.js";
+import type { ObservationSection } from "./report.js";
 import type { KanshiCoordinates } from "./read.js";
 
 export type KanshiCountsReport = Readonly<{
@@ -35,20 +25,6 @@ export type KanshiCountsReport = Readonly<{
 const countsOptionsSchema = z.strictObject({ akumaCaller: akumaCallerSchema.nullable().exactOptional() }).readonly();
 /** Omit akumaCaller for exact World totals; null marks only that section unavailable. */
 export type KanshiCountsOptions = z.output<typeof countsOptionsSchema>;
-
-type ActiveDebtCounts = Readonly<{ total: number; ready: number; blocked: number }>;
-const count = z.number().int().nonnegative();
-const activeDebtCountsSchema = z.strictObject({ total: count, ready: count, blocked: count }).readonly();
-export const kanshiStatusSummarySchema = z
-  .strictObject({
-    kind: z.literal("active-work-summary"),
-    contracts: observationSectionSchema(activeContractCountsSchema),
-    akumas: observationSectionSchema(activeAkumaCountsSchema),
-    debts: observationSectionSchema(activeDebtCountsSchema),
-    currentContract: currentContractSummarySchema.exactOptional(),
-  })
-  .readonly();
-export type KanshiStatusSummary = z.output<typeof kanshiStatusSummarySchema>;
 
 const absent = { kind: "absent" } as const;
 
@@ -98,16 +74,6 @@ async function worldSections<A, D>(
   return Promise.all([section(() => akumas(world)), section(() => debts(world))]);
 }
 
-async function activeDebtCounts(world: WorldRoot): Promise<ActiveDebtCounts> {
-  let ready = 0;
-  let blocked = 0;
-  for (const { disposition } of await observeDebtBoard(world)) {
-    if (disposition === "ready") ++ready;
-    if (disposition === "blocked") ++blocked;
-  }
-  return { total: ready + blocked, ready, blocked };
-}
-
 export async function kanshiCounts(
   input: KanshiCoordinates,
   options: KanshiCountsOptions = {},
@@ -126,28 +92,11 @@ export async function kanshiCounts(
         if (akumaCaller === null) throw new Error("Akuma caller selection unavailable");
         return akumaCaller === undefined ? countRunningAkuma(world) : countCallerRunningAkuma(world, akumaCaller);
       },
-      async (world) => (await activeDebtCounts(world)).total,
+      async (world) =>
+        (await observeDebtBoard(world)).filter(
+          ({ disposition }) => disposition === "ready" || disposition === "blocked",
+        ).length,
     ),
   ]);
   return { root: world, observedAt, akuma, contracts, debts };
-}
-
-/** The invocation already resolved its independent Repo and World coordinates. */
-export async function kanshiStatusSummary(
-  input: KanshiCoordinates,
-  invocationWorktree?: string,
-): Promise<KanshiStatusSummary> {
-  const [contract, [akumas, debts]] = await Promise.all([
-    contractSection(input.repo, (at) => readActiveContractSummary(at, invocationWorktree)),
-    worldSections(input.world, countActiveAkumas, activeDebtCounts),
-  ]);
-  if ("kind" in contract) return { kind: "active-work-summary", contracts: contract, akumas, debts };
-  const { counts, currentContract } = contract;
-  return {
-    kind: "active-work-summary",
-    contracts: counts,
-    akumas,
-    debts,
-    ...(currentContract === undefined ? {} : { currentContract }),
-  };
 }

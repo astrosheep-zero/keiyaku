@@ -28,6 +28,7 @@ import { bindOperation } from "../src/protocol/bind.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { completeRepoReconcile } from "../src/library/reconcile.js";
 import { type ContractId } from "../src/core/facts/types.js";
+import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { renderContractCatalogue } from "../src/cli/render/catalog.js";
 import { protocolContractId } from "./support/git.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
@@ -73,7 +74,7 @@ test("readable Contract catalogue skips one malformed journal while exact author
   const repo = await Repo.at(repository.path);
   const contracts = Keis.of(repo);
   assert.equal((await contracts.list()).skipped, undefined, "a complete catalogue reports no skipped count");
-  assert.deepEqual(await contracts.kei(protocolContractId("Missing guidance")).guidance(), { kind: "missing" });
+  assert.deepEqual(await contracts.kei(protocolContractId("Missing guidance")).guidance(), { kind: "missing", id: protocolContractId("Missing guidance") });
 
   const git = await repositoryAt(repository.path);
   const path = contractJournalPath(malformed);
@@ -131,7 +132,12 @@ test("readable Contract catalogue skips one malformed journal while exact author
     return true;
   });
   const { contracts: section } = await Kanshi.of({ world: null, repo }).board();
-  assert.ok("kind" in section && section.kind === "failed");
+  assert.ok(!("kind" in section));
+  assert.deepEqual(section.rows, twinned.rows);
+  assert.equal(section.skipped, 2);
+  const region = await Kanshi.of({ world: null, repo }).region();
+  assert.equal(region.kind, "failed");
+  assert.equal(classifyVerb("region", {}, { kind: "returned", value: region }), "failed");
 });
 
 test("counts and selection observe only their membership authority", async () => {

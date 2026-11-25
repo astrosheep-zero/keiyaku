@@ -9,18 +9,18 @@ import type { ContractId } from "../core/facts/types.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { contractIdSchema } from "../git/identity.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
-import { contractSummarySchema } from "../protocol/read/status.js";
+import { contractJournalSummarySchema } from "../protocol/read/status.js";
 import type { WorldRoot } from "../world.js";
 import { readAkumaSet } from "./address.js";
 import { createContractWaitObserver, type ContractWaitMember } from "./contract-wait.js";
 import { scopeForRepo, type Repo } from "./repo.js";
 
-const contractMember = contractSummarySchema
+const contractMember = contractJournalSummarySchema
   .unwrap()
   .pick({ title: true, gates: true })
   .extend({
     contract: contractIdSchema,
-    phase: contractSummarySchema.unwrap().shape.phase.exactOptional(),
+    phase: contractJournalSummarySchema.unwrap().shape.phase.exactOptional(),
     state: z.enum(["changed", "accepted", "abandoned", "waiting", "missing", "unavailable"]),
   })
   .readonly();

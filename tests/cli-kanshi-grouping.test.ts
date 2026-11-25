@@ -9,8 +9,8 @@ import { contractSummary } from "./support/cli-fixtures.js";
 import { startedTool, turnStarted, activityAkumaRow } from "./support/kanshi-activity.js";
 
 const at = "2026-01-01T10:00:05.000Z";
-const first = contractSummary({ id: contractId("kei/first"), title: "First", phaseAt: at });
-const second = contractSummary({ id: contractId("kei/second"), title: "Second", phaseAt: at });
+const first = contractSummary({ id: contractId("kei/first"), title: "First" });
+const second = contractSummary({ id: contractId("kei/second"), title: "Second" });
 function worker(suffix: string, contract?: AkumaKanshiRow["contract"]): AkumaKanshiRow {
   return {
     id: parseAkumaId(`aku/worker/${suffix}`).id,
@@ -54,11 +54,11 @@ test("World keeps three flat owner-ordered sections with complete links and nati
       rows: [
         {
           ...first,
-          associations: [
-            { akumaId: child.id, aliases: [parseAkumaAlias("@delivery")] },
-            { akumaId: parseAkumaId("aku/worker/99999999").id },
-            { kind: "debt", debtId: "debt/held" },
+          akumas: [
+            { id: child.id, aliases: [parseAkumaAlias("@delivery")] },
+            { id: parseAkumaId("aku/worker/99999999").id },
           ],
+          debt: "debt/held",
         },
         second,
       ],
@@ -116,9 +116,9 @@ test("empty Alias failure and unavailable current work stay beside readable peer
   const empty = renderKanshiText({
     ...report([]),
     contracts: {},
-    akumas: { aliasesError: "Alias read failed" },
+    akumas: { warnings: ["aliases unavailable: Alias read failed"] },
   });
-  assert.equal(empty, "AKUMA\n\n! aliases unavailable · Alias read failed");
+  assert.equal(empty, "AKUMA\n\n! aliases unavailable: Alias read failed");
   const peer = worker("00000001");
   const unavailable = { ...worker("00000002"), work: { kind: "unavailable", diagnostic: "Heart read failed" } } as const;
   const text = renderKanshiText(report([peer, unavailable]));

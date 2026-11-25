@@ -48,19 +48,28 @@ export function renderAkumaBoard(
   context: TextRenderContext & Readonly<{ caller?: string }>,
   standalone = true,
 ): readonly string[] {
-  if ("kind" in section && section.kind === "absent") return ["AKUMA // absent"];
-  const diagnostics =
-    section.aliasesError === undefined ? [] : [`! aliases unavailable · ${safeText(section.aliasesError)}`];
-  if ("kind" in section && section.kind === "failed")
-    return ["AKUMA // unavailable", "", `! ${safeText(section.diagnostic)}`, ...diagnostics];
+  const diagnostics = [
+    ...("warnings" in section ? (section.warnings ?? []).map((warning) => `! ${safeText(warning)}`) : []),
+    ...("aliasesError" in section && section.aliasesError !== undefined
+      ? [`! aliases unavailable · ${safeText(section.aliasesError)}`]
+      : []),
+  ];
+  if ("kind" in section && section.kind === "absent") return ["AKUMA // absent", ...diagnostics];
+  if ("kind" in section && section.kind === "failed") {
+    const diagnostic =
+      section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
+    return ["AKUMA // unavailable", "", `! ${safeText(diagnostic)}`, ...diagnostics];
+  }
   const rows = section.rows ?? [];
-  if (rows.length === 0 && diagnostics.length === 0 && section.more !== true)
+  const skipped = "skipped" in section ? section.skipped : undefined;
+  if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
   return [
     "AKUMA",
     "",
     ...rows.flatMap((row) => akumaRowLines(row, observedAt, context.caller)),
     ...diagnostics,
+    ...(skipped === undefined ? [] : [`! ${skipped} skipped`]),
     ...(section.more === true ? ["…"] : []),
   ];
 }

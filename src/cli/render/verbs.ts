@@ -1,7 +1,7 @@
 import { usageError } from "../../library/keiyaku-coordinates.js";
 import { isKeiyakuError } from "../../errors.js";
 import { resolve } from "node:path";
-import type { ContractId } from "../../index.js";
+import type { ContractId, Guidance } from "../../index.js";
 import { Keiyaku, type KeiyakuFor } from "../../library/keiyaku.js";
 import {
   classifyVerb,
@@ -21,7 +21,7 @@ import { renderContractResult, type ContractResultName } from "./contract.js";
 import { renderContractHistory } from "./contract-history.js";
 import { contractWaitMemberText } from "./contract-wait.js";
 import { renderDebtList, renderDebtMutation, renderDebtShow, renderDebtUpdate, renderDoctor } from "./debt.js";
-import { renderKanshiText, renderStatusSummary } from "./kanshi.js";
+import { renderKanshiText } from "./kanshi.js";
 import { renderNukeText } from "./nuke.js";
 import { resetFailureLines } from "./receipt.js";
 import { renderRefusal, renderStructuredRefusal } from "./refusal.js";
@@ -125,11 +125,11 @@ function thrown(name: string, error: unknown, context: RenderVerbContext, input:
   return `× ${name} failed\n  reason  ${safeText(failure.diagnostic)}`;
 }
 
-function renderRegion(input: VerbInput<"region">, result: VerbOutput<"region">): string {
+function renderRegion(result: VerbOutput<"region">): string {
   if (result.kind === "contract-missing") return missing("region", result.id);
   if (result.kind === "contract-terminal")
     return renderRefusal({ operation: "region", contract: result.id, refusal: { kind: "terminal" } });
-  return renderRegionText(result, input);
+  return renderRegionText(result);
 }
 
 function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, context: RenderVerbContext): string {
@@ -261,10 +261,13 @@ function renderSurveil(input: VerbInput<"surveil">, result: VerbOutput<"surveil"
   return `${state} ${safeText(result.id)}`;
 }
 
-function renderShow(input: VerbInput<"show">, result: VerbOutput<"show">): string {
-  if (result.kind === "present" && "guidance" in result) return result.guidance;
-  if (result.kind === "missing" && !("id" in result)) return missing("show", input.selector);
-  return renderDebtShow(result);
+function isGuidance(result: VerbOutput<"show">): result is Guidance {
+  return result.kind === "present" ? "guidance" in result : result.kind === "missing" && result.id.startsWith("kei/");
+}
+
+function renderShow(result: VerbOutput<"show">): string {
+  if (!isGuidance(result)) return renderDebtShow(result);
+  return result.kind === "present" ? result.guidance : missing("show", result.id);
 }
 
 /** Render native completion values without observing the World or parsing output. */
@@ -295,7 +298,7 @@ export function renderVerb<K extends VerbName>(
   const value = completion.value;
   switch (name) {
     case "show":
-      return renderShow(input as VerbInput<"show">, value as VerbOutput<"show">);
+      return renderShow(value as VerbOutput<"show">);
     case "settings":
       return renderSettingsText(value as VerbOutput<"settings">);
     case "whoami":
@@ -303,7 +306,7 @@ export function renderVerb<K extends VerbName>(
     case "nuke":
       return renderNukeText(value as VerbOutput<"nuke">, input as VerbInput<"nuke">);
     case "region":
-      return renderRegion(input as VerbInput<"region">, value as VerbOutput<"region">);
+      return renderRegion(value as VerbOutput<"region">);
     case "ls": {
       const result = value as VerbOutput<"ls">;
       if (result.kind === "contract-catalogue") return renderContractCatalogue(result);
@@ -319,7 +322,6 @@ export function renderVerb<K extends VerbName>(
       return renderKanshiText(value as VerbOutput<"kanshi">, context);
     case "status": {
       const result = value as VerbOutput<"status">;
-      if (result.kind === "active-work-summary") return renderStatusSummary(result);
       const alias = aliasSelector((input as VerbInput<"status">).selector);
       return result.kind === "akuma"
         ? snapshotText(result, context, alias === undefined ? {} : { alias })

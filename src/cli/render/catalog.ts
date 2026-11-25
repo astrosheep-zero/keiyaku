@@ -1,23 +1,15 @@
 import type { AkumaNameCatalog } from "../../index.js";
 import type { ContractCatalogue } from "../../protocol/read/status.js";
-import type { ContractKanshiBoard } from "../../kanshi/report.js";
-import { contractAttentionFacts, lifecycleWord, progressStrip } from "./contract-observation.js";
-import { ageText, emptyCatalogue, safeText } from "./terminal.js";
+import type { ContractKanshiRow } from "../../kanshi/report.js";
+import { lifecycleWord } from "./contract-observation.js";
+import { emptyCatalogue, safeText } from "./terminal.js";
 
 /** Native catalogue facts shared by standalone lists and World. */
-export function contractRowLines(
-  row: NonNullable<ContractKanshiBoard["rows"]>[number],
-  observedAt: string,
-): readonly string[] {
-  const associations = (row.associations ?? []).flatMap((association) => {
-    if ("debtId" in association) return [`debt  ${association.debtId}`];
-    return "kind" in association && association.source !== "aliases"
-      ? [`${association.source} association unavailable · ${association.diagnostic}`]
-      : [];
-  });
+export function contractRowLines(row: ContractKanshiRow): readonly string[] {
   return [
-    `${safeText(row.id)} · ${lifecycleWord(row.phase)} · ${ageText(row.phaseAt, observedAt, "future")} · ${safeText(row.title ?? "title unavailable")}`,
-    ...[progressStrip(row), ...contractAttentionFacts(row), ...associations].map((fact) => `  ${safeText(fact)}`),
+    `${safeText(row.id)} · ${lifecycleWord(row.phase)} · ${safeText(row.title ?? "title unavailable")}`,
+    `  delivery ${row.delivered === true ? "present" : "absent"}`,
+    ...(row.debt === undefined ? [] : [`  debt  ${safeText(row.debt)}`]),
   ];
 }
 
@@ -32,7 +24,7 @@ export function renderContractCatalogue(list: ContractCatalogue): string {
     "CONTRACTS",
     ...(skipped.length === 0 ? [] : ["", ...skipped]),
     "",
-    ...rows.flatMap((row) => contractRowLines(row, list.observedAt)),
+    ...rows.flatMap(contractRowLines),
     ...(list.more === true ? ["…"] : []),
   ].join("\n");
 }

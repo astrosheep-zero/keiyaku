@@ -104,45 +104,20 @@ test("selected Contract status preserves every supplied requirement and workspac
   const at = "2026-08-12T00:00:00.000Z";
   const failed = { kind: "attested", verdict: "unsatisfied", summary: "Second check failed", at } as const;
   const report = contractDetail({
-    delivery: { candidate: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)) },
-    gates: [
-      {
-        gate: "verified",
-        current: "unsatisfied",
-        requirements: [
-          {
-            index: 1,
-            requirement: requirementId("check-pass"),
-            current: { kind: "attested", verdict: "satisfied", summary: "First check passed", at },
-          },
-          { index: 2, requirement: requirementId("check-fail"), current: failed },
-          { index: 3, requirement: requirementId("check-missing"), current: { kind: "missing" } },
-          {
-            index: 4,
-            requirement: requirementId("check-stale"),
-            current: {
-              kind: "stale",
-              priorVerdict: "satisfied",
-              reason: {
-                kind: "snapshot-changed",
-                previousSnapshot: snapshotId("c".repeat(40)),
-                currentSnapshot: snapshotId("d".repeat(40)),
-              },
-            },
-          },
-        ],
-      },
+    delivered: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)),
+    gates: [{ gate: "verified", current: "unsatisfied" }],
+    gateDetails: [
+      { gate: "verified", index: 1, requirement: requirementId("check-pass"), current: { kind: "attested", verdict: "satisfied", summary: "First check passed", at } },
+      { gate: "verified", index: 2, requirement: requirementId("check-fail"), current: failed },
+      { gate: "verified", index: 3, requirement: requirementId("check-missing"), current: { kind: "missing" } },
+      { gate: "verified", index: 4, requirement: requirementId("check-stale"), current: { kind: "stale", priorVerdict: "satisfied", reason: { kind: "snapshot-changed", previousSnapshot: snapshotId("c".repeat(40)), currentSnapshot: snapshotId("d".repeat(40)) } } },
     ],
-    after: [{ contractId: contractId("kei/prerequisite"), state: "abandoned" }],
-    workspace: { kind: "unavailable", path },
-    issue: { kind: "unavailable", diagnostic: "checkout read failed" },
-    associations: [
-      { kind: "unavailable", source: "holder", diagnostic: "holder read failed" },
-      { akumaId: parseAkumaId("aku/worker/11112222").id },
-    ],
+    blockedBy: [{ contractId: contractId("kei/prerequisite"), state: "abandoned" }],
+    worktreeState: "unavailable", worktree: path,
+    warnings: ["checkout unavailable: checkout read failed", "holder association unavailable: holder read failed"],
+    akumas: [{ id: parseAkumaId("aku/worker/11112222").id }],
   });
   const expectedFacts = [
-    "holder  unavailable · holder read failed",
     "candidate  aaaaaaa",
     "integration result  bbbbbbb",
     "verification #1 · current · satisfied",
@@ -152,8 +127,9 @@ test("selected Contract status preserves every supplied requirement and workspac
     "blocked by  kei/prerequisite · abandoned",
     `worktree  ${path}`,
     "workspace  unavailable",
-    "checkout unavailable · checkout read failed",
     "akuma  aku/worker/11112222",
+    "checkout unavailable: checkout read failed",
+    "holder association unavailable: holder read failed",
     "verification #1 summary\n    First check passed",
     "verification #2 summary\n    Second check failed",
   ];
@@ -166,7 +142,7 @@ test("selected Contract status preserves every supplied requirement and workspac
       assert.equal(text.split(fact).length - 1, 1, `${fact} appears once`);
       previous = position;
     }
-    assert.equal(JSON.parse(JSON.stringify({ ...report, phase })).workspace.path, path);
+    assert.equal(JSON.parse(JSON.stringify({ ...report, phase } )).worktree, path);
   }
 });
 
@@ -185,6 +161,7 @@ test("Contract history renders semantic evidence and explicitly requested histor
         start: snapshotId("start"),
         target: "refs/heads/main",
         gates: [],
+        requirements: {},
         after: [],
         document: "exact historical terms",
       },
@@ -226,8 +203,7 @@ test("stale snapshot observations retain identities while compact receipts retai
   assert.deepEqual(
     gateRequirementFacts({
       gate: "verified",
-      current: "stale",
-      requirements: [{ requirement, index: 2, current }],
+      requirement, index: 2, current,
     }),
     ["verification #2 · stale · snapshot changed abcdef01 -> abcdef02"],
   );

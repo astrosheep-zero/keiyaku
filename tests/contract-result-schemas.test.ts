@@ -100,18 +100,13 @@ test("Contract catalogue and addressed status publish the native gate judgment",
   const observation = await contracts.kei(state.id).observe();
   assert.deepEqual(JSON.parse(JSON.stringify(observation)), observation);
   assert.ok(observation.kind === "contract");
-  assert.deepEqual(observation.gates, [
-    {
-      gate: "reviewed",
-      current: "missing",
-      requirements: [{ requirement: "gate:reviewed", current: { kind: "missing" } }],
-    },
-  ]);
-  assert.deepEqual(catalogue.rows?.[0]?.gates, [{ gate: "reviewed", current: "missing" }]);
+  assert.deepEqual(observation.gates, [{ gate: "reviewed", current: "missing" }]);
+  assert.deepEqual(observation.gateDetails, [{ gate: "reviewed", requirement: "gate:reviewed", current: { kind: "missing" } }]);
+  assert.deepEqual(catalogue.rows?.[0], { id: state.id, title: observation.title, phase: "bound" });
   const facet = Keiyaku.for({ cwd: repository.path, environment: {} });
   assertPublishedOutput("ls", await facet.ls({ selector: "kei/" }));
   assertPublishedOutput("status", await facet.status({ selector: state.id }));
-  assertPublishedOutput("status", await facet.status());
+  assert.equal(Keiyaku.verbs.status.input.safeParse({}).success, false);
 });
 
 test("Contract status and catalogue flatten their wire leaves without losing valid values", () => {
@@ -123,13 +118,13 @@ test("Contract status and catalogue flatten their wire leaves without losing val
   assert.equal(typeof catalogue, "object");
   if (typeof contract !== "object" || typeof catalogue !== "object") throw new Error("missing Contract schemas");
   const fields = contract.properties!;
-  const gates = fields.gates.items.properties.requirements.items.properties.current;
-  const attention = catalogue.properties!.rows.items.properties.attention.items;
-  for (const leaf of [fields.workspace, fields.targetObservation, fields.issue, fields.associations.items, gates, gates.properties.reason, attention]) {
+  const current = fields.gateDetails.items.properties.current;
+  for (const leaf of [fields.akumas.items, current, current.properties.reason]) {
     assert.equal(leaf.type, "object");
     assert.equal(leaf.anyOf, undefined);
     assert.equal(leaf.oneOf, undefined);
   }
+  assert.deepEqual(Object.keys(catalogue.properties!.rows.items.properties).sort(), ["delivered", "id", "phase", "title"]);
   assert.ok(Buffer.byteLength(JSON.stringify(status)) < 9300);
   assert.ok(Buffer.byteLength(JSON.stringify(contract)) < 3500);
   assert.ok(Buffer.byteLength(JSON.stringify(ls)) < 3550);
@@ -144,25 +139,19 @@ test("Contract status and catalogue flatten their wire leaves without losing val
   ];
   const value = {
     kind: "contract", id: "kei/example", phase: "bound",
-    workspace: { kind: "present", path: "/tmp/work", counts: { staged: 1 }, merge: ["file"] },
-    targetObservation: { kind: "moved", before: hash, after: hash },
-    issue: { kind: "unavailable", diagnostic: "offline" },
-    gates: [{ gate: "verified", current: "stale", requirements: currents.map((current) => ({ requirement: "check", current })) }],
-    associations: [{ kind: "debt", debtId: "debt/example" }, { akumaId: "aku/worker/feeda111", aliases: ["@worker"] }, { kind: "unavailable", source: "holder", diagnostic: "offline" }],
+    worktreeState: "dirty", worktree: "/tmp/work", conflicts: ["file"],
+    expectedTargetHead: hash, targetHead: hash,
+    gates: [{ gate: "verified", current: "stale" }],
+    gateDetails: currents.map((current) => ({ gate: "verified", requirement: "check", current })),
+    debt: "debt/example", akumas: [{ id: "aku/worker/feeda111", aliases: ["@worker"] }], warnings: ["holder unavailable: offline"],
   };
-  const list = {
-    kind: "contract-catalogue", observedAt: "now", rows: [{ id: "kei/example", phase: "bound", phaseAt: "now", attention: [
-      { kind: "workspace-unavailable", path: "/tmp/work" }, { kind: "workspace-unappointed" },
-      { kind: "workspace-failed", path: "/tmp/work", diagnostic: "offline" }, { kind: "merge-in-progress", path: "/tmp/work", conflicts: 1 },
-      { kind: "target-behind", behind: 1, subject: "main" }, { kind: "target-unknown" },
-    ] }],
-  };
+  const list = { kind: "contract-catalogue", rows: [{ id: "kei/example", phase: "bound" }], skipped: 1 };
   for (const [name, schema, wire] of [["status", contractNormalStatusSchema, value], ["ls", modelOutputSchemas.ls, list]] as const) {
     assertWireRoundTrip(schema, wire);
     assertPublishedOutput(name, wire);
   }
-  for (const workspace of [{ kind: "unavailable", path: "/tmp/work" }, { kind: "unappointed" }]) {
-    const wire = { ...value, workspace, targetObservation: { kind: "unknown" }, issue: { kind: "target-checkout-retained" } };
+  for (const worktreeState of ["unavailable", "unappointed"]) {
+    const wire = { ...value, worktreeState, targetBehind: "unknown", warnings: ["checkout behind"] };
     assertWireRoundTrip(contractNormalStatusSchema, wire);
     assertPublishedOutput("status", wire);
   }

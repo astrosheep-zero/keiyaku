@@ -120,7 +120,6 @@ export function contractSummary(overrides: Partial<ContractSummary> = {}): Contr
     id: contractId("kei/verified-commit"),
     title: "Verified commit",
     phase: "bound",
-    phaseAt: "2026-08-12T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -132,7 +131,8 @@ export function contractDetail(overrides: Partial<ContractKanshiDetail> = {}): C
     id: contractId("kei/verified-commit"),
     title: "Verified commit",
     phase: "bound",
-    workspace: { kind: "present", path: "/tmp/wt" },
+    worktreeState: "clean",
+    worktree: "/tmp/wt",
     ...overrides,
   };
 }
@@ -167,7 +167,6 @@ export function contractCatalog(
 ): ContractCatalogue {
   return {
     kind: "contract-catalogue",
-    observedAt: "2026-08-12T00:00:00.000Z",
     ...(rows.length === 0 ? {} : { rows }),
     ...overrides,
   };
