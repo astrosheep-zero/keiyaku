@@ -49,7 +49,6 @@ import {
   type MutationObservation,
   type ReviewOutcome,
   type VerifyOutcome,
-  type AmendValue,
 } from "./contract-outcomes.js";
 import {
   type LocalContractCompositionCapture,
@@ -272,15 +271,18 @@ export class Kei {
         };
       }
       if (admission.kind !== "accepted") return { contractId: this.id, ...compactRetry(admission) };
-      const changes = {
-        ...changedAmendTerms(admission.value.source, admission.value.terms),
-        ...(admission.value.target === undefined ? {} : { target: targetName(admission.value.target) }),
-      };
-      const sections =
-        changedSections === undefined || changedSections.size === 0 ? {} : { changedSections: [...changedSections] };
-      const region = amendedRegion === undefined ? {} : await observeRegion(scope, channel, this.id, amendedRegion);
+      const changes = [...(changedSections ?? []), ...changedAmendTerms(admission.value.source, admission.value.terms)];
+      const { overlapError, ...region } =
+        amendedRegion === undefined ? {} : await observeRegion(scope, channel, this.id, amendedRegion);
+      if (overlapError !== undefined) accumulator.recordWarning(this.id, `Region overlap unavailable: ${overlapError}`);
       await reconcileAffectedContracts(accumulator, this.id, scope, channel, hooks);
-      return { kind: "accepted", contractId: this.id, ...sections, ...changes, ...region };
+      return {
+        kind: "accepted",
+        contractId: this.id,
+        ...(changes.length === 0 ? {} : { changes }),
+        ...(admission.value.target === undefined ? {} : { target: targetName(admission.value.target) }),
+        ...region,
+      };
     });
     return concluded.kind === "unchanged" ? { kind: "accepted", contractId: this.id } : concluded;
   }
@@ -328,16 +330,12 @@ export class Kei {
         const { value } = outcome;
         const { integration, tail } = await advanceAndContinue(accumulator, scope, localChannel, outcome);
         await reconcileAffectedContracts(accumulator, this.id, scope, localChannel, hooks);
-        const { placement, ...continuation } = tail;
-        const delivered =
-          placement.kind === "placed" ? (({ integration: _integration, ...rest }) => rest)(placement) : placement;
         return {
           kind: "accepted",
           contractId: this.id,
           ...value,
           integration: integration ?? value.integration,
-          placement: delivered,
-          ...continuation,
+          ...tail,
         };
       },
       values.signal,
@@ -443,8 +441,11 @@ export class Kei {
     });
     const hooks = derivedHooks(this.composition);
     return await this.local("abandon", async (accumulator, channel, scope): Promise<AbandonOutcome> => {
-      const admission = (
-        await releaseDebtHolderWithFence(scope, channel, this.id, () =>
+      const admission = await releaseDebtHolderWithFence(
+        scope,
+        channel,
+        this.id,
+        () =>
           abandonOperation({
             scope,
             channel,
@@ -457,8 +458,8 @@ export class Kei {
               return companion === null ? [] : [companion];
             },
           }),
-        )
-      ).result;
+        (diagnostic) => accumulator.recordWarning(this.id, diagnostic),
+      );
       if (admission.kind !== "accepted")
         return admission.kind === "refused"
           ? { kind: "refused", contractId: this.id, reason: admission.refusal }
@@ -557,7 +558,7 @@ export async function invokeContract<Answer extends Readonly<{ kind: string; con
     const contract = id ?? accumulator.firstFact("bind")?.contract;
     answer = { kind: "failed", ...(contract === undefined ? {} : { contract }), error };
   }
-  const result = project(operation, accumulator.snapshot(), answer, scope.signal);
+  const result = project(accumulator.snapshot(), answer, scope.signal);
   if (result.kind === "failed") throw result.error;
   return result.outcome;
 }
@@ -772,18 +773,15 @@ export function seatForKei(value: unknown): HandleSeat | null {
     : null;
 }
 
-function changedAmendTerms(
-  before: ContractState["terms"],
-  after: ContractState["terms"],
-): Pick<AmendValue, "gatesChanged" | "afterChanged"> {
-  return {
+function changedAmendTerms(before: ContractState["terms"], after: ContractState["terms"]): readonly string[] {
+  return [
     ...(before.gates.length === after.gates.length && before.gates.every((gate, index) => gate === after.gates[index])
-      ? {}
-      : { gatesChanged: true as const }),
+      ? []
+      : ["gates"]),
     ...(before.after.length === after.after.length && before.after.every((id, index) => id === after.after[index])
-      ? {}
-      : { afterChanged: true as const }),
-  };
+      ? []
+      : ["after"]),
+  ];
 }
 
 function sectionValue(document: ReturnType<typeof decodeContractDocument>, section: string): string | undefined {
@@ -860,11 +858,11 @@ async function advanceAndContinue(
     ...(signal === undefined ? {} : { signal }),
   });
   const integration = completed.state.currentIntegration?.snapshot;
-  if (placement.kind !== "placed") return { integration, tail: { placement } };
+  if (!placement.placed) return { integration, tail: { placement } };
   let resolvedPlacement = placement;
   try {
-    const before = placement.predecessor ?? completed.state.currentIntegration?.predecessor;
-    const diff = before === undefined ? null : await readPlacementDiffStat(scope, before, placement.integration);
+    const before = placement.before ?? completed.state.currentIntegration?.predecessor;
+    const diff = before === undefined ? null : await readPlacementDiffStat(scope, before, placement.after);
     if (diff === null)
       accumulator.recordPresentationDiagnostic(contractId, "placement diffstat unavailable: snapshots missing");
     else resolvedPlacement = accumulator.enrichCompletion(contractId, diff);

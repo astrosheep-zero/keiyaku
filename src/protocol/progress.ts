@@ -1,5 +1,4 @@
 import { isKeiyakuError } from "../errors.js";
-import type { z } from "zod";
 import type { ContractHead, ContractId, ContractState, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { GitPlumbingError } from "../git/process.js";
 import { SqliteTransactionLockError } from "../coordination/sqlite-transaction-lock.js";
@@ -8,8 +7,8 @@ import type { WorktreeLeak } from "../git/scratch.js";
 import { GitPrivateStateSeatContentionError, type PrivateStateSeatCloseLag } from "../git/private-state-seat.js";
 import type { ExecutionObservation } from "./execution-observation.js";
 import type { VerificationCheck } from "./verify.js";
-import type { Placed, Placement } from "./completion.js";
-import type { executionIssueSchema } from "./result-reasons.js";
+import type { Placed, PlacementReceipt } from "./completion.js";
+import type { ExecutionIssue } from "./result-reasons.js";
 
 /** A captured interpretation is not an invocation's admission receipt. */
 export type ContractCheckpoint = Readonly<{ state: ContractState; journal: readonly JournalEntry[] }>;
@@ -24,7 +23,6 @@ export function publicationKey(fact: JournalEntry): string {
 
 export type VerificationCleanupFailure = Readonly<{ name: string; diagnostic: string }>;
 
-type ExecutionIssue = z.output<typeof executionIssueSchema>;
 export type ExecutionStop = ExecutionIssue & Readonly<{ contractId: ContractId }>;
 /** Only owner-declared operational classes and native system I/O failures are operational. */
 export function isOperationalFailure(error: unknown): error is Error {
@@ -90,9 +88,9 @@ export interface ProtocolProgress {
   recordVerificationCheck(contractId: ContractId, snapshot: SnapshotId, check: VerificationCheck): void;
   recordStop(stop: ExecutionStop): void;
   /** The existing placement producer owns its conclusion. */
-  recordCandidate(contractId: ContractId, placement: Placement | undefined): void;
+  recordCandidate(contractId: ContractId, placement: PlacementReceipt | undefined): void;
   /** Retain and return the admitted movement, including before a target checkout follows. */
-  recordCompletion(contractId: ContractId, movement: Omit<Placed, "kind">): Placed;
+  recordCompletion(contractId: ContractId, movement: Omit<Placed, "placed">): Placed;
   checkpoint(contractId: ContractId): ContractCheckpoint | undefined;
   hasFact(fact: JournalEntry): boolean;
   head(contractId: ContractId): ContractHead | undefined;

@@ -132,8 +132,10 @@ requested preview is the sole full-patch presentation surface.
 
 Classification belongs to the owner judgment. Invocation adapters consume it
 without rereading authority or reconstructing required work from an incomplete
-receipt. Acceptance, an answered unsatisfied verdict, refusal, retryable stop,
-operational failure, and caller usage remain distinct. A terminal unsatisfied
+receipt. Acceptance, an answered unsatisfied verdict, incomplete work, refusal, retryable
+stop, operational failure, and caller usage remain distinct. A confirmed action
+with an independent operational failure retains its admitted fact and the
+required diagnostic; a nonblocking caveat never changes its disposition. A terminal unsatisfied
 check alone is a negative answer; an operational stop still makes the invocation
 failed, and retains precedence over that answer. An exact Contract status read
 that fails is operational failure; missing Contract authority is refusal.
@@ -160,7 +162,11 @@ retains the existing owner's judgment, and diagnostics retain the underlying
 native cause through any evidence wrappers. Adapter
 classification consumes these judgments without introducing another severity
 authority. Ephemeral recovery snapshots survive accepted cleanup because a
-later read cannot recover their unpinned identities.
+later read cannot recover their unpinned identities. Recovery evidence always
+preserves the snapshot's owner when it differs from the addressed Contract.
+Failure serialization preserves the original category, owner condition,
+disposition, and directly attached evidence. Attaching confirmed evidence never
+mutates the prior error or discards its cause or other owner facts.
 A later successful read is not a substitute for evidence an invocation already
 confirmed. Cancellation requests a stop; it cannot erase publication or skip
 independently awaited retirement.
@@ -202,7 +208,9 @@ missing, stale, and unsatisfied testimony; already satisfied evidence need not
 be repeated. Consumers never recompute currentness or eligibility.
 
 Explicit verify reports the captured snapshot once and accounts for every
-selected check that ran or stopped. Each check keeps its declaration position,
+selected check that ran or stopped. Its invocation verdict summarizes the
+selected run, not gate satisfaction: unfinished execution or testimony admission
+cannot establish satisfaction, including when no check ran. Each check keeps its declaration position,
 stable requirement when needed to avoid ambiguity, verdict or operational
 stop, admission reuse or stop when recording is selected, and retained diagnostic
 path. Each terminal result explicitly distinguishes execution without recording
@@ -225,7 +233,7 @@ confirmed effects. Dependent ownership is explicit and never substitutes a
 dependent's identity for the addressed Contract.
 
 A normal integration conflict refuses without admission. Explicit conflict
-materialization instead hands off the appointed worktree, captured handoff
+materialization instead concludes as incomplete and hands off the appointed worktree, captured handoff
 base, target head, conflict paths, and actionable issues. It admits no delivery,
 Verification, or placement. Dirty bytes require explicit capture authorization;
 Git's private-index custody preserves the caller's real index and worktree

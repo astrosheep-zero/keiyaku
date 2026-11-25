@@ -5,14 +5,11 @@ import { targetWorkspaceCauseSchema, type TargetWorkspaceRefusal } from "../git/
 import type { MechanicalPreparationRefusal } from "./deliver.js";
 import type { ProtocolTerminal } from "./run.js";
 
-export const executionIssueSchema = z
-  .strictObject({
-    kind: z.literal("execution-stopped"),
-    reason: z.enum(["cancelled", "failed"]),
-    diagnostic: z.string().min(1),
-  })
-  .readonly();
-export type ExecutionIssue = z.output<typeof executionIssueSchema>;
+export type ExecutionIssue = Readonly<{
+  kind: "execution-stopped";
+  reason: "cancelled" | "failed";
+  diagnostic: string;
+}>;
 export type ActiveReason = Readonly<{ kind: "contract-missing" | "terminal" }>;
 export type DeclarationReason = Readonly<{ kind: "verification-declaration-invalid" }>;
 export type TargetLifecycleReason = Readonly<{
@@ -51,12 +48,6 @@ export type PreparationReason =
       submodules?: readonly string[];
     }>
   | IntegrationProblem;
-export type CheckoutCollision = Readonly<{
-  kind: "checkout-not-followable";
-  target: string;
-  path: string;
-  paths: readonly string[];
-}>;
 
 type IntegrationFailure = Extract<IntegrationPreparationRefusal, { kind: "integration-failed" }>;
 type IntegrationReason = Exclude<IntegrationProblem, { kind: "integration-unsupported" }>;

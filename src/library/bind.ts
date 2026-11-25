@@ -165,7 +165,7 @@ export async function admitForkBind(
   return { kind: "document", admission, document };
 }
 
-export async function admitMarkdownBind(
+export async function bindMarkdown(
   input: Readonly<{
     scope: RepositoryScope;
     channel: GitDecodeChannel;
@@ -175,6 +175,7 @@ export async function admitMarkdownBind(
     targetSelection: BindTargetSelection;
     debt?: DebtId;
     progress?: ProtocolProgress;
+    onReleaseFailure: (diagnostic: string) => void;
   }>,
 ) {
   const terms = contractTerms(input.document, input.gates, input.after);
@@ -189,7 +190,7 @@ export async function admitMarkdownBind(
       ...(input.debt === undefined ? {} : { debt: input.debt }),
       ...(input.progress === undefined ? {} : { progress: input.progress }),
     });
-  const admission =
-    input.debt === undefined ? null : await admitWithDebtHolderFence(input.scope, input.debt, admitCandidate);
-  return { admission, result: admission === null ? await admitCandidate() : admission.result };
+  return input.debt === undefined
+    ? await admitCandidate()
+    : await admitWithDebtHolderFence(input.scope, input.debt, admitCandidate, input.onReleaseFailure);
 }

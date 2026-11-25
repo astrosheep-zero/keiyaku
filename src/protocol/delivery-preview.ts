@@ -3,7 +3,6 @@ import type { ChangeId, ContractId, SnapshotId } from "../core/facts/types.js";
 import {
   compactReason,
   compactPreparationReason,
-  type CheckoutCollision,
   type PreparationReason,
   type TargetWorkspaceReason,
 } from "./result-reasons.js";
@@ -32,7 +31,7 @@ type PlaceableTarget = Readonly<{
 type PreviewTarget =
   | PlaceableTarget
   | PreviewTargetMoved
-  | Readonly<{ kind: "refused"; reason: CheckoutCollision | TargetWorkspaceReason }>
+  | Readonly<{ kind: "refused"; reason: TargetWorkspaceReason }>
   | PreviewTargetFailed;
 export type DeliveryPreviewReport =
   | Readonly<{

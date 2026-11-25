@@ -18,9 +18,7 @@ import {
 } from "./target.js";
 import { workspaceMergeStatePresent } from "./workspace.js";
 
-export type TargetPlacementRefusal =
-  | TargetWorkspaceRefusal
-  | Readonly<{ kind: "checkout-not-followable"; target: string; path: string; paths: readonly string[] }>;
+export type TargetPlacementRefusal = TargetWorkspaceRefusal;
 export const targetCheckoutLagSchema = z
   .object({
     kind: z.literal("target-checkout-retained"),

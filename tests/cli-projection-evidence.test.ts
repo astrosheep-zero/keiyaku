@@ -208,7 +208,7 @@ test("stale snapshot observations retain identities while compact receipts retai
     ["verification #2 · stale · snapshot changed abcdef01 -> abcdef02"],
   );
   const problem = { gate: "verified", requirement, state: "stale" as const, staleReason: reason.kind };
-  const receipt = placementLines({ kind: "gates-unsatisfied", unmet: [problem] }).join("\n");
+  const receipt = placementLines({ placed: false, reason: "gates-unsatisfied", unmet: [problem] }).join("\n");
   assert.match(
     receipt,
     /^  not placed · verification verification:sha256:historical-check stale \(snapshot changed\)$/mu,
@@ -217,8 +217,9 @@ test("stale snapshot observations retain identities while compact receipts retai
     kind: "accepted" as const,
     contractId: contractId("kei/snapshot-reason"),
     snapshot: reason.previousSnapshot,
-    checks: [],
-    placement: { kind: "gates-unsatisfied" as const, unmet: [problem] },
+    verdict: "satisfied" as const,
+    checks: [{ index: 1, requirement, status: "satisfied" as const, admission: "admitted" as const }],
+    placement: { placed: false, reason: "gates-unsatisfied" as const, unmet: [problem] },
   };
   assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
   const projected = JSON.parse(JSON.stringify(value));

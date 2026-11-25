@@ -72,18 +72,24 @@ test("publication removes only output safe-integer noise and leaves literal data
 test("bind and verify publish compact native normal answers", () => {
   const bind = {
     kind: "accepted", contractId: "kei/example",
-    issues: [{ kind: "diagnostic", diagnostic: "scratch cleanup failed", path: "/tmp/scratch" }],
+    warnings: ["/tmp/scratch: scratch cleanup failed"],
   };
   const verify = {
-    kind: "accepted", contractId: "kei/example", snapshot: "a".repeat(40),
-    checks: [{ kind: "terminal", index: 1, requirement: "check", admission: "admitted", verdict: "unsatisfied", summary: "failed" }],
-    placement: { kind: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check", state: "stale", staleReason: "snapshot-changed" }] },
+    kind: "accepted", contractId: "kei/example", snapshot: "a".repeat(40), verdict: "unsatisfied",
+    checks: [{ index: 1, requirement: "check", admission: "admitted", status: "unsatisfied", summary: "failed" }],
+    placement: { placed: false, reason: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check", state: "stale", staleReason: "snapshot-changed" }] },
     continuation: { stopped: [{ contractId: "kei/dependent", reason: "physical-lag" }] },
   };
   for (const [name, schema, value] of [["bind", bindNormalOutcomeSchema, bind], ["verify", verifyNormalOutcomeSchema, verify]] as const) {
     assertWireRoundTrip(schema, value);
     assertPublishedOutput(name, value);
   }
+  const identical = { ...verify, placement: { placed: false, reason: "target-content-identical", target: "refs/heads/main", expected: "a".repeat(40), observed: "b".repeat(40) } };
+  assertWireRoundTrip(verifyNormalOutcomeSchema, identical);
+  assertPublishedOutput("verify", identical);
+  assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, verdict: "incomplete" }).success, false);
+  assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, checks: [] }).success, false);
+  assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, placement: { placed: true } }).success, false);
   const bytes = ["bind", "verify"].reduce((sum, name) => sum + Buffer.byteLength(JSON.stringify(published(name).outputSchema)), 0);
   assert.ok(bytes < 3900, `combined output schemas: ${bytes} bytes`);
 });

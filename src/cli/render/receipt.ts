@@ -1,9 +1,8 @@
-import type { InvocationIssue, PartialOutcomeEnvelope } from "../../library/outcome.js";
+import type { Diagnostics, MovementEffect, PartialOutcomeEnvelope, RecoverySnapshot } from "../../library/outcome.js";
 import type { KeiyakuRefusal } from "../../library/refusal.js";
-import type { Placement } from "../../protocol/completion.js";
+import type { PlacementReceipt } from "../../protocol/completion.js";
 import type { VerificationCheck } from "../../protocol/verify.js";
 import type { FailureProjection } from "../../library/outcome.js";
-import type { MeaningfulEffect } from "../../library/reconcile.js";
 import {
   compactRequirement,
   displayGitId,
@@ -26,10 +25,8 @@ export function payload(lines: string[], label: string, value: string | undefine
 type PartialContract = Extract<PartialOutcomeEnvelope, { kind: "contract" }>;
 type Evidence =
   | KeiyakuRefusal
-  | Placement
-  | Extract<VerificationCheck, { kind: "stopped" }>["stop"]
-  | Exclude<Extract<VerificationCheck, { kind: "terminal" }>["admission"], string>
-  | InvocationIssue
+  | Extract<VerificationCheck, { status: "stopped" }>["stop"]
+  | Exclude<Extract<VerificationCheck, { status: "satisfied" }>["admission"], string>
   | Readonly<{ kind: "invalid-document"; diagnostic: string }>;
 
 const LABELS: Readonly<Record<string, string>> = {
@@ -63,7 +60,7 @@ function formatted(key: string, value: unknown, ids: GitAbbreviations): string |
   return value as string | number | null;
 }
 
-export function detailLines(value: Evidence, ids: GitAbbreviations): string[] {
+export function detailLines(value: Evidence | Readonly<Record<string, unknown>>, ids: GitAbbreviations): string[] {
   const lines: string[] = [];
   const record = value as unknown as Readonly<Record<string, unknown>>;
   for (const [key, label] of Object.entries(LABELS)) {
@@ -94,11 +91,11 @@ export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbrevi
   return checks.flatMap((check) => {
     const name = shortRequirementId("verified", check);
     const lines =
-      check.kind === "stopped"
+      check.status === "stopped"
         ? [`  ${name} stopped · ${kindWords(check.stop.kind)}`, ...detailLines(check.stop, ids)]
         : [
-            `  ${name} ${check.verdict} · ${typeof check.admission === "string" ? check.admission : kindWords(check.admission.kind)}`,
-            ...(check.verdict === "unsatisfied"
+            `  ${name} ${check.status} · ${typeof check.admission === "string" ? check.admission : kindWords(check.admission.kind)}`,
+            ...(check.status === "unsatisfied"
               ? [`  ${name} summary`, ...exactIndentedLines(check.summary ?? "", "  ")]
               : []),
             ...(typeof check.admission === "string" ? [] : detailLines(check.admission, ids)),
@@ -108,24 +105,22 @@ export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbrevi
   });
 }
 
-export function issueLines(
-  issues: readonly InvocationIssue[] | undefined,
-  ids: GitAbbreviations = new Map(),
-): string[] {
-  return (issues ?? [])
-    .filter(
-      (issue) =>
-        issue.severity === "required" || "path" in issue || "diagnostic" in issue || "targetContractId" in issue,
-    )
-    .flatMap((issue) => reasonLines(issue, "issue", ids));
+export function diagnosticReceipts(value: Diagnostics): string[] {
+  const lines: string[] = [];
+  for (const warning of value.warnings ?? []) payload(lines, "warning", warning);
+  for (const error of value.errors ?? []) payload(lines, "error", error);
+  return lines;
 }
 
-export function placementLines(
-  placement: Placement | Omit<Extract<Placement, { kind: "placed" }>, "integration">,
-  integration?: string,
-  ids: GitAbbreviations = new Map(),
-): string[] {
-  if (placement.kind === "gates-unsatisfied")
+export function recoveryLines(recoveries: readonly RecoverySnapshot[] | undefined): string[] {
+  return (recoveries ?? []).map(
+    ({ snapshot, contractId }) =>
+      `  ${contractId === undefined ? "" : `${contractId} · `}recovery snapshot  ${snapshot}`,
+  );
+}
+
+export function placementLines(placement: PlacementReceipt, ids: GitAbbreviations = new Map()): string[] {
+  if (!placement.placed && placement.unmet !== undefined)
     return [
       `  not placed · ${placement.unmet.map(compactRequirement).join(" · ")}`,
       ...placement.unmet.flatMap((problem) =>
@@ -137,32 +132,33 @@ export function placementLines(
           : [],
       ),
     ];
-  if (placement.kind === "prerequisites-unsatisfied")
-    return [`  not placed · ${placement.unmet.map((p) => `blocked by ${p.contractId} (${p.state})`).join(" · ")}`];
-  if (placement.kind !== "placed")
-    return [`  not placed · ${kindWords(placement.kind)}`, ...detailLines(placement, ids)];
-  const after = displayGitId("integration" in placement ? placement.integration : (integration ?? ""), ids);
-  const range = placement.predecessor === undefined ? after : `${displayGitId(placement.predecessor, ids)}..${after}`;
+  if (!placement.placed && placement.blockedBy !== undefined)
+    return [`  not placed · ${placement.blockedBy.map((p) => `blocked by ${p.contractId} (${p.state})`).join(" · ")}`];
+  if (!placement.placed) {
+    const { reason, ...evidence } = placement;
+    return [`  not placed · ${kindWords(reason)}`, ...detailLines(evidence, ids)];
+  }
+  const after = displayGitId(placement.after, ids);
+  const range = placement.before === undefined ? after : `${displayGitId(placement.before, ids)}..${after}`;
   const destination = placement.target === undefined ? "" : ` -> ${shortBranchRef(placement.target)}`;
   return [`  placed${destination} (${range})`, ...(placement.diff ? exactIndentedLines(placement.diff, "    ") : [])];
 }
 
-type Effect = MeaningfulEffect | NonNullable<PartialContract["effects"]>[number];
+type Effect = MovementEffect | NonNullable<PartialContract["effects"]>[number];
 export function effectLines(effect: Effect, ids: GitAbbreviations = new Map()): string[] {
   const scope = "contractId" in effect && effect.contractId !== undefined ? `${effect.contractId} · ` : "";
   const short = (value: string | null): string => (value === null ? "absent" : displayGitId(value, ids));
+  if ("placed" in effect) {
+    const [first, ...details] = placementLines(effect, ids);
+    return [`  ${scope}${first!.slice(2)}`, ...details];
+  }
   if (effect.kind === "ref")
     return [`  ${scope}ref ${shortBranchRef(effect.name)}  ${short(effect.before)}..${short(effect.after)}`];
   if (effect.kind === "worktree-followed")
     return [`  ${scope}worktree followed  ${effect.path} (${short(effect.before)}..${short(effect.after)})`];
   if (effect.kind === "target-checkout")
     return [`  ${scope}checkout  ${effect.path} -> ${shortBranchRef(effect.target)}`];
-  if (effect.kind === "recovery-snapshot") return [`  ${scope}recovery snapshot  ${short(effect.snapshot)}`];
   if (effect.kind === "debt-settled") return [`  ${scope}debt settled  ${effect.debtId}`];
-  if (effect.kind === "placed") {
-    const [first, ...details] = placementLines(effect, undefined, ids);
-    return [`  ${scope}${first!.slice(2)}`, ...details];
-  }
   return [`  ${scope}${kindWords(effect.kind)}  ${effect.path}`];
 }
 

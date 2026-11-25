@@ -586,9 +586,8 @@ export const verbs = Object.freeze({
   },
 } as const satisfies Record<string, VerbEntry>);
 
-type BindAnswer = Omit<Extract<BindOutcome, { kind: "accepted" }>, "kei"> | Exclude<BindOutcome, { kind: "accepted" }>;
 export type VerbOutputs = Readonly<{
-  bind: BindAnswer;
+  bind: BindOutcome;
   amend: AmendOutcome;
   arc: ArcOutcome;
   deliver: DeliverOutcome | DeliveryPreviewOutcome;

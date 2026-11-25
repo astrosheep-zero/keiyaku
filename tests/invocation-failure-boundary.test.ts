@@ -7,11 +7,14 @@ import { withGitShim } from "./support/git.js";
 import { KeiyakuError, Repo, Keis } from "../src/index.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { createKeiHandle } from "../src/library/kei.js";
-import { withOutcomeReceipt, projectFailure } from "../src/library/outcome.js";
+import { withOutcomeReceipt, projectFailure, failureReceipt, withSpawnFailureReceipt } from "../src/library/outcome.js";
+import { InvocationAccumulator } from "../src/library/invocation.js";
+import { reconcileException } from "../src/library/reconcile.js";
+import { parseAkumaId } from "../src/akuma/identity.js";
 import { captureLocalContractComposition } from "../src/library/contract-settings.js";
 import { scopeForRepo } from "../src/library/repo.js";
 import { SqliteTransactionLockError } from "../src/coordination/sqlite-transaction-lock.js";
-import { contractId, type AttestationEntry } from "../src/core/facts/types.js";
+import { contractId, snapshotId, type AttestationEntry } from "../src/core/facts/types.js";
 import { projectSettings } from "../src/settings.js";
 import { bind, commitCandidate, repositoryWithMain, present, accepted, document } from "./support/library-verbs.js";
 
@@ -61,14 +64,12 @@ test("native review publications survive observer mutation and preserve independ
       },
     );
     assert.ok(seen && failure?.outcome?.kind === "contract");
-    const { issues } = failure.outcome;
-    assert.deepEqual(issues, [
-      { kind: "diagnostic", severity: "required", diagnostic: `${summary}: publication seat close failed` },
-    ]);
+    const { errors } = failure.outcome;
+    assert.deepEqual(errors, [`${summary}: publication seat close failed`]);
     const published = present(await bound.kei.state()).attestations.find((entry) => entry.entry === seen?.entry);
     assert.ok(published);
     assert.equal(published.data.summary, summary);
-    return { seen, published, failure, issues };
+    return { seen, published, failure, errors };
   }
 
   const first = await failReview("First review");
@@ -78,15 +79,15 @@ test("native review publications survive observer mutation and preserve independ
   assert.ok(bound.worktreePath);
   const movement = { kind: "worktree-created" as const, path: bound.worktreePath };
   const wrap = (...facts: readonly AttestationEntry[]) =>
-    withOutcomeReceipt(inner, { kind: "contract", contractId: id, facts, effects: [movement], issues: second.issues });
+    withOutcomeReceipt(inner, { kind: "contract", contractId: id, facts, effects: [movement], errors: second.errors! });
   const leaf = { kind: "attestation" };
-  assert.deepEqual(inner.outcome, { kind: "contract", contractId: id, admitted: [leaf], issues: first.issues });
+  assert.deepEqual(inner.outcome, { kind: "contract", contractId: id, admitted: [leaf], errors: first.errors });
   const expected = {
     kind: "contract",
     contractId: id,
     admitted: [leaf, leaf],
     effects: [movement],
-    issues: [...first.issues, ...second.issues],
+    errors: [...first.errors!, ...second.errors!],
   };
   assert.deepEqual(wrap(first.published, second.published).outcome, expected);
 
@@ -99,6 +100,58 @@ test("native review publications survive observer mutation and preserve independ
   assert.equal(projected.causeClass, "KeiyakuError");
   assert.equal(projected.diagnostic, "conflicting invocation receipt");
   assert.deepEqual(conflict.outcome, expected);
+});
+
+test("exceptional evidence attachment preserves classification, owner evidence and its original cause", () => {
+  const original = Object.freeze(new KeiyakuError("invalid-input", "unknown Akuma", {
+    code: "akuma-name", akumaName: "missing", searched: ["/tmp/names"], reason: "not found", absent: true,
+    next: { verb: "ls", input: { selector: "aku/" } }, cause: new Error("native cause"),
+  }));
+  const wrapped = withOutcomeReceipt(original, { kind: "contract", contractId: contractId("kei/example"), warnings: ["retired"] });
+  assert.equal(wrapped.cause, original);
+  assert.equal(wrapped.code, original.code);
+  assert.equal(wrapped.category, original.category);
+  assert.equal(original.outcome, undefined);
+  const receipt = failureReceipt(wrapped, "spawn");
+  assert.equal(receipt.disposition, classifyVerb("spawn", { akumaName: "missing" }, { kind: "threw", error: wrapped }));
+  assert.equal(receipt.disposition, "refused");
+  assert.deepEqual(receipt.next, original.next);
+  assert.deepEqual(receipt.searched, original.searched);
+  assert.equal(receipt.absent, true);
+  assert.equal(receipt.akumaName, "missing");
+  assert.deepEqual(receipt.outcome, wrapped.outcome);
+  const born = withSpawnFailureReceipt(wrapped, {
+    kind: "failed", akumaId: parseAkumaId("aku/intern/12345678").id, cwd: "/tmp",
+    errors: ["dispatch conflict: kei/peer"],
+  });
+  assert.equal(born.cause, wrapped);
+  assert.equal(born.code, original.code);
+  assert.equal(born.outcome, wrapped.outcome);
+  assert.equal(failureReceipt(born, "spawn").disposition, "failed");
+  const reset = new KeiyakuError("internal", "partial reset", { reset: { kind: "failed", refs: 1, errors: ["reset stopped"] } });
+  const wrappedReset = withOutcomeReceipt(reset, { kind: "world" });
+  assert.equal(wrappedReset.reset, reset.reset);
+  assert.equal(failureReceipt(wrappedReset, "nuke").reset, reset.reset);
+});
+
+test("reconciliation exceptions keep addressed and world recovery evidence without masquerading as mutation admission", () => {
+  const id = contractId("kei/reconcile-failure");
+  const snapshot = snapshotId("f".repeat(40));
+  const accumulator = new InvocationAccumulator();
+  const native = new TypeError("failed after recovery");
+  accumulator.recordPhysical(id, { effects: [{ kind: "recovery-snapshot", snapshot }], lag: [{ kind: "reconcile-failed", diagnostic: "repair stop", retryable: true }] });
+  assert.throws(() => reconcileException(native, accumulator, id), (error: unknown) => {
+    assert.ok(error instanceof KeiyakuError);
+    assert.equal(error.cause, native);
+    assert.deepEqual(error.outcome, { kind: "contract", contractId: id, recoverySnapshots: [{ snapshot }], errors: ["reconcile-failed: repair stop"], retryable: true });
+    return true;
+  });
+  assert.throws(() => reconcileException(native, accumulator), (error: unknown) => {
+    assert.ok(error instanceof KeiyakuError);
+    assert.equal(error.cause, native);
+    assert.deepEqual(error.outcome, { kind: "world", contracts: [{ contractId: id, recoverySnapshots: [{ snapshot }], errors: ["reconcile-failed: repair stop"], retryable: true }] });
+    return true;
+  });
 });
 
 test("native Contract reads tag lawful absence while corrupt fork terms remain exceptional", async () => {
@@ -177,7 +230,7 @@ test("a pre-admission finite read failure keeps its native cause without claimin
         assert.ok(error.outcome?.kind === "contract");
         assert.equal(error.outcome.contractId, id);
         assert.equal(error.outcome.admitted, undefined);
-        assert.equal(error.outcome.issues, undefined);
+        assert.equal(error.outcome.errors, undefined);
         assert.equal(classifyVerb("deliver", { contract: id }, { kind: "threw", error }), "failed");
         return true;
       });
@@ -220,7 +273,7 @@ test("abandon keeps both ref-free recovery snapshots when cleanup throws after r
       assert.ok(error instanceof KeiyakuError && error.outcome?.kind === "contract");
       assert.equal(error.outcome.contractId, bound.contractId);
       assert.deepEqual(error.outcome.admitted, [{ kind: "abandoned" }]);
-      const snapshots = error.outcome.effects?.flatMap((effect) => effect.kind === "recovery-snapshot" ? [effect.snapshot] : []);
+      const snapshots = error.outcome.recoverySnapshots?.map(({ snapshot }) => snapshot);
       assert.ok(snapshots);
       assert.equal(snapshots.length, 2);
       const [before, after] = snapshots;
@@ -243,7 +296,7 @@ test("exception after placement retains the enriched placement stat", async () =
     commitCandidate(repository, bound.worktreePath);
     await assert.rejects(bound.kei.deliver(), (error: unknown) => {
       assert.ok(error instanceof KeiyakuError && error.outcome?.kind === "contract");
-      assert.equal(error.outcome.placement?.kind, "placed");
+      assert.equal(error.outcome.placement?.placed, true);
       assert.match(error.outcome.placement.diff ?? "", /candidate\.txt/u);
       return true;
     });

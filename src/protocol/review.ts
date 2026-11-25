@@ -23,6 +23,8 @@ type ReviewOperationInput = MutationOperationInput &
     summary?: string;
   }>;
 export type ReviewAdmissionValue = Readonly<{
+  verdict: AttestationData["verdict"];
+  subject: AttestationData["subject"];
   worktreeChanges?: Readonly<{
     staged?: readonly string[];
     unstaged?: readonly string[];
@@ -59,7 +61,7 @@ async function captureReviewInvocation(input: ReviewOperationInput, state: Contr
   return { kind: "captured", tender: tender.data };
 }
 
-function reviewValue(tender: TenderCapture): ReviewAdmissionValue {
+function reviewValue(tender: TenderCapture): Pick<ReviewAdmissionValue, "worktreeChanges"> {
   const {
     changes: { staged, unstaged, untracked },
     unmergedPaths,
@@ -81,21 +83,22 @@ async function prepareReviewAttempt(
 ): Promise<{ preparation: AttestationInput<ReviewPreparationRefusal>["preparation"]; value: ReviewAdmissionValue }> {
   const { scope, contractId } = input;
   const stage = { contractId, coordinates: state.coordinates };
+  const subject = dependencyKeySet([
+    { kind: "document", value: state.terms.document.key },
+    { kind: "change", value: await worktreeChangeId(scope, stage, capture) },
+  ]);
   return {
     preparation: {
       kind: "prepared",
       data: {
         gate: REVIEWED,
         requirement: singletonRequirement(REVIEWED),
-        subject: dependencyKeySet([
-          { kind: "document", value: state.terms.document.key },
-          { kind: "change", value: await worktreeChangeId(scope, stage, capture) },
-        ]),
+        subject,
         verdict: input.verdict,
         ...(input.summary === undefined ? {} : { summary: input.summary }),
       },
     },
-    value: reviewValue(capture),
+    value: { ...reviewValue(capture), verdict: input.verdict, subject },
   };
 }
 
@@ -126,7 +129,6 @@ export async function admitReviewOperation(input: ReviewOperationInput) {
           prepared: {
             expectedHead: state.head,
             preparation: { kind: "refused", refusal: capture.refusal },
-            value: {},
           },
         };
       }
@@ -148,7 +150,9 @@ export async function admitReviewOperation(input: ReviewOperationInput) {
         decideAttestation<ReviewPreparationRefusal>,
         { attempt, expectedHead: prepared.expectedHead, ...(progress === undefined ? {} : { progress }) },
       );
-      return admitted.kind === "accepted" ? { ...admitted, value: prepared.value ?? {} } : admitted;
+      if (admitted.kind !== "accepted") return admitted;
+      if (prepared.value === undefined) throw new Error("review admission lacks captured subject");
+      return { ...admitted, value: prepared.value };
     },
   );
   if (result.kind === "accepted") {

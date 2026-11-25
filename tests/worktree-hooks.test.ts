@@ -61,13 +61,9 @@ test("a managed create phase reports its first failing command and runs no later
   const worktree = await appointedWorktreePath(await repositoryAt(repository.path), id);
   assert.equal(bound.worktreePath, worktree);
 
-  const lag = (bound.issues ?? []).find((issue) => issue.kind === "worktree-hook-failed");
-  assert.ok(lag?.kind === "worktree-hook-failed", JSON.stringify(bound));
-  assert.equal(lag.phase, "create");
-  assert.equal(lag.path, worktree);
-  assert.equal(lag.name, "prepare");
-  assert.match(lag.diagnostic, /exit 7/u);
-  assert.match(lag.diagnostic, /prepare failed/u);
+  const lag = bound.errors?.find((diagnostic) => diagnostic.includes("worktree-hook-failed"));
+  assert.ok(lag, JSON.stringify(bound));
+  for (const evidence of ["create", worktree, "prepare", "exit 7", "prepare failed"]) assert.ok(lag.includes(evidence), lag);
   assert.deepEqual(lines(commands), ["prepare"]);
   assert.equal(existsSync(worktree), true);
 
@@ -78,7 +74,7 @@ test("a managed create phase reports its first failing command and runs no later
   });
   assert.ok(repaired.kind === "contract");
   assert.equal(
-    (repaired.issues ?? []).some((issue) => issue.kind === "worktree-hook-failed"),
+    (repaired.errors ?? []).some((diagnostic) => diagnostic.includes("worktree-hook-failed")),
     false,
   );
   assert.deepEqual(lines(commands), ["prepare", "prepare", "later"]);

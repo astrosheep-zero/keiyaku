@@ -510,7 +510,8 @@ test("invalid Verification settings fail verify before admission without contami
       });
       assert.deepEqual(await selected.history(), before);
     }
-    assert.equal(accepted(await kei.deliver()).placement?.kind, "gates-unsatisfied");
+    const placement = accepted(await kei.deliver()).placement;
+    assert.ok(placement?.placed === false && placement.reason === "gates-unsatisfied");
   } finally { rmSync(repository.path, { recursive: true, force: true }); }
 });
 

@@ -18,26 +18,24 @@ import {
 } from "../workspace-place.js";
 import type { InvocationAccumulator } from "./invocation.js";
 import {
-  invocationIssues,
+  invocationDiagnostics,
+  recoverySnapshots,
+  type Diagnostics,
   type InvocationEffect,
-  type InvocationIssue,
   type MovementEffect,
+  type RecoverySnapshot,
   withOutcomeReceipt,
   project,
 } from "./outcome.js";
 export { reconcileLagScope, reconcileLagIsFailure } from "./outcome.js";
 export type { ReconcileLagScope } from "./outcome.js";
 
-export type MeaningfulEffect = Exclude<MovementEffect, { kind: "worktree-followed" }>;
-type ReconcilePublicIssue = Exclude<
-  InvocationIssue,
-  { kind: "execution-stopped" } | { kind: "worktree-follow-retained" }
->;
 export type RepoContractReconcileReport = Readonly<{
   contractId: ContractId;
-  effects?: readonly MeaningfulEffect[];
-  issues?: readonly ReconcilePublicIssue[];
-}>;
+  effects?: readonly MovementEffect[];
+  recoverySnapshots?: readonly RecoverySnapshot[];
+}> &
+  Diagnostics;
 export type ReconcileCompletion =
   | (RepoContractReconcileReport & Readonly<{ kind: "contract" }>)
   | Readonly<{ kind: "missing"; contractId: ContractId }>;
@@ -167,20 +165,12 @@ export async function reconcileAffectedContracts(
 }
 
 function compactReconcile(contractId: ContractId, records: readonly InvocationEffect[]): RepoContractReconcileReport {
-  const issues = invocationIssues(records, contractId).map((issue) => {
-    if (issue.kind === "worktree-follow-retained" || issue.kind === "execution-stopped")
-      throw new Error(`unreachable explicit reconcile issue: ${issue.kind}`);
-    return issue;
-  });
-  const movements = records.flatMap((record): MeaningfulEffect[] => {
-    if (record.kind !== "movement") return [];
-    if (record.effect.kind === "worktree-followed") throw new Error("explicit reconcile cannot follow a dependent");
-    return [record.effect];
-  });
+  const movements = records.flatMap((record) => (record.kind === "movement" ? [record.effect] : []));
   return {
     contractId,
     ...(movements.length === 0 ? {} : { effects: movements }),
-    ...(issues.length === 0 ? {} : { issues }),
+    ...recoverySnapshots(records, contractId),
+    ...invocationDiagnostics(records, contractId),
   };
 }
 
@@ -193,7 +183,13 @@ function observedReconcileContracts(accumulator: InvocationAccumulator): readonl
   }
   return [...grouped]
     .map(([id, records]) => compactReconcile(id, records))
-    .filter((row) => row.effects !== undefined || row.issues !== undefined);
+    .filter(
+      (row) =>
+        row.effects !== undefined ||
+        row.warnings !== undefined ||
+        row.errors !== undefined ||
+        row.recoverySnapshots !== undefined,
+    );
 }
 
 export function reconcileException(error: unknown, accumulator: InvocationAccumulator, contractId?: ContractId): never {
@@ -201,7 +197,7 @@ export function reconcileException(error: unknown, accumulator: InvocationAccumu
     const contracts = observedReconcileContracts(accumulator);
     throw withOutcomeReceipt(error, { kind: "world", ...(contracts.length === 0 ? {} : { contracts }) });
   }
-  const result = project("abandon", accumulator.snapshot(), { kind: "failed", contract: contractId, error });
+  const result = project(accumulator.snapshot(), { kind: "failed", contract: contractId, error });
   if (result.kind === "failed") throw result.error;
   throw new Error("failed reconciliation produced a normal result");
 }

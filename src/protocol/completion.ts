@@ -21,7 +21,6 @@ import {
   compactRetry,
   compactReason,
   type ActiveReason,
-  type CheckoutCollision,
   type ExecutionIssue,
   type IntegrationProblem,
   type Retry,
@@ -80,87 +79,83 @@ export const unmetPrerequisiteSchema = z
     state: z.enum(["missing", "active", "abandoned"]),
   })
   .readonly();
-const normalPlacementReasonSchema = z.union([
-  z.strictObject({ kind: z.literal("delivery-missing") }).readonly(),
-  z
-    .strictObject({
-      kind: z.literal("prerequisites-unsatisfied"),
-      unmet: z.array(unmetPrerequisiteSchema).min(1).readonly(),
-    })
-    .readonly(),
-  z
-    .strictObject({ kind: z.literal("gates-unsatisfied"), unmet: z.array(requirementProblemSchema).min(1).readonly() })
-    .readonly(),
-]);
 export type PlacementReason =
-  | z.output<typeof normalPlacementReasonSchema>
+  | Readonly<{ kind: "delivery-missing" }>
+  | Readonly<{ kind: "prerequisites-unsatisfied"; unmet: readonly z.output<typeof unmetPrerequisiteSchema>[] }>
+  | Readonly<{ kind: "gates-unsatisfied"; unmet: readonly RequirementProblem[] }>
   | ActiveReason
   | TargetLifecycleReason
   | TargetWorkspaceReason
   | Readonly<{ kind: "target-missing" }>
-  | CheckoutCollision
   | IntegrationProblem;
-export type CompactPlacementStop =
-  | PlacementReason
-  | Retry
-  | Readonly<{ kind: "failed"; diagnostic: string }>
-  | Readonly<{
-      kind: "target-content-identical";
-      target: string;
-      expected: SnapshotId;
-      observed: SnapshotId;
-    }>
-  | Readonly<{
-      kind: "target-moved";
-      target: string;
-      integration: SnapshotId;
-      observed: SnapshotId | null;
-    }>
-  | ExecutionIssue
-  | Readonly<{ kind: "physical-lag" }>;
+export type PlacementStopReason =
+  | PlacementReason["kind"]
+  | Retry["kind"]
+  | ExecutionIssue["kind"]
+  | "failed"
+  | "target-content-identical"
+  | "target-moved"
+  | "physical-lag";
 export type CompactScope = Readonly<{
   filesChanged?: number;
   insertions?: number;
   deletions?: number;
   paths?: readonly string[];
 }>;
-export const placedSchema = z
-  .strictObject({
-    kind: z.literal("placed"),
-    integration: snapshotIdSchema,
-    target: z.string().exactOptional(),
-    predecessor: snapshotIdSchema.exactOptional(),
-    diff: z.string().exactOptional(),
-  })
-  .readonly();
-const unmetItemSchema = z
-  .strictObject({
-    contractId: contractIdSchema.exactOptional(),
-    gate: gateSchema.exactOptional(),
-    requirement: requirementIdSchema.exactOptional(),
-    state: z.enum(["missing", "active", "abandoned", "unsatisfied", "stale"]),
-    summary: z.string().exactOptional(),
-    staleReason: z.enum(["snapshot-changed", "candidate-content-changed"]).exactOptional(),
-  })
-  .readonly();
-export const normalPlacementSchema = z
-  .strictObject({
-    kind: z.enum(["placed", "delivery-missing", "prerequisites-unsatisfied", "gates-unsatisfied"]),
-    integration: snapshotIdSchema.exactOptional(),
-    target: z.string().exactOptional(),
-    predecessor: snapshotIdSchema.exactOptional(),
-    diff: z.string().exactOptional(),
-    unmet: z.array(unmetItemSchema).min(1).readonly().exactOptional(),
-  })
-  .readonly();
-export type Placement = Placed | CompactPlacementStop;
-export type Placed = z.output<typeof placedSchema>;
+export type PlacementReceipt =
+  | Readonly<{ placed: true; after: SnapshotId; target?: string; before?: SnapshotId; diff?: string }>
+  | PlacementStop;
+export type Placed = Extract<PlacementReceipt, { placed: true }>;
+export type PlacementStop = Readonly<{
+  placed: false;
+  target?: string;
+  expected?: SnapshotId;
+  observed?: SnapshotId | null;
+  diagnostic?: string;
+}> &
+  (
+    | Readonly<{ reason: "gates-unsatisfied"; unmet: readonly RequirementProblem[]; blockedBy?: never }>
+    | Readonly<{
+        reason: "prerequisites-unsatisfied";
+        blockedBy: readonly z.output<typeof unmetPrerequisiteSchema>[];
+        unmet?: never;
+      }>
+    | Readonly<{
+        reason: Exclude<PlacementStopReason, "gates-unsatisfied" | "prerequisites-unsatisfied">;
+        unmet?: never;
+        blockedBy?: never;
+      }>
+  );
+export const normalPlacementSchema = z.union([
+  z
+    .strictObject({
+      placed: z.literal(true),
+      after: snapshotIdSchema,
+      before: snapshotIdSchema.exactOptional(),
+      diff: z.string().exactOptional(),
+      target: z.string().exactOptional(),
+    })
+    .readonly(),
+  z
+    .strictObject({
+      placed: z.literal(false),
+      reason: z.enum([
+        "delivery-missing",
+        "prerequisites-unsatisfied",
+        "gates-unsatisfied",
+        "target-content-identical",
+      ]),
+      target: z.string().exactOptional(),
+      expected: snapshotIdSchema.exactOptional(),
+      observed: snapshotIdSchema.nullable().exactOptional(),
+      unmet: z.array(requirementProblemSchema).min(1).readonly().exactOptional(),
+      blockedBy: z.array(unmetPrerequisiteSchema).min(1).readonly().exactOptional(),
+    })
+    .readonly(),
+]);
 
-export function placementOutcome(
-  stop: Readonly<{ kind: CompactPlacementStop["kind"] | "placed" }>,
-): "benign" | "retry" | "failed" {
-  switch (stop.kind) {
-    case "placed":
+export function placementOutcome(reason: PlacementStopReason): "benign" | "retry" | "failed" {
+  switch (reason) {
     case "gates-unsatisfied":
     case "prerequisites-unsatisfied":
     case "delivery-missing":
@@ -175,7 +170,6 @@ export function placementOutcome(
     case "target-contract-terminal":
     case "target-workspace-unavailable":
     case "target-missing":
-    case "checkout-not-followable":
     case "not-based-on-target":
     case "unrelated-histories":
     case "integration-conflict":
@@ -185,7 +179,7 @@ export function placementOutcome(
     case "execution-stopped":
       return "failed";
     default: {
-      const exhaustive: never = stop.kind;
+      const exhaustive: never = reason;
       return exhaustive;
     }
   }
@@ -202,25 +196,49 @@ export function compactScope(scope: DeliveryDiffScope): CompactScope {
 
 type PlacementAttempt = PlacementProtocolResult | ReintegrationResult;
 
-function placementConclusion(
-  result: Exclude<PlacementAttempt, { kind: "accepted" | "target-moved" }>,
-): CompactPlacementStop {
+function placementConclusion(result: Exclude<PlacementAttempt, { kind: "accepted" | "target-moved" }>): PlacementStop {
+  const stopped = { placed: false as const };
   switch (result.kind) {
     case "refused": {
-      const reason = result.refusal;
-      if (reason.kind === "gates-unsatisfied") return { kind: reason.kind, unmet: unmetGateProblems(reason.unmet) };
-      return reason.kind === "target-workspace-unavailable" || reason.kind === "integration-failed"
-        ? compactReason(reason)
-        : reason;
+      const refusal = result.refusal;
+      if (refusal.kind === "gates-unsatisfied")
+        return { ...stopped, reason: refusal.kind, unmet: unmetGateProblems(refusal.unmet) };
+      if (refusal.kind === "prerequisites-unsatisfied")
+        return { ...stopped, reason: refusal.kind, blockedBy: refusal.unmet };
+      const problem =
+        refusal.kind === "target-workspace-unavailable" || refusal.kind === "integration-failed"
+          ? compactReason(refusal)
+          : refusal;
+      return {
+        ...stopped,
+        reason: problem.kind,
+        ...("targetContractId" in problem ? { target: problem.targetContractId } : {}),
+        ...("targetHead" in problem ? { observed: problem.targetHead } : {}),
+        ...("conflictPaths" in problem
+          ? { diagnostic: problem.conflictPaths.join(", ") }
+          : "reason" in problem
+            ? { diagnostic: problem.reason }
+            : {}),
+      };
     }
     case "placement-failed":
-      return { kind: "failed", diagnostic: result.diagnostic };
+      return { ...stopped, reason: "failed", diagnostic: result.diagnostic };
     case "target-content-identical":
-      return result;
-    case "retry":
-      return compactRetry(result.reason);
-    default:
-      return compactRetry(result);
+      return {
+        ...stopped,
+        reason: result.kind,
+        target: result.target,
+        expected: result.expected,
+        observed: result.observed,
+      };
+    default: {
+      const retry = compactRetry(result.kind === "retry" ? result.reason : result);
+      return {
+        ...stopped,
+        reason: "retry",
+        diagnostic: [retry.reason, "diagnostic" in retry ? retry.diagnostic : undefined].filter(Boolean).join(": "),
+      };
+    }
   }
 }
 
@@ -232,7 +250,7 @@ type CompletionInput = Readonly<{
   signal?: AbortSignal;
 }>;
 
-type CompletionResult = Readonly<{ checkpoint: ContractCheckpoint; placement: Placement }>;
+type CompletionResult = Readonly<{ checkpoint: ContractCheckpoint; placement: PlacementReceipt }>;
 
 async function placeCurrentCandidate(input: CompletionInput, state: ContractState) {
   input.signal?.throwIfAborted();
@@ -258,7 +276,7 @@ export async function completeCandidate(input: CompletionInput): Promise<Complet
     coordinates: { target },
   } = checkpoint.state;
   const { progress } = input;
-  const stopped = (placement: CompactPlacementStop): CompletionResult => {
+  const stopped = (placement: PlacementStop): CompletionResult => {
     progress.recordCandidate(id, placement);
     return { checkpoint, placement };
   };
@@ -276,9 +294,10 @@ export async function completeCandidate(input: CompletionInput): Promise<Complet
       if (target === undefined) throw new Error("targetless placement reported destination movement");
       if (cycles === MAX_REINTEGRATION_CYCLES)
         return stopped({
-          kind: "target-moved",
+          placed: false,
+          reason: "target-moved",
           target: attempt.target,
-          integration: attempt.integration,
+          expected: attempt.integration,
           observed: attempt.observed,
         });
       input.signal?.throwIfAborted();
@@ -302,6 +321,6 @@ export async function completeCandidate(input: CompletionInput): Promise<Complet
       progress.recordStop({ contractId: id, ...stop });
       return { checkpoint, placement: confirmPlacement(progress, checkpoint.state) };
     }
-    return stopped(stop);
+    return stopped({ placed: false, reason: stop.kind, diagnostic: `${stop.reason}: ${stop.diagnostic}` });
   }
 }

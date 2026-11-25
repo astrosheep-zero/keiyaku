@@ -22,6 +22,7 @@ export type SettlementLag = Readonly<{
   debtId?: DebtId;
   path?: string;
   diagnostic: string;
+  retryable?: true;
 }>;
 export type SettlementReport = Readonly<{
   actions: readonly SettlementAction[];
@@ -81,8 +82,9 @@ export async function settle(
   const repository = { ...input.repository, effectiveCwd: input.repository.primaryWorktree };
   const observe = () => observeDebtHolder(repository, channel, contractId);
   let coordinate: Pick<SettlementLag, "surface" | "debtId"> = { surface: "debt-holder" };
-  const recordLag = (diagnostic: string, at = coordinate): void => {
-    const lag: SettlementLag = { kind: "settlement-failed", contractId, ...at, diagnostic };
+  const recordLag = (diagnostic: string, retryable = false, at = coordinate): void => {
+    const base = { kind: "settlement-failed" as const, contractId, ...at, diagnostic };
+    const lag: SettlementLag = retryable ? { ...base, retryable: true } : base;
     report.lags.push(lag);
     progress?.recordSettlement(contractId, { actions: [], lags: [lag] });
   };
@@ -108,7 +110,7 @@ export async function settle(
       progress?.recordSettlement(contractId, { actions: [action], lags: [] });
       if (result.cleanup !== undefined) recordLag(result.cleanup);
     } else if (result.kind !== "unchanged") {
-      recordLag(debtFailure(result));
+      recordLag(debtFailure(result), result.kind === "retry");
       return report;
     }
 
@@ -123,14 +125,15 @@ export async function settle(
         const { snapshot, holder } = await observe();
         if (!isHeldFor(holder, debtId)) return;
         const failure = await publishDebtHolderRelease(repository, snapshot, holder, seat);
-        if (failure !== undefined) recordLag(`Debt holder release requires retry: ${failure}`);
+        if (failure !== undefined) recordLag(`Debt holder release requires retry: ${failure}`, true);
       },
       { onCloseLag },
     );
     if (outcome.closeLag !== undefined) onCloseLag(outcome.closeLag);
   } catch (error) {
-    if (isPrivateStateSeatContention(error)) recordLag(`Debt holder release requires retry: ${error.message}`);
-    else if (operational(error)) recordLag(error.message);
+    if (isPrivateStateSeatContention(error)) recordLag(`Debt holder release requires retry: ${error.message}`, true);
+    else if (operational(error))
+      recordLag(error.message, error instanceof SqliteTransactionLockError && error.reason === "timeout");
     else {
       exceptional = true;
       throw error;
@@ -139,7 +142,7 @@ export async function settle(
     try {
       fence?.close();
     } catch (error) {
-      if (operational(error)) recordLag(error.message, closeCoordinate);
+      if (operational(error)) recordLag(error.message, false, closeCoordinate);
       else if (!exceptional) throw error;
     }
   }

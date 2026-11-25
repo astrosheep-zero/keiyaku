@@ -24,7 +24,7 @@ test("delivery accepts an identical target through native and MCP outcomes", asy
   commitCandidate(repository, bound.worktreePath);
   const input = { contract: bound.contractId };
   const pending = accepted(await facet.deliver(input));
-  assert.equal(pending.placement?.kind, "gates-unsatisfied");
+  assert.ok(pending.placement?.placed === false && pending.placement.reason === "gates-unsatisfied");
   assert.equal(classifyVerb("deliver", input, { kind: "returned", value: pending }), "accepted");
 
   // The target independently acquires the candidate's tree under a different commit.
@@ -32,7 +32,7 @@ test("delivery accepts an identical target through native and MCP outcomes", asy
   repository.run(["add", "candidate.txt"]);
   repository.run(["commit", "--quiet", "-m", "target independently acquires candidate"]);
   const delivered = accepted(await facet.deliver(input));
-  assert.equal(delivered.placement?.kind, "target-content-identical");
+  assert.ok(delivered.placement?.placed === false && delivered.placement.reason === "target-content-identical");
   assert.equal(classifyVerb("deliver", input, { kind: "returned", value: delivered }), "accepted");
 
   const adapter = createKeiyakuMcpServer({ cwd: repository.path, environment, version: "test" });
@@ -47,7 +47,7 @@ test("delivery accepts an identical target through native and MCP outcomes", asy
 });
 
 test("verification admission stops retain failure and retry precedence over a negative verdict", () => {
-  type Admission = Extract<VerificationCheck, { kind: "terminal" }>["admission"];
+  type Admission = Extract<VerificationCheck, { status: "unsatisfied" }>["admission"];
   for (const [admission, expected] of [
     ["admitted", "unsatisfied"],
     [{ kind: "cancelled" }, "failed"],
@@ -55,7 +55,9 @@ test("verification admission stops retain failure and retry precedence over a ne
   ] satisfies readonly (readonly [Admission, string])[]) {
     assert.equal(contractOutcomeDisposition({
       kind: "accepted",
-      checks: [{ kind: "terminal", index: 1, requirement: "check", verdict: "unsatisfied", summary: "exit 7", admission }],
+      verdict: typeof admission === "string" ? "unsatisfied" : "incomplete",
+      checks: [{ index: 1, requirement: "check", status: "unsatisfied", summary: "exit 7", admission }],
     }), expected);
   }
+  assert.equal(contractOutcomeDisposition({ kind: "handoff" }), "incomplete");
 });

@@ -32,7 +32,7 @@ test("a child lands into the appointed parent without changing parent authority 
   raw.run(["-C", childPath, "commit", "--quiet", "-m", "child"]);
   const delivered = accepted(await child.deliver());
   assert.equal(present(await child.state()).terminal?.kind, "claimed", JSON.stringify(delivered));
-  assert.equal(delivered.placement?.kind, "placed");
+  assert.equal(delivered.placement?.placed, true);
   assert.equal(delivered.placement.target, parentBefore.id);
   assert.match(delivered.placement.diff ?? "", /child\.txt/u);
   assert.equal(raw.run(["-C", parentPath, "rev-parse", "HEAD"]).trim(), delivered.integration);
@@ -52,7 +52,7 @@ test("unrelated targetless Contracts do not retain an abandoned unsealed workspa
   writeFileSync(join(path, "unsealed.txt"), "unsealed\n");
   const abandoned = accepted(await second.kei.abandon());
   assert.equal(existsSync(path), false);
-  assert.equal(abandoned.issues, undefined);
+  assert.equal(abandoned.errors, undefined);
   const recovery = raw.run(["fsck", "--unreachable", "--no-reflogs"]).split("\n")
     .flatMap((line) => /^unreachable commit ([0-9a-f]+)$/u.exec(line)?.[1] ?? [])
     .find((oid) => raw.run(["show", "-s", "--format=%s", oid]).includes("ephemeral abandoned-workspace recovery"));
@@ -115,7 +115,7 @@ test("siblings reintegrate against a moved parent without losing reviewed or opt
   assert.equal(present(await firstBind.kei.state()).terminal, null);
   accepted(await secondBind.kei.deliver());
   const reviewed = accepted(await firstBind.kei.review({ verdict: "satisfied", summary: "Landing review passed" }));
-  assert.equal(reviewed.placement?.kind, "placed");
+  assert.equal(reviewed.placement?.placed, true);
   assert.match(reviewed.placement.diff ?? "", /first\.txt/u);
   const firstState = present(await firstBind.kei.state());
   assert.equal(firstState.terminal?.kind, "claimed");
@@ -176,9 +176,7 @@ test("recovery refuses to adopt a replacement even when its HEAD matches the acc
   const result = await contracts.reconcile({ contract: state.id });
   assert.ok(result.kind === "contract");
   assert.ok(
-    (result.issues ?? []).some(
-      (issue) => issue.kind === "target-workspace-retained" && issue.reason === "replaced",
-    ),
+    result.errors?.some((diagnostic) => diagnostic.includes("target-workspace-retained") && diagnostic.includes("replaced")),
   );
   assert.equal(readFileSync(join(parentPath, "preserve.txt"), "utf8"), "replacement\n");
   assert.equal(raw.run(["-C", parentPath, "rev-parse", "HEAD"]).trim(), integration);
@@ -199,10 +197,10 @@ test("ignored parent bytes follow the child candidate without changing main", as
   writeFileSync(join(parentPath, "ignored.txt"), "keep me\n");
   const mainBefore = raw.run(["rev-parse", "main"]).trim();
   const result = accepted(await child.kei.deliver());
-  assert.equal(result.placement?.kind, "placed");
+  assert.equal(result.placement?.placed, true);
   assert.equal(present(await child.kei.state()).terminal?.kind, "claimed");
   assert.equal(raw.run(["-C", parentPath, "rev-parse", "HEAD"]).trim(), result.integration);
-  assert.ok(!result.issues?.some((issue) => issue.kind === "target-checkout-retained"));
+  assert.ok(!result.errors?.some((diagnostic) => diagnostic.includes("target-checkout-retained")));
   assert.equal(raw.run(["-C", parentPath, "show", ":ignored.txt"]).trim(), "candidate");
   assert.equal(raw.run(["-C", parentPath, "status", "--porcelain"]), "");
   assert.equal(readFileSync(join(parentPath, "ignored.txt"), "utf8"), "candidate\n");
@@ -277,10 +275,10 @@ test("explicit retarget recovers a child of an accepted or abandoned parent with
     assert.deepEqual(preview.unmetGates?.map(({ gate, state }) => ({ gate, state })), [{ gate: "verified", state: "stale" }]);
     const fresh = accepted(await child.kei.verify());
     if (disposition === "abandoned") assert.equal(fresh.snapshot, oldVerification.snapshot, "equal-head retarget still needs a fresh check");
-    assert.ok(fresh.checks[0]?.kind === "terminal");
+    assert.ok((fresh.checks[0] !== undefined && fresh.checks[0].status !== "stopped"));
     assert.equal(fresh.checks[0].admission, "admitted");
     const delivered = accepted(await child.kei.deliver());
-    assert.equal(delivered.placement?.kind, "placed", JSON.stringify(delivered));
+    assert.equal(delivered.placement?.placed, true, JSON.stringify(delivered));
     const final = present(await child.kei.state());
     assert.equal(final.terminal?.kind, "claimed");
     assert.equal(final.currentIntegration?.snapshot, fresh.snapshot);
@@ -416,9 +414,9 @@ test("targetless and empty landings retain their actual diff without inventing m
       raw.run(["-C", bound.worktreePath!, "commit", "-qm", "candidate"]);
     }
     const result = accepted(await bound.kei.deliver());
-    assert.equal(result.placement?.kind, "placed");
+    assert.equal(result.placement?.placed, true);
     assert.equal(result.placement.target, undefined);
-    assert.equal(result.placement.predecessor, undefined);
+    assert.equal(result.placement.before, undefined);
     if (changed) assert.match(result.placement.diff ?? "", /new\.txt/u);
     else assert.equal(result.placement.diff, "");
   }
@@ -437,13 +435,10 @@ test("diffstat command failure is optional and cannot undo a branch placement", 
       raw.run(["-C", bound.worktreePath!, "add", "new.txt"]);
       raw.run(["-C", bound.worktreePath!, "commit", "-qm", "candidate"]);
       const result = accepted(await bound.kei.deliver());
-      assert.equal(result.placement?.kind, "placed");
+      assert.equal(result.placement?.placed, true);
       assert.equal(result.placement.diff, undefined);
       assert.ok(
-        result.issues?.some(
-          (issue) =>
-            issue.kind === "diagnostic" && issue.severity === undefined && issue.diagnostic.includes("stat-failed"),
-        ),
+        result.warnings?.some((diagnostic) => diagnostic.includes("stat-failed")),
       );
       assert.equal(present(await bound.kei.state()).terminal?.kind, "claimed");
     },
@@ -460,7 +455,7 @@ test("branch placement reports its stat on whichever operation satisfies the gat
     raw.run(["-C", bound.worktreePath!, "commit", "-qm", "branch"]);
     const delivered = accepted(await bound.kei.deliver());
     const placed = gate ? accepted(await bound.kei.review({ verdict: "satisfied", summary: "Reviewed" })) : delivered;
-    assert.equal(placed.placement?.kind, "placed");
+    assert.equal(placed.placement?.placed, true);
     assert.equal(placed.placement.target, "refs/heads/main");
     assert.match(placed.placement.diff ?? "", /branch\.txt/u);
   }

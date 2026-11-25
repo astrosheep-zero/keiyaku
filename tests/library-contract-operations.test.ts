@@ -37,7 +37,7 @@ test("bind persists the canonical rendering, so amending one section leaves othe
   const amended = accepted(
     await bound.kei.amend({ edits: "## Replace: Objective\n\nA sharpened objective.\n" }),
   );
-  assert.deepEqual(amended.changedSections, ["objective"]);
+  assert.deepEqual(amended.changes!, ["objective"]);
   const after = present(await bound.kei.state()).terms.document.bytes;
   const start = before.indexOf("## Objective");
   const end = before.indexOf("## Design");
@@ -178,8 +178,8 @@ describe("library-contract-operations isolated repositories", { concurrency: 4 }
         const traced = Keis.of(await Repo.at(repository.path, { gitPath })).kei(id);
         const delivered = accepted(await traced.deliver({ includeDirty: true }));
         assert.equal(existsSync(fired), true, "the post-admission merge-quit refusal must fire");
-        assert.equal(delivered.placement?.kind, "placed");
-        assert.ok(delivered.issues?.some((issue) => issue.kind === "reconcile-failed"));
+        assert.equal(delivered.placement?.placed, true);
+        assert.ok(delivered.errors?.some((diagnostic) => diagnostic.includes("reconcile-failed")));
         assert.equal(repository.run(["show", `${delivered.candidate}:a.txt`]), "resolved a\n");
         unlinkSync(refuse);
 

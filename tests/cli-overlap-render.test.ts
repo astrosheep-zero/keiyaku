@@ -4,23 +4,27 @@ import { contractId } from "../src/core/facts/types.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { acceptedReceipt } from "./support/cli-fixtures.js";
 import type { RegionOverlap } from "../src/library/region.js";
+import { Keis, Repo } from "../src/index.js";
+import { repositoryWithMain } from "./support/library-verbs.js";
 
 const contract = contractId("kei/overlap-render-owner-5062");
 const related = contractId("kei/overlap-render-peer-31ce");
 
-function render(overlaps: readonly RegionOverlap[], columns = 100): string {
+async function render(overlaps: readonly RegionOverlap[], columns = 100): Promise<string> {
+  const kei = Keis.of(await Repo.at(repositoryWithMain().path)).kei(contract);
   return renderVerb("bind", { terms: "" }, {
     kind: "returned",
     value: acceptedReceipt("bind", {
       contractId: contract,
+      kei,
       target: "refs/heads/main",
       ...(overlaps.length === 0 ? {} : { overlaps }),
     }),
   }, { columns, color: false });
 }
 
-test("overlap receipt deduplicates identical declarations in native Contract order", () => {
-  assert.equal(render([
+test("overlap receipt deduplicates identical declarations in native Contract order", async () => {
+  assert.equal(await render([
     { contractId: related, patterns: [
       { mine: "src/cli/parse.ts", theirs: "src/cli/parse.ts" },
       { mine: "src/cli/parse.ts", theirs: "src/cli/parse.ts" },
@@ -35,10 +39,10 @@ test("overlap receipt deduplicates identical declarations in native Contract ord
   ].join("\n"));
 });
 
-test("overlap receipt distinguishes known absence from unavailable observation", () => {
-  assert.doesNotMatch(render([]), /\n  overlap  /u);
+test("overlap receipt distinguishes known absence from unavailable observation", async () => {
+  assert.doesNotMatch(await render([]), /\n  overlap  /u);
   const unavailable = renderVerb("amend", { contract }, { kind: "returned", value: acceptedReceipt("amend", {
-    contractId: contract, overlapError: "region observation failed",
+    contractId: contract, warnings: ["Region overlap unavailable: region observation failed"],
   }) }, { columns: 100, color: false });
-  assert.match(unavailable, /overlap  unavailable\n  diagnostic\n  region observation failed/u);
+  assert.match(unavailable, /warning\n  Region overlap unavailable: region observation failed/u);
 });

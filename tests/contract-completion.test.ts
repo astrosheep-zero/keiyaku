@@ -23,7 +23,7 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     assert.equal(before.snapshot, delivered.integration);
     assert.equal(checked.snapshot, before.snapshot);
     const check = checked.checks[0];
-    assert.ok(check?.kind === "terminal" && check.verdict === "unsatisfied" && check.admission === "admitted");
+    assert.ok(check?.status === "unsatisfied" && check.admission === "admitted");
 
     const main = () => repository.run(["rev-parse", "refs/heads/main"]).trim();
     let advanced: { oldHead: string; moved: string } | undefined;
@@ -54,7 +54,7 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     const history = await contract.history();
     assert.equal(history.kind, "contract");
     assert.equal(history.events.at(-1)?.kind, "reintegrated");
-    assert.deepEqual(reviewed.placement, { kind: "gates-unsatisfied", unmet: [{
+    assert.deepEqual(reviewed.placement, { placed: false, reason: "gates-unsatisfied", unmet: [{
       gate: "verified", requirement: check.requirement, state: "stale",
       staleReason: "snapshot-changed",
     }] });
@@ -68,7 +68,7 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     const path = parent.worktreePath!;
     commitCandidate(repository, child.worktreePath!);
     const delivery = accepted(await child.kei.deliver());
-    assert.equal(delivery.placement?.kind, "gates-unsatisfied");
+    assert.ok(delivery.placement?.placed === false && delivery.placement.reason === "gates-unsatisfied");
     const pending = present(await child.kei.state());
     const target = pending.coordinates.target;
     assert.ok(typeof target === "object");
@@ -94,8 +94,10 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     assert.equal(present(await parent.kei.state()).head, parentBefore);
     assert.equal(readFileSync(join(path, "foreign.txt"), "utf8"), "foreign bytes\n");
     assert.equal(after.attestations.at(-1)?.data.verdict, "satisfied");
+    assert.equal(reviewed.verdict, "satisfied");
+    assert.equal(reviewed.subject, after.attestations.at(-1)?.data.subject);
     assert.deepEqual(reviewed.placement, {
-      kind: "target-workspace-unavailable", targetContractId: parent.contractId, reason: "replaced",
+      placed: false, reason: "target-workspace-unavailable", target: parent.contractId, diagnostic: "replaced",
     });
     assert.equal(after.terminal, null);
     assert.equal(readRef(targetRef), old);

@@ -122,7 +122,7 @@ test("terminal cleanup releases the Place only after hooks and removal succeed",
   assert.equal(bound.worktreePath, appointment.path);
   assert.match(basename(appointment.path), /^[a-z]+$/u);
   const failed = accepted(await bound.kei.abandon({}));
-  assert.ok((failed.issues ?? []).length > 0, JSON.stringify(failed));
+  assert.ok((failed.errors ?? []).length > 0, JSON.stringify(failed));
   assert.equal(existsSync(appointment.path), true);
   assert.deepEqual(await readManagedWorktreeAppointment(git, present(await bound.kei.state()).id), appointment);
   writeFileSync(ready, "ready\n");
@@ -131,7 +131,7 @@ test("terminal cleanup releases the Place only after hooks and removal succeed",
     retryHooks: true,
   });
   assert.ok(released.kind === "contract");
-  assert.equal((released.issues ?? []).length, 0, JSON.stringify(released));
+  assert.equal((released.errors ?? []).length, 0, JSON.stringify(released));
   assert.equal(existsSync(appointment.path), false);
   assert.deepEqual(await readManagedWorktreeAppointment(git, present(await bound.kei.state()).id), {
     kind: "unappointed",

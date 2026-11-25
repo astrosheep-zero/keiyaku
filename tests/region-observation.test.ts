@@ -43,5 +43,5 @@ test("bind exposes only live-peer Region witnesses from one document read", asyn
       patterns: [{ mine: "src/api/**", theirs: "src/**", relation: "mine-within-theirs" }],
     },
   ]);
-  assert.equal(second.result.overlapError, undefined);
+  assert.equal(second.result.warnings, undefined);
 });

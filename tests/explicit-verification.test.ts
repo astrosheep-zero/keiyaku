@@ -93,11 +93,11 @@ test("distinct admitted snapshots survive GC and repair through exact delivery a
   assert.ok(atAdmission?.includes(first.snapshot));
   const check = first.checks[0];
   assert.ok(
-    check?.kind === "terminal" && check.index === 1 && check.verdict === "satisfied" && check.admission === "admitted",
+    (check !== undefined && check.status !== "stopped") && check.index === 1 && check.status === "satisfied" && check.admission === "admitted",
   );
   assert.ok(
-    red.checks[0]?.kind === "terminal" &&
-      red.checks[0].verdict === "unsatisfied" &&
+    (red.checks[0] !== undefined && red.checks[0].status !== "stopped") &&
+      red.checks[0].status === "unsatisfied" &&
       red.checks[0].admission === "admitted",
   );
   const ref = (snapshot: typeof first.snapshot) => verificationSnapshotRef(first.contractId, snapshot);
@@ -106,7 +106,7 @@ test("distinct admitted snapshots survive GC and repair through exact delivery a
   const before = present(await contract.state());
   repository.run(["update-ref", "-d", ref(red.snapshot)]);
   const reused = accepted(await contract.verify({ index: 2 })).checks[0];
-  assert.ok(reused?.kind === "terminal" && reused.admission === "reused" && reused.retainedPath);
+  assert.ok((reused !== undefined && reused.status !== "stopped") && reused.admission === "reused" && reused.retainedPath);
   repository.run(["worktree", "remove", "--force", reused.retainedPath]);
   repository.run(["update-ref", "-d", ref(first.snapshot)]);
   await Keis.of(await Repo.at(repository.path)).reconcile({ contract: first.contractId });
@@ -119,16 +119,16 @@ test("distinct admitted snapshots survive GC and repair through exact delivery a
   accepted(await contract.amend({ edits: "## Replace: Objective\n\nSame candidate with revised author intent.\n" }));
   const delivered = accepted(await contract.deliver());
   assert.equal(delivered.integration, first.snapshot);
-  assert.ok(delivered.placement?.kind === "gates-unsatisfied");
+  assert.ok((delivered.placement?.placed === false && delivered.placement.reason === "gates-unsatisfied"));
   assert.equal(
     delivered.placement.unmet.some(({ requirement }) => requirement === check.requirement),
     false,
   );
   repository.run(["update-ref", "refs/foreign/retain", red.snapshot]);
   const review = accepted(await contract.review({ verdict: "satisfied", summary: "Verification review passed" }));
-  assert.equal(review.placement?.kind, "gates-unsatisfied");
+  assert.ok(review.placement?.placed === false && review.placement.reason === "gates-unsatisfied");
   const final = accepted(await contract.verify({ index: 2 }));
-  assert.ok(final.placement?.kind === "placed" && final.placement.integration === first.snapshot);
+  assert.ok(final.placement?.placed === true && final.placement.after === first.snapshot);
   assert.match(final.placement.diff ?? "", /candidate\.txt/u);
   assert.deepEqual(pinnedSnapshots(repository), []);
   assert.equal(
@@ -199,14 +199,14 @@ for (const scenario of ["clean", "dirty", "lost"] as const) {
     assert.equal(result.snapshot, readFileSync(lost ? capture : `${capture}.checked`, "utf8").trim());
     assert.equal(declared, !lost);
     if (lost) {
-      assert.ok(check?.kind === "stopped" && check.stop.kind === "candidate-unavailable");
+      assert.ok(check?.status === "stopped" && check.stop.kind === "candidate-unavailable");
       assert.equal(
         repository.run(["cat-file", "--batch-check"], `${result.snapshot}\n`),
         `${result.snapshot} missing\n`,
       );
       assert.deepEqual(present(await contract.state()), before);
     } else {
-      assert.ok(check?.kind === "terminal" && check.verdict === "satisfied" && check.admission === "admitted");
+      assert.ok(check?.status === "satisfied" && check.admission === "admitted");
     }
     assert.deepEqual(pinnedSnapshots(repository), lost ? [] : [result.snapshot]);
     assert.doesNotMatch(repository.run(["worktree", "list", "--porcelain"]), /keiyaku-v4-verify-/u);
@@ -265,7 +265,7 @@ test("literal bytes govern checkout, admission, and repair in the presence of re
   assert.ok(tree && parent);
   repository.run(["replace", snapshot, parent]);
   const literal = accepted(await contract.verify({ index: 2 })).checks[0];
-  assert.ok(literal?.kind === "terminal" && literal.verdict === "satisfied" && literal.admission === "admitted");
+  assert.ok((literal !== undefined && literal.status !== "stopped") && literal.status === "satisfied" && literal.admission === "admitted");
   const before = present(await contract.state());
   const replacement = repository.run(["commit-tree", tree, "-p", parent, "-m", "same tree, different commit"]).trim();
   repository.run(["replace", "-f", snapshot, replacement]);
@@ -289,7 +289,7 @@ test("literal bytes govern checkout, admission, and repair in the presence of re
       ),
     );
     const check = result.checks[0];
-    assert.ok(check?.kind === "terminal" && check.verdict === "satisfied" && typeof check.admission !== "string");
+    assert.ok(check?.status === "satisfied" && typeof check.admission !== "string");
     assert.equal(check.admission.kind, "candidate-unavailable");
     assert.equal(classifyVerb("verify", {}, { kind: "returned", value: result }), "failed");
     assert.equal(repository.run(["rev-parse", "--verify", pin]).trim(), snapshot);
@@ -306,9 +306,7 @@ test("literal bytes govern checkout, admission, and repair in the presence of re
   const result = await Keis.of(await Repo.at(repository.path)).reconcile({ contract: contractId });
   assert.ok(
     result.kind === "contract" &&
-      result.issues?.some(
-        (issue) => "diagnostic" in issue && issue.diagnostic.includes(`Verification snapshot unavailable: ${snapshot}`),
-      ),
+      result.errors?.some((diagnostic) => diagnostic.includes(`Verification snapshot unavailable: ${snapshot}`)),
   );
   assert.deepEqual(pinnedSnapshots(repository), []);
   const { integration } = accepted(await contract.deliver({ message: "Fresh delivery after literal object loss" }));
@@ -349,14 +347,14 @@ test("native pin publication failure leaves earlier Verification testimony intac
       reuse ? [1, 2] : [1],
     );
     const stopped = result.checks.at(-1);
-    assert.ok(stopped?.kind === "terminal" && stopped.verdict === "satisfied" && typeof stopped.admission !== "string");
+    assert.ok((stopped !== undefined && stopped.status !== "stopped") && stopped.status === "satisfied" && typeof stopped.admission !== "string");
     assert.ok(stopped.admission.kind === "retry" && stopped.admission.reason === "publication-failed");
     assert.ok(stopped.admission.diagnostic.includes(`${pin}.lock`));
     const after = present(await contract.state());
     if (!reuse) assert.deepEqual(after, before);
     else {
       const first = result.checks[0];
-      assert.ok(first?.kind === "terminal" && first.admission === "admitted");
+      assert.ok((first !== undefined && first.status !== "stopped") && first.admission === "admitted");
       assert.deepEqual(
         after.attestations.map(({ data }) => data.requirement),
         [stopped.requirement, first.requirement],
@@ -372,7 +370,7 @@ test("each declaration executes in fresh scratch and terminal failure preserves 
   const verified = accepted(await contract.verify());
   assertWireConformance(verifyNormalOutcomeSchema, verified);
   assert.deepEqual(
-    verified.checks.map((check) => (check.kind === "terminal" ? check.verdict : check.kind)),
+    verified.checks.map((check) => (check.status)),
     ["satisfied", "unsatisfied", "unsatisfied", "satisfied"],
   );
   assert.equal(present(await contract.state()).attestations.length, 4);
@@ -383,7 +381,7 @@ test("each declaration executes in fresh scratch and terminal failure preserves 
   const repeated = accepted(await contract.verify({ index: 2 }));
   assertWireConformance(verifyNormalOutcomeSchema, repeated);
   const replay = repeated.checks[0];
-  assert.ok(replay?.kind === "terminal" && replay.admission === "reused");
+  assert.ok((replay !== undefined && replay.status !== "stopped") && replay.admission === "reused");
   assert.equal(present(await contract.state()).attestations.length, 4);
   assert.ok(existsSync(scenes[1]!));
   await contract.abandon();
@@ -417,9 +415,9 @@ test("a later setup stop preserves an earlier red admission and outranks its ver
   const result = accepted(await contract.verify());
   assert.equal(result.checks.length, 2);
   const [red, stopped] = result.checks;
-  assert.ok(red?.kind === "terminal" && red.verdict === "unsatisfied");
+  assert.ok((red !== undefined && red.status !== "stopped") && red.status === "unsatisfied");
   assert.equal(red.admission, "admitted");
-  assert.ok(stopped?.kind === "stopped" && stopped.stop.kind === "environment-hook-failure");
+  assert.ok(stopped?.status === "stopped" && stopped.stop.kind === "environment-hook-failure");
   assert.equal(stopped.stop.name, "prepare-once");
   assert.equal(stopped.index, 2);
   assert.ok(result.checks.every((check) => check.retainedPath !== undefined && existsSync(check.retainedPath)));
@@ -460,7 +458,7 @@ test("normal red checks retain optional retirement residue while required retire
   repository.run(["-C", worktree, "commit", "--quiet", "-m", "retain cleanup diagnosis"]);
   try {
     const normal = accepted(await contract.verify());
-    assert.ok(normal.issues?.some((issue) => issue.severity === undefined && issue.kind === "diagnostic"));
+    assert.ok(normal.warnings?.length);
     assert.equal(classifyVerb("verify", {}, { kind: "returned", value: normal }), "unsatisfied");
     assertWireConformance(verifyNormalOutcomeSchema, normal);
     const trailing = new InvocationAccumulator();
@@ -472,12 +470,12 @@ test("normal red checks retain optional retirement residue while required retire
         },
       ],
     });
-    const { issues: _residue, ...conclusion } = normal;
-    const projected = project<typeof normal>("verify", trailing.snapshot(), conclusion);
+    const { warnings: _residue, ...conclusion } = normal;
+    const projected = project<typeof normal>(trailing.snapshot(), conclusion);
     assert.ok(projected.kind === "returned");
     const stopped = projected.outcome;
-    assert.ok(stopped.checks.some((check) => check.kind === "terminal" && check.verdict === "unsatisfied"));
-    assert.ok(stopped.issues?.some((issue) => issue.severity === "required"));
+    assert.ok(stopped.checks.some((check) => check.status === "unsatisfied"));
+    assert.ok(stopped.errors?.length);
     assert.equal(classifyVerb("verify", {}, { kind: "returned", value: stopped }), "failed");
     assert.deepEqual(JSON.parse(JSON.stringify(stopped)), stopped);
     assertWireConformance(verifyNormalOutcomeSchema, stopped, false);
@@ -494,9 +492,9 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
   repository.run(["add", "target-only.txt"]);
   repository.run(["commit", "--quiet", "-m", "advance target"]);
   const reviewed = accepted(await contract.review({ verdict: "satisfied", summary: "Verification review passed" }));
-  assert.ok(reviewed.placement?.kind === "gates-unsatisfied");
+  assert.ok((reviewed.placement?.placed === false && reviewed.placement.reason === "gates-unsatisfied"));
   const reason = "snapshot-changed";
-  assert.ok(original.checks.every((check) => check.kind === "terminal" && check.verdict === "satisfied"));
+  assert.ok(original.checks.every((check) => check.status === "satisfied"));
   assert.deepEqual(
     reviewed.placement.unmet.map((problem) => (problem.state === "stale" ? problem.staleReason : undefined)),
     [reason, reason],
@@ -517,9 +515,9 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
   assert.deepEqual(detail.gateDetails?.filter(({ gate }) => gate === "verified"), original.checks.map(({ requirement, index }) => ({ gate: "verified", requirement, index, current: stale })));
   const next = accepted(await contract.verify({ index: 1 }));
   assert.notEqual(next.snapshot, original.snapshot);
-  assert.equal(next.placement?.kind, "gates-unsatisfied");
+  assert.ok(next.placement?.placed === false && next.placement.reason === "gates-unsatisfied");
   const completed = accepted(await contract.verify({ index: 2 }));
-  assert.equal(completed.placement?.kind, "placed");
+  assert.equal(completed.placement?.placed, true);
 });
 
 test("optimistic currency preserves testimony across clean reintegration without executing checks again", async () => {
@@ -540,8 +538,8 @@ test("optimistic currency preserves testimony across clean reintegration without
   const reviewed = accepted(
     await contract.review({ verdict: "satisfied", summary: "Unchanged candidate after target movement" }),
   );
-  assert.ok(reviewed.placement?.kind === "placed");
-  assert.notEqual(reviewed.placement.integration, original.snapshot);
+  assert.ok(reviewed.placement?.placed === true);
+  assert.notEqual(reviewed.placement.after, original.snapshot);
   const final = present(await contract.state());
   assert.deepEqual(
     final.attestations.filter(({ data }) => data.gate === "verified"),
@@ -582,7 +580,7 @@ test("cancellation after terminal execution retains the check and stops its admi
   assert.ok(result && "checks" in result && result.checks);
   assert.deepEqual(
     result.checks.map((check) =>
-      check.kind === "terminal" ? [check.index, check.verdict, check.admission] : [check.index, check.kind],
+      check.status !== "stopped" ? [check.index, check.status, check.admission] : [check.index, check.status],
     ),
     [
       [1, "satisfied", "admitted"],
@@ -595,7 +593,8 @@ test("cancellation after terminal execution retains the check and stops its admi
       : renderVerb("verify", {}, { kind: "returned", value: result }, { columns: 400, color: false });
   assert.match(text, /^ {2}verification #1 satisfied · admitted$/mu);
   assert.match(text, /^ {2}verification #2 satisfied · cancelled$/mu);
-  assert.match(text, /^ {2}detail {2}cancelled$/mu);
+  assert.match(text, /^ {2}execution-stopped: cancelled: cancel after terminal execution$/mu);
+  if (result.kind === "accepted") assert.equal(result.verdict, "incomplete");
   assert.equal(present(await contract.state()).attestations.length, 1);
   assert.deepEqual(pinnedSnapshots(repository), [result.snapshot]);
   assert.doesNotMatch(repository.run(["worktree", "list", "--porcelain"]), /keiyaku-v4-verify-/u);
@@ -615,21 +614,21 @@ test("changed failure testimony admits a new attestation while identical testimo
   );
   accepted(await contract.deliver());
   const first = accepted(await contract.verify()).checks[0]!;
-  assert.ok(first.kind === "terminal" && first.admission === "admitted");
+  assert.ok(first.status !== "stopped" && first.admission === "admitted");
   const firstState = present(await contract.state());
   writeFileSync(output, "second failure");
   const verified = accepted(await contract.verify());
   const second = verified.checks[0]!;
-  assert.ok(second.kind === "terminal" && second.verdict === "unsatisfied" && second.admission === "admitted");
+  assert.ok(second.status !== "stopped" && second.status === "unsatisfied" && second.admission === "admitted");
   assert.match(second.summary, /second failure/u);
   const state = present(await contract.state());
   assert.equal(state.attestations.length, 2);
   assert.notEqual(state.attestations.at(-1)?.entry, firstState.attestations.at(-1)?.entry);
   assert.equal(state.attestations.at(-1)?.data.summary, second.summary);
-  assert.equal(verified.placement?.kind, "gates-unsatisfied");
+  assert.ok(verified.placement?.placed === false && verified.placement.reason === "gates-unsatisfied");
   const repeated = accepted(await contract.verify());
   const check = repeated.checks[0]!;
-  assert.ok(check.kind === "terminal");
+  assert.ok(check.status !== "stopped");
   assert.equal(check.admission, "reused");
   assert.equal(present(await contract.state()).attestations.length, 2);
   await contract.abandon();
@@ -644,8 +643,8 @@ test("addressed status keeps native Verification evidence as declarations reorde
   const {
     checks: [pass, fail],
   } = accepted(await contract.verify());
-  assert.ok(pass?.kind === "terminal" && pass.verdict === "satisfied");
-  assert.ok(fail?.kind === "terminal" && fail.verdict === "unsatisfied");
+  assert.ok((pass !== undefined && pass.status !== "stopped") && pass.status === "satisfied");
+  assert.ok((fail !== undefined && fail.status !== "stopped") && fail.status === "unsatisfied");
   const [passAttestation, failAttestation] = present(await contract.state()).attestations;
   assert.ok(passAttestation && failAttestation);
   const passed = { kind: "attested", verdict: "satisfied", at: passAttestation.at };

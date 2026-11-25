@@ -49,7 +49,7 @@ test("world reconciliation settles each Contract before its own removal, even wh
     renameSync(file, `${file}.pending`);
     try {
       const delivery = accepted(await bound.kei.deliver());
-      assert.equal(delivery.placement?.kind, "placed");
+      assert.equal(delivery.placement?.placed, true);
       assert.equal(existsSync(worktreePath), true);
     } finally {
       renameSync(`${file}.pending`, file);
@@ -78,8 +78,8 @@ test("world reconciliation settles each Contract before its own removal, even wh
     [secondPath, [true, true]],
   ]);
   assert.deepEqual(first.effects, [{ kind: "debt-settled", debtId: debtIds[firstIndex] }]);
-  assert.equal(first.issues?.[0]?.kind, "worktree-hook-failed");
-  assert.equal(second.issues, undefined);
+  assert.match(first.errors?.[0] ?? "", /worktree-hook-failed/u);
+  assert.equal(second.errors, undefined);
   assert.deepEqual(
     second.effects?.filter((effect) => effect.kind !== "ref"),
     [
@@ -92,7 +92,7 @@ test("world reconciliation settles each Contract before its own removal, even wh
 
   const retried = await contracts.reconcile({ contract: first.contractId });
   assert.equal(retried.kind, "contract");
-  assert.equal(retried.issues, undefined);
+  assert.equal(retried.errors, undefined);
   assert.deepEqual(
     retried.effects?.filter((effect) => effect.kind !== "ref"),
     [{ kind: "worktree-removed", path: firstPath }],

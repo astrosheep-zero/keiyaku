@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { describe } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { Keis, type Repo } from "../src/index.js";
+import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
 import type { ContractState } from "../src/core/facts/types.js";
@@ -79,7 +81,7 @@ async function bindOwedDebt(world: ReturnType<typeof repository>, repo: Repo, ti
   const bound = accepted(await Keis.of(repo).bind({ debt: debtId, terms: document(title), gates: [] }));
   writeFileSync(join(world.path, `${debtId.slice("debt/".length)}.txt`), "candidate\n");
   const delivered = acceptedDelivery(await bound.kei.deliver({ includeDirty: true }));
-  assert.ok(delivered.issues?.some((issue) => issue.kind === "settlement-failed"));
+  assert.ok(delivered.errors?.some((diagnostic) => diagnostic.includes("settlement-failed")));
   return { debtId, state: present(await bound.kei.state()) };
 }
 
@@ -94,6 +96,33 @@ async function owedSettlement(title: string) {
 function settleAt(repository: GitRepository, state: ContractState) {
   return withGitDecodeChannel(repository, (channel) => settle({ repository, channel, state }));
 }
+
+test("bind and abandon retain accepted facts and the shared holder fence retirement warning", async (t) => {
+  const world = repository();
+  const repo = await cachedRepoAt(world.path);
+  const debtId = await debt(world.path, "Fence retirement");
+  const exec = DatabaseSync.prototype.exec;
+  let failed = 0;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    exec.call(this, sql);
+    if (sql === "ROLLBACK" && this.location()?.includes("/locks/settlement/")) {
+      failed++;
+      throw new Error("injected holder fence retirement failure");
+    }
+  });
+  const bound = accepted(await Keis.of(repo).bind({ debt: debtId, terms: document("Fence retirement"), gates: [] }));
+  assert.equal(failed, 1);
+  assert.match(bound.warnings?.[0] ?? "", /holder fence.*injected holder fence retirement failure/u);
+  assert.equal(bound.errors, undefined);
+  assert.equal(present(await bound.kei.state()).terminal, null);
+  assert.equal((await holders(world)).find((holder) => holder.debtId === debtId)?.disposition, "held");
+  const abandoned = accepted(await bound.kei.abandon());
+  assert.equal(failed, 2);
+  assert.match(abandoned.warnings?.[0] ?? "", /holder fence.*injected holder fence retirement failure/u);
+  assert.equal(abandoned.errors, undefined);
+  assert.equal(present(await bound.kei.state()).terminal?.kind, "abandoned");
+  assert.equal((await holders(world)).find((holder) => holder.debtId === debtId)?.disposition, "released");
+});
 
 // Three independent worlds: each case owns its repository snapshot, Git shim, temporary
 // home, SQLite seat and signal. Only the witness pays the real 15s production seat timeout,
@@ -111,13 +140,18 @@ describe("settlement isolated worlds", { concurrency: 2 }, () => {
       assert.ok(report.kind === "world");
       const first = report.contracts?.find((row) => row.contractId === state.id);
       assert.deepEqual(first?.effects, [{ kind: "debt-settled", debtId }]);
-      const contention = first?.issues?.[0];
-      assert.ok(contention?.kind === "settlement-failed");
-      assert.equal(contention.debtId, debtId);
-      assert.match(contention.diagnostic, /^debt-holder: Debt holder release requires retry: SQLite lock timed out/u);
-      const next = report.contracts?.find((row) => row.contractId === later.state.id)?.issues?.[0];
-      assert.ok(next?.kind === "settlement-failed" && next.debtId === later.debtId);
-      assert.match(next.diagnostic, /^debt: Debt settlement refused: .*\(drop\)$/u);
+      assert.equal(first?.retryable, true);
+      assert.ok(first);
+      assert.equal(classifyVerb("reconcile", { contract: state.id }, { kind: "returned", value: { ...first, kind: "contract" } }), "retryable");
+      const contention = first.errors?.[0];
+      assert.ok(contention?.includes(debtId));
+      assert.match(contention ?? "", /settlement-failed: debt-holder: .*Debt holder release requires retry: SQLite lock timed out/u);
+      const laterReport = report.contracts?.find((row) => row.contractId === later.state.id);
+      assert.equal(laterReport?.retryable, undefined);
+      assert.equal(classifyVerb("reconcile", {}, { kind: "returned", value: report }), "failed");
+      const next = laterReport?.errors?.[0];
+      assert.ok(next?.includes(later.debtId));
+      assert.match(next ?? "", /settlement-failed: debt: .*Debt settlement refused: .*\(drop\)$/u);
       assert.equal((await holders(world)).find((holder) => holder.debtId === debtId)?.disposition, "held");
     } finally {
       seat.close();

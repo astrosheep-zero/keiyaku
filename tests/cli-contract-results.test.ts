@@ -58,34 +58,31 @@ test("subject display keeps terminal-safe parts and literal unknown representati
 
 
 test("normal and exceptional Contract receipts retain the same optional diagnostic evidence", () => {
-  const diagnostic = Object.freeze({
-    kind: "diagnostic" as const,
-    path: "/tmp/check-scene", diagnostic: "requirement check-a: removal failed",
-  });
+  const diagnostic = "/tmp/check-scene: requirement check-a: removal failed";
   const candidate = snapshotId("a".repeat(40));
   const integration = snapshotId("b".repeat(40));
   const contentId = changeId("c".repeat(40));
   const delivery = Object.freeze({
     kind: "accepted" as const, contractId: id, candidate, integration, contentId,
-    issues: Object.freeze([diagnostic]),
+    warnings: Object.freeze([diagnostic]),
   });
   const ordinary = renderVerb("deliver", { contract: id }, { kind: "returned", value: delivery }, context);
   const preview = renderVerb("deliver", { contract: id, dryRun: true }, {
-    kind: "returned", value: { kind: "ready", contractId: id, candidate, integration, contentId, scope: {}, issues: [diagnostic] },
+    kind: "returned", value: { kind: "ready", contractId: id, candidate, integration, contentId, scope: {}, warnings: [diagnostic] },
   }, context);
   const terminal = renderVerb("abandon", { contract: id }, {
-    kind: "returned", value: { kind: "accepted", contractId: id, issues: [diagnostic] },
+    kind: "returned", value: { kind: "accepted", contractId: id, warnings: [diagnostic] },
   }, context);
   const failure = new KeiyakuError("aborted", "cancelled after delivery", {
     cause: new Error("native cancellation"),
     outcome: {
-      kind: "contract", contractId: id, issues: [diagnostic],
+      kind: "contract", contractId: id, warnings: [diagnostic],
       admitted: [{ kind: "deliver", candidate, integration, contentId }],
     },
   });
   const completion = { kind: "threw" as const, error: failure };
   const exceptional = renderVerb("deliver", { contract: id }, completion, context);
-  const evidence = "  issue  diagnostic\n  path  /tmp/check-scene\n  diagnostic\n  requirement check-a: removal failed";
+  const evidence = `  warning\n  ${diagnostic}`;
   for (const text of [ordinary, preview, terminal, exceptional]) assert.ok(text.includes(evidence), text);
   assert.equal(ordinary.split("\n")[0], `✓ delivered  ${id} (${candidate.slice(0, 7)} -> ${integration.slice(0, 7)})`);
   assert.equal(preview.split("\n")[0], `deliver --dry-run accepted  ${id}`);
@@ -118,9 +115,9 @@ test("failed delivery keeps independent admitted work, placed movement and depen
   const value: VerbOutput<"deliver"> = {
     kind: "accepted", contractId: id,
     candidate: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)), contentId: changeId("c".repeat(40)),
-    placement: { kind: "placed", target: "refs/heads/main", predecessor: snapshotId("d".repeat(40)) },
+    placement: { placed: true, after: snapshotId("b".repeat(40)), target: "refs/heads/main", before: snapshotId("d".repeat(40)) },
     continuation: { stopped: [{ contractId: contractId("kei/dependent"), reason: "failed", diagnostic: "dependent Git failed" }] },
-    issues: [{ kind: "target-checkout-retained", severity: "required", path: "/tmp/target", target: "refs/heads/main", diagnostic: "checkout cannot follow" }],
+    errors: ["target-checkout-retained: /tmp/target: refs/heads/main: checkout cannot follow"],
   };
   const text = renderVerb("deliver", { contract: id }, { kind: "returned", value }, context);
   assert.equal(text.split("\n")[0], `× deliver failed  ${id}`);
@@ -128,11 +125,25 @@ test("failed delivery keeps independent admitted work, placed movement and depen
   assert.ok(text.includes("  placed -> main (ddddddd..bbbbbbb)"));
   assert.match(text, /dependent  kei\/dependent\n  not placed · failed\n  diagnostic\n  dependent Git failed/u);
   assert.ok(text.includes("checkout cannot follow"));
-  assert.equal(JSON.parse(JSON.stringify(value)).placement.kind, "placed");
+  assert.equal(JSON.parse(JSON.stringify(value)).placement.placed, true);
+});
+
+test("recovery snapshots remain copyable and abandon refusal does not print the note", () => {
+  const snapshot = snapshotId("e".repeat(40));
+  const peer = contractId("kei/peer");
+  const text = renderVerb("abandon", { contract: id }, { kind: "returned", value: {
+    kind: "accepted", contractId: id, recoverySnapshots: [{ snapshot }, { snapshot, contractId: peer }],
+  } }, context);
+  assert.ok(text.includes(`recovery snapshot  ${snapshot}`));
+  assert.ok(text.includes(`${peer} · recovery snapshot  ${snapshot}`));
+  const refused = renderVerb("abandon", { contract: id, note: "not admitted" }, { kind: "returned", value: {
+    kind: "refused", contractId: id, reason: { kind: "terminal" },
+  } }, context);
+  assert.doesNotMatch(refused, /not admitted|note/u);
 });
 
 test("placement stat renders beneath its movement without empty blocks or repeated effect scope", () => {
-  const base = { kind: "placed" as const, integration: snapshotId("a".repeat(40)) };
+  const base = { placed: true as const, after: snapshotId("a".repeat(40)) };
   const diff = " file.txt | 1 +\n 1 file changed, 1 insertion(+)";
   assert.deepEqual(placementLines({ ...base, diff }), [
     "  placed (aaaaaaa)",

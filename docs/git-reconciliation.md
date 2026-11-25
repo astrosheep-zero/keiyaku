@@ -23,7 +23,9 @@ between outgoing and incoming custody, that attempt reports retryable lag
 rather than restarting with the newer head.
 
 Reconciliation reports meaningful completed physical movement and resource
-retirement, plus typed issues for work it could not safely complete. Completed
+retirement separately from diagnostics for work it could not safely complete.
+Required repair failures and nonblocking residue remain distinguishable; a
+retryable stop preserves any movement already confirmed. Completed
 Debt settlement remains visible even if releasing its association later fails.
 Ephemeral recovery snapshots retain their identities at the invocation that
 produced them. Unchanged observations and successful internal hook inventories

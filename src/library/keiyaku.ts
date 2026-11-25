@@ -436,7 +436,7 @@ export class Keiyaku {
 
   bind(input: VerbInput<"bind">, run?: VerbRunFor<"bind">): Promise<BindOutcome> {
     // Generic output describes the wire form; the same execution retains the native handle.
-    return this.run("bind", input, run) as Promise<BindOutcome>;
+    return this.run("bind", input, run);
   }
   amend = this.#verb("amend", {});
   arc = this.#verb("arc");

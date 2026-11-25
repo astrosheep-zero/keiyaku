@@ -1,4 +1,3 @@
-import { isKeiyakuError, errorCategory, KeiyakuError } from "../errors.js";
 import type { AkumaAskResult, AkumaKillResult, AkumaTellResult } from "../akuma/selection-observation.js";
 import type { RegionRead } from "../kanshi/report.js";
 import type {
@@ -11,7 +10,7 @@ import type {
 import type { ForkResult, SpawnResult } from "./akuma-creation.js";
 import { waitDisposition, type InvocationWaitResult } from "./keiyaku-wait.js";
 import type { VerbInput, VerbName, VerbOutput } from "./keiyaku-verbs.js";
-import { contractOutcomeDisposition, invocationIssueIsFailure } from "./outcome.js";
+import { classifyThrown, contractOutcomeDisposition } from "./outcome.js";
 
 export type VerbDisposition = "accepted" | "incomplete" | "unsatisfied" | "refused" | "retryable" | "failed" | "usage";
 
@@ -27,20 +26,6 @@ function classifyDebt(result: DebtNativeResult): VerbDisposition {
   if (result.kind === "retry") return "retryable";
   if (result.kind === "refused" || result.kind === "absent" || result.kind === "missing") return "refused";
   return "issues" in result && (result.issues?.length ?? 0) > 0 ? "failed" : "accepted";
-}
-
-function classifyThrown(name: VerbName, error: unknown): VerbDisposition {
-  if (name === "spawn" && error instanceof KeiyakuError && error.spawn?.kind === "failed") return "failed";
-  if (
-    isKeiyakuError(error, "akuma-address") ||
-    isKeiyakuError(error, "akuma-not-born") ||
-    isKeiyakuError(error, "akuma-workdir-missing") ||
-    isKeiyakuError(error, "akuma-world-scope") ||
-    isKeiyakuError(error, "arc-document") ||
-    (name === "spawn" && isKeiyakuError(error, "akuma-name"))
-  )
-    return "refused";
-  return errorCategory(error) === "invalid-input" ? "usage" : "failed";
 }
 
 const akumaCallDisposition = {
@@ -67,11 +52,15 @@ function classifyReconcile(result: VerbOutput<"reconcile">): VerbDisposition {
     case "world-observation-failed":
       return "failed";
     case "contract":
-      return result.issues?.some(invocationIssueIsFailure) === true ? "failed" : "accepted";
-    case "world":
-      return result.contracts?.some((item) => item.issues?.some(invocationIssueIsFailure) === true) === true
-        ? "failed"
-        : "accepted";
+      return result.errors === undefined ? "accepted" : result.retryable === true ? "retryable" : "failed";
+    case "world": {
+      const stopped = result.contracts?.filter((item) => item.errors !== undefined) ?? [];
+      return stopped.length === 0
+        ? "accepted"
+        : stopped.every((item) => item.retryable === true)
+          ? "retryable"
+          : "failed";
+    }
   }
 }
 

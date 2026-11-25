@@ -44,7 +44,14 @@ import {
 } from "./terminal-reconcile.js";
 import { followDependentManagedWorktree, retireConflictHandoff, worktreePath } from "./workspace.js";
 
-class WorktreeCustodyError extends Error {}
+class WorktreeCustodyError extends Error {
+  constructor(
+    message: string,
+    readonly retryable = false,
+  ) {
+    super(message);
+  }
+}
 
 export type Effect =
   | Readonly<{ kind: "worktree"; path: string; action: "created" | "removed" | "unchanged" }>
@@ -63,7 +70,7 @@ export type ReconcileLag =
   | z.infer<typeof targetCheckoutLagSchema>
   | z.infer<typeof targetWorkspaceLagSchema>
   | WorktreeHookLag
-  | Readonly<{ kind: "reconcile-failed"; diagnostic: string }>;
+  | Readonly<{ kind: "reconcile-failed"; diagnostic: string; retryable?: true }>;
 export type ReconcileResult = Readonly<{ effects: readonly Effect[]; lag: readonly ReconcileLag[] }>;
 type ReconcileInput = Readonly<{
   repository: GitRepository;
@@ -103,7 +110,11 @@ function operational(error: unknown): error is Error {
 
 function failureLag(error: unknown): ReconcileLag {
   if (!operational(error)) throw error;
-  return { kind: "reconcile-failed", diagnostic: error.message };
+  const retryable =
+    error instanceof GitPrivateStateSeatContentionError ||
+    (error instanceof SqliteTransactionLockError && error.reason === "timeout") ||
+    (error instanceof WorktreeCustodyError && error.retryable);
+  return { kind: "reconcile-failed", diagnostic: error.message, ...(retryable ? { retryable: true } : {}) };
 }
 
 /** Publish each delta before another observation or retirement can fail. */
@@ -224,7 +235,12 @@ async function reconcileVerificationRefs(input: ReconcileInput, state: ContractS
         continue;
       }
       const result = await associateVerificationSnapshot(repository, state.id, snapshot, "repair");
-      if ("diagnostic" in result) acc.recordLag({ kind: "reconcile-failed", diagnostic: result.diagnostic });
+      if ("diagnostic" in result)
+        acc.recordLag({
+          kind: "reconcile-failed",
+          diagnostic: result.diagnostic,
+          ...(result.kind === "publication-failed" ? { retryable: true } : {}),
+        });
       else if (result.kind === "associated" && result.effect !== undefined) acc.recordEffect(result.effect);
     } catch (error) {
       acc.recordFailure(error);
@@ -277,7 +293,7 @@ async function repairPins(
 }
 
 function moved(id: ContractId): WorktreeCustodyError {
-  return new WorktreeCustodyError(`Contract moved during reconciliation: ${id}`);
+  return new WorktreeCustodyError(`Contract moved during reconciliation: ${id}`, true);
 }
 
 async function retireHandoff(
@@ -439,7 +455,7 @@ export async function reconcileDependentWorktree(
         async () => {
           const place = (await readPlaceRegister(repository)).get(contractId);
           if (place === undefined || worktreePath(repository, place) !== path)
-            throw new WorktreeCustodyError(`dependent Contract workspace appointment changed: ${contractId}`);
+            throw new WorktreeCustodyError(`dependent Contract workspace appointment changed: ${contractId}`, true);
           const follow = await followDependentManagedWorktree(repository, path, target);
           if (follow.kind === "followed")
             acc.recordEffect({

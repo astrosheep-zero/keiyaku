@@ -130,14 +130,7 @@ export function claimDebtHolder(debtId: DebtId, owner: ContractId): TreeUpdate {
 
 type AdmissionOutcome = Readonly<{ kind: string }>;
 
-type DebtHolderAdmission<T extends AdmissionOutcome> =
-  | Readonly<{ kind: "completed"; result: T }>
-  | Readonly<{
-      kind: "accepted-release-failed";
-      result: T;
-      debtId: DebtId;
-      diagnostic: string;
-    }>;
+type FenceReleaseWarning = (diagnostic: string) => void;
 
 function detail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -147,7 +140,8 @@ export async function admitWithDebtHolderFence<T extends AdmissionOutcome>(
   repository: GitRepository,
   debtId: DebtId,
   action: () => T | Promise<T>,
-): Promise<DebtHolderAdmission<T>> {
+  onReleaseFailure: FenceReleaseWarning,
+): Promise<T> {
   const held = await acquireDebtSettlementFence(repository, debtId);
   let outcome: { result: T } | { error: unknown };
   try {
@@ -162,10 +156,10 @@ export async function admitWithDebtHolderFence<T extends AdmissionOutcome>(
       throw privateStatePublicationRetirementFailure(outcome.error, retirement, "Debt holder fence", repository.signal);
     }
     if (outcome.result.kind !== "accepted") throw retirement;
-    return { kind: "accepted-release-failed", result: outcome.result, debtId, diagnostic: detail(retirement) };
+    onReleaseFailure(`Debt holder fence ${debtId}: ${detail(retirement)}`);
   }
   if ("error" in outcome) throw outcome.error;
-  return { kind: "completed", result: outcome.result };
+  return outcome.result;
 }
 
 export async function releaseDebtHolder(
@@ -242,11 +236,12 @@ export async function releaseDebtHolderWithFence<T extends AdmissionOutcome>(
   channel: GitDecodeChannel,
   owner: ContractId,
   action: () => T | Promise<T>,
-): Promise<DebtHolderAdmission<T>> {
+  onReleaseFailure: FenceReleaseWarning,
+): Promise<T> {
   const { holder } = await observeDebtHolder(repository, channel, owner);
   return holder?.disposition === "held"
-    ? admitWithDebtHolderFence(repository, holder.debtId, action)
-    : { kind: "completed", result: await action() };
+    ? admitWithDebtHolderFence(repository, holder.debtId, action, onReleaseFailure)
+    : await action();
 }
 
 export async function readDebtHoldersAt(

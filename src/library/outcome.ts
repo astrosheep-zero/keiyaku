@@ -1,13 +1,19 @@
 /** @architectureCompositionRoot */
 import { authorityCorruptionError } from "../core/facts/errors.js";
-import { isKeiyakuError, KeiyakuError, errorCategory, type KeiyakuErrorCategory, type NextCall } from "../errors.js";
+import {
+  attachErrorEvidence,
+  isKeiyakuError,
+  KeiyakuError,
+  errorCategory,
+  type KeiyakuErrorCategory,
+} from "../errors.js";
 import { z } from "zod";
 import type { ContractId, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
 import type { Effect as ReconciliationEffect, ReconcileLag } from "../git/reconcile.js";
 import type { ContractFileLag } from "../contract-worktree.js";
 import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
-import { placementOutcome, type Placed, type Placement } from "../protocol/completion.js";
+import { placementOutcome, type PlacementReceipt } from "../protocol/completion.js";
 import { compactDelivery } from "../protocol/result-leaves.js";
 import { verificationAdmissionOutcome, type VerificationCheck } from "../protocol/verify.js";
 import { publicationKey } from "../protocol/progress.js";
@@ -15,7 +21,6 @@ import { publicationKey } from "../protocol/progress.js";
 import type { WorldRoot } from "../world.js";
 import type { ResetCounts, ResetIssue } from "./nuke.js";
 import { compactContinuationStop, type ContinuationReport } from "./continuation.js";
-import type { ReviewOutcome, VerifyOutcome } from "./contract-outcomes.js";
 import type { SpawnResult } from "./akuma-creation.js";
 export { KeiyakuError, errorCategory } from "../errors.js";
 import type { AkumaTellResult } from "../akuma/selection-observation.js";
@@ -58,76 +63,70 @@ export function reconcileLagIsFailure(lag: ReconciliationLag): boolean {
 }
 
 const scoped = { contractId: contractIdSchema.exactOptional() };
-export const optionalIssueSchema = z
-  .strictObject({
-    kind: z.enum(["worktree-retained", "worktree-follow-retained", "unsealed-bytes", "diagnostic"]),
-    contractId: contractIdSchema.exactOptional(),
-    path: z.string().min(1).exactOptional(),
-    reason: z.enum(["head-moved", "head-attached", "operation-in-progress"]).exactOptional(),
-    diagnostic: z.string().min(1).exactOptional(),
-  })
-  .readonly();
-export type InvocationIssue =
-  | (ReconciliationLag & Readonly<{ contractId?: ContractId; severity?: "required" }>)
-  | Readonly<{
-      contractId?: ContractId;
-      kind: "diagnostic";
-      severity?: "required";
-      diagnostic: string;
-      path?: string;
-    }>
-  | Readonly<{
-      contractId?: ContractId;
-      kind: "execution-stopped";
-      severity: "required";
-      reason: "cancelled" | "failed";
-      diagnostic: string;
-    }>
-  | Readonly<{
-      contractId?: ContractId;
-      kind: "settlement-failed";
-      severity: "required";
-      debtId?: string;
-      diagnostic: string;
-    }>;
-export function invocationIssueIsFailure(issue: InvocationIssue): boolean {
-  return issue.severity === "required";
+export type Diagnostics = Readonly<{
+  warnings?: readonly string[];
+  errors?: readonly [string, ...string[]];
+  retryable?: true;
+}>;
+export type RecoverySnapshot = Readonly<{ contractId?: ContractId; snapshot: SnapshotId }>;
+type ContractConclusion = Diagnostics &
+  Readonly<{
+    kind: string;
+    placement?: PlacementReceipt;
+    verdict?: "satisfied" | "unsatisfied" | "incomplete";
+    checks?: readonly VerificationCheck[];
+    continuation?: ContinuationReport;
+  }>;
+
+function trailingDiagnostics(result: ContractConclusion): Diagnostics {
+  const errors: string[] = [];
+  let retryable = true;
+  const add = (kind: "benign" | "retry" | "failed", diagnostic: string) => {
+    if (kind === "benign") return;
+    errors.push(diagnostic);
+    retryable &&= kind === "retry";
+  };
+  const placement = result.placement;
+  if (placement?.placed === false)
+    add(placementOutcome(placement.reason), [placement.reason, placement.diagnostic].filter(Boolean).join(": "));
+  for (const check of result.checks ?? []) {
+    if (check.status === "stopped")
+      add(
+        "failed",
+        `check #${check.index}: ${check.stop.kind}${"diagnostic" in check.stop && check.stop.diagnostic !== undefined ? `: ${check.stop.diagnostic}` : ""}`,
+      );
+    else if (typeof check.admission !== "string")
+      add(
+        verificationAdmissionOutcome(check.admission),
+        `check #${check.index} admission: ${check.admission.kind}${"diagnostic" in check.admission ? `: ${check.admission.diagnostic}` : ""}`,
+      );
+  }
+  for (const dependent of result.continuation?.stopped ?? [])
+    add(
+      placementOutcome(dependent.reason),
+      [dependent.contractId, dependent.reason, dependent.diagnostic].filter(Boolean).join(": "),
+    );
+  return requiredDiagnostics(errors, retryable);
 }
 
 /** Invocation classification consumes owner conclusions, never a fresh authority read. */
 export function contractOutcomeDisposition(
-  result: Readonly<{
-    kind: string;
-    issues?: readonly InvocationIssue[];
-    placement?: Placement | Omit<Placed, "integration">;
-    checks?: readonly VerificationCheck[];
-    continuation?: ContinuationReport;
-  }>,
-): "accepted" | "unsatisfied" | "refused" | "retryable" | "failed" {
+  result: ContractConclusion,
+): "accepted" | "incomplete" | "unsatisfied" | "refused" | "retryable" | "failed" {
   if (result.kind === "refused") return "refused";
   if (result.kind === "retry") return "retryable";
-  let retry = false;
-  let unsatisfied = false;
-  const stopped = (outcome: "benign" | "retry" | "failed"): boolean => {
-    if (outcome === "retry") retry = true;
-    return outcome === "failed";
-  };
-  if (result.issues?.some(invocationIssueIsFailure)) return "failed";
-  if (result.placement !== undefined && stopped(placementOutcome(result.placement))) return "failed";
-  for (const check of result.checks ?? []) {
-    if (check.kind !== "terminal") return "failed";
-    if (stopped(verificationAdmissionOutcome(check.admission))) return "failed";
-    if (check.verdict === "unsatisfied") unsatisfied = true;
-  }
-  for (const dependent of result.continuation?.stopped ?? [])
-    if (stopped(placementOutcome({ kind: dependent.reason }))) return "failed";
-  return retry ? "retryable" : unsatisfied ? "unsatisfied" : "accepted";
+  if (result.errors !== undefined) return result.retryable === true ? "retryable" : "failed";
+  const trailing = trailingDiagnostics(result);
+  if (trailing.errors !== undefined) return trailing.retryable === true ? "retryable" : "failed";
+  if (result.kind === "handoff" || result.verdict === "incomplete") return "incomplete";
+  return result.checks !== undefined && result.verdict === "unsatisfied" ? "unsatisfied" : "accepted";
 }
 
 /** Internal accumulator carrier, not a published operation answer. */
 export type InvocationEffect =
-  | Readonly<{ kind: "issue"; contract: ContractId; issue: InvocationIssue }>
-  | Readonly<{ kind: "movement"; contract: ContractId; effect: MovementEffect }>;
+  | Readonly<{ kind: "warning" | "error"; contract: ContractId; diagnostic: string; retryable?: true }>
+  | Readonly<{ kind: "movement"; contract: ContractId; effect: MovementEffect }>
+  | Readonly<{ kind: "recovery"; contract: ContractId; snapshot: SnapshotId }>;
 
 export type AdmissionEvidence =
   | Readonly<{ kind: "bind" | "amend" | "claimed" | "abandoned"; contractId?: ContractId }>
@@ -155,11 +154,12 @@ export type AdmissionEvidence =
 export type MovementEffect =
   | Readonly<{ kind: "worktree-created" | "worktree-removed"; path: string }>
   | Readonly<{ kind: "worktree-followed"; path: string; before: SnapshotId; after: SnapshotId }>
-  | Readonly<{ kind: "recovery-snapshot"; snapshot: SnapshotId }>
   | Readonly<{ kind: "target-checkout"; path: string; target: string }>
   | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>
   | Readonly<{ kind: "debt-settled"; debtId: string }>;
-export function compactEffect(effect: ReconciliationEffect): MovementEffect | undefined {
+export function compactEffect(
+  effect: Exclude<ReconciliationEffect, { kind: "recovery-snapshot" }>,
+): MovementEffect | undefined {
   switch (effect.kind) {
     case "worktree":
       if (effect.action === "unchanged") return undefined;
@@ -172,55 +172,35 @@ export function compactEffect(effect: ReconciliationEffect): MovementEffect | un
         : { kind: "ref", name: effect.name, before: effect.before, after: effect.after };
     case "target-checkout":
       return { kind: effect.kind, path: effect.path, target: effect.target };
-    case "recovery-snapshot":
-      return { kind: effect.kind, snapshot: effect.snapshot };
   }
 }
 export const recoverySnapshotSchema = z.strictObject({ ...scoped, snapshot: snapshotIdSchema }).readonly();
-type ScopedEffect = (MovementEffect | Placed) & Readonly<{ contractId?: ContractId }>;
+type ScopedEffect = (MovementEffect | Extract<PlacementReceipt, { placed: true }>) &
+  Readonly<{ contractId?: ContractId }>;
 
-export function acceptedOutcomeSchema<Fields extends z.ZodRawShape, Issues extends z.ZodType>(
-  fields: Fields,
-  issues: Issues,
-) {
+export function acceptedOutcomeSchema<Fields extends z.ZodRawShape>(fields: Fields) {
   return z
     .strictObject({
       kind: z.literal("accepted"),
       contractId: contractIdSchema,
-      issues: z.array(issues).min(1).readonly().exactOptional(),
+      warnings: z.array(z.string()).min(1).readonly().exactOptional(),
       recoverySnapshots: z.array(recoverySnapshotSchema).min(1).readonly().exactOptional(),
       ...fields,
     })
     .readonly();
 }
-export type HandoffOutcome = Readonly<{
-  kind: "handoff";
-  contractId: ContractId;
-  worktreePath: string;
-  targetHead: SnapshotId;
-  conflictPaths: readonly string[];
-  handoffBase: SnapshotId;
-}>;
-
-export type Verify = Omit<
-  Extract<VerifyOutcome, { kind: "accepted" }>,
-  "kind" | "contractId" | "issues" | "recoverySnapshots"
->;
-export type Review = Omit<
-  Extract<ReviewOutcome, { kind: "accepted" }>,
-  "kind" | "contractId" | "issues" | "recoverySnapshots"
->;
 type PartialContractEnvelope = Readonly<{
   kind: "contract";
   contractId?: ContractId;
   admitted?: readonly AdmissionEvidence[];
-  placement?: Placement;
+  placement?: PlacementReceipt;
   continuation?: ContinuationReport & Readonly<{ claimed?: never }>;
   effects?: readonly ScopedEffect[];
-  issues?: readonly InvocationIssue[];
+  recoverySnapshots?: readonly RecoverySnapshot[];
   snapshot?: SnapshotId;
   checks?: readonly VerificationCheck[];
-}>;
+}> &
+  Diagnostics;
 type WorldFailureReceipt = Readonly<{
   kind: "world";
   world?: WorldRoot;
@@ -237,33 +217,37 @@ type NativeAdmissionEvidence = AdmissionEvidence & Readonly<{ [publicationWitnes
 
 export type InvocationFailure = Readonly<{ kind: "failed"; contract?: ContractId; error: unknown }>;
 
-export function invocationIssues(
-  effects: readonly InvocationEffect[],
-  primary?: ContractId,
-): readonly InvocationIssue[] {
-  const issues: InvocationIssue[] = [];
+export function invocationDiagnostics(effects: readonly InvocationEffect[], primary?: ContractId): Diagnostics {
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  let retryable = true;
   for (const effect of effects) {
-    if (effect.kind !== "issue") continue;
-    const owner = ownerScope(effect.contract, primary);
-    issues.push({ ...effect.issue, ...owner });
+    if (effect.kind !== "warning" && effect.kind !== "error") continue;
+    const diagnostic = effect.contract === primary ? effect.diagnostic : `${effect.contract}: ${effect.diagnostic}`;
+    if (effect.kind === "warning") warnings.push(diagnostic);
+    else {
+      errors.push(diagnostic);
+      retryable &&= effect.retryable === true;
+    }
   }
-  return uniqueIssues(issues);
+  return { ...(warnings.length === 0 ? {} : { warnings }), ...requiredDiagnostics(errors, retryable) };
 }
 
-function uniqueIssues(issues: readonly InvocationIssue[]): readonly InvocationIssue[] {
-  const diagnosedRetentions = new Set(
-    issues.flatMap((issue) =>
-      issue.kind === "worktree-retained" && issue.diagnostic !== undefined
-        ? [JSON.stringify([issue.contractId, issue.path])]
-        : [],
+function requiredDiagnostics(errors: readonly string[], retryable: boolean): Diagnostics {
+  const [first, ...rest] = errors;
+  return first === undefined ? {} : { errors: [first, ...rest], ...(retryable ? { retryable: true } : {}) };
+}
+
+function mergeDiagnostics(...sources: readonly Diagnostics[]): Diagnostics {
+  const warnings = sources.flatMap((source) => source.warnings ?? []);
+  const errors = sources.flatMap((source) => source.errors ?? []);
+  return {
+    ...(warnings.length === 0 ? {} : { warnings }),
+    ...requiredDiagnostics(
+      errors,
+      sources.every((source) => source.errors === undefined || source.retryable === true),
     ),
-  );
-  return uniqueLeaves(issues).filter(
-    (issue) =>
-      issue.kind !== "worktree-retained" ||
-      issue.diagnostic !== undefined ||
-      !diagnosedRetentions.has(JSON.stringify([issue.contractId, issue.path])),
-  );
+  };
 }
 
 function leafKey(leaf: object): string {
@@ -305,7 +289,7 @@ function confirmedEvidence(snapshot: InvocationSnapshot, primary: ContractId | u
   const stopped: NonNullable<ContinuationReport["stopped"]>[number][] = [];
   for (const [contractId, placement] of snapshot.placements) {
     if (contractId === primary) continue;
-    if (placement.kind === "placed") effects.push({ ...placement, contractId });
+    if (placement.placed) effects.push({ ...placement, contractId });
     else stopped.push(compactContinuationStop(contractId, placement));
   }
   const placement = primary === undefined ? undefined : snapshot.placements.get(primary);
@@ -317,28 +301,28 @@ function confirmedEvidence(snapshot: InvocationSnapshot, primary: ContractId | u
   };
 }
 
-function acceptedRecoveries(operation: ContractVerb, snapshot: InvocationSnapshot, contract: ContractId) {
-  const recoveries = snapshot.effects.flatMap((record) =>
-    record.kind === "movement" && record.effect.kind === "recovery-snapshot"
-      ? [{ snapshot: record.effect.snapshot, ...(record.contract === contract ? {} : { contractId: record.contract }) }]
-      : [],
+export function recoverySnapshots(records: readonly InvocationEffect[], contract?: ContractId) {
+  const recoveries = records.flatMap((record) =>
+    record.kind === "recovery" ? [{ snapshot: record.snapshot, ...ownerScope(record.contract, contract) }] : [],
   );
-  if (recoveries.length === 0) return {};
-  const unique = uniqueLeaves(recoveries);
-  const local = operation === "bind" || operation === "amend" || operation === "arc" || operation === "abandon";
-  return { recoverySnapshots: local ? unique.map((recovery) => recovery.snapshot) : unique };
+  return recoveries.length === 0 ? {} : { recoverySnapshots: uniqueLeaves(recoveries) };
 }
 
-export function project<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
-  operation: ContractVerb,
+export function project<Answer extends ContractConclusion & Readonly<{ contractId?: ContractId }>>(
   snapshot: InvocationSnapshot,
   conclusion: Answer | InvocationFailure,
   signal?: AbortSignal,
 ): Readonly<{ kind: "returned"; outcome: Answer }> | InvocationFailure {
   const contract = "error" in conclusion ? conclusion.contract : conclusion.contractId;
-  const issues = invocationIssues(snapshot.effects, contract);
+  const diagnostics = invocationDiagnostics(snapshot.effects, contract);
+  const recoveries = recoverySnapshots(snapshot.effects, contract);
   if ("error" in conclusion || conclusion.kind === "refused" || conclusion.kind === "retry") {
-    const evidence = { ...confirmedEvidence(snapshot, contract), ...(issues.length === 0 ? {} : { issues }) };
+    const confirmed = confirmedEvidence(snapshot, contract);
+    const evidence = {
+      ...confirmed,
+      ...mergeDiagnostics(diagnostics, trailingDiagnostics({ kind: "contract", ...confirmed })),
+      ...recoveries,
+    };
     const { facts, reused } = snapshot;
     const empty = facts.length === 0 && reused === undefined && Object.keys(evidence).length === 0;
     const receipt = { ...contractReceipt(contract, evidence), facts, ...(reused === undefined ? {} : { reused }) };
@@ -352,11 +336,13 @@ export function project<Answer extends Readonly<{ kind: string; contractId?: Con
     }
     if (!empty) throw withOutcomeReceipt(new Error("non-admission followed confirmed invocation effects"), receipt);
   }
-  const recoveries =
-    conclusion.kind === "accepted" && contract !== undefined ? acceptedRecoveries(operation, snapshot, contract) : {};
   return {
     kind: "returned",
-    outcome: Object.assign(conclusion, recoveries, issues.length === 0 ? {} : { issues }),
+    outcome: Object.assign(
+      conclusion,
+      recoveries,
+      mergeDiagnostics(conclusion, diagnostics, trailingDiagnostics(conclusion)),
+    ),
   };
 }
 
@@ -463,8 +449,13 @@ function mergePlacementEvidence(
   const effects = scopeLeaves(previous.effects, previous.contractId, addressed);
   const placement = previous.placement;
   if (peer !== undefined && placement !== undefined) {
-    if (placement.kind === "placed") effects.push({ ...placement, contractId: peer });
-    else stopped.push(compactContinuationStop(peer, placement));
+    if (placement.placed) effects.push({ ...placement, contractId: peer });
+    else
+      stopped.push({
+        contractId: peer,
+        reason: placement.reason,
+        ...(placement.diagnostic === undefined ? {} : { diagnostic: placement.diagnostic }),
+      });
   }
   effects.push(...scopeLeaves(current.effects, current.contractId, addressed));
   stopped.push(...(current.continuation?.stopped ?? []));
@@ -477,9 +468,10 @@ function mergeContractReceipts(previous: PartialContractEnvelope, current: Contr
   const peer = ownerScope(previous.contractId, addressed).contractId;
   const prior = peer === undefined ? previous : undefined;
   const { effects, stopped } = mergePlacementEvidence(previous, current, addressed, peer);
-  const issues = uniqueIssues([
-    ...scopeLeaves(previous.issues, previous.contractId, addressed),
-    ...scopeLeaves(current.issues, current.contractId, addressed),
+  const diagnostics = mergeDiagnostics(previous, current);
+  const recoveries = uniqueLeaves([
+    ...scopeLeaves(previous.recoverySnapshots, previous.contractId, addressed),
+    ...scopeLeaves(current.recoverySnapshots, current.contractId, addressed),
   ]);
   const placement = current.placement ?? prior?.placement;
   const { snapshot, checks } = current.snapshot !== undefined ? current : (prior ?? current);
@@ -488,7 +480,8 @@ function mergeContractReceipts(previous: PartialContractEnvelope, current: Contr
     outcome: contractReceipt(addressed, {
       ...(admitted.length === 0 ? {} : { admitted }),
       ...(effects.length === 0 ? {} : { effects }),
-      ...(issues.length === 0 ? {} : { issues }),
+      ...diagnostics,
+      ...(recoveries.length === 0 ? {} : { recoverySnapshots: recoveries }),
       ...(placement === undefined ? {} : { placement }),
       ...(stopped.length === 0 ? {} : { continuation: { stopped } }),
       ...(snapshot === undefined ? {} : { snapshot }),
@@ -507,61 +500,85 @@ export function withOutcomeReceipt(
     receipt.kind === "contract"
       ? mergeContractReceipts(previous?.kind === "contract" ? previous : { kind: "contract" }, receipt)
       : { conflict: false, outcome: receipt };
-  const options = {
-    ...(error instanceof KeiyakuError
-      ? { spawn: error.spawn, tell: error.tell, ...(error.next === undefined ? {} : { next: error.next }) }
-      : {}),
-    cause: error,
-    outcome,
-  };
-  return conflict
-    ? authorityCorruptionError("conflicting invocation receipt", options)
-    : new KeiyakuError(errorCategory(error, signal), errorDiagnostic(error), options);
+  if (!conflict) return attachErrorEvidence(error, { outcome }, signal);
+  const options = { cause: error, outcome };
+  return authorityCorruptionError("conflicting invocation receipt", options);
 }
 
 /** Confirmed birth is attached without mutating a shared or frozen native failure. */
 export function withSpawnFailureReceipt(reason: unknown, spawn: SpawnResult, signal?: AbortSignal): KeiyakuError {
-  return new KeiyakuError(errorCategory(reason, signal), errorDiagnostic(reason), {
-    ...(reason instanceof KeiyakuError
-      ? { outcome: reason.outcome, tell: reason.tell, ...(reason.next === undefined ? {} : { next: reason.next }) }
-      : {}),
-    cause: reason,
-    spawn,
-  });
+  return attachErrorEvidence(reason, { spawn }, signal);
 }
 
-export type FailureProjection = Readonly<{
-  kind: "failed";
+export function classifyThrown(name: string | undefined, error: unknown): "refused" | "usage" | "failed" {
+  if (name === "spawn" && error instanceof KeiyakuError && error.spawn?.kind === "failed") return "failed";
+  if (
+    isKeiyakuError(error, "akuma-address") ||
+    isKeiyakuError(error, "akuma-not-born") ||
+    isKeiyakuError(error, "akuma-workdir-missing") ||
+    isKeiyakuError(error, "akuma-world-scope") ||
+    isKeiyakuError(error, "arc-document") ||
+    (name === "spawn" && isKeiyakuError(error, "akuma-name"))
+  )
+    return "refused";
+  return errorCategory(error) === "invalid-input" ? "usage" : "failed";
+}
+
+const retainedKeys = ["next", "outcome", "spawn", "tell", "kill", "frozenWorkdir", "reset"] as const;
+const ownerKeys = [
+  "code",
+  "id",
+  "refusal",
+  "akumaName",
+  "searched",
+  "reason",
+  "absent",
+  "path",
+  "coordinate",
+  "contract",
+] as const;
+type FailureDetails = Readonly<{
   category: KeiyakuErrorCategory;
   diagnostic: string;
-  next?: NextCall;
   causeClass?: string;
   causeDiagnostic?: string;
-  outcome?: PartialOutcomeEnvelope;
-  spawn?: SpawnResult;
-  tell?: AkumaTellResult;
-  kill?: NonNullable<KeiyakuError["kill"]>;
-  frozenWorkdir?: NonNullable<KeiyakuError["frozenWorkdir"]>;
-}>;
-export function projectFailure(error: unknown): FailureProjection {
+}> &
+  Pick<KeiyakuError, (typeof retainedKeys)[number]>;
+export type FailureReceipt = FailureDetails &
+  Readonly<{ disposition: ReturnType<typeof classifyThrown> }> &
+  Pick<KeiyakuError, (typeof ownerKeys)[number]>;
+export type FailureProjection = FailureDetails & Readonly<{ kind: "failed" }>;
+
+function presentEvidence<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
+  return Object.fromEntries(keys.flatMap((key) => (source[key] === undefined ? [] : [[key, source[key]]]))) as Pick<
+    T,
+    K
+  >;
+}
+
+export function failureReceipt(error: unknown, verb?: string): FailureReceipt {
   let cause = error;
   while (
     cause instanceof KeiyakuError &&
-    ((cause.constructor === KeiyakuError && cause.code === undefined) || cause.code === "akuma-kill")
+    (cause.code === "akuma-kill" ||
+      (cause.constructor === KeiyakuError &&
+        (cause.code === undefined || (cause.cause instanceof KeiyakuError && cause.code === cause.cause.code))))
   )
     cause = cause.cause;
   return {
-    kind: "failed",
+    disposition: classifyThrown(verb, error),
     category: errorCategory(error),
     diagnostic: errorDiagnostic(error),
-    ...(error instanceof KeiyakuError && error.next !== undefined ? { next: error.next } : {}),
     ...(cause instanceof Error ? { causeClass: cause.name, causeDiagnostic: cause.message } : {}),
-    ...(error instanceof KeiyakuError && error.spawn !== undefined ? { spawn: error.spawn } : {}),
-    ...(error instanceof KeiyakuError && error.tell !== undefined ? { tell: error.tell } : {}),
-    ...(error instanceof KeiyakuError && error.kill !== undefined ? { kill: error.kill } : {}),
-    ...(error instanceof KeiyakuError && error.frozenWorkdir !== undefined
-      ? { frozenWorkdir: error.frozenWorkdir }
-      : {}),
-    ...(error instanceof KeiyakuError && error.outcome !== undefined ? { outcome: error.outcome } : {}),
+    ...(error instanceof KeiyakuError ? presentEvidence(error, [...retainedKeys, ...ownerKeys]) : {}),
+  };
+}
+
+/** Compatibility projection for adapters migrating to FailureReceipt. */
+export function projectFailure(error: unknown): FailureProjection {
+  const receipt = failureReceipt(error);
+  return {
+    kind: "failed",
+    ...presentEvidence(receipt, ["category", "diagnostic", "causeClass", "causeDiagnostic", ...retainedKeys]),
   };
 }

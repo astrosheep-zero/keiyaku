@@ -48,11 +48,11 @@ test("repeated failure projection preserves confirmed recovery evidence and the 
   const native = new TypeError("later programming failure");
   const snapshot = snapshotId("ref-free-recovery");
   progress.recordPhysical(id, { effects: [{ kind: "recovery-snapshot", snapshot }], lag: [] });
-  const first = project("abandon", progress.snapshot(), { kind: "failed", contract: id, error: native });
+  const first = project( progress.snapshot(), { kind: "failed", contract: id, error: native });
   assert.ok(first.kind === "failed");
   assert.ok(first.error instanceof KeiyakuError);
   progress.recordStop({ kind: "execution-stopped", contractId: id, reason: "failed", diagnostic: "later read failed" });
-  const final = project("abandon", progress.snapshot(), { kind: "failed", contract: id, error: first.error });
+  const final = project( progress.snapshot(), { kind: "failed", contract: id, error: first.error });
   assert.ok(final.kind === "failed");
   assert.ok(final.error instanceof KeiyakuError);
   assert.equal(final.error.cause, first.error);
@@ -62,9 +62,9 @@ test("repeated failure projection preserves confirmed recovery evidence and the 
   assert.deepEqual(final.error.outcome, {
     kind: "contract",
     contractId: id,
-    effects: [{ kind: "recovery-snapshot", snapshot }],
-    issues: [{ kind: "execution-stopped", severity: "required", reason: "failed", diagnostic: "later read failed" }],
+    recoverySnapshots: [{ snapshot }],
+    errors: ["execution-stopped: failed: later read failed"],
   });
   assert.ok(first.error.outcome?.kind === "contract");
-  assert.equal(first.error.outcome.issues, undefined);
+  assert.equal(first.error.outcome.errors, undefined);
 });

@@ -64,7 +64,7 @@ test("an observed checkpoint cannot manufacture an invocation receipt", () => {
   assert.deepEqual(progress.snapshot().facts, []);
   assert.equal(progress.checkpoint(captured.state.id), undefined);
   const original = new DOMException("stopped", "AbortError");
-  const projected = project("arc", progress.snapshot(), {
+  const projected = project(progress.snapshot(), {
     kind: "failed",
     contract: captured.state.id,
     error: original,

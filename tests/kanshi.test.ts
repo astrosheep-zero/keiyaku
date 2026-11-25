@@ -380,9 +380,8 @@ test("exact target movement names only the owner-witnessed predecessor", async (
   repository.run(["-C", worktree, "add", "candidate.txt"]);
   repository.run(["-C", worktree, "commit", "--quiet", "-m", "candidate"]);
   const placed = accepted(await bound.kei.deliver());
-  assert.equal(
-    placed.placement?.kind,
-    "gates-unsatisfied",
+  assert.ok(
+    placed.placement?.placed === false && placed.placement.reason === "gates-unsatisfied",
     "the delivery is admitted and placed, but the missing reviewed gate blocks completion",
   );
   const integration = present(await bound.kei.state()).currentIntegration;

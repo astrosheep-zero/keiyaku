@@ -58,12 +58,12 @@ if (verified.kind === "accepted") {
   void verified.snapshot;
   verified.checks.forEach((check) => {
     void [check.index, check.requirement];
-    if (check.kind === "terminal") {
-      void check.verdict;
+    if (check.status !== "stopped") {
+      void check.status;
       if (typeof check.admission === "object") void check.admission.kind;
     } else {
       const stopped: typeof check = check;
-      void stopped.kind;
+      void stopped.status;
     }
   });
 }
@@ -86,7 +86,7 @@ const failure = new KeiyakuError("internal", "failed", { cause: new TypeError("f
 const receipt: KeiyakuError["outcome"] = failure.outcome;
 if (reviewed.kind === "accepted") {
   const placement: typeof reviewed.placement = reviewed.placement;
-  void [placement, reviewed.issues];
+  void [placement, reviewed.errors, reviewed.warnings, reviewed.verdict, reviewed.subject];
 }
 if (reviewed.kind === "refused") reviewed.reason.kind;
 // @ts-expect-error only delivery can return handoff
@@ -102,9 +102,12 @@ Keis.of(repo, local).kei(id).review(cancellable);
 // @ts-expect-error the execution carrier is no longer a public construction input
 Keis.of(repo, { execution: {} });
 const observed: ContractObservation = await Keis.of(repo).kei(id).observe();
-if (observed.kind === "contract") observed.gates?.forEach(({ gate, current, requirements }) => void [gate, current, requirements]);
+if (observed.kind === "contract") {
+  observed.gates?.forEach(({ gate, current }) => void [gate, current]);
+  observed.gateDetails?.forEach(({ gate, requirement, current }) => void [gate, requirement, current]);
+}
 const reconciled = await Keis.of(repo).reconcile({ contract: id });
-if (reconciled.kind === "contract") void [reconciled.effects, reconciled.issues];
+if (reconciled.kind === "contract") void [reconciled.effects, reconciled.errors, reconciled.warnings];
 const worldReconciled = await Keis.of(repo).reconcile({ retryHooks: true });
 worldReconciled.kind;
 const guidance = await selected.guidance();

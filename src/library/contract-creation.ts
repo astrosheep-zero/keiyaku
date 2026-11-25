@@ -7,7 +7,7 @@ import type { WorktreeHooks } from "../git/hooks.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import type { RepositoryScope } from "../protocol/operations.js";
 import type { BindTargetSelection } from "../protocol/bind.js";
-import { admitForkBind, admitMarkdownBind } from "./bind.js";
+import { admitForkBind, bindMarkdown } from "./bind.js";
 import type { BindOutcome } from "./contract-outcomes.js";
 import {
   captureLocalContractComposition,
@@ -99,7 +99,7 @@ type BindContext = Readonly<{
 
 async function bindAnswer(
   { accumulator, scope, channel, hooks, handle }: BindContext,
-  leading: Awaited<ReturnType<typeof admitMarkdownBind>>["result"],
+  leading: Awaited<ReturnType<typeof bindMarkdown>>,
   region: Parameters<typeof observeRegion>[3],
 ): Promise<BindOutcome> {
   if (leading.kind === "refused") {
@@ -119,7 +119,8 @@ async function bindAnswer(
     },
   } = bind;
   const worktreePath = await reconcileAffectedContracts(accumulator, id, scope, channel, hooks);
-  const overlaps = await observeRegion(scope, channel, id, region);
+  const { overlapError, ...overlaps } = await observeRegion(scope, channel, id, region);
+  if (overlapError !== undefined) accumulator.recordWarning(id, `Region overlap unavailable: ${overlapError}`);
   return Object.defineProperty(
     {
       kind: "accepted" as const,
@@ -142,7 +143,7 @@ async function markdownBind(
   const { debt, target, gates, after } = prepared;
   if (gates === undefined || after === undefined) throw new Error("Markdown bind requires prepared terms");
   const targetSelection = bindTargetSelection(target);
-  const admission = await admitMarkdownBind({
+  const admission = await bindMarkdown({
     scope: context.scope,
     channel: context.channel,
     document,
@@ -151,8 +152,13 @@ async function markdownBind(
     after,
     targetSelection,
     ...(debt === undefined ? {} : { debt }),
+    onReleaseFailure: (diagnostic) => {
+      const fact = context.accumulator.firstFact("bind");
+      if (fact === undefined) throw new Error("confirmed bind has no admitted fact");
+      context.accumulator.recordWarning(fact.contract, diagnostic);
+    },
   });
-  return await bindAnswer(context, admission.admission?.result ?? admission.result, document.region);
+  return await bindAnswer(context, admission, document.region);
 }
 
 /** Decode caller Markdown once at the library edge, before any Repo observation. */

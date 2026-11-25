@@ -86,8 +86,11 @@ second authority:
 - **Cleanup requirement:** Holder release is the final Settlement action.
   Publication custody and Debt-scoped coordination are retired before terminal
   managed-worktree removal. A Debt fence close failure remains observable
-  alongside a failed admission or settlement. Cleanup preserves the primary
-  cause and any completed work.
+  alongside a failed admission or settlement. When binding or abandonment has
+  already published with its holder change, fence retirement failure is an
+  independent nonblocking diagnostic; neither operation may discard it or
+  reject the confirmed admission. Cleanup preserves the primary cause and any
+  completed work.
 - **Post-consumption failure:** Coordination cleanup, terminal cleanup, or
   result projection may still report invocation lag after release. Such a
   failure cannot recreate a holder or repeat the settled Debt effect; a

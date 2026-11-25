@@ -230,13 +230,13 @@ const directionCases: readonly (readonly [owner: string, edge: Edge, allowed: bo
   ["library/outcome.ts", ["settlement/settle.ts", "settlementLagSchema"], true],
   ["library/outcome.ts", ["settlement/settle.ts", "settleContract"], false],
   ["library/outcome.ts", ["protocol/completion.ts", "placementOutcome"], true],
-  ["library/invocation.ts", ["protocol/completion.ts", "Placement", true], true],
+  ["library/invocation.ts", ["protocol/completion.ts", "PlacementReceipt", true], true],
   ["library/outcome.ts", ["protocol/completion.ts", "completeCandidate"], false],
   ["library/outcome.ts", ["protocol/verify.ts", "VerifyValue", true], true],
   ["library/outcome.ts", ["protocol/verify.ts", "verifyOperation"], false],
   ["library/invocation.ts", ["library/outcome.ts", "reconcileLagScope"], true],
   ["library/invocation.ts", ["library/outcome.ts", "project"], false],
-  ["library/refusal.ts", ["protocol/completion.ts", "Placement", true], true],
+  ["library/refusal.ts", ["protocol/completion.ts", "PlacementReason", true], true],
   ["library/refusal.ts", ["protocol/completion.ts", "completeCandidate"], false],
   ["protocol/delivery-preview.ts", ["protocol/completion.ts", "unmetGateProblems"], true],
   ["library/kei.ts", ["markdown/query.ts", "sectionContent"], true],
@@ -260,9 +260,8 @@ const directionCases: readonly (readonly [owner: string, edge: Edge, allowed: bo
   ["library/contract-outcomes.ts", ["protocol/result-leaves.ts", "DeliveryIdentity", true], true],
   ["index.ts", ["library/contract-types.ts", "ContractHistory", true], true],
   ["library/contract-outcomes.ts", ["protocol/delivery-preview.ts", "DeliveryPreviewReport", true], true],
-  ["library/contract-outcomes.ts", ["protocol/completion.ts", "Placement", true], true],
+  ["library/contract-outcomes.ts", ["protocol/completion.ts", "PlacementReceipt", true], true],
   ["library/outcome.ts", ["protocol/deliver.ts", "IntegrationConflictMaterialized", true], true],
-  ["library/contract-outcomes.ts", ["protocol/completion.ts", "CompactPlacementStop", true], true],
   ["index.ts", ["library/contract-outcomes.ts", "Delivery", true], true],
   ["library/contract-outcomes.ts", ["git/identity.ts", "snapshotIdSchema"], true],
   ["index.ts", ["library/contract-outcomes.ts", "ArcOutcome", true], true],
@@ -274,7 +273,7 @@ const directionCases: readonly (readonly [owner: string, edge: Edge, allowed: bo
   ["index.ts", ["library/contract-wait.ts", "ContractWaitResult", true], true],
   ["index.ts", ["library/kei.ts", "Kei"], true],
   ["index.ts", ["library/contract-composition.ts", "Keis"], true],
-  ["library/contract-creation.ts", ["library/bind.ts", "admitMarkdownBind"], true],
+  ["library/contract-creation.ts", ["library/bind.ts", "bindMarkdown"], true],
   ["library/invocation.ts", ["protocol/completion.ts", "completeCandidate"], false],
   ["library/invocation.ts", ["protocol/progress.ts", "ProtocolProgress", true], true],
   ["akuma/akuma-owner.ts", ["dispatch/index.ts", "readDispatch"], false],
@@ -314,7 +313,7 @@ for (const owner of [
 
 for (const verb of ["review", "deliver"]) {
   test(`${verb} admits completion types, never completion effects`, () => {
-    assert.deepEqual(graph(`protocol/${verb}.ts`, [["protocol/completion.ts", "Placement", true]]), []);
+    assert.deepEqual(graph(`protocol/${verb}.ts`, [["protocol/completion.ts", "PlacementReceipt", true]]), []);
     for (const node of ["completion", "placement", "reintegrate"]) {
       assert.deepEqual(rules(graph(`protocol/${verb}.ts`, [[`protocol/${node}.ts`, "advance"]])), [
         "architecture/dependency-direction",

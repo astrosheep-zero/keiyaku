@@ -42,7 +42,7 @@ test("verify observers retain selected coordinates and cannot interrupt repeated
     ),
   );
   const check = first.checks[0];
-  assert.ok(check?.kind === "terminal" && check.admission === "admitted");
+  assert.ok((check !== undefined && check.status !== "stopped") && check.admission === "admitted");
   const output = observed.filter((event) => event.kind === "verification" && event.observation.kind === "output");
   assert.ok(
     output.some(
@@ -75,8 +75,8 @@ test("verify observers retain selected coordinates and cannot interrupt repeated
     );
     assert.equal(executedAgain, true);
     const again = repeated.checks[0];
-    assert.ok(again?.kind === "terminal");
-    assert.equal(again.verdict, "satisfied");
+    assert.ok((again !== undefined && again.status !== "stopped"));
+    assert.equal(again.status, "satisfied");
     assert.equal(again.admission, "reused");
     assert.equal(present(await contract.state()).delivery, null);
     assert.equal(present(await contract.state()).attestations.length, 1);

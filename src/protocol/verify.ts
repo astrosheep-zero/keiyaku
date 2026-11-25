@@ -26,7 +26,7 @@ import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
 import { runBoundedAttempts, type ProtocolResult } from "./run.js";
 import { timestamp, type DocumentDerivation, type MutationOperationInput } from "./operations.js";
 import { executionStop, type ContractCheckpoint } from "./progress.js";
-import { normalPlacementSchema, type Placement } from "./completion.js";
+import { normalPlacementSchema, type PlacementReceipt } from "./completion.js";
 import { compactRetry, type ActiveReason, type Retry } from "./result-reasons.js";
 
 const checkCoordinate = {
@@ -67,35 +67,35 @@ export function verificationAdmissionOutcome(
 }
 
 type TerminalCheckCoordinate = Readonly<{ index: number; requirement: string; retainedPath?: string }>;
-type TerminalCheck = TerminalCheckCoordinate &
-  Readonly<{ kind: "terminal"; admission: NormalAdmission | VerificationAdmissionStop }>;
+type TerminalCheck = TerminalCheckCoordinate & Readonly<{ admission: NormalAdmission | VerificationAdmissionStop }>;
 export type VerificationCheck =
-  | (TerminalCheck & Readonly<{ verdict: "satisfied" }>)
-  | (TerminalCheck & Readonly<{ verdict: "unsatisfied"; summary: string }>)
-  | (TerminalCheckCoordinate & Readonly<{ kind: "stopped"; stop: VerificationRuntimeStop }>);
+  | (TerminalCheck & Readonly<{ status: "satisfied" }>)
+  | (TerminalCheck & Readonly<{ status: "unsatisfied"; summary: string }>)
+  | (TerminalCheckCoordinate & Readonly<{ status: "stopped"; stop: VerificationRuntimeStop }>);
 const normalVerificationCheckSchema = z
   .strictObject({
     ...checkCoordinate,
-    kind: z.literal("terminal"),
     admission: normalAdmissionSchema,
-    verdict: z.enum(["satisfied", "unsatisfied"]),
+    status: z.enum(["satisfied", "unsatisfied"]),
     summary: z.string().exactOptional(),
   })
   .readonly();
 export const verifyNormalValueSchema = z
   .strictObject({
     snapshot: snapshotIdSchema,
-    checks: z.array(normalVerificationCheckSchema).readonly(),
+    verdict: z.enum(["satisfied", "unsatisfied"]),
+    checks: z.array(normalVerificationCheckSchema).min(1).readonly(),
     placement: normalPlacementSchema.exactOptional(),
   })
   .readonly();
 export type VerifyValue = Readonly<{
   snapshot: SnapshotId;
+  verdict: "satisfied" | "unsatisfied" | "incomplete";
   checks: readonly VerificationCheck[];
-  placement?: Placement;
+  placement?: PlacementReceipt;
 }>;
 
-type VerifyAcceptedValue = Readonly<{ snapshot: SnapshotId; checks: readonly VerificationCheck[] }>;
+type VerifyAcceptedValue = Omit<VerifyValue, "placement">;
 
 type VerifyRefusal =
   | Readonly<{ kind: "verification-index-out-of-range"; total: number }>
@@ -289,12 +289,12 @@ export async function verifyOperation(input: VerifyOperationInput): Promise<Veri
           outcome.kind === "environment-failure" && "name" in outcome
             ? { ...outcome, kind: "environment-hook-failure" as const }
             : outcome;
-        check = { ...coordinate, kind: "stopped", stop };
+        check = { ...coordinate, status: "stopped", stop };
         checks.push(check);
         input.progress?.recordVerificationCheck(state.id, snapshot, check);
         break;
       }
-      let admission: Extract<VerificationCheck, { kind: "terminal" }>["admission"] = "unrecorded";
+      let admission: TerminalCheck["admission"] = "unrecorded";
       if (state.terms.gates.includes(VERIFIED)) {
         if (custody === undefined) throw new Error("terminal Verification requires a held snapshot");
         const result = await admitVerificationTestimony(
@@ -330,12 +330,12 @@ export async function verifyOperation(input: VerifyOperationInput): Promise<Veri
           admission = result === null ? { kind: "cancelled" } : compactRetry(result);
         }
       }
-      const terminal = { ...coordinate, kind: "terminal" as const, admission };
+      const terminal = { ...coordinate, admission };
       if (outcome.verdict === "satisfied") {
-        check = { ...terminal, verdict: "satisfied" };
+        check = { ...terminal, status: "satisfied" };
       } else {
         if (outcome.summary === undefined) throw new Error("unsatisfied terminal check requires its diagnosis");
-        check = { ...terminal, verdict: "unsatisfied", summary: outcome.summary };
+        check = { ...terminal, status: "unsatisfied", summary: outcome.summary };
       }
       checks.push(check);
       input.progress?.recordVerificationCheck(state.id, snapshot, check);
@@ -344,7 +344,18 @@ export async function verifyOperation(input: VerifyOperationInput): Promise<Veri
     return {
       kind: "accepted",
       ...(state.terms.gates.includes(VERIFIED) ? { checkpoint } : {}),
-      value: { snapshot, checks },
+      value: {
+        snapshot,
+        checks,
+        verdict:
+          checks.length !== selected.length ||
+          checks.length === 0 ||
+          checks.some((check) => check.status === "stopped" || typeof check.admission !== "string")
+            ? "incomplete"
+            : checks.some((check) => check.status === "unsatisfied")
+              ? "unsatisfied"
+              : "satisfied",
+      },
     };
   } finally {
     if (custody !== undefined) {

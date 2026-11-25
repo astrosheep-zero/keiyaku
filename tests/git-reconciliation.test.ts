@@ -4,6 +4,9 @@ import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { Keis, Repo } from "../src/index.js";
+import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
+import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
+import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { readRef, repositoryAt } from "../src/git/repository.js";
 import { readManagedWorktreeAppointment } from "../src/workspace-place.js";
 import { appointedWorktreePath, candidatePinRefFor, deliveryRefFor } from "./support/git.js";
@@ -17,6 +20,24 @@ async function withPlaceWritesBlocked<T>(git: Awaited<ReturnType<typeof reposito
     chmodSync(directory, 0o755);
   }
 }
+
+test("Git reconciliation retains typed retryability when the publication seat is contended", async () => {
+  const repository = repositoryWithMain();
+  const keis = Keis.of(await Repo.at(repository.path));
+  const bound = accepted(await keis.bind({ terms: document(), target: null, gates: ["reviewed"] }));
+  const git = await repositoryAt(repository.path);
+  const seat = await acquireSqliteTransactionLock({ path: privateStatePublicationSeatPath(git), mode: "immediate" });
+  try {
+    const report = await keis.reconcile({ contract: bound.contractId });
+    assert.ok(report.kind === "contract");
+    assert.equal(report.retryable, true);
+    assert.match(report.errors?.[0] ?? "", /SQLite lock timed out/u);
+    assert.equal(classifyVerb("reconcile", { contract: bound.contractId }, { kind: "returned", value: report }), "retryable");
+  } finally {
+    seat.close();
+  }
+  assert.deepEqual(await keis.reconcile({ contract: bound.contractId }), { kind: "contract", contractId: bound.contractId });
+});
 
 test("rewritten target history repairs missing custody without reporting target movement", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
@@ -62,5 +83,5 @@ test("rewritten target history repairs missing custody without reporting target 
   assert.equal(await readRef(git, deliveryRefFor(reviewed.id)), tender);
   assert.equal(await readRef(git, candidatePinRefFor(reviewed.id)), integration);
   assert.equal(repository.run(["rev-parse", "refs/heads/main"]).trim(), rewritten);
-  assert.equal((report.issues ?? []).length, 0);
+  assert.equal((report.errors ?? []).length, 0);
 });

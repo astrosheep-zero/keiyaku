@@ -19,6 +19,7 @@ import {
   requirementId,
   snapshotId,
 } from "../src/core/facts/types.js";
+import { dependencyKeySet } from "../src/core/subject.js";
 import {
   historyText as nativeHistoryText,
   snapshotText,
@@ -96,9 +97,9 @@ function deliveryIdentity(candidate: SnapshotId = snapshotId("tender")) {
 
 function movement(overrides: Partial<Placed> = {}): Placed {
   return {
-    kind: "placed",
-    integration: snapshotId("4".repeat(40)),
-    predecessor: snapshotId("3".repeat(40)),
+    placed: true,
+    after: snapshotId("4".repeat(40)),
+    before: snapshotId("3".repeat(40)),
     target: "refs/heads/main",
     ...overrides,
   };
@@ -108,7 +109,7 @@ function placedDelivery(
   integration: SnapshotId = snapshotId("4".repeat(40)),
   predecessor: SnapshotId = snapshotId("3".repeat(40)),
 ) {
-  return { integration, placement: { kind: "placed" as const, predecessor, target: "refs/heads/main" } };
+  return { integration, placement: { placed: true as const, after: integration, before: predecessor, target: "refs/heads/main" } };
 }
 
 function statusOf(
@@ -388,9 +389,7 @@ test("amend summarizes changed sections and independently changed obligations", 
       kind: "returned",
       value: acceptedReceipt("amend", {
         contractId: contractId("kei/changed-terms"),
-        changedSections: ["Design", "Criteria"],
-        gatesChanged: true,
-        afterChanged: true,
+        changes: ["Design", "Criteria", "gates", "after"],
       }),
     },
     RECEIPT_CONTEXT,
@@ -474,9 +473,9 @@ test("CLI bind receipt keeps native hook diagnostics through their recovery text
   });
   assert.equal(receipt.exit, 3, receipt.stderr || receipt.stdout);
   assert.match(receipt.stdout, /^  admitted  bind$/mu);
-  assert.match(receipt.stdout, /^  issue  worktree hook failed$/mu);
+  assert.match(receipt.stdout, /^  error\n  worktree-hook-failed:/mu);
   const payload = ["exit 9", "stderr:", ...diagnostic.split("\n")].map((line) => `  ${line}`).join("\n");
-  assert.ok(receipt.stdout.includes(`  diagnostic\n${payload}`));
+  assert.ok(receipt.stdout.includes(payload.slice(2)));
   assert.doesNotMatch(receipt.stdout, /^  available  /mu, "hook prose is not interpreted as a recovery call");
 });
 
@@ -486,8 +485,9 @@ test("Verification create action names stay exact and distinct in text receipts"
     const result = acceptedReceipt("verify", {
       contractId: contract,
       snapshot: snapshotId("snapshot"),
+      verdict: "incomplete",
       checks: [{
-        kind: "stopped",
+        status: "stopped",
         index: 1,
         requirement: "check-one",
         stop: { kind: "environment-hook-failure", name, diagnostic: "exit 17" },
@@ -537,8 +537,9 @@ test("a satisfied review whose placement fails names the satisfied fact once and
       kind: "returned",
       value: acceptedReceipt("review", {
         contractId: contract,
+        verdict: "satisfied", subject: dependencyKeySet([]),
         placement: {
-          kind: "failed",
+          placed: false, reason: "failed",
           diagnostic: "fatal: could not read from remote repository",
         },
       }),
@@ -566,8 +567,7 @@ test("a gates-refused placement keeps each requirement's evidence and native sta
       value: acceptedReceipt("deliver", {
         contractId: contract,
         ...deliveryIdentity(),
-        placement: {
-          kind: "gates-unsatisfied",
+        placement: { placed: false, reason: "gates-unsatisfied",
           unmet: [
             {
               gate: gate("verified"),
@@ -607,12 +607,12 @@ test("continuation checkout stop keeps its reason after the dependent context", 
   const value = acceptedReceipt("deliver", {
     contractId: contract, ...deliveryIdentity(),
     ...placedDelivery(snapshotId("2".repeat(40)), snapshotId("1".repeat(40))),
-    continuation: { stopped: [{ contractId: dependent, reason: "checkout-not-followable" }] },
+    continuation: { stopped: [{ contractId: dependent, reason: "physical-lag" }] },
   });
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
   assert.deepEqual(text.split("\n").slice(-3), [
     "  placed -> main (1111111..2222222)", `  dependent  ${dependent}`,
-    "  not placed · checkout not followable",
+    "  not placed · physical lag",
   ]);
 });
 
@@ -620,11 +620,11 @@ test("a retry placement stop keeps the leading delivery admission", () => {
   const contract = contractId("kei/retry-stops-receipt");
   const value = acceptedReceipt("deliver", {
     contractId: contract, ...deliveryIdentity(),
-    placement: { kind: "retry", reason: "publication-failed", diagnostic: "fatal: unable to create lock" },
+    placement: { placed: false, reason: "retry", diagnostic: "publication-failed: fatal: unable to create lock" },
   });
   const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
   assert.match(text, /^\? deliver retry  kei\/retry-stops-receipt$/mu);
-  assert.match(text, /admitted {2}deliver\n  not placed · retry\n  detail  publication failed\n  diagnostic\n  fatal: unable to create lock$/u);
+  assert.match(text, /admitted {2}deliver\n  not placed · retry\n  diagnostic\n  publication-failed: fatal: unable to create lock$/u);
 });
 
 test("a dependent conflict retains the child subject without a parent or fresh-tender recovery call", () => {
@@ -643,21 +643,15 @@ test("a dependent conflict retains the child subject without a parent or fresh-t
 
 test("every supplied checkout lag remains visible even without placement", () => {
   const contract = contractId("kei/retained-checkout");
-  const issues = ["/repo", "/repo/.keiyaku/wt/fridge"].map((path) => ({
-    kind: "target-checkout-retained" as const, severity: "required" as const,
-    path, target: "refs/heads/main", diagnostic: "kept",
-  }));
+  const errors = ["target-checkout-retained: /repo: refs/heads/main: kept", "target-checkout-retained: /repo/.keiyaku/wt/fridge: refs/heads/main: kept"] as const;
   for (const placement of [movement(), undefined]) {
-    const value = acceptedReceipt("review", { contractId: contract, issues, ...(placement === undefined ? {} : { placement }) });
+    const value = acceptedReceipt("review", { contractId: contract, verdict: "satisfied", subject: dependencyKeySet([]), errors, ...(placement === undefined ? {} : { placement }) });
     const text = renderVerb("review", { contract, verdict: "satisfied", summary: "Confirmed" }, {
       kind: "returned", value,
     }, RECEIPT_CONTEXT);
     assert.match(text, /^× review failed  kei\/retained-checkout · satisfied$/mu);
     assert.equal(text.includes("  placed -> main ("), placement !== undefined);
-    assert.deepEqual(text.split("\n").filter((line) => line.startsWith("  path  ")), [
-      "  path  /repo", "  path  /repo/.keiyaku/wt/fridge",
-    ]);
-    assert.equal(text.split("  issue  target checkout retained").length - 1, 2);
+    for (const error of errors) assert.ok(text.includes(`  error\n  ${error}`));
   }
 });
 

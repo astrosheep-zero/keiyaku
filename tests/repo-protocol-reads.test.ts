@@ -316,8 +316,8 @@ test("repo reconcile leaves a refused foreign worktree untouched until recovery 
       }),
   );
   assert.ok(refused.kind === "world");
-  const issue = refused.contracts?.[0]?.issues?.[0];
-  assert.equal(issue?.kind, "reconcile-failed");
+  const issue = refused.contracts?.[0]?.errors?.[0];
+  assert.match(issue ?? "", /reconcile-failed/u);
   assert.equal(readFileSync(guidance, "utf8"), foreignBytes);
   assert.equal(readFileSync(join(path, "foreign.txt"), "utf8"), "foreign bytes\n");
   assert.equal(existsSync(join(path, ".agents")), false);
@@ -336,7 +336,7 @@ test("repo reconcile leaves a refused foreign worktree untouched until recovery 
       }),
   );
   assert.ok(recovered.kind === "world");
-  assert.equal(recovered.contracts?.[0]?.issues, undefined);
+  assert.equal(recovered.contracts?.[0]?.errors, undefined);
   assert.match(readFileSync(guidance, "utf8"), new RegExp(id));
   assert.equal(readFileSync(join(foreignPath, ".keiyaku", "KEIYAKU.md"), "utf8"), foreignBytes);
   assert.equal(readFileSync(join(foreignPath, "foreign.txt"), "utf8"), "foreign bytes\n");

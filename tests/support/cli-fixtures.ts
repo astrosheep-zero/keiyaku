@@ -49,7 +49,7 @@ export async function cliJson<Value = unknown>(
 }
 
 type AcceptedByOperation = {
-  bind: Omit<Extract<BindOutcome, { kind: "accepted" }>, "kei">;
+  bind: Extract<BindOutcome, { kind: "accepted" }>;
   amend: Extract<AmendOutcome, { kind: "accepted" }>;
   arc: Extract<ArcOutcome, { kind: "accepted" }>;
   abandon: Extract<AbandonOutcome, { kind: "accepted" }>;

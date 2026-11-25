@@ -1,4 +1,3 @@
-import type { Retry } from "../protocol/result-reasons.js";
 import type { PlacementReason } from "../protocol/completion.js";
 import type {
   AbandonOutcome,
@@ -17,17 +16,6 @@ export type NukeConfirmationRefusal = Readonly<{
   confirmation: string;
 }>;
 export type NukeConfirmationRequiredRefusal = Readonly<{ kind: "nuke-confirmation-required"; world: string }>;
-export type KeiyakuRetryReason = Retry;
-export type OperationRetries = {
-  readonly bind: KeiyakuRetryReason;
-  readonly amend: KeiyakuRetryReason;
-  readonly deliver: KeiyakuRetryReason;
-  readonly verify: never;
-  readonly review: KeiyakuRetryReason;
-  readonly "deliver-preview": never;
-  readonly arc: KeiyakuRetryReason;
-  readonly abandon: KeiyakuRetryReason;
-};
 type ContractRefusal = Extract<
   | BindOutcome
   | AmendOutcome

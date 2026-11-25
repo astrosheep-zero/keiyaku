@@ -111,8 +111,8 @@ export function confirmPlacement(progress: ProtocolProgress, state: ContractStat
   } = state;
   if (currentIntegration === null) throw new Error("accepted placement requires its integration snapshot");
   return progress.recordCompletion(state.id, {
-    integration: currentIntegration.snapshot,
-    ...(target === undefined ? {} : { target: targetName(target), predecessor: currentIntegration.predecessor }),
+    after: currentIntegration.snapshot,
+    ...(target === undefined ? {} : { target: targetName(target), before: currentIntegration.predecessor }),
   });
 }
 

@@ -46,15 +46,15 @@ test("contextual verify accumulates selected checks and completes an already del
   const delivered = accepted(
     (await cliJson<DeliverOutcome>(["-C", raw.path, "deliver", id], { environment: {} })).value,
   );
-  assert.equal(delivered.placement?.kind, "gates-unsatisfied");
+  assert.ok(delivered.placement?.placed === false && delivered.placement.reason === "gates-unsatisfied");
   const first = await cliJson<VerifyOutcome>(["-C", worktree, "verify", "--index", "1"], { environment: {} });
   const value = accepted(first.value);
   assert.equal(first.stderr, "", "JSON emits no text activity");
   assert.equal(value.checks.length, 1);
   assert.equal(value.checks[0]?.index, 1);
   assert.equal(value.snapshot, delivered.integration);
-  assert.equal(value.placement?.kind, "gates-unsatisfied");
-  if (value.placement?.kind !== "gates-unsatisfied") assert.fail("missing unmet requirement");
+  assert.ok(value.placement?.placed === false && value.placement.reason === "gates-unsatisfied");
+  if ((value.placement?.placed !== false || value.placement.reason !== "gates-unsatisfied")) assert.fail("missing unmet requirement");
   assert.deepEqual(
     value.placement.unmet.map((item) => item.state),
     ["missing"],
@@ -63,9 +63,9 @@ test("contextual verify accumulates selected checks and completes an already del
     (await cliJson<VerifyOutcome>(["-C", worktree, "verify", "--index", "2"], { environment: {} })).value,
   );
   assert.equal(second.snapshot, value.snapshot);
-  assert.equal(second.placement?.kind, "placed");
-  if (second.placement?.kind !== "placed") assert.fail("candidate did not land");
-  assert.equal(second.placement.integration, delivered.integration);
+  assert.equal(second.placement?.placed, true);
+  if (second.placement?.placed !== true) assert.fail("candidate did not land");
+  assert.equal(second.placement.after, delivered.integration);
   assert.equal((await observeContract(repository, id)).state?.terminal?.kind, "claimed");
   assert.equal(existsSync(worktree), false);
 });

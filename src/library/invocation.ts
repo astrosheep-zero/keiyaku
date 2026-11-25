@@ -4,7 +4,7 @@ import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
 import type { ContractHead, ContractId, ContractState, JournalEntry } from "../core/facts/types.js";
 import type { PrivateStateSeatCloseLag } from "../git/private-state-seat.js";
 import type { ReconcileResult } from "../git/reconcile.js";
-import type { Placed, Placement } from "../protocol/completion.js";
+import type { Placed, PlacementReceipt } from "../protocol/completion.js";
 import type { VerifyValue } from "../protocol/verify.js";
 import {
   observeExecution,
@@ -19,7 +19,7 @@ import {
   type VerificationResidue,
 } from "../protocol/progress.js";
 import type { SettlementReport } from "../settlement/settle.js";
-import type { InvocationEffect, InvocationIssue, ReconciliationLag } from "./outcome.js";
+import type { InvocationEffect, ReconciliationLag } from "./outcome.js";
 import { compactEffect, reconcileLagScope, reconcileLagIsFailure } from "./outcome.js";
 
 type RecordedVerificationCheck = Parameters<ProtocolProgress["recordVerificationCheck"]>[2];
@@ -30,7 +30,7 @@ export type InvocationSnapshot = Readonly<{
   reused?: string;
   affected: readonly ContractId[];
   effects: readonly InvocationEffect[];
-  placements: ReadonlyMap<ContractId, Placement>;
+  placements: ReadonlyMap<ContractId, PlacementReceipt>;
   verification: ReadonlyMap<ContractId, Pick<VerifyValue, "snapshot" | "checks">>;
 }>;
 
@@ -51,7 +51,7 @@ export class InvocationAccumulator implements ProtocolProgress {
   private readonly admittedCheckpoints = new Map<ContractId, ContractCheckpoint>();
   private readonly affectedContracts = new Set<ContractId>();
   private readonly records: InvocationEffect[] = [];
-  private readonly placements = new Map<ContractId, Placement>();
+  private readonly placements = new Map<ContractId, PlacementReceipt>();
   private readonly verification = new Map<ContractId, Pick<VerifyValue, "snapshot" | "checks">>();
   private readonly reportedResidue = new WeakSet<object>();
 
@@ -140,11 +140,9 @@ export class InvocationAccumulator implements ProtocolProgress {
       ...(coordinate === undefined ? [] : [`check ${coordinate.index}`, `requirement ${coordinate.requirement}`]),
     ];
     if (result.cleanup !== undefined)
-      this.recordDiagnostic(contract, {
-        diagnostic: [...context, `hook ${result.cleanup.name}`, result.cleanup.diagnostic].join(": "),
-      });
+      this.recordWarning(contract, [...context, `hook ${result.cleanup.name}`, result.cleanup.diagnostic].join(": "));
     if (result.leak !== undefined)
-      this.recordDiagnostic(contract, { ...result.leak, diagnostic: [...context, result.leak.diagnostic].join(": ") });
+      this.recordWarning(contract, [...context, result.leak.path, result.leak.diagnostic].filter(Boolean).join(": "));
   }
 
   recordVerificationCheck(
@@ -156,29 +154,33 @@ export class InvocationAccumulator implements ProtocolProgress {
     this.verification.set(contract, { snapshot, checks: [...checks, check] });
   }
 
-  recordCandidate(contract: ContractId, placement: Placement | undefined): void {
+  recordCandidate(contract: ContractId, placement: PlacementReceipt | undefined): void {
     if (placement === undefined) this.placements.delete(contract);
     else this.placements.set(contract, placement);
   }
 
-  recordCompletion(contract: ContractId, movement: Omit<Placed, "kind">): Placed {
+  recordCompletion(contract: ContractId, movement: Omit<Placed, "placed">): Placed {
     const retained = this.placements.get(contract);
-    if (retained?.kind === "placed") return retained;
-    const placement: Placed = { kind: "placed", ...movement };
+    if (retained?.placed === true) return retained;
+    const placement: Placed = { placed: true, ...movement };
     this.recordCandidate(contract, placement);
     return placement;
   }
 
   enrichCompletion(contract: ContractId, diff: string): Placed {
     const retained = this.placements.get(contract);
-    if (retained?.kind !== "placed") throw new Error("cannot enrich an unconfirmed placement");
+    if (retained?.placed !== true) throw new Error("cannot enrich an unconfirmed placement");
     const placement: Placed = { ...retained, diff };
     this.placements.set(contract, placement);
     return placement;
   }
 
+  recordWarning(contract: ContractId, diagnostic: string): void {
+    this.recordDiagnostic(contract, "warning", diagnostic);
+  }
+
   recordPresentationDiagnostic(contract: ContractId, diagnostic: string): void {
-    this.recordDiagnostic(contract, { diagnostic });
+    this.recordWarning(contract, diagnostic);
   }
 
   /** Physical residue a continuation's dependent reconciliation observed. */
@@ -187,11 +189,13 @@ export class InvocationAccumulator implements ProtocolProgress {
   }
 
   recordStop(stop: ExecutionStop): void {
-    this.records.push({
-      kind: "issue",
-      contract: stop.contractId,
-      issue: { kind: "execution-stopped", severity: "required", reason: stop.reason, diagnostic: stop.diagnostic },
-    });
+    const diagnostic = `execution-stopped: ${stop.reason}: ${stop.diagnostic}`;
+    if (
+      !this.records.some(
+        (record) => record.kind === "error" && record.contract === stop.contractId && record.diagnostic === diagnostic,
+      )
+    )
+      this.recordDiagnostic(stop.contractId, "error", diagnostic);
   }
 
   /** Physical reconciliation observations: effects, lags, settlement, and worktree topology. */
@@ -200,8 +204,12 @@ export class InvocationAccumulator implements ProtocolProgress {
       if (this.reportedResidue.has(effect)) continue;
       this.reportedResidue.add(effect);
       this.affectedContracts.add(contract);
-      const movement = compactEffect(effect);
-      if (movement !== undefined) this.records.push({ kind: "movement", contract, effect: movement });
+      if (effect.kind === "recovery-snapshot")
+        this.records.push({ kind: "recovery", contract, snapshot: effect.snapshot });
+      else {
+        const movement = compactEffect(effect);
+        if (movement !== undefined) this.records.push({ kind: "movement", contract, effect: movement });
+      }
     }
     for (const lag of "lag" in record ? (record.lag ?? []) : []) {
       if (this.reportedResidue.has(lag)) continue;
@@ -216,16 +224,12 @@ export class InvocationAccumulator implements ProtocolProgress {
     for (const action of report.actions)
       this.records.push({ kind: "movement", contract, effect: { kind: "debt-settled", debtId: action.debtId } });
     for (const lag of report.lags)
-      this.records.push({
-        kind: "issue",
+      this.recordDiagnostic(
         contract,
-        issue: {
-          kind: "settlement-failed",
-          severity: "required",
-          ...(lag.debtId === undefined ? {} : { debtId: lag.debtId }),
-          diagnostic: `${lag.surface}: ${lag.diagnostic}`,
-        },
-      });
+        "error",
+        [lag.kind, lag.surface, lag.debtId, lag.path, lag.diagnostic].filter(Boolean).join(": "),
+        lag.retryable === true,
+      );
     for (const failure of report.seatClose ?? []) this.recordSeatClose(contract, failure);
   }
 
@@ -249,24 +253,37 @@ export class InvocationAccumulator implements ProtocolProgress {
   private recordSeatClose(contract: ContractId, failure: PrivateStateSeatCloseLag): void {
     if (this.reportedResidue.has(failure)) return;
     this.reportedResidue.add(failure);
-    this.recordDiagnostic(contract, { severity: "required", diagnostic: failure.diagnostic });
+    this.recordDiagnostic(contract, "error", failure.diagnostic);
   }
 
   private recordDiagnostic(
     contract: ContractId,
-    issue: Omit<Extract<InvocationIssue, { kind: "diagnostic" }>, "kind" | "contractId">,
+    kind: "warning" | "error",
+    diagnostic: string,
+    retryable = false,
   ): void {
-    const diagnostic =
-      issue.diagnostic.length > 4096 ? `${issue.diagnostic.slice(0, 4096)}\n[diagnostic truncated]` : issue.diagnostic;
-    this.records.push({ kind: "issue", contract, issue: { ...issue, kind: "diagnostic", diagnostic } });
+    this.records.push({ kind, contract, diagnostic, ...(retryable ? { retryable: true } : {}) });
   }
 
   private recordLag(contract: ContractId, lag: ReconciliationLag): void {
     if (reconcileLagScope(lag) !== "none") this.affectedContracts.add(contract);
-    this.records.push({
-      kind: "issue",
+    const diagnostic = [
+      lag.kind,
+      "path" in lag ? lag.path : undefined,
+      "target" in lag ? lag.target : undefined,
+      "targetContractId" in lag ? lag.targetContractId : undefined,
+      "phase" in lag ? lag.phase : undefined,
+      "name" in lag ? lag.name : undefined,
+      "reason" in lag ? lag.reason : undefined,
+      "diagnostic" in lag ? lag.diagnostic : undefined,
+    ]
+      .filter(Boolean)
+      .join(": ");
+    this.recordDiagnostic(
       contract,
-      issue: { ...lag, ...(reconcileLagIsFailure(lag) ? { severity: "required" as const } : {}) },
-    });
+      reconcileLagIsFailure(lag) ? "error" : "warning",
+      diagnostic,
+      "retryable" in lag && lag.retryable === true,
+    );
   }
 }

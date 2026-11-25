@@ -463,8 +463,8 @@ test("MCP carries a terminal-negative verification and a retryable publication",
       assert.equal(response._meta?.["keiyaku/disposition"], "unsatisfied");
       const value = modelOutputSchemas.verify.parse(response.structuredContent);
       assert.equal(value.kind, "accepted");
-      assert.equal(value.checks[0]?.kind, "terminal");
-      assert.equal(value.checks[0]?.verdict, "unsatisfied");
+      assert.notEqual(value.checks[0]?.status, "stopped");
+      assert.equal(value.checks[0]?.status, "unsatisfied");
       assert.equal(value.checks[0]?.admission, "unrecorded");
       assert.equal(value.placement, undefined);
 

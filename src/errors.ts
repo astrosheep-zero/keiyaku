@@ -17,13 +17,9 @@ export type KeiyakuErrorCode =
   | "akuma-workdir-missing"
   | "akuma-kill"
   | "akuma-observation"
-  | "akuma-decode"
   | "akuma-provider";
 
-export type NextCall =
-  | Readonly<{ verb: "ls"; input: Readonly<{ selector: "aku/" }> }>
-  | Readonly<{ verb: "deliver"; input: Readonly<{ includeDirty: true; materializeConflict?: true }> }>
-  | Readonly<{ verb: "verify"; input: Readonly<{ includeDirty: true }> }>;
+export type NextCall = Readonly<{ verb: "ls"; input: Readonly<{ selector: "aku/" }> }>;
 
 /** Receipt types are augmented by the composition owner without an upward dependency. */
 export interface KeiyakuErrorOptions extends ErrorOptions {
@@ -40,6 +36,7 @@ export class KeiyakuError extends Error {
     super(message, options);
     this.name = new.target.name;
     this.category = category;
+    Object.defineProperty(this, "category", { writable: false, configurable: false });
     if (options.next !== undefined) {
       const next = Object.freeze({ ...options.next, input: Object.freeze({ ...options.next.input }) });
       Object.defineProperty(this, "next", { value: next, enumerable: true });
@@ -52,6 +49,25 @@ export class KeiyakuError extends Error {
         });
     }
   }
+}
+
+/** Attach independently confirmed evidence without editing the original error or losing its owner fields. */
+export function attachErrorEvidence(
+  reason: unknown,
+  evidence: KeiyakuErrorOptions,
+  signal?: AbortSignal,
+  cause: unknown = reason,
+): KeiyakuError {
+  const {
+    name: _name,
+    category: _category,
+    ...owner
+  } = reason instanceof KeiyakuError ? reason : ({} as Partial<KeiyakuError>);
+  return new KeiyakuError(errorCategory(reason, signal), reason instanceof Error ? reason.message : String(reason), {
+    ...owner,
+    ...evidence,
+    cause,
+  });
 }
 
 export function isKeiyakuError(error: unknown, code?: KeiyakuErrorCode): error is KeiyakuError {

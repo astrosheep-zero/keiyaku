@@ -99,22 +99,22 @@ describe("contract-lifecycle verification blocking", { concurrency: 3 }, () => {
     const { keiyaku } = await bindAndCommit({ gates: ["reviewed", "verified"], verification: "exit 0" });
     const verified = accepted(await keiyaku.verify());
     const check = verified.checks[0];
-    assert.ok(check?.kind === "terminal");
-    assert.equal(check.verdict, "satisfied");
+    assert.ok((check !== undefined && check.status !== "stopped"));
+    assert.equal(check.status, "satisfied");
     assert.equal(check.admission, "admitted");
     assert.equal(present(await keiyaku.state()).attestations.length, 1);
     assert.equal(present(await keiyaku.state()).delivery, null);
-    assert.equal(verified.placement?.kind, "delivery-missing");
+    assert.ok(verified.placement?.placed === false && verified.placement.reason === "delivery-missing");
     const delivered = accepted(await keiyaku.deliver());
 
     assert.equal(delivered.admission, undefined);
     assert.equal(delivered.integration, verified.snapshot);
-    assert.ok(delivered.placement?.kind === "gates-unsatisfied");
+    assert.ok((delivered.placement?.placed === false && delivered.placement.reason === "gates-unsatisfied"));
     assert.equal(delivered.placement.unmet.some(({ gate }) => gate === "verified"), false);
     const reviewed = accepted(await keiyaku.review({ verdict: "satisfied", summary: "Lifecycle review passed" }));
 
-    assert.ok(reviewed.placement?.kind === "placed");
-    assert.equal(reviewed.placement.integration, verified.snapshot);
+    assert.ok(reviewed.placement?.placed === true);
+    assert.equal(reviewed.placement.after, verified.snapshot);
     assert.equal(present(await keiyaku.state()).terminal?.kind, "claimed");
   });
 

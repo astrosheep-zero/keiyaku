@@ -22,6 +22,8 @@ export { Keis } from "./library/contract-composition.js";
 export type { KeisReconcile, ReconcileInput } from "./library/contract-composition.js";
 export { KeiyakuError, isKeiyakuError } from "./errors.js";
 export type { KeiyakuErrorCode, KeiyakuErrorCategory, KeiyakuErrorOptions } from "./errors.js";
+export type { FailureReceipt, RecoverySnapshot, MovementEffect } from "./library/outcome.js";
+export type { PlacementReceipt } from "./protocol/completion.js";
 export { Repo } from "./library/repo.js";
 export { Akuma } from "./akuma/index.js";
 export type {

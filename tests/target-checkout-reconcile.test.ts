@@ -15,9 +15,9 @@ test("a native untracked collision keeps the whole predecessor until reconciliat
   writeFileSync(resolve(repository.path, "incoming.txt"), "local untracked\n");
 
   const delivered = acceptedDelivery(await contract.deliver());
-  assert.equal(delivered.placement?.kind, "placed");
+  assert.equal(delivered.placement?.placed, true);
   assert.equal(repository.run(["rev-parse", "refs/heads/main"]).trim(), delivered.integration);
-  assert.ok((delivered.issues ?? []).some((issue) => issue.kind === "target-checkout-retained"));
+  assert.ok((delivered.errors ?? []).some((diagnostic) => diagnostic.includes("target-checkout-retained")));
   assert.equal(readFileSync(resolve(repository.path, "delivered.txt"), "utf8"), "base\n");
   assert.equal(repository.run(["show", ":delivered.txt"]), "base\n");
   assert.equal(readFileSync(resolve(repository.path, "incoming.txt"), "utf8"), "local untracked\n");
@@ -26,7 +26,7 @@ test("a native untracked collision keeps the whole predecessor until reconciliat
   rmSync(resolve(repository.path, "incoming.txt"));
   const reconciled = await Keis.of(await Repo.at(repository.path)).reconcile({ contract: id });
   assert.ok(reconciled.kind === "contract");
-  assert.ok(!reconciled.issues?.some((issue) => issue.kind === "target-checkout-retained"));
+  assert.ok(!reconciled.errors?.some((diagnostic) => diagnostic.includes("target-checkout-retained")));
   assert.deepEqual(
     (reconciled.effects ?? []).filter((effect) => effect.kind === "target-checkout"),
     [{ kind: "target-checkout", path: repository.path, target: "refs/heads/main" }],
