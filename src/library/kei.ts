@@ -11,7 +11,6 @@ import {
   type GitReadObservation,
 } from "../git/read-observation.js";
 import {
-  contractObservationOperation,
   deliveryOperation,
   stateOperation,
   type RepositoryScope,
@@ -103,7 +102,7 @@ import { InvocationAccumulator } from "./invocation.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
 import { observeRegion } from "./region.js";
 import { compactReason, compactRetry } from "../protocol/result-reasons.js";
-import type { ContractObservation } from "../protocol/read/status.js";
+import { readContractObservationAt, type ContractObservation } from "../protocol/read/status.js";
 
 /** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
 type AmendConclusion = AmendOutcome | Readonly<{ kind: "unchanged"; contractId: ContractId }>;
@@ -147,9 +146,7 @@ export class Kei {
 
   async observe(): Promise<ContractObservation> {
     return await readContractValue(() =>
-      withGitDecodeChannel(this.scope, (channel) =>
-        contractObservationOperation({ scope: this.scope, channel, contractId: this.id }),
-      ),
+      withGitDecodeChannel(this.scope, (channel) => readContractObservationAt(this.scope, channel, this.id)),
     );
   }
 
@@ -196,8 +193,6 @@ export class Kei {
   async guidance(): Promise<Guidance> {
     return await readContractValue(() =>
       withGitDecodeChannel(this.scope, async (channel) => {
-        const observed = await contractObservationOperation({ scope: this.scope, channel, contractId: this.id });
-        if (observed.kind === "missing") return { kind: "missing" };
         const state = await stateOperation({ scope: this.scope, channel, contractId: this.id });
         return state === null ? { kind: "missing" } : { kind: "present", guidance: renderContractGuidance(state) };
       }),

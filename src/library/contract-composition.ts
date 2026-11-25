@@ -69,7 +69,7 @@ export const Keis = Object.freeze({
       resolve: (operation: ContractResolveInput) => resolveContract(scope, operation),
       list: (operation: ContractListInput = {}) => listKeis(scope, operation),
       wait: async (operation: ContractWaitInput) => await waitContractLocal(validateContractWait(scope, operation)),
-      reconcile: reconcileOperation(scope, composition),
+      reconcile: reconcileKeiyaku(scope, composition),
     });
   },
 });
@@ -80,41 +80,33 @@ export const Keis = Object.freeze({
  * available. Omitted contract reconciles the complete world; a supplied one reconciles that
  * addressed Contract.
  */
-function reconcileOperation(scope: RepositoryScope, composition: LocalContractCompositionCapture): KeisReconcile {
+function reconcileKeiyaku(scope: RepositoryScope, composition: LocalContractCompositionCapture): KeisReconcile {
   function run(input: ReconcileInput & Readonly<{ contract: string }>): Promise<ReconcileCompletion>;
   function run(input: ReconcileInput & Readonly<{ contract?: undefined }>): Promise<RepoReconcileReport>;
   function run(input: ReconcileInput): Promise<ReconcileCompletion | RepoReconcileReport>;
-  function run(input: ReconcileInput): Promise<ReconcileCompletion | RepoReconcileReport> {
-    return reconcileKeiyaku(scope, input, composition);
+  async function run(input: ReconcileInput): Promise<ReconcileCompletion | RepoReconcileReport> {
+    const values = requireInput(input, "Keis.reconcile input", ["contract", "retryHooks"]);
+    const contract = values.contract;
+    if (contract !== undefined && typeof contract !== "string")
+      throw new KeiyakuError("invalid-input", "contract must be a string");
+    if (values.retryHooks !== undefined && typeof values.retryHooks !== "boolean")
+      throw new KeiyakuError("invalid-input", "retryHooks must be a boolean");
+    // Reconciliation can retire the worktree that supplied the Repo coordinate.
+    const primary = { ...scope, effectiveCwd: scope.primaryWorktree };
+    const options = { scope: primary, hooks: derivedHooks(composition), retryHooks: values.retryHooks ?? false };
+    const accumulator = new InvocationAccumulator();
+    const id = contract === undefined ? undefined : callerContractId(contract);
+    try {
+      return await withGitDecodeChannel<ReconcileCompletion | RepoReconcileReport>(primary, (channel) =>
+        id === undefined
+          ? completeRepoReconcile({ ...options, channel, accumulator })
+          : completeReconcile({ ...options, channel, contractId: id, accumulator }),
+      );
+    } catch (error) {
+      return reconcileException(error, accumulator, id);
+    }
   }
   return run;
-}
-
-async function reconcileKeiyaku(
-  scope: RepositoryScope,
-  input: ReconcileInput,
-  composition: LocalContractCompositionCapture = captureLocalContractComposition(),
-): Promise<ReconcileCompletion | RepoReconcileReport> {
-  const values = requireInput(input, "Keis.reconcile input", ["contract", "retryHooks"]);
-  const contract = values.contract;
-  if (contract !== undefined && typeof contract !== "string")
-    throw new KeiyakuError("invalid-input", "contract must be a string");
-  if (values.retryHooks !== undefined && typeof values.retryHooks !== "boolean")
-    throw new KeiyakuError("invalid-input", "retryHooks must be a boolean");
-  // Reconciliation can retire the worktree that supplied the Repo coordinate.
-  const primary = { ...scope, effectiveCwd: scope.primaryWorktree };
-  const options = { scope: primary, hooks: derivedHooks(composition), retryHooks: values.retryHooks ?? false };
-  const accumulator = new InvocationAccumulator();
-  const id = contract === undefined ? undefined : callerContractId(contract);
-  try {
-    return await withGitDecodeChannel<ReconcileCompletion | RepoReconcileReport>(primary, (channel) =>
-      id === undefined
-        ? completeRepoReconcile({ ...options, channel, accumulator })
-        : completeReconcile({ ...options, channel, contractId: id, accumulator }),
-    );
-  } catch (error) {
-    return reconcileException(error, accumulator, id);
-  }
 }
 
 export async function listKeis(scope: RepositoryScope, input: ContractListInput): Promise<ContractList> {

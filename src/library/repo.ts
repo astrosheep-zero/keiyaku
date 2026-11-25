@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { KeiyakuError } from "../errors.js";
-import { currentBranchOperation, scopeOperation, type RepositoryScope } from "../protocol/operations.js";
+import { currentBranch, repositoryAt } from "../git/repository.js";
+import type { RepositoryScope } from "../protocol/operations.js";
 import { optionalNonblank, requireInput } from "./input.js";
 
 /** One explicit worktree coordinate. The caller resolves relative and ambient spellings, never this edge. */
@@ -15,10 +16,7 @@ async function resolvePinnedScope(values: Record<string, unknown>): Promise<Repo
     throw new KeiyakuError("invalid-input", "repository path must be a nonblank string");
   if (!isAbsolute(path)) throw new KeiyakuError("invalid-input", `repository path must be absolute: ${path}`);
   const gitPath = optionalNonblank(values.gitPath, "Git executable path");
-  return await scopeOperation({
-    coordinate: await realpath(path),
-    ...(gitPath === undefined ? {} : { gitPath }),
-  });
+  return await repositoryAt(await realpath(path), gitPath);
 }
 
 /** One Git world shared by its worktrees; it is coordinate proof and branch observation only. */
@@ -38,7 +36,7 @@ export class Repo {
   }
 
   async currentBranch(): Promise<string | null> {
-    return await currentBranchOperation({ scope: scopeForRepo(this) });
+    return await currentBranch(scopeForRepo(this));
   }
 }
 

@@ -3,8 +3,8 @@ import { isAbsolute, normalize } from "node:path";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
 import { withGitDecodeChannel } from "../git/read-observation.js";
-import { contractsOperation, type RepositoryScope } from "../protocol/operations.js";
-import type { ContractMembership } from "../protocol/read/status.js";
+import type { RepositoryScope } from "../protocol/operations.js";
+import { readContractMembershipAt, type ContractMembership } from "../protocol/read/status.js";
 import type { ContractResolution, ContractResolveInput } from "./contract-types.js";
 import { requireInput } from "./input.js";
 import { readContractValue } from "./outcome.js";
@@ -29,9 +29,7 @@ export function readContractCandidates(
   scope: RepositoryScope,
   ids?: readonly ContractId[],
 ): Promise<readonly ContractMembership[]> {
-  return withGitDecodeChannel(scope, (channel) =>
-    contractsOperation({ scope, channel, ...(ids === undefined ? {} : { ids }) }),
-  );
+  return withGitDecodeChannel(scope, (channel) => readContractMembershipAt(scope, channel, ids));
 }
 
 export async function resolveContract(

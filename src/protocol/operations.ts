@@ -11,21 +11,13 @@ export {
 import { observeContractAt } from "../git/observe.js";
 import type { GitRepository } from "../git/process.js";
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
-import { currentBranch, repositoryAt } from "../git/repository.js";
 import type { VerificationDeclarationPreparation } from "../verification/declaration.js";
 import { admitIntent, type IntentAdmissionOptions } from "./intent.js";
 import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
 import { runBoundedAttempts, type ProtocolResult } from "./run.js";
 import type { ProtocolProgress } from "./progress.js";
 import { readDocuments, type ContractDocumentProjection } from "./read/documents.js";
-import {
-  readContractMembershipAt,
-  readContractCatalogue,
-  readContractObservationAt,
-  type ContractMembership,
-  type ContractCatalogue,
-  type ContractObservation,
-} from "./read/status.js";
+import { readContractCatalogue, type ContractCatalogue } from "./read/status.js";
 
 export { changeIdSchema, contractIdSchema, snapshotIdSchema } from "../git/identity.js";
 
@@ -84,26 +76,6 @@ export function withScopeAbortSignal(scope: RepositoryScope, signal: AbortSignal
     : { ...scope, signal: scope.signal === undefined ? signal : AbortSignal.any([scope.signal, signal]) };
 }
 
-export async function scopeOperation(
-  input: Readonly<{ coordinate: string; gitPath?: string }>,
-): Promise<RepositoryScope> {
-  return await repositoryAt(input.coordinate, input.gitPath);
-}
-
-export async function currentBranchOperation(input: Readonly<{ scope: RepositoryScope }>): Promise<string | null> {
-  return await currentBranch(input.scope);
-}
-
-export async function contractsOperation(
-  input: Readonly<{
-    scope: RepositoryScope;
-    channel: GitDecodeChannel;
-    ids?: readonly ContractId[];
-  }>,
-): Promise<readonly ContractMembership[]> {
-  return readContractMembershipAt(input.scope, input.channel, input.ids);
-}
-
 export async function contractCatalogueOperation(
   input: Readonly<{
     scope: RepositoryScope;
@@ -116,16 +88,6 @@ export async function contractCatalogueOperation(
   return withGitReadObservation(input.scope, input.channel, (observation) =>
     readContractCatalogue(observation, limit, input.selection, "readable"),
   );
-}
-
-export async function contractObservationOperation(
-  input: Readonly<{
-    scope: RepositoryScope;
-    channel: GitDecodeChannel;
-    contractId: ContractId;
-  }>,
-): Promise<ContractObservation> {
-  return await readContractObservationAt(input.scope, input.channel, input.contractId);
 }
 
 export async function documentsOperationAt(

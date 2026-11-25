@@ -17,11 +17,7 @@ import {
   writeCommit,
 } from "../src/git/repository.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
-import {
-  contractCatalogueSchema,
-  readContractCount,
-  readContractMembership,
-} from "../src/protocol/read/status.js";
+import { contractCatalogueSchema, readContractCount, readContractMembership } from "../src/protocol/read/status.js";
 import { Keis, KeiyakuError, Repo, Kanshi } from "../src/index.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
@@ -31,9 +27,6 @@ import { prepareVerificationDeclaration } from "../src/verification/declaration.
 import { bindOperation } from "../src/protocol/bind.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { completeRepoReconcile } from "../src/library/reconcile.js";
-import {
-  scopeOperation,
-} from "../src/protocol/operations.js";
 import { type ContractId } from "../src/core/facts/types.js";
 import { renderContractCatalogue } from "../src/cli/render/catalog.js";
 import { protocolContractId } from "./support/git.js";
@@ -57,7 +50,7 @@ async function bind(
   title: string,
   after: readonly ContractId[] = [],
 ): Promise<ContractId> {
-  const scope = await scopeOperation({ coordinate: repository.path });
+  const scope = await repositoryAt(repository.path);
   const result = await withGitDecodeChannel(scope, (channel) =>
     bindOperation({
       scope,
@@ -80,6 +73,7 @@ test("readable Contract catalogue skips one malformed journal while exact author
   const repo = await Repo.at(repository.path);
   const contracts = Keis.of(repo);
   assert.equal((await contracts.list()).skipped, undefined, "a complete catalogue reports no skipped count");
+  assert.deepEqual(await contracts.kei(protocolContractId("Missing guidance")).guidance(), { kind: "missing" });
 
   const git = await repositoryAt(repository.path);
   const path = contractJournalPath(malformed);
@@ -120,12 +114,22 @@ test("readable Contract catalogue skips one malformed journal while exact author
   const twinCommit = await writeCommit({ repository: git, tree: twinTree, parent: commit });
   repository.run(["update-ref", GIT_REF, twinCommit, commit]);
   const twinned = await contracts.list();
-  assert.deepEqual(twinned.rows?.map((row) => row.id), [healthy], "an unreadable canonical twin suppresses its row");
+  assert.deepEqual(
+    twinned.rows?.map((row) => row.id),
+    [healthy],
+    "an unreadable canonical twin suppresses its row",
+  );
   assert.equal(twinned.skipped, 2, "only selected source paths are skipped");
   const text = renderContractCatalogue(catalogue);
   assert.match(text, /! 1 journal skipped/u);
   assert.ok(!text.includes(malformed), "the omitted record has no placeholder row");
   await assert.rejects(contracts.kei(malformed).observe(), { category: "authority-corruption" });
+  await assert.rejects(contracts.kei(malformed).guidance(), (error: unknown) => {
+    assert.ok(error instanceof KeiyakuError);
+    assert.equal(error.category, "authority-corruption");
+    assert.ok(error.cause instanceof Error);
+    return true;
+  });
   const { contracts: section } = await Kanshi.of({ world: null, repo }).board();
   assert.ok("kind" in section && section.kind === "failed");
 });
@@ -293,7 +297,7 @@ test("repo reconcile leaves a refused foreign worktree untouched until recovery 
   writeFileSync(guidance, foreignBytes);
   writeFileSync(join(path, "foreign.txt"), "foreign bytes\n");
 
-  const scope = await scopeOperation({ coordinate: repository.path });
+  const scope = await repositoryAt(repository.path);
   const refused = await withGitDecodeChannel(
     scope,
     async (channel) =>
