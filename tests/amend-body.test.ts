@@ -74,6 +74,41 @@ test("amend H2 operations form one complete body replacement", () => {
   );
 });
 
+test("Region amendments extend canonical patterns in order or replace them", () => {
+  const existing = { ...body, region: ["src/**", "dir/**", "src/**"] };
+  const appended = applyAmendOperations("## Append: Region\n- dir/\n- lib/\n- lib/**\n", existing);
+  assert.deepEqual(appended.region, ["src/**", "dir/**", "lib/**"]);
+  const added = applyAmendOperations("## Add: Region\n~~~\nlib/\nnew/\nnew/**\n~~~\n", appended);
+  assert.deepEqual(added.region, ["src/**", "dir/**", "lib/**", "new/**"]);
+  for (const heading of ["Replace: Region", "Region"]) {
+    assert.deepEqual(applyAmendOperations(`## ${heading}\nnew/\n`, added).region, ["new/**"]);
+  }
+  for (const kind of ["Append", "Add"]) {
+    assert.throws(() => prepareAmendDocument(`## ${kind}: Region\na\n## ${kind}: Region\nb\n`), {
+      message: `duplicate amend operation '${kind}:Region'`,
+    });
+    assert.throws(() => applyAmendOperations(`## ${kind}: Region\n`, body), KeiyakuError);
+  }
+});
+
+test("unsupported built-in operations and unknown extensions report their own refusal", () => {
+  for (const target of ["Context", "Objective", "Design", "Region", "Criteria", "Verification"]) {
+    for (const kind of ["Update", "Remove"]) {
+      assert.throws(() => applyAmendOperations(`## ${kind}: ${target}\n`, body), {
+        message: `${kind} does not support ${target}`,
+      });
+    }
+    assert.throws(() => applyAmendOperations(`## Update: ${target}\ncontent\n`, body), {
+      message: `Update does not support ${target}`,
+    });
+  }
+  for (const kind of ["Update", "Remove"]) {
+    assert.throws(() => applyAmendOperations(`## ${kind}: Missing\n`, body), {
+      message: "unknown extension 'Missing'",
+    });
+  }
+});
+
 test("amend requires a timeout for new Verification declarations", () => {
   const current = decodeContractDocument(renderContractBody(body));
   assert.throws(

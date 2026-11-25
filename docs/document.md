@@ -27,6 +27,8 @@ interaction is instead an `after` relation owned by [lifecycle.md](lifecycle.md)
 A Region section is mandatory and accepts path patterns written as fenced
 lines, list items, or bare lines; the forms union, blank lines never count, and
 a genuinely foreign block kind is refused as a structural failure.
+Region amendments may replace the intended patterns or incrementally extend them;
+extension preserves first-seen order and removes identical canonical patterns.
 Where Keiyaku writes Region content back, it writes one bare pattern
 per line whatever form the author used. Exact document, Region-pattern, and
 fence grammar belong to leaf help and executable specifications, not this owner

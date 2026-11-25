@@ -92,6 +92,15 @@ function applyExtension(body: WorkingBody, operation: Operation, document: Docum
   };
 }
 
+function amendRegion(
+  document: DocumentNode,
+  operation: Operation,
+  current: ContractBody["region"],
+): ContractBody["region"] {
+  const region = decodeRegionOrRefusal(document, operation.section);
+  return operation.kind === "Append" || operation.kind === "Add" ? [...new Set([...current, ...region])] : region;
+}
+
 function apply(
   document: DocumentNode,
   operations: readonly Operation[],
@@ -108,8 +117,8 @@ function apply(
       applyExtension(body, operation, document);
       continue;
     }
-    if (kind === "Update" || kind === "Remove") refusal(`unknown extension '${target}'`);
-    if (kind === "Add" && name !== "criteria") refusal(`Add does not support ${target}`);
+    if (kind === "Update" || kind === "Remove") refusal(`${kind} does not support ${target}`);
+    if (kind === "Add" && name !== "criteria" && name !== "region") refusal(`Add does not support ${target}`);
     if (name === "criteria") {
       const criteria = decodeCriteria(document, section, "amend");
       if (kind === "Replace" || kind === "Set") {
@@ -122,10 +131,11 @@ function apply(
           refusal(`${kind} Criteria targets an existing criterion`);
         body.criteria.push(criterion);
       }
-    } else if (name === "region" || name === "verification") {
+    } else if (name === "region") {
+      body.region = amendRegion(document, operation, body.region);
+    } else if (name === "verification") {
       if (kind === "Append") refusal(`Append does not support ${target}`);
-      if (name === "region") body.region = decodeRegionOrRefusal(document, section);
-      else body.verification = verification(document, section);
+      body.verification = verification(document, section);
     } else {
       const content = prose(document, section, target);
       body[name] = kind === "Append" ? appendText(body[name], content) : content;
