@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -20,7 +20,7 @@ let coordinate: string | undefined;
 export function isolateUserHome(): string {
   if (coordinate !== undefined) return coordinate;
   const previous = Object.fromEntries(USER_HOME_NAMES.map((name) => [name, process.env[name]]));
-  coordinate = mkdtempSync(join(tmpdir(), "keiyaku-user-home-"));
+  coordinate = realpathSync.native(mkdtempSync(join(tmpdir(), "keiyaku-user-home-")));
   for (const name of USER_HOME_NAMES) process.env[name] = coordinate;
   assert.equal(homedir(), coordinate);
   assert.deepEqual(readdirSync(coordinate), []);

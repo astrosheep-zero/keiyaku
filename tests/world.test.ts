@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -107,13 +108,52 @@ test("World.prove mints only an exact canonical directory without writing", asyn
     World.prove(markerFile),
     (error) => isKeiyakuError(error, "invalid-world"),
   );
-  assert.equal(await World.prove(homedir()), await realpath(homedir()));
+  const canonicalHome = await realpath(homedir());
+  assert.equal(await World.prove(canonicalHome), canonicalHome);
   assert.equal(await World.prove(parse(process.cwd()).root), parse(process.cwd()).root);
   assert.equal(existsSync(nestedMarker), false);
   assert.deepEqual(
     [canonicalRoot, canonicalNested].map((path) => [path, readdirSync(path).sort()]),
     before,
   );
+});
+
+test("isolated user home is canonical under a symlinked TMPDIR", () => {
+  const root = temporary();
+  const physical = join(root, "physical");
+  const alias = join(root, "alias");
+  mkdirSync(physical);
+  symlinkSync(physical, alias, "dir");
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: alias, TMP: alias, TEMP: alias, HOME: alias, USERPROFILE: alias };
+  delete env.NODE_TEST_CONTEXT;
+  const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import assert from 'node:assert/strict';
+    import { existsSync, realpathSync } from 'node:fs';
+    import { homedir, tmpdir } from 'node:os';
+    import test, { after } from 'node:test';
+    import { isolateUserHome } from ${JSON.stringify(new URL("./support/user-home.js", import.meta.url).href)};
+    import { World } from ${JSON.stringify(new URL("../src/world.js", import.meta.url).href)};
+    const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    assert.notEqual(tmpdir(), realpathSync.native(tmpdir()));
+    const home = isolateUserHome();
+    test('canonical home', async () => {
+      assert.equal(home, realpathSync.native(home));
+      assert.equal(home, homedir());
+      assert.equal(process.env.HOME, home);
+      assert.equal(process.env.USERPROFILE, home);
+      assert.equal(await World.prove(home), home);
+      console.log('FIXTURE_HOME=' + home);
+    });
+    after(() => {
+      assert.equal(process.env.HOME, previous.HOME);
+      assert.equal(process.env.USERPROFILE, previous.USERPROFILE);
+      assert.equal(existsSync(home), false);
+    });
+  `], { encoding: "utf8", env });
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const home = /FIXTURE_HOME=([^\r\n]+)/u.exec(child.stdout)?.[1];
+  assert.ok(home, child.stdout);
+  assert.equal(existsSync(home), false);
 });
 
 test("World refuses a symlink marker instead of following it", async () => {
