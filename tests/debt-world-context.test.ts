@@ -45,3 +45,28 @@ test("real CLI shares one flat ledger across managed worktrees and nested invoca
   assert.ok(existsSync(join(repository.path, ".keiyaku", "debts", `${added.id.slice(5)}.md`)));
   assert.equal(existsSync(join(worktree, ".keiyaku", "debts")), false);
 });
+
+
+test("Debt stdin document and body use one acquisition and preserve empty clearing", async (t) => {
+  const repository = makeGitRepository();
+  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
+  const environment = { ...process.env, HOME: repository.path, KEIYAKU_HOME: join(repository.path, "home") };
+  let reads = 0;
+  const invoke = <T>(args: string[], bytes: string) => cliJson<T>(["-C", repository.path, ...args], {
+    environment,
+    readStdin: async () => { reads++; return bytes; },
+  });
+  const blank = await invoke(["debt", "add", "-"], "  ");
+  assert.equal(blank.exit, 64);
+  assert.equal(reads, 1);
+  const added = await invoke<DebtMutationResult>(["debt", "add", "-"], "---\ntitle: Stdin debt\npriority: 1\n---\nInitial body");
+  assert.equal(added.exit, 0);
+  const id = accepted(added.value).id;
+  const updated = await invoke<DebtUpdateResult>(["debt", "update", id, "--body", "-"], "");
+  assert.equal(updated.exit, 0);
+  assert.equal(updated.value.kind, "accepted");
+  assert.equal(reads, 3);
+  const shown = await cliJson<DebtShowResult>(["-C", repository.path, "show", id], { environment });
+  assert.ok(shown.value.kind === "debt-complete" && shown.value.items[0]?.kind === "found");
+  assert.equal(shown.value.items[0].body, undefined);
+});

@@ -7,7 +7,6 @@ import type { ExecutionObserver } from "../protocol/execution-observation.js";
 import { acquireAkumaRequest, runAsk, runAkumaHistory } from "./commands/akuma.js";
 import { acquireContractRequest, runContractRequest } from "./commands/contract.js";
 import { installOutcome, installHarnesses, renderInstallText } from "./commands/install.js";
-import { runDebtCommand } from "./commands/debt.js";
 import { runReport } from "./commands/report.js";
 import { runWhoami } from "./commands/whoami.js";
 import { resolveInvocationCoordinates } from "./coordinates.js";
@@ -20,13 +19,14 @@ import {
   type ParsedCommand,
   type ParsedInvocation,
   type VerbRequest,
+  type DebtPendingRequest,
 } from "./parse.js";
 import { createExecutionProgressRenderer } from "./render/execution-progress.js";
 import { renderVerb } from "./render/verbs.js";
 import { renderRefusal } from "./render/refusal.js";
 import { formatNextCall, safeText, type RecoveryCoordinates } from "./render/terminal.js";
 import { cliExitCode, displayContext, emit, writeJson, writeStderr, writeStdout, type CliOutcome } from "./streams.js";
-import { renderUsageMessage, usageAcceptanceLines } from "./usage.js";
+import { isBlankInput, renderUsageMessage, usageAcceptanceLines } from "./usage.js";
 
 export type ParsedCommandInvocation = Extract<ParsedInvocation, { command: ParsedCommand }>;
 
@@ -86,15 +86,7 @@ function cliCancellation(signal: AbortSignal | undefined): Readonly<{ signal: Ab
 
 // Acquisition may fail before the parsed input has all its required fields.
 function thrownCompletion(error: unknown, command: Exclude<ParsedCommand, { command: "install" }>) {
-  const name = (
-    "name" in command
-      ? command.name
-      : command.command === "debt"
-        ? command.action === "add" && command.stdin === "document"
-          ? "debt.addDocument"
-          : `debt.${command.action}`
-        : command.command
-  ) as VerbName;
+  const name = ("name" in command ? command.name : command.command) as VerbName;
   const input = ("input" in command ? command.input : {}) as VerbInput<VerbName>;
   const completion = { kind: "threw", error } as const;
   const outcome = classifyVerb(name, input, completion);
@@ -177,6 +169,15 @@ function writeFailure(error: unknown, command: ParsedCommand): CliOutcome {
   return shared.outcome;
 }
 
+async function acquireDebtRequest(request: DebtPendingRequest, runtime: CliRuntime): Promise<VerbRequest> {
+  const bytes = await runtime.readStdin();
+  if (request.name === "debt.addDocument") {
+    if (isBlankInput(bytes)) throw new CliUsageError("debt add requires a nonblank stdin document");
+    return { name: request.name, input: { markdown: bytes }, output: request.output };
+  }
+  return { name: request.name, input: { ...request.input, body: bytes }, output: request.output };
+}
+
 export async function runCliCommand(invocation: ParsedCommandInvocation, input: CliRuntimeInput = {}): Promise<number> {
   const result = await runCommand(invocation, input);
   return typeof result === "number" ? result : cliExitCode(result);
@@ -227,13 +228,14 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       }
       if (command.command === "report") return await runReport(command, runtime);
       if (command.command === "whoami") return await runWhoami(command, runtime);
-      return await runDebtCommand(command, runtime);
     }
     const request: VerbRequest =
       "acquire" in command
-        ? command.name === "spawn" || command.name === "tell" || command.name === "ask"
-          ? await acquireAkumaRequest(command, invocation.workdir, runtime)
-          : await acquireContractRequest(command, runtime)
+        ? command.name === "debt.addDocument" || command.name === "debt.update"
+          ? await acquireDebtRequest(command, runtime)
+          : command.name === "spawn" || command.name === "tell" || command.name === "ask"
+            ? await acquireAkumaRequest(command, invocation.workdir, runtime)
+            : await acquireContractRequest(command, runtime)
         : command;
     if (request.name === "wait") {
       const value = await runtime.facet.run("wait", request.input, { signal: runtime.signal });

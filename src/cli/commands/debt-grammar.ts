@@ -7,19 +7,11 @@ import {
 } from "../usage.js";
 import { scanArgs, type ScanFlagKind, type ScanSpec, type ScannedArgs } from "../scan.js";
 import { canonicalDebtId } from "../../debt/identity.js";
+import type { DebtId, DebtPriority, DebtState } from "../../debt/index.js";
+import type { CliRequest } from "../parse.js";
 
 export type DebtAction = "add" | "doctor" | "update";
-type DebtFlagValue = string | true | readonly string[];
 type DebtStdin = "document" | "body";
-
-export type ParsedDebtCommand = Readonly<{
-  command: "debt";
-  action: DebtAction;
-  output: "text" | "json";
-  positionals: readonly string[];
-  flags: Readonly<Record<string, DebtFlagValue>>;
-  stdin?: DebtStdin;
-}>;
 
 type DebtCommandSpec = Readonly<{
   arity: readonly [minimum: number, maximum: number];
@@ -168,7 +160,7 @@ function validateDebtScan(action: DebtAction, scanned: ScannedDebt, fail: (messa
   }
 }
 
-export function parseDebtCommand(argv: readonly string[]): ParsedDebtCommand {
+export function parseDebtCommand(argv: readonly string[]): CliRequest {
   const candidate = argv[0];
   if (!isDebtAction(candidate)) {
     throw new CliUsageError(
@@ -182,10 +174,39 @@ export function parseDebtCommand(argv: readonly string[]): ParsedDebtCommand {
   };
   const scanned = scanArgs(argv, scanSpec(action, DEBT_COMMAND_SPECS[action]), fail);
   validateDebtScan(action, scanned, fail);
-  return {
-    command: "debt",
-    action,
-    output: scanned.flags.json === true ? "json" : "text",
-    ...scanned,
+  const { flags, positionals, stdin } = scanned;
+  const output = flags.json === true ? "json" : "text";
+  const value = (name: string): string | undefined =>
+    typeof flags[name] === "string" ? (flags[name] as string) : undefined;
+  const priority = value("priority");
+  const needs = value("needs");
+  const fields = {
+    ...(priority === undefined ? {} : { priority: Number(priority) as DebtPriority }),
+    ...(needs === undefined ? {} : { needs: needs === "" ? [] : (needs.split(",") as DebtId[]) }),
   };
+  if (action === "doctor") return { name: "debt.doctor", input: {}, output };
+  if (action === "add") {
+    if (stdin === "document") return { name: "debt.addDocument", input: {}, acquire: { markdown: true }, output };
+    const body = value("body");
+    return {
+      name: "debt.add",
+      input: { title: positionals[0]!, ...fields, ...(body === undefined ? {} : { body }) },
+      output,
+    };
+  }
+  const title = value("title"),
+    body = value("body"),
+    note = value("note"),
+    state = value("state") as DebtState | undefined;
+  const input = {
+    id: positionals[0]!,
+    ...fields,
+    ...(title === undefined ? {} : { title }),
+    ...(body === undefined || stdin === "body" ? {} : { body }),
+    ...(note === undefined ? {} : { note }),
+    ...(state === undefined ? {} : { state }),
+  };
+  return stdin === "body"
+    ? { name: "debt.update", input, acquire: { body: true }, output }
+    : { name: "debt.update", input, output };
 }

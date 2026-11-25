@@ -4,7 +4,6 @@ import {
   parseDebtCommand,
   renderDebtHelp,
   debtUsageGuide,
-  type ParsedDebtCommand,
   type DebtAction,
 } from "./commands/debt-grammar.js";
 import {
@@ -93,7 +92,8 @@ export function usageGuideForCommand(command: ParsedCommand): CliUsageGuide {
   const name = commandName(command);
   if (name === "whoami") return commandGuide("whoami", WHOAMI_USAGE);
   if (name === "install") return commandGuide("install", INSTALL_USAGE);
-  if ("command" in command && command.command === "debt") return debtUsageGuide(command.action);
+  if ("name" in command && command.name.startsWith("debt."))
+    return debtUsageGuide(command.name === "debt.addDocument" ? "add" : (command.name.slice(5) as DebtAction));
   if (isAkumaAction(name)) return akumaUsageGuide(name);
   return commandGuide(name, CONTRACT_COMMAND_SPECS[name as Command].usage);
 }
@@ -116,7 +116,7 @@ export function renderHelp(coordinate: CliHelpCoordinate): string {
 }
 
 type RequestOutput = Readonly<{ output: "text" | "json" }>;
-export type CliVerb = Exclude<VerbName, `debt.${string}` | "report" | "whoami">;
+export type CliVerb = Exclude<VerbName, "report" | "whoami">;
 export type VerbRequest<K extends CliVerb = CliVerb> = {
   [P in K]: RequestOutput & Readonly<{ name: P; input: VerbInput<P> }>;
 }[K];
@@ -136,18 +136,22 @@ type Acquisitions = {
 export type PendingRequest = {
   [K in keyof Acquisitions]: RequestOutput & Readonly<{ name: K }> & Readonly<Acquisitions[K]>;
 }[keyof Acquisitions];
-export type CliRequest = VerbRequest | PendingRequest;
+export type DebtPendingRequest =
+  | (RequestOutput & Readonly<{ name: "debt.addDocument"; input: {}; acquire: { markdown: true } }>)
+  | (RequestOutput &
+      Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "body">; acquire: { body: true } }>);
+export type CliRequest = VerbRequest | PendingRequest | DebtPendingRequest;
 
 export type ParsedWhoamiCommand = Readonly<{ command: "whoami"; output: "text" | "json" }>;
 export type ParsedCommand =
   | CliRequest
   | ParsedInstallCommand
   | Extract<AkumaParseResult, { command: "report" }>
-  | ParsedDebtCommand
   | ParsedWhoamiCommand;
 
 export function commandName(command: ParsedCommand) {
   if (!("name" in command)) return command.command;
+  if (command.name.startsWith("debt.")) return "debt";
   return command.name === "surveil" && command.input.off === true ? "unsurveil" : command.name;
 }
 
@@ -219,6 +223,10 @@ export function commandRepoPolicy(
         use: command.input.contract === undefined ? "none" : "required",
         acceptsExplicit: command.input.contract !== undefined,
       };
+    case "debt.add":
+    case "debt.addDocument":
+    case "debt.update":
+    case "debt.doctor":
     case "settings":
     case "nuke":
     case "surveil":

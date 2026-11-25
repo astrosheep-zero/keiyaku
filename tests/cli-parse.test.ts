@@ -394,25 +394,19 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
   assert.ok("name" in called && called.name === "spawn" && "acquire" in called);
   assert.deepEqual(called.acquire.prompt, { kind: "argument", value: "  keep  " });
   assert.deepEqual(command(["debt", "add", "--", "--urgent debt"]), {
-    command: "debt",
-    action: "add",
+    name: "debt.add",
+    input: { title: "--urgent debt" },
     output: "text",
-    positionals: ["--urgent debt"],
-    flags: {},
   });
   assert.deepEqual(command(["debt", "add", "Title", "--body", "", "--needs", "debt/a,debt/b"]), {
-    command: "debt",
-    action: "add",
+    name: "debt.add",
+    input: { title: "Title", body: "", needs: ["debt/a", "debt/b"] },
     output: "text",
-    positionals: ["Title"],
-    flags: { body: "", needs: "debt/a,debt/b" },
   });
   assert.deepEqual(command(["debt", "update", "debt/a", "--state", "done", "--note", ""]), {
-    command: "debt",
-    action: "update",
+    name: "debt.update",
+    input: { id: "debt/a", state: "done", note: "" },
     output: "text",
-    positionals: ["debt/a"],
-    flags: { state: "done", note: "" },
   });
   assert.deepEqual(command(["spawn", "worker", "--", "--workdir"]), {
     name: "spawn",
@@ -430,11 +424,9 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
   });
   assert.throws(() => parseArgv(["bind", "--gates", "--json", "-"]), /--gates requires a value/u);
   assert.deepEqual(command(["debt", "update", "debt/a", "--priority", "1"]), {
-    command: "debt",
-    action: "update",
+    name: "debt.update",
+    input: { id: "debt/a", priority: 1 },
     output: "text",
-    positionals: ["debt/a"],
-    flags: { priority: "1" },
   });
 });
 
