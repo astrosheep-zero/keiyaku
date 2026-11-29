@@ -8,57 +8,37 @@ description: >-
 
 # Keiyaku Akuma
 
-Use `Akumas` to delegate implementation, review, verification, or parallel
-research.
+Use `Akumas` to delegate implementation, review, verification, or parallel research.
 
-## 1. Aliases And Operations (`spawn`, `tell`, `wait`, `ask`)
+## 1. Aliases And Operations (`spawn`, `tell`, `wait`)
 
-- **Give every worker an `@alias` at birth:** assign a role or lane alias when
-  spawning an `Akuma` (`@deliverer`, `@reviewer`, `@scout`). Aliases make
-  `status`, `wait`, `tell`, and `history` readable by role across
-  parallel lanes; keep the underlying `aku/<name>/<id>` only when reassigning
-  that `@alias` to a replacement worker. Spawning an akumaName name (`worker`,
-  `review-akuma`) always spawns a new instance — address the existing `@alias`
-  or `AkuId` with `tell` to continue with the same worker.
-- **`spawn`, `tell`, and `wait`:** `spawn` observes birth and submission of
-  optional first input. Ordinary `tell` confirms admission, not submission.
-  Neither waits for an answer. Supervise with a separate
-  `wait <aku/...|@name|kei/...>... --for <duration>`: it wakes on any
-  settlement by default (or every selected member with `--all`), accepts mixed
-  Contract and Akuma selectors, and a deadline never kills workers. A
-  `kei/...` member waits for the `Contract`'s next journal change or terminal
-  state.
-- **Observe the exact input's answer:** use `tell --wait [<duration>]` for
-  text. Use `ask` for a JSON Schema answer contract; `ask --wait <duration>`
-  bounds that observation. Use a separate `wait` for worker-wide completion.
-- **`tell` vs. interrupting `tell`:** `tell` queues steering instructions
-  without blocking; request an interrupt only when the worker is on the wrong
-  track and should yield its current attempt first.
+- **Alias every worker at birth:** assign a role or lane alias when spawning (`@deliverer`, `@reviewer`,
+  `@scout`) so `status`, `wait`, `tell`, and `history` read by role across lanes. Spawning an `akumaName` always
+  births a new instance — address the existing `@alias` or `AkuId` with `tell` to continue that worker; keep the
+  bare `aku/<name>/<id>` only when reassigning the `@alias` to a replacement.
+- **`spawn` and `tell` do not wait:** `spawn` observes birth and submission of its optional first input; ordinary
+  `tell` confirms admission only. Supervise with a separate `wait <aku/...|@name|kei/...>... --for <duration>`: it
+  wakes on any settlement unless `--all` requires every member, accepts mixed selectors, and a deadline never
+  kills workers.
+- **One input's text answer:** `tell --wait [<duration>]` bounds that exact input's observation; worker-wide
+  completion is a separate `wait`, which for a `kei/...` member means the next journal change or terminal state.
+- **Interrupting `tell`:** `tell` queues steering without blocking; interrupt only when the worker is on the wrong
+  track and must yield its current attempt.
 
 ## 2. Commissioning Context
 
-- **Set both `Contract` association and working directory:** associating a
-  `kei/...` records `Dispatch` for `status`, but neither sets the working
-  directory nor injects `Contract` terms into the prompt. Point the working
-  directory at the appointed worktree and write the `Contract` ID, worktree path,
-  current `Arc`, and expected return in the prompt.
-- **Request `report` on long tasks:** a worker can record mid-turn progress
-  reports without stopping; inspect them in `history`.
+- **A `kei/...` association records a `Dispatch` only:** it neither sets the working directory nor injects terms.
+  Point the working directory at the appointed worktree and put the `Contract` ID, worktree path, current `Arc`,
+  and expected return in the prompt.
+- **`report` on long tasks:** a worker records mid-turn progress without stopping; read it in `history`.
 
 ## 3. Observing, Branching, And Automation
 
-- **`kanshi`, `status`, and `history`:** `kanshi` shows the `World` board;
-  `status <aku/...|kei/...|@name>` observes one identity, with current work and
-  file-change summary for an Akuma. Plural and category status are refused.
-  `history` reads bounded timeline entries; `--before`, `--since`, and `--limit`
-  page either Contract or Akuma history. Copy a decimal row address to `--id` for
-  a complete Contract record or Akuma activity, or an Akuma `turn/N` or `report/N`
-  address for that retained item. `--answer` returns the latest retained answered
-  Turn as raw bytes; JSON also carries its exact Turn coordinate.
-- **`ls`, `fork`, and `kill`:** `ls` lists akumaNames (`aku/`), recent
-  instances with life and associations (`"aku/*/*"`), or your own call tree;
-  `fork` branches a new `Akuma`
-  from an answered `turn/N`; `kill` stops active work while keeping history.
-- **JavaScript orchestration:** for multi-agent tournaments, adversarial claim
-  checking, or custom concurrency control in code, read
-  [Automation With The `Akuma` API](references/automation.md).
+- **`kanshi`, `status`, `history`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@name>` observes one
+  identity (plural selectors are refused); `history` pages bounded entries, `--id` expands a printed row or one
+  `turn/N`/`report/N`, and `--answer` returns the latest retained answered Turn.
+- **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*` or
+  `aku/<name>/*`), `kei/`, or your own call tree; `fork` branches from an answered `turn/N`; `kill` stops work but
+  keeps history.
+- **JavaScript orchestration:** read [Automation With The `Akuma` API](references/automation.md) for tournaments,
+  adversarial checks, or custom concurrency.
