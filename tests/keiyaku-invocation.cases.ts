@@ -110,7 +110,7 @@ test("explicit repo applicability is admitted before coordinate discovery", asyn
     await assert.rejects(facet.run(name, input), /repo has no consumer/u, name);
   }
   const explicitRepo = [
-    ["show", { selector: "@example" }], ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*" }],
+    ["show", { selector: "@example" }], ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*/*" }],
     ["history", { selector: "kei/example" }], ["wait", { selectors: [id, "kei/example"] }],
     ["spawn", { akumaName: "worker", contract: "kei/example" }],
     ["status", { selector: id }], ["kanshi", {}], ["whoami", {}], ["fork", { akuma: id, at: "turn/1" }],

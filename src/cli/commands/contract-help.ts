@@ -251,7 +251,7 @@ export const CONTRACT_COMMAND_SPECS = {
     stdin: "none",
     flags: { limit: "value", json: "boolean", mine: "boolean", settled: "boolean", all: "boolean" },
     usage:
-      'ls debt[/] [--settled | --all] [--limit <count>]\nls kei[/] [--settled | --all] [--limit <count>]\nls aku[/] [--limit <count>]\nls aku/<name>[/] [--settled | --all] [--limit <count>]\nls "aku/<name>/*" [--settled | --all] [--limit <count>]\nls "aku/*" [--settled | --all] [--limit <count>]\nls "aku/*/*" [--settled | --all] [--limit <count>]\nls [aku/<name>[/] | "aku/<name>/*" | "aku/*/*"] --mine [--settled | --all] [--limit <count>]',
+      'ls debt[/] [--settled | --all] [--limit <count>]\nls kei[/] [--settled | --all] [--limit <count>]\nls aku[/] [--limit <count>]\nls aku/<name>[/] [--settled | --all] [--limit <count>]\nls "aku/<name>/*" [--settled | --all] [--limit <count>]\nls "aku/*/*" [--settled | --all] [--limit <count>]\nls [aku/<name>[/] | "aku/<name>/*" | "aku/*/*"] --mine [--settled | --all] [--limit <count>]',
     purpose: "List debts (ls debt), contracts (ls kei), or akumas (ls aku).",
     details: [
       "Contract, Debt, and Akuma-instance lists select active work by default; --settled selects work at rest and --all selects both.",

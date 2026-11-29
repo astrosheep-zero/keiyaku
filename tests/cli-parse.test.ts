@@ -110,7 +110,7 @@ test("global coordinates are independent of command position", () => {
 });
 
 test("CLI normalizes catalogue selectors and shares conditional repository policy", () => {
-  for (const [raw, canonical] of [["kei", "kei/"], ["kei/*", "kei/"], ["debt", "debt/"], ["debt/*", "debt/"], ["aku", "aku/"], ["aku/*/*", "aku/*"], ["aku/worker", "aku/worker/*"], ["aku/worker/", "aku/worker/*"]] as const) {
+  for (const [raw, canonical] of [["kei", "kei/"], ["kei/*", "kei/"], ["debt", "debt/"], ["debt/*", "debt/"], ["aku", "aku/"], ["aku/*", "aku/*/*"], ["aku/*/*", "aku/*/*"], ["aku/worker", "aku/worker/*"], ["aku/worker/", "aku/worker/*"]] as const) {
     assert.deepEqual(command(["ls", raw]), { name: "ls", input: { selector: canonical }, output: "text" });
   }
   for (const args of [["ls", "kei/"], ["ls", "aku/*"], ["status", "kei/example"], ["kanshi"], ["whoami"], ["spawn", "worker", "--contract", "kei/example"]]) {
@@ -185,10 +185,10 @@ test("show parses a standalone Contract guidance read with root coordinates", ()
 
 test("ls parses caller-scoped Akuma selection", () => {
   assert.deepEqual(parseArgv(["ls", "--mine"]), {
-    command: { name: "ls", input: { selector: "aku/*", mine: true }, output: "text" },
+    command: { name: "ls", input: { selector: "aku/*/*", mine: true }, output: "text" },
   });
   assert.deepEqual(parseArgv(["ls", "aku/*/*", "--mine", "--json"]), {
-    command: { name: "ls", input: { selector: "aku/*", mine: true }, output: "json" },
+    command: { name: "ls", input: { selector: "aku/*/*", mine: true }, output: "json" },
   });
   assert.deepEqual(parseArgv(["ls", "aku/intern", "--mine"]), {
     command: { name: "ls", input: { selector: "aku/intern/*", mine: true }, output: "text" },

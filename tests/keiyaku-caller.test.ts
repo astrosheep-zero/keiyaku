@@ -75,7 +75,7 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
   const bothRequired = /both KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD/u;
   for (const operation of [
     () => partial.spawn({ akumaName: "acp-worker", bare: true }),
-    () => partial.ls({ selector: "aku/*", mine: true }),
+    () => partial.ls({ selector: "aku/*/*", mine: true }),
     () => partial.report({ text: "must not admit" }),
   ]) await assert.rejects(operation, bothRequired);
   const invalid = (await partial.whoami()).self;
@@ -101,7 +101,7 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       const body = (await readHeart(paths)).latestBody!;
       assert.equal((await readLatestTurnForBody(paths, body.sequence))?.initiator,
         facet === explicit ? "pi:current-session" : identity.owner);
-      const mine = await facet.ls({ selector: "aku/*", mine: true, lifecycle: "all" });
+      const mine = await facet.ls({ selector: "aku/*/*", mine: true, lifecycle: "all" });
       assert.equal(mine.kind, "akuma-catalogue");
       if (mine.kind !== "akuma-catalogue") assert.fail("expected Akuma list");
       assert.deepEqual(mine.rows?.map((row) => row.id), [spawned.akumaId]);

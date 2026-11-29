@@ -191,13 +191,12 @@ function canonicalCatalogue(selector: string): string {
   if (selector === "kei" || selector === "kei/*") return "kei/";
   if (selector === "debt" || selector === "debt/*") return "debt/";
   if (selector === "aku") return "aku/";
-  if (selector === "aku/*/*") return "aku/*";
-  if (/^aku\/[^/]+\/?$/u.test(selector) && selector !== "aku/*") return `${selector.replace(/\/$/u, "")}/*`;
+  if (/^aku\/[^/]+\/?$/u.test(selector)) return `${selector.replace(/\/$/u, "")}/*`;
   return selector;
 }
 
 function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
-  const selector = parts.positionals[0] ?? (parts.flags.mine === true ? "aku/*" : undefined);
+  const selector = parts.positionals[0] ?? (parts.flags.mine === true ? "aku/*/*" : undefined);
   if (selector === undefined) refuse("ls", "ls requires a selector");
   const limit = listLimit(parts);
   const bound = limit === undefined ? {} : { limit };

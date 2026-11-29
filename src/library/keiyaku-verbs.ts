@@ -139,18 +139,13 @@ const historyItemDescription =
 const catalogueSelection = lifecycleSelectionSchema
   .exactOptional()
   .describe("Defaults to active; unavailable for akumaName catalogues.");
-const catalogueSelector =
-  'Catalogue: "kei/", "debt/", "aku/" (names), "aku/*", or "aku/<name>/*" (instances; normalized name).';
+const catalogueSelector = 'Catalogue: "kei/", "debt/", "aku/" (names), "aku/*/*", or "aku/<name>/*" (instances).';
 const lsInputSchema = z
   .strictObject({
     selector: text
-      .regex(/^(?:kei\/|debt\/|aku\/|aku\/\*|aku\/[^/*]+\/\*)$/u)
+      .regex(/^(?:kei\/|debt\/|aku\/|aku\/[^/]+\/\*)$/u)
       .refine(
-        (value) =>
-          !value.startsWith("aku/") ||
-          !value.endsWith("/*") ||
-          value === "aku/*" ||
-          valid(validateAkumaName)(value.slice(4, -2)),
+        (value) => !value.endsWith("/*") || value === "aku/*/*" || valid(validateAkumaName)(value.slice(4, -2)),
         "invalid akumaName",
       )
       .describe(catalogueSelector),

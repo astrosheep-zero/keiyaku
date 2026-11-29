@@ -37,8 +37,8 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 - **`kanshi`, `status`, `history`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@name>` observes one
   identity (plural selectors are refused); `history` pages bounded entries, `--id` expands a printed row or one
   `turn/N`/`report/N`, and `--answer` returns the latest retained answered Turn.
-- **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*` or
-  `aku/<name>/*`), `kei/`, or your own call tree; `fork` branches from an answered `turn/N`; `kill` stops work but
-  keeps history.
+- **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*/*` or
+  `aku/<name>/*`, with `--mine` for your call tree) or `kei/`; `fork` branches from an answered `turn/N`; `kill` stops
+  work but keeps history.
 - **JavaScript orchestration:** read [Automation With The `Akuma` API](references/automation.md) for tournaments,
   adversarial checks, or custom concurrency.

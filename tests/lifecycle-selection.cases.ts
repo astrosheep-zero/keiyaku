@@ -83,7 +83,7 @@ test("Akuma lifecycle selection filters before the bound and intersects caller d
   assert.equal((await world.list({ selection: "all" })).rows?.length, 5);
 
   const facet = Keiyaku.for({ cwd: root, environment: { KEIYAKU_EXTERNAL_CALLER: `${caller.integration}:${caller.id}` } });
-  const selected = await facet.ls({ selector: "aku/*", mine: true, lifecycle: "settled", limit: 1 });
+  const selected = await facet.ls({ selector: "aku/*/*", mine: true, lifecycle: "settled", limit: 1 });
   assert.ok(selected.kind === "akuma-catalogue");
   assert.deepEqual(selected.rows, settledMine.rows?.slice(0, 1));
   assert.equal(selected.more, true);

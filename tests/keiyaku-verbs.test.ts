@@ -54,10 +54,10 @@ export type DebtCancellationIsExecution = Assert<
 >;
 
 test("discovery admits canonical selections and pure owner input", async () => {
-  for (const selector of ["kei/", "debt/", "aku/", "aku/*", "aku/worker/*", "aku/猫/*"]) {
+  for (const selector of ["kei/", "debt/", "aku/", "aku/*/*", "aku/worker/*", "aku/猫/*"]) {
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, true, selector);
   }
-  for (const selector of ["kei", "kei/*", "debt", "aku", "aku/*/*", "aku/worker", "aku/Bad Name/*"]) {
+  for (const selector of ["kei", "kei/*", "debt", "aku", "aku/*", "aku/worker", "aku/Bad Name/*"]) {
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
   }
   assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: true }).success, false);

@@ -252,13 +252,13 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
   };
   const ls = validator("ls");
   const missing = join(cwd, "missing");
-  for (const selector of ["kei/", "debt/", "aku/", "aku/*", "aku/worker/*"]) {
+  for (const selector of ["kei/", "debt/", "aku/", "aku/*/*", "aku/worker/*"]) {
     assert.equal(ls({ selector }).valid, true, selector);
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, true, selector);
     const result = await client.callTool({ name: "ls", arguments: { cwd: missing, selector } });
     assert.match(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, selector);
   }
-  for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*/*", "aku/worker", "aku/worker/"]) {
+  for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*", "aku/worker", "aku/worker/"]) {
     assert.equal(ls({ selector }).valid, true, selector);
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
   }
@@ -276,6 +276,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     ["kill", { akuma: "@worker" }],
     ["kill", { selector: "kei/example" }],
     ["debt_update", { id: "debt/example-12345678" }],
+    ["ls", { selector: "aku/*" }],
   ] as const) {
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing } });
     assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
@@ -304,7 +305,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     ["status", { selector: "kei/example" }], ["status", { selector: "@worker" }],
     ["kanshi", {}], ["whoami", {}], ["fork", { akuma: "@worker", at: "turn/1" }],
     ["show", { selector: "kei/example" }], ["show", { selector: "@example" }],
-    ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*" }], ["ls", { selector: "aku/worker/*" }],
+    ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*/*" }], ["ls", { selector: "aku/worker/*" }],
     ["history", { selector: "kei/example" }], ["wait", { selectors: ["kei/example", "@worker"] }],
     ["spawn", { akumaName: "worker", contract: "kei/example" }],
   ] as const) {
@@ -372,7 +373,7 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     ["whoami", { input: {} }],
     ["kanshi", { extra: true }],
     ["ls", { selector: "aku/", mine: true }],
-    ["ls", { selector: "aku/*", caller: "aku/intern/00000001" }],
+    ["ls", { selector: "aku/*/*", caller: "aku/intern/00000001" }],
   ];
   for (const [name, input] of invalid)
     await assert.rejects(facet.run(name, input as never), (error: unknown) => isKeiyakuError(error, "usage"), name);

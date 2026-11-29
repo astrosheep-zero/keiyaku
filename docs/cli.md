@@ -137,8 +137,8 @@ observation. The edge forwards
 status selection to the shared invocation owner, which resolves named addresses
 once through the existing Address authority before exact observation. Text may
 retain the supplied alias beside the canonical result identity without another
-lookup. Parsing remains synchronous and free of authority reads. Kill accepts one selector
-whose Contract or glob expansion may select several Akumas, retaining each member's
+lookup. Parsing remains synchronous and free of authority reads. Kill accepts one Akuma selector
+whose glob expansion may select several Akumas, retaining each member's
 native stop evidence. Wait retains caller-selected batching.
 
 `ls` routes Contract rows through the Repo-bound Contract collection, Akuma instances

@@ -174,14 +174,14 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       return new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)));
     };
     const ls = piValidator("ls");
-    for (const selector of ["kei/", "debt/", "aku/", "aku/*", "aku/worker/*"]) {
+    for (const selector of ["kei/", "debt/", "aku/", "aku/*/*", "aku/worker/*"]) {
       assert.equal(ls({ selector }).valid, true, selector);
       await native.run(`await tools.keiyaku_ls(${JSON.stringify({ cwd: join(root, "missing"), selector })});`, true);
       const rejected = resultFor(native.results, "keiyaku_ls");
       assert.equal(rejected.isError, true, selector);
       assert.match(text(rejected), /invocation cwd is not an existing directory/u, selector);
     }
-    for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*/*", "aku/worker", "aku/worker/"])
+    for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*", "aku/worker", "aku/worker/"])
       assert.equal(ls({ selector }).valid, true, selector);
     assert.equal(piValidator("kill")({ selector: "@worker" }).valid, true);
     assert.equal(piValidator("kill")({ akuma: "@worker" }).valid, false);
@@ -216,6 +216,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.doesNotMatch(text(repoRefusal), /invocation cwd is not an existing directory/u);
     for (const [name, input] of [
       ["bind", { terms: "terms", forkOf: "kei/source" }],
+      ["ls", { selector: "aku/*" }],
     ] as const) {
       const args = { cwd: join(root, "missing"), ...input };
       await native.run(`await tools.keiyaku_${name}(${JSON.stringify(args)});`, true);
@@ -264,7 +265,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     const turn = await readLatestTurnForBody(paths, body.sequence);
     assert.ok(turn);
     assert.equal(turn.initiator, process.env.KEIYAKU_INITIATOR);
-    await native.run(`text(await tools.keiyaku_ls({selector: "aku/*", mine: true}));`);
+    await native.run(`text(await tools.keiyaku_ls({selector: "aku/*/*", mine: true}));`);
     const mine = resultFor(native.results, "keiyaku_ls");
     assert.equal(mine.structuredContent, undefined);
     assert.ok(text(mine).includes(id));

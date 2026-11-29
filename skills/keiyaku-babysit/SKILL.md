@@ -21,7 +21,7 @@ work yourself.
 ## 2. The Event-Driven Supervision Loop
 
 1. **Scan the board (`kanshi`):** which `kei`s are ready to land, which wait on `after` prerequisites or gates,
-   and which `@alias`es run (`●`), succeeded (`✓`), or failed (`!`). `ls "aku/*"` lists recent instances,
+   and which `@alias`es run (`●`), succeeded (`✓`), or failed (`!`). `ls "aku/*/*"` lists recent instances,
    `ls kei/` active Contracts, and `status <kei/...|aku/...|@name>` one identity.
 2. **Wait on the fleet (`wait`):** pass in-flight `@alias`es and `kei/...` IDs with `--for <duration>`; it wakes on
    *any* settlement unless `--all` requires every member, and a deadline never kills work.
