@@ -22,8 +22,7 @@ Contracts remain missing. An unavailable complete Dispatch source leaves the
 Contract journal readable and explicitly reports the association failure; it
 never supplies partial membership or establishes absence. Contract authority,
 observation, cancellation, and resource-retirement failures retain their own
-exceptional meaning. Complete Contract-to-Akuma selection depends on Dispatch
-as subject-set authority and remains strict when that authority is unavailable.
+exceptional meaning.
 
 Read-time composition retains available Dispatch associations on Contract
 journal rows. Association is read-time only: a Dispatch enriches the journal

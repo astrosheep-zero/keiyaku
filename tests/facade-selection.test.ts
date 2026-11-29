@@ -1,4 +1,3 @@
-import { isKeiyakuError } from "../src/errors.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
 import { deferred as promiseBarrier, temporaryDirectory } from "./support/process.js";
 import assert from "node:assert/strict";
@@ -694,7 +693,6 @@ test("wait ignores a Dispatch published during polling", { timeout: 15_000 }, as
           waiting = true;
           const result = await Akumas.of(world).wait({
             akuma: [allocated.id, peer.id, allocated.id],
-            repo: await Repo.at(world, { gitPath }),
             completion: "all",
             signal: t.signal,
           });
@@ -776,44 +774,15 @@ test("named Address resolves a retained Alias outside Kanshi roster rows", async
   );
 });
 
-test("Contract wait refuses selectors while cross-World Contract kill refuses before operating", async (t) => {
-  const rawA = fixtureRepository(t);
-  const rawB = fixtureRepository(t);
-  for (const repository of [rawA, rawB]) {
-    repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  }
-  const worldA = await World.at(rawA.path);
-  const worldB = await World.at(rawB.path);
-  const born = await answered(worldA, "worker", "deadbeef");
-  const owner = contractId("kei/foreign");
-  assert.equal(
-    (
-      await publishDispatch({
-        repository: await repositoryAt(worldB),
-        akumaId: born.id,
-        contractId: owner,
-      })
-    ).kind,
-    "dispatched",
-  );
-  const repoB = await Repo.at(worldB);
-  const wait = Akumas.of(worldB).wait({
-    akuma: ["kei/foreign"],
-    repo: repoB,
-    timeoutMs: 0,
-  });
-  await assert.rejects(wait, {
+test("Akuma wait and kill refuse Contract selectors", async (t) => {
+  const root = fixtureRoot(t, "keiyaku-contract-selector-refusal-");
+  const refusal = {
     name: "KeiyakuError",
     category: "invalid-input",
-    message: "Akumas.wait does not accept Contract selectors; use Keis.wait",
-  });
-  await assert.rejects(
-    Akumas.of(worldB).kill({
-      akuma: "kei/foreign",
-      repo: repoB,
-    }),
-    (error: unknown) => isKeiyakuError(error, "akuma-world-scope") && error.refusal?.kind === "akuma-not-in-world",
-  );
+    message: "invalid Akuma: kei/foreign",
+  };
+  await assert.rejects(Akumas.of(root).wait({ akuma: ["kei/foreign"], timeoutMs: 0 }), refusal);
+  await assert.rejects(Akumas.of(root).kill({ akuma: "kei/foreign" }), refusal);
 });
 
 function fixtureRepository(t: TestContext) {

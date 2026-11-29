@@ -120,7 +120,6 @@ function writeFailure(error: unknown, command: ParsedCommand, recoveryCoordinate
   else if (
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-address") ||
-    isKeiyakuError(error, "akuma-world-scope") ||
     isKeiyakuError(error, "akuma-observation")
   ) {
     const guide = isKeiyakuError(error, "akuma-observation") ? [] : usageAcceptanceLines(usageGuideForCommand(command));

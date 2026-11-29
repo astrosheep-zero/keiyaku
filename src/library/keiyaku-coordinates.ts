@@ -38,7 +38,7 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   ls: ({ selector }) =>
     selector === "kei/" ? "required" : selector === "debt/" || selector === "aku/" ? "none" : "optional",
   history: contractSelection,
-  kill: contractSelection,
+  kill: "none",
   wait: ({ selectors }) => (selectors?.some((selector) => selector.startsWith("kei/")) ? "required" : "none"),
   spawn: ({ contract }) => (contract === undefined ? "none" : "required"),
 };

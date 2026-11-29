@@ -26,7 +26,7 @@ import type { DispatchAssociation } from "../akuma/dispatch-association.js";
 import { World, type WorldRoot } from "../world.js";
 import { sweepInactiveAkumas } from "./akuma-retention.js";
 import { emitPluginSignal, stderrPluginDiagnostic } from "../plugin/akuma-signals.js";
-import type { AkumaAddressInput, AkumaWorldScopeRefusal } from "./address.js";
+import type { AkumaAddressInput } from "./address.js";
 import type { ForkInput, ForkResult, SpawnInput, SpawnResult, SpawnWaitHead } from "./akuma-creation.js";
 import { spawnAkumas, forkAkumas, type SpawnCoordinates } from "./akuma-creation.js";
 import { normalizedList, requireInput } from "./input.js";
@@ -61,7 +61,6 @@ export type {
   AkumaObservation,
   AkumaTellResult,
   AkumaWaitResult,
-  AkumaWorldScopeRefusal,
   DispatchAssociation,
   ForkResult,
   SpawnResult,

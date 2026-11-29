@@ -56,7 +56,7 @@ export type {
   AkumaTellResult,
   AkumaWaitResult,
 } from "../akuma/selection-observation.js";
-export type AkumaKillInput = AkumaAddressInput & Readonly<{ initiator?: string; signal?: AbortSignal }>;
+export type AkumaKillInput = Omit<AkumaAddressInput, "repo"> & Readonly<{ initiator?: string; signal?: AbortSignal }>;
 export type AkumaHistoryInput = Omit<AkumaAddressInput, "repo"> &
   Readonly<{
     id?: string;
@@ -101,10 +101,6 @@ function timeout(value: unknown): number | undefined {
 
 function addressInput(values: Record<string, unknown>): Parameters<typeof addressAkuma>[0] {
   return { path: values.path, akuma: values.akuma };
-}
-
-function setAddressInput(values: Record<string, unknown>): Parameters<typeof addressAkumaSet>[0] {
-  return { ...addressInput(values), ...(values.repo === undefined ? {} : { repo: values.repo }) };
 }
 
 export async function statusAkuma(
@@ -164,18 +160,11 @@ export async function waitAkuma(
   input: AkumaWaitInput & Readonly<{ path: WorldRoot }>,
   reportDiagnostic: (message: string) => void = stderrPluginDiagnostic,
 ): Promise<AkumaWaitResult> {
-  const values = requireInput(input, "Akumas.wait input", [
-    "path",
-    "akuma",
-    "repo",
-    "completion",
-    "timeoutMs",
-    "signal",
-  ]);
+  const values = requireInput(input, "Akumas.wait input", ["path", "akuma", "completion", "timeoutMs", "signal"]);
   const selected = completionMode(values.completion);
   const timeoutMs = timeout(values.timeoutMs);
   const callerSignal = optionalSignal(values.signal);
-  const addressed = await addressAkumaSet(setAddressInput(values), { contractSelectors: false });
+  const addressed = await addressAkumaSet(addressInput(values));
   return await withAkumaWaitDeferrals(
     { world: addressed.path, reportDiagnostic },
     { akumaIds: addressed.orderedIds },
@@ -192,12 +181,12 @@ export async function waitAkuma(
 }
 
 export async function killAkuma(input: AkumaKillInput & Readonly<{ path: WorldRoot }>): Promise<AkumaKillResult> {
-  const values = requireInput(input, "Akumas.kill input", ["path", "akuma", "repo", "initiator", "signal"]);
+  const values = requireInput(input, "Akumas.kill input", ["path", "akuma", "initiator", "signal"]);
   if (typeof values.akuma !== "string" || values.akuma.trim().length === 0)
     throw new KeiyakuError("invalid-input", "akuma must be a nonblank string");
   const initiator = optionalNonblank(values.initiator, "initiator");
   const callerSignal = optionalSignal(values.signal);
-  const addressed = await addressAkumaSet({ ...setAddressInput(values), akuma: [values.akuma] }, { forWrite: true });
+  const addressed = await addressAkumaSet({ ...addressInput(values), akuma: [values.akuma] }, { forWrite: true });
   return await executeKillAkuma({
     path: addressed.path,
     ids: addressed.orderedIds,

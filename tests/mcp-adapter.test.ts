@@ -275,6 +275,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
   for (const [name, args] of [
     ["tell", { akuma: "@worker", prompt: "work", wait: true }],
     ["kill", { akuma: "@worker" }],
+    ["kill", { selector: "kei/example" }],
     ["debt_update", { id: "debt/example-12345678" }],
   ] as const) {
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing } });
@@ -293,8 +294,6 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
     ["history", { selector: "@worker" }], ["history", { selector: "aku/worker/12345678" }],
     ["wait", { selectors: ["@worker"] }], ["wait", { selectors: ["aku/worker/12345678"] }],
-    ["kill", { selector: "@worker" }], ["kill", { selector: "aku/worker/12345678" }],
-    ["kill", { selector: "aku/worker/*" }],
     ["spawn", { akumaName: "worker" }],
   ] as const) {
     assert.equal(validator(name)({ ...args, cwd: missing, repo: cwd }).valid, true, name);
@@ -303,13 +302,18 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.match(JSON.stringify(result.content), /repo has no consumer/u, `${name} ${JSON.stringify(args)}`);
     assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
   }
+  for (const selector of ["@worker", "aku/worker/12345678", "aku/worker/*", "kei/example"]) {
+    assert.equal(kill({ selector }).valid, true, selector);
+    const result = await client.callTool({ name: "kill", arguments: { selector, cwd: missing, repo: cwd } });
+    assert.equal(result._meta?.["keiyaku/disposition"], "usage", selector);
+  }
   for (const [name, args] of [
     ["status", { selector: "kei/example" }], ["status", { selector: "@worker" }],
     ["kanshi", {}], ["whoami", {}], ["fork", { akuma: "@worker", at: "turn/1" }],
     ["show", { selector: "kei/example" }], ["show", { selector: "@example" }],
     ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*" }], ["ls", { selector: "aku/worker/*" }],
     ["history", { selector: "kei/example" }], ["wait", { selectors: ["kei/example", "@worker"] }],
-    ["kill", { selector: "kei/example" }], ["spawn", { akumaName: "worker", contract: "kei/example" }],
+    ["spawn", { akumaName: "worker", contract: "kei/example" }],
   ] as const) {
     assert.equal(validator(name)({ ...args, cwd: missing, repo: cwd }).valid, true, name);
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });

@@ -5,7 +5,6 @@ import { knownAkuma, readAkumaCompleteRoster } from "../akuma/akuma.js";
 import { akumaAddressability, requireBornAkuma } from "../akuma/akuma-probe.js";
 import { parseAkumaId, type AkumaId } from "../akuma/identity.js";
 import { contractId } from "../core/facts/types.js";
-import { readDispatches } from "../dispatch/index.js";
 import {
   matchesAkumaGlob,
   parseReadableAkumaAlias,
@@ -27,17 +26,10 @@ export type AkumaAddressInput = Readonly<{
 
 export type AkumaSetAddressInput = Readonly<{
   akuma: readonly string[];
-  repo?: Repo;
 }>;
 
 type UncheckedAkumaAddressInput = Readonly<{ path: unknown; akuma: unknown }>;
-type UncheckedAkumaSetAddressInput = UncheckedAkumaAddressInput & Readonly<{ repo?: unknown }>;
-
-export type AkumaWorldScopeRefusal = Readonly<{
-  kind: "akuma-not-in-world";
-  ids: readonly AkumaId[];
-  world: WorldRoot;
-}>;
+type UncheckedAkumaSetAddressInput = UncheckedAkumaAddressInput;
 
 export type AkumaAddressRefusal =
   | Readonly<{ kind: "akuma-alias-not-found"; alias: AkumaAlias }>
@@ -45,7 +37,7 @@ export type AkumaAddressRefusal =
 
 declare module "../errors.js" {
   interface KeiyakuError {
-    readonly refusal?: AkumaAddressRefusal | AkumaWorldScopeRefusal;
+    readonly refusal?: AkumaAddressRefusal;
   }
   interface KeiyakuErrorOptions extends Pick<KeiyakuError, "refusal"> {}
 }
@@ -58,13 +50,6 @@ export function akumaAddressError(refusal: AkumaAddressRefusal): KeiyakuError {
       : `invalid Akuma: ${refusal.selector}`,
     { code: "akuma-address", refusal: { ...refusal } },
   );
-}
-
-export function akumaWorldScopeError(refusal: AkumaWorldScopeRefusal): KeiyakuError {
-  return new KeiyakuError("internal", `akuma-not-in-world ${refusal.world} ${refusal.ids.join(" ")}`, {
-    code: "akuma-world-scope",
-    refusal: { ...refusal, ids: Object.freeze([...refusal.ids]) },
-  });
 }
 
 function parseAddress<Value>(selector: string, parse: (value: string) => Value): Value {
@@ -181,15 +166,12 @@ export async function addressAkuma(input: UncheckedAkumaAddressInput, forWrite =
 }
 
 type ParsedSetSelector =
-  | Readonly<{ kind: "contract"; value: ReturnType<typeof contractId> }>
   | Readonly<{ kind: "glob"; value: AkumaGlob }>
   | Readonly<{ kind: "alias"; value: AkumaAlias }>
   | Readonly<{ kind: "direct"; value: AkumaId }>;
-type DispatchFact = Awaited<ReturnType<typeof readDispatches>>[number];
 
 function parseSetSelector(raw: string): ParsedSetSelector {
   const selector = nonblank(raw, "akuma selector");
-  if (selector.startsWith("kei/")) return { kind: "contract", value: contractId(selector) };
   if (selector.includes("*")) return { kind: "glob", value: parseAkumaGlob(selector) };
   if (selector.startsWith("@")) return { kind: "alias", value: parseAddressAlias(selector) };
   return { kind: "direct", value: parseAddressId(selector).id };
@@ -204,20 +186,10 @@ function addSelectorIds(
   sources: Readonly<{
     rosterIds: readonly AkumaId[];
     aliases: ReadonlyMap<AkumaAlias, AkumaId>;
-    dispatches: readonly DispatchFact[];
   }>,
   selected: Set<AkumaId>,
-  contractMembers: Set<AkumaId>,
   explicit: Set<AkumaId>,
 ): void {
-  if (selector.kind === "contract") {
-    for (const dispatch of sources.dispatches) {
-      if (dispatch.contractId !== selector.value) continue;
-      selected.add(dispatch.akumaId);
-      contractMembers.add(dispatch.akumaId);
-    }
-    return;
-  }
   if (selector.kind === "glob") {
     for (const id of sources.rosterIds) if (matchesAkumaGlob(selector.value, id)) selected.add(id);
     return;
@@ -233,50 +205,26 @@ function addSelectorIds(
   explicit.add(selector.value);
 }
 
-async function contractMemberInWorld(path: WorldRoot, id: AkumaId): Promise<boolean> {
-  // A dispatched physical member stays selected when its Heart cannot be read:
-  // the World, not this reader, remains the authority on its membership.
-  return (await akumaAddressability(path, id)).kind !== "absent";
-}
-
-async function refuseForeignContractMembers(
-  path: WorldRoot,
-  ids: readonly AkumaId[],
-  contractMembers: ReadonlySet<AkumaId>,
-): Promise<void> {
-  const foreign: AkumaId[] = [];
-  for (const id of ids) {
-    if (contractMembers.has(id) && !(await contractMemberInWorld(path, id))) foreign.push(id);
-  }
-  if (foreign.length > 0) throw akumaWorldScopeError({ kind: "akuma-not-in-world", ids: foreign, world: path });
-}
-
 type ResolvedAkumaSet = Readonly<{
   path: WorldRoot;
   /** The same set in the caller's selector order, for surfaces that name the selection as chosen. */
   orderedIds: readonly AkumaId[];
   /** Frozen expansion per selector, before cross-selector deduplication. */
   selections: readonly (readonly AkumaId[])[];
-  contractMembers: ReadonlySet<AkumaId>;
   explicit: ReadonlySet<AkumaId>;
 }>;
 
-type AkumaSetOptions = Readonly<{ contractSelectors?: boolean; forWrite?: boolean }>;
+type AkumaSetOptions = Readonly<{ forWrite?: boolean }>;
 
 export async function readAkumaSet(
   input: UncheckedAkumaSetAddressInput,
   options: AkumaSetOptions = {},
 ): Promise<ResolvedAkumaSet> {
-  const values = requireInput(input, "Akuma set address input", ["path", "akuma", "repo"]);
+  const values = requireInput(input, "Akuma set address input", ["path", "akuma"]);
   if (!Array.isArray(values.akuma) || values.akuma.length === 0)
     throw new KeiyakuError("invalid-input", "akuma must be a nonempty selector array");
   const path = await World.prove(nonblank(values.path, "path"));
   const selectors = values.akuma.map(parseSetSelector);
-  if (options.contractSelectors === false && hasSelectorKind(selectors, "contract"))
-    throw new KeiyakuError("invalid-input", "Akumas.wait does not accept Contract selectors; use Keis.wait");
-  if (hasSelectorKind(selectors, "contract") && values.repo === undefined) {
-    throw new KeiyakuError("invalid-input", "Contract Akuma selector requires repo");
-  }
   const rosterIds = hasSelectorKind(selectors, "glob")
     ? (await readAkumaCompleteRoster(path)).rows.map((row) => row.id)
     : [];
@@ -291,21 +239,17 @@ export async function readAkumaSet(
   const aliases = hasSelectorKind(selectors, "alias")
     ? new Map((await readAliases(path)).map((binding) => [binding.alias, binding.akumaId]))
     : new Map<AkumaAlias, AkumaId>();
-  const dispatches = hasSelectorKind(selectors, "contract")
-    ? await readDispatches(scopeForRepo(values.repo as Repo))
-    : [];
   const selected = new Set<AkumaId>();
-  const contractMembers = new Set<AkumaId>();
   const explicit = new Set<AkumaId>();
-  const sources = { rosterIds, aliases, dispatches };
+  const sources = { rosterIds, aliases };
   const selections = selectors.map((selector) => {
     const members = new Set<AkumaId>();
-    addSelectorIds(selector, sources, members, contractMembers, explicit);
+    addSelectorIds(selector, sources, members, explicit);
     for (const id of members) selected.add(id);
     return [...members];
   });
   if (selected.size === 0) throw new KeiyakuError("invalid-input", "Akuma selector snapshot is empty");
-  return { path, orderedIds: [...selected], selections, contractMembers, explicit };
+  return { path, orderedIds: [...selected], selections, explicit };
 }
 
 export async function addressAkumaSet(
@@ -314,6 +258,5 @@ export async function addressAkumaSet(
 ): Promise<ResolvedAkumaSet> {
   const resolved = await readAkumaSet(input, options);
   for (const id of resolved.explicit) await requireBornAkuma(resolved.path, id, options.forWrite);
-  await refuseForeignContractMembers(resolved.path, resolved.orderedIds, resolved.contractMembers);
   return resolved;
 }

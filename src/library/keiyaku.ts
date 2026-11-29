@@ -277,12 +277,11 @@ export class Keiyaku {
       return await surveilAkuma(at.world, akuma, owner, off === true, controls.signal);
     },
     kill: async ({ selector }, controls) => {
-      const { at, akumas } = await this.#akumas(repoUse("kill", { selector }));
+      const { akumas } = await this.#akumas("none");
       const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
       return await akumas.kill({
         akuma: selector,
         ...executionSignal(controls),
-        ...(at.repo === undefined ? {} : { repo: at.repo }),
         ...(initiator === undefined ? {} : { initiator }),
       });
     },

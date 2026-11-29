@@ -42,6 +42,6 @@ test("Contract and Akumas capture only their own composition inputs", async (con
   );
   await assert.rejects(
     Akumas.of(world).wait({ akuma: ["kei/needs-explicit-repo"] }),
-    /Akumas\.wait does not accept Contract selectors/u,
+    /invalid Akuma: kei\/needs-explicit-repo/u,
   );
 });

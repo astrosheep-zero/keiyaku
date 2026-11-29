@@ -64,6 +64,7 @@ test("discovery admits canonical selections and pure owner input", async () => {
   assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: true }).success, false);
   assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: "30s" }).success, true);
   assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "aku/worker/*" }).success, true);
+  assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "kei/example-12345678" }).success, false);
   assert.equal(Keiyaku.verbs.kill.input.safeParse({ akuma: "@worker" }).success, false);
   assert.equal(
     Keiyaku.verbs["debt.update"].input.safeParse({ debt: "debt/foo-12345678", state: "done" }).success,

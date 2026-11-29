@@ -115,6 +115,10 @@ const setSelector = text.refine(
     completeContract.safeParse(value).success || akumaSelector.safeParse(value).success || valid(parseAkumaGlob)(value),
   "expected a Contract ID, Akuma ID, alias or glob",
 );
+const akumaSetSelector = text.refine(
+  (value) => akumaSelector.safeParse(value).success || valid(parseAkumaGlob)(value),
+  "expected an Akuma ID, alias or glob",
+);
 const historySelector = text.refine(
   (value) => completeContract.safeParse(value).success || akumaSelector.safeParse(value).success,
   "expected a Contract ID, Akuma ID or alias",
@@ -133,7 +137,7 @@ const commonBind = {
     .describe("Branch, active Contract, or null; defaults to current or fork target."),
 };
 const jsonDocument = z.record(z.string(), z.unknown()).readonly();
-const historySelectorDescription = "Contract ID, Akuma ID or @alias.";
+const historySelectorDescription = "Contract ID (kei/...), Akuma ID or @alias.";
 const historyItemDescription =
   'Positive decimal item; Akumas also accept turn/<n>, report/<n> or "answer" (latest answer). Excludes cursors and limit.';
 const catalogueSelection = lifecycleSelectionSchema
@@ -169,9 +173,7 @@ const lsInputSchema = z
   })
   .readonly();
 const spawnFields = {
-  akumaName: text
-    .refine(valid(validateAkumaName), "invalid akumaName")
-    .describe('Normalized name; list with ls {"selector":"aku/"}.'),
+  akumaName: text.refine(valid(validateAkumaName), "invalid akumaName").describe('Name from ls {"selector":"aku/"}.'),
   contract: completeContract.exactOptional().describe("Contract ID to associate."),
   workdir: nonblank.exactOptional().describe("Akuma's working directory (default: cwd; unaffected by contract)."),
   alias: text
@@ -372,7 +374,7 @@ export const verbs = Object.freeze({
     description: "Add or remove your surveillance of one Akuma.",
     input: z
       .strictObject({
-        akuma: z.union([akumaIdSchema, akumaAliasSchema]).describe("Born Akuma ID or @alias."),
+        akuma: z.union([akumaIdSchema, akumaAliasSchema]).describe("Akuma ID or @alias."),
         off: optBool.describe("Remove surveillance."),
       })
       .readonly(),
@@ -382,7 +384,7 @@ export const verbs = Object.freeze({
     description: "Stop selected Akumas; return each stop. History and admitted inputs remain.",
     input: z
       .strictObject({
-        selector: setSelector.describe("Akuma ID, @alias, Contract ID, or Akuma glob."),
+        selector: akumaSetSelector.describe("Akuma ID, @alias or glob."),
       })
       .readonly(),
     effect: "destroy",
@@ -395,7 +397,7 @@ export const verbs = Object.freeze({
           .array(setSelector)
           .min(1)
           .readonly()
-          .describe("Contract IDs or Akuma IDs, aliases or globs. A Contract selects its journal."),
+          .describe("Contract IDs (kei/...) or Akuma IDs, @aliases or globs."),
         completion: z.enum(["any", "all"]).exactOptional().describe("Defaults to any; reports can wake either mode."),
         for: duration
           .exactOptional()
@@ -470,7 +472,7 @@ export const verbs = Object.freeze({
       .strictObject({
         selector: z
           .union([completeContract, akumaIdSchema, akumaAliasSchema])
-          .describe("Contract ID, Akuma ID or @name; ambiguous names are refused."),
+          .describe("Contract ID, Akuma ID, @name or @alias; ambiguous names refused."),
       })
       .readonly(),
     normal: z.union([contractNormalStatusSchema, akumaObservationSchema]),

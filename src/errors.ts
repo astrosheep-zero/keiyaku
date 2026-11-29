@@ -11,7 +11,6 @@ export type KeiyakuErrorCode =
   | "arc-document"
   | "akuma-name"
   | "akuma-address"
-  | "akuma-world-scope"
   | "akuma-busy"
   | "akuma-not-born"
   | "akuma-workdir-missing"

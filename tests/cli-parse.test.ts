@@ -271,23 +271,20 @@ test("spawn accepts a bare alias name and keeps prefixed input compatible", () =
   assert.equal(unicode.input.alias, "@审查-二号");
 });
 
-test("wait accepts mixed selector families while kill takes one expanding selector", () => {
+test("wait accepts mixed selector families while kill takes one Akuma selector", () => {
   assert.deepEqual(command(["wait", "kei/example", "aku/work*/12*", "--for", "5m"]), {
     name: "wait", input: { selectors: ["kei/example", "aku/work*/12*"], for: "5m" }, output: "text",
   });
-  for (const action of ["wait", "kill"] as const) {
-    const selectors = ["kei/example"];
-    const parsed = parseArgv([action, ...selectors, "--repo", "/repo", "--json"]);
-    assert.ok("command" in parsed);
-    assert.deepEqual(parsed.command, {
-      name: action,
-      input: action === "wait" ? { selectors } : { selector: selectors[0]! },
-      output: "json",
-    });
-    assert.doesNotThrow(() => assertExplicitRepoUse(parsed.command, parsed.repo));
-    const akumaOnly = parseArgv([action, "aku/*/*", "--repo", "/repo"]);
+  const parsed = parseArgv(["wait", "kei/example", "--repo", "/repo", "--json"]);
+  assert.ok("command" in parsed);
+  assert.deepEqual(parsed.command, {
+    name: "wait", input: { selectors: ["kei/example"] }, output: "json",
+  });
+  assert.doesNotThrow(() => assertExplicitRepoUse(parsed.command, parsed.repo));
+  for (const args of [["wait", "aku/*/*"], ["kill", "aku/*/*"], ["kill", "kei/example"]]) {
+    const akumaOnly = parseArgv([...args, "--repo", "/repo"]);
     assert.ok("command" in akumaOnly);
-    assert.throws(() => assertExplicitRepoUse(akumaOnly.command, akumaOnly.repo), /--repo has no consumer/u);
+    assert.throws(() => assertExplicitRepoUse(akumaOnly.command, akumaOnly.repo), /--repo has no consumer/u, args.join(" "));
   }
   assert.deepEqual(command(["kill", "aku/work*/12*"]), {
     name: "kill", input: { selector: "aku/work*/12*" }, output: "text",

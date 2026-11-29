@@ -143,10 +143,10 @@ const AKUMA_COMMAND_SPECS = {
     arity: 1,
     stdin: false,
     flags: { json: "boolean" },
-    usage: 'kill (<aku/...> | @name | <kei/...> | "aku/<name-pattern>/<hex-pattern>") [--repo <path>]',
+    usage: 'kill (<aku/...> | @name | "aku/<name-pattern>/<hex-pattern>")',
     purpose: "Stop current work selected by one Akuma selector; tell can wake it again.",
     details:
-      "A Contract or glob selector may expand to several Akumas; each member returns its own stop evidence. Globs contain * and use lowercase hex digits or * in the suffix. --repo requires a Contract (kei/...) selector.",
+      "A glob selector may expand to several Akumas; each member returns its own stop evidence. Globs contain * and use lowercase hex digits or * in the suffix.",
   },
 } as const satisfies Readonly<Record<string, AkumaCommandSpec>>;
 

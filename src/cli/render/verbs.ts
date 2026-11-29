@@ -65,21 +65,11 @@ function baseChainReason(reason: string | undefined): string[] {
 function akumaFailure(name: string, error: unknown, context: RenderVerbContext): string | undefined {
   if (isKeiyakuError(error, "akuma-not-born") && error.id !== undefined)
     return renderStructuredRefusal(name, "Akuma not found", [`id  ${safeText(error.id)}`]);
-  if (
-    isKeiyakuError(error, "akuma-address") &&
-    error.refusal !== undefined &&
-    error.refusal.kind !== "akuma-not-in-world"
-  ) {
+  if (isKeiyakuError(error, "akuma-address") && error.refusal !== undefined) {
     const refusal = error.refusal;
     return refusal.kind === "akuma-alias-not-found"
       ? renderStructuredRefusal(name, "Akuma alias not found", [`alias  ${safeText(refusal.alias)}`])
       : renderStructuredRefusal(name, "invalid Akuma address", [`selector  ${safeText(refusal.selector)}`]);
-  }
-  if (isKeiyakuError(error, "akuma-world-scope") && error.refusal?.kind === "akuma-not-in-world") {
-    return renderStructuredRefusal(name, "Akuma not in this World", [
-      `ids  ${error.refusal.ids.map(safeText).join(" · ")}`,
-      `world  ${safeText(error.refusal.world)}`,
-    ]);
   }
   if (isKeiyakuError(error, "akuma-observation") && error.id !== undefined && error.diagnostic !== undefined)
     return `× Akuma observation failed  ${safeText(error.id)} — ${safeText(error.diagnostic)}`;

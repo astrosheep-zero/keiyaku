@@ -214,7 +214,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     await native.run(`await tools.keiyaku_kill(${JSON.stringify({ cwd: join(root, "missing"), repo: root, selector: "@worker" })});`, true);
     const repoRefusal = resultFor(native.results, "keiyaku_kill");
     assert.equal(repoRefusal.isError, true);
-    assert.match(text(repoRefusal), /repo has no consumer/u);
+    assert.match(text(repoRefusal), /repo has no consumer|Unrecognized key/u);
     assert.doesNotMatch(text(repoRefusal), /invocation cwd is not an existing directory/u);
     for (const [name, input] of [
       ["bind", { terms: "terms", forkOf: "kei/source" }],

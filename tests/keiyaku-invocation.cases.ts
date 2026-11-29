@@ -112,10 +112,14 @@ test("explicit repo applicability is admitted before coordinate discovery", asyn
   const explicitRepo = [
     ["show", { selector: "@example" }], ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*" }],
     ["history", { selector: "kei/example" }], ["wait", { selectors: [id, "kei/example"] }],
-    ["kill", { selector: "kei/example" }], ["spawn", { akumaName: "worker", contract: "kei/example" }],
+    ["spawn", { akumaName: "worker", contract: "kei/example" }],
     ["status", { selector: id }], ["kanshi", {}], ["whoami", {}], ["fork", { akuma: id, at: "turn/1" }],
   ] as const;
   for (const [name, input] of explicitRepo) {
     await assert.rejects(facet.run(name, input), /invocation cwd is not an existing directory/u, name);
   }
+  await assert.rejects(
+    facet.run("kill", { selector: "kei/example" }),
+    (error: unknown) => isKeiyakuError(error, "usage") && !error.message.includes("invocation cwd"),
+  );
 });

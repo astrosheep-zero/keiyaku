@@ -520,7 +520,6 @@ export function classifyThrown(name: string | undefined, error: unknown): "refus
     isKeiyakuError(error, "akuma-address") ||
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-workdir-missing") ||
-    isKeiyakuError(error, "akuma-world-scope") ||
     isKeiyakuError(error, "arc-document") ||
     (name === "spawn" && isKeiyakuError(error, "akuma-name"))
   )

@@ -147,7 +147,7 @@ corrupt or unavailable Alias authority remains exceptional. Alias retains sole
 mapping authority and supplies the binding declaration.
 
 The Address facet is the sole selector interpreter for Akumas. It resolves
-complete Akuma identity, Alias, glob, and Contract selection from one frozen owner observation,
+complete Akuma identity, Alias, and glob selection from one frozen owner observation,
 and refuses an ambiguous human selector. Akuma itself remains unaware of Alias,
 Dispatch, Contract, glob, and repository coordinates. A resolved selector is
 not resolved again downstream. A readable Alias remains an Akuma address when
@@ -197,8 +197,8 @@ Input-bound observation without its own outcome returns unanswered when executio
 stops, retaining admission. A sleeping Akuma with pending input keeps waiting
 unless its invocation witnessed a failed launch or observation reaches its bound.
 Tell and ask address one Akuma directly. Wait accepts a
-caller-selected batch; kill accepts exactly one selector, which may expand through
-a glob or Contract membership to several Akumas.
+caller-selected batch; kill accepts exactly one Akuma selector, which may expand
+through a glob to several Akumas.
 Cancellation before admission preserves the native reason unchanged. After
 admission, exceptional Tell or stop evidence remains directly readable on the
 error with the reason retained as its cause. Single-handle and plural or CLI
@@ -220,7 +220,7 @@ callbacks. It consumes the native completion judgment without reading Dispatch
 or Debt detail; compaction never removes stopped life, pending input, concurrent
 failure or unknown observation.
 Akuma wait refuses Contract selectors: Contract journal change observation belongs
-to the Contract product. Kill retains Contract-to-Dispatch selection.
+to the Contract product.
 Tell and kill return their primary evidence; ask returns its input-bound observation.
 An observed Tell retains its exact outcome alongside admission rather than changing
 the meaning of admission according to its observation. Ask preserves its native
