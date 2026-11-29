@@ -9,52 +9,104 @@ import {
   type VerbOutput,
 } from "./keiyaku-verbs.js";
 
-const lines = z.array(z.string()).exactOptional();
-const gateMap = z.record(z.string(), z.string()).exactOptional();
-const bindSchema = verbs.bind.normal.unwrap().extend({ overlaps: lines, recoverySnapshots: lines }).readonly();
-const verifySchema = verbs.verify.normal
+const detail = z.string().exactOptional();
+const strings = z.array(z.string()).exactOptional();
+const phase = z.enum(["bound", "accepted", "abandoned"]);
+const statusSchemas = verbs.status.normal.options;
+const contractShape = statusSchemas[0].unwrap();
+const akumaShape = statusSchemas[1].unwrap();
+const ownerGateStates = contractShape.shape.gates.unwrap().unwrap().element.unwrap().shape.current;
+const gateMap = z.record(z.string(), ownerGateStates).exactOptional();
+const bindSchema = verbs.bind.normal
   .unwrap()
-  .pick({ kind: true, contractId: true, snapshot: true, verdict: true })
-  .extend({ placed: z.boolean().exactOptional(), checks: z.array(z.string()), details: lines })
+  .pick({ kind: true, contractId: true, worktreePath: true, target: true })
+  .extend({ overlaps: strings, detail })
+  .readonly();
+const verifyShape = verbs.verify.normal.unwrap();
+const verifySchema = verifyShape
+  .pick({ kind: true, contractId: true, verdict: true })
+  .extend({
+    placed: z.boolean().exactOptional(),
+    reason: z.string().exactOptional(),
+    unmet: strings,
+    blockedBy: strings,
+    checks: z.array(z.string()),
+    detail,
+  })
+  .readonly();
+const spawnShape = verbs.spawn.normal.unwrap();
+const spawnSchema = spawnShape
+  .omit({ tellId: true, answerState: true, answer: true, completedAt: true, previousAkumaId: true, warnings: true })
+  .extend({ detail })
   .readonly();
 const waitSchema = verbs.wait.normal.unwrap();
 const waitMembers = waitSchema.shape.members.unwrap().element.options;
-const waitContract = waitMembers[0]
-  .unwrap()
-  .pick({ contract: true, state: true, phase: true })
-  .extend({ gates: gateMap })
-  .readonly();
-const waitAkuma = waitMembers[1]
-  .unwrap()
-  .pick({ akuma: true, state: true, life: true, turn: true, answer: true, reason: true, pending: true })
-  .extend({ report: z.string().exactOptional(), details: lines })
-  .readonly();
-const statusSchemas = verbs.status.normal.options;
-const contractStatus = statusSchemas[0]
-  .unwrap()
-  .pick({
-    kind: true,
-    id: true,
-    phase: true,
-    worktree: true,
-    worktreeState: true,
-    target: true,
-    delivered: true,
-    debt: true,
+const contractMember = waitMembers[0].unwrap();
+const akumaMember = waitMembers[1].unwrap();
+const waitContract = z
+  .strictObject({
+    kind: z.literal("contract"),
+    id: contractMember.shape.contract,
+    state: contractMember.shape.state,
+    phase: phase.exactOptional(),
+    gates: gateMap,
   })
-  .extend({ gates: gateMap, details: lines })
   .readonly();
-const akumaStatus = statusSchemas[1]
-  .unwrap()
-  .pick({ kind: true, id: true, life: true, cwd: true, contract: true, turn: true })
-  .extend({ answer: z.string().exactOptional(), details: lines })
+const waitAkuma = z
+  .strictObject({
+    kind: z.literal("akuma"),
+    id: akumaMember.shape.akuma,
+    state: akumaMember.shape.state,
+    life: akumaMember.shape.life,
+    turn: akumaMember.shape.turn,
+    answer: akumaMember.shape.answer,
+    reason: akumaMember.shape.reason,
+    pending: akumaMember.shape.pending,
+    report: z.string().exactOptional(),
+    recent: strings,
+    detail,
+  })
+  .readonly();
+const contractStatus = z
+  .strictObject({
+    kind: z.literal("contract"),
+    id: contractShape.shape.id,
+    title: contractShape.shape.title,
+    phase,
+    worktree: contractShape.shape.worktree,
+    worktreeState: contractShape.shape.worktreeState,
+    target: contractShape.shape.target,
+    behind: contractShape.shape.targetBehind,
+    delivered: z.string().exactOptional(),
+    conflicts: strings,
+    gates: gateMap,
+    blockedBy: strings,
+    debt: contractShape.shape.debt,
+    akumas: strings,
+    detail,
+  })
+  .readonly();
+const akumaStatus = z
+  .strictObject({
+    kind: z.literal("akuma"),
+    id: akumaShape.shape.id,
+    life: akumaShape.shape.life,
+    cwd: akumaShape.shape.cwd,
+    contract: akumaShape.shape.contract,
+    turn: akumaShape.shape.turn,
+    pending: z.number().int().positive().exactOptional(),
+    awaiting: strings,
+    recent: strings,
+    answer: z.string().exactOptional(),
+    detail,
+  })
   .readonly();
 
 /** Model routing answers retain native judgments in compact form. */
 export const modelOutputSchemas = {
   bind: bindSchema,
   verify: verifySchema,
-  spawn: verbs.spawn.normal.unwrap().omit({ answerState: true, answer: true, completedAt: true }).readonly(),
+  spawn: spawnSchema,
   fork: verbs.fork.normal,
   wait: waitSchema
     .pick({ kind: true })
@@ -64,18 +116,59 @@ export const modelOutputSchemas = {
   "debt.add": verbs["debt.add"].normal,
 } as const;
 
+const hash = /^[0-9a-f]{40}$/u;
+const shortHash = (value: string | null | undefined) =>
+  value === undefined || value === null || !hash.test(value) ? value : value.slice(0, 7);
+const shortRequirement = (requirement: string) => {
+  const match = /^verification:sha256:([0-9a-f]+)$/u.exec(requirement);
+  return match === null ? requirement : `verification:${match[1]!.slice(0, 7)}`;
+};
+const projectPhase = (value: "bound" | "claimed" | "abandoned") => (value === "claimed" ? "accepted" : value);
+const presentDetail = (segments: readonly string[]) => (segments.length ? { detail: segments.join("\n") } : {});
 const formatGates = (gates: readonly { gate: string; current: string }[] | undefined) =>
   gates === undefined ? undefined : Object.fromEntries(gates.map(({ gate, current }) => [gate, current]));
-const presentLines = (details: string[]) => (details.length ? { details } : {});
 const field = (name: string, value: string | number | null | undefined) =>
   value === undefined ? [] : [`${name}: ${value}`];
 const snapshotLines = (snapshots: z.output<typeof verbs.bind.normal>["recoverySnapshots"]) =>
   snapshots?.map(
-    ({ contractId, snapshot }) => `recovery snapshot${contractId === undefined ? "" : ` ${contractId}`}: ${snapshot}`,
+    ({ contractId, snapshot }) =>
+      `recovery snapshot${contractId === undefined ? "" : ` ${contractId}`}: ${shortHash(snapshot)}`,
   );
 
+type VerifyInput = z.output<typeof verbs.verify.normal>;
+type Placement = NonNullable<VerifyInput["placement"]>;
+type Continuation = NonNullable<VerifyInput["continuation"]>;
+type Unmet = NonNullable<Extract<Placement, { placed: false }>["unmet"]>[number];
+
+const unmetText = (item: Unmet) =>
+  `${item.gate} (${shortRequirement(item.requirement)}): ${item.state}${item.staleReason === undefined ? "" : ` - ${item.staleReason}`}${item.summary === undefined ? "" : ` - ${item.summary}`}`;
+const placementDetail = (placement: Placement | undefined) => {
+  if (placement === undefined) return [];
+  if (placement.placed)
+    return [
+      ...field("target", placement.target),
+      ...field("after", shortHash(placement.after)),
+      ...field("before", shortHash(placement.before)),
+      ...field("diff", placement.diff),
+    ];
+  return [
+    ...field("target", placement.target),
+    ...field("expected", shortHash(placement.expected)),
+    ...field("observed", shortHash(placement.observed)),
+  ];
+};
+const continuationDetail = (continuation: Continuation | undefined) => [
+  ...(continuation?.claimed?.map((id) => `claimed: ${id}`) ?? []),
+  ...(continuation?.stopped?.map(
+    (stop) =>
+      `stopped ${stop.contractId}: ${stop.reason}${stop.diagnostic === undefined ? "" : ` - ${stop.diagnostic}`}`,
+  ) ?? []),
+];
+const checkText = (check: VerifyInput["checks"][number]) =>
+  `#${check.index} (${shortRequirement(check.requirement)}): ${check.status} (${check.admission})${check.retainedPath === undefined ? "" : ` - retained: ${check.retainedPath}`}${check.summary === undefined ? "" : ` - ${check.summary}`}`;
+
 function formatBind(input: z.output<typeof verbs.bind.normal>) {
-  const { overlaps, recoverySnapshots, ...rest } = input;
+  const { overlaps, recoverySnapshots, warnings, ...rest } = input;
   return {
     ...rest,
     ...(overlaps === undefined
@@ -86,54 +179,33 @@ function formatBind(input: z.output<typeof verbs.bind.normal>) {
               `${contractId}: ${patterns.map(({ mine, theirs, relation }) => `${mine} <-> ${theirs}${relation === undefined ? "" : ` (${relation})`}`).join("; ")}`,
           ),
         }),
-    ...(recoverySnapshots === undefined ? {} : { recoverySnapshots: snapshotLines(recoverySnapshots) }),
+    ...presentDetail([
+      ...(snapshotLines(recoverySnapshots) ?? []),
+      ...(warnings?.map((warning) => `warning: ${warning}`) ?? []),
+    ]),
   };
 }
 
-function formatVerify(input: z.output<typeof verbs.verify.normal>) {
-  const { kind, contractId, snapshot, verdict, checks, placement, continuation, recoverySnapshots, warnings } = input;
-  const details: string[] = [];
-  if (placement !== undefined) {
-    details.push(...field("target", placement.target));
-    if (placement.placed)
-      details.push(
-        ...field("after", placement.after),
-        ...field("before", placement.before),
-        ...field("diff", placement.diff),
-      );
-    else {
-      details.push(
-        ...field("reason", placement.reason),
-        ...field("expected", placement.expected),
-        ...field("observed", placement.observed),
-      );
-      for (const item of placement.unmet ?? [])
-        details.push(
-          `${item.gate} (${item.requirement}): ${item.state}${item.staleReason === undefined ? "" : ` - ${item.staleReason}`}${item.summary === undefined ? "" : ` - ${item.summary}`}`,
-        );
-      for (const item of placement.blockedBy ?? []) details.push(`blocked by ${item.contractId}: ${item.state}`);
-    }
-  }
-  for (const id of continuation?.claimed ?? []) details.push(`claimed: ${id}`);
-  for (const stop of continuation?.stopped ?? [])
-    details.push(
-      `stopped ${stop.contractId}: ${stop.reason}${stop.diagnostic === undefined ? "" : ` - ${stop.diagnostic}`}`,
-    );
-  details.push(
-    ...(snapshotLines(recoverySnapshots) ?? []),
-    ...(warnings?.map((warning) => `warning: ${warning}`) ?? []),
-  );
+function formatVerify(input: VerifyInput) {
+  const { kind, contractId, verdict, checks, placement } = input;
+  const unplaced = placement?.placed === false ? placement : undefined;
   return {
     kind,
     contractId,
-    snapshot,
     verdict,
     ...(placement === undefined ? {} : { placed: placement.placed }),
-    checks: checks.map(
-      (check) =>
-        `#${check.index} (${check.requirement}): ${check.status} (${check.admission})${check.retainedPath === undefined ? "" : ` - retained: ${check.retainedPath}`}${check.summary === undefined ? "" : ` - ${check.summary}`}`,
-    ),
-    ...presentLines(details),
+    ...(unplaced === undefined ? {} : { reason: unplaced.reason }),
+    ...(unplaced?.unmet === undefined ? {} : { unmet: unplaced.unmet.map(unmetText) }),
+    ...(unplaced?.blockedBy === undefined
+      ? {}
+      : { blockedBy: unplaced.blockedBy.map((item) => `${item.contractId}: ${item.state}`) }),
+    checks: checks.map(checkText),
+    ...presentDetail([
+      ...placementDetail(placement),
+      ...continuationDetail(input.continuation),
+      ...(snapshotLines(input.recoverySnapshots) ?? []),
+      ...(input.warnings?.map((warning) => `warning: ${warning}`) ?? []),
+    ]),
   };
 }
 
@@ -153,126 +225,161 @@ function formatGateDetail(item: NonNullable<ContractStatus["gateDetails"]>[numbe
       : [
           reason.kind,
           ...field("target", reason.target),
-          ...field("previous change", reason.previousChange),
-          ...field("current change", reason.currentChange),
-          ...field("previous snapshot", reason.previousSnapshot),
-          ...field("current snapshot", reason.currentSnapshot),
+          ...field("previous change", shortHash(reason.previousChange)),
+          ...field("current change", shortHash(reason.currentChange)),
+          ...field("previous snapshot", shortHash(reason.previousSnapshot)),
+          ...field("current snapshot", shortHash(reason.currentSnapshot)),
         ]),
   ];
-  return `${gate}${index === undefined ? "" : ` #${index}`} (${requirement}): ${current.kind}${facts.length ? ` - ${facts.join("; ")}` : ""}`;
+  return `${gate}${index === undefined ? "" : ` #${index}`} (${shortRequirement(requirement)}): ${current.kind}${facts.length ? ` - ${facts.join("; ")}` : ""}`;
 }
+type Awaiting = NonNullable<AkumaStatus["awaiting"]>;
+const permissionLine = (awaiting: Awaiting, request: Awaiting["requests"][number]) =>
+  `permission #${awaiting.id} [${request.id}]${request.tool === undefined ? "" : ` ${request.tool}`}: ${request.action}${request.resources.length ? ` (${request.resources.join(", ")})` : ""}${awaiting.clipped ? " - clipped" : ""}`;
 function formatContractStatus(input: ContractStatus) {
-  const { kind, id, phase, worktree, worktreeState, target, delivered, gates, debt } = input;
-  const details = [
-    ...field("title", input.title),
-    ...field("target behind", input.targetBehind),
-    ...field("target head", input.targetHead),
-    ...field("expected target head", input.expectedTargetHead),
-    ...field("integration", input.integration),
-    ...(input.conflicts === undefined
-      ? []
-      : input.conflicts.length === 0
-        ? ["conflicts: none (merge in progress)"]
-        : input.conflicts.map((path) => `conflict: ${path}`)),
-    ...(input.gateDetails?.map(formatGateDetail) ?? []),
-    ...(input.blockedBy?.map((item) => `blocked by ${item.contractId}: ${item.state}`) ?? []),
-    ...(input.akumas?.map(
-      (item) => `akuma ${item.id}${item.aliases === undefined ? "" : ` (${item.aliases.join(", ")})`}`,
-    ) ?? []),
-    ...field("abandon note", input.abandonNote),
-    ...(input.warnings?.map((warning) => `warning: ${warning}`) ?? []),
-  ];
+  const { kind, id, conflicts, gates } = input;
   return {
     kind,
     id,
-    phase,
-    worktreeState,
-    ...(worktree === undefined ? {} : { worktree }),
-    ...(target === undefined ? {} : { target }),
-    ...(delivered === undefined ? {} : { delivered }),
+    ...(input.title === undefined ? {} : { title: input.title }),
+    phase: projectPhase(input.phase),
+    worktreeState: input.worktreeState,
+    ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
+    ...(input.target === undefined ? {} : { target: input.target }),
+    ...(input.targetBehind === undefined || input.targetBehind === 0 ? {} : { behind: input.targetBehind }),
+    ...(input.delivered === undefined ? {} : { delivered: shortHash(input.delivered) }),
+    ...(conflicts === undefined ? {} : { conflicts }),
     ...(gates === undefined ? {} : { gates: formatGates(gates) }),
-    ...(debt === undefined ? {} : { debt }),
-    ...presentLines(details),
+    ...(input.blockedBy === undefined
+      ? {}
+      : { blockedBy: input.blockedBy.map((item) => `${item.contractId}: ${item.state}`) }),
+    ...(input.debt === undefined ? {} : { debt: input.debt }),
+    ...(input.akumas === undefined
+      ? {}
+      : {
+          akumas: input.akumas.map(
+            (item) => `${item.id}${item.aliases === undefined ? "" : ` (${item.aliases.join(", ")})`}`,
+          ),
+        }),
+    ...presentDetail([
+      ...field("target head", shortHash(input.targetHead)),
+      ...(input.expectedTargetHead === undefined || input.expectedTargetHead === input.targetHead
+        ? []
+        : field("expected target head", shortHash(input.expectedTargetHead))),
+      ...field("integration", shortHash(input.integration)),
+      ...(conflicts !== undefined && conflicts.length === 0 ? ["conflicts: none (merge in progress)"] : []),
+      ...(input.gateDetails?.map(formatGateDetail) ?? []),
+      ...field("abandon note", input.abandonNote),
+      ...(input.warnings?.map((warning) => `warning: ${warning}`) ?? []),
+    ]),
   };
 }
 function formatAkumaStatus(input: AkumaStatus) {
-  const { kind, id, life, cwd, contract, turn, outcome, awaiting } = input;
-  const details = [
-    ...field("provider", input.provider),
-    ...field("model", input.model),
-    ...(input.pending === undefined ? [] : [`pending: ${input.pending.length}`]),
-    ...(awaiting === undefined
-      ? []
-      : awaiting.requests.map(
-          (request) =>
-            `permission #${awaiting.id} [${request.id}]${request.tool === undefined ? "" : ` ${request.tool}`}: ${request.action}${request.resources.length ? ` (${request.resources.join(", ")})` : ""}${awaiting.clipped ? " - clipped" : ""}`,
-        )),
-    ...field("activity", input.activity),
-    ...field("activity id", input.activityId),
-    ...field("last activity at", input.lastActivityAt),
-    ...(outcome === undefined
-      ? []
-      : [
-          `outcome ${outcome.turn}: ${outcome.state} at ${outcome.at}${"reason" in outcome ? ` - ${outcome.reason}` : ""}`,
-        ]),
-    ...(input.recent?.map((item) => `#${item.id}: ${item.text}`) ?? []),
-    ...(input.warnings?.map((warning) => `warning: ${warning}`) ?? []),
-  ];
+  const { kind, id, life, cwd, awaiting, recent, warnings } = input;
+  const outcome = input.outcome;
+  const recentLines = (recent ?? []).filter(({ text }) => text !== "").map((item) => `#${item.id}: ${item.text}`);
+  const represented = recent?.some((item) => item.id === input.activityId && item.text !== "") === true;
   return {
     kind,
     id,
     life,
     cwd,
-    ...(contract === undefined ? {} : { contract }),
-    ...(turn === undefined ? {} : { turn }),
+    ...(input.contract === undefined ? {} : { contract: input.contract }),
+    ...(input.turn === undefined ? {} : { turn: input.turn }),
+    ...(input.pending === undefined || input.pending.length === 0 ? {} : { pending: input.pending.length }),
+    ...(awaiting === undefined
+      ? {}
+      : { awaiting: awaiting.requests.map((request) => permissionLine(awaiting, request)) }),
+    ...(recentLines.length === 0 ? {} : { recent: recentLines }),
     ...(outcome !== undefined && "answer" in outcome ? { answer: outcome.answer } : {}),
-    ...presentLines(details),
+    ...presentDetail([
+      ...field("provider", input.model === undefined ? input.provider : `${input.provider} (${input.model})`),
+      ...(input.activity === undefined || represented ? [] : field("activity", input.activity)),
+      ...(represented ? [] : field("activity id", input.activityId)),
+      ...field("last activity at", input.lastActivityAt),
+      ...(outcome === undefined
+        ? []
+        : [
+            `outcome ${outcome.turn}: ${outcome.state} at ${outcome.at}${"reason" in outcome ? ` - ${outcome.reason}` : ""}`,
+          ]),
+      ...(warnings?.map((warning) => `warning: ${warning}`) ?? []),
+    ]),
   };
 }
-function waitDetails(member: Exclude<VerbOutput<"wait">["members"][number], { contract: string }>) {
-  const details: string[] = [];
-  if ("last" in member && member.last !== undefined) {
-    const last = member.last;
-    details.push(
-      `last ${last.turn} (${last.state}) at ${last.at}${"answer" in last ? `: ${last.answer}` : ""}${"reason" in last ? ` - ${last.reason}` : ""}`,
-    );
-  }
-  if ("events" in member && member.events !== undefined) {
-    const events = member.events;
-    details.push(
-      ...(Array.isArray(events)
-        ? events.map((event) => `#${event.id}: ${event.text}`)
-        : [`unavailable: ${(events as { reason: string }).reason}`]),
-    );
-  }
-  return presentLines(details);
+
+type WaitInput = VerbOutput<"wait">;
+type WaitMember = WaitInput["members"][number];
+type AkumaMember = Extract<WaitMember, { akuma: string }>;
+function formatWaitContract(member: Extract<WaitMember, { contract: string }>) {
+  const { contract, state, phase: nativePhase, gates } = member;
+  return {
+    kind: "contract",
+    id: contract,
+    state,
+    ...(nativePhase === undefined ? {} : { phase: projectPhase(nativePhase) }),
+    ...(gates === undefined ? {} : { gates: formatGates(gates) }),
+  };
 }
-function formatWait(input: VerbOutput<"wait">) {
+function waitAkumaFacts(member: AkumaMember) {
+  return {
+    ...("life" in member && member.life !== undefined ? { life: member.life } : {}),
+    ...("turn" in member && member.turn !== undefined ? { turn: member.turn } : {}),
+    ...("answer" in member && member.answer !== undefined ? { answer: member.answer } : {}),
+    ...("reason" in member && member.reason !== undefined ? { reason: member.reason } : {}),
+    ...("pending" in member && member.pending !== undefined ? { pending: member.pending } : {}),
+  };
+}
+function formatWaitAkuma(member: AkumaMember) {
+  const events = "events" in member ? member.events : undefined;
+  const last = "last" in member ? member.last : undefined;
+  const report = member.report;
+  const recent =
+    events !== undefined && Array.isArray(events)
+      ? events.filter(({ text }) => text !== "").map((event) => `#${event.id}: ${event.text}`)
+      : undefined;
+  const unavailable = events !== undefined && "reason" in events ? events.reason : undefined;
+  return {
+    kind: "akuma",
+    id: member.akuma,
+    state: member.state,
+    ...waitAkumaFacts(member),
+    ...(report === undefined ? {} : { report: `${report.report}: ${report.text}` }),
+    ...(recent === undefined || recent.length === 0 ? {} : { recent }),
+    ...presentDetail([
+      ...(last === undefined
+        ? []
+        : [
+            `last ${last.turn} (${last.state}) at ${last.at}${"answer" in last ? `: ${last.answer}` : ""}${"reason" in last ? ` - ${last.reason}` : ""}`,
+          ]),
+      ...(unavailable === undefined ? [] : [`unavailable: ${unavailable}`]),
+    ]),
+  };
+}
+function formatWait(input: WaitInput) {
   return {
     kind: input.kind,
-    members: input.members.map((member) => {
-      if ("contract" in member) {
-        const { contract, state, phase, gates } = member;
-        return {
-          contract,
-          state,
-          ...(phase === undefined ? {} : { phase }),
-          ...(gates === undefined ? {} : { gates: formatGates(gates) }),
-        };
-      }
-      const { akuma, state } = member;
-      return {
-        akuma,
-        state,
-        ...("life" in member && member.life !== undefined ? { life: member.life } : {}),
-        ...("turn" in member && member.turn !== undefined ? { turn: member.turn } : {}),
-        ...("answer" in member && member.answer !== undefined ? { answer: member.answer } : {}),
-        ...("reason" in member && member.reason !== undefined ? { reason: member.reason } : {}),
-        ...("pending" in member && member.pending !== undefined ? { pending: member.pending } : {}),
-        ...(member.report === undefined ? {} : { report: `${member.report.report}: ${member.report.text}` }),
-        ...waitDetails(member),
-      };
-    }),
+    members: input.members.map((member) =>
+      "contract" in member ? formatWaitContract(member) : formatWaitAkuma(member),
+    ),
+  };
+}
+
+function formatSpawn(input: z.output<typeof verbs.spawn.normal>) {
+  const {
+    tellId: _tellId,
+    answerState: _answerState,
+    answer: _answer,
+    completedAt: _completedAt,
+    previousAkumaId,
+    warnings,
+    ...rest
+  } = input;
+  return {
+    ...rest,
+    ...presentDetail([
+      ...(previousAkumaId === undefined ? [] : [`replaced alias on ${previousAkumaId}`]),
+      ...(warnings?.map((warning) => `warning: ${warning}`) ?? []),
+    ]),
   };
 }
 
@@ -286,15 +393,8 @@ export function projectModelOutput(name: keyof typeof modelOutputSchemas, value:
       return formatBind(value as z.output<typeof verbs.bind.normal>);
     case "verify":
       return formatVerify(value as z.output<typeof verbs.verify.normal>);
-    case "spawn": {
-      const {
-        answerState: _answerState,
-        answer: _answer,
-        completedAt: _completedAt,
-        ...rest
-      } = value as z.output<typeof verbs.spawn.normal>;
-      return rest;
-    }
+    case "spawn":
+      return formatSpawn(value as z.output<typeof verbs.spawn.normal>);
     case "wait":
       return formatWait(value as VerbOutput<"wait">);
     case "status":

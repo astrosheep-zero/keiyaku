@@ -235,5 +235,6 @@ test("stale snapshot observations retain identities while compact receipts retai
   assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
   const projected = projectModelOutput("verify", value);
   const compact = mcpOutputSchemas.verify.parse(projected);
-  assert.match(compact.details?.join(" ") ?? "", /snapshot-changed/u);
+  assert.equal("snapshot" in compact, false);
+  assert.match(compact.unmet?.join(" ") ?? "", /snapshot-changed/u);
 });

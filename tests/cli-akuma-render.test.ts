@@ -167,3 +167,22 @@ test("a narrow panel never truncates a copyable identity", () => {
   assert.deepEqual(text.split("\n").slice(0, 2), [`${id} · kei/narrow-columns`, `  ${cwd}`]);
   assert.ok(text.includes("👩‍💻"), "whole graphemes survive preview rendering");
 });
+
+test("snapshotText renders non-empty recent activity rows beneath the current action", () => {
+  const id = "aku/worker/abcd1234";
+  const status = statusOf(id, "running", [turnStarted(1)], {
+    activity: "current action",
+    activityId: 9,
+    recent: [
+      { id: 2, text: "first recent row" },
+      { id: 3, text: "" },
+      { id: 4, text: "third recent row" },
+    ],
+  });
+  const lines = snapshotText(observation(status), DEFAULT_CONTEXT).split("\n");
+  const action = lines.indexOf("9 current action");
+  assert.ok(action >= 0);
+  assert.deepEqual(lines.slice(action + 1, action + 3), ["first recent row", "third recent row"]);
+  assert.equal(lines.filter((line) => line === "").length, 0);
+  assert.ok(lines.findIndex((line) => line.includes("running turn/1")) > action);
+});

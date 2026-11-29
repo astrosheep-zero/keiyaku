@@ -434,7 +434,7 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
   const value = modelOutputSchemas.wait.parse(mixed.structuredContent);
   assert.deepEqual(value.members.map(({ state }) => state), ["running", "unavailable"]);
   const unavailable = value.members[1]!;
-  assert.ok("akuma" in unavailable && unavailable.akuma === peer.id);
+  assert.ok(unavailable.kind === "akuma" && unavailable.id === peer.id);
   assert.ok("reason" in unavailable && /bodies/u.test(unavailable.reason));
   assert.match(JSON.stringify(mixed.content), /bodies/u);
 
@@ -475,7 +475,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
     const reply = await client.callTool({ name: "spawn", arguments: { akumaName: "acp-worker", alias: "lane", bare: true } });
     assert.equal(reply.isError, false);
     assert.equal(reply._meta?.["keiyaku/disposition"], "failed");
-    const value = Keiyaku.verbs.spawn.normal.parse(reply.structuredContent);
+    const value = modelOutputSchemas.spawn.parse(reply.structuredContent);
     assert.ok(value.kind === "failed");
     assert.equal(value.errors?.length, 1);
     assert.match(value.errors![0]!, /alias failed/u);
@@ -489,8 +489,8 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
     const waited = await client.callTool({ name: "wait", arguments: { selectors: [value.akumaId], for: "30s" } });
     assert.equal(waited.isError, false, JSON.stringify(waited));
     const member = modelOutputSchemas.wait.parse(waited.structuredContent).members[0];
-    assert.ok(member?.state === "done");
-    assert.equal(member.akuma, value.akumaId);
+    assert.ok(member?.kind === "akuma" && member.state === "done");
+    assert.equal(member.id, value.akumaId);
     assert.equal(member.answer, "acp-answer");
     operationFailed = false;
   } finally {

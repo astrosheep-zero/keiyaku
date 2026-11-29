@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
-import { Akumas, Keiyaku, World } from "../src/index.js";
+import { Akumas, World } from "../src/index.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { modelOutputSchemas } from "../src/library/model-tools.js";
 import { readHeart, readLatestTurnForBody, readSoul, readTell } from "../src/akuma/heart/index.js";
@@ -248,7 +248,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     await native.run(`text(await tools.keiyaku_spawn({akumaName: "acp-worker", prompt: "first", alias: "native-child", bare: true}));`);
     const spawned = resultFor(native.results, "keiyaku_spawn");
     assert.equal(spawned.isError, false, text(spawned));
-    const { akumaId: id, turn: spawnTurn } = Keiyaku.verbs.spawn.normal.parse(spawned.structuredContent);
+    const { akumaId: id, turn: spawnTurn } = modelOutputSchemas.spawn.parse(spawned.structuredContent);
     assert.ok(spawnTurn);
     assert.ok(text(spawned).includes(spawnTurn));
     const child = Akumas.of(world).akuma(id);
@@ -273,8 +273,8 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     const immediate = resultFor(native.results, "keiyaku_wait");
     assert.equal(immediate.isError, false, text(immediate));
     const { members: [running] } = modelOutputSchemas.wait.parse(immediate.structuredContent);
-    assert.ok(running?.state === "running");
-    assert.equal(running.akuma, id);
+    assert.ok(running?.kind === "akuma" && running.state === "running");
+    assert.equal(running.id, id);
     assert.equal(running.turn, `turn/${turn.sequence}`);
 
     const baseline = deferred<void>();
@@ -297,8 +297,8 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       const validation = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)))(wake.structuredContent);
       assert.equal(validation.valid, true, validation.errorMessage);
       const { members: [member] } = modelOutputSchemas.wait.parse(wake.structuredContent);
-      assert.ok(member?.state === "running" && member.report);
-      assert.equal(member.akuma, id);
+      assert.ok(member?.kind === "akuma" && member.state === "running" && member.report);
+      assert.equal(member.id, id);
       assert.ok(member.report.startsWith(`${recorded.reportId}: `));
       const preview = member.report.slice(recorded.reportId.length + 2);
       assert.match(preview, /…$/u);
@@ -342,24 +342,26 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
           ? (await native.run(`text(await tools.keiyaku_spawn(${JSON.stringify(args)}));`), resultFor(native.results, "keiyaku_spawn"))
           : CallToolResultSchema.parse(await client.callTool({ name: "spawn", arguments: args }));
         assert.equal(reply.isError, false, text(reply));
-        const receipt = Keiyaku.verbs.spawn.normal.parse(reply.structuredContent);
+        const receipt = modelOutputSchemas.spawn.parse(reply.structuredContent);
         const schema = native.session.getToolDefinition("keiyaku_spawn")?.outputSchema;
         assert.ok(schema);
         const validation = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)))(reply.structuredContent);
         assert.equal(validation.valid, true, validation.errorMessage);
-        assert.ok(receipt.kind === "failed" && receipt.tellId);
+        assert.ok(receipt.kind === "failed");
         const paths = pathsForAkumaId(world, receipt.akumaId);
         assert.equal(leash, paths.leash);
         assert.deepEqual(receipt.errors, [`wake failed (infrastructure): Akuma Heart database is absent: ${paths.leash}`]);
         assert.equal((await readSoul(paths))?.id, receipt.akumaId);
-        const retainedInput = await readTell(paths, receipt.tellId);
-        assert.equal(retainedInput?.body, prompt);
-        assert.equal(retainedInput.state, "pending");
         const [summary] = reply.content;
         assert.equal(reply.content.length, 1);
         assert.ok(summary?.type === "text");
+        const tellId = /input (\S+)/u.exec(summary.text)?.[1];
+        assert.ok(tellId);
+        const retainedInput = await readTell(paths, tellId);
+        assert.equal(retainedInput?.body, prompt);
+        assert.equal(retainedInput.state, "pending");
         assert.equal(summary.text.split("\n")[0], `! born (spawn failed) ${receipt.akumaId}`);
-        assert.ok(summary.text.includes(`input ${receipt.tellId}`));
+        assert.ok(summary.text.includes(`input ${tellId}`));
         assert.ok(summary.text.includes(`Akuma Heart database is absent: ${paths.leash}`));
       } finally {
         hook.mock.restore();

@@ -115,6 +115,7 @@ export function snapshotText(
       : [`${view.life} · last activity ${activityAge === "now" ? activityAge : `${activityAge} ago`}`]),
   ]);
   const { awaiting, activity, activityId, pending, outcome } = view;
+  const recent = view.recent?.map(({ text }) => text).filter(Boolean) ?? [];
   return [
     ...head,
     ...(awaiting !== undefined
@@ -122,6 +123,7 @@ export function snapshotText(
       : activity === undefined
         ? []
         : [`${activityId ?? ""} ${safeText(activity)}`.trimStart()]),
+    ...recent,
     ...(pending === undefined ? [] : [`pending input ${pending.map(({ id }) => id).join(" ")}`]),
     ...(outcome === undefined
       ? []

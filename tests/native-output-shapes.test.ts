@@ -53,7 +53,8 @@ test("Akuma wait, status and catalogue keep compact native wire evidence", () =>
   assert.equal(items.anyOf.length, 2);
   const akumaMember = node(items.anyOf[1]);
   assert.ok(akumaMember);
-  assert.ok(node(akumaMember.properties)?.details);
+  assert.ok(node(akumaMember.properties)?.detail);
+  assert.ok(node(akumaMember.properties)?.recent);
   assert.ok(node(akumaMember.properties)?.report);
   assert.equal(node(akumaMember.properties)?.last, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(wait)) < 2500);
