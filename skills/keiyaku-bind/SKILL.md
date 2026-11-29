@@ -1,82 +1,89 @@
 ---
 name: keiyaku-bind
 description: >-
-  Must read before binding a `kei` (`Contract`). Use when deciding what belongs
-  in one `kei`, how to divide its work, and how to write or run `bind`.
+  Must read before binding a `kei` (`Contract`), which defines one bounded
+  delivery — what to build, how it works, and how it will be judged. Teaches
+  how to write its terms.
 ---
 
 # Before Binding A Keiyaku
 
 `bind` records a `Contract` whose objective, design, and acceptance boundary are
 closed. Never `bind` a wish list ("support X", "clean up Y") that leaves the
-mechanism for the `Deliverer` to invent — if the design is still open, inspect
-the codebase yourself or send an `Akuma` to settle the approach first (or record
-a `Debt` if deferring the work).
+mechanism for the `Deliverer` to invent: if the design is still open, inspect the
+codebase yourself or send an `Akuma` to settle the approach first (or record a
+`Debt` if deferring the work). Associating an open `Debt` at `bind` holds it;
+acceptance settles it `done`.
 
-## 1. Boundaries, `Arcs`, And Parallelism
+## 1. Boundaries, Seams, `Arcs`, And Parallelism
 
 - **One independently acceptable outcome per `kei`:** if part of the work can
   be reviewed and accepted while another part remains unfinished, `bind` them as
   separate `kei`s. Shared themes, workers, verification commands, or
   overlapping `Regions` do not justify combining outcomes.
+- **Lock down seams when splitting `kei`s:** write the exact seam into each
+  `kei`'s `## Design` — who owns the boundary, the shared types and signatures,
+  and the invariants both sides rely on. A loose seam makes both sides validate,
+  transform, or track the same state twice, or tempts an extra adapter or shim
+  to paper over a mismatch. If the seam cannot be fixed up front, keep both
+  sides in one `kei` (advanced with `Arcs`) or `bind` a prerequisite `kei` that
+  establishes the shared boundary first (`after`).
 - **Divide complex `kei`s into `Arcs`:** when one indivisible outcome is still
   large or multi-stage, break its execution into **`Arcs`** (`arc`) so each
   commission tackles one focused chapter (`This Arc: ...`) rather than a
   monolith.
-- **Parallel lanes and `after`:** run independent `kei`s in parallel. Inspect
-  active write surfaces with `region` for planning, and declare `after` only
-  for true logical prerequisites. Omitting the target selects the current
-  branch; targeting another active `kei` stacks on its appointed worktree.
+- **Parallel lanes, targets, and `after`:** run independent `kei`s in parallel.
+  Inspect active write surfaces with `region` for planning, and declare `after`
+  only for true logical prerequisites. Omitting the target selects the current
+  branch, or no target on a detached HEAD; `--no-target` (`target: null`) binds
+  without a landing target; targeting another active `kei` stacks on its
+  appointed worktree.
 
 ## 2. Authoring The `Contract` Document
 
-Put weight on **`### Approach And Flow`**: state the concrete mechanism, data
-and control flow, invariants, and failure handling clearly enough that two
-`Deliverers` would not invent incompatible designs.
-
 ~~~~markdown
-# <Delivery name>
+# <Delivery title>
 
 ## Context
-<Motivation, authority, baseline, and boundaries.>
+<Motivation, authority, baseline, and out-of-scope boundaries.>
 
 ## Objective
 <One observable, independently acceptable outcome.>
 
 ## Design
-### Architecture
-<Components, module boundaries, ownership, and connections.>
-
-### Interfaces And Behavior
-<Public surfaces, inputs, outputs, success, and refusal behavior.>
-
-### Data And Persistence
-<Data shape, identity, lifecycle facts, and persistence decisions.>
-
-### Approach And Flow
-<Concrete mechanism, step-by-step flow, ordering, concurrency, and failure handling.>
-
-### Pseudocode
-<Key algorithms and control flow.>
+<Concrete mechanism, seam contracts, data/control flow, invariants, and failure handling.>
 
 ## Region
-<One repository-relative write pattern per nonblank line; trailing / means /**.>
+<Narrowest repository-relative write paths/globs this approach actually edits; trailing / means /**.>
 
 ## Criteria
-### <observable acceptance condition>
-<How to observe pass or refusal.>
+<Observable pass and refusal conditions.>
 
 ## Verification
 ```bash timeout=5m
-<commands runnable exactly as written>
+<optional runnable checks; each fence runs in its own clean scratch>
 ```
 ~~~~
 
+- **Depth bar:** `## Design` settles the concrete mechanism, seam contracts,
+  data/control flow, invariants, and failure handling clearly enough that two
+  independent `Deliverers` would not invent incompatible designs.
+- **Structure scales with the change:** a small change needs one tight paragraph
+  naming the exact files and functions, their inputs and outputs, and the edge
+  cases. A cross-module, stateful, or algorithmic change adds only the
+  subsections that carry real decisions (interfaces and seams, data and
+  persistence, approach and flow, pseudocode) and omits the rest. Headings
+  answer the change; they are not a form to fill.
+- **Narrowest `Region`:** list only the repository-relative paths or globs this
+  approach actually writes, not files it merely reads and not broad parent
+  directories. One pattern per line; a trailing `/` means `/**`.
 - **Gates and `verified`:** omitting gates uses `gates.default` if configured,
   otherwise `reviewed`. Explicit `verify` runs valid `## Verification`
   declarations regardless of gate selection. With `verified`, it records evidence
   and may complete placement; without it, it returns results without testimony,
-  journal facts, or placement effects.
+  journal facts, or placement effects. Executable checks in `## Verification`
+  use closed `bash`, `zsh`, or `pwsh` fences (with optional surrounding notes;
+  without `verified`, the section may be reference-only or omitted).
 - **Independent scratch:** each closed fence in `## Verification` runs in its
   own clean scratch directory; include any required build in that fence or its
   setup hook.
@@ -84,7 +91,7 @@ and control flow, invariants, and failure handling clearly enough that two
 ## 3. After Binding
 
 Every `kei` has **one and only one holder** accountable for driving it to a
-terminal outcome — you by default, unless you explicitly hand the entire holder
+terminal outcome: you by default, unless you explicitly hand the entire holder
 loop to one dedicated `Akuma`. Work and commit inside the appointed worktree path
 from the receipt (run `reconcile` if appointment lagged), advance multi-stage
 work with `arc`, and continue with `keiyaku-workflow`.
