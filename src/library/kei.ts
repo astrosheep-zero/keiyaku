@@ -791,8 +791,9 @@ function sectionValue(document: ReturnType<typeof decodeContractDocument>, secti
     case "design":
     case "region":
     case "criteria":
-    case "verification":
       return JSON.stringify(document[section]);
+    case "verification":
+      return JSON.stringify([document.verificationBody ?? null, document.verification]);
     default:
       return JSON.stringify(document.extensions.find((extension) => normalizeTitle(extension.title) === section));
   }

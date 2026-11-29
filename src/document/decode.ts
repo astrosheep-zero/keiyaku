@@ -2,13 +2,12 @@ import { createHash } from "node:crypto";
 import { KeiyakuError } from "../errors.js";
 import type { ContractBody, DecodedContractDocument } from "./types.js";
 import { decodeDocumentEnvelope } from "./envelope.js";
-import { decodeCriteria } from "./criteria.js";
 import { sectionContent } from "../markdown/query.js";
 import type { DocumentNode, SectionNode, SourceSpan } from "../markdown/types.js";
 import { documentKey, documentSegmentKey, type DocumentKey, type DocumentSegmentKey } from "../core/facts/types.js";
 import { CONTRACT_SECTIONS, RESERVED_SECTIONS, type ContractSectionName } from "./shape.js";
 import { decodeRegionOrRefusal } from "./region.js";
-import { decodeVerificationDeclarations, VerificationDocumentError } from "./verification.js";
+import { decodeVerification, VerificationDocumentError } from "./verification.js";
 import type { VerificationDefinition } from "../verification/declaration.js";
 
 type RequiredSectionName = {
@@ -48,8 +47,9 @@ function prose(document: DocumentNode, section: SectionNode): string {
 }
 
 function verification(document: DocumentNode, section: SectionNode, options: Readonly<{ requireTimeout?: boolean }>) {
+  if (sectionContent(document, section).trim().length === 0) refusal(`contract section '${section.title}' is empty`);
   try {
-    return decodeVerificationDeclarations(document, section, options);
+    return decodeVerification(document, section, options);
   } catch (error) {
     if (error instanceof VerificationDocumentError) refusal(error.message);
     throw error;
@@ -73,14 +73,17 @@ export function decodeContractDocument(
     if (RESERVED_SECTIONS.has(name)) refusal(`${name} is not a contract Markdown section`);
   }
   const verificationSection = sections.get("verification");
+  const decodedVerification =
+    verificationSection === undefined ? undefined : verification(document, verificationSection, options);
   const body: ContractBody = {
     title: title.title,
     context: prose(document, requiredSection(sections, "context")),
     objective: prose(document, requiredSection(sections, "objective")),
     design: prose(document, requiredSection(sections, "design")),
     region: decodeRegionOrRefusal(document, requiredSection(sections, "region")),
-    criteria: decodeCriteria(document, requiredSection(sections, "criteria")),
-    verification: verificationSection === undefined ? [] : verification(document, verificationSection, options),
+    criteria: prose(document, requiredSection(sections, "criteria")),
+    verification: decodedVerification?.declarations ?? [],
+    ...(decodedVerification === undefined ? {} : { verificationBody: decodedVerification.body }),
     extensions: [...sections.entries()]
       .filter(([name]) => !Object.hasOwn(CONTRACT_SECTIONS, name))
       .map(([, section]) => {

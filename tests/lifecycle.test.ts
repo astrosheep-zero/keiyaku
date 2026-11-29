@@ -115,7 +115,7 @@ const amendmentBody: ContractBody = {
   objective: "objective\n",
   design: "design\n",
   region: ["src/**"],
-  criteria: [{ title: "Keep", body: "kept\n" }],
+  criteria: "kept\n",
   verification: [{ executor: "bash", script: "true" }],
   extensions: [],
 };

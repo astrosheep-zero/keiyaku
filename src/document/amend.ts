@@ -1,6 +1,6 @@
 import { KeiyakuError } from "../errors.js";
 import type { ContractBody, DecodedContractDocument } from "./types.js";
-import { decodeVerificationDeclarations, VerificationDocumentError } from "./verification.js";
+import { decodeVerification, type DecodedVerification, VerificationDocumentError } from "./verification.js";
 import { parseToAST } from "../markdown/parse.js";
 import { indexDocument, indexedHeadings, normalizeTitle, sectionContent } from "../markdown/query.js";
 import type { DocumentNode, SectionNode } from "../markdown/types.js";
@@ -8,7 +8,6 @@ import { nonblankRaw as nonblank, topLevelSections as sections } from "./envelop
 import { decodeRegionOrRefusal } from "./region.js";
 import { contractSectionName, RESERVED_SECTIONS } from "./shape.js";
 import { renderAmendedContractBody } from "./render.js";
-import { decodeCriteria } from "./criteria.js";
 
 type Operation = Readonly<{
   kind: "Add" | "Update" | "Replace" | "Append" | "Remove" | "Set";
@@ -19,7 +18,7 @@ type Operation = Readonly<{
 }>;
 
 type WorkingBody = {
-  -readonly [Key in keyof ContractBody]: Key extends "criteria" | "extensions"
+  -readonly [Key in keyof ContractBody]: Key extends "extensions"
     ? Array<ContractBody[Key][number]>
     : ContractBody[Key];
 };
@@ -57,9 +56,10 @@ function prose(document: DocumentNode, section: SectionNode, label: string): str
   return value;
 }
 
-function verification(document: DocumentNode, section: SectionNode): ContractBody["verification"] {
+function verification(document: DocumentNode, section: SectionNode): DecodedVerification {
+  if (sectionContent(document, section).trim().length === 0) refusal("Verification operation body must be nonblank");
   try {
-    return decodeVerificationDeclarations(document, section, { requireTimeout: true });
+    return decodeVerification(document, section, { requireTimeout: true });
   } catch (error) {
     if (error instanceof VerificationDocumentError) refusal(error.message);
     throw error;
@@ -106,7 +106,7 @@ function apply(
   operations: readonly Operation[],
   current: ContractBody,
 ): Readonly<{ body: ContractBody; changed: ReadonlySet<string> }> {
-  const body: WorkingBody = { ...current, criteria: [...current.criteria], extensions: [...current.extensions] };
+  const body: WorkingBody = { ...current, extensions: [...current.extensions] };
   const changed = new Set<string>();
   for (const operation of operations) {
     const { kind, target, name, normalized, section } = operation;
@@ -118,24 +118,14 @@ function apply(
       continue;
     }
     if (kind === "Update" || kind === "Remove") refusal(`${kind} does not support ${target}`);
-    if (kind === "Add" && name !== "criteria" && name !== "region") refusal(`Add does not support ${target}`);
-    if (name === "criteria") {
-      const criteria = decodeCriteria(document, section, "amend");
-      if (kind === "Replace" || kind === "Set") {
-        body.criteria = [...criteria];
-        continue;
-      }
-      for (const criterion of criteria) {
-        const title = normalizeTitle(criterion.title);
-        if (body.criteria.some((entry) => normalizeTitle(entry.title) === title))
-          refusal(`${kind} Criteria targets an existing criterion`);
-        body.criteria.push(criterion);
-      }
-    } else if (name === "region") {
+    if (kind === "Add" && name !== "region") refusal(`Add does not support ${target}`);
+    if (name === "region") {
       body.region = amendRegion(document, operation, body.region);
     } else if (name === "verification") {
       if (kind === "Append") refusal(`Append does not support ${target}`);
-      body.verification = verification(document, section);
+      const decoded = verification(document, section);
+      body.verification = decoded.declarations;
+      body.verificationBody = decoded.body;
     } else {
       const content = prose(document, section, target);
       body[name] = kind === "Append" ? appendText(body[name], content) : content;

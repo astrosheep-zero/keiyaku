@@ -23,7 +23,7 @@ const body: ContractBody = {
   objective: "objective",
   design: "design",
   region: ["src/**"],
-  criteria: [{ title: "criterion", body: "criterion" }],
+  criteria: "criterion",
   verification: [],
   extensions: [],
 };

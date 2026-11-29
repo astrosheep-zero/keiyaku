@@ -15,10 +15,7 @@ const body: ContractBodyValue = {
   objective: "objective\n",
   design: "design\n",
   region: ["src/**"],
-  criteria: [
-    { title: "Keep", body: "before\n" },
-    { title: "Drop", body: "remove\n" },
-  ],
+  criteria: "### Keep\n\nbefore\n\n### Drop\n\nremove\n",
   verification: [{ executor: "bash", script: "true" }],
   extensions: [{ title: "Notes", content: "first\n" }],
 };
@@ -60,13 +57,7 @@ test("amend H2 operations form one complete body replacement", () => {
 
   assert.equal(amended.context.trim(), "current\n\nmore");
   assert.deepEqual(amended.region, ["lib/**"]);
-  assert.deepEqual(
-    amended.criteria.map(({ title, body }) => ({ title, body: body.trim() })),
-    [
-      { title: "Keep", body: "before" },
-      { title: "Added", body: "added" },
-    ],
-  );
+  assert.equal(amended.criteria.trim(), "### Keep\nbefore\n\n### Added\nadded");
   assert.deepEqual(amended.verification, [{ executor: "zsh", script: "print ok", timeoutMs: 300_000 }]);
   assert.deepEqual(
     amended.extensions.map(({ title, content }) => ({ title, content: content.trim() })),
@@ -132,10 +123,6 @@ test("amend keeps criteria and extension collections coherent across ordered mut
       "### Appended",
       "appended",
       "",
-      "## Add: Criteria",
-      "### Added",
-      "added",
-      "",
       "## Remove: Notes",
       "",
       "## Update: Archive",
@@ -159,35 +146,31 @@ test("amend keeps criteria and extension collections coherent across ordered mut
     collectionBody,
   );
 
-  assert.deepEqual(
-    amended.criteria.map(({ title, body }) => ({ title, body: body.trim() })),
-    [
-      { title: "Replaced", body: "replacement" },
-      { title: "Appended", body: "appended" },
-      { title: "Added", body: "added" },
-    ],
-  );
+  assert.match(amended.criteria, /### Replaced\nreplacement/u);
+  assert.match(amended.criteria, /### Appended\nappended/u);
+  assert.throws(() => applyAmendOperations("## Add: Criteria\n### Added\nadded\n", collectionBody), {
+    message: "Add does not support Criteria",
+  });
   assert.deepEqual(
     amended.extensions.map(({ title, content }) => ({ title, content: content.trim() })),
     [{ title: "Archive", content: "updated archive" }],
   );
 });
 
-test("Criteria amendments preserve H3 boundaries and caller-context diagnostics", () => {
+test("Criteria amendments accept prose and nested Markdown while blank bodies are refused", () => {
   const current = decodeContractDocument(renderContractBody(body));
   const source =
     "## Replace: Criteria\n### Nested bytes\nline\r\n> quote\r\n#### detail\r\n~~~\r\nfenced\r\n~~~\r\ntail\n\n### Last\nlast\n";
   const result = decodeContractDocument(prepareAmendDocument(source)(current).document);
-  assert.deepEqual(result.criteria, [
-    { title: "Nested bytes", body: "\nline\r\n> quote\r\n#### detail\r\n~~~\r\nfenced\r\n~~~\r\ntail\n\n" },
-    { title: "Last", body: "\nlast\n\n" },
-  ]);
-  assert.throws(() => prepareAmendDocument("## Criteria\nflat\n")(current), {
+  assert.match(result.criteria, /### Nested bytes\nline\r\n> quote\r\n#### detail\r\n~~~\r\nfenced\r\n~~~\r\ntail/u);
+  assert.match(result.criteria, /### Last\nlast/u);
+  const prose = decodeContractDocument(prepareAmendDocument("## Criteria\nflat prose\n")(current).document);
+  assert.equal(prose.criteria.trim(), "flat prose");
+  assert.throws(() => prepareAmendDocument("## Criteria\n  \n")(current), {
     name: "KeiyakuError",
     category: "invalid-input",
-    message: "Criteria operation must contain one or more H3 entries",
+    message: "Criteria operation body must be nonblank",
   });
-
 });
 
 test("prepared amendments refuse duplicates before application and preserve untouched bytes", () => {

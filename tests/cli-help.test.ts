@@ -29,7 +29,7 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(renderAkumaHelp("unsurveil"), /usage  keiyaku unsurveil <aku\/\.\.\.\|@name>/u);
   const amendHelp = renderContractHelp("amend");
   assert.ok(amendHelp.includes("## Append: Context|Objective|Design|Region|Criteria|<extension>"));
-  assert.ok(amendHelp.includes("## Add: Region|Criteria|<new-extension-title>"));
+  assert.ok(amendHelp.includes("## Add: Region|<new-extension-title>"));
   const verifyHelp = renderContractHelp("verify");
   assert.match(verifyHelp, /usage  keiyaku verify/u);
   assert.match(verifyHelp, /--index <n>/u);

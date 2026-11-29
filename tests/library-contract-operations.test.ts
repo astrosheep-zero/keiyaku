@@ -8,12 +8,7 @@ import { decodeContractDocument } from "../src/document/decode.js";
 import { renderContractBody } from "../src/document/render.js";
 import { contractId, snapshotId, type ContractId } from "../src/core/facts/types.js";
 import { contractPhysicalName } from "../src/git/identity.js";
-import {
-  GIT_REF,
-  HANDOFF_RECEIPT_REF_NAMESPACE,
-  readBlob,
-  readRef,
-} from "../src/git/repository.js";
+import { GIT_REF, HANDOFF_RECEIPT_REF_NAMESPACE, readBlob, readRef } from "../src/git/repository.js";
 import { Kei, Keis, Repo } from "../src/index.js";
 import {
   appointedWorktreePath,
@@ -34,15 +29,24 @@ test("bind persists the canonical rendering, so amending one section leaves othe
   const bound = accepted(await Keis.of(repo).bind({ terms: raw }));
   const before = present(await bound.kei.state()).terms.document.bytes;
   assert.equal(before, renderContractBody(decodeContractDocument(document())));
-  const amended = accepted(
-    await bound.kei.amend({ edits: "## Replace: Objective\n\nA sharpened objective.\n" }),
-  );
+  const amended = accepted(await bound.kei.amend({ edits: "## Replace: Objective\n\nA sharpened objective.\n" }));
   assert.deepEqual(amended.changes!, ["objective"]);
   const after = present(await bound.kei.state()).terms.document.bytes;
   const start = before.indexOf("## Objective");
   const end = before.indexOf("## Design");
   assert.equal(after.slice(0, start), before.slice(0, start));
   assert.equal(after.slice(after.indexOf("## Design")), before.slice(end));
+});
+
+test("amending Verification prose reports a verification change", async () => {
+  const repository = repositoryWithMain();
+  const terms = `${document().trimEnd()}\n\n## Verification\n\nReference notes only.\n`;
+  const bound = accepted(await Keis.of(await cachedRepoAt(repository.path)).bind({ terms, target: null, gates: [] }));
+  const amended = accepted(await bound.kei.amend({ edits: "## Replace: Verification\nChanged reference notes.\n" }));
+  assert.deepEqual(amended.changes, ["verification"]);
+  const documentBytes = present(await bound.kei.state()).terms.document.bytes;
+  assert.match(documentBytes, /Changed reference notes\./u);
+  assert.doesNotMatch(documentBytes, /Reference notes only\./u);
 });
 
 async function publicContractId(handle: ContractHandle): Promise<ContractId> {
@@ -228,5 +232,4 @@ describe("library-contract-operations isolated repositories", { concurrency: 4 }
     assert.equal(repository.run(["rev-parse", "refs/heads/main"]).trim(), targetHead);
     assert.equal(mergeHead(repository, worktree), null);
   });
-
 });

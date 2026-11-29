@@ -6,7 +6,9 @@ import { renderContractBody } from "../src/document/render.js";
 import type { ContractBody } from "../src/document/types.js";
 import { gate } from "../src/core/facts/types.js";
 import { contractTerms, documentDerivation } from "../src/library/input.js";
+import { Keis, Repo } from "../src/index.js";
 import { singletonRequirement, verificationRequirement } from "../src/verification/declaration.js";
+import { accepted, repositoryWithMain } from "./support/library-verbs.js";
 
 const first = { executor: "bash", script: "npm run build && npm test", timeoutMs: 600_000 } as const;
 const second = { executor: "bash", script: "npm run test:typecheck", timeoutMs: 300_000 } as const;
@@ -16,7 +18,7 @@ const body: ContractBody = {
   objective: "Retain separate evidence.",
   design: "Derive identities at the document boundary.",
   region: ["src/**"],
-  criteria: [{ title: "Independent", body: "Checks retain their own evidence." }],
+  criteria: "### Independent\n\nChecks retain their own evidence.\n",
   verification: [first, second],
   extensions: [],
 };
@@ -95,6 +97,26 @@ test("exact duplicate declarations collapse obligations without losing their inv
   const prepared = documentDerivation(decoded).verification;
   assert.equal(prepared.kind, "prepared");
   if (prepared.kind === "prepared") assert.equal(prepared.data!.declarations.length, 3);
+});
+
+test("reference-only Verification decodes but prepares no executable declaration", () => {
+  const referenceOnly = document({ verification: [], verificationBody: "Reference notes only.\n" });
+  assert.deepEqual(referenceOnly.verification, []);
+  assert.equal(referenceOnly.verificationBody?.trim(), "Reference notes only.");
+  assert.equal(documentDerivation(referenceOnly).verification.kind, "refused");
+});
+
+test("reference-only Verification binds ungated yet refuses the verified gate and explicit verify", async () => {
+  const repository = repositoryWithMain();
+  const keis = Keis.of(await Repo.at(repository.path));
+  const referenceOnly = renderContractBody({ ...body, verification: [], verificationBody: "Reference notes only.\n" });
+  const bound = accepted(await keis.bind({ terms: referenceOnly, target: null, gates: [] }));
+  const gated = await keis.bind({ terms: referenceOnly, target: null, gates: ["verified"] });
+  assert.ok(gated.kind === "refused");
+  assert.deepEqual(gated.reason, { kind: "verification-declaration-invalid" });
+  const verification = await bound.kei.verify();
+  assert.ok(verification.kind === "refused");
+  assert.deepEqual(verification.reason, { kind: "verification-declaration-invalid" });
 });
 
 test("Verification requirements depend on gate selection while preparation depends only on declarations", () => {
