@@ -640,9 +640,9 @@ test("a deadline without an established outcome releases deferral without consum
   assert.equal((await observed.cards()).length, 1);
 });
 
-for (const route of ["ask", "standalone-ask"] as const) {
-  test(`${route} observes parsed JSON before its delayed real notice is inserted`, { timeout: 15_000 }, async (t) => {
-    const source = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-square-ask-"), "0b500019");
+for (const route of ["tell", "standalone-tell"] as const) {
+  test(`${route} observes the exact answer before its delayed real notice is inserted`, { timeout: 15_000 }, async (t) => {
+    const source = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-square-tell-"), "0b500019");
     const observed = await squareObserver(t, source.world);
     const bodies: Promise<unknown>[] = [];
     const spawn = fixtureLauncher(
@@ -670,22 +670,16 @@ for (const route of ["ask", "standalone-ask"] as const) {
       },
     );
     try {
-      const schema = { type: "object" };
+      const options = { wait: true, initiator: observed.owner, signal: t.signal };
       const result =
-        route === "standalone-ask"
-          ? await akumaWithLauncher(source.world, source.allocated.id, spawn).ask("work", {
-              schema,
-              initiator: observed.owner,
-              signal: t.signal,
-            })
-          : await akumasWithLauncher(source.world, spawn).ask({
+        route === "standalone-tell"
+          ? await akumaWithLauncher(source.world, source.allocated.id, spawn).tell("work", options)
+          : await akumasWithLauncher(source.world, spawn).tell({
               akuma: source.allocated.id,
               prompt: "work",
-              schema,
-              initiator: observed.owner,
-              signal: t.signal,
+              ...options,
             });
-      assert.equal(result.kind, "answered");
+      assert.ok(result.kind === "told" && result.outcome?.state === "done");
       await sending;
       release();
       await settleFixtureBodies(bodies);
@@ -702,11 +696,11 @@ for (const route of ["ask", "standalone-ask"] as const) {
 }
 
 test(
-  "ask retains the observed outcome through plugin failure using its host sink",
+  "observed Tell retains the outcome through plugin failure using its host sink",
   { timeout: 15_000 },
   async (t) => {
-    const source = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-ask-"), "0b500008");
-    const peer = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-plural-ask-"), "0b500016");
+    const source = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-tell-"), "0b500008");
+    const peer = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-plural-tell-"), "0b500016");
     const recorded = recordingPlugin(source.world, true);
     const peerRecorded = recordingPlugin(peer.world, true);
     const diagnostics: string[] = [];
@@ -719,13 +713,12 @@ test(
       ]),
     );
     try {
-      const schema = { type: "object" };
       const result = await akumaWithLauncher(source.world, source.allocated.id, spawn, {
         reportDiagnostic: (message) => {
           diagnostics.push(message);
         },
-      }).ask("work", { schema, signal: t.signal });
-      assert.equal(result.kind, "answered");
+      }).tell("work", { wait: true, signal: t.signal });
+      assert.ok(result.kind === "told" && result.outcome?.state === "done");
       const tell = await readTell(source.allocated.paths, result.tellId);
       assert.ok(tell?.binding);
       assert.deepEqual(recorded.signals(), [signal(source.allocated.id, tell.binding.turnSequence)]);
@@ -733,8 +726,8 @@ test(
         reportDiagnostic: (message) => {
           diagnostics.push(message);
         },
-      }).ask({ akuma: peer.allocated.id, prompt: "work", schema, signal: t.signal });
-      assert.equal(pluralResult.kind, "answered");
+      }).tell({ akuma: peer.allocated.id, prompt: "work", wait: true, signal: t.signal });
+      assert.ok(pluralResult.kind === "told" && pluralResult.outcome?.state === "done");
       const peerTell = await readTell(peer.allocated.paths, pluralResult.tellId);
       assert.ok(peerTell?.binding);
       assert.deepEqual(peerRecorded.signals(), [signal(peer.allocated.id, peerTell.binding.turnSequence)]);

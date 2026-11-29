@@ -23,7 +23,6 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   report: "none",
   surveil: "none",
   tell: "none",
-  ask: "none",
   settings: "none",
   nuke: "none",
   "debt.add": "none",

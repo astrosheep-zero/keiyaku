@@ -66,8 +66,6 @@ export type TurnRow = Readonly<{
   history_id: string | null;
   session_json: string | null;
   answer: string | null;
-  answer_json: string | null;
-  schema_json: string | null;
   initiator: string | null;
   diagnostic: string | null;
   completed_at: string | null;
@@ -157,19 +155,10 @@ function decodeTurnOutcome(row: TurnRow): TurnOutcome {
       ...(row.history_id === null ? {} : { historyId: row.history_id }),
       session: resumeCoordinate(parsed<unknown>(row.session_json)),
       answer: row.answer!,
-      ...(row.answer_json === null ? {} : { answerJson: row.answer_json }),
-    };
-  }
-  if (row.outcome === "invalid-output") {
-    return {
-      kind: "invalid-output",
-      diagnostic: row.diagnostic!,
-      answer: row.answer!,
-      ...(row.history_id === null ? {} : { historyId: row.history_id }),
-      ...(row.session_json === null ? {} : { session: resumeCoordinate(parsed<unknown>(row.session_json)) }),
     };
   }
   if (row.outcome === "canceled") return { kind: "canceled" };
+  // Historical invalid-output rows are failures with the original diagnostic.
   return { kind: "failed", diagnostic: row.diagnostic! };
 }
 
@@ -179,7 +168,6 @@ export function decodeTurnRow(row: TurnRow): TurnFact {
     sequence: row.sequence,
     bodySequence: row.body_sequence,
     startedAt: row.started_at,
-    ...(row.schema_json === null || row.schema_json === undefined ? {} : { schemaJson: row.schema_json }),
     ...(row.initiator == null ? {} : { initiator: row.initiator }),
   };
   if (row.outcome === null) return start;
@@ -441,12 +429,12 @@ export function markBodyHung(
 
 export function insertTurnStartFact(
   database: DatabaseSync,
-  input: Readonly<{ bodySequence: number; startedAt: string; call?: string; schemaJson?: string; initiator?: string }>,
+  input: Readonly<{ bodySequence: number; startedAt: string; call?: string; initiator?: string }>,
 ): TurnStartFact {
   const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('turn-start')").run().lastInsertRowid);
   database
     .prepare("INSERT INTO turns(sequence, body_sequence, started_at, schema_json, initiator) VALUES (?, ?, ?, ?, ?)")
-    .run(sequence, input.bodySequence, input.startedAt, input.schemaJson ?? null, input.initiator ?? null);
+    .run(sequence, input.bodySequence, input.startedAt, null, input.initiator ?? null);
   if (input.call !== undefined) {
     const callSequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('call')").run().lastInsertRowid);
     database
@@ -459,7 +447,6 @@ export function insertTurnStartFact(
     bodySequence: input.bodySequence,
     startedAt: input.startedAt,
     ...(input.initiator === undefined ? {} : { initiator: input.initiator }),
-    ...(input.schemaJson === undefined ? {} : { schemaJson: input.schemaJson }),
   };
 }
 
@@ -487,8 +474,7 @@ export function insertTurnEndFact(
 ): TurnEndFact & Readonly<{ bodySequence: number }> {
   const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('turn-end')").run().lastInsertRowid);
   const { outcome } = input;
-  const hasAnswer = outcome.kind === "answered" || outcome.kind === "invalid-output";
-  const session = hasAnswer ? outcome.session : undefined;
+  const answered = outcome.kind === "answered";
   const result = database
     .prepare(
       `UPDATE turns SET end_sequence = ?, outcome = ?, history_id = ?, session_json = ?,
@@ -498,11 +484,11 @@ export function insertTurnEndFact(
     .get(
       sequence,
       outcome.kind,
-      hasAnswer ? (outcome.historyId ?? null) : null,
-      session === undefined ? null : encodeResumeCoordinate(session),
-      hasAnswer ? outcome.answer : null,
-      outcome.kind === "answered" ? (outcome.answerJson ?? null) : null,
-      outcome.kind === "failed" || outcome.kind === "invalid-output" ? outcome.diagnostic : null,
+      answered ? (outcome.historyId ?? null) : null,
+      answered ? encodeResumeCoordinate(outcome.session) : null,
+      answered ? outcome.answer : null,
+      null,
+      outcome.kind === "failed" ? outcome.diagnostic : null,
       input.completedAt,
       input.turnSequence,
     );

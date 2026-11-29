@@ -37,7 +37,6 @@ import {
   readSoul,
   readSoulForTell,
   readTellAction,
-  readTellBodyEnd,
   recordReport,
   recordSurveillance,
   recordTell,
@@ -367,7 +366,7 @@ export class AkumaOwner {
     tellId: string = randomUUID(),
     recordedAt = new Date().toISOString(),
     runtime: TellWakeRuntime,
-    options: Readonly<{ schemaJson?: string; initiator?: string; signal?: AbortSignal }> = {},
+    options: Readonly<{ initiator?: string; signal?: AbortSignal }> = {},
   ): Promise<TellResult> {
     const admitted = await this.admitTell(body, { ...options, tellId, recordedAt });
     if (admitted.kind !== "recorded") throw akumaNotBornError(this.id);
@@ -380,30 +379,29 @@ export class AkumaOwner {
     options: Readonly<{
       tellId?: string;
       recordedAt?: string;
-      schemaJson?: string;
       initiator?: string;
       signal?: AbortSignal;
       interrupt?: boolean;
     }> = {},
   ): Promise<InterruptTellAdmission & Readonly<{ workdirUnavailable?: true }>> {
-    const { schemaJson, initiator, signal } = options;
+    const { initiator, signal } = options;
     const soul = await readSoulForTell(this.paths, signal);
     if (soul === null) return { kind: "not-born" };
     if (soul.id !== this.id) throw heartCorruptionError("Akuma soul does not match its coordinate");
-    const checkWorkdir = async () => {
-      const directory = await observeLaunchPath(soul.cwd);
-      signal?.throwIfAborted();
-      if (directory === "absent") return { cause: akumaWorkdirMissingError(this.id, soul.cwd) };
-      return directory === "present" ? undefined : directory;
-    };
-    let newTellStop = await checkWorkdir();
+    const directory = await observeLaunchPath(soul.cwd);
+    signal?.throwIfAborted();
+    const newTellStop =
+      directory === "absent"
+        ? { cause: akumaWorkdirMissingError(this.id, soul.cwd) }
+        : directory === "present"
+          ? undefined
+          : directory;
     const tell = {
       kind: "tell" as const,
       id: options.tellId ?? randomUUID(),
       body,
       recordedAt: options.recordedAt ?? new Date().toISOString(),
       ...(initiator === undefined ? {} : { initiator }),
-      ...(schemaJson === undefined ? {} : { schemaJson }),
     };
     const cancellation = signal === undefined ? {} : { signal };
     const admissionOptions = { ...cancellation, ...(newTellStop === undefined ? {} : { newTellStop }) };
@@ -411,18 +409,7 @@ export class AkumaOwner {
     const admission =
       options.interrupt === true
         ? await recordTell(paths, tell, { ...admissionOptions, interrupt: true })
-        : await recordTell(paths, tell, {
-            ...admissionOptions,
-            async observeRetirement(sequence) {
-              await waitForObservation({
-                ...cancellation,
-                observe: () => readTellBodyEnd(paths, sequence, signal),
-                complete: (ended) => ended,
-              });
-              newTellStop = await checkWorkdir();
-              return newTellStop;
-            },
-          });
+        : await recordTell(paths, tell, admissionOptions);
     return admission.kind === "recorded" && newTellStop !== undefined
       ? { ...admission, workdirUnavailable: true }
       : admission;
@@ -511,7 +498,6 @@ export class AkumaOwner {
     options: Readonly<{
       tellId?: string;
       recordedAt?: string;
-      schemaJson?: string;
       initiator?: string;
       signal?: AbortSignal;
       runtime: TellWakeRuntime;

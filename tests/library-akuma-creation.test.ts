@@ -152,7 +152,7 @@ test("malformed explicit callers refuse before allocation on public call and for
   assert.equal((await Akumas.of(world).list()).rows, undefined);
 });
 
-test("prompt-free spawn settles before immediate Ask and retains its native config", async (t) => {
+test("prompt-free spawn settles before immediate Tell and retains its native config", async (t) => {
   const { raw, world, configured } = await directCallFixture();
   const emptyPublicationBarrier = join(raw.path, "empty-publication-barrier");
   mkdirSync(emptyPublicationBarrier);
@@ -190,18 +190,16 @@ test("prompt-free spawn settles before immediate Ask and retains its native conf
       await pending.catch(() => undefined);
     }
     akumaId = result.akumaId;
-    const asked = await api.ask({
+    const told = await api.tell({
       akuma: result.akumaId,
-      prompt: "schema-call",
-      schema: { type: "object" },
+      prompt: "first input",
+      wait: true,
       signal: t.signal,
     });
     assert.equal(result.kind, "spawned");
-    assert.equal(asked.kind, "answered");
-    if (asked.kind !== "answered") assert.fail(JSON.stringify(asked));
-    assert.deepEqual(asked.answer, { ok: true });
+    assert.ok(told.kind === "told" && told.outcome?.state === "done", JSON.stringify(told));
     for await (const window of Akumas.of(world).akuma(result.akumaId).stream()) {
-      assert.deepEqual(window.rows.filter(row => row.kind === "tell").map(row => row.text), ["schema-call"]);
+      assert.deepEqual(window.rows.filter(row => row.kind === "tell").map(row => row.text), ["first input"]);
       assert.equal(window.rows.filter(row => row.kind === "turn").length, 1);
       assert.ok(!window.rows.some(row => row.kind === "call"));
       assert.ok(window.rows.find(row => row.kind === "outcome")?.outcome.kind === "answered");

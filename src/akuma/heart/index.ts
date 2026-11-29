@@ -1,4 +1,3 @@
-import { KeiyakuError } from "../../errors.js";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { akumaIdFromDirectoryName, parsePublicHistoryId, type AkumaPaths } from "../identity.js";
@@ -86,7 +85,6 @@ import {
   createHeartReader,
   isHeartAbsent,
   type HeartRead,
-  probeLeash,
   readSealFromLeash,
   recordPendingTell,
   withHeartTransaction,
@@ -369,7 +367,6 @@ function judgeExistingTell(inputs: TellAdmissionInputs, existing: TellFact): Tel
   const { heart, tell, body, pause, interrupt } = inputs;
   if (
     existing.body !== tell.body ||
-    existing.schemaJson !== tell.schemaJson ||
     existing.initiator !== tell.initiator ||
     (!interrupt && existing.recordedAt !== tell.recordedAt)
   )
@@ -384,47 +381,7 @@ function judgeExistingTell(inputs: TellAdmissionInputs, existing: TellFact): Tel
   };
 }
 
-type TellJudgment = InterruptTellAdmission | Readonly<{ kind: "retiring"; bodySequence: number }>;
-
-function hasTellControl(heart: DatabaseSync): boolean {
-  return pauseFact(heart) !== null || stopFact(heart) !== null;
-}
-
-function hasOnlyTerminalWork(heart: DatabaseSync, sequence: number): boolean {
-  return (
-    !hasPendingTell(heart) &&
-    latestTurnFactForBody(heart, sequence)?.end !== undefined &&
-    openTurnsForBody(heart, sequence).length === 0
-  );
-}
-
-function retiringPredecessor(heart: DatabaseSync, sequence: number): BodyFact {
-  const body = bodyFact(heart, sequence);
-  if (body === null || body.hung !== undefined || hasTellControl(heart))
-    throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
-  return body;
-}
-
-/** A free leash without the predecessor's own end is not retirement. */
-export async function readTellBodyEnd(paths: AkumaPaths, sequence: number, signal?: AbortSignal): Promise<boolean> {
-  signal?.throwIfAborted();
-  const leash = await probeLeash(paths);
-  const id = akumaIdFromDirectoryName(basename(paths.directory)).id;
-  return await withReadOnlyHeart(
-    paths,
-    (heart) => {
-      if (soulAt(heart, id) === null) throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
-      const body = retiringPredecessor(heart, sequence);
-      if (body.end !== undefined) return true;
-      if (leash === "free" || latestBodyFact(heart)?.sequence !== sequence || !hasOnlyTerminalWork(heart, sequence))
-        throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
-      return false;
-    },
-    signal,
-  );
-}
-
-function judgeNewTell(inputs: TellAdmissionInputs, mayWait: boolean): TellJudgment {
+function judgeNewTell(inputs: TellAdmissionInputs): InterruptTellAdmission {
   const { heart, tell, body, pause, interrupt } = inputs;
   if (interrupt) {
     if (body?.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
@@ -440,12 +397,6 @@ function judgeNewTell(inputs: TellAdmissionInputs, mayWait: boolean): TellJudgme
       });
     return { ...admitted, barrier };
   }
-  const running = body !== null && body.end === undefined && body.hung === undefined;
-  if (tell.schemaJson !== undefined && running) {
-    if (mayWait && !hasTellControl(heart) && hasOnlyTerminalWork(heart, body.sequence))
-      return { kind: "retiring", bodySequence: body.sequence };
-    throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
-  }
   return recordPendingTell(heart, tell);
 }
 
@@ -457,9 +408,6 @@ function soulAt(heart: DatabaseSync, id: Soul["id"]): Soul | null {
 
 type NewTellStop = Readonly<{ cause: unknown }>;
 type TellAdmissionOptions = Readonly<{ signal?: AbortSignal; newTellStop?: NewTellStop }>;
-type RetirementObservation = Readonly<{
-  observeRetirement?: (bodySequence: number) => Promise<NewTellStop | undefined>;
-}>;
 
 export function recordTell(
   paths: AkumaPaths,
@@ -469,41 +417,27 @@ export function recordTell(
 export function recordTell(
   paths: AkumaPaths,
   tell: TellInput,
-  options?: TellAdmissionOptions & RetirementObservation & Readonly<{ interrupt?: false }>,
+  options?: TellAdmissionOptions & Readonly<{ interrupt?: false }>,
 ): Promise<TellAdmission>;
 export async function recordTell(
   paths: AkumaPaths,
   tell: TellInput,
-  options: TellAdmissionOptions & RetirementObservation & Readonly<{ interrupt?: boolean }> = {},
-): Promise<TellAdmission | InterruptTellAdmission> {
+  options: TellAdmissionOptions & Readonly<{ interrupt?: boolean }> = {},
+): Promise<InterruptTellAdmission> {
   const interrupt = options.interrupt === true;
-  const { observeRetirement } = options;
-  const judge = (newTellStop: NewTellStop | undefined, predecessor?: number) =>
-    withHeartTransaction<TellJudgment>(
-      paths,
-      (heart) => {
-        if (soulAt(heart, akumaIdFromDirectoryName(basename(paths.directory)).id) === null) return { kind: "not-born" };
-        const existing = tellFact(heart, tell.id);
-        if (existing === null && newTellStop !== undefined) throw newTellStop.cause;
-        const body = latestBodyFact(heart);
-        const pause = interrupt ? pauseFact(heart) : null;
-        const inputs: TellAdmissionInputs = { heart, tell, body, pause, interrupt };
-        if (existing !== null) return judgeExistingTell(inputs, existing);
-        if (
-          predecessor !== undefined &&
-          (retiringPredecessor(heart, predecessor).end === undefined || body?.hung !== undefined)
-        )
-          throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
-        return judgeNewTell(inputs, predecessor === undefined && observeRetirement !== undefined);
-      },
-      options.signal,
-    );
-  const first = await judge(options.newTellStop);
-  if (first.kind !== "retiring") return first;
-  const newTellStop = await observeRetirement?.(first.bodySequence);
-  const final = await judge(newTellStop, first.bodySequence);
-  if (final.kind === "retiring") throw new KeiyakuError("internal", "Akuma is busy", { code: "akuma-busy" });
-  return final;
+  return await withHeartTransaction(
+    paths,
+    (heart) => {
+      if (soulAt(heart, akumaIdFromDirectoryName(basename(paths.directory)).id) === null) return { kind: "not-born" };
+      const existing = tellFact(heart, tell.id);
+      if (existing === null && options.newTellStop !== undefined) throw options.newTellStop.cause;
+      const body = latestBodyFact(heart);
+      const pause = interrupt ? pauseFact(heart) : null;
+      const inputs: TellAdmissionInputs = { heart, tell, body, pause, interrupt };
+      return existing === null ? judgeNewTell(inputs) : judgeExistingTell(inputs, existing);
+    },
+    options.signal,
+  );
 }
 
 export async function readSurveillants(paths: AkumaPaths, id: Soul["id"]) {
@@ -731,7 +665,7 @@ export async function cancelBodyTurns(
 
 export async function beginTurn(
   paths: AkumaPaths,
-  input: Readonly<{ bodySequence: number; startedAt: string; call?: string; schemaJson?: string; initiator?: string }>,
+  input: Readonly<{ bodySequence: number; startedAt: string; call?: string; initiator?: string }>,
 ): Promise<TurnStartFact> {
   return await withHeartTransaction(paths, (heart) => {
     if (pauseFact(heart)?.bodySequence === input.bodySequence) throw new BodyControlledError();

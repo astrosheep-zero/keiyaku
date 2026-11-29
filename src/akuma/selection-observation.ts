@@ -71,24 +71,6 @@ export type AkumaTellResult = TellFacts &
     | Readonly<{ kind: "failed"; undelivered?: true; errors: readonly [string, ...string[]] }>
   );
 
-export type AkumaAskObservation =
-  | Readonly<{ kind: "answered"; answer: z.output<ReturnType<typeof z.json>>; completedAt?: string }>
-  | Readonly<{ kind: "failed"; errors: readonly [string, ...string[]]; completedAt?: string }>
-  | Readonly<{ kind: "invalid-output"; diagnostic: string; answer: string; completedAt?: string }>
-  | Readonly<{ kind: "unanswered" }>
-  | Readonly<{ kind: "deadline" }>;
-export const akumaAskNormalResultSchema = z
-  .strictObject({
-    kind: z.enum(["answered", "unanswered", "deadline"]),
-    akumaId: akumaIdSchema,
-    tellId: z.string(),
-    answer: z.json().exactOptional(),
-    completedAt: z.string().exactOptional(),
-    warnings,
-  })
-  .readonly();
-export type AkumaAskResult = AkumaAskObservation & TellSubject;
-
 export type AkumaObservation = z.output<typeof akumaObservationSchema>;
 type WaitSubject = Readonly<{ akuma: AkumaId; lastActivityAt?: string; pending?: true }>;
 type PreviousTurn = Readonly<{ last?: SettledTurn }>;
@@ -109,7 +91,7 @@ export type AkumaWaitItem =
   | (WaitSubject & PreviousTurn & Readonly<{ state: "unavailable"; reason?: string }>)
   | Readonly<{ akuma: AkumaId; state: "missing" }>;
 
-export function tellCaveats(receipt: TellSettlement) {
+function tellCaveats(receipt: TellSettlement) {
   const { wake, interruption } = receipt;
   const errors =
     wake.kind === "failed"

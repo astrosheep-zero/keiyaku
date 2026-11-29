@@ -353,8 +353,6 @@ export function createOpencodeProvider(
     },
     ...providerLifecycle(async (input, custody) => {
       admit(input.options);
-      if (input.schemaJson !== undefined)
-        throw new Error("OpenCode v2 does not expose native structured answer schemas");
       const resumeID = input.session.kind === "resume" ? sessionId(input.session.coordinate) : undefined;
       const runtime = await openRuntime({
         execution,

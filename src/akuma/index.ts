@@ -4,7 +4,6 @@ export type { AkumaNameCatalog, AkumaNameCatalogInput, AkumaNameCatalogRow } fro
 export { type KillAdmission } from "./akuma-errors.js";
 export { Akuma } from "./akuma-instance.js";
 export type {
-  AkumaAskOptions,
   AkumaHistoryOptions,
   AkumaHostOptions,
   AkumaWaitOptions,
@@ -21,5 +20,4 @@ export type { SurveillanceAudience } from "./heart/facts.js";
 export type { AkumaHistoryPageOptions } from "./akuma-owner.js";
 export type { AkumaId } from "./identity.js";
 export type { ActivityHistory, ActivityRow } from "./projection.js";
-export type { JsonSchema, JsonSchemaDocument } from "./schema.js";
-export type { AkumaAskObservation, AkumaAskResult, AkumaTellResult } from "./selection-observation.js";
+export type { AkumaTellResult } from "./selection-observation.js";

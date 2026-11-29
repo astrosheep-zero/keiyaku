@@ -96,14 +96,6 @@ function claudeQueryOptions(
               : { type: "preset", preset: "claude_code", append: instructions },
         }),
     ...(resume === undefined ? {} : { resume }),
-    ...(input.schemaJson === undefined
-      ? {}
-      : {
-          outputFormat: {
-            type: "json_schema" as const,
-            schema: JSON.parse(input.schemaJson) as Record<string, unknown>,
-          },
-        }),
   };
 }
 

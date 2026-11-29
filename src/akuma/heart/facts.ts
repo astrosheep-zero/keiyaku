@@ -68,17 +68,9 @@ export type TurnOutcome =
       historyId?: string;
       session: ResumeCoordinate;
       answer: string;
-      answerJson?: string;
     }>
   | Readonly<{ kind: "canceled" }>
-  | Readonly<{ kind: "failed"; diagnostic: string }>
-  | Readonly<{
-      kind: "invalid-output";
-      diagnostic: string;
-      answer: string;
-      historyId?: string;
-      session?: ResumeCoordinate;
-    }>;
+  | Readonly<{ kind: "failed"; diagnostic: string }>;
 
 export type TurnStartFact = Readonly<{
   kind: "turn-start";
@@ -86,7 +78,6 @@ export type TurnStartFact = Readonly<{
   bodySequence: number;
   startedAt: string;
   initiator?: string;
-  schemaJson?: string;
 }>;
 
 export type TurnEndFact = Readonly<{
@@ -167,7 +158,6 @@ export type TellFact = Readonly<{
   id: string;
   body: string;
   initiator?: string;
-  schemaJson?: string;
   recordedAt: string;
   state: "pending" | "told";
   deliveries: readonly TellDelivery[];

@@ -175,37 +175,35 @@ test("live Tell confirms exact steering, not a binding, receipt, or answer", { t
   }
 });
 
-test("queued schema Tells occupy dedicated Turns in admission order", async (context) => {
-  const root = temporaryDirectory(context, "keiyaku-launch-schema-queue-");
+test("queued Tells launch together in admission order", async (context) => {
+  const root = temporaryDirectory(context, "keiyaku-launch-queue-");
   const { allocated } = await bornWorld(root, "b0000002");
   const at = "2026-08-08T00:00:00.000Z";
-  const schema = '{"type":"object"}';
-  for (const [id, schemaJson] of [["first", undefined], ["schema", schema], ["last", undefined]] as const) {
+  for (const id of ["first", "second", "last"]) {
     await recordTell(allocated.paths, {
       kind: "tell",
       id,
       body: id,
       recordedAt: at,
-      ...(schemaJson === undefined ? {} : { schemaJson }),
     });
   }
-  const inputs: [readonly string[], string | undefined][] = [];
+  const inputs: string[][] = [];
   const drive = (input: DriveInput) => createProviderAttempt(input.signal, async (custody) => {
     const ids = input.launchTells.map((tell) => tell.id);
-    inputs.push([ids, input.schemaJson]);
+    inputs.push(ids);
     custody.own({ closed: Promise.resolve(), async abort() {}, async forceDispose() {} });
     return {
       admission: { fence: ids.join("-") },
       events: {
         async *[Symbol.asyncIterator]() {
-          yield { type: "session" as const, coordinate: { sessionId: "schema-session" } };
+          yield { type: "session" as const, coordinate: { sessionId: "queue-session" } };
         },
       },
       completion: Promise.resolve({ kind: "answered" as const, answer: '{}' }),
     };
   });
   await driveAkumaBody({ paths: allocated.paths }, { ...fixtureAdapter(drive), resume: drive });
-  assert.deepEqual(inputs, [[["first"], undefined], [["schema"], schema], [["last"], undefined]]);
+  assert.deepEqual(inputs, [["first", "second", "last"]]);
   assert.deepEqual((await readHeart(allocated.paths)).pending, []);
 });
 

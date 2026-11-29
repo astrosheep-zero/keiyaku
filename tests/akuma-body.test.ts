@@ -273,7 +273,6 @@ function adapter(
     starts: Array<
       Readonly<{
         launchTells: readonly Readonly<{ id: string; text: string }>[];
-        schemaJson?: string;
         options: ProviderOptions;
         session: "fresh" | string;
       }>
@@ -288,7 +287,6 @@ function adapter(
     if (sessionId !== "fresh") assert.ok(sessionId);
     input.starts.push({
       launchTells: call.launchTells,
-      ...(call.schemaJson === undefined ? {} : { schemaJson: call.schemaJson }),
       options: call.options,
       session: sessionId,
     });

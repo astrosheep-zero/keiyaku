@@ -93,12 +93,8 @@ or facade integration stage. Their absence or failure neither alters birth nor
 creates an additional public result arm; [plugins.md](plugins.md) owns their
 process-local lifetime and diagnostics. Public selection observations explicitly
 participate in identified-outcome observation, while association reads and
-roster expansion do not. Wait and ask deliver identified outcome observation
-in the observing process from the concrete result they return. Wait uses its
-compact final native evidence; ask carries exact input-bound evidence alongside
-its private live observation. Neither retains an alternate full-status answer
-merely to discard it later. Bounded spawn
-answer observation stays with the submitting observer. Composition never
+roster expansion do not. Wait uses its compact final native evidence; Tell and
+bounded spawn use exact input-bound evidence in the observing process. Composition never
 rereads later state to infer the identity of an earlier observed answer. Ordinary creation answers omit routine stage inventories and repeated input.
 A later integration or observation failure retains the born child, exact admitted
 input, confirmed association evidence, and ordered diagnostics. Required stops
@@ -118,11 +114,7 @@ judgment. A prompt-free spawn invents no input or Turn. A child made durable bef
 is retained as partial creation, not clean birth. Explicit SDK answer observation
 instead watches the first Tell's text answer without withdrawing its admission
 at the deadline. Akuma execution owns admission and submission; Library composes
-Dispatch and Alias facts. Structured input is a separate Ask after birth; its
-admission follows a successful prompt-free spawn only after its empty birth Body
-has settled cleanly asleep. An immediate Ask or Tell therefore does not contend
-with its own birth; concurrent input follows ordinary Tell queueing and schema
-admission rules.
+Dispatch and Alias facts.
 
 After a successful spawn or fork has made its new Akuma durable, and outside that
 birth transaction, one best-effort inactive-retention sweep may follow. It can
@@ -134,7 +126,7 @@ revalidation preserves a pending Tell observed before removal; Tell admission
 takes no shared custody with retention, so an admission immediately after that
 read is a best-effort boundary, not an atomic guarantee. Only an in-flight
 sweep is coalesced, so a later successful birth can sweep again. List, status,
-history, wait, tell, ask, and every other observation path never run it.
+history, wait, tell, and every other observation path never run it.
 
 ## Address, Selection, And Listing
 
@@ -180,15 +172,12 @@ Latest-answer selection keeps the actual answered Turn coordinate beside its ful
 answer from the same retained observation; a later report, failed or cancelled
 Turn cannot replace it. Composition never searches again to infer that coordinate.
 Selection defers Tell admission and optional observation to the
-[native Akuma owner](akuma-public.md). `ask` requires a JSON Schema document and
-observes the parsed JSON answer bound to that admission; `wait` observes existing
-Akuma-wide work. Ask alone distinguishes invalid output; text observation reports it as
-failure with the same diagnostic. Schema belongs only to ask. Bounds and
-cancellation after admission stop observation, not admission.
+[native Akuma owner](akuma-public.md). Wait observes existing Akuma-wide work.
+Bounds and cancellation after admission stop observation, not admission.
 
 Ordinary input without native live submission waits for natural Turn completion
 and drains in another Turn of the same Body. Failure retains unrelated pending
-input for a later ordinary wake. Interrupt on tell or ask durably admits the
+input for a later ordinary wake. Interrupt on Tell durably admits the
 Tell with a request for the current Body to yield, then observes completion
 before waking a successor. If completion is not proven, the Tell remains
 admitted and recoverable. Kill stops its exact Body without launching recovery.
@@ -196,7 +185,7 @@ admitted and recoverable. Kill stops its exact Body without launching recovery.
 Input-bound observation without its own outcome returns unanswered when execution
 stops, retaining admission. A sleeping Akuma with pending input keeps waiting
 unless its invocation witnessed a failed launch or observation reaches its bound.
-Tell and ask address one Akuma directly. Wait accepts a
+Tell addresses one Akuma directly. Wait accepts a
 caller-selected batch; kill accepts exactly one Akuma selector, which may expand
 through a glob to several Akumas.
 Cancellation before admission preserves the native reason unchanged. After
@@ -221,10 +210,9 @@ or Debt detail; compaction never removes stopped life, pending input, concurrent
 failure or unknown observation.
 Akuma wait refuses Contract selectors: Contract journal change observation belongs
 to the Contract product.
-Tell and kill return their primary evidence; ask returns its input-bound observation.
-An observed Tell retains its exact outcome alongside admission rather than changing
-the meaning of admission according to its observation. Ask preserves its native
-answer judgment even when an independently witnessed launch caveat accompanies it.
+Tell and kill return their primary evidence.
+An observed Tell retains its exact outcome alongside admission without changing
+what admission means.
 
 `Akumas.list` is one bounded recent-activity roster observation and preserves
 the owner's membership, semantic order, and observed extent; it does not count

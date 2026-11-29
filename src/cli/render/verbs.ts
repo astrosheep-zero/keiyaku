@@ -10,7 +10,7 @@ import {
 } from "../../library/keiyaku-verbs.js";
 import { KeiyakuError, failureReceipt, type FailureReceipt } from "../../library/outcome.js";
 import { akumaWaitMemberText, historyText, killResultText, snapshotText, tellText } from "./akuma-activity.js";
-import { renderCallText, renderForkText, renderKillText, renderAskText } from "./akuma.js";
+import { renderCallText, renderForkText, renderKillText } from "./akuma.js";
 import { renderAkumaNameCatalogue, renderContractCatalogue } from "./catalog.js";
 import { renderAkumaBoard } from "./kanshi-akuma.js";
 import { renderContractResult, type ContractResultName } from "./contract.js";
@@ -28,7 +28,7 @@ import { renderWhoami } from "./whoami.js";
 export type RenderVerbContext = TextRenderContext &
   Readonly<{ alias?: string; disposition?: VerbDisposition; failure?: FailureReceipt }>;
 
-export function aliasSelector(selector: string | undefined): string | undefined {
+function aliasSelector(selector: string | undefined): string | undefined {
   return selector?.startsWith("@") === true ? selector : undefined;
 }
 
@@ -202,17 +202,6 @@ function renderKill(input: VerbInput<"kill">, value: VerbOutput<"kill">): string
   return renderKillText(value, aliasSelector(input.selector));
 }
 
-function renderAkumaInput(
-  name: "ask" | "tell",
-  input: VerbInput<"ask" | "tell">,
-  result: VerbOutput<"ask" | "tell">,
-): string {
-  const alias = aliasSelector(input.akuma);
-  return name === "tell"
-    ? tellText(result as VerbOutput<"tell">, alias)
-    : renderAskText(result as VerbOutput<"ask">, alias);
-}
-
 function spawnPresentation(input: VerbInput<"spawn">) {
   return { showCwd: input.workdir !== undefined };
 }
@@ -301,8 +290,7 @@ export function renderVerb<K extends VerbName>(
     case "fork":
       return renderForkText(value as VerbOutput<"fork">, input as VerbInput<"fork">);
     case "tell":
-    case "ask":
-      return renderAkumaInput(name, input as VerbInput<"ask" | "tell">, value as VerbOutput<"ask" | "tell">);
+      return tellText(value as VerbOutput<"tell">, aliasSelector((input as VerbInput<"tell">).akuma));
     case "kill":
       return renderKill(input as VerbInput<"kill">, value as VerbOutput<"kill">);
     case "wait":

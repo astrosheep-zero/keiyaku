@@ -31,5 +31,5 @@ Other MCP clients can launch the standalone server over stdio, for example:
   }
 }
 
-Exposure applies to the whole server where supported by the client. The client timeout is independent of Keiyaku timeout; ask, wait, or verify may need longer.
+Exposure applies to the whole server where supported by the client. The client timeout is independent of Keiyaku timeout; wait or verify may need longer.
 `;

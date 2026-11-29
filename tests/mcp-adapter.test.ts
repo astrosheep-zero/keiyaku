@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -24,7 +23,7 @@ import { modelCoordinates, modelInputSchema as mcpInputSchema, modelJsonSchema, 
 import { Keiyaku } from "../src/library/keiyaku.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../src/cli/render/terminal.js";
-import { Akumas, Keis, Repo, World } from "../src/index.js";
+import { Keis, Repo, World } from "../src/index.js";
 import { beginTurn, endTurn, finishBodyIfIdle, readSoul } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import { bornBody, bornLineageAkuma } from "./support/akuma-fixtures.js";
@@ -282,14 +281,8 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
     assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
   }
-  for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const) {
-    assert.equal(validator(name)({ ...args, repo: cwd }).valid, true, name);
-    const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });
-    assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
-    assert.match(JSON.stringify(result.content), /repo/u, name);
-    assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
-  }
   for (const [name, args] of [
+    ["tell", { akuma: "@worker", prompt: "work" }],
     ["show", { selector: "debt/example-12345678" }],
     ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
     ["history", { selector: "@worker" }], ["history", { selector: "aku/worker/12345678" }],
@@ -299,7 +292,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.equal(validator(name)({ ...args, cwd: missing, repo: cwd }).valid, true, name);
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing, repo: cwd } });
     assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);
-    assert.match(JSON.stringify(result.content), /repo has no consumer/u, `${name} ${JSON.stringify(args)}`);
+    assert.match(JSON.stringify(result.content), name === "tell" ? /Unrecognized key:.*repo/u : /repo has no consumer/u, name);
     assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
   }
   for (const selector of ["@worker", "aku/worker/12345678", "aku/worker/*", "kei/example"]) {
@@ -465,15 +458,11 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
   assert.ok(JSON.stringify(terminal.content).includes(`canceled turn/${turn.sequence}`));
 });
 
-test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and Ask", async (t) => {
-  const root = await World.at(temporaryDirectory(t, "mcp-spawn-ask-"));
-  const home = temporaryDirectory(t, "mcp-spawn-ask-home-");
+test("MCP reports a returned partial Spawn, then carries native Tell and Wait", async (t) => {
+  const root = await World.at(temporaryDirectory(t, "mcp-spawn-tell-"));
+  const home = temporaryDirectory(t, "mcp-spawn-tell-home-");
   const environment = { HOME: root, USERPROFILE: root, KEIYAKU_HOME: home };
   installHostAcpFixture(root);
-  const agent = join(root, "host-acp.mjs");
-  const source = readFileSync(agent, "utf8");
-  assert.ok(source.includes('text: "acp-answer"'));
-  writeFileSync(agent, source.replace('text: "acp-answer"', `text: ${JSON.stringify('{"ok":true}')}`));
   mkdirSync(join(root, ".keiyaku", "akuma"), { recursive: true });
   const authority = join(root, ".keiyaku", "akuma", "alias.json");
   writeFileSync(authority, "malformed Alias authority\n");
@@ -501,18 +490,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell, Wait, and 
     const member = modelOutputSchemas.wait.parse(waited.structuredContent).members[0];
     assert.ok(member?.state === "done");
     assert.equal(member.akuma, value.akumaId);
-    assert.equal(member.answer, '{"ok":true}');
-
-    const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
-    const result = await client.callTool({
-      name: "ask",
-      arguments: { akuma: value.akumaId, prompt: "structured", schema, timeout: "30s" },
-    });
-    assert.equal(result.isError, false);
-    const answer = result.structuredContent as { kind: string; answer?: unknown };
-    assert.equal(answer.kind, "answered");
-    assert.deepEqual(answer.answer, { ok: true });
-    assert.equal((await Akumas.of(root).akuma(value.akumaId).wait({ timeoutMs: 30_000 })).reason, "completed");
+    assert.equal(member.answer, "acp-answer");
     operationFailed = false;
   } finally {
     try {

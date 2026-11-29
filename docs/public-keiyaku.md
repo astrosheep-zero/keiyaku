@@ -84,8 +84,7 @@ and the selected mode supplies presentation context without becoming authority.
 Invocation Spawn confirms birth and any first input's submission. Ordinary
 Tell acknowledges durable admission; explicit Tell observation has a caller
 bound and follows only that input's retained Turn. Unbounded observation of
-existing work belongs to Wait. Kill confirms selected stops; Ask admits
-structured input and observes its exact answer.
+existing work belongs to Wait. Kill confirms selected stops.
 Standalone Akuma and Akumas SDK observation and hosting remain independent
 capabilities, not invocation conveniences.
 

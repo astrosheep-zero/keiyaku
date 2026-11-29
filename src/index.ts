@@ -30,8 +30,6 @@ export type {
   AkumaCaller,
   ActivityHistory,
   AkumaId,
-  AkumaAskOptions,
-  AkumaAskResult,
   AkumaHistoryOptions,
   AkumaHistoryPageOptions,
   SurveillanceAudience,
@@ -47,10 +45,9 @@ export type {
   AkumaTellResult,
   AkumaNameCatalog,
   AkumaNameCatalogInput,
-  JsonSchema,
   KillEvidence,
 } from "./akuma/index.js";
-export type { AskObserver } from "./akuma/akuma-selection-execution.js";
+export type { TellObserver } from "./akuma/akuma-selection-execution.js";
 export type { LiveStatusObservation } from "./akuma/akuma-observe.js";
 export type { SpawnWaitObserver } from "./library/akuma-creation.js";
 export type { ContractId, ContractState } from "./core/facts/types.js";
@@ -73,7 +70,6 @@ export type {
   AkumaAddressInput,
   AkumaNamesInput,
   AkumaAliasesInput,
-  AkumaAskInput,
   AkumaHistoryInput,
   AkumaHistoryResult,
   AkumaKillInput,

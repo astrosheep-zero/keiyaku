@@ -87,7 +87,6 @@ export const INTEGRATION_TEST_FILES = [
   "tests/akuma-runtime-instructions.test.ts",
   "tests/akuma-runtime-native.test.ts",
   "tests/akuma-runtime-opencode.test.ts",
-  "tests/akuma-schema.test.ts",
   "tests/akuma-stream.test.ts",
   "tests/akuma-turn-wait.test.ts",
   "tests/ambient-result-schemas.test.ts",

@@ -310,6 +310,4 @@ independent receipts without changing that reason.
 Ephemeral progress is separate from the final answer. It may expose confirmed
 admission before trailing work settles, but observer failure, gaps, or absence
 cannot affect execution, custody, cancellation, admission, or cleanup. Only the
-final owner answer adjudicates the invocation's conclusion. An exact input-bound
-Ask answer retains precedence over historical wake failure; that failure remains
-diagnostic recovery evidence rather than changing the answered judgment.
+final owner answer adjudicates the invocation's conclusion.

@@ -19,8 +19,6 @@ type AkumaCommandSpec = Readonly<{
 const SET_SELECTORS = '(<aku/...> | @name | <kei/...> | "aku/<name-pattern>/<hex-pattern>")...';
 const SET_DETAILS =
   "Globs contain * and use lowercase hex digits or * in the suffix. --repo requires at least one Contract (kei/...) selector.";
-const SCHEMA_DETAILS =
-  "--schema supplies a JSON Schema answer contract to the provider; on observation the CLI parses JSON but does not independently validate schema conformance.";
 
 const AKUMA_COMMAND_SPECS = {
   report: {
@@ -82,14 +80,6 @@ const AKUMA_COMMAND_SPECS = {
       "--interrupt admits the Tell and asks current work to yield; the Tell remains admitted even if yielding cannot be confirmed.",
       "Returns durable admission without waiting for provider submission. --wait observes this Tell's exact outcome up to the supplied bound; use wait for unbounded observation.",
     ].join("\n"),
-  },
-  ask: {
-    arity: 1,
-    stdin: true,
-    flags: { schema: "value", wait: "value", interrupt: "boolean", json: "boolean" },
-    usage: "ask <aku/...|@name> --schema <file> [--wait <duration>] [--interrupt] (<prompt> | -)",
-    purpose: "Ask an Akuma for a JSON answer.",
-    details: `${SCHEMA_DETAILS}\n--wait is an observation deadline; omitted is unbounded. --interrupt admits input with a request for current work to yield. Give the prompt as one argument, or - for stdin.`,
   },
   history: {
     arity: 1,
@@ -242,7 +232,7 @@ function parseHistory(
 }
 
 function parseAddressed(
-  action: Exclude<AkumaAction, "spawn" | "tell" | "ask" | "report">,
+  action: Exclude<AkumaAction, "spawn" | "tell" | "report">,
   rawSelectors: readonly string[],
   flags: Readonly<Record<string, FlagValue>>,
   output: "text" | "json",
@@ -263,7 +253,7 @@ function parseAddressed(
 }
 
 function parsePrompted(
-  action: "spawn" | "tell" | "ask",
+  action: "spawn" | "tell",
   positionals: readonly string[],
   stdin: boolean,
   fail: (message: string) => never,
@@ -286,28 +276,17 @@ function parsePrompted(
 }
 
 function parseTell(
-  action: "tell" | "ask",
   flags: Readonly<Record<string, FlagValue>>,
   subject: string,
   prompt: AkumaPromptSource,
-  fail: (message: string) => never,
-): Extract<PendingRequest, { name: "tell" | "ask" }> {
-  const output = flags.json === true ? "json" : "text";
+  output: "text" | "json",
+): Extract<PendingRequest, { name: "tell" }> {
   const input = {
     akuma: subject,
     ...(flags.interrupt === true ? { interrupt: true } : {}),
   };
-  if (action === "tell") {
-    const wait = typeof flags.wait === "string" ? flags.wait : undefined;
-    return { name: action, input: { ...input, ...(wait === undefined ? {} : { wait }) }, acquire: { prompt }, output };
-  }
-  const wait = flags.wait === undefined ? undefined : stringFlag(flags.wait, "--wait requires a duration", fail);
-  return {
-    name: action,
-    input: { ...input, ...(wait === undefined ? {} : { timeout: wait }) },
-    acquire: { prompt, schema: stringFlag(flags.schema, "ask requires --schema <file>", fail) },
-    output,
-  };
+  const wait = typeof flags.wait === "string" ? flags.wait : undefined;
+  return { name: "tell", input: { ...input, ...(wait === undefined ? {} : { wait }) }, acquire: { prompt }, output };
 }
 
 function parseSpawn(
@@ -362,11 +341,11 @@ export function parseAkumaCommand(argv: readonly string[]): CliRequest {
   const { flags, positionals, stdin } = scanArgs(argv, scanSpec(action, spec), fail);
   const output = flags.json === true ? ("json" as const) : ("text" as const);
   if (action === "report") return parseReport(positionals, stdin !== undefined, output, fail);
-  if (action === "spawn" || action === "tell" || action === "ask") {
+  if (action === "spawn" || action === "tell") {
     const parsed = parsePrompted(action, positionals, stdin !== undefined, fail);
     return action === "spawn"
       ? parseSpawn(flags, parsed.subject, parsed.prompt, output, fail)
-      : parseTell(action, flags, parsed.subject, parsed.prompt!, fail);
+      : parseTell(flags, parsed.subject, parsed.prompt!, output);
   }
   if (spec.arity === "one-or-more" ? positionals.length === 0 : positionals.length !== spec.arity) {
     if (positionals.length === 0)

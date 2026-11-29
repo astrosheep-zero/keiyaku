@@ -15,6 +15,7 @@ import {
   cancelBodyTurns,
   HeldAkumaLeash,
   activitySlice,
+  drainPendingTells,
   readHeart,
   readTell,
   readTellAction,
@@ -93,7 +94,7 @@ async function legacyFixture(version: 29 | 30 | 31 | 32, wal: boolean, prepare?:
       .prepare(
         `INSERT INTO turns (sequence, body_sequence, started_at, initiator, end_sequence, outcome,
       history_id, session_json, answer, answer_json, schema_json, diagnostic, completed_at) VALUES
-      (1, 1, ?, 'Alice', 5, 'answered', 'old-answer', '{"sessionId":"old-native"}', '{"ok":true}', '{"ok":true}', '{"type":"object"}', NULL, ?),
+      (1, 1, ?, 'Alice', 5, 'answered', 'old-answer', '{"sessionId":"old-native"}', '{ "ok": true }', '{"ok":true}', '{"type":"object"}', NULL, ?),
       (6, 1, ?, 'Bob', 8, 'failed', NULL, NULL, NULL, NULL, NULL, 'Body put-down with open bound Turns', ?),
       (9, 1, ?, NULL, 10, 'invalid-output', NULL, NULL, 'not JSON', NULL, '{"type":"object"}', 'invalid JSON', ?),
       (11, 2, ?, 'Carol', NULL, NULL, NULL, NULL, NULL, NULL, '{"type":"object"}', NULL, NULL)`,
@@ -103,7 +104,8 @@ async function legacyFixture(version: 29 | 30 | 31 | 32, wal: boolean, prepare?:
     database.prepare("INSERT INTO activity VALUES (3, 1, ?, ?)").run('{"type":"note","text":"retained"}', at);
     database
       .prepare(
-        "INSERT INTO tells VALUES ('told', 4, 'delivered', 'Alice', NULL, ?), ('pending', 7, 'keep me', 'Carol', NULL, ?)",
+        `INSERT INTO tells VALUES ('told', 4, 'delivered', 'Alice', NULL, ?),
+          ('pending', 7, 'keep me', 'Carol', '{"type":"object"}', ?)`,
       )
       .run(at, at);
     database.prepare("INSERT INTO tell_bindings VALUES (1, 'told', 1, ?), (2, 'pending', 11, ?)").run(at, at);
@@ -287,9 +289,17 @@ test("v31 readers preserve retained WAL; a Tell write converts without losing hi
     assert.deepEqual(custodyBytes(paths), original);
     await recordTellReceipt(paths, { evidence: "exact", tellId: "also-mapped", kind: "follow-up", receivedAt: later });
     assert.deepEqual(
-      (await readHeart(paths)).pending.map(({ id }) => id),
-      ["pending", "bound-only"],
+      drainPendingTells((await readHeart(paths)).pending).map(({ id, body }) => [id, body]),
+      [["pending", "keep me"], ["bound-only", "not submitted"]],
     );
+    const owner = new AkumaOwner(id, root);
+    assert.deepEqual(await owner.history({ id: "turn/9" }), {
+      kind: "exact",
+      outcome: { state: "failed", turn: "turn/9", at, reason: "invalid JSON" },
+    });
+    assert.deepEqual((await readTurn(paths, 1))?.end?.outcome, {
+      kind: "answered", historyId: "old-answer", session: { sessionId: "old-native" }, answer: '{ "ok": true }',
+    });
     assert.deepEqual(retainedHistory(paths.heart, true), { ...before, version: 33 });
     await withReadOnlyHeart(paths, (db) => {
       const rows = db.prepare("SELECT * FROM tell_terminal_receipts ORDER BY tell_id, kind").all();
@@ -343,8 +353,8 @@ test("v31 readers preserve retained WAL; a Tell write converts without losing hi
   }
 });
 
-test("addressed Tell, Ask and Kill reach their first real admission on v31", async () => {
-  for (const verb of ["Tell", "Ask", "Kill", "Kill glob"] as const) {
+test("addressed Tell and Kill reach their first real admission on v31", async () => {
+  for (const verb of ["Tell", "Tell interrupt", "Kill", "Kill glob"] as const) {
     let frozenDirectory: string | undefined;
     const { root, id, paths, close } = await legacyFixture(31, true, (db) => {
       db.exec("DELETE FROM control WHERE kind = 'stop'");
@@ -382,11 +392,12 @@ test("addressed Tell, Ask and Kill reach their first real admission on v31", asy
         }
       } else {
         const alias = parseAkumaAlias("@legacy");
-        if (verb === "Ask") await moveAlias({ world: root, alias, akumaId: id });
-        const input = { akuma: verb === "Ask" ? alias : id, prompt: `first ${verb}`, timeoutMs: 0 };
+        const interrupt = verb === "Tell interrupt";
+        if (interrupt) await moveAlias({ world: root, alias, akumaId: id });
+        const input = { akuma: interrupt ? alias : id, prompt: `first ${verb}`, timeoutMs: 0, wait: true };
         if (frozenDirectory !== undefined) {
           const original = custodyBytes(paths);
-          await assert.rejects(api.tell({ ...input, wait: true }), (error: unknown) => {
+          await assert.rejects(api.tell(input), (error: unknown) => {
             assert.ok(error instanceof KeiyakuError);
             assert.deepEqual(error.frozenWorkdir, { id, cwd: frozenDirectory });
             return true;
@@ -395,10 +406,7 @@ test("addressed Tell, Ask and Kill reach their first real admission on v31", asy
           assert.deepEqual(custodyBytes(paths), original);
           mkdirSync(frozenDirectory);
         }
-        const receipt =
-          verb === "Tell"
-            ? await api.tell({ ...input, wait: true })
-            : await api.ask({ ...input, schema: {}, interrupt: true });
+        const receipt = await api.tell({ ...input, interrupt });
         assert.ok("tellId" in receipt && receipt.tellId);
         assert.ok(
           (await readHeart(paths)).pending.some((tell) => tell.id === receipt.tellId && tell.body === input.prompt),

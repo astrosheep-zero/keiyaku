@@ -7,17 +7,10 @@ import { AkumaOwner, historyInputSchemas, type AkumaHistoryResult } from "../aku
 export type { AkumaHistoryResult } from "../akuma/akuma-owner.js";
 import { durationSchema, validateTellObservation, validateAkumaInput } from "../akuma/call-input.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
-import {
-  executeAskAkuma,
-  executeKillAkuma,
-  executeTellAkuma,
-  type AskObserver,
-} from "../akuma/akuma-selection-execution.js";
+import { executeKillAkuma, executeTellAkuma, type TellObserver } from "../akuma/akuma-selection-execution.js";
 import { executeWaitAkuma } from "../akuma/akuma-wait.js";
 import type { AkumaStatus } from "../akuma/akuma.js";
-import { canonicalDocument, type JsonSchemaDocument } from "../akuma/schema.js";
 import type {
-  AkumaAskResult,
   AkumaKillResult,
   AkumaObservation,
   AkumaTellResult,
@@ -43,14 +36,12 @@ export type AkumaTellInput = Omit<AkumaAddressInput, "repo"> &
     prompt: string;
     wait?: boolean;
     timeoutMs?: number;
-    observe?: AskObserver;
+    observe?: TellObserver;
     interrupt?: boolean;
     initiator?: string;
     signal?: AbortSignal;
   }>;
-export type AkumaAskInput = Omit<AkumaTellInput, "wait"> & Readonly<{ schema: JsonSchemaDocument }>;
 export type {
-  AkumaAskResult,
   AkumaKillResult,
   AkumaObservation,
   AkumaTellResult,
@@ -210,7 +201,6 @@ export async function tellAkuma(
 ): Promise<AkumaTellResult> {
   const values = requireInput(input, "Akumas.tell input");
   for (const key of Object.keys(values)) {
-    if (key === "schema") throw new KeiyakuError("invalid-input", "Akumas.tell does not accept schema; use Akumas.ask");
     if (
       !["path", "akuma", "prompt", "interrupt", "initiator", "signal", "wait", "timeoutMs", "observe"].includes(key)
     ) {
@@ -244,51 +234,6 @@ export async function tellAkuma(
         async () => await executeTellAkuma(execution),
       )
     : await executeTellAkuma(execution);
-}
-
-export async function askAkuma(
-  input: AkumaAskInput & Readonly<{ path: WorldRoot }>,
-  spawn: BodyLauncher,
-  reportDiagnostic: (message: string) => void = stderrPluginDiagnostic,
-): Promise<AkumaAskResult> {
-  const values = requireInput(input, "Akumas.ask input", [
-    "path",
-    "akuma",
-    "prompt",
-    "timeoutMs",
-    "schema",
-    "interrupt",
-    "initiator",
-    "signal",
-    "observe",
-  ]);
-  if (typeof values.prompt !== "string") throw new KeiyakuError("invalid-input", "prompt must be a string");
-  timeout(values.timeoutMs);
-  if (values.interrupt !== undefined && typeof values.interrupt !== "boolean")
-    throw new KeiyakuError("invalid-input", "interrupt must be a boolean");
-  const schema = canonicalDocument(input.schema);
-  const callerSignal = optionalSignal(values.signal);
-  const addressed = await addressAkuma(addressInput(values), true);
-  return await withAkumaWaitDeferrals(
-    { world: addressed.path, reportDiagnostic },
-    { akumaIds: [addressed.id] },
-    callerSignal,
-    async () => {
-      return await executeAskAkuma({
-        spawn,
-        path: addressed.path,
-        id: addressed.id,
-        outcomeObserved: outcomePluginObserver({ world: addressed.path, reportDiagnostic }),
-        body: input.prompt,
-        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-        schemaJson: schema.jsonText,
-        ...(input.interrupt === true ? { interrupt: true } : {}),
-        ...(input.initiator === undefined ? {} : { initiator: input.initiator }),
-        ...(input.observe === undefined ? {} : { onObserve: input.observe }),
-        ...(callerSignal === undefined ? {} : { signal: callerSignal }),
-      });
-    },
-  );
 }
 
 export async function historyAkuma(

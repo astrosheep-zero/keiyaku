@@ -1857,19 +1857,6 @@ function fakeCodex(
   };
 }
 
-function fakeQuery(messages: readonly SDKMessage[], prompt?: AsyncIterable<unknown>): Query {
-  return (async function* () {
-    if (prompt !== undefined) {
-      void (async () => {
-        for await (const _message of prompt) {
-          /* pull the streaming input concurrently */
-        }
-      })();
-    }
-    for (const message of messages) yield message;
-  })() as unknown as Query;
-}
-
 function deferred<T>() {
   const { promise: promise, resolve, reject } = promiseBarrier<T>();
   return { promise, resolve, reject };
@@ -1965,41 +1952,6 @@ function controlledClaude() {
     end,
   };
 }
-
-test("Claude maps provider-neutral schema JSON to outputFormat json_schema", async () => {
-  let seen: Record<string, unknown> | undefined;
-  const provider = createClaudeProvider(async () => ({
-    query(input) {
-      seen = input.options as Record<string, unknown> | undefined;
-      return fakeQuery(
-        [
-          { type: "system", subtype: "init", session_id: "session-schema" } as unknown as SDKMessage,
-          {
-            type: "assistant",
-            uuid: "assistant-schema",
-            session_id: "session-schema",
-            parent_tool_use_id: null,
-            message: { content: [{ type: "text", text: '{"ok":true}' }] },
-          } as unknown as SDKMessage,
-          {
-            type: "result",
-            subtype: "success",
-            session_id: "session-schema",
-            result: '{"ok":true}',
-          } as unknown as SDKMessage,
-        ],
-        input.prompt as AsyncIterable<unknown>,
-      );
-    },
-  }));
-  const schemaJson = '{"type":"object","properties":{"ok":{"type":"boolean"}}}';
-  const drive = await provider.start(freshInput("structured", { cwd: "/work", schemaJson })).result;
-  await drive.completion;
-  assert.deepEqual(seen?.outputFormat, {
-    type: "json_schema",
-    schema: { type: "object", properties: { ok: { type: "boolean" } } },
-  });
-});
 
 test("Claude settles the Turn before its Query tail fails retirement", { timeout: 5_000 }, async (context) => {
   const late = deferred<void>();

@@ -906,7 +906,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         ]),
         any("body-host.ts", ["AkumaHost", "AkumaHostScope"]),
         any("akuma/index.ts"),
-        types("akuma/akuma-selection-execution.ts", ["AskObserver"]),
+        types("akuma/akuma-selection-execution.ts", ["TellObserver"]),
         types("akuma/akuma-observe.ts", ["LiveStatusObservation"]),
         types("akuma/call-initial-tell.ts", ["TellResult"]),
         types("library/akuma-creation.ts", ["SpawnWaitObserver"]),

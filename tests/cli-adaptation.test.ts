@@ -1,24 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { Akumas } from "../src/index.js";
-import { readHeart, probeLeash } from "../src/akuma/heart/index.js";
-import { pathsForAkumaId } from "../src/akuma/identity.js";
 import test from "node:test";
 import { Kei, Keis, Repo, World } from "../src/index.js";
 import { main } from "../src/cli/main.js";
 import { captureOutput, cliJson, runCli } from "./support/cli-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
 import { accepted } from "./support/library-verbs.js";
-import { installHostAcpFixture } from "./support/acp-host-fixture.js";
-import {
-  cleanupSpawnCapableFixtureForTest,
-  installAkumaBodyPidReceipt,
-  temporaryDirectory,
-  waitForCondition,
-  waitForPidReceiptExit,
-} from "./support/process.js";
+import { temporaryDirectory } from "./support/process.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -86,37 +75,12 @@ test("show preserves native absence", async (t) => {
   assert.deepEqual(json.value, { kind: "missing", id: "kei/missing" });
 });
 
-test("CLI ask returns the exact parsed JSON on stdout", { timeout: 60_000 }, async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-cli-tell-"));
-  const home = temporaryDirectory(t, "keiyaku-cli-tell-home-");
-  const world = await World.at(root);
-  installHostAcpFixture(world);
-  const agent = join(world, "host-acp.mjs");
-  const answer = '{"ok":true}';
-  writeFileSync(agent, readFileSync(agent, "utf8").replace('text: "acp-answer"', `text: ${JSON.stringify(answer)}`));
-  const schema = join(world, "answer.json");
-  writeFileSync(schema, JSON.stringify({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] }));
-  const receipt = join(root, "body-pids");
-  const restore = installAkumaBodyPidReceipt(receipt);
-  let operationFailed = true;
-  try {
-    const born = await Akumas.of(world).spawn({ akumaName: "acp-worker", cwd: world, home, bare: true });
-    const paths = pathsForAkumaId(world, born.akumaId);
-    await waitForCondition("ordinary birth Body settlement", async () =>
-      (await readHeart(paths)).latestBody?.end === "exited" && (await probeLeash(paths)) === "free",
-    );
-    await waitForPidReceiptExit(receipt, 60_000, { requireBirth: true });
-    const runtime = { environment: { KEIYAKU_HOME: home }, signal: t.signal };
-    const printed = await runCli(["-C", root, "ask", born.akumaId, "--schema", schema, "prompt"], runtime);
-    assert.equal(printed.exit, 0, printed.stderr);
-    assert.equal(printed.stdout, answer, "one exact JSON serialization, without a newline");
-    assert.match(printed.stderr, new RegExp(`^✓ answered ${born.akumaId}\\n  input `, "u"));
-    assert.equal(printed.stderr.trimEnd().split("\n").length, 2, "non-TTY Ask emits only final facts");
-    operationFailed = false;
-  } finally {
-    try {
-      await cleanupSpawnCapableFixtureForTest(t, { fixturePath: root, pidReceiptPath: receipt, timeoutMs: 60_000, operationFailed });
-    } finally { restore(); }
-  }
+test("CLI refuses ask as an unknown command before establishing a World", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-cli-unknown-");
+  const result = await captureOutput(() => main(["-C", root, "ask", "@worker", "prompt", "--json"]));
+  assert.equal(result.exit, 64);
+  const refusal = JSON.parse(result.stdout) as { disposition: string; diagnostic: string };
+  assert.equal(refusal.disposition, "usage");
+  assert.equal(refusal.diagnostic, "unknown command: ask");
+  assert.equal(existsSync(join(root, ".keiyaku")), false);
 });
-

@@ -107,7 +107,7 @@ repository; a World without one has no Dispatch authority.
 Retention is a best-effort maintenance pass triggered only after a successful
 spawn or fork has made its new Akuma durable. It runs outside the birth
 transaction and never changes, rolls back, or replaces that birth result. List,
-status, history, wait, tell, ask, and every other observation path never retire
+status, history, wait, tell, and every other observation path never retire
 bytes. One sweep removes only recognized per-entry custody, never signals or
 kills an execution process, and a candidate failure never affects another
 candidate or the operation that triggered the pass. Without a later successful

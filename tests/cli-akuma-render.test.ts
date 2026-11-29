@@ -11,17 +11,11 @@ import {
   tellText,
   waitText,
 } from "../src/cli/render/akuma-activity.js";
-import {
-  askResultText,
-  renderKillText,
-  renderAskText,
-} from "../src/cli/render/akuma.js";
-import { askRawAnswer } from "../src/cli/render/akuma-activity.js";
+import { renderKillText } from "../src/cli/render/akuma.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import type { AkumaObservation, AkumaTellResult, AkumaWaitItem } from "../src/akuma/selection-observation.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import { contractId } from "../src/core/facts/types.js";
-import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import {
   answeredOutcome,
@@ -99,42 +93,6 @@ test("wait keeps a separately labeled older conclusion and its full exact answer
   assert.equal(text.split("\n").slice(2).map(line => line.slice(4)).join("\n"), answer);
   const other = parseAkumaId("aku/worker/abcd0113").id;
   assert.doesNotMatch(waitText({ kind: "akuma", reason: "deadline", results: [member, { akuma: other, state: "idle" }] }, { alias: "@scout" }), /@scout/u);
-});
-
-test("final Ask facts preserve exact native outcomes and historical wake failure", () => {
-  const subject = { akumaId: SPECIMEN_ID, tellId: "tell/answer" };
-  const answered = {
-    ...subject,
-    kind: "answered" as const,
-    answer: { ok: true },
-    warnings: ["wake failed: launch refused; log /work/wake.log"],
-  };
-  const final = renderAskText(answered, "@worker");
-  for (const fact of [
-    "✓ answered",
-    SPECIMEN_ID,
-    "@worker",
-    subject.tellId,
-    "launch refused",
-    "/work/wake.log",
-    JSON.stringify(answered.answer),
-  ])
-    assert.ok(final.includes(fact), final);
-  assert.equal(
-    classifyVerb("ask", { kind: "returned", value: answered }),
-    "accepted",
-  );
-  for (const kind of ["deadline", "unanswered"] as const) {
-    const result = { ...subject, kind };
-    assert.match(askResultText(result, undefined), new RegExp(kind, "u"));
-    assert.equal(askRawAnswer(result), undefined);
-  }
-  const invalid = { ...subject, kind: "invalid-output" as const, diagnostic: "not JSON", answer: "broken\n  evidence" };
-  assert.equal(askRawAnswer(invalid), undefined);
-  assert.match(
-    askResultText(invalid, undefined),
-    /invalid-output[\s\S]*not JSON[\s\S]*invalid answer[\s\S]*broken\n    evidence/u,
-  );
 });
 
 /**

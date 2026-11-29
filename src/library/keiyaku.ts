@@ -19,7 +19,6 @@ import { Kanshi, type KanshiRegionSelection } from "../kanshi/index.js";
 import { Akumas, spawnAkumaAt } from "./akumas.js";
 import { observeNamedAddress, resolveNamedAddress } from "./address.js";
 import { waitInvocation } from "./keiyaku-wait.js";
-import type { AskObserver } from "../akuma/akuma-selection-execution.js";
 import { deliveryOwner } from "./keiyaku-attribution.js";
 import { surveilAkuma } from "./selection.js";
 import { akumaCallerFromEnvironment } from "./keiyaku-identity.js";
@@ -47,9 +46,6 @@ export type KeiyakuFor = Readonly<{
 
 type ParsedInput<K extends VerbName> = z.output<(typeof verbs)[K]["input"]>;
 type EmptyVerb = { [K in VerbName]: {} extends VerbInput<K> ? K : never }[VerbName];
-
-/** Invocation composition captures caller coordinates, never ambient process state. */
-type VerbRequest = { [K in VerbName]: Readonly<{ name: K; input: ParsedInput<K> }> }[VerbName];
 
 type ExecutionControls<K extends VerbName> = KeiyakuRunOptions &
   Readonly<{ observe?: (event: VerbProgress<K>) => void }>;
@@ -253,22 +249,7 @@ export class Keiyaku {
         ...(initiator === undefined ? {} : { initiator }),
       });
     },
-    tell: (input, controls) => this.#tell({ name: "tell", input }, executionSignal(controls)),
-    ask: (input, controls) =>
-      this.#tell(
-        { name: "ask", input },
-        {
-          ...executionSignal(controls),
-          ...(controls.observe === undefined
-            ? {}
-            : {
-                observe: {
-                  admitted: (tell, id) => controls.observe?.({ kind: "admitted", tell, id }),
-                  observe: (observation) => controls.observe?.({ kind: "live", observation }),
-                },
-              }),
-        },
-      ),
+    tell: (input, controls) => this.#tell(input, executionSignal(controls)),
     surveil: async ({ akuma, off }, controls) => {
       const owner = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
       if (owner === undefined) throw usageError("surveillance requires an attributable invocation owner");
@@ -439,7 +420,6 @@ export class Keiyaku {
   spawn = this.#verb("spawn");
   fork = this.#verb("fork");
   tell = this.#verb("tell");
-  ask = this.#verb("ask");
   surveil = this.#verb("surveil");
   kill = this.#verb("kill");
   wait = this.#verb("wait");
@@ -529,34 +509,13 @@ export class Keiyaku {
     return { at, akumas: Akumas.of(at.world) };
   }
 
-  #tell(request: Extract<VerbRequest, { name: "tell" }>, controls: KeiyakuRunOptions): Promise<VerbOutput<"tell">>;
-  #tell(
-    request: Extract<VerbRequest, { name: "ask" }>,
-    controls: KeiyakuRunOptions & Readonly<{ observe?: AskObserver }>,
-  ): Promise<VerbOutput<"ask">>;
-  async #tell(
-    request: Extract<VerbRequest, { name: "tell" | "ask" }>,
-    controls: KeiyakuRunOptions & Readonly<{ observe?: AskObserver }>,
-  ) {
+  async #tell({ wait, ...input }: ParsedInput<"tell">, controls: KeiyakuRunOptions) {
     const { akumas } = await this.#akumas("none");
     const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
-    const common = {
-      ...controls,
-      prompt: request.input.prompt,
-      ...(initiator === undefined ? {} : { initiator }),
-    };
-    if (request.name === "ask") {
-      const { prompt: _prompt, timeout, ...input } = request.input;
-      return akumas.ask({
-        ...input,
-        ...common,
-        ...(timeout === undefined ? {} : { timeoutMs: observationTimeout(timeout) }),
-      });
-    }
-    const { prompt: _prompt, wait, ...input } = request.input;
     return akumas.tell({
       ...input,
-      ...common,
+      ...controls,
+      ...(initiator === undefined ? {} : { initiator }),
       ...(wait === undefined ? {} : { wait: true, timeoutMs: observationTimeout(wait) }),
     });
   }

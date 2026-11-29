@@ -292,7 +292,7 @@ test("wait accepts mixed selector families while kill takes one Akuma selector",
   assert.throws(() => command(["kill", "kei/example", "aku/work*/12*"]), /kill accepts one Akuma selector/u);
 });
 
-test("tell admits text without observation and ask requires a schema document", () => {
+test("tell admits text with or without bounded observation", () => {
   assert.deepEqual(command(["tell", "@worker", "continue"]), {
     name: "tell",
     input: { akuma: "@worker" },
@@ -304,18 +304,6 @@ test("tell admits text without observation and ask requires a schema document", 
     acquire: { prompt: { kind: "argument", value: "continue" } }, output: "text",
   });
   assert.throws(() => command(["tell", "@worker", "--wait"]), /requires a value/u);
-  assert.deepEqual(command(["ask", "aku/worker/1234abcd", "--schema", "answer.json", "--wait", "5m", "continue"]), {
-    name: "ask",
-    input: { akuma: "aku/worker/1234abcd", timeout: "5m" },
-    acquire: { schema: "answer.json", prompt: { kind: "argument", value: "continue" } },
-    output: "text",
-  });
-  assert.deepEqual(command(["ask", "@worker", "--schema", "answer.json", "-"]), {
-    name: "ask", input: { akuma: "@worker" },
-    acquire: { prompt: { kind: "stdin" }, schema: "answer.json" }, output: "text",
-  });
-  assert.throws(() => parseArgv(["ask", "@worker", "continue"]), CliUsageError);
-
   assert.throws(() => parseArgv(["tell", "@worker"]), /requires a prompt/u);
 });
 

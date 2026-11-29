@@ -30,17 +30,14 @@ function assertPublishedOutput(name: string, value: unknown) {
 
 test("discovery is bounded and runtime admission remains strict", () => {
   const tools = describeModelTools();
-  assert.equal(tools.length, 25);
-  const ask = tools.find((tool) => tool.name === "ask")!;
-  assert.deepEqual(ask.inputSchema.properties?.schema, { type: "object", description: "Answer JSON Schema." });
-  assert.equal(ask.outputSchema?.$defs, undefined);
+  assert.equal(tools.length, 24);
   const wait = tools.find((tool) => tool.name === "wait")!;
   assert.equal(wait.outputSchema?.$defs, undefined);
   const size = (key: "description" | "inputSchema" | "outputSchema") => tools.reduce((sum, tool) => {
     const value = tool[key];
     return sum + (value === undefined ? 0 : Buffer.byteLength(key === "description" ? String(value) : JSON.stringify(value)));
   }, 0);
-  assert.equal(tools.filter((tool) => tool.outputSchema !== undefined).length, 8);
+  assert.equal(tools.filter((tool) => tool.outputSchema !== undefined).length, 7);
   assert.equal(published("ls").outputSchema, undefined);
   assert.ok(size("outputSchema") < 4000);
   assert.ok(size("description") + size("inputSchema") + size("outputSchema") < 16000);
@@ -61,7 +58,6 @@ test("all routing projections validate and retain selected diagnostic facts", ()
     verify: { kind: "accepted", contractId: "kei/example", snapshot: hash, verdict: "satisfied", checks: [{ index: 1, requirement: "check", admission: "admitted", status: "satisfied" }], placement: { placed: false, reason: "prerequisites-unsatisfied", expected: hash, observed: null, blockedBy: [{ contractId: "kei/other", state: "active" }] }, continuation: { stopped: [{ contractId: "kei/other", reason: "physical-lag", diagnostic: "offline" }] } },
     spawn: { kind: "spawned", akumaId: id, cwd: "/tmp", answerState: "answered", answer: "unused", completedAt: "now" },
     fork: { kind: "forked", childAkumaId: id },
-    ask: { kind: "answered", akumaId: id, tellId: "tell", answer: { arbitrary: [null, 3] } },
     wait: { kind: "wait", members: [{ contract: "kei/example", state: "waiting", gates: [{ gate: "reviewed", current: "missing" }] }, { akuma: id, state: "running", events: [{ id: 2, text: "working" }] }, { akuma: "aku/worker/deadbeef", state: "running", events: { reason: "offline" } }] },
     status: { kind: "contract", id: "kei/example", phase: "bound", worktreeState: "clean", gates: [{ gate: "reviewed", current: "missing" }], gateDetails: [{ gate: "reviewed", requirement: "gate:reviewed", current: { kind: "missing" } }], blockedBy: [{ contractId: "kei/other", state: "active" }], akumas: [{ id, aliases: ["@worker"] }] },
     "debt.add": { kind: "accepted", id: "debt/example-12345678" },
@@ -124,20 +120,15 @@ test("compact status and wait preserve readable operational details", () => {
   for (const line of [...(c.details ?? []), ...(a.details ?? []), ...(member.details ?? [])]) assert.doesNotMatch(line, /\{"/u);
 });
 
-test("spawn and ask publish compact flat native outputs", () => {
+test("spawn publishes a compact flat native receipt", () => {
   const spawn = published("spawn").outputSchema;
-  const ask = published("ask").outputSchema;
-  assert.ok(spawn && ask);
-  assert.ok(Buffer.byteLength(JSON.stringify(spawn)) + Buffer.byteLength(JSON.stringify(ask)) < 2700);
+  assert.ok(spawn);
   assert.equal(spawn.type, "object");
-  assert.equal(ask.type, "object");
   assert.equal(spawn.anyOf, undefined);
-  assert.equal(ask.anyOf, undefined);
   assertPublishedOutput("spawn", {
     kind: "failed", akumaId: "aku/worker/feeda111", cwd: "/tmp",
     errors: ["dispatch failed (conflict): kei/example"],
   });
-  assertPublishedOutput("ask", { kind: "answered", akumaId: "aku/worker/feeda111", tellId: "tell", answer: { ok: true } });
 });
 
 test("publication removes output validator noise while keeping domain ranges, maps, and literal data", () => {

@@ -85,7 +85,7 @@ owner's judgment, and returns the owner result or an edge-level usage refusal.
 | nuke | Call the named root `nuke` operation for the invocation World. | A missing or mismatched confirmation is refused before deletion; success is the World-owned receipt. |
 | debt | Delegate to the separate Debt command surface. | Debt owns Debt judgment and result semantics. |
 | wait | Adapt caller-selected Contracts and Akumas to the invocation-owned wait composition, with group-wide completion and an optional observation bound. | Preserve ordered native member states and any witnessed progress report without judging completion at the edge. |
-| spawn, fork, tell, ask, history, kill | Delegate selection and plural operations to `Akumas`; a resolved single-Akuma lifecycle handle remains `Akuma`. | Akuma owns identity, life, answers, and recovery. |
+| spawn, fork, tell, history, kill | Delegate selection and plural operations to `Akumas`; a resolved single-Akuma lifecycle handle remains `Akuma`. | Akuma owns identity, life, answers, and recovery. |
 
 Bind target selection, including the omitted-target default and fork
 inheritance, is owned by [public-api.md](public-api.md); the edge only adapts
@@ -161,15 +161,12 @@ belongs to the independent native Akumas surface. Absent or ambiguous identity,
 and caller scoping on a Contract, Debt, or akumaName catalogue, refuse at the
 usage boundary rather than returning a misleading empty list.
 
-The ask edge acquires a required JSON Schema from a caller-selected file and
-passes its document to the public Akuma surface. Schema acquisition failures are
-usage or input failures. Ask returns parsed JSON; tell and spawn admit text only.
 Spawn keeps its native creation and submission judgment. Ordinary Tell reports
 admission; observing that input requires an explicit bound. Kill returns native
-stop evidence. Wait observes existing work, with or without a caller bound; Ask
-observes its exact structured answer. Deadlines bound observation only.
+stop evidence. Wait observes existing work, with or without a caller bound.
+Deadlines bound observation only.
 
-Spawn, fork, tell, ask, and surveillance use the invocation facet's existing
+Spawn, fork, tell, and surveillance use the invocation facet's existing
 opaque delivery attribution. Selection reads no notification artifact or
 membership. Creation and input allow omitted attribution; a surveillance change
 requires that invocation's own Owner and cannot name a substitute. Producers

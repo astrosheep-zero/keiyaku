@@ -60,8 +60,8 @@ CLI or a stdio server.
 
 Workers use ordinary detached execution, with no per-session Akuma host.
 Cancelling a tool observation or closing Pi does not kill admitted work. Spawn
-and tell return admission; wait observes existing work and ask observes its
-exact structured answer. There is no MCP request timeout around native calls.
+and tell return admission; bounded tell observes its exact Turn and wait observes
+existing work. There is no MCP request timeout around native calls.
 
 ## Verification
 

@@ -148,18 +148,8 @@ a Tell or launches recovery. A durable resume
 promise with no adapter resume capability refuses without starting fresh, deleting
 the promise, or creating a recovery machine. There is no public resume verb.
 
-Schema remains a Tell input property and does not invent another recovery
-authority. A schema Tell is answered by a Turn dedicated to that Tell; ordinary
-input waits outside that Turn. Drain groups ordinary Tells only until the next
-schema Tell.
-
 A committed terminal Turn is observable immediately; it does not settle its
-Body. When only the retirement of that exact Body prevents ordinary admission,
-the caller observes its end outside Heart write custody, then admission judges
-fresh authority, including the frozen directory. Genuine active work, a conflicting control, or unsafe custody
-must not be mistaken for retirement. Admission waiting is cancellable and leaves
-no input or wake before admission. It does not change ordinary queueing or the
-explicit interrupt handoff.
+Body or prevent ordinary input admission.
 
 Interrupt atomically admits the Tell with a request for the current Body to
 yield. The predecessor never receives the protected input, and normal session
@@ -184,7 +174,7 @@ completed interruption does not prove successor submission. Known hung refuses
 fresh interrupt admission. Neither an observation bound nor caller cancellation
 creates a lifecycle fact or retracts admission. Bounded Tell observation and
 owned interrupt observation retire their own wake observation without stopping
-the admitted work. Ask keeps its own answer and custody judgment.
+the admitted work.
 
 Kill similarly requires explicit settlement of the exact stopped Body before it
 can record a witness. A Body that is already explicitly settled without a kill

@@ -23,7 +23,7 @@ async function bindDraftReceipt(world: () => Promise<string>, markdown: string) 
 }
 
 export async function acquireContractRequest(
-  request: Exclude<PendingRequest, { name: "spawn" | "tell" | "ask" | "report" }>,
+  request: Exclude<PendingRequest, { name: "spawn" | "tell" | "report" }>,
   runtime: CliRuntime,
 ): Promise<VerbRequest> {
   const bytes = await runtime.readStdin();

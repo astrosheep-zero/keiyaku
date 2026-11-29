@@ -174,9 +174,8 @@ latest session.
 
 Additional system instructions use native durable instruction context and remain
 part of native resume and fork. The adapter does not pretend that this facility
-replaces the native system prompt. A requested replacement or native structured
-answer facility that the installed protocol cannot supply refuses explicitly;
-no option is silently discarded or translated into an invented native promise.
+replaces the native system prompt. A requested replacement that the installed
+protocol cannot supply refuses explicitly.
 
 ## Narration And Admission
 
@@ -326,12 +325,9 @@ supplied values nor fabricates absent ones, and the admitted result stays
 immutable. Admitting a mapping is not native acceptance: the adapter confirms
 the native selection before the first prompt.
 
-Option admission happens once before identity allocation. Prompt and
-structured-answer changes apply only when the provider begins a new Turn,
-never as live-tell mutation. Persisted records are not rewritten during option
-admission. An adapter whose protocol has no separate structured-answer channel
-carries the admitted schema in the Turn prompt instead of discarding it, while
-an adapter that cannot honor an admitted option refuses explicitly.
+Option admission happens once before identity allocation and does not rewrite
+persisted records. An adapter that cannot honor an admitted option refuses
+explicitly.
 Where an agent offers session configuration selectors, the adapter applies
 admitted model and effort choices before the first prompt of each new or
 resumed native session. Missing choices and unconfirmed selections fail that

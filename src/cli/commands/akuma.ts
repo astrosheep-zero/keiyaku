@@ -2,31 +2,13 @@ export { renderAkumaHelp } from "./akuma-grammar.js";
 import type { AkumaPromptSource } from "./akuma-grammar.js";
 import type { PendingRequest, VerbRequest } from "../parse.js";
 import { CliUsageError, isBlankInput } from "../usage.js";
-import { readFile } from "node:fs/promises";
-import { canonicalDocument } from "../../akuma/schema.js";
 import { classifyVerb } from "../../library/keiyaku-verbs.js";
-import type { AskProgress } from "../../akuma/akuma-selection-execution.js";
-import { StatusLine } from "../render/status-line.js";
-import type { AkumaId } from "../../akuma/identity.js";
-import { type CliOutcome, displayContext, writeCliStream, writeJson, writeStdout } from "../streams.js";
+import { type CliOutcome, displayContext, writeJson, writeStdout } from "../streams.js";
 import type { CliRuntime } from "../runtime.js";
-import { askRawAnswer } from "../render/akuma-activity.js";
-import { askFrame, askResultText } from "../render/akuma.js";
-import { aliasSelector, renderVerb } from "../render/verbs.js";
-
-async function schemaFromFile(path: string) {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-    return canonicalDocument(parsed).json;
-  } catch (error) {
-    throw new CliUsageError(
-      `cannot read JSON Schema file ${path}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
+import { renderVerb } from "../render/verbs.js";
 
 async function promptBody(
-  action: "spawn" | "tell" | "ask" | "report",
+  action: "spawn" | "tell" | "report",
   prompt: AkumaPromptSource,
   runtime: CliRuntime,
 ): Promise<string> {
@@ -37,20 +19,14 @@ async function promptBody(
 }
 
 export async function acquireAkumaRequest(
-  request: Extract<PendingRequest, { name: "spawn" | "tell" | "ask" | "report" }>,
+  request: Extract<PendingRequest, { name: "spawn" | "tell" | "report" }>,
   runtime: CliRuntime,
-): Promise<VerbRequest<"spawn" | "tell" | "ask" | "report">> {
+): Promise<VerbRequest<"spawn" | "tell" | "report">> {
   const prompt =
     request.acquire.prompt === undefined ? undefined : await promptBody(request.name, request.acquire.prompt, runtime);
   if (request.name === "report") return { name: "report", input: { text: prompt! }, output: request.output };
   if (request.name === "tell")
     return { name: "tell", input: { ...request.input, prompt: prompt! }, output: request.output };
-  if (request.name === "ask")
-    return {
-      name: "ask",
-      input: { ...request.input, schema: await schemaFromFile(request.acquire.schema), prompt: prompt! },
-      output: request.output,
-    };
   const parsed = {
     ...request.input,
     ...(prompt === undefined ? {} : { prompt }),
@@ -61,43 +37,6 @@ export async function acquireAkumaRequest(
 function emitAnswer(body: string, exact: boolean): void {
   if (exact) process.stdout.write(body);
   else writeStdout(body);
-}
-
-export async function runAsk(request: VerbRequest<"ask">, runtime: CliRuntime): Promise<CliOutcome> {
-  const { input, output } = request;
-  const stderr = process.stderr;
-  const stdout = process.stdout;
-  const alias = aliasSelector(input.akuma);
-  const status = output === "text" ? new StatusLine(stderr) : undefined;
-  let admittedId: AkumaId | undefined;
-  const observe =
-    status === undefined
-      ? undefined
-      : (event: AskProgress): void => {
-          if (event.kind === "admitted") admittedId = event.id;
-          const id = admittedId;
-          if (id === undefined) return;
-          const observed = event.kind === "live" ? event.observation.status : undefined;
-          status.show((elapsed) => askFrame(elapsed, id, alias, observed));
-        };
-  try {
-    const run = {
-      signal: runtime.signal,
-      ...(observe === undefined ? {} : { observe }),
-    };
-    const result = await runtime.facet.run("ask", request.input, run);
-    status?.finish();
-    const completion = { kind: "returned" as const, value: result };
-    if (output === "json") writeJson(result);
-    else {
-      writeCliStream(stderr, askResultText(result, alias));
-      const answer = askRawAnswer(result);
-      if (answer !== undefined) stdout.write(answer);
-    }
-    return classifyVerb(request.name, completion);
-  } finally {
-    status?.finish();
-  }
 }
 
 export async function runAkumaHistory(request: VerbRequest<"history">, runtime: CliRuntime): Promise<CliOutcome> {

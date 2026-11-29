@@ -172,7 +172,6 @@ async function admitTurn(
       ...(input.runtimeInstructions === undefined
         ? {}
         : { additionalContext: { keiyaku_execution: { kind: "application", value: input.runtimeInstructions } } }),
-      ...(input.schemaJson === undefined ? {} : { outputSchema: JSON.parse(input.schemaJson) as unknown }),
     }),
   );
 }

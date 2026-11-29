@@ -62,6 +62,10 @@ provider native resume promise when granted. A later Body resumes only that prom
 never reconstructs a broken native session or treats a missing session as a
 resume claim. An answered Turn may retain an exact provider fork point; failure,
 cancellation, and an answer without such a point remain non-forkable.
+Retained structured-answer failures remain failures with their original
+diagnostic. Historical structured input drains as ordinary text, and historical
+successful answers retain their original text and fork evidence. Observation
+never rewrites those facts.
 
 Activity is bounded retained provider narration, not a raw payload log or a
 recovery authority. An explicit progress report is instead an Akuma-owned
@@ -253,8 +257,8 @@ Body nor projection supplies a competing event interpretation. Validation of
 retained activity preserves historical acceptance and never manufactures
 execution, resume, fork, or recovery evidence.
 
-Heart owns durable fact decoding and conditional judgments. Addressed Tell, Ask,
-and Kill may carry a proved need for supported conversion to their native
+Heart owns durable fact decoding and conditional judgments. Addressed Tell and Kill
+may carry a proved need for supported conversion to their native
 admission without treating it as proof of birth. Addressing itself never
 converts the Heart or interprets unsupported facts. Provider owns native
 execution evidence; [akuma-provider.md](akuma-provider.md) defines its boundary.

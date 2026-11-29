@@ -129,13 +129,12 @@ async function answered(root: string, akumaName: string, suffix: string) {
 }
 
 test(
-  "facade ask admits, parses JSON, and addresses an alias through the World-bound face",
+  "facade Tell observes the exact text answer through an alias",
   { timeout: 15_000 },
   async (t) => {
-    const root = fixtureRoot(t, "keiyaku-facade-ask-");
+    const root = fixtureRoot(t, "keiyaku-facade-tell-");
     const source = await bornWorld(root, "00000009");
     await moveAlias({ world: root, alias: parseAkumaAlias("@worker"), akumaId: source.allocated.id });
-    const schema = { type: "object", properties: { ok: { type: "boolean" } } };
     const bodies: Promise<unknown>[] = [];
     const spawn = fixtureLauncher(
       bodies,
@@ -146,50 +145,29 @@ test(
     try {
       // This is an answer/admission test, not a deadline test. Let the test runner
       // bound and cancel a hang without racing loaded CI against a one-second observation.
-      const result = await akumasWithLauncher(root, spawn).ask({
+      const result = await akumasWithLauncher(root, spawn).tell({
         akuma: "@worker",
         prompt: "continue",
         signal: t.signal,
-        schema,
+        wait: true,
       });
       assert.equal(result.akumaId, source.allocated.id);
       assert.equal((await readTell(source.allocated.paths, result.tellId))?.body, "continue");
-      assert.equal(result.kind, "answered");
-      if (result.kind !== "answered") throw new Error("expected answer");
-      assert.deepEqual(result.answer, { ok: true });
-      await assert.rejects(
-        Akumas.of(root).tell({ akuma: "@worker", prompt: "no schema", schema } as never),
-        /use Akumas.ask/u,
-      );
+      assert.ok(result.kind === "told" && result.outcome?.state === "done");
+      assert.equal(result.outcome.answer, '{"ok":true}');
     } finally {
       await settleFixtureBodies(bodies);
     }
   },
 );
 
-test("facade ask refuses path selection and invalid timeout before addressing", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-ask-refusal-");
-  assert.throws(
-    () => Akumas.of(root).ask({ path: root, akuma: "aku/worker/00000001", prompt: "x", timeoutMs: 0 } as never),
-    /does not accept path/u,
-  );
-  await assert.rejects(
-    () => Akumas.of(root).ask({ akuma: "aku/worker/00000001", prompt: "x", schema: {}, timeoutMs: -1 }),
-    /timeoutMs must be a nonnegative finite millisecond duration/u,
-  );
-  await assert.rejects(
-    () => Akumas.of(root).ask({ akuma: "aku/worker/00000001", prompt: "x", extra: true } as never),
-    /Akumas\.ask input has unknown field: extra/u,
-  );
-});
-
 test(
-  "ask holds its requester resource before admission through exact observation and JSON parsing",
+  "observed Tell holds its requester resource from before admission through exact observation",
   { timeout: 15_000 },
   async (t) => {
-    const world = await World.at(fixtureRoot(t, "keiyaku-ask-scope-"));
+    const world = await World.at(fixtureRoot(t, "keiyaku-tell-scope-"));
     const source = await bornWorld(world, "0def0004");
-    const output = join(world, "ask-trace.jsonl");
+    const output = join(world, "tell-trace.jsonl");
     const trace = (): unknown[][] =>
       readFileSync(output, "utf8")
         .trim()
@@ -197,10 +175,10 @@ test(
         .map((line) => JSON.parse(line));
     mkdirSync(join(world, "plugins"), { recursive: true });
     writeFileSync(
-      join(world, "plugins", "ask.mjs"),
+      join(world, "plugins", "tell.mjs"),
       `
       import { appendFileSync } from "node:fs";
-      export default { manifest: { id: "ask", apiVersion: 1 }, activate() {
+      export default { manifest: { id: "tell", apiVersion: 1 }, activate() {
         const record = value => appendFileSync(${JSON.stringify(output)}, JSON.stringify(value) + "\\n");
         return {
           waitDeferral(input) { record(["acquire", input]); return { close() { record(["close"]); } }; },
@@ -214,7 +192,7 @@ test(
       JSON.stringify({
         plugins: {
           square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
-          ask: { package: "./plugins/ask.mjs" },
+          tell: { package: "./plugins/tell.mjs" },
         },
       }),
     );
@@ -230,9 +208,8 @@ test(
     };
     try {
       const api = akumasWithLauncher(world, spawn);
-      const schema = { type: "object" };
-      const result = await api.ask({ akuma: source.allocated.id, prompt: "work", schema, signal: t.signal });
-      assert.equal(result.kind, "answered");
+      const result = await api.tell({ akuma: source.allocated.id, prompt: "work", wait: true, signal: t.signal });
+      assert.ok(result.kind === "told" && result.outcome?.state === "done");
       const tell = await readTell(source.allocated.paths, result.tellId);
       assert.ok(tell?.binding);
       assert.deepEqual(trace(), [

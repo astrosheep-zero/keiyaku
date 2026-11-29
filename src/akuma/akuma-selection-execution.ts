@@ -18,18 +18,12 @@ import { tellWakeRuntime } from "./body.js";
 import type { BodyLauncher } from "./body-launch.js";
 import {
   interruptedTellAnswer,
-  tellCaveats,
   tellAnswerResult,
-  type AkumaAskResult,
   type AkumaKillResult,
   type AkumaTellResult,
 } from "./selection-observation.js";
 
-export type AskProgress =
-  | Readonly<{ kind: "admitted"; tell: AkumaTellResult; id: AkumaStatus["id"] }>
-  | Readonly<{ kind: "live"; observation: LiveStatusObservation }>;
-
-export type AskObserver = Readonly<{
+export type TellObserver = Readonly<{
   admitted?: (tell: AkumaTellResult, id: AkumaStatus["id"]) => void | Promise<void>;
   observe?: (observation: LiveStatusObservation) => void | Promise<void>;
 }>;
@@ -46,13 +40,11 @@ type TellExecutionInput = Readonly<{
   interrupt?: boolean;
   wait?: boolean;
   timeoutMs?: number;
-  onObserve?: AskObserver;
+  onObserve?: TellObserver;
   outcomeObserved?: OutcomeObserver;
 }>;
 
-type AskExecutionInput = TellExecutionInput & Readonly<{ schemaJson?: string }>;
-
-async function admitExecutionTell(input: AskExecutionInput) {
+async function admitExecutionTell(input: TellExecutionInput) {
   input.signal?.throwIfAborted();
   const owner = new AkumaOwner(input.id, input.path);
   const admission = await owner.admitTell(input.body, input);
@@ -64,7 +56,7 @@ async function admitExecutionTell(input: AskExecutionInput) {
 
 export async function executeTellAkuma(input: TellExecutionInput): Promise<AkumaTellResult> {
   if (input.wait === true) {
-    const { receipt, observation, end, turn } = await executeObservedTellAkuma(input, true);
+    const { receipt, observation, end, turn } = await executeObservedTellAkuma(input);
     return tellAnswerResult(
       input.id,
       receipt,
@@ -94,9 +86,9 @@ function tellObservation({ outcome, reason, completedAt }: Awaited<ReturnType<Ak
   if (outcome === null && reason === "deadline") return { kind: "deadline" } as const;
   if (outcome === null || outcome.kind === "canceled") return { kind: "unanswered" } as const;
   const time = completedAt === null ? {} : { completedAt };
-  if (outcome.kind === "answered") return { kind: outcome.kind, answer: outcome.answerJson ?? outcome.answer, ...time };
-  const { kind, diagnostic } = outcome;
-  return kind === "failed" ? { kind, diagnostic, ...time } : { kind, diagnostic, answer: outcome.answer, ...time };
+  return outcome.kind === "answered"
+    ? { kind: outcome.kind, answer: outcome.answer, ...time }
+    : { ...outcome, ...time };
 }
 
 async function retireTellWake(
@@ -150,7 +142,7 @@ export async function observeAdmittedTellAkuma(
     wake?: Promise<TellSettlement>;
     stopWake?: AbortController;
     knownReceipt?: () => TellSettlement;
-    onObserve?: AskObserver;
+    onObserve?: TellObserver;
     outcomeObserved?: OutcomeObserver;
   }>,
 ) {
@@ -208,27 +200,7 @@ export async function observeAdmittedTellAkuma(
   return { receipt: known(), observation: tellObservation(observed), end: observed.end, turn };
 }
 
-export async function executeAskAkuma(input: AskExecutionInput): Promise<AkumaAskResult> {
-  const { receipt, observation } = await executeObservedTellAkuma(input);
-  const { errors, warnings } = tellCaveats(receipt);
-  warnings.push(...errors);
-  if ((observation.kind === "unanswered" || observation.kind === "deadline") && receipt.wake.kind === "pending")
-    warnings.push("wake pending");
-  const subject = {
-    akumaId: input.id,
-    tellId: receipt.admission.tellId,
-    ...(warnings.length === 0 ? {} : { warnings }),
-  };
-  if (observation.kind === "failed") {
-    const { diagnostic, ...rest } = observation;
-    return { ...subject, ...rest, errors: [diagnostic] };
-  }
-  return observation.kind === "answered" && input.schemaJson !== undefined
-    ? { ...subject, ...observation, answer: JSON.parse(observation.answer) }
-    : { ...subject, ...observation };
-}
-
-async function executeObservedTellAkuma(input: AskExecutionInput, closeAtBound = false) {
+async function executeObservedTellAkuma(input: TellExecutionInput) {
   const { owner, admission, receipt } = await admitExecutionTell(input);
   const startedAt = performance.now();
   const observing = new AbortController();
@@ -241,7 +213,7 @@ async function executeObservedTellAkuma(input: AskExecutionInput, closeAtBound =
       known = progress;
     },
   });
-  const retireWake = admission.barrier !== undefined || (closeAtBound && input.timeoutMs !== undefined);
+  const retireWake = admission.barrier !== undefined || input.timeoutMs !== undefined;
   return await observeAdmittedTellAkuma({
     ...input,
     receipt,
@@ -250,7 +222,7 @@ async function executeObservedTellAkuma(input: AskExecutionInput, closeAtBound =
     ...(retireWake ? { stopWake: observing } : {}),
     signal,
     startedAt,
-    closeAtBound,
+    closeAtBound: true,
   });
 }
 

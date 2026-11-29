@@ -6,7 +6,6 @@ export { classifyVerb, verbDispositionIsError, type VerbCompletion, type VerbDis
 import { parseDuration } from "../duration.js";
 import { addDebtInputSchema, updateDebtInputSchema } from "../debt/input.js";
 import { amendInputSchema } from "./input.js";
-import type { AskProgress } from "../akuma/akuma-selection-execution.js";
 import type { AkumaReportResult } from "../akuma/akuma-instance.js";
 import type { AkumaSurveillanceResult } from "../akuma/akuma-owner.js";
 import { akumaIdSchema, parsePublicHistoryId } from "../akuma/identity.js";
@@ -17,8 +16,6 @@ import { akumaNameCatalogSchema, type AkumaNameCatalog } from "../akuma/archetyp
 import {
   akumaCatalogueSchema,
   akumaObservationSchema,
-  akumaAskNormalResultSchema,
-  type AkumaAskResult,
   type AkumaKillResult,
   type AkumaObservation,
   type AkumaTellResult,
@@ -136,7 +133,6 @@ const commonBind = {
     .exactOptional()
     .describe("Branch, active Contract, or null; defaults to current or fork target."),
 };
-const jsonDocument = z.record(z.string(), z.unknown()).readonly();
 const historySelectorDescription = "Contract ID (kei/...), Akuma ID or @alias.";
 const historyItemDescription =
   'Positive decimal item; Akumas also accept turn/<n>, report/<n> or "answer" (latest answer). Excludes cursors and limit.';
@@ -356,20 +352,6 @@ export const verbs = Object.freeze({
       .readonly(),
     effect: "write",
   },
-  ask: {
-    description: "Ask with a JSON Schema and observe parsed JSON; the answer is not validated against the schema.",
-    input: z
-      .strictObject({
-        akuma: akumaSelector.describe("Akuma ID or @alias."),
-        prompt: nonblank.describe("Question or instruction."),
-        timeout: duration.exactOptional().describe("Bound (e.g. 30s); omitted means no deadline."),
-        schema: jsonDocument.describe("Answer JSON Schema."),
-        interrupt: optBool.describe("Interrupt current work first."),
-      })
-      .readonly(),
-    normal: akumaAskNormalResultSchema,
-    effect: "write",
-  },
   surveil: {
     description: "Add or remove your surveillance of one Akuma.",
     input: z
@@ -540,7 +522,6 @@ export type VerbOutputs = Readonly<{
   spawn: SpawnResult;
   fork: ForkResult;
   tell: AkumaTellResult;
-  ask: AkumaAskResult;
   surveil: AkumaSurveillanceResult;
   kill: AkumaKillResult;
   wait: InvocationWaitResult;
@@ -563,7 +544,5 @@ export type VerbInput<K extends VerbName> = z.input<(typeof verbs)[K]["input"]>;
 export type VerbOutput<K extends VerbName> = VerbOutputs[K];
 export type VerbProgress<K extends VerbName> = [K] extends ["deliver" | "verify" | "review"]
   ? ExecutionObservation
-  : [K] extends ["ask"]
-    ? AskProgress
-    : never;
+  : never;
 export type VerbRunFor<K extends VerbName> = VerbRun<VerbProgress<K>>;

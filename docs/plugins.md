@@ -230,8 +230,8 @@ input-correlation substitute or public allocation hook exists. Suppression does
 not prove birth, and cancellation around acquisition leaves judgment of that
 same allocation to the ordinary birth owner. Detached and prompt-free spawns
 acquire no answer resource. Wait and idle establish only final
-snapshot outcomes; ask and bounded spawn establish only the exact admitted input's
-outcome, before answer decoding.
+snapshot outcomes; Tell observation and bounded spawn establish only the exact
+admitted input's outcome.
 
 Established exact Turn observation records permanent exact suppression for its
 explicit observer Owner, or the observing execution's selected local Owner.
@@ -308,8 +308,8 @@ listeners, or create rollback or cross-process continuations.
 
 Public Akuma observation emits `akuma.outcome-observed` when it establishes an
 exact retained answered, failed, or canceled outcome. Knowing it exists neither
-consumes its body nor judges idle. Status, wait and idle, history, stream, ask,
-and bounded spawn participate; roster, board, incidental reads, and lifecycle
+consumes its body nor judges idle. Status, wait and idle, history, stream, Tell
+observation, and bounded spawn participate; roster, board, incidental reads, and lifecycle
 production do not. Running execution may have an observed past outcome. Missing
 or pruned evidence and deadlines invent no identity; decoding failure never
 undoes an established observation.
@@ -324,12 +324,9 @@ establish no observation. Results established together receive
 concurrent bounded attempts, awaited without a detached queue or multiplied
 timeout.
 
-Wait and ask observe once in the process returning the concrete result that
-establishes identity: wait uses its returned compact native evidence, and ask carries
-exact identity beside its private live result. Later reads never reconstruct or
-replay observation. Decoding follows observation, including invalid answers;
-bounded spawn observes in the submitting process after admission. These
-ephemeral observations are neither Keiyaku acknowledgment facts nor
+Observation occurs in the process returning the result that establishes
+identity. Later reads never reconstruct or replay it. These observations are
+neither Keiyaku acknowledgment facts nor
 cross-operation receipts. The observing integration uses its own local
 ownership; attribution grants no permission and changes no public result.
 

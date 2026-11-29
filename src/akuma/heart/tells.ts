@@ -2,7 +2,6 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { PauseFact, TellBinding, TellDelivery, TellDeliveryInput, TellFact } from "./facts.js";
 
 type TellRow = Pick<TellFact, "sequence" | "id" | "body" | "recordedAt" | "state"> & {
-  schemaJson: string | null;
   initiator: string | null;
   deliveries: string;
   binding: string | null;
@@ -15,7 +14,7 @@ export const tellStateSql = `CASE WHEN EXISTS (
 function readTellBatch(database: DatabaseSync, selection: string, ...args: SQLInputValue[]): readonly TellRow[] {
   return database
     .prepare(
-      `SELECT sequence, id, body, initiator, schema_json AS schemaJson, recorded_at AS recordedAt,
+      `SELECT sequence, id, body, initiator, recorded_at AS recordedAt,
          ${tellStateSql} AS state,
          (SELECT json_group_array(json_patch(
            json_object('turnSequence', turn_sequence, 'route', route, 'deliveredAt', delivered_at),
@@ -29,7 +28,7 @@ function readTellBatch(database: DatabaseSync, selection: string, ...args: SQLIn
 }
 
 export function decodeTellBatch(batch: readonly TellRow[]): readonly TellFact[] {
-  return batch.map(({ initiator, schemaJson, deliveries, binding, ...tell }) => {
+  return batch.map(({ initiator, deliveries, binding, ...tell }) => {
     const delivered = JSON.parse(deliveries) as TellDelivery[];
     const bound = binding === null ? undefined : (JSON.parse(binding) as TellBinding);
     if (
@@ -41,7 +40,6 @@ export function decodeTellBatch(batch: readonly TellRow[]): readonly TellFact[] 
       kind: "tell",
       ...tell,
       ...(initiator === null ? {} : { initiator }),
-      ...(schemaJson === null ? {} : { schemaJson }),
       deliveries: delivered,
       ...(bound === undefined ? {} : { binding: bound }),
     };
@@ -65,7 +63,7 @@ export function insertTellFact(
   const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('tell')").run().lastInsertRowid);
   database
     .prepare("INSERT INTO tells(id, sequence, body, initiator, schema_json, recorded_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(tell.id, sequence, tell.body, tell.initiator ?? null, tell.schemaJson ?? null, tell.recordedAt);
+    .run(tell.id, sequence, tell.body, tell.initiator ?? null, null, tell.recordedAt);
   return sequence;
 }
 
@@ -146,18 +144,9 @@ export function drainPendingTells(
       available = frontier === undefined ? [] : pending.filter((tell) => tell.sequence < frontier.sequence);
     }
   }
-  const eligible = available.filter(
+  return available.filter(
     (tell) => tell.binding === undefined || !activeTurnSequences.includes(tell.binding.turnSequence),
   );
-  if (eligible.length === 0) return [];
-  const first = eligible[0]!;
-  if (first.schemaJson !== undefined) return [first];
-  const drained: TellFact[] = [first];
-  for (const tell of eligible.slice(1)) {
-    if (tell.schemaJson !== undefined) break;
-    drained.push(tell);
-  }
-  return drained;
 }
 
 export function openBoundTurns(database: DatabaseSync, bodySequence: number): readonly number[] {

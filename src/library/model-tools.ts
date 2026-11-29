@@ -56,7 +56,6 @@ export const modelOutputSchemas = {
   verify: verifySchema,
   spawn: verbs.spawn.normal.unwrap().omit({ answerState: true, answer: true, completedAt: true }).readonly(),
   fork: verbs.fork.normal,
-  ask: verbs.ask.normal.unwrap().extend({ answer: z.unknown().exactOptional() }).readonly(),
   wait: waitSchema
     .pick({ kind: true })
     .extend({ members: z.array(z.union([waitContract, waitAkuma])) })

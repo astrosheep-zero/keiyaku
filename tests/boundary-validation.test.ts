@@ -11,7 +11,7 @@ function invalidInput(error: unknown, message?: string): boolean {
   return true;
 }
 
-test("Akumas.tell preserves schema refusal in caller field order", async () => {
+test("Akumas.tell refuses unknown options in caller field order", async () => {
   const repository = makeGitRepository();
   const akumas = Akumas.of(await World.at(repository.path));
   await assert.rejects(
@@ -20,7 +20,7 @@ test("Akumas.tell preserves schema refusal in caller field order", async () => {
   );
   await assert.rejects(
     () => akumas.tell({ schema: {}, extra: true } as never),
-    (error: unknown) => invalidInput(error, "Akumas.tell does not accept schema; use Akumas.ask"),
+    (error: unknown) => invalidInput(error, "Akumas.tell input has unknown field: schema"),
   );
 });
 

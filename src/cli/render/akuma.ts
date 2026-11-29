@@ -1,54 +1,7 @@
-import type { AkumaAskResult, AkumaKillResult } from "../../akuma/selection-observation.js";
+import type { AkumaKillResult } from "../../akuma/selection-observation.js";
 import type { ForkResult, SpawnResult } from "../../library/akuma-creation.js";
-import { actionReceipt, killResultText, askRawAnswer, warningLines } from "./akuma-activity.js";
+import { actionReceipt, killResultText, warningLines } from "./akuma-activity.js";
 import { exactIndentedLines, safeText } from "./terminal.js";
-import type { AkumaStatus } from "../../akuma/akuma.js";
-import type { AkumaId } from "../../akuma/identity.js";
-
-/** A logical live row, encoded as single-cell ASCII for the existing one-row painter. */
-export function askFrame(
-  elapsedMs: number,
-  id: AkumaId,
-  alias: string | undefined,
-  status?: Pick<AkumaStatus, "life" | "activity" | "activityId">,
-): string {
-  const subject = alias === undefined ? id : `${id} (${alias})`;
-  const clock = `ask ${Math.floor(elapsedMs / 1_000)}s`;
-  const last = status === undefined ? "" : ` last ${status.life}`;
-  const frame = `${subject} ${clock}${last}${status?.activity === undefined ? "" : ` | activity ${status.activityId} ${status.activity}`}`;
-  return frame.replace(/[^ -~]|\\/gu, (character) =>
-    character === "\\" ? "\\\\" : `\\u{${character.codePointAt(0)!.toString(16)}}`,
-  );
-}
-
-/** Final native Ask facts, independent of any live observation or caller clock. */
-export function askResultText(result: AkumaAskResult, alias: string | undefined): string {
-  const mark =
-    result.kind === "answered" ? "✓" : result.kind === "deadline" ? "⧗" : result.kind === "unanswered" ? "○" : "!";
-  return actionReceipt({
-    mark,
-    verb: result.kind,
-    id: result.akumaId,
-    ...(alias === undefined ? {} : { alias }),
-    evidence: [
-      `input ${result.tellId}`,
-      ...warningLines(result.warnings),
-      ...(result.kind === "failed"
-        ? warningLines(result.errors)
-        : result.kind === "invalid-output"
-          ? exactIndentedLines(result.diagnostic, "")
-          : []),
-      ...(result.kind === "invalid-output" ? ["invalid answer", ...exactIndentedLines(result.answer, "")] : []),
-    ],
-  }).join("\n");
-}
-
-/** Shared final text keeps the answer raw unless native controls require context. */
-export function renderAskText(result: AkumaAskResult, alias: string | undefined): string {
-  const answer = askRawAnswer(result);
-  if (answer !== undefined && result.warnings === undefined) return answer;
-  return [askResultText(result, alias), ...(answer === undefined ? [] : [answer])].join("\n");
-}
 
 type SpawnPresentation = Readonly<{ showCwd?: boolean }>;
 export function renderCallText(result: SpawnResult, input: SpawnPresentation = {}, diagnostic?: string): string {

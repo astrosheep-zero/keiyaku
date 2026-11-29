@@ -426,7 +426,6 @@ test("Paseo start and resume retain native id and complete only the admitted tur
   const resumeAttempt = provider(resumed).resume!({
     ...drive(),
     options: { model: "native-model", effort: "high" },
-    schemaJson: '{"type":"object","properties":{"ok":{"type":"boolean"}}}',
     runtimeInstructions: "<keiyaku>own identity</keiyaku>",
     session: { kind: "resume", coordinate: { sessionId: "native-agent" } },
   });
@@ -444,8 +443,7 @@ test("Paseo start and resume retain native id and complete only the admitted tur
     "subscribe",
     "send",
   ]);
-  assert.match(resumed.sendInput!.text, /Respond with JSON matching this JSON Schema and no other text:/u);
-  assert.ok(resumed.sendInput!.text.endsWith('{"type":"object","properties":{"ok":{"type":"boolean"}}}'));
+  assert.equal(resumed.sendInput!.text, "debt\n\nlaunch input");
   assistant(resumed, "I will inspect the result first.", "commentary");
   resumed.event({
     type: "timeline",

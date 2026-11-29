@@ -223,15 +223,12 @@ test("OpenCode v2 never forks before an assistant and silently drops its answer"
   await native.retired();
 });
 
-test("OpenCode v2 refuses unsupported native options instead of dropping them", async (t) => {
+test("OpenCode v2 refuses unsupported native options instead of dropping them", (t) => {
   const native = opencodeFixture(t);
   const provider = createOpencodeProvider(undefined, native.open);
   assert.equal(provider.admitOptions({ systemPrompt: "rules", systemPromptMode: "replace" }).kind, "refused");
   assert.equal(provider.admitOptions({ systemPrompt: "rules", systemPromptMode: "append" }).kind, "admitted");
   assert.equal(provider.admitOptions({ network: "enabled" }).kind, "refused");
   assert.equal(provider.admitOptions({ effort: "high" }).kind, "refused");
-  const attempt = provider.start({ ...native.input, schemaJson: "{}" });
-  await assert.rejects(attempt.result, /structured answer/u);
-  await attempt.closed;
   assert.equal(native.calls.length, 0);
 });

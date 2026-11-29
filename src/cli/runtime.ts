@@ -4,7 +4,7 @@ import { Keiyaku } from "../index.js";
 import { failureReceipt, KeiyakuError } from "../library/outcome.js";
 import { classifyVerb, type VerbInput, type VerbName } from "../library/keiyaku-verbs.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
-import { acquireAkumaRequest, runAsk, runAkumaHistory } from "./commands/akuma.js";
+import { acquireAkumaRequest, runAkumaHistory } from "./commands/akuma.js";
 import { acquireContractRequest, runContractRequest } from "./commands/contract.js";
 import { installOutcome, installHarnesses, renderInstallText } from "./commands/install.js";
 import { resolveInvocationCoordinates } from "./coordinates.js";
@@ -168,7 +168,6 @@ function invocationCoordinates(
   );
 }
 
-// eslint-disable-next-line complexity -- dispatch keeps acquisition, the facet, and process outcome in one edge.
 async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntimeInput): Promise<CliOutcome | number> {
   const command = invocation.command;
   const environment = { ...(input.environment ?? process.env) };
@@ -198,11 +197,10 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       "acquire" in command
         ? command.name === "debt.addDocument" || command.name === "debt.update"
           ? await acquireDebtRequest(command, runtime)
-          : command.name === "spawn" || command.name === "tell" || command.name === "ask" || command.name === "report"
+          : command.name === "spawn" || command.name === "tell" || command.name === "report"
             ? await acquireAkumaRequest(command, runtime)
             : await acquireContractRequest(command, runtime)
         : command;
-    if (request.name === "ask") return await runAsk(request, runtime);
     if (request.name === "history" && !request.input.selector.startsWith("kei/"))
       return await runAkumaHistory(request, runtime);
     return await runContractRequest(request, runtime);

@@ -68,8 +68,8 @@ test("observer reuses its connection without retaining a transaction and detects
   }
 });
 
-test("live Ask shares its exact witness and retires the retained Heart reader", async (context) => {
-  const root = await World.at(temporaryDirectory(context, "kei-ask-reader-"));
+test("live Tell observation shares its exact witness and retires the retained Heart reader", async (context) => {
+  const root = await World.at(temporaryDirectory(context, "kei-tell-reader-"));
   const { id, paths, leash } = await born(root);
   const { sequence: bodySequence } = await leash.recordBody(paths, { leashTakenAt: AT });
   const { sequence: turnSequence } = await beginTurn(paths, { bodySequence, startedAt: AT });
@@ -161,8 +161,8 @@ test("bounded Tell keeps its exact terminal when the free-leash recheck hits exp
   assert.deepEqual(observation, { kind: "answered", answer, completedAt: AT });
 });
 
-test("ask preserves the launch gap, then returns an explicit failed wake without waiting forever", async (context) => {
-  const root = await World.at(temporaryDirectory(context, "kei-ask-wake-failed-"));
+test("observed Tell preserves the launch gap, then returns an explicit failed wake without waiting forever", async (context) => {
+  const root = await World.at(temporaryDirectory(context, "kei-tell-wake-failed-"));
   const parent = await born(root);
   const admitted = await recordTell(parent.paths, { kind: "tell", id: "asked", body: "work", recordedAt: AT });
   parent.leash.release();

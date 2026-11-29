@@ -23,7 +23,7 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(renderRootHelp(), /--version/u);
   assert.match(renderDebtHelp("add"), /usage  keiyaku debt add/u);
   assert.match(renderAkumaHelp("tell"), /usage  keiyaku tell/u);
-  assert.match(renderAkumaHelp("ask"), /--wait <duration>/u);
+  assert.match(renderAkumaHelp("tell"), /--wait <duration>/u);
   assert.match(renderAkumaHelp("spawn"), /\[--workdir <path>\]/u);
   assert.match(renderAkumaHelp("surveil"), /usage  keiyaku surveil <aku\/\.\.\.\|@name>/u);
   assert.match(renderAkumaHelp("unsurveil"), /usage  keiyaku unsurveil <aku\/\.\.\.\|@name>/u);

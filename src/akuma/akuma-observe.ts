@@ -287,7 +287,6 @@ export function defaultWaitComplete(status: AkumaStatus): boolean {
 export type WaitReason = "completed" | "deadline";
 export const OBSERVATION_POLL_MS = 100;
 
-/** Ask may do a final edge read; a caller-supplied read guard can close it. */
 export async function waitForObservation<T>(
   input: Readonly<{
     timeoutMs?: number;

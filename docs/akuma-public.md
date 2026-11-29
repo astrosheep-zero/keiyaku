@@ -4,7 +4,10 @@ This chapter owns the small `Akuma` root product surface and its lifecycle
 evidence. Exact TypeScript shapes, field budgets, and rendering belong to
 declarations, help, and executable specifications.
 
-The public caller path creates through `Akumas` and selects a handle synchronously with `Akumas.of(world, host?).akuma(id)`, then uses `Akuma.tell` or `Akuma.ask`. Selection performs no read. A selected Akuma exposes its identity, status, Tell admission with optional text answer observation, and structured Ask, along with the lifecycle-only wait, history, and kill observations.
+The public caller creates through `Akumas` and selects a handle synchronously
+without reading. A selected Akuma exposes its identity, status, Tell admission
+with optional text answer observation, and lifecycle-only wait, history, and
+kill observations.
 `Akumas` owns World selection, Alias and Contract selector resolution, Dispatch
 and DebtHolder association, and plural selection around this product;
 those concerns do not become single-Akuma handle methods. `Akuma` remains
@@ -71,11 +74,9 @@ native timeline streams preserve the complete typed evidence.
 Status does not infer a file ledger from tool activity. Exact retained tool evidence remains independently readable.
 
 Live consumers may present the native current-work summary as a replaceable
-observation, replacing all prior work and life facts on each callback. Ask uses
-that bounded presentation rather than reconstructing a timeline or settlement
-cursor. Its elapsed clock measures the caller's observation, not worker liveness,
-and its conclusion belongs only to the exact admitted input's native outcome.
-Status and history are frozen projections, so they never assert liveness. Native
+observation, replacing prior work and life facts on each callback instead of
+reconstructing a timeline. Status and history are frozen projections, so they
+never assert liveness. Native
 timeline streams retain their complete windows and ordinary retention semantics;
 consumer presentation neither expands nor removes that capability.
 
@@ -163,20 +164,16 @@ class, preserving their owner evidence and category.
 When that directory instead disappears after admission and the exact input is
 proved undelivered, the wake receipt retains the diagnosis. Status and Wait
 observe the settled input as no longer pending without inventing a Turn.
-`ask` admits a Tell under a required JSON Schema document and observes its parsed
-JSON answer. Only Ask distinguishes invalid output from execution failure; a
-text observer of invalid schema output sees the same failure diagnostic as the
-timeline. Tell may explicitly observe the exact retained text outcome; without
-a caller-supplied bound that observation has no product time limit. Ask keeps
-its own observation semantics. Ending observation does not retract input.
-Schema belongs only to Ask. The first input of a Spawn is admitted only after
+Tell may observe the exact retained text outcome; without a caller-supplied
+bound that observation has no product time limit. Ending observation does not
+retract input. The first input of a Spawn is admitted only after
 clean prompt-free birth; later submission or observation failure does not
 withdraw that input.
 
 Ordinary Tell uses native live submission when available; otherwise its input
 can drain in another Turn under the same Body. Failed execution
 leaves unrelated admitted input pending for a later ordinary wake. Interrupt is
-a flag on tell and ask: it atomically admits the Tell with a request for the
+a flag on Tell: it atomically admits the Tell with a request for the
 current Body to yield, then observes completion before waking a successor. If
 completion is not proven, the Tell stays admitted and recoverable; cancellation
 after admission stops observation only. Kill is the pure stop and launches no
@@ -205,12 +202,10 @@ their durable cause and available facts; the surface does not prescribe the
 flagship's next action.
 
 Input-bound answer observation shares the execution-progress judgment, but never
-substitutes another input's outcome. An exact retained answer or failure wins;
-a historical failed wake remains visible with its usable diagnostic and log
-coordinates even when an exact Ask answer wins the invocation judgment.
-Without one, stopped execution retains the input and supplies no answer. An
-exact canceled Turn ends answer observation even when successor work is already
-running. Tell exposes that exact terminal; Ask returns unanswered. Cancellation
+substitutes another input's outcome. A failed wake retains its diagnostic and
+log coordinates alongside any exact outcome. Without an outcome, stopped
+execution retains the input and supplies no answer. An exact canceled Turn ends
+answer observation even when successor work is already running. Cancellation
 retains its own outcome identity with no answer or fork point. An invocation's unsettled wake
 preserves its launch gap; an explicitly failed wake
 ends waiting when no execution is running and retains its admission diagnostic.
@@ -220,11 +215,6 @@ terminal even when a callback or retirement fails. Observation neither retries
 nor changes Tell facts. Without
 invocation-owned wake evidence, sleeping execution with pending input retains
 the conservative pending-input wait rather than guessing that launch has failed.
-
-Schema on an ask carries a provider answer contract as a JSON Schema document.
-Admission canonicalizes and bounds the document before provider work. Ask parses
-the exact JSON answer without caller-side transformation or schema-conformance
-validation. A machine-usable shape never makes the answer true.
 
 Lifecycle observation must not manufacture an unclean end by combining old
 running evidence with a Body's later leash release. A free-seat judgment uses

@@ -41,7 +41,7 @@ const banned = new Set([
   "KanshiInput",
   "KanshiCountsInput",
 ]);
-const schemaName = (name: string) => name.endsWith("Schema") && name !== "JsonSchema";
+const schemaName = (name: string) => name.endsWith("Schema");
 const diagnostics = (program: ts.Program) =>
   ts.formatDiagnosticsWithColorAndContext(ts.getPreEmitDiagnostics(program), {
     getCanonicalFileName: (file) => file,
@@ -224,8 +224,8 @@ import { Kei, Keis, Keiyaku, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
   type KanshiBoardOptions, type KanshiCountsReport, type KanshiContractReport, type RegionRead,
   type SettingsInput, type AkumaNameCatalogInput, type AkumaNamesInput, type AkumaNameCatalog,
   type KeisOptions, type MutationObservation, type WorldInput, type KeisReconcile,
-  type KeiyakuRunOptions, type AskObserver, type SpawnWaitObserver,
-  type LiveStatusObservation, type AkumaHistoryPageOptions, type SurveillanceAudience, type JsonSchema, type VerbInput, type VerbRunFor, type BindOutcome,
+  type KeiyakuRunOptions, type TellObserver, type SpawnWaitObserver,
+  type LiveStatusObservation, type AkumaHistoryPageOptions, type SurveillanceAudience, type VerbInput, type VerbRunFor, type BindOutcome,
   type Repo, type WorldRoot, type AddDebtDocumentInput, type AddDebtInput,
   type Debt, type DebtCatalogue, type DebtDoctorReport, type DebtId, type DebtList, type DebtMutationResult,
   type DebtReadResult,

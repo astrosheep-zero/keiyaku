@@ -1,4 +1,4 @@
-import type { AkumaAskResult, AkumaKillResult, AkumaTellResult } from "../akuma/selection-observation.js";
+import type { AkumaKillResult, AkumaTellResult } from "../akuma/selection-observation.js";
 import type { RegionRead } from "../kanshi/report.js";
 import type {
   DebtAbsent,
@@ -31,11 +31,7 @@ function classifyDebt(result: DebtNativeResult): VerbDisposition {
 const akumaCallDisposition = {
   spawned: "accepted",
   forked: "accepted",
-  answered: "accepted",
-  unanswered: "accepted",
-  deadline: "accepted",
   failed: "failed",
-  "invalid-output": "failed",
   "provider-cannot-fork": "refused",
   "unknown-history": "refused",
 } as const;
@@ -101,8 +97,7 @@ export function classifyVerb<K extends VerbName>(name: K, completion: VerbComple
     }
     case "spawn":
     case "fork":
-    case "ask":
-      return akumaCallDisposition[(value as SpawnResult | ForkResult | AkumaAskResult).kind];
+      return akumaCallDisposition[(value as SpawnResult | ForkResult).kind];
     case "tell": {
       const tell = value as AkumaTellResult;
       return tell.kind === "failed" ? "failed" : tell.observation === "deadline" ? "incomplete" : "accepted";

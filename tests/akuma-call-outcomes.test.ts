@@ -1,7 +1,5 @@
 import { authorityCorruptionError } from "../src/core/facts/errors.js";
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -13,8 +11,8 @@ import { akumasWithLauncher } from "../src/library/akumas.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { pendingTellReceipt } from "../src/akuma/call-initial-tell.js";
 import { claudeProvider } from "../src/akuma/providers/claude/index.js";
-import { createProviderAttempt, type DriveInput, type TurnResult } from "../src/akuma/provider.js";
-import { HeldAkumaLeash, activitySlice, beginTurn, endTurn, finishBodyIfIdle, probeLeash, readHeart, readSoul, readTell, readTurn } from "../src/akuma/heart/index.js";
+import { createProviderAttempt } from "../src/akuma/provider.js";
+import { HeldAkumaLeash, beginTurn, endTurn, finishBodyIfIdle, readSoul, readTell } from "../src/akuma/heart/index.js";
 import { parseAkumaId, pathsForAkumaId } from "../src/akuma/identity.js";
 import { executeKillAkuma } from "../src/akuma/akuma-selection-execution.js";
 import { akumaKillError } from "../src/akuma/akuma-errors.js";
@@ -25,10 +23,10 @@ import { classifyVerb, type VerbInput, type VerbOutput } from "../src/library/ke
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { KeiyakuError } from "../src/index.js";
-import { answering, bornWorld, fixtureAdapter, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
+import { answering, bornWorld, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
-import { deferred, temporaryDirectory } from "./support/process.js";
-import { assertWireRoundTrip, assertWireConformance } from "./support/schema-parity.js";
+import { temporaryDirectory } from "./support/process.js";
+import { assertWireRoundTrip } from "./support/schema-parity.js";
 import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
@@ -155,8 +153,8 @@ test("plural kill preserves every failing member and every witnessed stop", asyn
   });
 });
 
-test("Ask returns its own Turn answer, not an earlier retained answer", async (t) => {
-  const root = temporaryDirectory(t, "exact-ask-receipt-");
+test("observed Tell returns its own Turn answer, not an earlier retained answer", async (t) => {
+  const root = temporaryDirectory(t, "exact-tell-receipt-");
   const fixture = await bornWorld(root, "feeda111");
   const { id, paths } = fixture.allocated;
   const at = "2026-11-11T00:00:00.000Z";
@@ -175,108 +173,15 @@ test("Ask returns its own Turn answer, not an earlier retained answer", async (t
   const bodies: Promise<unknown>[] = [];
   t.after(() => settleFixtureBodies(bodies));
   const launcher = fixtureLauncher(bodies, new Map([[paths.directory, { adapter: answering('{"answer":"own"}'), now: at }]]));
-  const result = await akumasWithLauncher(fixture.world, launcher).ask({ akuma: id, prompt: "own work", schema: {} });
-  assert.equal(result.kind, "answered");
-  assert.deepEqual(result.answer, { answer: "own" });
+  const result = await akumasWithLauncher(fixture.world, launcher).tell({ akuma: id, prompt: "own work", wait: true });
+  assert.ok(result.kind === "told" && result.outcome?.state === "done");
+  assert.equal(result.outcome.answer, '{"answer":"own"}');
   const tell = await readTell(paths, result.tellId);
   assert.equal(tell?.body, "own work");
   assert.equal(tell.state, "told");
 });
 
-test("an immediate schema Ask waits for the exact invalid-output Body to retire before admission", { timeout: 10_000 }, async (t) => {
-  const { world, allocated: { id, paths } } = await bornWorld(temporaryDirectory(t, "retiring-schema-ask-"), "feeda112");
-  const started = deferred<void>();
-  const complete = deferred<TurnResult>();
-  const close = deferred<void>();
-  const bodies: Promise<unknown>[] = [];
-  const at = "2026-11-20T00:00:00.000Z";
-  const drive = (input: DriveInput) => createProviderAttempt(input.signal, async (custody) => {
-    const opening = input.launchTells[0]?.text === "invalid";
-    const retire = async () => { close.resolve(); };
-    custody.own({ closed: opening ? close.promise : Promise.resolve(), abort: retire, forceDispose: retire });
-    if (opening) started.resolve();
-    return {
-      admission: { fence: opening ? "invalid" : "after" },
-      events: { async *[Symbol.asyncIterator]() { yield { type: "session" as const, coordinate: { sessionId: "schema" } }; } },
-      completion: opening ? complete.promise : Promise.resolve({ kind: "answered" as const, answer: '{"accepted":true}' }),
-    };
-  });
-  const ask = akumasWithLauncher(world, fixtureLauncher(bodies, new Map([[paths.directory, {
-    adapter: { ...fixtureAdapter(drive), resume: drive }, now: at,
-  }]])));
-  const attempts: Promise<unknown>[] = [];
-  const admit = (body: string, signal = t.signal) => {
-    const pending = ask.ask({ akuma: id, schema: { type: "object" }, prompt: body, signal });
-    attempts.push(pending);
-    void pending.catch(() => {});
-    return pending;
-  };
-  const admission = new AsyncLocalStorage<() => void>();
-  const exec = DatabaseSync.prototype.exec;
-  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
-    exec.call(this, sql);
-    if (sql === "COMMIT" || sql === "ROLLBACK") admission.getStore()?.();
-  });
-  const begin = (body: string, signal?: AbortSignal) => {
-    const judged = deferred<void>();
-    const result = admission.run(judged.resolve, () => admit(body, signal));
-    return { result, judged: judged.promise };
-  };
-  const canceled = new AbortController();
-  try {
-    const first = admit("invalid");
-    await Promise.race([started.promise, first.then(() => assert.fail("first Ask did not open a Turn"))]);
-    await assert.rejects(admit("genuinely busy"), { name: "KeiyakuError", code: "akuma-busy" });
-    complete.resolve({ kind: "answered", answer: "not-json" });
-    const invalid = await first;
-    assert.ok(invalid.kind === "invalid-output");
-    const second = begin("immediate next Ask");
-    let returned = false;
-    void second.result.finally(() => { returned = true; }).catch(() => {});
-    await second.judged;
-    const heart = await readHeart(paths);
-    const predecessor = heart.latestBody;
-    assert.ok(predecessor && predecessor.end === undefined);
-    assert.equal(await probeLeash(paths), "held");
-    const tell = await readTell(paths, invalid.tellId);
-    assert.ok(tell?.binding);
-    const previous = await readTurn(paths, tell.binding.turnSequence);
-    assert.equal(previous?.bodySequence, predecessor.sequence);
-    assert.equal(previous?.end?.outcome.kind, "invalid-output");
-    assert.equal(invalid.answer, "not-json");
-    assert.equal(bodies.length, 1, "no second wake while the predecessor is retiring");
-    const inputs = async () => (await activitySlice(paths)).rows.flatMap(row => row.kind === "tell" ? [row.body] : []);
-    assert.deepEqual(await inputs(), ["invalid"], "no Tell was admitted into the retiring Body");
-    assert.equal(returned, false, "retirement alone must not refuse the second Ask");
-
-    const canceledAsk = begin("cancel before admission", canceled.signal);
-    const canceledEarly = new Error("caller stopped waiting for admission");
-    await canceledAsk.judged;
-    canceled.abort(canceledEarly);
-    await assert.rejects(canceledAsk.result, error => error === canceledEarly);
-    assert.deepEqual(await inputs(), ["invalid"]);
-    assert.equal(bodies.length, 1);
-
-    close.resolve();
-    const next = await second.result;
-    assert.ok(next.kind === "answered");
-    assert.deepEqual(next.answer, { accepted: true });
-    const successorInput = await readTell(paths, next.tellId);
-    assert.ok(successorInput?.binding);
-    const successor = await readTurn(paths, successorInput.binding.turnSequence);
-    assert.ok(successor && successor.bodySequence > predecessor.sequence);
-    assert.deepEqual(await inputs(), ["invalid", "immediate next Ask"]);
-    assert.equal(bodies.length, 2);
-  } finally {
-    canceled.abort();
-    close.resolve();
-    complete.resolve({ kind: "answered", answer: "not-json" });
-    await Promise.allSettled(attempts);
-    await settleFixtureBodies(bodies);
-  }
-});
-
-test("Tell failure and exact Ask precedence retain answer and historical wake recovery evidence", async (t) => {
+test("observed Tell retains its exact answer alongside a historical wake failure", async (t) => {
   const root = temporaryDirectory(t, "call-answer-evidence-");
   const fixture = await bornWorld(root, "feeda110");
   const bodies: Promise<unknown>[] = [];
@@ -304,23 +209,15 @@ test("Tell failure and exact Ask precedence retain answer and historical wake re
   t.mock.method(AkumaOwner.prototype, "settleTell", async () => ({
     ...receipt, wake: { kind: "failed", diagnostic: "historical wake failed", logPath },
   }));
-  const input = { akuma: fixture.allocated.id, prompt: "answer", schema: {} };
+  const input = { akuma: fixture.allocated.id, prompt: "answer" };
   const told = await api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true });
   assert.ok(told.kind === "failed", "Tell must keep its wake stop");
   assert.deepEqual(told.errors, [`wake failed: historical wake failed; log ${logPath}`]);
   assert.deepEqual(told.outcome, { turn: original.turn, at: original.outcome.at, state: "done", answer: '{"ok":true}' });
   assert.equal(classifyVerb("tell", { kind: "returned", value: told }), "failed");
   const toldText = renderVerb("tell", input, { kind: "returned", value: told }, context);
-  const asked = await api.ask({ akuma: fixture.allocated.id, prompt: "answer", schema: {} });
-  assert.ok(asked.kind === "answered", "exact answer must win");
-  assert.deepEqual(asked.answer, { ok: true });
-  assertWireConformance(Keiyaku.verbs.ask.normal, asked);
-  assert.equal(classifyVerb("ask", { kind: "returned", value: asked }), "accepted");
-  const askText = renderVerb("ask", input, { kind: "returned", value: asked }, context);
-  for (const text of [toldText, askText]) for (const evidence of [fixture.allocated.id, "historical wake failed", logPath]) assert.ok(text.includes(evidence), text);
-  for (const evidence of [original.tellId, '{"ok":true}']) assert.ok(askText.includes(evidence), askText);
-  const { warnings: _warnings, ...pure } = asked;
-  assert.equal(renderVerb("ask", input, { kind: "returned", value: pure }, context), '{"ok":true}');
+  for (const evidence of [fixture.allocated.id, original.tellId, '{"ok":true}', "historical wake failed", logPath])
+    assert.ok(toldText.includes(evidence), toldText);
   const unavailable = new Error("could not observe retained delivery");
   await assert.rejects(api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true,
     observe: { observe() { throw unavailable; } },

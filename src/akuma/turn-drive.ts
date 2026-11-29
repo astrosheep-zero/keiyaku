@@ -113,24 +113,6 @@ type TurnWriters = Readonly<{
 type TurnDriveResult =
   | Extract<TurnResult, { kind: "failed" }>
   | Readonly<{ kind: "continue" | "stopped" | "hung" | "resume-unsupported" }>;
-type TerminalOutcome = Exclude<TurnOutcome, { kind: "canceled" }>;
-
-function outcomeForTell(
-  result: TurnResult,
-  session: ResumeCoordinate | undefined,
-  schemaJson?: string,
-): TerminalOutcome {
-  if (result.kind === "failed") return result;
-  if (session === undefined) return { kind: "failed", diagnostic: "Provider answered without a resumable session" };
-  const evidence = { ...result, session };
-  if (schemaJson === undefined) return evidence;
-  try {
-    JSON.parse(result.answer);
-  } catch (error) {
-    return { ...evidence, kind: "invalid-output", diagnostic: diagnostic(error) };
-  }
-  return { ...evidence, answerJson: result.answer };
-}
 
 function diagnostic(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -238,7 +220,7 @@ async function submitPendingLiveTells(
 ): Promise<"live" | "turn-ended"> {
   const { input, turnSequence, drive, writeWitness, mayWrite } = writers;
   for (const tell of pending) {
-    if (attempted.has(tell.id) || tell.schemaJson !== undefined) continue;
+    if (attempted.has(tell.id)) continue;
     if (!mayWrite()) return "turn-ended";
     attempted.add(tell.id);
     const outcome = await writeWitness(async () => {
@@ -344,8 +326,7 @@ function createTurnWakeups(signal: AbortSignal) {
 async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typeof turnRecipe>>) {
   const [opening] = input.launchTells;
   if (opening === undefined) throw new Error("Cannot start a Turn without an admitted Tell");
-  const { initiator, schemaJson } = opening;
-  const schema = schemaJson === undefined ? {} : { schemaJson };
+  const { initiator } = opening;
   const runtimeInstructions = keiyakuExecutionInstructions(
     input.soul,
     input.soul.bare !== false ? undefined : await input.executionAssociation?.(),
@@ -354,7 +335,6 @@ async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typ
     ...(initiator === undefined ? {} : { initiator }),
     bodySequence: input.bodySequence,
     startedAt: input.now(),
-    ...schema,
   });
   const launchTells = input.launchTells.map((tell) => ({ id: tell.id, text: tell.body }));
   const tellIds = launchTells.map((tell) => tell.id);
@@ -370,7 +350,6 @@ async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typ
       world: input.world,
     },
     ...(runtimeInstructions === undefined ? {} : { runtimeInstructions }),
-    ...schema,
   };
   return { turnSequence, tellIds, providerInput, recipe };
 }
@@ -401,10 +380,10 @@ async function openAdmittedSession(
 
 async function consumeTurn(
   input: DriveTurnInput,
-  { turnSequence, tellIds, providerInput, recipe }: Awaited<ReturnType<typeof prepareTurn>>,
+  { turnSequence, tellIds, recipe }: Awaited<ReturnType<typeof prepareTurn>>,
   heart: BodyControlSnapshot,
   wakeups: ReturnType<typeof createTurnWakeups>,
-  sealOutcome: (outcome: TerminalOutcome) => Promise<void>,
+  sealOutcome: (result: TurnResult, session: ResumeCoordinate | undefined) => Promise<void>,
 ): Promise<boolean> {
   const { supervisor } = input;
   const { mayWrite, closeWrites } = wakeups;
@@ -424,7 +403,7 @@ async function consumeTurn(
   const submitIfReady = (): void => {
     if (writers === undefined || tellLive === undefined || submitting) return;
     const pending = drainPendingTells(heart.pending);
-    if (!pending.some((tell) => !attempted.has(tell.id) && tell.schemaJson === undefined)) return;
+    if (!pending.some((tell) => !attempted.has(tell.id))) return;
     submitting = true;
     wakeups.arm("tell", submitPendingLiveTells(writers, pending, attempted, tellLive));
   };
@@ -442,7 +421,7 @@ async function consumeTurn(
       case "admission":
         writers = { input, turnSequence, drive: wake.value, writeWitness, mayWrite };
         iterator = await openAdmittedSession(writers, tellIds, wakeups);
-        if (iterator !== undefined && providerInput.schemaJson === undefined) tellLive = wake.value.tell;
+        if (iterator !== undefined) tellLive = wake.value.tell;
         break;
       case "event":
         if (wake.value.done) {
@@ -470,7 +449,7 @@ async function consumeTurn(
         // A rejected closure cannot fence ordered writes for a witnessed terminal.
         break;
       case "drained":
-        await sealOutcome(outcomeForTell(result!, turnSession, providerInput.schemaJson));
+        await sealOutcome(result!, turnSession);
         committed = true;
         if (closed !== undefined) return closed;
         break;
@@ -489,7 +468,13 @@ export async function driveTurn(input: DriveTurnInput): Promise<TurnDriveResult>
   let retired = false;
   let admissionAttempted = false;
   let ending: TurnDriveResult = { kind: "stopped" };
-  const commit = async (outcome: TerminalOutcome): Promise<void> => {
+  const commit = async (result: TurnResult, session?: ResumeCoordinate): Promise<void> => {
+    const outcome: TurnOutcome =
+      result.kind === "failed"
+        ? result
+        : session === undefined
+          ? { kind: "failed", diagnostic: "Provider answered without a resumable session" }
+          : { ...result, session };
     admissionAttempted = true;
     const terminal = await endTurn(input.paths, { turnSequence: startingTurn!, outcome, completedAt: input.now() });
     await input.turnOutcome.emit(terminal, supervisor.signal);

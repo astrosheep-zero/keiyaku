@@ -129,7 +129,6 @@ type Acquisitions = {
     acquire: { prompt?: AkumaPromptSource };
   };
   tell: { input: Omit<VerbInput<"tell">, "prompt">; acquire: { prompt: AkumaPromptSource } };
-  ask: { input: Omit<VerbInput<"ask">, "prompt" | "schema">; acquire: { prompt: AkumaPromptSource; schema: string } };
   report: { input: {}; acquire: { prompt: AkumaPromptSource } };
 };
 export type PendingRequest = {

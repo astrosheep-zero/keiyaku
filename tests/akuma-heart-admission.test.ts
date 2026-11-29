@@ -196,7 +196,6 @@ test("Tell projection exposes only public input and delivery evidence", () => {
       id: "tell-id",
       body: "hello",
       initiator: "private-owner",
-      schemaJson: "{}",
       recordedAt: "2026-08-08T00:00:00.000Z",
       state: "told",
       binding: { turnSequence: 7, boundAt: "2026-08-08T00:00:01.000Z" },

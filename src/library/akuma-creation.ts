@@ -18,7 +18,7 @@ import {
 import { discardPreparedCall } from "../akuma/publication.js";
 import { AkumaOwner } from "../akuma/akuma-owner.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
-import { observeAdmittedTellAkuma, type AskObserver } from "../akuma/akuma-selection-execution.js";
+import { observeAdmittedTellAkuma, type TellObserver } from "../akuma/akuma-selection-execution.js";
 import type { AkumaStatus } from "../akuma/akuma.js";
 import { bareOption, canonicalBirthCwd, durationSchema, validateAkumaInput } from "../akuma/call-input.js";
 import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "../akuma/identity.js";
@@ -84,7 +84,7 @@ export type ForkResult =
   | Readonly<{ kind: "provider-cannot-fork"; parentAkumaId?: AkumaId }>
   | Readonly<{ kind: "unknown-history"; parentAkumaId?: AkumaId }>;
 
-export type SpawnWaitObserver = Omit<AskObserver, "admitted"> &
+export type SpawnWaitObserver = Omit<TellObserver, "admitted"> &
   Readonly<{
     admitted?: (tell: AkumaTellResult, id: AkumaStatus["id"], head: SpawnWaitHead) => void | Promise<void>;
   }>;
@@ -338,7 +338,7 @@ async function observeSpawnInput(
     }),
   });
   const facts = {
-    answerState: observation.kind === "invalid-output" ? ("failed" as const) : observation.kind,
+    answerState: observation.kind,
     ...(observation.kind === "answered" ? { answer: observation.answer } : {}),
     ...(end === undefined ? {} : { completedAt: end.completedAt }),
     ...(end !== undefined ? { turn: `turn/${end.turnSequence}` as const } : turn === undefined ? {} : { turn }),
@@ -346,9 +346,7 @@ async function observeSpawnInput(
   return {
     facts,
     ...(end === undefined && turn === undefined && receipt.wake.kind === "pending" ? { warning: "wake pending" } : {}),
-    ...(observation.kind === "failed" || observation.kind === "invalid-output"
-      ? { error: `observation failed: ${observation.diagnostic}` }
-      : {}),
+    ...(observation.kind === "failed" ? { error: `observation failed: ${observation.diagnostic}` } : {}),
   };
 }
 

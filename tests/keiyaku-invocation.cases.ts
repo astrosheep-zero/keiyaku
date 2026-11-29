@@ -102,7 +102,7 @@ test("explicit repo applicability is admitted before coordinate discovery", asyn
     ["debt.add", { title: "x" }], ["debt.addDocument", { markdown: "x" }],
     ["debt.update", { debt: "debt/example-1234abcd", note: "x" }], ["debt.doctor", {}],
     ["report", { text: "x" }], ["surveil", { akuma: id }], ["tell", { akuma: id, prompt: "x" }],
-    ["ask", { akuma: id, prompt: "x", schema: {} }], ["settings", {}], ["nuke", {}],
+    ["settings", {}], ["nuke", {}],
     ["show", { selector: "debt/example-1234abcd" }], ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
     ["history", { selector: id }], ["wait", { selectors: [id] }], ["kill", { selector: id }], ["spawn", { akumaName: "worker" }],
   ] as const;

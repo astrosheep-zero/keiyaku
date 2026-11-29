@@ -190,8 +190,8 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait: "30s" }).valid, true);
     for (const wait of [true, false])
       assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait }).valid, false);
-    for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const)
-      assert.equal(piValidator(name)({ ...args, repo: root }).valid, true, name);
+    const tellRepo = { akuma: "@worker", prompt: "work", repo: root };
+    assert.equal(piValidator("tell")(tellRepo).valid, true);
     for (const [name, input] of [
       ["kill", { selector: "@worker" }],
       ["debt_update", { debt: "debt/example-12345678", title: "New title" }],
@@ -201,12 +201,10 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       const rejected = resultFor(native.results, `keiyaku_${name}`);
       assert.match(text(rejected), /invocation cwd is not an existing directory/u, name);
     }
-    for (const [name, args] of [["tell", { akuma: "@worker", prompt: "work" }], ["ask", { akuma: "@worker", prompt: "work", schema: {} }]] as const) {
-      const rejected = await native.run(`text(await tools.keiyaku_${name}(${JSON.stringify({ ...args, cwd: join(root, "missing"), repo: root })}));`, true);
-      assert.equal(rejected.isError, true, name);
-      assert.match(text(rejected), /repo|additional/iu, name);
-      assert.doesNotMatch(text(rejected), /invocation cwd is not an existing directory/u, name);
-    }
+    const rejectedTellRepo = await native.run(`text(await tools.keiyaku_tell(${JSON.stringify({ ...tellRepo, cwd: join(root, "missing") })}));`, true);
+    assert.equal(rejectedTellRepo.isError, true);
+    assert.match(text(rejectedTellRepo), /repo|additional/iu);
+    assert.doesNotMatch(text(rejectedTellRepo), /invocation cwd is not an existing directory/u);
     const invalidTell = await native.run(`text(await tools.keiyaku_tell({ akuma: "@worker", prompt: "work", wait: true }));`, true);
     assert.equal(invalidTell.isError, true);
     assert.match(text(invalidTell), /wait|string/iu);

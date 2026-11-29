@@ -167,8 +167,7 @@ removed historical requirements retain stable identity. A raw
 caller answer remains raw when that operation promises answer bytes and has no
 meaningful failure, control, or recovery evidence. Otherwise the shared receipt
 presents the answer together with confirmed admission, association, wake,
-observation, and recovery evidence. An answered Ask's accepted judgment does not
-hide its historical wake diagnostic. Recording
+observation, and recovery evidence. Recording
 review testimony and completing placement remain distinct facts; absence of
 completion does not establish a candidate.
 
@@ -307,27 +306,7 @@ failure scenes, operational stops, and the ordinary completion judgment.
 
 Spawn, ordinary Tell, and kill return one final action receipt without a live
 observation frame. A Tell explicitly observing its input presents that exact
-outcome rather than an admission-only receipt. On a terminal, pending Ask's replaceable frame leads
-with the complete resolved identity and carries elapsed caller observation,
-last-observed life, and the native bounded current-work summary with its
-activity coordinate when supplied. Admission may start the clock before life
-or work is observed. Each observation replaces the prior life and work; Ask
-adds no second summary bound, reconstructs no timeline, and flushes no
-unresolved rows. A narrow display may show only
-part of the frame, without clipping the final receipt. The clock proves
-observation time, never ongoing worker liveness. Off a terminal no running Ask
-activity appears, and JSON mode opens no frame.
-
-Ask erases its live frame on every exit. Its final progress-channel receipt
-names the resolved Akuma, admitted input, exact native outcome and meaningful
-control, wake or failure evidence. The exact input's outcome alone decides the
-conclusion; last-observed life never substitutes for it. An answered Ask keeps
-historical wake failure visible. Invalid output retains its native answer
-evidence as a diagnostic, without becoming a parsed answer. Text stdout carries
-only the parsed answer's JSON serialization once, without an appended newline;
-other outcomes fabricate no answer. Shared final rendering composes those native
-facts directly, preserving a raw serialized answer when no meaningful controls
-require a receipt. Native history and streaming retain their complete capability.
+outcome rather than an admission-only receipt.
 
 Wait opens no live frame. Its compact projection preserves ordered member states
 and identities without recomputing satisfaction. The shared presentation

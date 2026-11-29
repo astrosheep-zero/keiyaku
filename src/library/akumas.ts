@@ -31,14 +31,11 @@ import type { ForkInput, ForkResult, SpawnInput, SpawnResult, SpawnWaitHead } fr
 import { spawnAkumas, forkAkumas, type SpawnCoordinates } from "./akuma-creation.js";
 import { normalizedList, requireInput } from "./input.js";
 import {
-  askAkuma,
   historyAkuma,
   killAkuma,
   statusAkuma,
   tellAkuma,
   waitAkuma,
-  type AkumaAskInput,
-  type AkumaAskResult,
   type AkumaHistoryInput,
   type AkumaHistoryResult,
   type AkumaKillInput,
@@ -52,10 +49,9 @@ import {
 
 export type { AkumaAddressInput } from "./address.js";
 export type { ForkInput, SpawnInput } from "./akuma-creation.js";
-export type { AkumaAskInput, AkumaHistoryInput, AkumaKillInput, AkumaTellInput, AkumaWaitInput } from "./selection.js";
+export type { AkumaHistoryInput, AkumaKillInput, AkumaTellInput, AkumaWaitInput } from "./selection.js";
 export type {
   AliasBinding,
-  AkumaAskResult,
   AkumaHistoryResult,
   AkumaKillResult,
   AkumaObservation,
@@ -155,10 +151,6 @@ class AkumasHandle {
 
   tell(input: AkumaTellInput): Promise<AkumaTellResult> {
     return tellAkuma(this.withWorld(input, "Akumas.tell input"), this.#spawn, this.#reportDiagnostic);
-  }
-
-  ask(input: AkumaAskInput): Promise<AkumaAskResult> {
-    return askAkuma(this.withWorld(input, "Akumas.ask input"), this.#spawn, this.#reportDiagnostic);
   }
 
   wait(input: AkumaWaitInput): Promise<AkumaWaitResult> {

@@ -27,7 +27,7 @@ import { executeWaitAkuma, createAkumaWaitObserver } from "../src/akuma/akuma-wa
 import { DatabaseSync } from "node:sqlite";
 import { insertActivityFact } from "../src/akuma/heart/rows.js";
 import { createProviderAttempt, type ProviderAdapter } from "../src/akuma/provider.js";
-import { executeAskAkuma, executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
+import { executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
 import { Akumas, KeiyakuError } from "../src/index.js";
 import {
   deferred,
@@ -35,7 +35,6 @@ import {
   waitForCondition,
   waitForPidReceiptExit,
 } from "./support/process.js";
-import { canonicalDocument } from "../src/akuma/schema.js";
 import { World } from "../src/world.js";
 import { debtAuthorityFile } from "./support/debt.js";
 import { isolateUserHome } from "./support/user-home.js";
@@ -113,14 +112,10 @@ type WaitedTellFixture = {
   born(suffix: string, adapter: ProviderAdapter, now?: string): Promise<WaitedTellWorld>;
   settle(): Promise<void>;
 };
-type WaitedTellOptions = Omit<Parameters<typeof executeAskAkuma>[0], "path" | "id" | "spawn">;
-
-function waitTell(world: WaitedTellWorld, options: WaitedTellOptions) {
-  return executeAskAkuma({ spawn: world.spawn, path: world.world, id: world.allocated.id, ...options });
-}
+type WaitedTellOptions = Omit<Parameters<typeof executeTellAkuma>[0], "path" | "id" | "spawn">;
 
 async function withWaitedTellFixture<T>(run: (fixture: WaitedTellFixture) => Promise<T>): Promise<T> {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-akuma-api-ask-"));
+  const root = mkdtempSync(join(tmpdir(), "keiyaku-akuma-api-tell-"));
   const bodies: Promise<unknown>[] = [];
   const adapters = new Map<string, Readonly<{ adapter: ProviderAdapter; now: string }>>();
   const spawn = fixtureLauncher(bodies, adapters);
@@ -208,7 +203,7 @@ test("waited Tell cancellation preserves exact admission", async () => {
 });
 
 test(
-  "bounded interrupt Ask returns its own admitted Tell without awaiting predecessor settlement",
+  "bounded interrupt Tell returns its admission without awaiting predecessor settlement",
   { timeout: 30_000 },
   async () => {
     await withWaitedTellFixture(async ({ born }) => {
@@ -216,8 +211,9 @@ test(
       const leash = (await HeldAkumaLeash.try(value.allocated.paths))!;
       const body = await leash.recordBody(value.allocated.paths, { leashTakenAt: WAITED_TELL_NOW });
       try {
-        const result = await waitTell(value, { body: "bounded interrupt", interrupt: true, timeoutMs: 0 });
-        assert.equal(result.kind, "deadline");
+        const result = await value.akuma.tell("bounded interrupt", { interrupt: true, wait: true, timeoutMs: 0 });
+        assert.ok(result.kind === "told");
+        assert.equal(result.observation, "deadline");
         assert.ok(result.warnings?.includes("interrupt pending"));
         assert.equal((await readTell(value.allocated.paths, result.tellId))?.body, "bounded interrupt");
         const heart = await readHeart(value.allocated.paths);
@@ -226,7 +222,7 @@ test(
         assert.equal(
           heart.latestBody?.end,
           undefined,
-          "the Ask returned before the predecessor Body had a durable end",
+          "Tell returned before the predecessor Body had a durable end",
         );
         assert.equal(heart.latestBody?.hung, undefined, "the predecessor Body is still live, not hung");
       } finally {
@@ -235,8 +231,8 @@ test(
     });
   },
 );
-test("an exact canceled Ask is unanswered even after the same pending Tell binds a running successor", async (context) => {
-  const root = temporaryDirectory(context, "keiyaku-ask-canceled-");
+test("observed Tell retains its exact cancellation even after the same input binds a running successor", async (context) => {
+  const root = temporaryDirectory(context, "keiyaku-tell-canceled-");
   const value = await bornWorld(root, "ca1ce103");
   const paths = value.allocated.paths;
   const holder = (await HeldAkumaLeash.try(paths))!;
@@ -254,19 +250,21 @@ test("an exact canceled Ask is unanswered even after the same pending Tell binds
       const nextBody = await successor.recordBody(paths, { leashTakenAt: at });
       const next = await beginTurn(paths, { bodySequence: nextBody.sequence, startedAt: at });
       await bindTellsToTurn(paths, { turnSequence: next.sequence, tellIds: ["exact"], boundAt: at });
-      const result = await executeAskAkuma({
+      const result = await executeTellAkuma({
         spawn: noBodyLaunch,
         path: value.world,
         id: value.allocated.id,
         body: "original",
         tellId: "exact",
         recordedAt: at,
+        wait: true,
         timeoutMs: 0,
         outcomeObserved: async (_id, identities) => {
           observed.push([...identities]);
         },
       });
-      assert.equal(result.kind, "unanswered");
+      assert.equal(result.kind, "told");
+      assert.deepEqual(result.outcome, { state: "canceled", turn: `turn/${turn.sequence}`, at });
       assert.deepEqual(observed, [[`turn/${turn.sequence}`]]);
       assert.equal((await readTurn(paths, next.sequence))?.end, undefined);
       const page = await value.akuma.history();
@@ -302,56 +300,6 @@ test("standalone tell admits and optionally observes its text answer", async () 
     const recorded = await readTell(second.allocated.paths, asked.tellId);
     assert.ok(recorded?.binding);
     assert.equal(asked.turn, `turn/${recorded.binding.turnSequence}`);
-  });
-});
-
-test("schema ask parses JSON and typed failures stay distinct", async () => {
-  await withWaitedTellFixture(async ({ born, settle }) => {
-    const schema = { type: "object", properties: { ok: { type: "boolean" } }, additionalProperties: false };
-    const decoded = await born("a1000002", answering('{"ok":true}'));
-    const value = await decoded.akuma.ask("structured", { schema });
-    await settle();
-    assert.equal(value.kind, "answered");
-    if (value.kind !== "answered") throw new Error("expected answer");
-    assert.deepEqual(value.answer, { ok: true });
-    const recorded = await readTell(decoded.allocated.paths, value.tellId);
-    assert.equal(recorded?.schemaJson, canonicalDocument(schema).jsonText);
-
-    for (const [draw, text, type, expected] of [
-      ["a1000022", "42", "number", 42], ["a1000023", "null", "null", null],
-    ] as const) {
-      const scalar = await born(draw, answering(text));
-      const result = await scalar.akuma.ask("structured", { schema: { type } });
-      assert.ok(result.kind === "answered");
-      assert.equal(result.answer, expected);
-    }
-    const empty = await born("a1000024", answering(""));
-    assert.equal((await empty.akuma.ask("structured", { schema: { type: "string" } })).kind, "invalid-output");
-
-    const invalid = await born("a1000003", answering("not-json"));
-    assert.deepEqual((await invalid.akuma.ask("structured", { schema })).kind, "invalid-output");
-
-    const mismatch = await born("a1000004", answering('{"ok":1}'));
-    const unvalidated = await mismatch.akuma.ask("structured", { schema });
-    assert.equal(unvalidated.kind, "answered");
-    if (unvalidated.kind === "answered") assert.deepEqual(unvalidated.answer, { ok: 1 });
-
-    const failing: ProviderAdapter = fixtureAdapter((input) => createProviderAttempt(input.signal, async (custody) => {
-      custody.own({ closed: Promise.resolve(), forceDispose: async () => {} });
-      return {
-        admission: { fence: "api-fail" },
-        events: {
-          async *[Symbol.asyncIterator]() {
-            yield { type: "session" as const, coordinate: { sessionId: "api-fail" } };
-          },
-        },
-        completion: Promise.resolve({ kind: "failed" as const, diagnostic: "provider broke" }),
-      };
-    }));
-    const failed = await born("a1000005", failing);
-    const failedAsk = await failed.akuma.ask("structured", { schema });
-    assert.equal(failedAsk.kind, "failed");
-    assert.deepEqual(failedAsk.errors, ["provider broke"]);
   });
 });
 

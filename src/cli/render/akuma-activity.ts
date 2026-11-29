@@ -3,12 +3,7 @@ import type { KillAdmission } from "../../akuma/akuma-errors.js";
 import type { CurrentWork } from "../../akuma/status-projection.js";
 import type { SettledTurn } from "../../akuma/projection.js";
 import { approvalLines, exactActivityText } from "../../akuma/timeline-text.js";
-import type {
-  AkumaAskResult,
-  AkumaTellResult,
-  AkumaWaitResult,
-  AkumaWaitItem,
-} from "../../akuma/selection-observation.js";
+import type { AkumaTellResult, AkumaWaitResult, AkumaWaitItem } from "../../akuma/selection-observation.js";
 import type { AkumaObservation } from "../../index.js";
 import type { AkumaHistoryResult } from "../../library/selection.js";
 import {
@@ -161,10 +156,6 @@ export function killResultText(id: string, evidence: KillAdmission["outcome"], a
 type AkumaPresentation = Readonly<{
   alias?: string;
 }>;
-
-export function askRawAnswer(result: AkumaAskResult): string | undefined {
-  return result.kind === "answered" ? JSON.stringify(result.answer) : undefined;
-}
 
 export function waitStateMark(state: string): string {
   if (state === "running" || state === "waiting") return "⧗";

@@ -35,12 +35,11 @@ export type RequiredBusinessInputsStayRequired = Assert<
         | "spawn"
         | "fork"
         | "tell"
-        | "ask"
         | "kill"
         | "history"
         | "ls"
         | "debt.update"]: {} extends VerbInput<K> ? K : never;
-    }["arc" | "spawn" | "fork" | "tell" | "ask" | "kill" | "history" | "ls" | "debt.update"],
+    }["arc" | "spawn" | "fork" | "tell" | "kill" | "history" | "ls" | "debt.update"],
     never
   >
 >;
