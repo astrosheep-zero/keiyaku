@@ -16,12 +16,7 @@ export const DEFAULT_BOUNDED_LIST_LIMIT = 50;
 export const MAX_BOUNDED_LIST_LIMIT = 500;
 
 /** The explicit limit accepted by every bounded catalogue, described where callers discover it. */
-export const boundedListLimitSchema = z
-  .number()
-  .int()
-  .min(1)
-  .max(MAX_BOUNDED_LIST_LIMIT)
-  .describe("Maximum rows; default 50.");
+export const boundedListLimitSchema = z.number().int().min(1).max(MAX_BOUNDED_LIST_LIMIT).describe("Default 50.");
 
 export type BoundedList<Row> = Readonly<{
   rows: readonly Row[];

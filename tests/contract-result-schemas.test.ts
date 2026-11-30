@@ -40,6 +40,7 @@ test("discovery is bounded and runtime admission remains strict", () => {
   assert.equal(tools.filter((tool) => tool.outputSchema !== undefined).length, 7);
   assert.equal(published("ls").outputSchema, undefined);
   assert.ok(size("outputSchema") < 4000);
+  assert.ok(size("inputSchema") < 8000);
   assert.ok(size("description") + size("inputSchema") + size("outputSchema") < 16000);
   assert.equal((published("bind").inputSchema.properties?.terms as { description: string }).description, "Contract Markdown (# Title, ## Context, ## Objective, ## Design, ## Region, ## Criteria; optional ## Verification). Exclusive with forkOf.");
   for (const input of [{ showDiff: true }, { dryRun: true, showDiff: true }, { extra: true }]) {

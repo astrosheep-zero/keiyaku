@@ -47,20 +47,20 @@ const idsSchema = z
   })
   .exactOptional();
 export const addDebtInputSchema = z.strictObject({
-  title: titleSchema.describe("One-line summary."),
-  body: optionalText.describe("Markdown detail."),
-  priority: debtPrioritySchema.exactOptional().describe("0 is highest; default 2."),
-  needs: idsSchema.describe("Distinct prerequisite Debt IDs."),
+  title: titleSchema,
+  body: optionalText,
+  priority: debtPrioritySchema.exactOptional().describe("0 highest; default 2."),
+  needs: idsSchema.describe("Prerequisite debt/... IDs."),
 });
 const UPDATE_FIELDS = ["title", "body", "note", "state", "priority", "needs"] as const;
 export const updateDebtInputSchema = z
   .strictObject({
-    title: titleSchema.exactOptional().describe("Replacement title."),
-    body: optionalText.describe("Replacement Markdown; empty clears."),
-    note: optionalText.describe("Replacement status or closure note; empty clears."),
+    title: titleSchema.exactOptional(),
+    body: optionalText,
+    note: optionalText,
     state: debtStateSchema.exactOptional(),
-    priority: debtPrioritySchema.exactOptional().describe("0 is highest."),
-    needs: idsSchema.describe("Replacement prerequisites; [] clears."),
+    priority: debtPrioritySchema.exactOptional().describe("0 highest."),
+    needs: idsSchema.describe("Replace prerequisites; [] clears."),
   })
   .refine((value) => UPDATE_FIELDS.some((field) => value[field] !== undefined), {
     message: "update requires at least one field",
