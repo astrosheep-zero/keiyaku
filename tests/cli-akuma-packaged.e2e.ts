@@ -277,7 +277,7 @@ test(
       assert.doesNotMatch(started.stdout, /attempt \d+|answered|● running/u, "spawn waits for no answer");
       assert.equal(started.stderr, "", "spawn writes no live progress");
 
-      const single = await runPackagedCli(["-C", world, "wait", "@notes", "--for", "10s"], { cwd: world, env });
+      const single = await runPackagedCli(["-C", world, "wait", "@notes", "--duration", "10s"], { cwd: world, env });
       assert.equal(single.code, 75, single.stderr);
       assert.notEqual(single.stdout, "", "an unfinished single wait writes its status snapshot to stdout");
       assert.equal(single.stderr, "", "snapshot-only wait writes no live progress to stderr");
@@ -287,7 +287,7 @@ test(
         /⧗ aku\/worker\/[0-9a-f]{8}(?: \(@notes\))? +running/u,
         "the snapshot states the observed life",
       );
-      assert.match(single.stdout, /^resume: .*--for 10s$/mu);
+      assert.match(single.stdout, /^resume: .*--duration 10s$/mu);
       assert.match(
         single.stdout,
         /retry note|attempt \d+/u,
@@ -306,7 +306,7 @@ test(
         );
         assert.equal(detached.code, 0, detached.stderr);
         detachedStarted = true;
-        const afterExit = await runPackagedCli(["-C", world, "wait", "@detached", "--for", "1s"], {
+        const afterExit = await runPackagedCli(["-C", world, "wait", "@detached", "--duration", "1s"], {
           cwd: world,
           env,
         });
@@ -328,7 +328,7 @@ test(
       assert.equal(answered.stderr, "");
       const finisherId = answered.stdout.match(/aku\/finisher\/[0-9a-f]{8}/u)?.[0];
       assert.notEqual(finisherId, undefined, "the admission receipt names its Akuma");
-      const answerWait = await runPackagedCli(["-C", world, "wait", finisherId!, "--for", "20s"], {
+      const answerWait = await runPackagedCli(["-C", world, "wait", finisherId!, "--duration", "20s"], {
         cwd: world,
         env,
       });
@@ -350,7 +350,7 @@ test(
       assert.match(tell.stdout, new RegExp(`^▸ ${finisherId} +told(?: turn/[1-9][0-9]*)?\\n  input \\S+\\n$`, "u"));
       assert.doesNotMatch(tell.stdout, /the answer/u, "tell returns admission, not an answer");
       assert.equal(tell.stderr, "");
-      const toldWait = await runPackagedCli(["-C", world, "wait", finisherId!, "--for", "20s"], {
+      const toldWait = await runPackagedCli(["-C", world, "wait", finisherId!, "--duration", "20s"], {
         cwd: world,
         env,
       });
@@ -379,7 +379,7 @@ test(
       );
       assert.equal(silent.code, 0, silent.stderr);
       assert.equal(silent.stderr, "");
-      const silentWait = await runPackagedCli(["-C", world, "wait", "@silent", "--for", "20s"], {
+      const silentWait = await runPackagedCli(["-C", world, "wait", "@silent", "--duration", "20s"], {
         cwd: world,
         env,
       });
@@ -418,12 +418,12 @@ test("packaged plural waits return each target's status snapshot", { timeout: 12
     );
     assert.equal(slow.code, 0, slow.stderr);
     cleanupAliases.push("@slow");
-    const done = await runPackagedCli(["-C", world, "wait", "@done", "--for", "20s"], { cwd: world, env });
+    const done = await runPackagedCli(["-C", world, "wait", "@done", "--duration", "20s"], { cwd: world, env });
     assert.equal(done.code, 0, done.stderr);
     assert.match(done.stdout, /done turn\/\d+/u, "the finisher settles before the plural wait");
 
     // --any returns snapshots when a selected target completes.
-    const any = await runPackagedCli(["-C", world, "wait", "@notes", "@slow", "--any", "--for", "6s"], {
+    const any = await runPackagedCli(["-C", world, "wait", "@notes", "@slow", "--any", "--duration", "6s"], {
       cwd: world,
       env,
     });
@@ -432,10 +432,10 @@ test("packaged plural waits return each target's status snapshot", { timeout: 12
     assert.equal(any.stderr, "", "an --any snapshot wait writes no live progress");
     assert.match(any.stdout, /aku\/worker\/[0-9a-f]{8}/u, "--any includes the worker snapshot");
     assert.match(any.stdout, /aku\/slowcoach\/[0-9a-f]{8}/u, "--any includes the slowcoach snapshot");
-    assert.match(any.stdout, /^resume: .* --any --for 6s$/mu);
+    assert.match(any.stdout, /^resume: .* --any --duration 6s$/mu);
 
     // `--all` outlives the running target: the already settled and the running one both close.
-    const all = await runPackagedCli(["-C", world, "wait", "@notes", "@done", "--all", "--for", "2s"], {
+    const all = await runPackagedCli(["-C", world, "wait", "@notes", "@done", "--all", "--duration", "2s"], {
       cwd: world,
       env,
     });
@@ -444,7 +444,7 @@ test("packaged plural waits return each target's status snapshot", { timeout: 12
     assert.equal(all.stderr, "", "an --all snapshot wait writes no live progress");
     assert.match(all.stdout, /aku\/worker\/[0-9a-f]{8}/u, "--all includes the worker snapshot");
     assert.match(all.stdout, /aku\/finisher\/[0-9a-f]{8}/u, "--all includes the finisher snapshot");
-    assert.match(all.stdout, /^resume: .*aku\/worker\/[a-f0-9]{8} --all --for 2s$/mu, "resume selects only the unfinished member");
+    assert.match(all.stdout, /^resume: .*aku\/worker\/[a-f0-9]{8} --all --duration 2s$/mu, "resume selects only the unfinished member");
     assert.match(
       all.stdout,
       /retry note|attempt \d+/u,

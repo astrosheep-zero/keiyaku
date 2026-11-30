@@ -97,12 +97,7 @@ const valid =
       return false;
     }
   };
-const contractSelector = text.refine(
-  (value) =>
-    !value.startsWith("@kei/") &&
-    completeContract.safeParse(value.startsWith("@") ? `kei/${value.slice(1)}` : value).success,
-  "expected a Contract ID or @name",
-);
+
 const akumaSelector = text.refine(
   (value) => (value.startsWith("@") ? valid(parseReadableAkumaAlias)(value) : akumaIdSchema.safeParse(value).success),
   "expected an Akuma ID or alias",
@@ -124,16 +119,17 @@ const positive = z.number().int().positive();
 const duration = text.refine((value) => parseDuration(value).kind === "parsed", {
   message: "expected an integer duration with unit ms, s, m, or h within the safe millisecond range",
 });
-const contract = {
-  contract: contractSelector.exactOptional().describe("ID or @name; default current worktree."),
+const workingContract = {
+  selector: completeContract.exactOptional().describe("kei/...; omit for current worktree."),
 };
+const oneAkumaDescription = "aku/... or @alias (single, no globs).";
 const commonBind = {
   target: text
     .nullable()
     .exactOptional()
     .describe("Branch, Contract, or null (none); defaults to current branch (or source's target on forkOf)."),
 };
-const historySelectorDescription = "kei/..., Akuma ID, or @alias.";
+const historySelectorDescription = "kei/..., aku/..., or @alias.";
 const historyItemDescription = 'Seq, turn/<n>, report/<n>, or "answer" (Akuma); excludes paging.';
 const catalogueSelection = lifecycleSelectionSchema.exactOptional().describe('Default active; not for "aku/".');
 const catalogueSelector = '"kei/", "debt/", "aku/" (available names), "aku/*/*", or "aku/<name>/*".';
@@ -169,11 +165,6 @@ const spawnFields = {
     .exactOptional()
     .describe("@alias or name; replaces existing."),
   bare: optBool.describe("Omit Keiyaku instructions."),
-};
-const tellFields = {
-  akuma: akumaSelector.describe("ID or @alias."),
-  prompt: nonblank,
-  interrupt: optBool,
 };
 export const verbs = Object.freeze({
   bind: {
@@ -211,7 +202,7 @@ export const verbs = Object.freeze({
         gates: gates.exactOptional().describe("Replace gates; [] clears."),
         target: amendInputSchema.shape.target.describe("Branch or Contract; omit keeps current."),
       })
-      .extend(contract)
+      .extend(workingContract)
       .readonly(),
     effect: "write",
   },
@@ -220,7 +211,7 @@ export const verbs = Object.freeze({
       "Open the next Arc (story chapter) to stage a Contract's execution step by step without changing its terms.",
     input: z
       .strictObject({
-        ...contract,
+        ...workingContract,
         body: text.describe("Markdown (# Phase Title + instructions for this stage)."),
       })
       .readonly(),
@@ -231,7 +222,7 @@ export const verbs = Object.freeze({
       "Submit work for a Contract, or preview with dryRun (excludes message/materializeConflict/overwrite). By default, clean merges happen automatically when target moves (no rebase needed); landing runs no checks or review.",
     input: z
       .strictObject({
-        ...contract,
+        ...workingContract,
         dryRun: optBool,
         includeDirty: optBool.describe("Capture uncommitted changes."),
         message: optText,
@@ -251,7 +242,7 @@ export const verbs = Object.freeze({
       "Run verification checks on your work merged with target; when the verified gate is enabled, record results (staying valid across clean target moves by default) and land if ready. A failed check is a verdict, not an error.",
     input: z
       .strictObject({
-        ...contract,
+        ...workingContract,
         index: positive.exactOptional().describe("1-based check; omit for all."),
         includeDirty: optBool.describe("Capture uncommitted changes."),
       })
@@ -264,7 +255,7 @@ export const verbs = Object.freeze({
       "Review the Contract's diff; stays valid when target moves if the diff is unchanged. Satisfied review may land onto target.",
     input: z
       .strictObject({
-        ...contract,
+        ...workingContract,
         verdict: z.enum(["satisfied", "unsatisfied"]),
         summary: nonblank,
       })
@@ -275,7 +266,7 @@ export const verbs = Object.freeze({
     description: "Abandon a Contract and reclaim its worktree.",
     input: z
       .strictObject({
-        ...contract,
+        ...workingContract,
         note: optText,
       })
       .readonly(),
@@ -287,15 +278,13 @@ export const verbs = Object.freeze({
       .strictObject({
         selector: text
           .superRefine((selector, context) => {
-            if (debtIdSchema.safeParse(selector).success || contractSelector.safeParse(selector).success) return;
+            if (debtIdSchema.safeParse(selector).success || completeContract.safeParse(selector).success) return;
             context.addIssue({
               code: "custom",
-              message: selector.startsWith("@kei/")
-                ? `redundant short contract selector: ${selector}`
-                : "show requires one Contract selector or one Debt ID",
+              message: "show requires one Contract ID or one Debt ID",
             });
           })
-          .describe("kei/..., @name, or debt/..."),
+          .describe("kei/... or debt/...."),
       })
       .readonly(),
     effect: "read",
@@ -304,7 +293,7 @@ export const verbs = Object.freeze({
     description: "Repair interrupted Git, worktree, or hook state for one Contract or all; safe to repeat.",
     input: z
       .strictObject({
-        contract: contractSelector.exactOptional().describe("ID or @name; omit for all."),
+        selector: completeContract.exactOptional().describe("kei/...; omit for all."),
         retryHooks: optBool,
       })
       .readonly(),
@@ -326,7 +315,7 @@ export const verbs = Object.freeze({
     description: "Fork an idle Akuma from an answered turn, if supported.",
     input: z
       .strictObject({
-        akuma: akumaSelector.describe("Source ID or @alias."),
+        selector: akumaSelector.describe("Source aku/... or @alias (single, no globs)."),
         at: text
           .refine((value) => parsePublicHistoryId(value) !== null, "expected turn/<positive safe integer>")
           .describe("Answered turn (turn/<n>), not failed/canceled."),
@@ -340,7 +329,9 @@ export const verbs = Object.freeze({
     description: "Tell an Akuma what to do; optionally wait up to a timeout for its turn.",
     input: z
       .strictObject({
-        ...tellFields,
+        selector: akumaSelector.describe(oneAkumaDescription),
+        prompt: nonblank,
+        interrupt: optBool,
         wait: duration.exactOptional().describe("Timeout (e.g. 30s); omit to queue without waiting."),
       })
       .readonly(),
@@ -350,7 +341,7 @@ export const verbs = Object.freeze({
     description: "Put an Akuma under your surveillance (or release it) to receive notifications.",
     input: z
       .strictObject({
-        akuma: z.union([akumaIdSchema, akumaAliasSchema]).describe("ID or @alias."),
+        selector: z.union([akumaIdSchema, akumaAliasSchema]).describe(oneAkumaDescription),
         off: optBool,
       })
       .readonly(),
@@ -360,7 +351,7 @@ export const verbs = Object.freeze({
     description: "Kill selected Akumas; history and queued prompts remain.",
     input: z
       .strictObject({
-        selector: akumaSetSelector.describe("ID, @alias, or glob (aku/*/*, aku/<name>/*)."),
+        selector: akumaSetSelector.describe("aku/..., @alias, or glob (aku/*/*, aku/<name>/*)."),
       })
       .readonly(),
     effect: "destroy",
@@ -369,9 +360,13 @@ export const verbs = Object.freeze({
     description: "Wait for Contract changes or Akuma turns to finish; reports also wake. Never stops work.",
     input: z
       .strictObject({
-        selectors: z.array(setSelector).min(1).readonly().describe("kei/..., Akuma IDs, @aliases, or globs (aku/*/*)."),
+        selectors: z
+          .array(setSelector)
+          .min(1)
+          .readonly()
+          .describe("kei/..., aku/..., @alias, or Akuma globs (aku/*/*)."),
         completion: z.enum(["any", "all"]).exactOptional().describe("Default any; reports wake either."),
-        for: duration.exactOptional().describe("Timeout (e.g. 30s); 0ms snapshots; omit waits indefinitely."),
+        duration: duration.exactOptional().describe("Timeout (e.g. 30s); 0ms snapshots; omit waits indefinitely."),
       })
       .readonly(),
     normal: invocationWaitNormalResultSchema,
@@ -440,9 +435,7 @@ export const verbs = Object.freeze({
     description: "Show one Contract or Akuma status and full ID.",
     input: z
       .strictObject({
-        selector: z
-          .union([completeContract, akumaIdSchema, akumaAliasSchema])
-          .describe("kei/..., Akuma ID, @name, or @alias."),
+        selector: z.union([completeContract, akumaIdSchema, akumaAliasSchema]).describe("kei/..., aku/..., or @alias."),
       })
       .readonly(),
     normal: z.union([contractNormalStatusSchema, akumaObservationSchema]),
@@ -458,18 +451,18 @@ export const verbs = Object.freeze({
     description: "Check active Contract write paths (Regions) and overlaps.",
     input: z
       .strictObject({
-        contract: contractSelector.exactOptional().describe("ID or @name; excludes paths."),
+        selector: completeContract.exactOptional().describe("kei/...; excludes paths; omit both for all."),
         paths: z
           .array(text)
           .min(1)
           .readonly()
           .refine((paths): paths is readonly [string, ...string[]] => paths.length > 0)
           .exactOptional()
-          .describe("Repo-relative globs; excludes contract."),
+          .describe("Repo-relative globs; excludes selector."),
       })
       .refine(
-        (input) => !(input.contract !== undefined && input.paths !== undefined),
-        "contract and paths are mutually exclusive",
+        ({ selector, paths }) => selector === undefined || paths === undefined,
+        "selector and paths are mutually exclusive",
       )
       .readonly(),
     effect: "read",

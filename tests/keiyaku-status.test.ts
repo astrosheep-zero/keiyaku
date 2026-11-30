@@ -52,5 +52,5 @@ test("named status preserves unknown and unavailable authority without establish
   const exact = await facet.status({ selector: worker.id });
   assert.equal(exact.kind, "akuma");
   assert.equal(exact.id, worker.id);
-  await assert.rejects(facet.status({ selector: "@unknown" }), /Alias authority is failed/u);
+  await assert.rejects(facet.status({ selector: "@unknown" }), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
 });

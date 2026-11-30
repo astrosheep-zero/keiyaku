@@ -266,7 +266,7 @@ test("Debt receipts name identity, preserve exact content, and report field chan
 });
 
 test("show dispatches missing native identities to their own renderer", () => {
-  const contract = renderVerb("show", { selector: "@contract" }, {
+  const contract = renderVerb("show", { selector: "kei/gone" }, {
     kind: "returned", value: { kind: "missing", id: contractId("kei/gone") },
   }, RECEIPT_CONTEXT);
   assert.match(contract, /contract missing/u);
@@ -384,7 +384,7 @@ test("a terminal Contract keeps its retained or unavailable target checkout issu
 test("amend summarizes changed sections and independently changed obligations", () => {
   const text = renderVerb(
     "amend",
-    { contract: contractId("kei/changed-terms") },
+    { selector: contractId("kei/changed-terms") },
     {
       kind: "returned",
       value: acceptedReceipt("amend", {
@@ -397,7 +397,7 @@ test("amend summarizes changed sections and independently changed obligations", 
   assert.equal(text, "✓ amended  kei/changed-terms · changed Design, Criteria, gates, after");
   const unchanged = renderVerb(
     "amend",
-    { contract: contractId("kei/unchanged-terms") },
+    { selector: contractId("kei/unchanged-terms") },
     { kind: "returned", value: acceptedReceipt("amend", { contractId: contractId("kei/unchanged-terms") }) },
     RECEIPT_CONTEXT,
   );
@@ -416,12 +416,12 @@ test("preview names target lag without inventing absent requirement evidence", (
     scope: {},
     target: { kind: "placeable", ref: "refs/heads/main", head, behind: 3 },
   });
-  const counted = renderVerb("deliver", { contract, dryRun: true }, { kind: "returned", value: base }, RECEIPT_CONTEXT);
+  const counted = renderVerb("deliver", { selector: contract, dryRun: true }, { kind: "returned", value: base }, RECEIPT_CONTEXT);
   assert.match(counted, /^ {2}target {2}placeable · main · aaaaaaa · behind 3$/mu);
 
   const unknown = renderVerb(
     "deliver",
-    { contract, dryRun: true },
+    { selector: contract, dryRun: true },
     {
       kind: "returned",
       value: { ...base, target: { kind: "placeable", ref: "refs/heads/main", head, behind: "unknown" } },
@@ -438,7 +438,7 @@ test("receipt hashes keep colliding identities whole instead of extending prefix
   const integration = snapshotId(`${"a".repeat(7)}1${"0".repeat(32)}`);
   const text = renderVerb(
     "deliver",
-    { contract },
+    { selector: contract },
     {
       kind: "returned",
       value: acceptedReceipt("deliver", {
@@ -493,7 +493,7 @@ test("Verification create action names stay exact and distinct in text receipts"
         stop: { kind: "environment-hook-failure", name, diagnostic: "exit 17" },
       }],
     });
-    const text = renderVerb("verify", { contract }, { kind: "returned", value: result }, RECEIPT_CONTEXT);
+    const text = renderVerb("verify", { selector: contract }, { kind: "returned", value: result }, RECEIPT_CONTEXT);
     const prefix = "  name  ";
     const nameLine = text.split("\n").find((line) => line.startsWith(prefix));
     assert.ok(nameLine);
@@ -511,7 +511,7 @@ test("delivery distinguishes reused admission and keeps fresh input notes in con
   };
   const fresh = renderVerb(
     "deliver",
-    { contract, message: "fresh delivery" },
+    { selector: contract, message: "fresh delivery" },
     { kind: "returned", value: acceptedReceipt("deliver", fields) },
     RECEIPT_CONTEXT,
   );
@@ -519,7 +519,7 @@ test("delivery distinguishes reused admission and keeps fresh input notes in con
   assert.match(fresh, /^ {2}note\n {2}fresh delivery$/mu);
   const reused = renderVerb(
     "deliver",
-    { contract, message: "not newly admitted" },
+    { selector: contract, message: "not newly admitted" },
     { kind: "returned", value: acceptedReceipt("deliver", { ...fields, admission: "reused" }) },
     RECEIPT_CONTEXT,
   );
@@ -532,7 +532,7 @@ test("a satisfied review whose placement fails names the satisfied fact once and
   const contract = contractId("kei/review-refused-f911");
   const text = renderVerb(
     "review",
-    { contract, verdict: "satisfied", summary: "reviewed the diff" },
+    { selector: contract, verdict: "satisfied", summary: "reviewed the diff" },
     {
       kind: "returned",
       value: acceptedReceipt("review", {
@@ -561,7 +561,7 @@ test("a gates-refused placement keeps each requirement's evidence and native sta
   const contract = contractId("kei/blocked-review");
   const text = renderVerb(
     "deliver",
-    { contract },
+    { selector: contract },
     {
       kind: "returned",
       value: acceptedReceipt("deliver", {
@@ -609,7 +609,7 @@ test("continuation checkout stop keeps its reason after the dependent context", 
     ...placedDelivery(snapshotId("2".repeat(40)), snapshotId("1".repeat(40))),
     continuation: { stopped: [{ contractId: dependent, reason: "physical-lag" }] },
   });
-  const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
+  const text = renderVerb("deliver", { selector: contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
   assert.deepEqual(text.split("\n").slice(-3), [
     "  placed -> main (1111111..2222222)", `  dependent  ${dependent}`,
     "  not placed · physical lag",
@@ -622,7 +622,7 @@ test("a retry placement stop keeps the leading delivery admission", () => {
     contractId: contract, ...deliveryIdentity(),
     placement: { placed: false, reason: "retry", diagnostic: "publication-failed: fatal: unable to create lock" },
   });
-  const text = renderVerb("deliver", { contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
+  const text = renderVerb("deliver", { selector: contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
   assert.match(text, /^\? deliver retry  kei\/retry-stops-receipt$/mu);
   assert.match(text, /admitted {2}deliver\n  not placed · retry\n  diagnostic\n  publication-failed: fatal: unable to create lock$/u);
 });
@@ -634,7 +634,7 @@ test("a dependent conflict retains the child subject without a parent or fresh-t
     contractId: contract, ...deliveryIdentity(), ...placedDelivery(),
     continuation: { stopped: [{ contractId: dependent, reason: "integration-conflict" }] },
   });
-  const text = renderVerb("deliver", { contract }, { kind: "returned", value }, {
+  const text = renderVerb("deliver", { selector: contract }, { kind: "returned", value }, {
     ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" },
   });
   assert.match(text, /dependent  kei\/conflicted-dependent\n  not placed · integration conflict/u);
@@ -646,7 +646,7 @@ test("every supplied checkout lag remains visible even without placement", () =>
   const errors = ["target-checkout-retained: /repo: refs/heads/main: kept", "target-checkout-retained: /repo/.keiyaku/wt/fridge: refs/heads/main: kept"] as const;
   for (const placement of [movement(), undefined]) {
     const value = acceptedReceipt("review", { contractId: contract, verdict: "satisfied", subject: dependencyKeySet([]), errors, ...(placement === undefined ? {} : { placement }) });
-    const text = renderVerb("review", { contract, verdict: "satisfied", summary: "Confirmed" }, {
+    const text = renderVerb("review", { selector: contract, verdict: "satisfied", summary: "Confirmed" }, {
       kind: "returned", value,
     }, RECEIPT_CONTEXT);
     assert.match(text, /^× review failed  kei\/retained-checkout · satisfied$/mu);
@@ -664,7 +664,7 @@ test("materialized conflict text keeps the exact recovery projection", () => {
     worktreePath: "/repo/.keiyaku/wt/x",
     handoffBase: snapshotId("a".repeat(40)),
   };
-  const text = renderVerb("deliver", { contract: result.contractId, materializeConflict: true },
+  const text = renderVerb("deliver", { selector: result.contractId, materializeConflict: true },
     { kind: "returned", value: result }, { ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" } });
   assert.deepEqual(text.split("\n"), [
     `deliver conflict handoff  ${result.contractId}`, `  workspace  ${result.worktreePath}`,

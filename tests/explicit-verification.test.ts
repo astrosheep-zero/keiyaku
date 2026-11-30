@@ -501,7 +501,7 @@ test("strict currency keeps prior checks tied to their tested snapshot after tar
   );
   const receipt = renderVerb(
     "review",
-    { contract: reviewed.contractId, verdict: "satisfied", summary: "Verification review passed" },
+    { selector: reviewed.contractId, verdict: "satisfied", summary: "Verification review passed" },
     { kind: "returned", value: reviewed },
     { columns: 400, color: false },
   );

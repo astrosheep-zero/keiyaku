@@ -134,8 +134,8 @@ JSON are the selected owner's own value. Status requires one Contract or Akuma
 selector and reads that subject without guidance. The Kanshi board is a separate
 unselected read. Invalid, plural, and category status requests refuse before authority
 observation. The edge forwards
-status selection to the shared invocation owner, which resolves named addresses
-once through the existing Address authority before exact observation. Text may
+status selection to the shared invocation owner, which resolves an Akuma alias
+once through the existing Alias authority before exact observation. Text may
 retain the supplied alias beside the canonical result identity without another
 lookup. Parsing remains synchronous and free of authority reads. Kill accepts one Akuma selector
 whose glob expansion may select several Akumas, retaining each member's

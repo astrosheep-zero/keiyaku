@@ -158,7 +158,7 @@ test("a deadline crossing the completion and report witness retains the exact an
       expire();
     }
   });
-  const pending = facet.wait({ selectors: [id], for: "10s" });
+  const pending = facet.wait({ selectors: [id], duration: "10s" });
   await Promise.race([baseline.promise, pending.then(() => assert.fail("wait stopped before its report baseline"))]);
   const reportAt = "2026-10-30T00:00:01.000Z";
   assert.equal((await recordReport(paths, { text: "last progress before completion", at: reportAt })).kind, "recorded");

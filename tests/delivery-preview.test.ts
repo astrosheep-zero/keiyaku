@@ -112,7 +112,7 @@ test("native, invocation and CLI preview preserve authority, refs, real indexes 
   assert.equal(cli.exit, 0, cli.stderr);
   assert.deepEqual(cli.value, plainPreview);
   const facet = Keiyaku.for({ cwd: worktree, repo: repository.path, environment: {} });
-  const input = { contract: bound.contractId, dryRun: true as const, includeDirty: true };
+  const input = { selector: bound.contractId, dryRun: true as const, includeDirty: true };
   const observations: ExecutionObservation[] = [];
   assert.deepEqual(await facet.deliver(input, { observe: (event) => { observations.push(event); } }), plainPreview);
   assert.deepEqual(observations, [], "a preview emits no admission or mutation progress");

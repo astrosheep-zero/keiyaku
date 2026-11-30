@@ -74,7 +74,7 @@ function parseBind(parts: ContractTokens): VerbRequest<"bind"> | Extract<Pending
 }
 
 function parseAmend(parts: ContractTokens): CliRequest {
-  const contract = parts.positionals[0];
+  const selector = parts.positionals[0];
   const after =
     parts.flags.after === undefined ? [] : Array.isArray(parts.flags.after) ? parts.flags.after : [parts.flags.after];
   if (parts.flags["clear-after"] === true && after.length > 0)
@@ -83,7 +83,7 @@ function parseAmend(parts: ContractTokens): CliRequest {
   const target = optionalFlag(parts.flags, "target");
   // Omitted fields stay omitted: only an explicit empty selection clears anything.
   const input = {
-    ...(contract === undefined ? {} : { contract }),
+    ...(selector === undefined ? {} : { selector }),
     ...(parts.flags["clear-after"] === true ? { after: [] } : parts.flags.after === undefined ? {} : { after }),
     ...(gates === undefined ? {} : { gates }),
     ...(target === undefined ? {} : { target }),
@@ -94,7 +94,7 @@ function parseAmend(parts: ContractTokens): CliRequest {
 }
 
 function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
-  const contract = parts.positionals[0];
+  const selector = parts.positionals[0];
   const message = optionalFlag(parts.flags, "message");
   const dryRun = parts.flags["dry-run"] === true;
   if (dryRun) {
@@ -103,7 +103,7 @@ function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
     }
   }
   const selected = {
-    ...(contract === undefined ? {} : { contract }),
+    ...(selector === undefined ? {} : { selector }),
     includeDirty: parts.flags["include-dirty"] === true,
   };
   return {
@@ -121,14 +121,14 @@ function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
 }
 
 function parseVerify(parts: ContractTokens): VerbRequest<"verify"> {
-  const contract = parts.positionals[0];
+  const selector = parts.positionals[0];
   const index = optionalFlag(parts.flags, "index");
   if (index !== undefined && (!/^[1-9][0-9]*$/u.test(index) || !Number.isSafeInteger(Number(index))))
     refuse("verify", "--index requires a positive safe integer");
   return {
     name: "verify",
     input: {
-      ...(contract === undefined ? {} : { contract }),
+      ...(selector === undefined ? {} : { selector }),
       ...(index === undefined ? {} : { index: Number(index) }),
       includeDirty: parts.flags["include-dirty"] === true,
     },
@@ -144,9 +144,9 @@ function parseReview(parts: ContractTokens): CliRequest {
   if (parts.stdin === (summary !== undefined)) {
     refuse("review", "review requires exactly one of --summary <text> or stdin '-'");
   }
-  const contract = parts.positionals[0];
+  const selector = parts.positionals[0];
   const input = {
-    ...(contract === undefined ? {} : { contract }),
+    ...(selector === undefined ? {} : { selector }),
     verdict: parts.flags.satisfied === true ? ("satisfied" as const) : ("unsatisfied" as const),
   };
   return summary === undefined
@@ -162,20 +162,21 @@ function showSelector(parts: ContractTokens): string {
 }
 
 function parseStatus(parts: ContractTokens): VerbRequest<"status"> {
-  if (parts.positionals.length > 1) refuse("status", "status accepts at most one complete identity or @name");
+  if (parts.positionals.length > 1) refuse("status", "status accepts at most one complete identity or Akuma @alias");
   const selector = parts.positionals[0];
-  if (selector === undefined) refuse("status", "status requires one complete Contract or Akuma identity or @name");
+  if (selector === undefined)
+    refuse("status", "status requires one complete Contract or Akuma identity or Akuma @alias");
   return { name: "status", input: { selector }, output: parts.output };
 }
 
 function parseRegion(parts: ContractTokens): VerbRequest<"region"> {
-  const contract = parts.positionals[0];
+  const selector = parts.positionals[0];
   const pathFlag = parts.flags.path;
   const paths = pathFlag === undefined ? undefined : Array.isArray(pathFlag) ? pathFlag : [pathFlag];
-  if (paths !== undefined && contract !== undefined) refuse("region", "--path cannot combine with a contract");
+  if (paths !== undefined && selector !== undefined) refuse("region", "--path cannot combine with a contract");
   return {
     name: "region",
-    input: paths !== undefined ? { paths } : contract === undefined ? {} : { contract },
+    input: paths !== undefined ? { paths } : selector === undefined ? {} : { selector },
     output: parts.output,
   };
 }
@@ -222,8 +223,8 @@ function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
 }
 
 export function parseContractCommand(parts: ContractTokens): CliRequest {
-  const contract = parts.positionals[0];
-  const selected = contract === undefined ? {} : { contract };
+  const selector = parts.positionals[0];
+  const selected = selector === undefined ? {} : { selector };
   const output = parts.output;
   switch (parts.command) {
     case "bind":

@@ -49,7 +49,7 @@ test("show reads native bytes once for explicit Contract selection and refuses o
 test("wait uses the shared failed exit and input errors retain JSON receipts", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-cli-edge-");
   await World.at(root);
-  const missing = await cliJson<{ kind: string }>(["-C", root, "wait", "aku/worker/1234abcd", "--for", "0ms"], { environment: {} });
+  const missing = await cliJson<{ kind: string }>(["-C", root, "wait", "aku/worker/1234abcd", "--duration", "0ms"], { environment: {} });
   assert.equal(missing.exit, 3);
   assert.equal(missing.value.kind, "wait");
   const invalid = await cliJson<{ disposition: string; category: string }>(["-C", root, "kill", "invalid"], { environment: {} });

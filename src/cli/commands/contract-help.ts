@@ -75,7 +75,7 @@ export const CONTRACT_COMMAND_SPECS = {
     stdin: "optional",
     flags: { after: "repeat", "clear-after": "boolean", gates: "raw-value", target: "value", json: "boolean" },
     usage:
-      "amend [<contract>|@name] [--after <kei/...> [--after <kei/...>]... | --clear-after] [--gates <name,...>] [--target <branch|kei/...>] [--repo <path>] [-]",
+      "amend [<kei/...>] [--after <kei/...> [--after <kei/...>]... | --clear-after] [--gates <name,...>] [--target <branch|kei/...>] [--repo <path>] [-]",
     purpose: "Change a Contract's document, target, prerequisites, or acceptance gates.",
     details: [
       "Gates are checked at integration: reviewed needs a satisfied review;",
@@ -111,7 +111,7 @@ export const CONTRACT_COMMAND_SPECS = {
       json: "boolean",
     },
     usage:
-      "deliver [<contract>|@name] [--message <text>] [--include-dirty] [--materialize-conflict] [--overwrite] [--repo <path>]\ndeliver [<contract>|@name] --dry-run [--include-dirty] [--repo <path>]",
+      "deliver [<kei/...>] [--message <text>] [--include-dirty] [--materialize-conflict] [--overwrite] [--repo <path>]\ndeliver [<kei/...>] --dry-run [--include-dirty] [--repo <path>]",
     purpose: "Submit work for a Contract and integrate it when its requirements are met.",
     details: [
       "Delivery is judged against the whole Contract, not the current Arc. It uses",
@@ -146,7 +146,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { index: "value", "include-dirty": "boolean", json: "boolean" },
-    usage: "verify [<contract>|@name] [--index <n>] [--include-dirty] [--repo <path>]",
+    usage: "verify [<kei/...>] [--index <n>] [--include-dirty] [--repo <path>]",
     purpose: "Execute independent Verification checks.",
     details: [
       "Requires an active Contract and valid Verification declarations, regardless of gates.",
@@ -179,7 +179,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "optional",
     flags: { satisfied: "boolean", unsatisfied: "boolean", summary: "value", json: "boolean" },
-    usage: "review [<contract>|@name] (--satisfied | --unsatisfied) (--summary <text> | -) [--repo <path>]",
+    usage: "review [<kei/...>] (--satisfied | --unsatisfied) (--summary <text> | -) [--repo <path>]",
     purpose: "Record whether a Contract meets its acceptance criteria.",
     details: [
       "A review checks the whole Contract, not just one Arc. After delivery it checks the candidate; before delivery it checks the current Contract and worktree, but cannot integrate.",
@@ -194,7 +194,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "required",
     flags: { json: "boolean" },
-    usage: "arc [<contract>|@name] [--repo <path>] -",
+    usage: "arc [<kei/...>] [--repo <path>] -",
     purpose: "Name the current chapter of a Contract's story (a story arc).",
     details: [
       "stdin is one nonblank H1 chapter name followed by any Markdown body, including none:",
@@ -207,17 +207,17 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { note: "value", json: "boolean" },
-    usage: "abandon [<contract>|@name] [--note <text>] [--repo <path>]",
+    usage: "abandon [<kei/...>] [--note <text>] [--repo <path>]",
     purpose: "End work on a Contract without accepting it; optionally record why.",
   },
   show: {
     positional: "optional",
     stdin: "none",
     flags: { json: "boolean" },
-    usage: "show <contract|@name> [--repo <path>]\nshow <debt/...>",
+    usage: "show <kei/...> [--repo <path>]\nshow <debt/...>",
     purpose: "Read one Contract's guidance or one Debt and its prerequisites.",
     details: [
-      "Accepts a complete Contract identity, exact @name short selector, or one complete Debt identity.",
+      "Accepts a complete Contract identity or one complete Debt identity.",
       "An explicit selector is required, including inside a Contract worktree.",
       "Akuma, category, glob, and plural selections are refused before reading.",
       "Debt reads use the invocation World and do not accept --repo.",
@@ -236,12 +236,12 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { json: "boolean" },
-    usage: "status <kei/...|aku/...|@name> [--repo <path>]",
+    usage: "status <kei/...|aku/...|@alias> [--repo <path>]",
     purpose: "Show one Contract or Akuma.",
     details: [
       "Use kanshi for the World board.",
-      "The selector accepts one complete identity or @name (Contract shorthand or World-local Akuma alias).",
-      "Names use the shared invocation resolver; a Contract/Akuma collision is refused. Results keep the full canonical id.",
+      "The selector accepts one complete Contract or Akuma identity, or a World-local Akuma @alias.",
+      "Results keep the full canonical id.",
       "Plural selectors, categories, globs and --limit are refused before reading.",
       "Akuma entries show the directory each Akuma was started in.",
     ].join("\n"),
@@ -271,7 +271,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { "retry-hooks": "boolean", json: "boolean" },
-    usage: "reconcile [<contract>|@name] [--retry-hooks] [--repo <path>]",
+    usage: "reconcile [<kei/...>] [--retry-hooks] [--repo <path>]",
     purpose: "Restore a Contract's Git workspace from its recorded state, or all of this World's.",
     details:
       "--retry-hooks reruns configured setup commands even when a Contract workspace already exists; otherwise they run when reconciliation creates it.",
@@ -296,7 +296,7 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { path: "repeat", json: "boolean" },
-    usage: "region [<contract>] [--repo <path>]\nregion --path <pattern> [--path <pattern>]... [--repo <path>]",
+    usage: "region [<kei/...>] [--repo <path>]\nregion --path <pattern> [--path <pattern>]... [--repo <path>]",
     purpose: "Show declared Contract write patterns — all, one Contract's, or those overlapping given paths.",
     details: "Check overlap before starting parallel work.",
   },

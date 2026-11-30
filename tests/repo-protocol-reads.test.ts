@@ -21,7 +21,6 @@ import { contractCatalogueSchema, readContractCount, readContractMembership } fr
 import { Keis, KeiyakuError, Repo, Kanshi } from "../src/index.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
-import { observeNamedAddress, resolveNamedAddress } from "../src/library/address.js";
 import { contractJournalPath, contractJournalPaths } from "../src/git/identity.js";
 import { prepareVerificationDeclaration } from "../src/verification/declaration.js";
 import { bindOperation } from "../src/protocol/bind.js";
@@ -150,7 +149,6 @@ test("counts and selection observe only their membership authority", async () =>
   await appointManagedWorktrees(scope, [good, bad]);
   const cwd = await appointedWorktreePath(scope, good);
   mkdirSync(cwd, { recursive: true });
-  const selector = `@${good.slice(4)}`;
   const badPath = contractJournalPath(bad);
   const publish = async (path: string, bytes: string) => {
     const before = await readGitPaths(scope, [path]);
@@ -173,10 +171,8 @@ test("counts and selection observe only their membership authority", async () =>
   await publish(badPath, brokenTarget.map(encodeEntry).join(""));
   await assert.rejects(library.kei(bad).observe(), /invalid Git ref/u);
   assert.equal((await Kanshi.of({ world: null, repo }).counts()).contracts, 2);
-  assert.deepEqual(await library.resolve({ selector }), { kind: "resolved", id: good });
+  assert.deepEqual(await library.resolve({ selector: good }), { kind: "resolved", id: good });
   assert.deepEqual(await library.resolve({ cwd }), { kind: "resolved", id: good });
-  const authority = await observeNamedAddress({ world: null, repo, selectors: [selector] });
-  assert.deepEqual(resolveNamedAddress({ ...authority, selector }), { kind: "contract", id: good });
   await withGitDecodeChannel(scope, (channel) =>
     withGitReadObservation(scope, channel, async (observation) => {
       assert.equal(
@@ -205,15 +201,7 @@ test("counts and selection observe only their membership authority", async () =>
   );
   await publish(badPath, "corrupt journal\n");
   assert.equal((await Kanshi.of({ world: null, repo }).counts()).contracts, 2);
-  assert.deepEqual(await library.resolve({ selector }), { kind: "resolved", id: good });
-  assert.deepEqual(
-    resolveNamedAddress({
-      ...(await observeNamedAddress({ world: null, repo, selectors: [selector] })),
-      selector,
-    }),
-    { kind: "contract", id: good },
-  );
-  await assert.rejects(library.resolve({ selector: `@${bad.slice(4)}` }));
+  assert.deepEqual(await library.resolve({ selector: good }), { kind: "resolved", id: good });
   await assert.rejects(library.resolve({ cwd }));
   await publish(GIT_FORMAT_PATH, "corrupt membership format\n");
   const { contracts: count } = await Kanshi.of({ world: null, repo }).counts();

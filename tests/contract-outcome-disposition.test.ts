@@ -22,7 +22,7 @@ test("delivery accepts an identical target through native and MCP outcomes", asy
   }));
   assert.ok(bound.worktreePath);
   commitCandidate(repository, bound.worktreePath);
-  const input = { contract: bound.contractId };
+  const input = { selector: bound.contractId };
   const pending = accepted(await facet.deliver(input));
   assert.ok(pending.placement?.placed === false && pending.placement.reason === "gates-unsatisfied");
   assert.equal(classifyVerb("deliver", { kind: "returned", value: pending }), "accepted");

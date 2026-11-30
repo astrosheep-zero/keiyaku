@@ -53,6 +53,6 @@ directory, and state the `Contract` ID, worktree path, and current `Arc` in the 
 Then:
 
 - **Unmet gates or review findings:** steer `@deliverer` with `tell`, observe its settlement with
-  `wait @deliverer --for <duration>`, or open the next `arc`.
+  `wait @deliverer --duration <duration>`, or open the next `arc`.
 - **Terms change within the same objective and boundary:** run `amend`.
 - **Objective or acceptance boundary changes:** `abandon` and `bind` a new `kei`.

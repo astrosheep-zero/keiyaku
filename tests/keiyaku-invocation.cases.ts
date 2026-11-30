@@ -70,15 +70,15 @@ test("facet delegates reads and mutations using selected Repo but invocation Wor
   assert.deepEqual(selectedWorkers.rows?.map(({ id }) => id), [worker.id]);
 
   const repo = await Repo.at(second.path);
-  const contractWait = (await facet.wait({ selectors: [bound.contractId], for: "0ms" })).members[0];
+  const contractWait = (await facet.wait({ selectors: [bound.contractId], duration: "0ms" })).members[0];
   assert.ok(contractWait && "contract" in contractWait);
   const native = (await Keis.of(repo).wait({ contracts: [bound.contractId], timeoutMs: 0 })).contracts[0];
   assert.equal(contractWait.contract, native?.id);
   assert.equal(contractWait.phase, native?.summary?.phase);
   assert.equal(contractWait.state, "waiting");
-  await assert.rejects(facet.wait({ selectors: [worker.id], for: "0ms" }), /repo has no consumer/u);
+  await assert.rejects(facet.wait({ selectors: [worker.id], duration: "0ms" }), /repo has no consumer/u);
   assert.deepEqual(
-    (await local.wait({ selectors: [worker.id], for: "0ms" })).members,
+    (await local.wait({ selectors: [worker.id], duration: "0ms" })).members,
     (await Akumas.of(worldA).wait({ akuma: [worker.id], timeoutMs: 0 })).results,
   );
 });
@@ -101,7 +101,7 @@ test("explicit repo applicability is admitted before coordinate discovery", asyn
   const worldOnly = [
     ["debt.add", { title: "x" }], ["debt.addDocument", { markdown: "x" }],
     ["debt.update", { debt: "debt/example-1234abcd", note: "x" }], ["debt.doctor", {}],
-    ["report", { text: "x" }], ["surveil", { akuma: id }], ["tell", { akuma: id, prompt: "x" }],
+    ["report", { text: "x" }], ["surveil", { selector: id }], ["tell", { selector: id, prompt: "x" }],
     ["settings", {}], ["nuke", {}],
     ["show", { selector: "debt/example-1234abcd" }], ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
     ["history", { selector: id }], ["wait", { selectors: [id] }], ["kill", { selector: id }], ["spawn", { akumaName: "worker" }],
@@ -110,10 +110,10 @@ test("explicit repo applicability is admitted before coordinate discovery", asyn
     await assert.rejects(facet.run(name, input), /repo has no consumer/u, name);
   }
   const explicitRepo = [
-    ["show", { selector: "@example" }], ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*/*" }],
+    ["show", { selector: "kei/example" }], ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*/*" }],
     ["history", { selector: "kei/example" }], ["wait", { selectors: [id, "kei/example"] }],
     ["spawn", { akumaName: "worker", contract: "kei/example" }],
-    ["status", { selector: id }], ["kanshi", {}], ["whoami", {}], ["fork", { akuma: id, at: "turn/1" }],
+    ["status", { selector: id }], ["kanshi", {}], ["whoami", {}], ["fork", { selector: id, at: "turn/1" }],
   ] as const;
   for (const [name, input] of explicitRepo) {
     await assert.rejects(facet.run(name, input), /invocation cwd is not an existing directory/u, name);

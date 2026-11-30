@@ -66,11 +66,11 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
     kind: "accepted" as const, contractId: id, candidate, integration, contentId,
     warnings: Object.freeze([diagnostic]),
   });
-  const ordinary = renderVerb("deliver", { contract: id }, { kind: "returned", value: delivery }, context);
-  const preview = renderVerb("deliver", { contract: id, dryRun: true }, {
+  const ordinary = renderVerb("deliver", { selector: id }, { kind: "returned", value: delivery }, context);
+  const preview = renderVerb("deliver", { selector: id, dryRun: true }, {
     kind: "returned", value: { kind: "ready", contractId: id, candidate, integration, contentId, scope: {}, warnings: [diagnostic] },
   }, context);
-  const terminal = renderVerb("abandon", { contract: id }, {
+  const terminal = renderVerb("abandon", { selector: id }, {
     kind: "returned", value: { kind: "accepted", contractId: id, warnings: [diagnostic] },
   }, context);
   const failure = new KeiyakuError("aborted", "cancelled after delivery", {
@@ -81,7 +81,7 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
     },
   });
   const completion = { kind: "threw" as const, error: failure };
-  const exceptional = renderVerb("deliver", { contract: id }, completion, context);
+  const exceptional = renderVerb("deliver", { selector: id }, completion, context);
   const evidence = `  warning\n  ${diagnostic}`;
   for (const text of [ordinary, preview, terminal, exceptional]) assert.ok(text.includes(evidence), text);
   assert.equal(ordinary.split("\n")[0], `✓ delivered  ${id} (${candidate.slice(0, 7)} -> ${integration.slice(0, 7)})`);
@@ -98,10 +98,10 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
 
 test("reconciliation and exceptional receipts share ordered repeated native movement", () => {
   const effect = Object.freeze({ kind: "ref" as const, name: "refs/heads/main", before: "a".repeat(40), after: "b".repeat(40) });
-  const reconciliation = renderVerb("reconcile", { contract: id }, {
+  const reconciliation = renderVerb("reconcile", { selector: id }, {
     kind: "returned", value: { kind: "contract", contractId: id, effects: [effect, effect] },
   }, { columns: 15, color: false });
-  const failed = renderVerb("reconcile", { contract: id }, {
+  const failed = renderVerb("reconcile", { selector: id }, {
     kind: "threw", error: new KeiyakuError("internal", "after movement", {
       outcome: { kind: "contract", contractId: id, effects: [effect, effect] },
     }),
@@ -119,7 +119,7 @@ test("failed delivery keeps independent admitted work, placed movement and depen
     continuation: { stopped: [{ contractId: contractId("kei/dependent"), reason: "failed", diagnostic: "dependent Git failed" }] },
     errors: ["target-checkout-retained: /tmp/target: refs/heads/main: checkout cannot follow"],
   };
-  const text = renderVerb("deliver", { contract: id }, { kind: "returned", value }, context);
+  const text = renderVerb("deliver", { selector: id }, { kind: "returned", value }, context);
   assert.equal(text.split("\n")[0], `× deliver failed  ${id}`);
   assert.ok(text.includes("  admitted  deliver"));
   assert.ok(text.includes("  placed -> main (ddddddd..bbbbbbb)"));
@@ -131,12 +131,12 @@ test("failed delivery keeps independent admitted work, placed movement and depen
 test("recovery snapshots remain copyable and abandon refusal does not print the note", () => {
   const snapshot = snapshotId("e".repeat(40));
   const peer = contractId("kei/peer");
-  const text = renderVerb("abandon", { contract: id }, { kind: "returned", value: {
+  const text = renderVerb("abandon", { selector: id }, { kind: "returned", value: {
     kind: "accepted", contractId: id, recoverySnapshots: [{ snapshot }, { snapshot, contractId: peer }],
   } }, context);
   assert.ok(text.includes(`recovery snapshot  ${snapshot}`));
   assert.ok(text.includes(`${peer} · recovery snapshot  ${snapshot}`));
-  const refused = renderVerb("abandon", { contract: id, note: "not admitted" }, { kind: "returned", value: {
+  const refused = renderVerb("abandon", { selector: id, note: "not admitted" }, { kind: "returned", value: {
     kind: "refused", contractId: id, reason: { kind: "terminal" },
   } }, context);
   assert.doesNotMatch(refused, /not admitted|note/u);

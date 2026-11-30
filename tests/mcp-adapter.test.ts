@@ -125,8 +125,8 @@ test("MCP publishes the one verb table and carries native text and structured an
   );
   const tellWait = tools.find(({ name }) => name === "tell")?.inputSchema.properties?.wait as { type?: string } | undefined;
   assert.equal(tellWait?.type, "string");
-  const waitFor = tools.find(({ name }) => name === "wait")?.inputSchema.properties?.for as { type?: string } | undefined;
-  assert.equal(waitFor?.type, "string");
+  const waitDuration = tools.find(({ name }) => name === "wait")?.inputSchema.properties?.duration as { type?: string } | undefined;
+  assert.equal(waitDuration?.type, "string");
   await assert.rejects(
     () => client.callTool({ name: "no-such-tool", arguments: {} }),
     (error: unknown) => {
@@ -241,7 +241,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.equal(result._meta?.["keiyaku/disposition"], "usage");
     assert.match(JSON.stringify(result.content), /nonblank/u);
   }
-  assert.match(MCP_HELP, /Status requires a complete Contract or Akuma identity or @name/u);
+  assert.match(MCP_HELP, /Status requires a complete Contract or Akuma identity or an Akuma @alias/u);
   assert.match(MCP_HELP, /World-only\s+operations accept cwd but not repo/u);
   assert.match(MCP_HELP, /composite operations accept repo only when\s+the selected branch uses a Contract repository/u);
   assert.match(MCP_HELP, /Errors return text led by their\s+classification/u);
@@ -269,12 +269,16 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
   assert.equal(update({ debt: "debt/example-12345678" }).valid, true);
   assert.equal(update({ id: "debt/example-12345678" }).valid, false);
   const tell = validator("tell");
-  assert.equal(tell({ akuma: "@worker", prompt: "work", wait: "30s" }).valid, true);
-  for (const wait of [true, false]) assert.equal(tell({ akuma: "@worker", prompt: "work", wait }).valid, false);
+  assert.equal(tell({ selector: "@worker", prompt: "work", wait: "30s" }).valid, true);
+  assert.equal(tell({ akuma: "@worker", prompt: "work" }).valid, false);
+  for (const wait of [true, false]) assert.equal(tell({ selector: "@worker", prompt: "work", wait }).valid, false);
   for (const [name, args] of [
-    ["tell", { akuma: "@worker", prompt: "work", wait: true }],
+    ["tell", { selector: "@worker", prompt: "work", wait: true }],
+    ["tell", { akuma: "@worker", prompt: "work" }],
     ["kill", { akuma: "@worker" }],
     ["kill", { selector: "kei/example" }],
+    ["show", { selector: "@example" }],
+    ["amend", { contract: "kei/example" }],
     ["debt_update", { id: "debt/example-12345678" }],
     ["ls", { selector: "aku/*" }],
   ] as const) {
@@ -283,7 +287,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.doesNotMatch(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, name);
   }
   for (const [name, args] of [
-    ["tell", { akuma: "@worker", prompt: "work" }],
+    ["tell", { selector: "@worker", prompt: "work" }],
     ["show", { selector: "debt/example-12345678" }],
     ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
     ["history", { selector: "@worker" }], ["history", { selector: "aku/worker/12345678" }],
@@ -303,8 +307,8 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
   }
   for (const [name, args] of [
     ["status", { selector: "kei/example" }], ["status", { selector: "@worker" }],
-    ["kanshi", {}], ["whoami", {}], ["fork", { akuma: "@worker", at: "turn/1" }],
-    ["show", { selector: "kei/example" }], ["show", { selector: "@example" }],
+    ["kanshi", {}], ["whoami", {}], ["fork", { selector: "@worker", at: "turn/1" }],
+    ["show", { selector: "kei/example" }],
     ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*/*" }], ["ls", { selector: "aku/worker/*" }],
     ["history", { selector: "kei/example" }], ["wait", { selectors: ["kei/example", "@worker"] }],
     ["spawn", { akumaName: "worker", contract: "kei/example" }],
@@ -343,15 +347,15 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     ["ls", { selector: "aku/", lifecycle: "all" }],
     ["spawn", { akumaName: "worker", writableDirectories: [cwd] }],
     ["spawn", { akumaName: "worker", prompt: "work", wait: "10m" }],
-    ["tell", { akuma: "@worker", prompt: "work", wait: "invalid" }],
-    ["tell", { akuma: "@worker", prompt: "work", wait: false }],
-    ["tell", { akuma: "@worker", prompt: "work", timeout: "0ms" }],
+    ["tell", { selector: "@worker", prompt: "work", wait: "invalid" }],
+    ["tell", { selector: "@worker", prompt: "work", wait: false }],
+    ["tell", { selector: "@worker", prompt: "work", timeout: "0ms" }],
     ["show", {}],
     ["show", { id: "debt/example" }],
     ["show", { ids: ["debt/example"] }],
     ["kill", { akuma: ["@worker"] }],
-    ["wait", { selectors: ["kei/example", "aku/worker/12345678"], for: "invalid" }],
-    ["wait", { selectors: ["kei/example"], for: 0 }],
+    ["wait", { selectors: ["kei/example", "aku/worker/12345678"], duration: "invalid" }],
+    ["wait", { selectors: ["kei/example"], duration: 0 }],
     ["history", { selector: "@worker", item: "turn/1", before: 1 }],
     ["history", { selector: "@worker", item: "answer", limit: 1 }],
     ["history", { selector: "@worker", before: 2, since: 1 }],
@@ -368,7 +372,7 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     ["debt.update", { id: "debt/example" }],
     ["debt.update", { id: "debt/example", state: "paused" }],
     ["debt.add", { title: " \n" }],
-    ["region", { contract: "kei/example", paths: ["src/**"] }],
+    ["region", { selector: "kei/example", paths: ["src/**"] }],
     ["region", { paths: [] }],
     ["whoami", { input: {} }],
     ["kanshi", { extra: true }],
@@ -428,7 +432,7 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
   }
   const mixed = await client.callTool({
     name: "wait",
-    arguments: { selectors: [running.allocated.id, peer.id], completion: "all", for: "0ms" },
+    arguments: { selectors: [running.allocated.id, peer.id], completion: "all", duration: "0ms" },
   });
   assert.equal(mixed.isError, false, JSON.stringify(mixed));
   const value = modelOutputSchemas.wait.parse(mixed.structuredContent);
@@ -451,7 +455,7 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
   running.holder.release();
   const terminal = await client.callTool({
     name: "wait",
-    arguments: { selectors: [running.allocated.id], completion: "all", for: "150ms" },
+    arguments: { selectors: [running.allocated.id], completion: "all", duration: "150ms" },
   });
   assert.equal(terminal.isError, true);
   assert.equal(terminal._meta?.["keiyaku/disposition"], "failed");
@@ -483,10 +487,10 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
     assert.equal((reply.content as { text: string }[])[0]?.text.split("\n")[0], head);
     assert.equal((await readSoul(pathsForAkumaId(root, value.akumaId)))?.id, value.akumaId);
 
-    const told = await client.callTool({ name: "tell", arguments: { akuma: value.akumaId, prompt: "plain input" } });
+    const told = await client.callTool({ name: "tell", arguments: { selector: value.akumaId, prompt: "plain input" } });
     assert.equal(told.isError, false, JSON.stringify(told));
     assert.match(JSON.stringify(told.content), new RegExp(`▸ ${value.akumaId} +told`, "u"));
-    const waited = await client.callTool({ name: "wait", arguments: { selectors: [value.akumaId], for: "30s" } });
+    const waited = await client.callTool({ name: "wait", arguments: { selectors: [value.akumaId], duration: "30s" } });
     assert.equal(waited.isError, false, JSON.stringify(waited));
     const member = modelOutputSchemas.wait.parse(waited.structuredContent).members[0];
     assert.ok(member?.kind === "akuma" && member.state === "done");
@@ -527,12 +531,12 @@ test("MCP conflict handoff retains a callable recovery with the supplied coordin
   const environment = { HOME: repository.path, USERPROFILE: repository.path, KEIYAKU_HOME: repository.path };
   const { client } = await mcpFixture(t, { cwd: repository.path, environment, version: "test" });
   const response = await client.callTool({
-    name: "deliver", arguments: { cwd: repository.path, repo: repository.path, contract: bound.contractId, materializeConflict: true },
+    name: "deliver", arguments: { cwd: repository.path, repo: repository.path, selector: bound.contractId, materializeConflict: true },
   });
   assert.equal(response._meta?.["keiyaku/disposition"], "incomplete");
   const blocks = response.content as { text: string }[];
   assert.equal(blocks.length, 1);
-  assert.ok(blocks[0]!.text.includes(`deliver ${JSON.stringify({ cwd: repository.path, repo: repository.path, contract: bound.contractId, includeDirty: true })}`), blocks[0]!.text);
+  assert.ok(blocks[0]!.text.includes(`deliver ${JSON.stringify({ cwd: repository.path, repo: repository.path, selector: bound.contractId, includeDirty: true })}`), blocks[0]!.text);
 });
 
 test("MCP carries a terminal-negative verification and a retryable publication", async (t) => {
@@ -561,7 +565,7 @@ test("MCP carries a terminal-negative verification and a retryable publication",
         environment: { ...environment, KEIYAKU_GIT_PATH: gitPath },
         version: "test",
       });
-      const response = await client.callTool({ name: "verify", arguments: { contract: bound.contractId } });
+      const response = await client.callTool({ name: "verify", arguments: { selector: bound.contractId } });
       assert.equal(response.isError, false);
       assert.equal(response._meta?.["keiyaku/disposition"], "unsatisfied");
       const value = modelOutputSchemas.verify.parse(response.structuredContent);
@@ -571,7 +575,7 @@ test("MCP carries a terminal-negative verification and a retryable publication",
 
       const amended = await client.callTool({
         name: "amend",
-        arguments: { contract: bound.contractId, edits: document("exit 0") },
+        arguments: { selector: bound.contractId, edits: document("exit 0") },
       });
       assert.equal(amended._meta?.["keiyaku/disposition"], "retryable");
       assert.equal(amended.isError, true);

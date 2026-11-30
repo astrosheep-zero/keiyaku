@@ -60,8 +60,11 @@ test("discovery admits canonical selections and pure owner input", async () => {
   for (const selector of ["kei", "kei/*", "debt", "aku", "aku/*", "aku/worker", "aku/Bad Name/*"]) {
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
   }
-  assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: true }).success, false);
-  assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello", wait: "30s" }).success, true);
+  assert.equal(Keiyaku.verbs.tell.input.safeParse({ selector: "@worker", prompt: "hello", wait: true }).success, false);
+  assert.equal(Keiyaku.verbs.tell.input.safeParse({ selector: "@worker", prompt: "hello", wait: "30s" }).success, true);
+  assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello" }).success, false);
+  assert.equal(Keiyaku.verbs.amend.input.safeParse({ selector: "@short" }).success, false);
+  assert.equal(Keiyaku.verbs.show.input.safeParse({ selector: "@short" }).success, false);
   assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "aku/worker/*" }).success, true);
   assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "kei/example-12345678" }).success, false);
   assert.equal(Keiyaku.verbs.kill.input.safeParse({ akuma: "@worker" }).success, false);
@@ -78,12 +81,12 @@ test("discovery admits canonical selections and pure owner input", async () => {
     ["amend", { after: ["bad"] }],
     ["spawn", { akumaName: "Bad Name" }],
     ["spawn", { akumaName: "worker", alias: "Bad Name" }],
-    ["fork", { akuma: "@worker", at: "turn/0" }],
-    ["tell", { akuma: "bad", prompt: "hello" }],
+    ["fork", { selector: "@worker", at: "turn/0" }],
+    ["tell", { selector: "bad", prompt: "hello" }],
     ["kill", { selector: "aku/Bad/**" }],
     ["history", { selector: "bad" }],
-    ["reconcile", { contract: "bad" }],
-    ["region", { contract: "bad" }],
+    ["reconcile", { selector: "bad" }],
+    ["region", { selector: "bad" }],
   ] as const) {
     await assert.rejects(
       facet.run(name, input as never),
@@ -93,7 +96,7 @@ test("discovery admits canonical selections and pure owner input", async () => {
   }
   const withRepo = Keiyaku.for({ cwd: "/nonexistent-keiyaku-admission", repo: "/also-missing", environment: {} });
   await assert.rejects(
-    withRepo.run("tell", { akuma: "@worker", prompt: "hello" }),
+    withRepo.run("tell", { selector: "@worker", prompt: "hello" }),
     (error: unknown) => isKeiyakuError(error, "usage") && error.message.includes("repo has no consumer"),
   );
   await assert.rejects(
@@ -135,7 +138,7 @@ test("verb runner preserves native bind, show and review results", async (t) => 
   );
 
   const reviewInput = {
-    contract: bound.contractId,
+    selector: bound.contractId,
     verdict: "satisfied" as const,
     summary: "Reviewed the candidate changes",
   };

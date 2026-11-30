@@ -17,7 +17,7 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
   births a new instance — address the existing `@alias` or `AkuId` with `tell` to continue that worker; keep the
   bare `aku/<name>/<id>` only when reassigning the `@alias` to a replacement.
 - **`spawn` and `tell` do not wait:** `spawn` observes birth and submission of its optional first input; ordinary
-  `tell` confirms admission only. Supervise with a separate `wait <aku/...|@name|kei/...>... --for <duration>`: it
+  `tell` confirms admission only. Supervise with a separate `wait <aku/...|@alias|kei/...>... --duration <duration>`: it
   wakes on any settlement unless `--all` requires every member, accepts mixed selectors, and a deadline never
   kills workers.
 - **One input's text answer:** `tell --wait [<duration>]` bounds that exact input's observation; worker-wide
@@ -34,7 +34,7 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 
 ## 3. Observing, Branching, And Automation
 
-- **`kanshi`, `status`, `history`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@name>` observes one
+- **`kanshi`, `status`, `history`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@alias>` observes one
   identity (plural selectors are refused); `history` pages bounded entries, `--id` expands a printed row or one
   `turn/N`/`report/N`, and `--answer` returns the latest retained answered Turn.
 - **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*/*` or

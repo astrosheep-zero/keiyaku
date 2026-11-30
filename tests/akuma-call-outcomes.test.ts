@@ -209,7 +209,7 @@ test("observed Tell retains its exact answer alongside a historical wake failure
   t.mock.method(AkumaOwner.prototype, "settleTell", async () => ({
     ...receipt, wake: { kind: "failed", diagnostic: "historical wake failed", logPath },
   }));
-  const input = { akuma: fixture.allocated.id, prompt: "answer" };
+  const input = { selector: fixture.allocated.id, prompt: "answer" };
   const told = await api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true });
   assert.ok(told.kind === "failed", "Tell must keep its wake stop");
   assert.deepEqual(told.errors, [`wake failed: historical wake failed; log ${logPath}`]);

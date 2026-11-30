@@ -24,6 +24,7 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(renderDebtHelp("add"), /usage  keiyaku debt add/u);
   assert.match(renderAkumaHelp("tell"), /usage  keiyaku tell/u);
   assert.match(renderAkumaHelp("tell"), /--wait <duration>/u);
+  assert.match(renderAkumaHelp("wait"), /\[--duration <duration>\]/u);
   assert.match(renderAkumaHelp("spawn"), /\[--workdir <path>\]/u);
   assert.match(renderAkumaHelp("surveil"), /usage  keiyaku surveil <aku\/\.\.\.\|@name>/u);
   assert.match(renderAkumaHelp("unsurveil"), /usage  keiyaku unsurveil <aku\/\.\.\.\|@name>/u);
@@ -34,10 +35,10 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(verifyHelp, /usage  keiyaku verify/u);
   assert.match(verifyHelp, /--index <n>/u);
   const showHelp = renderContractHelp("show");
-  assert.match(showHelp, /usage  keiyaku show <contract\|@name>/u);
+  assert.match(showHelp, /usage  keiyaku show <kei\/\.\.\.>/u);
   assert.match(showHelp, /--json/u);
   const statusHelp = renderContractHelp("status");
-  assert.match(statusHelp, /status <kei\/\.\.\.\|aku\/\.\.\.\|@name>/u);
+  assert.match(statusHelp, /status <kei\/\.\.\.\|aku\/\.\.\.\|@alias>/u);
   const lsHelp = renderContractHelp("ls");
   assert.match(lsHelp, /--mine \[--settled \| --all\] \[--limit <count>\]/u);
   assert.match(lsHelp, /ls debt\[\/\] \[--settled \| --all\] \[--limit <count>\]/u);

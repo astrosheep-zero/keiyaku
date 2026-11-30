@@ -304,9 +304,9 @@ api.settings(); api.nuke(); api.kanshi(); api.region(); api.debtDoctor();
 api.debtAdd({ title: "caller" }, run);
 api.debtAddDocument({ markdown: "document" }, run);
 api.debtUpdate({ debt: "debt/caller", note: "update" }, run);
-api.kill({ selector: "aku/worker/*" }); api.tell({ akuma: "@worker", prompt: "go", wait: "30s" });
+api.kill({ selector: "aku/worker/*" }); api.tell({ selector: "@worker", prompt: "go", wait: "30s" });
 // @ts-expect-error invocation Tell only observes for a duration
-api.tell({ akuma: "@worker", prompt: "go", wait: true });
+api.tell({ selector: "@worker", prompt: "go", wait: true });
 // @ts-expect-error construction custody is private
 new Kei();
 // @ts-expect-error public reset has one business input

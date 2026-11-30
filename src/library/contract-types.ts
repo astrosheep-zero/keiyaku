@@ -124,9 +124,6 @@ export type ContractList = ContractCatalogue;
 export type ContractResolveInput = Readonly<{ selector?: string; cwd?: string }>;
 export type ContractSelectorRefusal =
   | Readonly<{ kind: "invalid-selector"; selector: string; diagnostic: string }>
-  | Readonly<{ kind: "redundant-short-selector"; selector: string }>
-  | Readonly<{ kind: "unknown-short-selector"; selector: string }>
-  | Readonly<{ kind: "ambiguous-selector"; selector: string }>
   | Readonly<{ kind: "ambiguous-selector"; cwd: string }>
   | Readonly<{ kind: "no-contextual-match"; cwd: string }>;
 export type ContractResolution =

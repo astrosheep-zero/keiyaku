@@ -1,10 +1,9 @@
 /** @architectureCompositionRoot */
 import { KeiyakuError, errorCategory } from "../errors.js";
-import { readAliases, type AliasBinding } from "../alias/index.js";
+import { readAliases } from "../alias/index.js";
 import { knownAkuma, readAkumaCompleteRoster } from "../akuma/akuma.js";
 import { akumaAddressability, requireBornAkuma } from "../akuma/akuma-probe.js";
 import { parseAkumaId, type AkumaId } from "../akuma/identity.js";
-import { contractId } from "../core/facts/types.js";
 import {
   matchesAkumaGlob,
   parseReadableAkumaAlias,
@@ -12,12 +11,9 @@ import {
   type AkumaAlias,
   type AkumaGlob,
 } from "../identity/selector.js";
-import type { Section } from "../kanshi/index.js";
-import type { ContractMembership } from "../protocol/read/status.js";
 import { World, type WorldRoot } from "../world.js";
-import { matchContractCandidates, readContractCandidates } from "./contract-address.js";
 import { nonblank, requireInput } from "./input.js";
-import { scopeForRepo, type Repo } from "./repo.js";
+import type { Repo } from "./repo.js";
 
 export type AkumaAddressInput = Readonly<{
   akuma: string;
@@ -79,76 +75,13 @@ async function directId(path: WorldRoot, selector: string): Promise<AkumaId> {
   return parseAddressId(selector).id;
 }
 
-export type NamedAddress =
-  | Readonly<{ kind: "contract"; id: ReturnType<typeof contractId> }>
-  | Readonly<{ kind: "akuma"; id: AkumaId }>;
-
-/** The frozen authority a named selector is adjudicated against. */
-export type NamedAddressAuthority = Readonly<{
-  contracts: Section<readonly ContractMembership[]>;
-  aliases: Section<readonly AliasBinding[]>;
-}>;
-
-export type NamedAddressInput = NamedAddressAuthority & Readonly<{ selector: string }>;
-
-async function observe<T>(read: () => Promise<T>): Promise<Section<T>> {
-  try {
-    return { kind: "present", value: await read() };
-  } catch (error) {
-    return { kind: "failed", failure: { message: error instanceof Error ? error.message : String(error) } };
-  }
-}
-
-/** Freeze only the named Contract journals and Alias authority in this invocation. */
-export async function observeNamedAddress(
-  input: Readonly<{ world: WorldRoot | null; repo: Repo | null; selectors: readonly string[] }>,
-): Promise<NamedAddressAuthority> {
-  const { world, repo } = input;
-  return {
-    contracts:
-      repo === null
-        ? { kind: "absent" }
-        : await observe(() =>
-            readContractCandidates(
-              scopeForRepo(repo),
-              input.selectors.flatMap((selector) => {
-                if (!selector.startsWith("@")) return [];
-                try {
-                  return [contractId(`kei/${selector.slice(1)}`)];
-                } catch {
-                  return [];
-                }
-              }),
-            ),
-          ),
-    aliases: world === null ? { kind: "absent" } : await observe(() => readAliases(world)),
-  };
-}
-
-export function resolveNamedAddress(input: NamedAddressInput): NamedAddress {
-  const selector = nonblank(input.selector, "selector");
-  if (selector.startsWith("kei/")) return { kind: "contract", id: contractId(selector) };
-  if (selector.startsWith("aku/")) return { kind: "akuma", id: parseAddressId(selector).id };
-  const alias = parseAddressAlias(selector);
-  const contractMatches = matchContractCandidates(input.contracts.kind === "present" ? input.contracts.value : [], {
-    selector: alias,
-  });
-  const aliasId =
-    input.aliases.kind === "present"
-      ? (input.aliases.value.find((binding) => binding.alias === alias)?.akumaId ?? null)
-      : null;
-  if (contractMatches.length > 0 && aliasId !== null)
-    throw new KeiyakuError("invalid-input", `ambiguous selector matches Contract and Akuma: ${selector}`);
-  // A readable alias selects its Akuma independently. Contract composition can
-  // enrich the subsequent observation, but cannot erase this core address.
-  if (aliasId !== null) return { kind: "akuma", id: aliasId };
-  if (contractMatches.length === 1) return { kind: "contract", id: contractMatches[0]!.id };
-  if (contractMatches.length > 1) throw new KeiyakuError("invalid-input", `ambiguous Contract selector: ${selector}`);
-  if (input.contracts.kind === "failed")
-    throw new TypeError("cannot resolve a named selector while the Contract world is failed");
-  if (input.aliases.kind === "failed")
-    throw new TypeError("cannot resolve a named selector while Alias authority is failed");
-  throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
+/** Resolve one Akuma alias against World-local Alias authority without proving birth. */
+export async function resolveAkumaAlias(world: WorldRoot | null, selector: string): Promise<AkumaId> {
+  const alias = parseAddressAlias(nonblank(selector, "selector"));
+  if (world === null) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
+  const resolved = (await readAliases(world)).find((binding) => binding.alias === alias)?.akumaId ?? null;
+  if (resolved === null) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
+  return resolved;
 }
 
 type AddressedAkuma = Readonly<{

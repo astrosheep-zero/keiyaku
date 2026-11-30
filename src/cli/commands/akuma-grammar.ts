@@ -57,14 +57,14 @@ const AKUMA_COMMAND_SPECS = {
   wait: {
     arity: "one-or-more",
     stdin: false,
-    flags: { any: "boolean", all: "boolean", for: "value", json: "boolean" },
-    usage: `wait ${SET_SELECTORS} [--any | --all] [--for <duration>] [--repo <path>]`,
+    flags: { any: "boolean", all: "boolean", duration: "value", json: "boolean" },
+    usage: `wait ${SET_SELECTORS} [--any | --all] [--duration <duration>] [--repo <path>]`,
     purpose: "Wait for Contract changes, Akuma completion, or new Akuma progress reports.",
     details: [
       "Select Contracts and Akumas together or separately. Contract IDs wait for their next journal change or terminal state, not associated Akumas. One optional bound and any/all mode cover the whole selection.",
       "The default mode is any; --all waits for every selected member. Each Contract starts from its current journal head; already accepted or abandoned Contracts complete immediately.",
       SET_DETAILS,
-      "Already completed Akumas count immediately. Omit --for to wait without a time limit; --for 0ms takes one initial snapshot. The bound never stops work.",
+      "Already completed Akumas count immediately. Omit --duration to wait without a time limit; --duration 0ms takes one initial snapshot. The bound never stops work.",
       "A new progress report can interrupt either mode without satisfying any member. The reporting member carries its report/<n> address; history reads the full report.",
       "With --json stdout carries the native result document.",
     ].join("\n"),
@@ -188,13 +188,14 @@ function parseWait(
 ): VerbRequest<"wait"> {
   if (flags.any === true && flags.all === true) fail("wait --any and --all are mutually exclusive");
   const completion = flags.any === true ? ("any" as const) : flags.all === true ? ("all" as const) : undefined;
-  const bound = flags.for === undefined ? undefined : stringFlag(flags.for, "--for requires a duration", fail);
+  const duration =
+    flags.duration === undefined ? undefined : stringFlag(flags.duration, "--duration requires a duration", fail);
   return {
     name: "wait",
     input: {
       selectors: rawSelectors,
       ...(completion === undefined ? {} : { completion }),
-      ...(bound === undefined ? {} : { for: bound }),
+      ...(duration === undefined ? {} : { duration }),
     },
     output,
   };
@@ -244,12 +245,12 @@ function parseAddressed(
     const selector = rawSelectors[0]!;
     return parseHistory(selector, flags, output, fail);
   }
-  const akuma = rawSelectors[0]!;
+  const selector = rawSelectors[0]!;
   if (action === "surveil" || action === "unsurveil") {
-    return { name: "surveil", input: { akuma, ...(action === "unsurveil" ? { off: true } : {}) }, output };
+    return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
   }
   const at = stringFlag(flags.at, "fork requires --at <historyId>", fail);
-  return { name: action, input: { akuma, at, ...(flags.bare === true ? { bare: true } : {}) }, output };
+  return { name: action, input: { selector, at, ...(flags.bare === true ? { bare: true } : {}) }, output };
 }
 
 function parsePrompted(
@@ -282,7 +283,7 @@ function parseTell(
   output: "text" | "json",
 ): Extract<PendingRequest, { name: "tell" }> {
   const input = {
-    akuma: subject,
+    selector: subject,
     ...(flags.interrupt === true ? { interrupt: true } : {}),
   };
   const wait = typeof flags.wait === "string" ? flags.wait : undefined;

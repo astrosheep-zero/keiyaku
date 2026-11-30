@@ -219,7 +219,7 @@ function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }, co
       : "placement" in value && value.placement?.placed === false
         ? { kind: value.placement.reason }
         : undefined;
-  const addressed = { ...input, contract };
+  const addressed = { ...input, selector: contract };
   if (operation === "deliver") {
     const delivery = addressed as VerbInput<"deliver">;
     if (value.kind === "handoff") {
@@ -239,7 +239,7 @@ function addressedIdentity(
   error: unknown,
 ): string | undefined {
   if (value !== undefined && "contractId" in value && value.contractId !== undefined) return value.contractId;
-  return isKeiyakuError(error, "arc-document") ? error.contract : "contract" in input ? input.contract : undefined;
+  return isKeiyakuError(error, "arc-document") ? error.contract : "selector" in input ? input.selector : undefined;
 }
 
 function worldLines(

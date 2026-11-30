@@ -24,9 +24,8 @@ test("public resolution uses explicit Repo context and exact canonical managed-w
   const worktreePath = bound.worktreePath;
   assert.ok(worktreePath);
   const expected: ContractResolution = { kind: "resolved", id: bound.contractId };
-  const selector = `@${bound.contractId.slice("kei/".length)}`;
-  assert.deepEqual(await library.resolve({ selector }), expected);
-  assert.deepEqual(await Keis.of(await Repo.at(worktreePath)).resolve({  }), expected);
+  assert.deepEqual(await library.resolve({ selector: bound.contractId }), expected);
+  assert.deepEqual(await Keis.of(await Repo.at(worktreePath)).resolve({}), expected);
   const link = join(repository.path, "context-link");
   symlinkSync(worktreePath, link, "dir");
   assert.deepEqual(await library.resolve({ cwd: link }), expected);
@@ -41,31 +40,36 @@ test("public resolution uses explicit Repo context and exact canonical managed-w
     "context is exact, not an ancestor lookup",
   );
   assert.deepEqual(
-    await library.resolve({  }),
+    await library.resolve({}),
     {
       kind: "refused",
       refusal: { kind: "no-contextual-match", cwd: repo.cwd },
     },
     "omission uses the supplied Repo, not the test process directory",
   );
-  assert.deepEqual(await library.resolve({ selector: `${selector}-extra` }), {
-    kind: "refused",
-    refusal: { kind: "unknown-short-selector", selector: `${selector}-extra` },
-  });
+  const shortSelector = `@${bound.contractId.slice("kei/".length)}`;
+  const refused = await library.resolve({ selector: shortSelector });
+  assert.equal(refused.kind, "refused");
+  if (refused.kind === "refused") {
+    assert.equal(refused.refusal.kind, "invalid-selector");
+    assert.equal(refused.refusal.selector, shortSelector);
+  }
 
   rmSync(link);
   accepted(await bound.kei.abandon());
+  await assert.rejects(library.resolve({ cwd: worktreePath }), { category: "invalid-input" });
+  mkdirSync(worktreePath, { recursive: true });
   assert.deepEqual(
-    await library.resolve({ selector }),
+    await library.resolve({ cwd: worktreePath }),
     {
       kind: "refused",
-      refusal: { kind: "unknown-short-selector", selector },
+      refusal: { kind: "no-contextual-match", cwd: worktreePath },
     },
-    "a resolution does not reserve its candidate against later lifecycle changes",
+    "abandoning removes the managed worktree from contextual selection",
   );
 });
 
-test("complete identities resolve without authority reads; corrupt short-selector authority retains its cause", async () => {
+test("complete identities resolve without authority reads; corrupt contextual authority retains its cause", async () => {
   const repository = makeGitRepository();
   const repo = await Repo.at(repository.path);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "invalid authority"]);
@@ -77,7 +81,7 @@ test("complete identities resolve without authority reads; corrupt short-selecto
     assert.equal(resolved.id, "kei/nonexistent");
     assert.ok(library.kei(resolved.id) instanceof Kei);
   }
-  await assert.rejects(library.resolve({ selector: "@nonexistent" }), (error: unknown) => {
+  await assert.rejects(library.resolve({}), (error: unknown) => {
     assert.ok(error instanceof KeiyakuError);
     assert.equal(error.category, "authority-corruption");
     assert.ok(error.cause instanceof Error);

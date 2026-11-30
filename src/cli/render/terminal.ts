@@ -54,12 +54,12 @@ export function formatNextCall(
 ): string | undefined {
   if (call.verb === "ls") return formatCatalogueCall(call, surface, recoveryCoordinates);
   const { input } = call;
-  if (recoveryCoordinates === undefined || input.contract === undefined) return undefined;
+  if (recoveryCoordinates === undefined || input.selector === undefined) return undefined;
   if (surface === "mcp") return `${call.verb} ${JSON.stringify({ ...recoveryCoordinates, ...input })}`;
   const { cwd, repo } = recoveryCoordinates;
   const words = ["keiyaku", "-C", shellWord(cwd)];
   if (repo !== undefined) words.push("--repo", shellWord(repo));
-  words.push(call.verb, shellWord(input.contract));
+  words.push(call.verb, shellWord(input.selector));
   if (call.verb === "deliver") {
     const { dryRun, materializeConflict, overwrite, message } = call.input;
     if (dryRun === true) words.push("--dry-run");

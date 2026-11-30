@@ -62,7 +62,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       return prepare.call(this, sql);
     });
     try {
-      const first = facet.wait({ selectors, for: "10s" });
+      const first = facet.wait({ selectors, duration: "10s" });
       await Promise.race([
         Promise.all([barrier.reads(), witnessed.promise]),
         first.then(() => assert.fail("mixed wait stopped before both native observations")),
@@ -114,7 +114,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       nextReportRound();
       const controller = new AbortController();
       return await withWaitClock(t, 10_000, async clock => {
-        const pending = clock.within(() => facet.wait({ ...reportInput, for: "10s" }, { signal: controller.signal }));
+        const pending = clock.within(() => facet.wait({ ...reportInput, duration: "10s" }, { signal: controller.signal }));
         try {
           await Promise.race([reportBaseline.promise, pending.then(() => assert.fail("wait stopped before its report baseline"))]);
           await mutate?.();
@@ -134,7 +134,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       let reportId: string | undefined;
       const controller = new AbortController();
       const reported = await withWaitClock(t, 10_000, async clock => {
-        const pending = clock.within(() => facet.wait({ ...reportInput, for: "10s" }, { signal: controller.signal }));
+        const pending = clock.within(() => facet.wait({ ...reportInput, duration: "10s" }, { signal: controller.signal }));
         try {
           await Promise.race([reportBaseline.promise, pending.then(() => assert.fail("wait stopped before its report baseline"))]);
           const admitted = await worker.report(head + "🙂".repeat(400));
@@ -165,14 +165,14 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       assert.equal(later.elapsedMs, 10_000);
     } finally { reportMark.mock.restore(); }
 
-    const missingInput = { selectors: ["kei/not-present", f.worker.allocated.id], for: "0ms" };
+    const missingInput = { selectors: ["kei/not-present", f.worker.allocated.id], duration: "0ms" };
     const incomplete = await facet.wait(missingInput);
     assert.deepEqual(incomplete.members[0], { contract: "kei/not-present", state: "missing" });
     assert.equal(incomplete.members[1]?.state, "running");
     assert.equal(classifyVerb("wait", { kind: "returned", value: incomplete }), "incomplete");
 
     barrier.reset();
-    const second = facet.wait({ selectors, for: "10s" });
+    const second = facet.wait({ selectors, duration: "10s" });
     await barrier.reads();
     await endTurn(paths, { turnSequence: turn.sequence, completedAt: AT, outcome: { kind: "answered", answer: "finished", session: { sessionId: "worker" } } });
     await f.finish();
@@ -196,7 +196,7 @@ test("mixed all waits for both members, freezing aliases/globs and first-seen or
   await moveAlias({ world: f.world, alias: parseAkumaAlias("@worker"), akumaId: f.worker.allocated.id });
   await withContractWaitBarrier(f.world, async barrier => {
     const pending = f.facet(barrier.gitPath).wait({
-      selectors: ["@worker", f.bound.contractId, "aku/claude/*", f.bound.contractId], completion: "all", for: "10s",
+      selectors: ["@worker", f.bound.contractId, "aku/claude/*", f.bound.contractId], completion: "all", duration: "10s",
     });
     await barrier.reads();
     const peer = await bornLineageAkuma({ root: f.world, akumaName: "claude", draw: "abcd0002", createdAt: AT });
@@ -218,7 +218,7 @@ test("a failed peer observation remains identified failure, not group completion
   // records every journal epoch the wait itself reads, so a second mark of the same epoch proves
   // the round that produced it returned. The 30s signal only guards the fixture.
   await withContractWaitEpochs(f.world, async ({ gitPath, observed }) => {
-    const input = { selectors: [f.bound.contractId, f.worker.allocated.id], completion: "all" as const, for: "1400ms" };
+    const input = { selectors: [f.bound.contractId, f.worker.allocated.id], completion: "all" as const, duration: "1400ms" };
     const epoch = () => f.repository.run(["rev-parse", GIT_REF]).trim();
     const baseline = epoch();
     const teardown = new AbortController();
@@ -259,7 +259,7 @@ test("a zero-bound mixed wait reports missing and unreadable peers beside an act
   writeFileSync(unreadable.allocated.paths.heart, "not a Heart database\n");
 
   const selectors = [f.bound.contractId, ghost, unreadable.allocated.id];
-  const result = await f.facet().wait({ selectors, for: "0ms" });
+  const result = await f.facet().wait({ selectors, duration: "0ms" });
   assert.deepEqual(subjects(result), selectors);
   assert.equal(result.members[0]?.state, "waiting");
   assert.deepEqual(result.members[1], { akuma: ghost, state: "missing" });
@@ -312,7 +312,7 @@ test("caller cancellation retains independent owner failures and stops no work",
     }
   });
   const input = { selectors: [f.bound.contractId, id], completion: "all" as const };
-  const observed = await f.facet().wait({ ...input, for: "0ms" });
+  const observed = await f.facet().wait({ ...input, duration: "0ms" });
   assert.deepEqual(observed.members[1], { akuma: id, state: "unavailable", reason: failure.message });
   assert.equal(retired, 1);
   cancel = true;

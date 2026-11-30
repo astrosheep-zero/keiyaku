@@ -15,15 +15,15 @@ work yourself.
 - **You hold the `kei` (`@deliverer-x`, `@reviewer-x`):** dispatch `Deliverer` and `Reviewer` per chapter and
   advance `verify`, `deliver`, and `review` as workers return.
 - **Delegated holder (`@holder-x`):** one dedicated `Akuma` holds the whole fulfillment loop. Watch the
-  `Contract`'s journaled state (`status <kei/...>`, `wait kei/... --for <duration>`) and steer **through**
+  `Contract`'s journaled state (`status <kei/...>`, `wait kei/... --duration <duration>`) and steer **through**
   `@holder-x` with `tell`; never micromanage its workers behind its back.
 
 ## 2. The Event-Driven Supervision Loop
 
 1. **Scan the board (`kanshi`):** which `kei`s are ready to land, which wait on `after` prerequisites or gates,
    and which `@alias`es run (`●`), succeeded (`✓`), or failed (`!`). `ls "aku/*/*"` lists recent instances,
-   `ls kei/` active Contracts, and `status <kei/...|aku/...|@name>` one identity.
-2. **Wait on the fleet (`wait`):** pass in-flight `@alias`es and `kei/...` IDs with `--for <duration>`; it wakes on
+   `ls kei/` active Contracts, and `status <kei/...|aku/...|@alias>` one identity.
+2. **Wait on the fleet (`wait`):** pass in-flight `@alias`es and `kei/...` IDs with `--duration <duration>`; it wakes on
    *any* settlement unless `--all` requires every member, and a deadline never kills work.
 3. **Act on the waking lane immediately:** read its receipt or `history`, steer with `tell`, or launch the next
    stage (such as `@reviewer` after `@deliverer` tenders), then `wait` again for the remaining lanes.

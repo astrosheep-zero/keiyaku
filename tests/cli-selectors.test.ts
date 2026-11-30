@@ -8,7 +8,6 @@ import {
   Repo,
   World,
   type AkumaList,
-  type KanshiContractReport,
 } from "../src/index.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
@@ -42,30 +41,27 @@ test("instance listing preserves bounded native rows and reads no Debt authority
   assert.deepEqual(listed.value.rows![0]!.aliases, ["@recent"]);
 });
 
-test("named status resolves Contract shorthand and refuses Alias collisions", async () => {
+test("status resolves @alias only as Akuma, never as a Contract", async () => {
   const repository = repositoryWithCommit();
   const repo = await Repo.at(repository.path);
   const world = await World.at(repository.path);
   const contracts = Keis.of(repo);
   const bound = accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));
   const name = `@${bound.contractId.slice(4)}`;
-  const selected = await cliJson<KanshiContractReport>(["-C", world, "status", name], { environment: {} });
-  assert.equal(selected.exit, 0, selected.stderr);
-  assert.equal(selected.value.id, bound.contractId);
-  assert.equal(selected.value.kind, "contract");
+  const missingAlias = await cliJson<{ disposition: string; diagnostic: string }>(["-C", world, "status", name], { environment: {} });
+  assert.equal(missingAlias.exit, 1, missingAlias.stderr);
+  assert.equal(missingAlias.value.disposition, "refused");
+  assert.match(missingAlias.value.diagnostic, /unknown Akuma alias/u);
   const born = await bornLineageAkuma({ root: world, akumaName: "worker", draw: "a0000001", createdAt: "2026-08-09T00:00:00.000Z" });
   await moveAlias({ world, alias: parseAkumaAlias(name), akumaId: born.id });
-  const collision = await cliJson<{ disposition: string; category: string; diagnostic: string }>(["-C", world, "status", name], { environment: {} });
-  assert.equal(collision.exit, 64, collision.stderr);
-  assert.equal(collision.value.disposition, "usage");
-  assert.equal(collision.value.category, "invalid-input");
-  assert.match(collision.value.diagnostic, /ambiguous selector/u);
-  // A failed Contract source cannot erase a readable Alias or pretend an unresolved name is absent.
+  // Even with corrupt Contract authority, @alias resolves cleanly as an Akuma alias.
   repository.run(["update-ref", "refs/heads/keiyaku-state", "HEAD"]);
-  const readableAlias = await cliJson<{ id: string }>(["-C", world, "status", name], { environment: {} });
+  const readableAlias = await cliJson<{ kind: string; id: string }>(["-C", world, "status", name], { environment: {} });
   assert.equal(readableAlias.exit, 0, readableAlias.stderr);
+  assert.equal(readableAlias.value.kind, "akuma");
   assert.equal(readableAlias.value.id, born.id);
-  const unresolved = await cliJson<{ diagnostic: string }>(["-C", world, "status", "@unknown"], { environment: {} });
-  assert.equal(unresolved.exit, 3, unresolved.stderr);
-  assert.match(unresolved.value.diagnostic, /Contract world is failed/u);
+  const unresolved = await cliJson<{ disposition: string; diagnostic: string }>(["-C", world, "status", "@unknown"], { environment: {} });
+  assert.equal(unresolved.exit, 1, unresolved.stderr);
+  assert.equal(unresolved.value.disposition, "refused");
+  assert.match(unresolved.value.diagnostic, /unknown Akuma alias/u);
 });

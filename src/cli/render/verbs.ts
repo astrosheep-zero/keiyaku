@@ -134,9 +134,9 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
           const completion = input.completion ?? "any";
           const { cwd } = coordinates;
           const repo = selectors.some((selector) => selector.startsWith("kei/")) ? coordinates.repo : undefined;
-          const bound = input.for;
+          const { duration } = input;
           if (context.surface === "mcp")
-            return `wait ${JSON.stringify({ cwd, repo, selectors, completion, for: bound })}`;
+            return `wait ${JSON.stringify({ cwd, repo, selectors, completion, duration })}`;
           const argv = [
             "keiyaku",
             "-C",
@@ -145,7 +145,7 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
             "wait",
             ...selectors,
             `--${completion}`,
-            ...(bound === undefined ? [] : ["--for", bound]),
+            ...(duration === undefined ? [] : ["--duration", duration]),
           ];
           return argv.map(shellWord).join(" ");
         })()
@@ -290,7 +290,7 @@ export function renderVerb<K extends VerbName>(
     case "fork":
       return renderForkText(value as VerbOutput<"fork">, input as VerbInput<"fork">);
     case "tell":
-      return tellText(value as VerbOutput<"tell">, aliasSelector((input as VerbInput<"tell">).akuma));
+      return tellText(value as VerbOutput<"tell">, aliasSelector((input as VerbInput<"tell">).selector));
     case "kill":
       return renderKill(input as VerbInput<"kill">, value as VerbOutput<"kill">);
     case "wait":

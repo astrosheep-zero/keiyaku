@@ -1,6 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
-import { contractId, type ContractId } from "../core/facts/types.js";
+import { contractId } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
 import { withGitDecodeChannel } from "../git/read-observation.js";
 import type { RepositoryScope } from "../protocol/operations.js";
@@ -9,27 +9,14 @@ import type { ContractResolution, ContractResolveInput } from "./contract-types.
 import { requireInput } from "./input.js";
 import { readContractValue } from "./outcome.js";
 
-/** Pure Contract membership shared with mixed Address; no cross-family judgment. */
-export function matchContractCandidates(
-  rows: readonly ContractMembership[],
-  selection: Readonly<{ selector: string }> | Readonly<{ cwd: string }>,
-): readonly ContractMembership[] {
+function matchContractWorktree(rows: readonly ContractMembership[], cwd: string): readonly ContractMembership[] {
   return rows.filter(
-    (row) =>
-      row.phase === "bound" &&
-      "path" in row.workspace &&
-      ("selector" in selection
-        ? `@${row.id.slice("kei/".length)}` === selection.selector
-        : normalize(row.workspace.path) === selection.cwd),
+    (row) => row.phase === "bound" && "path" in row.workspace && normalize(row.workspace.path) === cwd,
   );
 }
 
-/** Observe complete contextual membership, or only the explicitly named identities. */
-export function readContractCandidates(
-  scope: RepositoryScope,
-  ids?: readonly ContractId[],
-): Promise<readonly ContractMembership[]> {
-  return withGitDecodeChannel(scope, (channel) => readContractMembershipAt(scope, channel, ids));
+function readContractCandidates(scope: RepositoryScope): Promise<readonly ContractMembership[]> {
+  return withGitDecodeChannel(scope, (channel) => readContractMembershipAt(scope, channel));
 }
 
 export async function resolveContract(
@@ -52,14 +39,9 @@ export async function resolveContract(
       throw new KeiyakuError("invalid-input", "cwd must be an absolute directory coordinate", { cause });
     }
   }
-  let ids: readonly ContractId[] | undefined;
   if (selector !== undefined) {
-    if (selector.startsWith("@kei/"))
-      return { kind: "refused", refusal: { kind: "redundant-short-selector", selector } };
     try {
-      const id = contractId(selector.startsWith("@") ? `kei/${selector.slice(1)}` : selector);
-      if (!selector.startsWith("@")) return { kind: "resolved", id };
-      ids = [id];
+      return { kind: "resolved", id: contractId(selector) };
     } catch (error) {
       return {
         kind: "refused",
@@ -71,18 +53,11 @@ export async function resolveContract(
       };
     }
   }
-  const rows = await readContractValue(() => readContractCandidates(scope, ids));
-  const candidates = matchContractCandidates(rows, selector === undefined ? { cwd } : { selector });
+  const rows = await readContractValue(() => readContractCandidates(scope));
+  const candidates = matchContractWorktree(rows, cwd);
   if (candidates.length === 1) return { kind: "resolved", id: candidates[0]!.id };
-  if (selector === undefined) {
-    return {
-      kind: "refused",
-      refusal: candidates.length === 0 ? { kind: "no-contextual-match", cwd } : { kind: "ambiguous-selector", cwd },
-    };
-  }
   return {
     kind: "refused",
-    refusal:
-      candidates.length === 0 ? { kind: "unknown-short-selector", selector } : { kind: "ambiguous-selector", selector },
+    refusal: candidates.length === 0 ? { kind: "no-contextual-match", cwd } : { kind: "ambiguous-selector", cwd },
   };
 }

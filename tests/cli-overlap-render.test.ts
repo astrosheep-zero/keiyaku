@@ -41,7 +41,7 @@ test("overlap receipt deduplicates identical declarations in native Contract ord
 
 test("overlap receipt distinguishes known absence from unavailable observation", async () => {
   assert.doesNotMatch(await render([]), /\n  overlap  /u);
-  const unavailable = renderVerb("amend", { contract }, { kind: "returned", value: acceptedReceipt("amend", {
+  const unavailable = renderVerb("amend", { selector: contract }, { kind: "returned", value: acceptedReceipt("amend", {
     contractId: contract, warnings: ["Region overlap unavailable: region observation failed"],
   }) }, { columns: 100, color: false });
   assert.match(unavailable, /warning\n  Region overlap unavailable: region observation failed/u);

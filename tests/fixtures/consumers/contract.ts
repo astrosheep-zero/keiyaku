@@ -43,7 +43,7 @@ if (preview.kind === "blocked") void preview.reason.kind;
 selected.audit();
 // @ts-expect-error preview cannot accept mutation-only options
 selected.previewDelivery({ overwrite: true });
-const resolveInput: ContractResolveInput = { selector: "@short", cwd: "/explicit/worktree" };
+const resolveInput: ContractResolveInput = { selector: "kei/example", cwd: "/explicit/worktree" };
 const resolution: ContractResolution = await Keis.of(repo).resolve(resolveInput);
 if (resolution.kind === "resolved") Keis.of(repo).kei(resolution.id);
 if (resolution.kind === "refused") {

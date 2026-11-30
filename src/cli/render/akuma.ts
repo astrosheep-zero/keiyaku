@@ -28,8 +28,8 @@ export function renderCallText(result: SpawnResult, input: SpawnPresentation = {
   }).join("\n");
 }
 
-export function renderForkText(receipt: ForkResult, input: Readonly<{ akuma: string; at: string }>): string {
-  const parent = receipt.parentAkumaId ?? input.akuma;
+export function renderForkText(receipt: ForkResult, input: Readonly<{ selector: string; at: string }>): string {
+  const parent = receipt.parentAkumaId ?? input.selector;
   if (receipt.kind === "unknown-history" || receipt.kind === "provider-cannot-fork") {
     const reason =
       receipt.kind === "unknown-history"

@@ -34,7 +34,7 @@ import { repositoryAt } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { Akumas, Repo, type WorldRoot } from "../src/index.js";
 import { observeKanshi } from "../src/kanshi/read.js";
-import { observeNamedAddress, resolveNamedAddress } from "../src/library/address.js";
+import { resolveAkumaAlias } from "../src/library/address.js";
 import { executeWaitAkuma } from "../src/akuma/akuma-wait.js";
 import { serializeDebtDocument, type DebtDocument } from "../src/debt/document.js";
 import { Debts, type DebtId } from "../src/debt/index.js";
@@ -727,12 +727,11 @@ test("recent Debt catalog does not skip older-mtime malformed authority", async 
   await assert.rejects(Debts.of(world).list({ selection: "all", limit: 1 }), /front matter/u);
 });
 
-test("named Address resolves a retained Alias outside Kanshi roster rows", async (t) => {
+test("Akuma alias resolution resolves a retained Alias outside Kanshi roster rows", async (t) => {
   const root = fixtureRoot(t, "keiyaku-named-kanshi-alias-");
   const id = akumaId({ akumaName: "worker", suffix: "deadbeef" });
   await moveAlias({ world: root, alias: parseAkumaAlias("@outside"), akumaId: id });
   const observation = await observeKanshi({ world: root });
-  const authority = await observeNamedAddress({ world: root, repo: null, selectors: [] });
   assert.ok("akumas" in observation);
   if (!("akumas" in observation)) throw new Error("expected a world report");
   const akumas = observation.akumas;
@@ -742,13 +741,7 @@ test("named Address resolves a retained Alias outside Kanshi roster rows", async
     undefined,
     "an empty roster omits rows while the retained Alias stays addressable",
   );
-  assert.deepEqual(
-    resolveNamedAddress({ selector: "@outside", contracts: authority.contracts, aliases: authority.aliases }),
-    {
-      kind: "akuma",
-      id,
-    },
-  );
+  assert.equal(await resolveAkumaAlias(root, "@outside"), id);
 });
 
 test("Akuma wait and kill refuse Contract selectors", async (t) => {

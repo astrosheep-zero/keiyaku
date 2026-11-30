@@ -5,7 +5,7 @@ usage  keiyaku-mcp [--help]
 Each tool accepts coordinates and business fields as one object. World-only
 operations accept cwd but not repo; composite operations accept repo only when
 the selected branch uses a Contract repository. Kanshi has no business fields.
-Status requires a complete Contract or Akuma identity or @name.
+Status requires a complete Contract or Akuma identity or an Akuma @alias.
 Unknown fields and incompatible options are usage errors.
 Relative cwd is resolved from the server startup directory; repo independently
 selects the Contract repository. Tool results share

@@ -43,9 +43,12 @@ Contradictory caller intent remains usage, distinct from an execution failure.
 MCP and Pi publish the facet's operations through one internal model tool
 catalogue, subject to the administration and raw-import exclusion owned by
 [cli.md](cli.md). Model-facing names describe what the caller supplies, with one
-vocabulary for the same intent across verbs. Descriptions explain supplied
-values, observable effects, and returned evidence, never hosting or persistence
-mechanics. Shared invocation coordinates are explained once at the server or
+vocabulary for the same intent across verbs. Primary subject selection shares
+that vocabulary; inputs that identify a relationship or another role keep names
+that express their purpose. Each selection describes the accepted addresses,
+whether it accepts globs or multiple subjects, and what omission means when
+allowed. Descriptions explain supplied values, observable effects, and returned
+evidence, never hosting or persistence mechanics. Shared invocation coordinates are explained once at the server or
 namespace level rather than repeated on every tool schema, while invocation
 admission still enforces nonblank coordinates before discovery. Text payloads distinguish complete Contract terms, section edits,
 and chapter narrative rather than imposing a generic name on unrelated intent.
@@ -150,11 +153,12 @@ Each catalogue and addressed status operation selects one producing owner before
 observation. Repo and World retain independent invocation scope; the actual
 invoking Git worktree supplies appointment context, not the worktree named by a
 Repo override. Status requires one complete Contract or Akuma identity or one
-named selector; Kanshi is the separate unselected composite observation. Named selection reuses the
-Address authority and its cross-family collision judgment, freezing the resolved
-identity once before exact observation. Later alias movement cannot retarget that
-read. Exact selection consults no named authority; native exact-owner operations
-remain exact. Selection establishes no World and returns the owner's canonical
+Akuma alias; Kanshi is the separate unselected composite observation. Alias
+selection resolves once through the World-local Alias authority, freezing the
+resolved Akuma identity before exact observation so later alias movement cannot
+retarget that read. Contracts have no aliases or short selectors. Exact
+selection consults no Alias authority; native exact-owner operations remain
+exact. Selection establishes no World and returns the owner's canonical
 identity. A missing Contract is refused; a failed exact Contract read
 is an operational failure. Catalogues identify their Contract, Akuma-instance, akumaName, or Debt family even
 when empty or unavailable. Contract, Debt, and Akuma-instance catalogues share

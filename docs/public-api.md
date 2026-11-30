@@ -156,26 +156,23 @@ native per-requirement evidence and stable identities. A current Verification
 position supplements that identity for display; it never replaces it.
 Contract selector resolution is a read-only, invocation-scoped capability. A
 complete identity is validated without consulting repository authority or proving
-existence; the requested operation owns absence. Short selectors use exact
-short-name equality among active Contracts with a managed, appointed worktree.
-Omitted selection matches the exact canonical worktree coordinate among those
-same candidates, never an ancestor or inferred namespace. The caller supplies an
-absolute directory coordinate or uses the explicit Repo's pinned worktree
-coordinate; resolution never consults ambient process state.
+existence; the requested operation owns absence. Contracts have no short
+selectors or aliases; omitted selection matches the exact canonical worktree
+coordinate among active Contracts with a managed, appointed worktree, never an
+ancestor or inferred namespace. The caller supplies an absolute directory
+coordinate or uses the explicit Repo's pinned worktree coordinate; resolution
+never consults ambient process state.
 
 Contextual resolution freezes complete live membership, never a bounded
-catalogue. A short selector already identifies one Contract and observes only
-that journal. Both derive phase and managed workspace appointment without
+catalogue. It derives phase and managed workspace appointment without
 observing gates, prerequisites, physical workspaces, or targets. Unrelated
 physical observation failures cannot prevent selection; corrupt observed
-journal authority remains exceptional. Invalid, redundant, unknown, ambiguous,
-and unmatched contextual selectors return operation-owned refusal evidence.
-Malformed caller values or
-invalid coordinates are caller-input errors, while corrupt or unavailable
-authority remains exceptional with its native cause. Resolution neither creates
-a handle nor reserves selection for a later mutation, which retains its own
-admission judgment. The mixed Address facet shares only pure Contract candidate
-matching; its cross-family ambiguity and Alias observation judgment stay its own.
+journal authority remains exceptional. Invalid, ambiguous, and unmatched
+contextual selectors return operation-owned refusal evidence. Malformed caller
+values or invalid coordinates are caller-input errors, while corrupt or
+unavailable authority remains exceptional with its native cause. Resolution
+neither creates a handle nor reserves selection for a later mutation, which
+retains its own admission judgment.
 The default listing remains the live board; explicit settled selection reads
 terminal records without changing the active membership used by selector resolution.
 Listing remains a read-time projection, not a lifecycle judgment.

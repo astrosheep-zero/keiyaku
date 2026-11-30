@@ -187,15 +187,16 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.equal(piValidator("kill")({ akuma: "@worker" }).valid, false);
     assert.equal(piValidator("debt_update")({ debt: "debt/example-12345678" }).valid, true);
     assert.equal(piValidator("debt_update")({ id: "debt/example-12345678" }).valid, false);
-    assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait: "30s" }).valid, true);
+    assert.equal(piValidator("tell")({ selector: "@worker", prompt: "work", wait: "30s" }).valid, true);
+    assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work" }).valid, false);
     for (const wait of [true, false])
-      assert.equal(piValidator("tell")({ akuma: "@worker", prompt: "work", wait }).valid, false);
-    const tellRepo = { akuma: "@worker", prompt: "work", repo: root };
+      assert.equal(piValidator("tell")({ selector: "@worker", prompt: "work", wait }).valid, false);
+    const tellRepo = { selector: "@worker", prompt: "work", repo: root };
     assert.equal(piValidator("tell")(tellRepo).valid, true);
     for (const [name, input] of [
       ["kill", { selector: "@worker" }],
       ["debt_update", { debt: "debt/example-12345678", title: "New title" }],
-      ["tell", { akuma: "@worker", prompt: "work", wait: "30s" }],
+      ["tell", { selector: "@worker", prompt: "work", wait: "30s" }],
     ] as const) {
       await native.run(`await tools.keiyaku_${name}(${JSON.stringify({ ...input, cwd: join(root, "missing") })});`, true);
       const rejected = resultFor(native.results, `keiyaku_${name}`);
@@ -205,7 +206,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.equal(rejectedTellRepo.isError, true);
     assert.match(text(rejectedTellRepo), /repo|additional/iu);
     assert.doesNotMatch(text(rejectedTellRepo), /invocation cwd is not an existing directory/u);
-    const invalidTell = await native.run(`text(await tools.keiyaku_tell({ akuma: "@worker", prompt: "work", wait: true }));`, true);
+    const invalidTell = await native.run(`text(await tools.keiyaku_tell({ selector: "@worker", prompt: "work", wait: true }));`, true);
     assert.equal(invalidTell.isError, true);
     assert.match(text(invalidTell), /wait|string/iu);
     assert.doesNotMatch(text(invalidTell), /invocation cwd is not an existing directory/u);
@@ -269,7 +270,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     const mine = resultFor(native.results, "keiyaku_ls");
     assert.equal(mine.structuredContent, undefined);
     assert.ok(text(mine).includes(id));
-    await native.run(`text(await tools.keiyaku_wait({selectors: [${JSON.stringify(id)}], for: "0ms"}));`);
+    await native.run(`text(await tools.keiyaku_wait({selectors: [${JSON.stringify(id)}], duration: "0ms"}));`);
     const immediate = resultFor(native.results, "keiyaku_wait");
     assert.equal(immediate.isError, false, text(immediate));
     const { members: [running] } = modelOutputSchemas.wait.parse(immediate.structuredContent);
@@ -284,7 +285,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       return prepare.call(this, sql);
     });
     try {
-      const waiting = native.run(`text(await tools.keiyaku_wait({selectors: [${JSON.stringify(id)}], for: "10s"}));`);
+      const waiting = native.run(`text(await tools.keiyaku_wait({selectors: [${JSON.stringify(id)}], duration: "10s"}));`);
       await Promise.race([baseline.promise, waiting.then(() => assert.fail("wait stopped before its report baseline"))]);
       const milestone = `worker reached the checkpoint\n${"work in progress ".repeat(50)}\nexact report tail`;
       const recorded = await child.report(milestone);

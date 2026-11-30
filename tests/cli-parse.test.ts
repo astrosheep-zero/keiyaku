@@ -13,10 +13,10 @@ function command(argv: readonly string[]): ParsedCommand {
 
 test("surveil and unsurveil map exact Akuma selection to one invocation operation", () => {
   assert.deepEqual(command(["surveil", "aku/worker/1234abcd", "--json"]), {
-    name: "surveil", input: { akuma: "aku/worker/1234abcd" }, output: "json",
+    name: "surveil", input: { selector: "aku/worker/1234abcd" }, output: "json",
   });
   assert.deepEqual(command(["unsurveil", "@worker"]), {
-    name: "surveil", input: { akuma: "@worker", off: true }, output: "text",
+    name: "surveil", input: { selector: "@worker", off: true }, output: "text",
   });
   assert.throws(() => command(["unsurveil", "@one", "@two"]), /accepts one/u);
 });
@@ -91,7 +91,7 @@ test("global coordinates are independent of command position", () => {
   });
   assert.deepEqual(command(["fork", "@worker", "--at", "turn/1", "--bare"]), {
     name: "fork",
-    input: { akuma: "@worker", at: "turn/1", bare: true },
+    input: { selector: "@worker", at: "turn/1", bare: true },
     output: "text",
   });
   assert.throws(() => parseArgv(["spawn", "worker", "--wait", "1s"]), /option --wait is not valid for spawn/u);
@@ -123,9 +123,9 @@ test("CLI normalizes catalogue selectors and shares conditional repository polic
 
 test("verify parses contextual and indexed execution and refuses malformed index syntax", () => {
   assert.deepEqual(command(["verify"]), { name: "verify", input: { includeDirty: false }, output: "text" });
-  assert.deepEqual(command(["verify", "@example", "--index", "2", "--include-dirty", "--json"]), {
+  assert.deepEqual(command(["verify", "kei/example", "--index", "2", "--include-dirty", "--json"]), {
     name: "verify",
-    input: { contract: "@example", index: 2, includeDirty: true },
+    input: { selector: "kei/example", index: 2, includeDirty: true },
     output: "json",
   });
   for (const value of ["0", "-1", "+1", "01", "1.0", "1e2", "2x", "9007199254740992"]) {
@@ -151,12 +151,12 @@ test("delivery dry-run parses preview options and rejects unused mutation option
   });
   assert.deepEqual(command(["deliver", "kei/example", "--dry-run", "--include-dirty"]), {
     name: "deliver",
-    input: { contract: "kei/example", includeDirty: true, dryRun: true },
+    input: { selector: "kei/example", includeDirty: true, dryRun: true },
     output: "text",
   });
-  assert.deepEqual(command(["deliver", "@example", "--dry-run", "--json"]), {
+  assert.deepEqual(command(["deliver", "kei/other", "--dry-run", "--json"]), {
     name: "deliver",
-    input: { contract: "@example", includeDirty: false, dryRun: true },
+    input: { selector: "kei/other", includeDirty: false, dryRun: true },
     output: "json",
   });
   assert.throws(() => parseArgv(["deliver", "--dry-run", "--diff"]), /option --diff is not valid for deliver/u);
@@ -170,13 +170,11 @@ test("delivery dry-run parses preview options and rejects unused mutation option
 
 test("show parses a standalone Contract guidance read with root coordinates", () => {
   assert.throws(() => parseArgv(["show"]), /show requires one explicit selector/u);
-  for (const selector of ["kei/example", "@example"]) {
-    assert.deepEqual(parseArgv(["-C", "/invocation", "--repo", "/repository", "show", selector, "--json"]), {
-      cwd: "/invocation",
-      repo: "/repository",
-      command: { name: "show", input: { selector }, output: "json" },
-    });
-  }
+  assert.deepEqual(parseArgv(["-C", "/invocation", "--repo", "/repository", "show", "kei/example", "--json"]), {
+    cwd: "/invocation",
+    repo: "/repository",
+    command: { name: "show", input: { selector: "kei/example" }, output: "json" },
+  });
   assert.throws(() => parseArgv(["show", "kei/one", "kei/two"]), /at most one selector/u);
   assert.throws(() => parseArgv(["show", "--guidance"]), /not valid for show/u);
   assert.throws(() => parseArgv(["show", "--limit", "2"]), /not valid for show/u);
@@ -217,28 +215,28 @@ test("bind and amend retain complete after snapshots and mixed gate selectors", 
   assert.deepEqual(parseArgv(["amend", "kei/example", "--clear-after", "-"]), {
     command: {
       name: "amend",
-      input: { contract: "kei/example", after: [] },
+      input: { selector: "kei/example", after: [] },
       acquire: { markdown: true },
       output: "text",
     },
   });
   assert.deepEqual(parseArgv(["amend", "kei/example", "--after", "kei/one"]), {
-    command: { name: "amend", input: { contract: "kei/example", after: ["kei/one"] }, output: "text" },
+    command: { name: "amend", input: { selector: "kei/example", after: ["kei/one"] }, output: "text" },
   });
   assert.deepEqual(parseArgv(["amend", "kei/example", "--clear-after"]), {
-    command: { name: "amend", input: { contract: "kei/example", after: [] }, output: "text" },
+    command: { name: "amend", input: { selector: "kei/example", after: [] }, output: "text" },
   });
   assert.deepEqual(parseArgv(["amend", "kei/example", "--gates", "default"]), {
-    command: { name: "amend", input: { contract: "kei/example", gates: ["default"] }, output: "text" },
+    command: { name: "amend", input: { selector: "kei/example", gates: ["default"] }, output: "text" },
   });
   assert.deepEqual(parseArgv(["amend", "kei/example", "--target", "main"]), {
-    command: { name: "amend", input: { contract: "kei/example", target: "main" }, output: "text" },
+    command: { name: "amend", input: { selector: "kei/example", target: "main" }, output: "text" },
   });
   assert.deepEqual(parseArgv(["bind", "--gates", "", "-"]), {
     command: { name: "bind", input: { gates: [] }, acquire: { markdown: true }, output: "text" },
   });
   assert.deepEqual(parseArgv(["amend", "kei/example", "--gates", ""]), {
-    command: { name: "amend", input: { contract: "kei/example", gates: [] }, output: "text" },
+    command: { name: "amend", input: { selector: "kei/example", gates: [] }, output: "text" },
   });
   assert.deepEqual(parseArgv(["bind", "--gates", "reviewed,strict", "-"]), {
     command: { name: "bind", input: { gates: ["reviewed", "strict"] }, acquire: { markdown: true }, output: "text" },
@@ -248,7 +246,7 @@ test("bind and amend retain complete after snapshots and mixed gate selectors", 
   }
   // An amendment that names no edit stays that way: omission never synthesizes clearing fields.
   assert.deepEqual(parseArgv(["amend", "kei/example"]), {
-    command: { name: "amend", input: { contract: "kei/example" }, output: "text" },
+    command: { name: "amend", input: { selector: "kei/example" }, output: "text" },
   });
   assert.deepEqual(parseArgv(["amend"]), {
     command: { name: "amend", input: {}, output: "text" },
@@ -272,9 +270,10 @@ test("spawn accepts a bare alias name and keeps prefixed input compatible", () =
 });
 
 test("wait accepts mixed selector families while kill takes one Akuma selector", () => {
-  assert.deepEqual(command(["wait", "kei/example", "aku/work*/12*", "--for", "5m"]), {
-    name: "wait", input: { selectors: ["kei/example", "aku/work*/12*"], for: "5m" }, output: "text",
+  assert.deepEqual(command(["wait", "kei/example", "aku/work*/12*", "--duration", "5m"]), {
+    name: "wait", input: { selectors: ["kei/example", "aku/work*/12*"], duration: "5m" }, output: "text",
   });
+  assert.throws(() => command(["wait", "kei/example", "--for", "5m"]), /option --for is not valid for wait/u);
   const parsed = parseArgv(["wait", "kei/example", "--repo", "/repo", "--json"]);
   assert.ok("command" in parsed);
   assert.deepEqual(parsed.command, {
@@ -295,12 +294,12 @@ test("wait accepts mixed selector families while kill takes one Akuma selector",
 test("tell admits text with or without bounded observation", () => {
   assert.deepEqual(command(["tell", "@worker", "continue"]), {
     name: "tell",
-    input: { akuma: "@worker" },
+    input: { selector: "@worker" },
     acquire: { prompt: { kind: "argument", value: "continue" } },
     output: "text",
   });
   assert.deepEqual(command(["tell", "@worker", "--wait", "0ms", "continue"]), {
-    name: "tell", input: { akuma: "@worker", wait: "0ms" },
+    name: "tell", input: { selector: "@worker", wait: "0ms" },
     acquire: { prompt: { kind: "argument", value: "continue" } }, output: "text",
   });
   assert.throws(() => command(["tell", "@worker", "--wait"]), /requires a value/u);
@@ -310,7 +309,7 @@ test("tell admits text with or without bounded observation", () => {
 test("review accepts either summary source", () => {
   assert.deepEqual(command(["review", "kei/example", "--satisfied", "--summary", "ok"]), {
     name: "review",
-    input: { contract: "kei/example", verdict: "satisfied", summary: "ok" },
+    input: { selector: "kei/example", verdict: "satisfied", summary: "ok" },
     output: "text",
   });
   assert.deepEqual(command(["review", "--unsatisfied", "-"]), {
