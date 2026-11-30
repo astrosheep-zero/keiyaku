@@ -47,7 +47,7 @@ export const CONTRACT_DELIVERER_SKILL = [
   "",
   "## Deliver",
   "",
-  "`deliver` creates the immutable candidate commit and prepares its integration with the target as it exists for that invocation. It records the candidate and requests placement using existing evidence; it never executes Verification. Explicit `verify` can run before or after delivery. Each current requirement needs satisfied evidence for the exact integration snapshot. If the target moves, delivery recomputes the integration and the new snapshot needs its own applicable evidence. A manual rebase is optional candidate shaping, not target refresh.",
+  "`deliver` creates the immutable candidate commit and prepares its integration with the target as it exists for that invocation. It records the candidate and requests placement using existing evidence; it never executes Verification. Explicit `verify` can run before or after delivery against the prospective target integration. By default (`optimistic`), satisfied evidence stays valid across clean target movement while candidate content is unchanged (`strict` mode binds to the exact tested snapshot); candidate edits or explicit retargeting always require fresh `verify`. Unless `git.requireBranchesToBeUpToDate` is enabled, do not manually rebase just because the target moved — Keiyaku reintegrates clean movement automatically.",
   "",
   "`keiyaku deliver` submits the current state of the whole worktree as the Contract's candidate.",
   "",

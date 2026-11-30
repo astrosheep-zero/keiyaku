@@ -62,10 +62,10 @@ gate 的每项 requirement 都要有当前有效的 satisfied testimony，缺一
 
 review 的有效性按 **diff 内容**判定（patch-id），不按 head 坐标判定：pure rebase
 之后内容逐字节没变，旧 review 就还算数——不为坐标移动设仪式。
-Verification 则认执行时捕获的**精确 integration snapshot**，每项 requirement
+Verification 执行在捕获的**预合并快照（prospective integration）**上，每项 requirement
 认自己的执行内容；调整声明顺序不作废证据，改一项不拖累其他项。
-目标或候选变了，旧证据不能偷偷改认新 snapshot。内容变了，证据自然失效，
-诚实地说失效，重新来。
+默认按候选内容保鲜，主线干净前进无需重跑（严格模式下则精确绑定该快照）；
+候选内容变了或显式换了目标，旧证据自然失效，诚实地说失效，重新来。
 
 不问 evidence 从哪来、怎么来、是谁的 review 工具产的、走没走"正确的流程"——**也不问是谁运行的**。gate 对身份彻底失明：没有 actor 独立性开关，连 knob 都没有。要更强的信任，把信任放进 evidence 本身（比如将来用非对称加密签名 evidence），而不是放进"运行者是谁"的账本里。
 
