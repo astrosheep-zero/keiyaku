@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
+      "ignoreDependencies": ["react-native"],
       "entry": [
         "src/akuma-body.ts",
         "scripts/*.{js,mjs,ts}",
@@ -12,6 +13,7 @@
         "tests/fixtures/consumers/*.ts",
         "plugins/pi/keiyaku.ts",
         "plugins/paseo/plugin/index.server.ts",
+        "plugins/paseo/plugin/index.client.tsx",
         "experiments/**/*.test.ts"
       ],
       "project": [
@@ -19,7 +21,7 @@
         "scripts/**/*.{js,mjs,ts}",
         "tests/**/*.{js,mjs,ts}",
         "plugins/pi/**/*.ts",
-        "plugins/paseo/plugin/**/*.ts",
+        "plugins/paseo/plugin/**/*.{ts,tsx}",
         "experiments/**/*.ts"
       ]
     },

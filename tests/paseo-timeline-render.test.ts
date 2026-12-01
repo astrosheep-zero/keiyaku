@@ -1,0 +1,359 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+import {
+  buildKeiyakuToolCard,
+  KEIYAKU_TOOL_KIND,
+  KEIYAKU_TOOL_VERSION,
+  keiyakuToolCardSchema,
+  normalizeKeiyakuToolName,
+} from "../plugins/paseo/plugin/shared/timeline-tool.js";
+import { keiyakuToolTimelineTransformer } from "../plugins/paseo/plugin/client/transform.js";
+
+const nodeRequire = createRequire(import.meta.url);
+const PLUGIN_DIRECTORY = resolve("plugins/paseo/plugin");
+
+async function loadPaseoCompiler(): Promise<
+  | Readonly<{
+      compilePlugin(entries: { client: string | null; server: string | null }): Promise<{
+        clientBundle: string | null;
+        serverBundle: string | null;
+      }>;
+    }>
+  | undefined
+> {
+  try {
+    const serverDirectory = dirname(nodeRequire.resolve("@getpaseo/server"));
+    const compiler = (await import(pathToFileURL(join(serverDirectory, "plugins/compiler.js")).href)) as {
+      compilePlugin(entries: { client: string | null; server: string | null }): Promise<{
+        clientBundle: string | null;
+        serverBundle: string | null;
+      }>;
+    };
+    return { compilePlugin: compiler.compilePlugin };
+  } catch {
+    return undefined;
+  }
+}
+
+test("normalizeKeiyakuToolName handles Pi, Claude MCP, and Codex naming while ignoring non-Keiyaku tools", () => {
+  assert.equal(normalizeKeiyakuToolName("keiyaku_spawn"), "spawn");
+  assert.equal(normalizeKeiyakuToolName("keiyaku_debt_add"), "debt.add");
+  assert.equal(normalizeKeiyakuToolName("mcp__keiyaku__verify"), "verify");
+  assert.equal(normalizeKeiyakuToolName("mcp__keiyaku__debt_update"), "debt.update");
+  assert.equal(normalizeKeiyakuToolName("keiyaku.status"), "status");
+  assert.equal(normalizeKeiyakuToolName("keiyaku.debt.add"), "debt.add");
+  assert.equal(normalizeKeiyakuToolName("keiyaku/wait"), "wait");
+
+  assert.equal(normalizeKeiyakuToolName("bash"), null);
+  assert.equal(normalizeKeiyakuToolName("mcp__square__express"), null);
+  assert.equal(normalizeKeiyakuToolName("keiyaku_unknown_verb"), null);
+});
+
+test("keiyakuToolTimelineTransformer projects structuredContent, streaming calls, and errors across providers", () => {
+  const nonKeiyaku = keiyakuToolTimelineTransformer.transform({
+    item: {
+      type: "tool_call",
+      callId: "call-0",
+      name: "read",
+      status: "completed",
+      error: null,
+      detail: { type: "unknown", input: { path: "README.md" }, output: "ok" },
+    },
+    phase: "complete",
+  });
+  assert.equal(nonKeiyaku, undefined);
+
+  // Pi running dispatch call
+  const runningSpawn = keiyakuToolTimelineTransformer.transform({
+    item: {
+      type: "tool_call",
+      callId: "call-1",
+      name: "keiyaku_spawn",
+      status: "running",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { akumaName: "coder", alias: "@dev", contract: "kei/ui/1234", prompt: "Build the card component" },
+        output: null,
+      },
+    },
+    phase: "streaming",
+  });
+  assert.ok(runningSpawn);
+  assert.equal(runningSpawn.items.length, 1);
+  const spawnItem = runningSpawn.items[0]!;
+  assert.equal(spawnItem.kind, KEIYAKU_TOOL_KIND);
+  assert.equal(spawnItem.version, KEIYAKU_TOOL_VERSION);
+  const spawnData = keiyakuToolCardSchema.parse(spawnItem.data);
+  assert.equal(spawnData.archetype, "dispatch");
+  assert.equal(spawnData.status, "running");
+  assert.equal(spawnData.phase, "streaming");
+  assert.equal(spawnData.target, "@dev (coder)");
+  assert.equal(spawnData.copyId, "kei/ui/1234");
+  assert.equal(spawnData.prompt, "Build the card component");
+
+  // Claude MCP completed gate call with structuredContent
+  const verifyCard = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "call-2",
+      name: "mcp__keiyaku__verify",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "kei/ui/1234" },
+        output: {
+          content: [{ type: "text", text: "✓ verified kei/ui/1234" }],
+          structuredContent: {
+            kind: "accepted",
+            contractId: "kei/ui/1234",
+            verdict: "passed",
+            placed: true,
+            checks: ["#1 (verification:sha256:abcdef123456): passed (executed)"],
+          },
+        },
+      },
+    },
+    "complete",
+  );
+  assert.ok(verifyCard);
+  const parsedVerify = keiyakuToolCardSchema.parse(verifyCard);
+  assert.equal(parsedVerify.archetype, "gate");
+  assert.equal(parsedVerify.target, "kei/ui/1234");
+  assert.equal(parsedVerify.copyId, "kei/ui/1234");
+  assert.ok(parsedVerify.badges.some((b) => b.label === "landed" && b.tone === "success"));
+  assert.equal(parsedVerify.rows.length, 1);
+  assert.equal(parsedVerify.body, null);
+
+  // Codex observe call with JSON text output
+  const waitCard = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "call-3",
+      name: "keiyaku.wait",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selectors: ["aku/coder/aaaa", "kei/ui/1234"], completion: "any", duration: "30s" },
+        output: JSON.stringify({
+          kind: "waited",
+          members: [
+            { kind: "akuma", id: "aku/coder/aaaa", state: "done", answer: "Ready for review" },
+            { kind: "contract", id: "kei/ui/1234", state: "waiting", phase: "bound" },
+          ],
+        }),
+      },
+    },
+    "complete",
+  );
+  assert.ok(waitCard);
+  const parsedWait = keiyakuToolCardSchema.parse(waitCard);
+  assert.equal(parsedWait.archetype, "observe");
+  assert.equal(parsedWait.rows.length, 2);
+  assert.ok(parsedWait.badges.some((b) => b.label === "1/2 done"));
+
+  // Bind trims refs/heads/ and exposes markdown terms as body
+  const bindCard = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "call-4",
+      name: "keiyaku_bind",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { terms: "# Clarify Model Tool Descriptions\n\n## Objective\nUpdate prose." },
+        output: {
+          content: [{ type: "text", text: "✓ bound kei/sample-d386 -> main" }],
+          structuredContent: {
+            kind: "accepted",
+            contractId: "kei/sample-d386",
+            target: "refs/heads/main",
+            worktreePath: "/Users/example/repo/.keiyaku/wt/henhouse",
+          },
+        },
+      },
+    },
+    "complete",
+  );
+  assert.ok(bindCard);
+  assert.equal(bindCard.target, "Clarify Model Tool Descriptions");
+  assert.equal(bindCard.subtitle, "kei/sample-d386 · wt/henhouse");
+  assert.ok(bindCard.badges.some((b) => b.label === "→ main"));
+  assert.match(bindCard.body ?? "", /^# Clarify Model Tool Descriptions/u);
+});
+
+test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text, and extracts errors", () => {
+  // Pi details badges, summary, target, and preview rows flow directly without text parsing
+  const fromDetails = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "d-1",
+      name: "keiyaku_status",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "kei/sample-d386" },
+        output: {
+          content: [{ type: "text", text: "raw status body" }],
+          details: {
+            disposition: "ok",
+            verb: "status",
+            archetype: "observe",
+            target: "kei/sample-d386",
+            summary: "Clarify Model Tool Descriptions · -> main",
+            badges: [
+              { label: "bound", tone: "accent" },
+              { label: "review:unsatisfied", tone: "error" },
+            ],
+            preview: ["aku/review/50a5c25b · running"],
+          },
+          isError: false,
+        },
+      },
+    },
+    "complete",
+  );
+  assert.ok(fromDetails);
+  assert.equal(fromDetails.target, "kei/sample-d386");
+  assert.equal(fromDetails.summary, "Clarify Model Tool Descriptions · -> main");
+  assert.deepEqual(fromDetails.badges, [
+    { label: "bound", tone: "accent" },
+    { label: "review:unsatisfied", tone: "danger" },
+  ]);
+  assert.equal(fromDetails.rows.length, 1);
+  assert.equal(fromDetails.rows[0]!.id, "aku/review/50a5c25b");
+
+  // Plain-text-only verbs (kanshi, whoami, deliver, show) keep plain text body with no synthetic badges
+  const kanshiText = "AKUMA\n\n! aku/elite/56476b82 (@deliverer) · stranded · 11h · kei/sample-a7e4";
+  const kanshi = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-1",
+      name: "keiyaku_kanshi",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: {},
+        output: { content: [{ type: "text", text: kanshiText }], details: { disposition: "accepted" }, isError: false },
+      },
+    },
+    "complete",
+  );
+  assert.ok(kanshi);
+  assert.deepEqual(kanshi.badges, []);
+  assert.deepEqual(kanshi.rows, []);
+  assert.equal(kanshi.body, kanshiText);
+
+  const deliverText = "✓ delivered  kei/sample-d386 (8df4a75 -> 85f7dea)\n  note\n  Ship fixes";
+  const deliver = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-2",
+      name: "keiyaku_deliver",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "kei/sample-d386", message: "Ship fixes" },
+        output: { content: [{ type: "text", text: deliverText }], details: { disposition: "accepted" }, isError: false },
+      },
+    },
+    "complete",
+  );
+  assert.ok(deliver);
+  assert.equal(deliver.target, "kei/sample-d386");
+  assert.equal(deliver.prompt, "Ship fixes");
+  assert.equal(deliver.body, deliverText);
+  assert.deepEqual(deliver.badges, []);
+
+  // Error wrapped in { content, details: { disposition: "usage" } } extracts diagnostic line + danger badge
+  const arcFailed = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "e-1",
+      name: "keiyaku_arc",
+      status: "failed",
+      error: {
+        content: [
+          {
+            type: "text",
+            text: "usage\n× arc usage\n  category  invalid-input\n  diagnostic\n  an explicit full contract selector is required",
+          },
+        ],
+        details: { disposition: "usage" },
+        isError: true,
+      },
+      detail: { type: "unknown", input: { body: "# Phase 2" }, output: null },
+    },
+    "complete",
+  );
+  assert.ok(arcFailed);
+  assert.equal(arcFailed.status, "failed");
+  assert.equal(arcFailed.error, "an explicit full contract selector is required");
+  assert.ok(arcFailed.badges.some((b) => b.label === "usage" && b.tone === "danger"));
+});
+
+test("Paseo compiler bundles both client and server entries of keiyaku-paseo cleanly", async (t) => {
+  const compiler = await loadPaseoCompiler();
+  if (compiler === undefined) {
+    t.skip("@getpaseo/server plugin compiler is not installed in this environment");
+    return;
+  }
+  const { clientBundle, serverBundle } = await compiler.compilePlugin({
+    client: join(PLUGIN_DIRECTORY, "index.client.tsx"),
+    server: join(PLUGIN_DIRECTORY, "index.server.ts"),
+  });
+  assert.equal(typeof clientBundle, "string");
+  assert.equal(typeof serverBundle, "string");
+  assert.ok(clientBundle!.includes("keiyaku-tool"));
+  assert.ok(serverBundle!.length > 0);
+
+  const evaluateGlobal = (globalThis as unknown as { eval(code: string): unknown }).eval;
+  const factory = evaluateGlobal(clientBundle!) as (require: (name: string) => unknown) => {
+    default: (client: unknown) => () => void;
+  };
+  const zod = await import("zod");
+  const mod = factory((name) => {
+    if (name === "zod") return zod;
+    if (name === "react") {
+      return {
+        useCallback: (fn: unknown) => fn,
+        useEffect: () => {},
+        useMemo: (fn: () => unknown) => fn(),
+        useRef: (initial: unknown) => ({ current: initial }),
+        useState: (initial: unknown) => [initial, () => {}],
+      };
+    }
+    if (name === "react/jsx-runtime") return { jsx: () => null, jsxs: () => null, Fragment: Symbol("Fragment") };
+    if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable" };
+    if (name === "@getpaseo/plugin/client/ui") {
+      return { Icon: "Icon", Markdown: "Markdown", ScrollView: "ScrollView", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) };
+    }
+    throw new Error(`Unexpected client runtime require: ${name}`);
+  });
+  const transformers: unknown[] = [];
+  const renderers: unknown[] = [];
+  let removed = 0;
+  const cleanup = mod.default({
+    addTimelineTransformer(contribution: unknown) {
+      transformers.push(contribution);
+      return () => { removed += 1; };
+    },
+    addTimelineRenderer(contribution: unknown) {
+      renderers.push(contribution);
+      return () => { removed += 1; };
+    },
+  });
+  assert.equal(transformers.length, 1);
+  assert.equal(renderers.length, 1);
+  cleanup();
+  assert.equal(removed, 2);
+});

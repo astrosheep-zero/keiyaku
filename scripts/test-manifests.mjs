@@ -51,6 +51,7 @@ export const LOCAL_TEST_FILES = [
   "tests/paseo-reopen.test.ts",
   "tests/paseo-residency.test.ts",
   "tests/paseo-sdk-transport.test.ts",
+  "tests/paseo-timeline-render.test.ts",
   "tests/paseo-title.test.ts",
   "tests/pi-extension.test.ts",
   "tests/pi-status.test.ts",
