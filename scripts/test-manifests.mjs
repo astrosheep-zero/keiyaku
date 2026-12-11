@@ -55,6 +55,7 @@ export const LOCAL_TEST_FILES = [
   "tests/paseo-title.test.ts",
   "tests/pi-extension.test.ts",
   "tests/pi-status.test.ts",
+  "tests/pi-tool-render.test.ts",
   "tests/product-boundaries.test.ts",
   "tests/public-sdk-surface.test.ts",
   "tests/region.test.ts",

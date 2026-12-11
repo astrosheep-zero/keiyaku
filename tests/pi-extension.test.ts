@@ -58,7 +58,7 @@ async function extensionSdk(root: string, fixture: ExtensionFactory, eventBus: s
           noPromptTemplates: true,
           noThemes: true,
           noContextFiles: true,
-          extensionFactories: [keiyakuExtension, fixture],
+          extensionFactories: [...(options.resourceLoaderOptions?.extensionFactories ?? []), keiyakuExtension, fixture],
         },
       }),
   };
@@ -463,5 +463,84 @@ test("Pi command skips no-UI calls and preserves status diagnostics", async () =
       displayed.some((line) => line.includes(expected)),
       true,
     );
+  }
+});
+
+test("Pi provider supplies built-in codemode so native Pi Akumas activate Keiyaku tools", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-pi-builtin-codemode-");
+  const modelRuntime = await sdk.ModelRuntime.create({
+    credentials: {
+      read: async () => undefined,
+      list: async () => [],
+      modify: async () => {
+        throw new Error("fixture must not modify credentials");
+      },
+      delete: async () => {
+        throw new Error("fixture must not delete credentials");
+      },
+    },
+    modelsPath: null,
+    allowModelNetwork: false,
+    refreshOnCreate: false,
+  });
+  let activeTools: string[] = [];
+  let allTools: string[] = [];
+  let passedFactories: readonly sdk.InlineExtension[] = [];
+  const probe: ExtensionFactory = (pi) => {
+    pi.on("input", () => {
+      activeTools = pi.getActiveTools();
+      allTools = pi.getAllTools().map((tool) => tool.name);
+      return { action: "handled" };
+    });
+  };
+  const nativeSdk: PiSdk = {
+    ...sdk,
+    getAgentDir: () => root,
+    SessionManager: {
+      create: (cwd: string) => sdk.SessionManager.create(cwd, join(root, "sessions")),
+      open: sdk.SessionManager.open,
+    } as typeof sdk.SessionManager,
+    createAgentSessionServices: async (options) => {
+      passedFactories = options.resourceLoaderOptions?.extensionFactories ?? [];
+      return await sdk.createAgentSessionServices({
+        ...options,
+        modelRuntime,
+        settingsManager: sdk.SettingsManager.inMemory({}),
+        resourceLoaderOptions: {
+          ...options.resourceLoaderOptions,
+          noSkills: true,
+          noPromptTemplates: true,
+          noThemes: true,
+          noContextFiles: true,
+          extensionFactories: [...passedFactories, keiyakuExtension, probe],
+        },
+      });
+    },
+  };
+  const provider = createPiProvider({ name: "pi", kind: "pi" }, async () => nativeSdk);
+  const attempt = provider.start({
+    launchTells: [{ id: "launch", text: "probe" }],
+    cwd: root,
+    options: {},
+    signal: new AbortController().signal,
+    execution: { akumaId: "aku/pi/codemode01", world: root },
+    session: { kind: "fresh" },
+  });
+  try {
+    const drive = await attempt.result;
+    await drive.completion;
+    const builtinNames = passedFactories
+      .filter((entry): entry is Exclude<sdk.InlineExtension, ExtensionFactory> => typeof entry !== "function")
+      .map((entry) => ({ name: entry.name, builtin: entry.builtin, replaceable: entry.replaceable }));
+    assert.deepEqual(builtinNames, [
+      { name: "codemode", builtin: true, replaceable: true },
+      { name: "tool-search", builtin: true, replaceable: true },
+      { name: "mcp", builtin: true, replaceable: true },
+    ]);
+    assert.ok(activeTools.includes("codemode"));
+    assert.ok(allTools.includes("keiyaku_spawn"));
+    assert.ok(allTools.includes("tool_search"));
+  } finally {
+    await attempt.closed;
   }
 });

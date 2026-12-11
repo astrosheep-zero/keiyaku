@@ -27,7 +27,7 @@ Text uses the existing Keiyaku renderer. Business failures return `isError` with
 failure data where available, rather than throwing away their evidence.
 
 ```js
-const ns = await describeNamespace("keiyaku");
+const ns = await api("keiyaku");
 text(ns);
 text(await tools.keiyaku_kanshi({}));
 text(await tools.keiyaku_spawn({akumaName: "intern", prompt: "Inspect the tests"}));

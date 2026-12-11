@@ -3,12 +3,16 @@ import type {
   createAgentSessionFromServices,
   createAgentSessionServices,
   createBashToolDefinition,
+  createCodemodeExtension,
+  createMcpExtension,
+  createToolSearchExtension,
   getAgentDir,
   SessionManager,
   CreateAgentSessionOptions,
   CreateAgentSessionFromServicesOptions,
   AgentSessionServices,
   createEventBus,
+  InlineExtension,
   LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 
@@ -39,10 +43,32 @@ export type PiSdk = Readonly<{
   createAgentSessionFromServices: typeof createAgentSessionFromServices;
   createAgentSessionServices: typeof createAgentSessionServices;
   createBashToolDefinition: typeof createBashToolDefinition;
+  createCodemodeExtension?: typeof createCodemodeExtension;
   createEventBus: typeof createEventBus;
+  createMcpExtension?: typeof createMcpExtension;
+  createToolSearchExtension?: typeof createToolSearchExtension;
   getAgentDir: typeof getAgentDir;
   SessionManager: typeof SessionManager;
 }>;
+
+function piBuiltinExtensions(sdk: PiSdk): InlineExtension[] {
+  const extensions: InlineExtension[] = [];
+  if (sdk.createCodemodeExtension !== undefined) {
+    extensions.push({ name: "codemode", factory: sdk.createCodemodeExtension(), replaceable: true, builtin: true });
+  }
+  if (sdk.createToolSearchExtension !== undefined) {
+    extensions.push({
+      name: "tool-search",
+      factory: sdk.createToolSearchExtension(),
+      replaceable: true,
+      builtin: true,
+    });
+  }
+  if (sdk.createMcpExtension !== undefined) {
+    extensions.push({ name: "mcp", factory: sdk.createMcpExtension(), replaceable: true, builtin: true });
+  }
+  return extensions;
+}
 
 type PiThinkingLevel = NonNullable<CreateAgentSessionOptions["thinkingLevel"]>;
 const PI_THINKING_LEVELS = new Set<PiThinkingLevel>(["minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -134,6 +160,7 @@ async function createPiSession(sdk: PiSdk, execution: ProviderExecution, input: 
       request.reply({ world: coordinate.world, akuId: coordinate.akumaId });
   });
   let services: AgentSessionServices | undefined;
+  const extensionFactories = piBuiltinExtensions(sdk);
   try {
     services = await sdk.createAgentSessionServices({
       cwd: input.cwd,
@@ -141,6 +168,7 @@ async function createPiSession(sdk: PiSdk, execution: ProviderExecution, input: 
       modelRuntimeSignal: input.signal,
       resourceLoaderOptions: {
         eventBus,
+        ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
         ...(personality === undefined || input.options.systemPromptMode === "append"
           ? {}
           : { systemPromptOverride: () => personality }),
@@ -348,7 +376,10 @@ async function loadPiSdk(): Promise<PiSdk> {
     createAgentSessionFromServices: sdk.createAgentSessionFromServices,
     createAgentSessionServices: sdk.createAgentSessionServices,
     createBashToolDefinition: sdk.createBashToolDefinition,
+    createCodemodeExtension: sdk.createCodemodeExtension,
     createEventBus: sdk.createEventBus,
+    createMcpExtension: sdk.createMcpExtension,
+    createToolSearchExtension: sdk.createToolSearchExtension,
     getAgentDir: sdk.getAgentDir,
     SessionManager: sdk.SessionManager,
   };

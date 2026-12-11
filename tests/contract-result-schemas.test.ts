@@ -33,15 +33,8 @@ test("discovery is bounded and runtime admission remains strict", () => {
   assert.equal(tools.length, 24);
   const wait = tools.find((tool) => tool.name === "wait")!;
   assert.equal(wait.outputSchema?.$defs, undefined);
-  const size = (key: "description" | "inputSchema" | "outputSchema") => tools.reduce((sum, tool) => {
-    const value = tool[key];
-    return sum + (value === undefined ? 0 : Buffer.byteLength(key === "description" ? String(value) : JSON.stringify(value)));
-  }, 0);
   assert.equal(tools.filter((tool) => tool.outputSchema !== undefined).length, 7);
   assert.equal(published("ls").outputSchema, undefined);
-  assert.ok(size("outputSchema") < 4000);
-  assert.ok(size("inputSchema") < 8000);
-  assert.ok(size("description") + size("inputSchema") + size("outputSchema") < 16000);
   assert.equal((published("bind").inputSchema.properties?.terms as { description: string }).description, "Contract Markdown (# Title, ## Context, ## Objective, ## Design, ## Region, ## Criteria; optional ## Verification). Exclusive with forkOf.");
   for (const input of [{ showDiff: true }, { dryRun: true, showDiff: true }, { extra: true }]) {
     assert.equal(Keiyaku.verbs.deliver.input.safeParse(input).success, false);

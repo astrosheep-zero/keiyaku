@@ -92,7 +92,12 @@ Standalone Akuma and Akumas SDK observation and hosting remain independent
 capabilities, not invocation conveniences.
 
 The invocation World is distinct from an explicitly selected Contract Repo:
-selecting a Repo never retargets the World. Every invocation face applies the
+selecting a Repo never retargets the World. Contract operations still read
+project Settings from the selected Contract Repo's canonical primary worktree
+rather than the invocation World, so another World's worktree hooks, gate
+bundles, branch freshness, or Verification currency never leak across
+repositories, while World-scoped Settings reads and Akuma operations continue
+to read the invocation World. Every invocation face applies the
 same repository-selection rule before coordinate discovery: a Repo is required
 for Contract operations, optional for composite observation or association
 where it can contribute evidence, and refused for a selection that consumes

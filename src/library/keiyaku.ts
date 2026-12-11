@@ -457,7 +457,7 @@ export class Keiyaku {
   async #keis() {
     const at = await this.#coordinates("required");
     if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
-    const configuration = await this.#settings(at.world);
+    const configuration = await this.#settings(at.repo.root);
     const composition = captureLocalContractComposition({ settings: configuration });
     return {
       cwd: at.cwd,

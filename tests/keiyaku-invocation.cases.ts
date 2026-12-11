@@ -1,6 +1,6 @@
 import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import test from "node:test";
 import { Akumas, Debts, Keis, Keiyaku, Repo, World } from "../src/index.js";
@@ -122,4 +122,68 @@ test("explicit repo applicability is admitted before coordinate discovery", asyn
     facet.run("kill", { selector: "kei/example" }),
     (error: unknown) => isKeiyakuError(error, "usage") && !error.message.includes("invocation cwd"),
   );
+});
+
+test("Contract operations read project Settings from the selected Repo rather than the invocation World", async (t) => {
+  const home = temporaryDirectory(t, "keiyaku-repo-settings-home-");
+  const first = repositoryWithCommit();
+  const second = repositoryWithCommit();
+  const worldA = await World.at(first.path);
+  const worldB = await World.at(second.path);
+  writeFileSync(
+    join(worldA, ".keiyaku", "settings.json"),
+    JSON.stringify({
+      worktree: {
+        create: [{ name: "world-a-hook", argv: [process.execPath, "-e", "process.exit(1)"], timeoutMs: 5_000 }],
+      },
+      gates: {
+        default: { kind: "bundle", gates: ["verified"] },
+        "world-a-only": { kind: "bundle", gates: ["reviewed"] },
+      },
+      git: { requireBranchesToBeUpToDate: true },
+      verification: { mode: "strict" },
+    }),
+  );
+  writeFileSync(
+    join(worldB, ".keiyaku", "settings.json"),
+    JSON.stringify({
+      worktree: {
+        create: [
+          {
+            name: "repo-b-hook",
+            argv: [process.execPath, "-e", "require('node:fs').writeFileSync('.repo-b-hook-ran', 'ok')"],
+            timeoutMs: 5_000,
+          },
+        ],
+      },
+      gates: {
+        "repo-b-only": { kind: "bundle", gates: ["reviewed"] },
+      },
+    }),
+  );
+
+  // Invoking from World A targeting Repo B must use Repo B's project settings, never World A's.
+  const facet = Keiyaku.for({ cwd: first.path, repo: second.path, environment: {}, home });
+  const bound = accepted(await facet.bind({ terms: markdown, gates: ["repo-b-only"] }));
+  assert.ok(bound.worktreePath);
+  assert.equal(existsSync(join(bound.worktreePath, ".repo-b-hook-ran")), true);
+
+  // World A's gate bundle must not bleed into Repo B's Contract operations.
+  await assert.rejects(
+    facet.bind({ terms: markdown, gates: ["world-a-only"] }),
+    /Unknown gate 'world-a-only'/u,
+  );
+
+  // World-scoped `settings` invoked from World A (without repo) still reads World A.
+  const worldSettings = await Keiyaku.for({ cwd: first.path, environment: {}, home }).settings();
+  assert.equal(worldSettings.namespace("gates").entries?.["world-a-only"] !== undefined, true);
+  assert.equal(worldSettings.namespace("gates").entries?.["repo-b-only"], undefined);
+
+  // Invoking from a non-repo directory with no World targeting Repo B still applies Repo B's settings.
+  const outside = temporaryDirectory(t, "keiyaku-outside-world-");
+  mkdirSync(join(outside, "sub"), { recursive: true });
+  const fromOutside = Keiyaku.for({ cwd: join(outside, "sub"), repo: second.path, environment: {}, home });
+  const outsideBound = accepted(await fromOutside.bind({ terms: markdown, gates: ["repo-b-only"] }));
+  assert.ok(outsideBound.worktreePath);
+  assert.equal(existsSync(join(outsideBound.worktreePath, ".repo-b-hook-ran")), true);
 });

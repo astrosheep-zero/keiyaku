@@ -233,7 +233,7 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.equal(missingSpawn.content.length, 1);
     assert.ok(text(missingSpawn).includes(`ls ${JSON.stringify({ cwd: root, selector: "aku/" })}`));
     const read = await native.run(`
-      const ns = await describeNamespace("keiyaku");
+      const ns = typeof api === "function" ? await api("keiyaku") : await describeNamespace("keiyaku");
       text(ns);
       text(await tools.keiyaku_whoami({}));
       text(await tools.keiyaku_ls({selector: "aku/"}));
