@@ -323,7 +323,7 @@ test("facade snapshots aliases and globs with stable dedupe for wait and kill", 
   }
   const killed = await Akumas.of(root).kill({ akuma: "aku/*/*" });
   assert.deepEqual(killed.results, [
-    { id: worker.id, outcome: "hung" },
+    { id: worker.id, outcome: "closed-hung" },
     { id: reviewer.id, outcome: "already-stopped" },
   ]);
 });

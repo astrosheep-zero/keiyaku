@@ -2,15 +2,12 @@ import { akumaNotBornError } from "./akuma-errors.js";
 import { isDeepStrictEqual } from "node:util";
 import { abortableDelay } from "./abort.js";
 import { OBSERVATION_POLL_MS, type OutcomeObserver } from "./akuma-observe.js";
-import { createTimelineReader } from "./heart/index.js";
+import { createTimelineReader, STREAM_WINDOW } from "./heart/index.js";
 import type { AkumaId, AkumaPaths } from "./identity.js";
 import { projectFact, selectHistory, type ActivityStreamSnapshot, type ActivityRow } from "./projection.js";
 
 /** The complete bounded latest timeline window one stream emission carries; never a delta. */
 export type AkumaStreamSnapshot = ActivityStreamSnapshot;
-
-/** The fixed number of projected rows one window retains. */
-const STREAM_WINDOW = 500;
 
 /**
  * The private end-of-observation reason. It is deliberately not the caller's
@@ -67,10 +64,10 @@ async function* observeTimeline(
       if (read.changed) {
         if (!read.born) throw akumaNotBornError(id);
         const { rows, lowestRetained, highest } = read.slice;
-        const snapshot = selectHistory(
-          { rows: rows.map(projectFact), lowestRetained, highest },
-          { limit: STREAM_WINDOW },
-        );
+        const snapshot = {
+          ...selectHistory({ rows: rows.map(projectFact), lowestRetained, highest }, { limit: STREAM_WINDOW }),
+          ...(read.lostTurns.length === 0 ? {} : { lostTurns: read.lostTurns }),
+        };
         if (previous === undefined || !isDeepStrictEqual(snapshot, previous)) {
           observedOutcomes = await announceOutcomes(id, snapshot.rows, observedOutcomes, observe);
           previous = snapshot;

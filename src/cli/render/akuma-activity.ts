@@ -139,6 +139,8 @@ function killResultLabel(
   if (evidence === "killed") return { mark: "✓", verb: "killed", evidence: [] };
   if (evidence === "already-killed") return { mark: "✓", verb: "already killed", evidence: [] };
   if (evidence === "already-stopped") return { mark: "✓", verb: "already stopped", evidence: [] };
+  if (evidence === "closed-hung" || evidence === "closed-untidy")
+    return { mark: "✓", verb: "closed locally", evidence: [evidence, "provider stop unconfirmed"] };
   if (evidence === "stop-admitted") return { mark: "!", verb: "stop admitted", evidence: [] };
   return { mark: "!", verb: "not killed", evidence: [evidence] };
 }

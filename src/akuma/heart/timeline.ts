@@ -245,6 +245,31 @@ export function statusFacts(database: DatabaseSync): readonly TimelineFact[] {
   return decodeTimelineBatch(readTimelineBatch(database, rows));
 }
 
+export type LostTurn = Readonly<{ turnSequence: number; reason: "untidy" | "hung" | "stranded" }>;
+
+/** Judge unfinished Turns before clipping rows: even a long Turn can lose its owner. */
+export function turnLosses(database: DatabaseSync, free: boolean, limit: number) {
+  const rows = database
+    .prepare(
+      `SELECT t.sequence, b.end, b.hung_at, b.sequence = (SELECT MAX(sequence) FROM bodies)
+      AND NOT EXISTS (SELECT 1 FROM kills WHERE body_sequence = b.sequence) AS current
+    FROM turns t JOIN bodies b ON t.body_sequence = b.sequence
+    WHERE t.end_sequence IS NULL ORDER BY t.sequence DESC LIMIT ?`,
+    )
+    .all(limit);
+  const lostTurns: LostTurn[] = [];
+  let watching = false;
+  for (const row of rows) {
+    if (!free && row.current) {
+      watching = true;
+      continue;
+    }
+    const reason = row.hung_at !== null ? "hung" : row.end === null ? "untidy" : "stranded";
+    lostTurns.push({ turnSequence: Number(row.sequence), reason });
+  }
+  return { watching, lostTurns };
+}
+
 export function activityFactSlice(database: DatabaseSync): ActivityFactSlice {
   const bounds = database.prepare("SELECT MIN(sequence) AS lowest, MAX(sequence) AS highest FROM timeline").get() as {
     lowest: number | null;

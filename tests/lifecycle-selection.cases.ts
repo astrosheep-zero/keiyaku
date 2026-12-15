@@ -67,18 +67,19 @@ test("Akuma lifecycle selection filters before the bound and intersects caller d
   await seal.sealIfUnborn(stillborn.paths, { evidence: "fixture birth failed", at: "2026-08-09T00:00:00.000Z" });
   seal.release();
 
-  const active = await world.list({ limit: 1 });
-  assert.deepEqual(active.rows?.map(row => [row.id, row.life]), [[untidy.id, "untidy"]]);
-  assert.equal(active.more, true, "the remaining unborn allocation is active");
   assert.deepEqual((await world.list()).rows?.map(row => row.id), [untidy.id, unborn.id]);
-  const mine = await world.list({ caller, limit: 1 });
-  assert.deepEqual(mine.rows?.map(row => row.id), [untidy.id], "a settled ancestor does not hide an active descendant");
+  const active = await world.list({ selection: "active", limit: 1 });
+  assert.deepEqual(active.rows?.map(row => [row.id, row.life]), [[unborn.id, "unborn"]]);
+  assert.equal(active.more, undefined);
+  const mine = await world.list({ caller, selection: "active", limit: 1 });
+  assert.equal(mine.rows, undefined, "faulted execution is not active");
   assert.equal(mine.more, undefined, "settled caller descendants do not count as more active work");
   const settled = await world.list({ selection: "settled", limit: 2 });
   assert.deepEqual(settled.rows?.map(row => row.id), [newerAsleep.id, asleep.id]);
   assert.equal(settled.more, true, "stillborn is also settled");
   const settledMine = await world.list({ caller, selection: "settled" });
   assert.deepEqual(settledMine.rows?.map(row => row.id), [newerAsleep.id, asleep.id]);
+  assert.equal((await world.list({ caller })).rows?.[0]?.life, "untidy");
   assert.equal(settledMine.more, undefined);
   assert.equal((await world.list({ selection: "all" })).rows?.length, 5);
 

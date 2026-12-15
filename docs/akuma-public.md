@@ -104,12 +104,21 @@ one read; later non-answer facts do not replace it.
 Fork accepts only an exact answered point. Pruned history remains unavailable;
 observations fabricate neither cursor nor result nor loss marker.
 
+A Turn without an outcome is current only while its owning Body can still
+drive it. A successor, an ended owner, or a free execution seat observed
+with fresh Heart evidence establishes local loss for that exact unfinished
+Turn. It no longer presents active work or approvals. Loss is not an
+answer, cancellation, provider failure, or a new historical event.
+
 A stream observes that same retained timeline continuously: the caller pulls
 complete bounded timeline windows, one at a time, instead of asking for a page.
 Each emission is the whole latest typed window, never a delta, so a consumer
 reassembles nothing and owns no cursor. Its retention and loss evidence keeps
 the ordinary history meaning. An initial window always emits; later windows emit only when their content
-changes. Observation is pull-driven: the stream reads while its consumer pulls
+changes. Windows also identify lost Turns independently of row clipping;
+seat release alone can change the observation. A consumer may end the
+matching presentation as failed, never a successor. Missing rows, a read
+failure or elapsed time supply no such evidence. Observation is pull-driven: the stream reads while its consumer pulls
 and retains nothing beyond the current window and one internal reader, so a
 slow consumer accumulates no backlog. Complete windows coalesce, and
 coalescing is not lossless delivery — intermediate states, and rows outside
@@ -196,9 +205,9 @@ local. An expired bound does not authorize another read; evidence already
 witnessed remains usable. If expiry prevents a fresh life judgment, a retained
 outcome already verified for that identity remains separate from the unavailable
 current observation.
-The interrupt flag and kill expose only honest settlement or
-unavailability evidence. Hung, untidy, and resume-unsupported state preserve
-their durable cause and available facts; the surface does not prescribe the
+Kill distinguishes local closure after loss or hung custody from a proven
+controlled stop. Interrupt still requires proven handoff. These observations
+preserve the original failure and available evidence; the surface does not prescribe the
 flagship's next action.
 
 Input-bound answer observation shares the execution-progress judgment, but never
@@ -225,7 +234,7 @@ The native roster is an internal bounded recent-activity observation. Its order
 is the later of each readable Heart's life and
 activity evidence, with complete identity breaking equal activity and
 untimestamped rows following timestamped rows. A lifecycle-selected roster uses
-the Akuma owner's active or settled classification before bounding, together with
+the Akuma owner's execution, fault and settlement classification before bounding, together with
 any caller selection. The observation says whether another readable matching member
 lies beyond its bounded result without claiming a total or a frozen continuation.
 It observes native life and activity without loading history. World composition owns Alias and association enrichment; composite current-work observation is separate from the roster. Ordinary roster observation omits the

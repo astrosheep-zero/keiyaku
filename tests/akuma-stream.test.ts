@@ -12,6 +12,9 @@ import {
   createTimelineReader,
   HeartAbsentError,
   initializeHeart,
+  HeldAkumaLeash,
+  readHeart,
+  readTurn,
   recordTellDeliveries,
 } from "../src/akuma/heart/index.js";
 import { insertActivityFact } from "../src/akuma/heart/rows.js";
@@ -45,12 +48,12 @@ async function pull(iterator: AsyncIterator<AkumaStreamSnapshot>, what: string):
   return result.value;
 }
 
-/** Counts released connections from here on; the stream's own reader is the only one open. */
+/** Count the retained Heart reader separately from transient execution-seat probes. */
 function countCloses(context: TestContext): () => number {
   const original = DatabaseSync.prototype.close;
   let closes = 0;
   context.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
-    closes += 1;
+    if (this.location()?.endsWith("heart.db")) closes += 1;
     return original.call(this);
   });
   return () => closes;
@@ -165,6 +168,47 @@ test("root-imported stream emits the initial window and each later semantic chan
   }
 });
 
+test("release alone ends the lost Turn, not its history or its successor", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-stream-loss-");
+  const { world, allocated: { paths, id }, holder, turn } = await bornStreamFixture(root, "c0000026");
+  t.after(() => holder.release());
+  const handle = Akumas.of(world).akuma(id);
+  const stream = handle.stream()[Symbol.asyncIterator]();
+  t.after(async () => { await stream.return?.(); });
+  const first = await pull(stream, "Turn start");
+  assert.equal(first.lostTurns, undefined);
+  assert.equal((await handle.status()).turn, `turn/${turn.sequence}`);
+  holder.release();
+  const observer = await HeldAkumaLeash.try(paths, "observe");
+  assert.ok(observer);
+  try {
+    const lost = await pull(stream, "seat release without a commit");
+    assert.deepEqual(lost.rows, first.rows);
+    assert.deepEqual(lost.lostTurns, [{ turnSequence: turn.sequence, reason: "untidy" }]);
+    const status = await handle.status();
+    assert.equal(status.life, "untidy");
+    assert.deepEqual(await handle.report("late report"), { kind: "refused", reason: "not-executing" });
+    assert.equal(status.turn, undefined);
+    assert.equal(status.outcome, undefined);
+  } finally { observer.release(); }
+  assert.equal(await handle.kill(), "closed-untidy");
+  assert.equal(await handle.kill(), "closed-untidy");
+  const closed = await handle.status();
+  assert.equal(closed.life, "killed");
+  assert.ok(closed.warnings?.includes("closed-untidy"));
+  assert.equal((await readHeart(paths)).latestBody?.end, undefined);
+  assert.equal((await readTurn(paths, turn.sequence))?.end, undefined);
+  const successor = (await HeldAkumaLeash.try(paths))!;
+  try {
+    const next = await successor.recordBody(paths, { leashTakenAt: AT });
+    assert.equal((await handle.status()).turn, undefined);
+    const fresh = await beginTurn(paths, { bodySequence: next.sequence, startedAt: AT });
+    assert.equal((await handle.status()).turn, `turn/${fresh.sequence}`);
+    const resumed = await pull(stream, "successor");
+    assert.deepEqual(resumed.lostTurns, [{ turnSequence: turn.sequence, reason: "untidy" }]);
+  } finally { successor.release(); }
+});
+
 test("stream observes a commit made by another process", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-akuma-stream-process-");
   const fixture = await bornStreamFixture(root, "c0000012");
@@ -221,6 +265,9 @@ test("stream windows are complete, bounded, and keep retention metadata honest",
     const said = window.rows.at(-1);
     assert.ok(said?.kind === "said");
     assert.equal(said.text, "row 509");
+    fixture.holder.release();
+    const lost = await pull(iterator, "loss outside the row window");
+    assert.deepEqual(lost.lostTurns, [{ turnSequence: fixture.turn.sequence, reason: "untidy" }]);
   } finally {
     controller.abort(new Error("test finished"));
     fixture.holder.release();

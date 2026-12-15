@@ -186,7 +186,7 @@ async function observeCallerEdges(
  */
 async function observeRows(
   rows: readonly KnownAkuma[],
-  selection: LifecycleSelection,
+  selection: LifecycleSelection | undefined,
   expectBorn = false,
 ): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number; failure?: unknown }>> {
   const loaded = await boundedMap(rows, async ({ id, paths }) => {
@@ -204,7 +204,8 @@ async function observeRows(
       skipped += 1;
       continue;
     }
-    if (selection === "all" || akumaLifecycle(row.life) === selection) selected.push(row);
+    const state = akumaLifecycle(row.life);
+    if (selection === undefined ? state !== "settled" : selection === "all" || state === selection) selected.push(row);
   }
   selected.sort(compareRows);
   const failed = loaded.find((item) => item.row === undefined);
@@ -254,7 +255,9 @@ export function rosterInput(
   return {
     ...(input.akumaName === undefined ? {} : { akumaName: validateAkumaName(input.akumaName) }),
     ...(caller === undefined ? {} : { caller }),
-    ...(allowLimit ? { selection: lifecycleSelection((input as AkumaRosterInput).selection) } : {}),
+    ...(allowLimit && "selection" in input && input.selection !== undefined
+      ? { selection: lifecycleSelection(input.selection) }
+      : {}),
   };
 }
 
@@ -324,7 +327,7 @@ async function readCallerPage(
   path: WorldRoot,
   caller: AkumaCaller,
   selected: string | undefined,
-  selection: LifecycleSelection = "all",
+  selection: LifecycleSelection | undefined,
 ): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number }>> {
   const known = await knownAkuma(path);
   const candidates = await callerCandidates(known.rows, caller, path, selected);
@@ -351,7 +354,7 @@ export async function observeAkumaRoster(
   limit: number,
   selected?: string,
   caller?: AkumaCaller,
-  selection: LifecycleSelection = "all",
+  selection?: LifecycleSelection,
 ): Promise<AkumaRosterPage> {
   const observedAt = new Date().toISOString();
   if (caller !== undefined) {
@@ -373,7 +376,7 @@ export async function readAkumaCompleteRoster(
   const selection = rosterInput(input, false);
   const observedAt = new Date().toISOString();
   if (selection.caller !== undefined) {
-    const page = await readCallerPage(path, selection.caller, selection.akumaName);
+    const page = await readCallerPage(path, selection.caller, selection.akumaName, "all");
     return { kind: "akumas", observedAt, rows: page.rows };
   }
   const known = await knownAkuma(path, selection.akumaName);

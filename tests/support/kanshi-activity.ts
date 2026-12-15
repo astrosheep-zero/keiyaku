@@ -50,7 +50,7 @@ export function activityAkumaRow(id: string, life: "running" | "asleep", rows: r
     life,
     lifeAt: AKUMA_ACTIVITY_AT,
     lastActivityAt: AKUMA_ACTIVITY_AT,
-    work: projectCurrentWork(rows),
+    work: projectCurrentWork(rows, life === "running" ? 1 : undefined),
   };
 }
 

@@ -134,9 +134,9 @@ const AKUMA_COMMAND_SPECS = {
     stdin: false,
     flags: { json: "boolean" },
     usage: 'kill (<aku/...> | @name | "aku/<name-pattern>/<hex-pattern>")',
-    purpose: "Stop current work selected by one Akuma selector; tell can wake it again.",
+    purpose: "Stop current work or close a lost local execution.",
     details:
-      "A glob selector may expand to several Akumas; each member returns its own stop evidence. Globs contain * and use lowercase hex digits or * in the suffix.",
+      "Local closure after untidy or hung execution does not confirm provider shutdown. Hung custody still blocks wake. A glob returns each member's own evidence; use lowercase hex digits or * in the suffix.",
   },
 } as const satisfies Readonly<Record<string, AkumaCommandSpec>>;
 

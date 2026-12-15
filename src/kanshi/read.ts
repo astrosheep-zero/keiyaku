@@ -267,7 +267,6 @@ export async function observeKanshi(
     aliasesAt(world),
     contract === undefined && world !== null
       ? akumaRowsAt(world, akumaLimit, undefined, undefined, {
-          selection: "active",
           snapshotRows: ROSTER_SNAPSHOT_ROWS,
         }).then(({ kind: _kind, observedAt: _observedAt, ...rows }): BoardSection<AkumaKanshiRow> => rows, boardFailure)
       : Promise.resolve(absent),

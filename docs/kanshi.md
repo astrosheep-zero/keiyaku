@@ -65,8 +65,8 @@ that aperture is unavailable rather than missing; Kanshi uses missing only
 when the Contract observation is complete enough to establish absence.
 
 The selector-free World report identifies its composite family and reuses the
-native thin catalogue rows. Each product owns which members are active; Kanshi
-consumes that selection without a second lifecycle classifier. Contract, Akuma,
+native thin catalogue rows. Each product owns its default membership; Kanshi
+keeps unresolved Akuma faults visible without treating them as running. Contract, Akuma,
 and Debt sections remain independent and flat, preserving each owner's native
 order. Every selected Akuma stays in its own section with its supplied complete
 Contract association, including links outside the page, terminal Contracts,

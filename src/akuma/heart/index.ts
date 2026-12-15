@@ -25,6 +25,10 @@ import {
   BodyControlledError,
   HeartUnbornError,
   heartCorruptionError,
+  localClosure,
+  drivingBody,
+  life,
+  type LeashProbe,
 } from "./facts.js";
 import {
   answeredTurnFact,
@@ -75,6 +79,8 @@ import {
   currentTurnTailFacts,
   statusFacts,
   timelineDataVersion,
+  turnLosses,
+  type LostTurn,
   lastActivityAt as readLastActivityAt,
   pruneActivityFacts,
   waitReportFrontier,
@@ -83,7 +89,9 @@ import {
 import type { TimelineFact } from "./timeline.js";
 import {
   createHeartReader,
+  HeldAkumaLeash,
   isHeartAbsent,
+  probeLeash,
   type HeartRead,
   readSealFromLeash,
   recordPendingTell,
@@ -208,10 +216,13 @@ export async function readStatusFacts(paths: AkumaPaths, signal?: AbortSignal): 
   return await withReadOnlyHeart(paths, statusFacts, signal);
 }
 
+export const STREAM_WINDOW = 500;
+export type { LostTurn };
+
 /** One live observation's current retained timeline, or a no-change witness. */
 export type TimelineRead =
   | Readonly<{ changed: false }>
-  | Readonly<{ changed: true; born: boolean; slice: ActivityFactSlice }>;
+  | Readonly<{ changed: true; born: boolean; slice: ActivityFactSlice; lostTurns: readonly LostTurn[] }>;
 
 /**
  * One operation-owned reader of the retained timeline. It keeps its read
@@ -226,21 +237,37 @@ export function createTimelineReader(paths: AkumaPaths): Readonly<{
   const reader = createHeartReader(paths);
   let generation = -1;
   let version: number | undefined;
+  let watching = false;
+  const sample = (free: boolean, signal?: AbortSignal): Promise<TimelineRead> =>
+    reader.read((heart) => {
+      const current = reader.generation();
+      const observed = timelineDataVersion(heart);
+      if (current === generation && observed === version && !(free && watching)) return { changed: false };
+      generation = current;
+      version = observed;
+      const losses = turnLosses(heart, free, STREAM_WINDOW);
+      watching = losses.watching;
+      return {
+        changed: true,
+        born: soulFact(heart) !== null,
+        slice: activityFactSlice(heart),
+        lostTurns: losses.lostTurns,
+      };
+    }, signal);
   return {
     clear: reader.clear,
     async read(signal?: AbortSignal): Promise<TimelineRead> {
-      // Publication follows COMMIT, so a failed read never leaves a memo behind.
-      return await reader.read((heart) => {
-        const current = reader.generation();
-        if (current !== generation) {
-          generation = current;
-          version = undefined;
-        }
-        const observed = timelineDataVersion(heart);
-        if (version !== undefined && observed === version) return { changed: false } as const;
-        version = observed;
-        return { changed: true as const, born: soulFact(heart) !== null, slice: activityFactSlice(heart) };
-      }, signal);
+      const initial = await sample(false, signal);
+      if (!watching) return initial;
+      // A crash can release the seat without changing SQLite's data_version.
+      // Re-read under the free seat: a natural terminal may have won the race.
+      const seat = await HeldAkumaLeash.try(paths, "observe");
+      if (!seat) return initial;
+      try {
+        return await sample(true, signal);
+      } finally {
+        seat.release();
+      }
     },
   };
 }
@@ -477,27 +504,32 @@ export async function recordSurveillance(
   }
 }
 
+function currentTurn(heart: DatabaseSync, leash: LeashProbe) {
+  const body = latestBodyFact(heart);
+  const sequence = drivingBody(body, life({ leash, body, kill: latestKillFact(heart) }));
+  if (sequence === undefined) return undefined;
+  const turn = latestTurnFactForBody(heart, sequence);
+  return turn?.end === undefined ? turn : undefined;
+}
+
 export async function recordReport(
   paths: AkumaPaths,
   input: Readonly<{ text: string; at: string }>,
   signal?: AbortSignal,
 ): Promise<ReportAdmission> {
   try {
+    const seat = await probeLeash(paths);
     return await withHeartTransaction(
       paths,
       (heart): ReportAdmission => {
         if (soulFact(heart) === null) return { kind: "refused", reason: "not-born" };
-        const body = latestBodyFact(heart);
-        const turn = body === null ? null : latestTurnFactForBody(heart, body.sequence);
-        if (
-          body === null ||
-          body.end !== undefined ||
-          body.hung !== undefined ||
-          turn === null ||
-          turn.end !== undefined
-        )
-          return { kind: "refused", reason: "not-executing" };
-        const report = insertReportFact(heart, { ...input, bodySequence: body.sequence, turnSequence: turn.sequence });
+        const turn = currentTurn(heart, seat);
+        if (!turn) return { kind: "refused", reason: "not-executing" };
+        const report = insertReportFact(heart, {
+          ...input,
+          bodySequence: turn.bodySequence,
+          turnSequence: turn.sequence,
+        });
         const audience = observeSurveillance(() => surveillanceAudience(heart, turn.sequence));
         if (audience.kind === "known") pruneActivityFacts(heart, ACTIVITY_LIMIT);
         return { kind: "recorded", report, audience };
@@ -582,8 +614,11 @@ export async function readStopEvidence(paths: AkumaPaths, sequence: number, sign
     (heart) => {
       const latest = latestBodyFact(heart);
       const body = latest?.sequence === sequence ? latest : null;
+      if (killFactForBody(heart, sequence) !== null) {
+        const stopped = body ?? bodyFact(heart, sequence);
+        return { body, outcome: localClosure(stopped) ?? "killed" } as const;
+      }
       if (body?.hung !== undefined) return { body, outcome: "hung" } as const;
-      if (killFactForBody(heart, sequence) !== null) return { body, outcome: "killed" } as const;
       return { body, outcome: body === null ? "unavailable" : undefined } as const;
     },
     signal,
@@ -598,32 +633,35 @@ export async function requestStop(
 ): Promise<
   | Readonly<{ kind: "requested"; body: BodyFact }>
   | Readonly<{ kind: "witnessed"; body: BodyFact }>
-  | Readonly<{ kind: "already-killed" | "already-stopped" | "hung"; body: BodyFact }>
+  | Readonly<{ kind: "already-killed" | "already-stopped" | "hung" | "unavailable"; body: BodyFact | null }>
 > {
-  return await withHeartTransaction(
-    paths,
-    (heart) => {
-      const id = akumaIdFromDirectoryName(basename(paths.directory)).id;
-      if (soulAt(heart, id) === null) throw new HeartUnbornError(id);
-      const body = latestBodyFact(heart);
-      if (body === null) throw new Error("Akuma has no Body to kill");
-      if (body.hung !== undefined) return { kind: "hung", body };
-      if (latestKillFact(heart)?.bodySequence === body.sequence) return { kind: "already-killed", body };
-      if (body.end !== undefined) {
-        if (body.end !== "exited") {
+  const seat = await HeldAkumaLeash.try(paths, "observe");
+  try {
+    return await withHeartTransaction(
+      paths,
+      (heart) => {
+        const id = akumaIdFromDirectoryName(basename(paths.directory)).id;
+        if (soulAt(heart, id) === null) throw new HeartUnbornError(id);
+        const body = latestBodyFact(heart);
+        if (body === null) return { kind: seat === null ? "unavailable" : "already-stopped", body };
+        if (latestKillFact(heart)?.bodySequence === body.sequence) return { kind: "already-killed", body };
+        if (body.end === "exited" && !body.hung) return { kind: "already-stopped", body };
+        if (seat !== null) {
           insertKillFact(heart, body.sequence, at);
           if (stopFact(heart)?.bodySequence === body.sequence) deleteStopControl(heart);
           return { kind: "witnessed", body };
         }
-        return { kind: "already-stopped", body };
-      }
-      const existing = stopFact(heart);
-      if (existing === null) insertStopControl(heart, body.sequence, at, owner);
-      else if (existing.bodySequence !== body.sequence) throw new Error("Akuma stop target is not the latest Body");
-      return { kind: "requested", body };
-    },
-    signal,
-  );
+        if (body.hung !== undefined) return { kind: "hung", body };
+        const existing = stopFact(heart);
+        if (existing === null) insertStopControl(heart, body.sequence, at, owner);
+        else if (existing.bodySequence !== body.sequence) throw new Error("Akuma stop target is not the latest Body");
+        return { kind: "requested", body };
+      },
+      signal,
+    );
+  } finally {
+    seat?.release();
+  }
 }
 
 export async function breakBody(
@@ -815,12 +853,11 @@ export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promis
 /** Read the addressed actor's Soul and open Turn initiator in one strict observation. */
 export async function readActorObservation(paths: AkumaPaths, id: Soul["id"]) {
   try {
+    const seat = await probeLeash(paths);
     return await withReadOnlyHeart(paths, (heart) => {
       const soul = soulAt(heart, id);
       if (soul === null) return null;
-      const body = latestBodyFact(heart);
-      const turn = body && !body.end && !body.hung ? latestTurnFactForBody(heart, body.sequence) : null;
-      return { soul, initiator: turn?.end === undefined ? turn?.initiator : undefined };
+      return { soul, initiator: currentTurn(heart, seat)?.initiator };
     });
   } catch (error) {
     if (isHeartAbsent(error)) return null;

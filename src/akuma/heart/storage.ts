@@ -304,11 +304,14 @@ export class HeldAkumaLeash {
 
   private constructor(private readonly database: DatabaseSync) {}
 
-  static async try(paths: AkumaPaths): Promise<HeldAkumaLeash | null> {
-    const database = await openExistingDatabase(paths.leash, 0);
+  static async try(paths: AkumaPaths, mode: "observe"): Promise<Pick<HeldAkumaLeash, "release"> | null>;
+  static async try(paths: AkumaPaths): Promise<HeldAkumaLeash | null>;
+  static async try(paths: AkumaPaths, mode?: "observe"): Promise<HeldAkumaLeash | null> {
+    const database = await openExistingDatabase(paths.leash, 0, mode === "observe" ? "ro" : "rw");
     try {
+      // The rollback-journal leash permits concurrent observers, never a Body alongside them.
+      database.exec(mode === "observe" ? "BEGIN DEFERRED" : "BEGIN EXCLUSIVE");
       assertLeashSchemaVersion(database);
-      database.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE");
       return new HeldAkumaLeash(database);
     } catch (error) {
       database.close();
@@ -416,7 +419,8 @@ export class HeldAkumaLeash {
         }
         const latest = latestBodyFact(heart);
         if (latest?.sequence !== target.bodySequence) throw new Error("Akuma stop target is not the latest Body");
-        if (latest.end !== "put-down") return null;
+        if (latest.hung || latest.end === "exited") return null;
+        if (expectedBodySequence === undefined && latest.end !== "put-down") return null;
         const result =
           latestKillFact(heart)?.bodySequence === target.bodySequence
             ? ("already-killed" as const)
@@ -440,7 +444,7 @@ export class HeldAkumaLeash {
 }
 
 export async function probeLeash(paths: AkumaPaths): Promise<LeashProbe> {
-  const claim = await HeldAkumaLeash.try(paths);
+  const claim = await HeldAkumaLeash.try(paths, "observe");
   if (claim === null) return "held";
   claim.release();
   return "free";

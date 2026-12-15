@@ -71,8 +71,9 @@ Activity is bounded retained provider narration, not a raw payload log or a
 recovery authority. An explicit progress report is instead an Akuma-owned
 retained timeline fact: it preserves its exact text, time, and Body and Turn
 correlation without ending execution or becoming input or provider narration.
-Admission selects the latest open, non-hung Body and its latest open Turn in
-one transaction; missing or closed execution refuses without recording.
+Admission requires execution custody and selects the latest open, non-hung
+Body and its latest open Turn in one transaction. Lost execution cannot
+supply a current initiator or receive a progress report.
 The audience of that exact Turn is observed in the same admission. Missing
 or unavailable audience never refuses a report. Reports share ordinary timeline
 ordering, retention, and loss semantics, with no second inbox or cursor.
@@ -159,20 +160,19 @@ and refusal never clears the barrier. A stale helper cannot consume newer
 control or claim custody of a successor. A legacy pause without a frontier
 remains readable and can be cleared only by the same settlement proof, without
 inventing a Tell. Malformed present frontier is corruption, never legacy state.
-Kill witnesses one exact, explicitly settled Body; a successor supersedes its
-life projection without deleting history.
+Kill witnesses one exact local Body; a successor supersedes its life
+projection without deleting history.
 
 Hung evidence records failure of a Body's owned provider custody to retire. It
 permanently gates same-identity succession and never clears, changes sessions,
 pending tells or history. Elapsed time, a held leash alone, provider
 events, or observer inference cannot manufacture it.
 
-Kill admission classifies the latest Body in one transaction. A Body already
-settled without a witness — a stranded life — is witnessed in place and its
-matching stop control is consumed, so no stop is ever requested of a dead
-process. A normally exited Body remains already stopped without a witness, and
-a witnessed Body remains already killed. Hung custody is not a stop, even if an
-end has been recorded.
+A kill witness can acknowledge an abnormal local departure under the free
+leash. The judgment rechecks the exact Body and consumes only its matching
+stop. It does not supply a missing Body end, provider closure, interrupt
+completion or Turn outcome. A normal exit needs no witness; repeating a
+witness cannot clear the original fault or authorize succession.
 
 Admitted Tells are the sole authority for input to new Turns. Historical Call
 facts remain readable history, not a source of executable input; their retained

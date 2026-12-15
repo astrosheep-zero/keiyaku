@@ -69,11 +69,11 @@ export async function stopAkuma(world: WorldRoot, onRemoved?: (count: number) =>
       if (leash === null) throw new AkumaResetStopError(`Akuma ${entry.id} could not be verified stopped`);
       try {
         const after = await readHeart(entry.paths);
-        if (after.soul === null || after.latestBody?.end !== undefined) {
+        if (after.soul === null || (after.latestBody?.end !== undefined && !after.latestBody.hung)) {
           held.push(leash);
           continue;
         }
-        throw new AkumaResetStopError(`Akuma ${entry.id} stopped without a durable end`);
+        throw new AkumaResetStopError(`Akuma ${entry.id} lacks proven provider retirement`);
       } catch (error) {
         leash.release();
         throw error;

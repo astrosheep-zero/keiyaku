@@ -327,8 +327,11 @@ test("v31 readers preserve retained WAL; a Tell write converts without losing hi
     assert.deepEqual(await readTellAction(paths, "also-mapped"), { kind: "undelivered" });
     assert.deepEqual(await readTellAction(paths, "pending"), { kind: "live", turnSequence: 11 });
     assert.equal((await readTell(paths, "pending"))?.state, "pending", "submission is not the stronger receipt");
-    const report = await recordReport(paths, { text: "after normalization", at });
-    assert.equal(report.kind === "recorded" && report.report.sequence, 9001);
+    const holder = (await HeldAkumaLeash.try(paths))!;
+    try {
+      const report = await recordReport(paths, { text: "after normalization", at });
+      assert.equal(report.kind === "recorded" && report.report.sequence, 9001);
+    } finally { holder.release(); }
     await recordTellReceipt(paths, {
       evidence: "fence",
       turnSequence: 11,

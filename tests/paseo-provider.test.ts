@@ -133,6 +133,39 @@ async function harness(t: TestContext, mock: MockTransport = {}) {
 const items = (events: ProviderEvent[]) => events.filter((e) => e.type === "timeline.item");
 const turns = (events: ProviderEvent[]) => events.filter((e) => e.type === "session.turn");
 
+test("lost execution fails once, before a successor, even when the start left the window", async (t) => {
+  const lost = { turnSequence: 2, reason: "untidy" } as const;
+  const h = await harness(t, { window: async () => [turn(2)] });
+  await h.open();
+  const next = page([turn(8)], { hasEarlier: true, lostTurns: [lost] });
+  h.push(next);
+  h.push(next);
+  await tick();
+  assert.deepEqual(turns(h.events).map(e => [e.turnId, e.state]), [
+    ["turn/2", "started"], ["turn/2", "failed"], ["turn/8", "started"],
+  ]);
+  assert.match(turns(h.events)[1]?.error?.message ?? "", /untidy/u);
+  const retained = page([turn(2)], { lostTurns: [lost] });
+  const reopened = await harness(t, { window: async () => retained });
+  await reopened.open({ history: "skip" });
+  assert.deepEqual(turns(reopened.events), []);
+  const replay = await harness(t, { window: async () => retained });
+  await replay.open();
+  assert.deepEqual(turns(replay.events).map(e => e.state), ["started", "failed"]);
+});
+
+test("Stop closing local loss acknowledges the request without inventing cancellation", async (t) => {
+  let window = page([turn(2)]);
+  const h = await harness(t, { window: async () => window, stop: async () => {
+    window = page([turn(2)], { lostTurns: [{ turnSequence: 2, reason: "hung" }] });
+    return stopAttempt("closed-hung", "aku/test/1");
+  } });
+  await h.open();
+  await h.connection.send({ type: "session.interrupt", requestId: "interrupt", sessionId: "session" });
+  assert.deepEqual(turns(h.events).map(e => e.state), ["started", "failed"]);
+  assert.ok(h.events.some(e => e.type === "request.completed" && e.requestId === "interrupt"));
+});
+
 test("durable cancellation from external control finishes only its Turn and reopens terminal without error", async (t) => {
   const canceled: Row = { kind: "outcome", sequence: 3, turnSequence: 1, at, outcome: { kind: "canceled" } };
   let rows: Row[] = [turn(1)];

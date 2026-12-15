@@ -205,8 +205,9 @@ what admission means.
 
 `Akumas.list` is one bounded recent-activity roster observation and preserves
 the owner's membership, semantic order, and observed extent; it does not count
-or reopen the whole roster. It defaults to active instances and may select settled
-instances or both, using the Akuma owner's classification without renaming life.
+or reopen the whole roster. It defaults to active and faulted instances and may select active,
+settled or all instances using the Akuma owner's classification without
+renaming life.
 Lifecycle and caller restrictions intersect before the bound; the remainder
 refers only to matching instances. akumaName definitions have no lifecycle
 selection. Reading it is observation only and never retires an

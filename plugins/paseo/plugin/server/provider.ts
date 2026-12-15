@@ -211,7 +211,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             async function stopExecution(requestId: string): Promise<void> {
               stopping ??= attemptStop().finally(() => { stopping = undefined; });
               const attempt = await stopping;
-              if (attempt.kind === "stopped") emit({ type: "request.completed", requestId });
+              if (attempt.kind === "stopped" || attempt.kind === "closed-locally") emit({ type: "request.completed", requestId });
               else emit({ type: "request.failed", requestId, error: { message: attempt.message } });
             }
             sessions.add(session);

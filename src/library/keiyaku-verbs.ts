@@ -131,7 +131,9 @@ const commonBind = {
 };
 const historySelectorDescription = "kei/..., aku/..., or @alias.";
 const historyItemDescription = 'Seq, turn/<n>, report/<n>, or "answer" (Akuma); excludes paging.';
-const catalogueSelection = lifecycleSelectionSchema.exactOptional().describe('Default active; not for "aku/".');
+const catalogueSelection = lifecycleSelectionSchema
+  .exactOptional()
+  .describe('Default active plus unresolved Akuma faults; not for "aku/".');
 const catalogueSelector = '"kei/", "debt/", "aku/" (available names), "aku/*/*", or "aku/<name>/*".';
 const lsInputSchema = z
   .strictObject({

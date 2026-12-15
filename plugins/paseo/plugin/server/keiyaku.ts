@@ -59,6 +59,7 @@ const row = identity.transform((value) => {
     recordKind: value.kind.slice(0, 80).replace(/[^a-zA-Z0-9_.-]/gu, "?") };
 });
 export const historySchema = z.strictObject({
+  lostTurns: z.array(z.strictObject({ turnSequence: sequence, reason: z.enum(["untidy", "hung", "stranded"]) })).exactOptional(),
   rows: z.array(row), omitted: z.number(), hasEarlier: z.boolean(), hasLater: z.boolean(),
   historyLost: z.boolean(), lowestRetained: z.number().nullable(), highest: z.number().nullable(),
 });

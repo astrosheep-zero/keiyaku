@@ -94,10 +94,10 @@ function latestUnmatchedTool(rows: readonly ActivityRow[], turnSequence: number)
 }
 
 /** Current work reads the complete directly retained frontier, never a bounded tail. */
-function workFrontier(rows: readonly ActivityRow[]) {
+function workFrontier(rows: readonly ActivityRow[], driving: number | undefined) {
   const turn = rows.findLast((row) => row.kind === "turn");
   const outcome = rows.findLast((row) => row.kind === "outcome");
-  const open = turn !== undefined && (outcome === undefined || outcome.turnSequence !== turn.sequence);
+  const open = turn !== undefined && turn.bodySequence === driving && outcome?.turnSequence !== turn.sequence;
   const pending = rows.flatMap((row) => (row.kind === "tell" && row.state === "pending" ? [{ id: row.sequence }] : []));
   const permission = open
     ? rows.findLast((row): row is PermissionRow => row.kind === "permission" && belongsToTurn(row, turn.sequence))
@@ -131,14 +131,14 @@ function workFrontier(rows: readonly ActivityRow[]) {
   return { work, turn, outcome };
 }
 
-export function projectCurrentWork(rows: readonly ActivityRow[]): CurrentWork {
-  const { work, outcome } = workFrontier(rows);
+export function projectCurrentWork(rows: readonly ActivityRow[], driving: number | undefined): CurrentWork {
+  const { work, outcome } = workFrontier(rows, driving);
   if (outcome === undefined) return work;
   return { ...work, outcome: { historyId: `turn/${outcome.turnSequence}`, verdict: outcome.outcome.kind } };
 }
 
-export function summarizeFrontier(rows: readonly ActivityRow[]) {
-  const { work, turn, outcome } = workFrontier(rows);
+export function summarizeFrontier(rows: readonly ActivityRow[], driving: number | undefined) {
+  const { work, turn, outcome } = workFrontier(rows, driving);
   const recent = frontierTail(rows);
   return {
     ...(work.kind !== "open" || turn === undefined ? {} : { turn: `turn/${turn.sequence}` as const }),

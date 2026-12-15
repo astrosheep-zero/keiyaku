@@ -181,7 +181,15 @@ export type TellReceiptInput = Readonly<{
     | Readonly<{ evidence: "fence"; turnSequence: number; fence: string }>
   );
 
-export type KillEvidence = "killed" | "already-killed" | "already-stopped" | "hung" | "untidy" | "unavailable";
+export type KillEvidence =
+  | "killed"
+  | "already-killed"
+  | "already-stopped"
+  | "closed-untidy"
+  | "closed-hung"
+  | "hung"
+  | "untidy"
+  | "unavailable";
 export type KillFact = Readonly<{ sequence: number; bodySequence: number; evidence: "killed"; at: string }>;
 export type StopFact = Readonly<{ bodySequence: number; requestedAt: string; owner?: string }>;
 export type PauseFact = Readonly<{
@@ -205,14 +213,15 @@ export type LeashProbe = "held" | "free";
 
 export type AkumaLife = "running" | "asleep" | "stranded" | "hung" | "untidy" | "killed";
 
-export function akumaLifecycle(life: AkumaLife | "unborn" | "stillborn"): "active" | "settled" {
+export function akumaLifecycle(life: AkumaLife | "unborn" | "stillborn"): "active" | "faulted" | "settled" {
   switch (life) {
     case "running":
     case "unborn":
+      return "active";
     case "stranded":
     case "hung":
     case "untidy":
-      return "active";
+      return "faulted";
     case "asleep":
     case "killed":
     case "stillborn":
@@ -238,11 +247,22 @@ export function life(
     kill: KillFact | null;
   }>,
 ): AkumaLife {
+  if (input.body !== null && input.kill?.bodySequence === input.body.sequence) return "killed";
   if (input.body?.hung !== undefined) return "hung";
   if (input.leash === "held") return "running";
   if (input.body === null || input.body.end === undefined) return "untidy";
-  if (input.kill?.bodySequence === input.body.sequence) return "killed";
   return input.body.end === "exited" ? "asleep" : "stranded";
+}
+
+/** A local witness never upgrades missing native closure evidence. */
+export function localClosure(body: BodyFact | null) {
+  if (!body) return undefined;
+  if (body.hung !== undefined) return "closed-hung" as const;
+  return body.end === undefined ? ("closed-untidy" as const) : undefined;
+}
+
+export function drivingBody(body: BodyFact | null, current: AkumaLife): number | undefined {
+  return current === "running" && body?.end === undefined ? body?.sequence : undefined;
 }
 
 export function lifeAt(

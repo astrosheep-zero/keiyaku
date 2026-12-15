@@ -385,6 +385,6 @@ test("whoami preserves current WAL and keeps Alias and Heart readable when Dispa
   assert.equal(result.value.model, "current-model");
   assert.equal(result.value.cwd, world);
   assert.deepEqual(result.value.birthCaller, { kind: "external", id: "current:parent" });
-  assert.equal(result.value.initiator, "CurrentSeat");
+  assert.equal(result.value.initiator, undefined, "a lost Turn no longer supplies an initiator");
   assert.deepEqual(files.map((file) => readFileSync(file)), before);
 });

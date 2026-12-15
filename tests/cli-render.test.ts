@@ -123,7 +123,7 @@ function statusOf(
     id,
     life,
     kind: "akuma", cwd: "/work/repo", provider: "fixture",
-    ...summarizeFrontier(rows),
+    ...summarizeFrontier(rows, life === "running" ? 1 : undefined),
     ...extra,
   });
 }

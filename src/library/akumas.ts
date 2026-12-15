@@ -110,7 +110,7 @@ class AkumasHandle {
     const limit = boundedListLimit(native.limit);
     const path = await World.prove(this.#world);
     const [roster, aliases] = await Promise.all([
-      thinAkumaRowsAt(path, limit, selection.akumaName, selection.caller, selection.selection ?? "active"),
+      thinAkumaRowsAt(path, limit, selection.akumaName, selection.caller, selection.selection),
       aliasesAt(path),
     ]);
     if (repo === undefined) return joinedAkumas(roster, aliases, { kind: "absent" });
@@ -249,9 +249,9 @@ export async function akumaRowsAt(
   limit: number,
   name?: string,
   caller?: AkumaCaller,
-  options: Readonly<{ snapshotRows?: number; selection?: LifecycleSelection }> = {},
+  options: Readonly<{ snapshotRows?: number }> = {},
 ): Promise<AkumaList & AkumaKanshiWorld> {
-  const catalogue = await thinAkumaRowsAt(world, limit, name, caller, options.selection);
+  const catalogue = await thinAkumaRowsAt(world, limit, name, caller);
   if (catalogue.rows === undefined || !options.snapshotRows) return catalogue;
   const rows = await boundedMap([...catalogue.rows.entries()], async ([index, row]): Promise<AkumaKanshiRow> => {
     if (index >= options.snapshotRows! || row.life === "unborn" || row.life === "stillborn") return row;

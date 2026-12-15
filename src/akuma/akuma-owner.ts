@@ -52,7 +52,7 @@ import {
   type PauseFact,
 } from "./heart/index.js";
 import { parseExactHistorySelector, pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
-import { HeartUnbornError, type ReportAdmission, heartCorruptionError } from "./heart/facts.js";
+import { HeartUnbornError, type ReportAdmission, heartCorruptionError, localClosure } from "./heart/facts.js";
 import type {
   ActivityHistory,
   ExactHistory,
@@ -153,10 +153,12 @@ export async function settleAkumaKill(
 ): Promise<KillSettlement> {
   const request = await requestStop(paths, new Date().toISOString(), signal, owner);
   if (request.kind !== "requested") {
-    // A witnessed Body was already settled: the kill witness Heart recorded is
-    // the kill evidence, not a stop outcome.
-    const evidence: KillEvidence = request.kind === "witnessed" ? "killed" : request.kind;
-    if (!retainLeash || evidence === "hung") return { evidence };
+    const evidence =
+      request.kind === "witnessed" || request.kind === "already-killed"
+        ? (localClosure(request.body) ?? (request.kind === "witnessed" ? "killed" : "already-killed"))
+        : request.kind;
+    if (!retainLeash || (evidence !== "killed" && evidence !== "already-stopped" && evidence !== "already-killed"))
+      return { evidence };
     const leash = await acquireLeash(paths, signal === undefined ? {} : { signal });
     return leash === null ? { evidence: "unavailable" } : { evidence, leash };
   }
@@ -179,13 +181,11 @@ export async function settleAkumaKill(
       try {
         const { outcome, body } = await readStopEvidence(paths, bodySequence, observation);
         if (outcome !== undefined) return { evidence: outcome };
-        if (body?.end !== "put-down") {
-          await leash.clearStop(paths, observation);
-          return { evidence: "untidy" };
-        }
-        if ((await leash.settleStop(paths, bodySequence, observation)) === null) return { evidence: "unavailable" };
-        retain = retainLeash;
-        return retain ? { evidence: "killed", leash } : { evidence: "killed" };
+        if (!body || (await leash.settleStop(paths, bodySequence, observation)) === null)
+          return { evidence: "unavailable" };
+        const evidence = localClosure(body) ?? "killed";
+        retain = retainLeash && evidence === "killed";
+        return retain ? { evidence, leash } : { evidence };
       } finally {
         if (!retain) leash.release();
       }

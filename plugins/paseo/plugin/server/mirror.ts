@@ -5,6 +5,12 @@ import type { AdmittedMessage } from "./message.js";
 
 type Emit = (event: ProviderEvent) => void;
 type Turn = { sequence: number; closed: boolean };
+
+function ended(history: History, sequence: number): boolean {
+  return history.rows.some((row) => row.kind === "outcome" && row.turnSequence === sequence) ||
+    history.lostTurns?.some((lost) => lost.turnSequence === sequence) === true;
+}
+
 export function createMirror(sessionId: string, emit: Emit) {
   let covered: { high: number; signatures: Map<number, string> } | undefined;
   let turn: Turn | undefined;
@@ -29,6 +35,15 @@ export function createMirror(sessionId: string, emit: Emit) {
     emit({ type: "session.turn", sessionId, turnId: `turn/${target.sequence}`, state,
       ...(message === undefined ? {} : { error: { message } }) });
   };
+  const failLost = (history: History) => {
+    for (const { turnSequence, reason } of history.lostTurns ?? []) {
+      const target = openTurns.get(turnSequence);
+      if (!target || history.rows.some((row) => row.kind === "outcome" && row.turnSequence === turnSequence)) continue;
+      const message = `Keiyaku lost local execution of turn/${turnSequence} (${reason}); no outcome was recorded.`;
+      item({ type: "error", id: `keiyaku:lost/${turnSequence}`, message });
+      finish(target, "failed", message);
+    }
+  };
   const userMessage = (row: AdmittedMessage, clientMessageId?: string) => {
     if (displayedTells.has(row.tellId)) {
       if (row.sequence !== undefined) displayedTells.set(row.tellId, row.sequence);
@@ -50,7 +65,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       const latest = rows.filter((row) => row.kind === "turn").sort((a, b) => a.sequence - b.sequence).at(-1);
       if (latest?.kind === "turn") {
         turn = { sequence: latest.sequence,
-          closed: rows.some((row) => row.kind === "outcome" && row.turnSequence === latest.sequence) };
+          closed: ended(history, latest.sequence) };
         if (!turn.closed) {
           openTurns.set(turn.sequence, turn);
           emit({ type: "session.turn", sessionId, turnId: `turn/${turn.sequence}`, state: "started" });
@@ -76,7 +91,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       const tell = rows?.find((row) => row.kind === "tell" && row.tellId === tellId);
       const delivered = tell?.kind === "tell" ? tell.deliveries.at(-1)?.turnSequence : undefined;
       if (delivered === undefined || !rows?.some((row) => row.kind === "turn" && row.sequence === delivered)) return undefined;
-      if (rows.some((row) => row.kind === "outcome" && row.turnSequence === delivered)) return undefined;
+      if (deferred && ended(deferred, delivered)) return undefined;
       if (turn?.sequence === delivered && turn.closed) return undefined;
       return `turn/${delivered}`;
     },
@@ -90,7 +105,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       if (!turn || turn.closed) return undefined;
       const observed = turn;
       return { cancel(reason: string) {
-        if (deferred?.rows.some((row) => row.kind === "outcome" && row.turnSequence === observed.sequence)) return;
+        if (deferred && ended(deferred, observed.sequence)) return;
         finish(observed, "canceled", reason);
       } };
     },
@@ -128,6 +143,7 @@ export function createMirror(sessionId: string, emit: Emit) {
           // Publish retained starts even when their outcomes arrive in this read.
           // Older starts must not reopen a sealed or superseded Turn.
           if (!turn || row.sequence > turn.sequence) {
+            failLost(input);
             turn = { sequence: row.sequence, closed: false };
             openTurns.set(turn.sequence, turn);
             emit({ type: "session.turn", sessionId, turnId: `turn/${turn.sequence}`, state: "started" });
@@ -189,6 +205,7 @@ export function createMirror(sessionId: string, emit: Emit) {
             row.outcome.kind === "failed" ? row.outcome.diagnostic : undefined);
         }
       }
+      failLost(input);
       covered = { high: Math.max(covered?.high ?? 0, input.highest ?? 0),
         signatures: new Map(rows.map((row) => [row.sequence, JSON.stringify(row)])) };
       if (lowest !== undefined) for (const [id, sequence] of displayedTells) {

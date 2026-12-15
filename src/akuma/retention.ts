@@ -66,7 +66,7 @@ export async function readRetentionCandidate(entry: KnownAkuma, now: number): Pr
 function currentStoppedActivity(snapshot: Awaited<ReturnType<typeof readHeart>>): number | null {
   const soul = snapshot.soul;
   if (soul === null) return null;
-  if (snapshot.latestBody?.end === undefined) return null;
+  if (snapshot.latestBody?.end === undefined || snapshot.latestBody.hung) return null;
   if (snapshot.pending.length > 0) return null;
   const currentLife = life({ leash: "free", body: snapshot.latestBody, kill: snapshot.latestKill });
   if (currentLife === "running") return null;

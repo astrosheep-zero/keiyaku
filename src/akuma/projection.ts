@@ -8,7 +8,7 @@ import {
   type ToolCall,
   type ToolResult,
 } from "./heart/activity-schema.js";
-import type { TimelineFact, TurnEndFact } from "./heart/index.js";
+import type { TimelineFact, TurnEndFact, LostTurn } from "./heart/index.js";
 import type { ReportFactWire, SurveillanceFact, TellDelivery } from "./heart/facts.js";
 
 const countSchema = z.number().int().nonnegative();
@@ -153,7 +153,8 @@ type HistoryWindow = Readonly<{
   highest: number | null;
 }>;
 export type ActivityHistory = HistoryWindow & Readonly<{ rows: readonly TimelineItem[] }>;
-export type ActivityStreamSnapshot = HistoryWindow & Readonly<{ rows: readonly ActivityRow[] }>;
+export type ActivityStreamSnapshot = HistoryWindow &
+  Readonly<{ rows: readonly ActivityRow[]; lostTurns?: readonly LostTurn[] }>;
 export type ExactHistory =
   | Readonly<{ kind: "exact"; outcome: SettledTurn }>
   | Readonly<{ kind: "exact-report"; report: ReportRow }>

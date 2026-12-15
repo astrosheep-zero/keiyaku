@@ -791,7 +791,13 @@ test("ordinary Tell wakes a successor for a barrier-free untidy Akuma", async (c
   });
   const successorAt = "2026-08-10T00:00:01.000Z";
   const spawn = fixtureLauncher(bodies, new Map([[paths.directory, { adapter, now: successorAt }]]));
-  const api = akumasWithLauncher(world, spawn);
+  const observing = await HeldAkumaLeash.try(paths, "observe");
+  assert.ok(observing);
+  context.after(() => observing.release());
+  const api = akumasWithLauncher(world, async (launch) => {
+    observing.release();
+    return await spawn(launch);
+  });
   const text = "also take this next instruction";
   try {
     assert.equal((await api.status({ akuma: id })).life, "untidy");

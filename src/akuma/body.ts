@@ -602,7 +602,7 @@ export async function wakeRecordedTell(
   for (;;) {
     const before = await read();
     if (before.kind !== "pending") return { wake: evidencedTellWake(before)! };
-    const leash = await HeldAkumaLeash.try(paths);
+    const leash = await HeldAkumaLeash.try(paths, "observe");
     if (leash === null) {
       if (before.body !== null && before.body.end === undefined) followedBody = before.body.sequence;
       if (!submission && (before.control === "interrupt" || followedBody !== undefined))

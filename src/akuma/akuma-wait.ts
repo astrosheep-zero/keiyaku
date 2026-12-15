@@ -11,6 +11,7 @@ import {
   type OutcomeObserver,
 } from "./akuma-observe.js";
 import { pathsForAkumaId, reportHistoryIdSchema, type AkumaId } from "./identity.js";
+import { localClosure } from "./heart/facts.js";
 import type { WaitFacts, WaitReportFrontier } from "./heart/index.js";
 import { UnsupportedHistoricalHeartError } from "./heart/schema.js";
 import type { AkumaStatus } from "./akuma.js";
@@ -94,12 +95,13 @@ function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): 
     };
   if (!waitComplete(life, snapshot.hasPendingTell)) return { ...subject, ...history, state: "waiting" };
   if (life === "asleep") return last === undefined ? { ...subject, state: "idle" } : { ...subject, ...last };
+  const closure = life === "killed" ? localClosure(snapshot.latestBody) : undefined;
   return {
     ...subject,
     ...history,
-    state: life === "killed" ? "canceled" : "failed",
+    state: life === "killed" && !closure ? "canceled" : "failed",
     life,
-    reason: snapshot.latestBody?.hung?.diagnostic ?? life,
+    reason: snapshot.latestBody?.hung?.diagnostic ?? closure ?? life,
   };
 }
 

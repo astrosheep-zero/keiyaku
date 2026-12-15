@@ -63,18 +63,19 @@ provenance inference or rewriting.
 
 Life is derived solely from leash and latest Heart evidence. A live Body is
 running; an explicitly completed one is asleep; an unsuccessful one is stranded;
-a witnessed stop is killed only while that Body remains latest. Free leash with
-no clean end is untidy, not permission to signal a described process. `hung`
-requires the latest Body's durable proof that its owned provider custody could
-not retire; it permanently refuses same-identity succession even after physical
-leash release. A later body may supersede untidy history but never hung history.
-Stopping a Body preserves Soul, sessions, history, and pending tells.
+a witnessed stop is killed only while that Body remains latest. A free seat
+without an end is untidy, including birth before the first Body. A failure
+to retire provider custody is hung. Neither local loss nor its acknowledgment
+proves that external work stopped. Hung evidence permanently prevents succession;
+ordinary wake may succeed an untidy Body without a pending interrupt barrier.
+Stopping preserves Soul, sessions, history, and pending tells.
 
-Catalogue classification is independent of whether an observation can finish:
-running, unborn, stranded, hung, and untidy Akumas are active, still in play;
-asleep, killed, and stillborn Akumas are settled, at rest. Stuck execution remains
-active rather than disappearing from the flagship's unresolved work. This
-classification changes neither life evidence nor succession or retention judgment.
+Active execution and unresolved birth are distinct from both faulted
+departure and quiet settlement. The default roster includes active and
+faulted entries so unresolved faults remain visible without counting as
+running. Explicit active selection excludes faults; settled selection covers
+sleep, a witnessed stop and sealed birth failure. An observer protecting a
+free seat is not execution. Membership does not authorize recovery or deletion.
 
 ## Inactive Retention
 

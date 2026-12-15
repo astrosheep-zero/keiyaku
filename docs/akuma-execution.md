@@ -176,15 +176,14 @@ creates a lifecycle fact or retracts admission. Bounded Tell observation and
 owned interrupt observation retire their own wake observation without stopping
 the admitted work.
 
-Kill similarly requires explicit settlement of the exact stopped Body before it
-can record a witness. A Body that is already explicitly settled without a kill
-witness — a stranded life whose process is gone — needs no stop request: kill
-witnesses that exact settled Body in place, receipts the kill, and later status
-and roster observation present the killed life instead of stranded. A genuinely
-running or asleep Body keeps its semantics: the running Body is asked to stop
-and is witnessed only after settlement, the asleep Body receipts already
-stopped, and only an already witnessed Body receipts already killed. Hung takes
-precedence over an end; untidy, held, or changed custody cannot prove a stop.
+Kill addresses one local execution. A live Body must retire its provider
+custody for a controlled stop; failed retirement is still a failure. Once
+the seat is free, explicit kill may close a stranded, lost or hung Body in
+place. This is local acknowledgment, not controlled cancellation. Unproven
+provider retirement stays visible on repeated requests and cannot authorize
+an interrupt, reset or recovery. A born identity without a Body has nothing
+to stop; no Body is invented. A changed seat never authorizes stopping the
+successor.
 Stop confirmation remains finite with or without a caller signal. Cancellation
 or a confirmation deadline can leave a known admitted stop without a kill witness.
 For a selected set, independent member failures remain visible alongside every

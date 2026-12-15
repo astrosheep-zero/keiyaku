@@ -1,6 +1,7 @@
 import { deferred, temporaryDirectory } from "./support/process.js";
 import { recordTell, soulFixture, bornBody, insertLegacyPauseControl } from "./support/akuma-fixtures.js";
 import assert from "node:assert/strict";
+import { World } from "../src/world.js";
 import { existsSync, mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -712,7 +713,7 @@ test("kill admission of a put-down stranded Body consumes its stop control", asy
   }
 });
 
-test("ended but hung custody is never a successful kill", async (t) => {
+test("only released hung custody can close locally, without authorizing succession", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-kill-ended-hung-");
   const { allocated, body, holder } = await bornBody(root, "b0000910", "2026-08-08T00:00:00.000Z");
   try {
@@ -721,6 +722,15 @@ test("ended but hung custody is never a successful kill", async (t) => {
     const result = await settleAkumaKill(allocated.paths, new AbortController().signal);
     assert.deepEqual(result, { evidence: "hung" });
     assert.equal((await readHeart(allocated.paths)).latestKill, null);
+    holder.release();
+    const handle = new AkumaOwner(allocated.id, await World.at(root));
+    assert.equal(await handle.kill(), "closed-hung");
+    assert.equal((await handle.status()).life, "killed");
+    assert.equal((await readHeart(allocated.paths)).latestBody?.hung?.diagnostic, "foreign custody");
+    const successor = (await HeldAkumaLeash.try(allocated.paths))!;
+    try {
+      await assert.rejects(successor.recordBody(allocated.paths, { leashTakenAt: body.leashTakenAt }), /hung custody/u);
+    } finally { successor.release(); }
   } finally {
     holder.release();
   }
