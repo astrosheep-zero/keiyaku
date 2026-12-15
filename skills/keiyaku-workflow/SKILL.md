@@ -48,7 +48,8 @@ directory, and state the `Contract` ID, worktree path, and current `Arc` in the 
 - **`@deliverer`:** objective/current `Arc`, appointed worktree, and whether to run `verify` and `deliver`; the
   return is `verify` and `deliver` receipts.
 - **`@reviewer`:** `Contract` ID, appointed worktree, and instruction to inspect and record `review`; the return is
-  a `review` receipt.
+  a `review` receipt. Reuse the same `@reviewer` via `tell` across rework rounds; if shared across `kei`s, spawn it
+  at the repo root (not a worktree that will retire) and pass each `kei` ID and worktree path per turn.
 
 Then:
 

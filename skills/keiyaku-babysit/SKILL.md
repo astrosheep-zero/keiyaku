@@ -10,13 +10,21 @@ description: >-
 Babysitting drives a fleet of parallel `Contracts` and `Akumas` to completion without doing the implementation
 work yourself.
 
-## 1. Two Lane Grains: Direct Holding vs. Delegated `Holder`
+## 1. Lane Grains And Reviewer Staffing
 
-- **You hold the `kei` (`@deliverer-x`, `@reviewer-x`):** dispatch `Deliverer` and `Reviewer` per chapter and
+- **You hold the `kei` (`@deliverer-x`):** dispatch `Deliverer` per chapter, pick a review pattern below, and
   advance `verify`, `deliver`, and `review` as workers return.
 - **Delegated holder (`@holder-x`):** one dedicated `Akuma` holds the whole fulfillment loop. Watch the
   `Contract`'s journaled state (`status <kei/...>`, `wait kei/... --duration <duration>`) and steer **through**
   `@holder-x` with `tell`; never micromanage its workers behind its back.
+- **Direct holder review:** lowest latency and zero cold start for small, clear diffs; avoid on large diffs or
+  busy fleets where reading diffs crowds out supervision and shares design blind spots.
+- **Shared cross-`kei` `@reviewer`:** steer one standing reviewer via `tell` across related small-to-medium
+  `kei`s to skip cold starts and catch cross-`kei` drift. Spawn it at the repo root (never inside a worktree that
+  will retire), pass each `kei` ID and worktree path per turn, and rotate it when context bloats or lanes queue.
+- **Per-`kei` `@reviewer-x`:** use for large, high-risk, or heavily parallel independent `kei`s that need fresh
+  eyes without queuing; reuse that `@reviewer-x` via `tell` across rework rounds rather than spawning a fresh one
+  per delivery.
 
 ## 2. The Event-Driven Supervision Loop
 
