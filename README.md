@@ -144,7 +144,11 @@ Each terminal check records testimony for its gate, stable requirement, and exac
 captured snapshot; there is no aggregate Verification attestation. A later
 unsatisfied result supersedes earlier satisfaction only for the same requirement
 and subject. Review testifies to the current document and candidate content.
-Historical testimony stays readable even after its declaration is removed.
+By default (`verification.mode`: `optimistic`), both `review` and `verify`
+evidence stay valid across clean target movement while the candidate diff is
+unchanged; set `strict` to bind `verify` to the exact tested integration
+snapshot. Historical testimony stays readable even after its declaration is
+removed.
 
 Status, preview, history, receipts, and JSON preserve each requirement's missing,
 stale, satisfied, or unsatisfied evidence. Current declarations can use their

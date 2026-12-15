@@ -38,10 +38,11 @@ work yourself.
 
 ## 3. Parallel Landing And Lane Recovery
 
-- **A sibling `kei` landing on the same target branch:** do **not** make other lanes' `Deliverers` rebase or
-  re-`deliver` preemptively. Keiyaku re-integrates clean target movement and ready `after` dependents, and
-  standing `review` testimony stays valid while the diff is unchanged. Act only on the receipt:
-  - `⧗ awaiting verification ...`: run a fresh `verify` directly.
+- **A sibling `kei` landing on the same target branch:** do **not** make other lanes' `Deliverers` rebase,
+  re-`deliver`, or re-`verify` preemptively. Keiyaku re-integrates clean target movement and ready `after`
+  dependents, and both `review` and default (`optimistic`) `verify` evidence stay valid while the diff is
+  unchanged. Act only on the receipt:
+  - `⧗ awaiting verification ...` (`strict` mode, unverified checks, or changed diff): run a fresh `verify` directly.
   - Merge conflict: the `Deliverer` merges the target branch in the appointed worktree, resolves, and re-`deliver`s.
 - **Silent or wedged worker:** on an empty answer with a clean worktree, or a stall without progress, check
   `history <aku>`, send one steering `tell`, or `kill` it and spawn a replacement under the same `@alias`.
