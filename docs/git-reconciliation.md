@@ -49,9 +49,13 @@ rendering decision, and fails typecheck until both are made.
 
 For an active Contract, reconciliation repairs necessary custody and realizes
 or retains its appointed managed worktree. It never overwrites an existing
-worktree merely to make it match a delivery. Dependency continuation may
-advance only a clean, compatible dependent worktree. These physical repairs
-create no candidate, review, target movement, or journal fact.
+worktree merely to make it match a delivery. These physical repairs create no
+candidate, review, target movement, or journal fact.
+
+Dependency continuation uses the recorded delivery without advancing the
+dependent's checkout to a prerequisite's head. Placement is independent of
+whether that checkout can fast-forward. Ordinary terminal cleanup protects
+edits made after delivery.
 
 Reconciliation observes a materialized handoff through Git's private receipt
 and the receipt's recorded live identity, not through topology or equal bytes.
@@ -79,8 +83,8 @@ or candidate recapture. Each checkout that
 actually follows reports one physical movement. For a Contract destination,
 recovery proves the same appointed incarnation and exact already-published
 movement even if the destination has since become terminal; it never creates an
-appointment or adopts a replacement. Workspace replacement, dependent following, and terminal
-cleanup share the incoming destination fence with placement and follow.
+appointment or adopts a replacement. Workspace replacement and terminal cleanup
+share the incoming destination fence with placement and follow.
 Outgoing recovery finishes before incoming workspace repair begins. Git closes
 that custody before the Library gives Settlement its opportunity. Terminal
 cleanup reacquires custody and requires the same terminal authority that had

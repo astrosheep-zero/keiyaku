@@ -4,10 +4,64 @@ import { join } from "node:path";
 import test, { describe } from "node:test";
 import { Keis, Settings } from "../src/index.js";
 import { cachedRepoAt } from "./support/git.js";
-import { commitCandidate, document, repositoryWithMain, present, accepted } from "./support/library-verbs.js";
+import { commitCandidate, document, managedCandidate, repositoryWithMain, present, accepted } from "./support/library-verbs.js";
 
 // Each case owns a separate repository and scoped fault injection, never a process-wide mock.
 describe("contract-completion isolated repositories", { concurrency: 4 }, () => {
+  test("an upstream claim lands a committed after delivery with its existing review and verification", async () => {
+    const repository = repositoryWithMain({ files: { "delivered.txt": "base\n" } });
+    const upstream = await managedCandidate(repository);
+    const contracts = Keis.of(await cachedRepoAt(repository.path));
+    const dependent = accepted(await contracts.bind({
+      terms: document('test -f candidate.txt && printf x >> "$(git rev-parse --git-common-dir)/checks"'),
+      target: "main",
+      after: [upstream.id],
+      gates: ["reviewed", "verified"],
+    }));
+    commitCandidate(repository, dependent.worktreePath!);
+    const { kei } = dependent;
+    accepted(await kei.deliver());
+    accepted(await kei.verify());
+    const review = accepted(await kei.review({ verdict: "satisfied", summary: "Candidate is ready" }));
+    assert.ok(review.placement?.placed === false && review.placement.reason === "prerequisites-unsatisfied");
+    const pending = present(await kei.state());
+
+    const result = accepted(await upstream.contract.deliver());
+    assert.ok(result.placement?.placed);
+    assert.deepEqual(result.continuation, { claimed: [dependent.contractId] });
+    const final = present(await contracts.kei(dependent.contractId).state());
+    assert.equal(final.terminal?.kind, "claimed");
+    assert.equal(final.currentIntegration?.predecessor, result.placement.after);
+    assert.deepEqual(final.attestations, pending.attestations);
+    assert.equal(readFileSync(join(repository.path, ".git", "checks"), "utf8"), "x");
+    assert.equal(readFileSync(join(repository.path, "candidate.txt"), "utf8"), "candidate\n");
+    assert.equal(readFileSync(join(repository.path, "delivered.txt"), "utf8"), "candidate\n");
+    assert.equal(existsSync(dependent.worktreePath!), false);
+  });
+
+  test("a second hop places the recorded delivery and preserves later edits in its worktree", async () => {
+    const repository = repositoryWithMain({ files: { "delivered.txt": "base\n" } });
+    const upstream = await managedCandidate(repository);
+    const contracts = Keis.of(await cachedRepoAt(repository.path));
+    const middle = accepted(await contracts.bind({ terms: document(), after: [upstream.id], gates: [] }));
+    commitCandidate(repository, middle.worktreePath!);
+    accepted(await middle.kei.deliver());
+    const last = accepted(await contracts.bind({ terms: document(), after: [middle.contractId], gates: [] }));
+    const path = last.worktreePath!;
+    const file = join(path, "last.txt");
+    writeFileSync(file, "delivered\n");
+    repository.run(["-C", path, "add", "last.txt"]);
+    repository.run(["-C", path, "commit", "--quiet", "-m", "last"]);
+    accepted(await last.kei.deliver());
+    writeFileSync(file, "later edit\n");
+
+    const result = accepted(await upstream.contract.deliver());
+    assert.deepEqual(result.continuation, { claimed: [middle.contractId, last.contractId] });
+    assert.equal(readFileSync(join(repository.path, "last.txt"), "utf8"), "delivered\n");
+    assert.equal(readFileSync(file, "utf8"), "later edit\n");
+    assert.equal(existsSync(join(path, "candidate.txt")), false);
+  });
+
   test("late target movement refreshes before considering an old strict red gate", async () => {
     const repository = repositoryWithMain();
     mkdirSync(join(repository.path, ".keiyaku"));

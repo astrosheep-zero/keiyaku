@@ -30,7 +30,7 @@ export type ContractVerb = "bind" | "amend" | "deliver" | "verify" | "review" | 
 // the result boundary; the same owner classification is used by reconcile and mutation results.
 export type { ReconciliationEffect };
 export type ReconciliationLag = ReconcileLag | ContractFileLag;
-export type ReconcileLagScope = "none" | "reconciliation" | "placement" | "continuation";
+export type ReconcileLagScope = "none" | "reconciliation" | "placement";
 function classifyReconcileLag(
   kind: ReconciliationLag["kind"],
 ): Readonly<{ scope: ReconcileLagScope; failure: boolean }> {
@@ -38,8 +38,6 @@ function classifyReconcileLag(
     case "worktree-retained":
     case "unsealed-bytes":
       return { scope: "none", failure: false };
-    case "worktree-follow-retained":
-      return { scope: "continuation", failure: false };
     case "target-checkout-retained":
     case "target-workspace-retained":
       return { scope: "placement", failure: true };
@@ -161,8 +159,6 @@ export function compactEffect(
   switch (effect.kind) {
     case "worktree":
       if (effect.action === "unchanged") return undefined;
-      if (effect.action === "followed")
-        return { kind: "worktree-followed", path: effect.path, before: effect.before, after: effect.after };
       return { kind: effect.action === "created" ? "worktree-created" : "worktree-removed", path: effect.path };
     case "ref":
       return effect.before === effect.after

@@ -1,14 +1,11 @@
 import { contractState } from "../core/facts/observation.js";
-import type { ContractId, ContractState, SnapshotId } from "../core/facts/types.js";
+import type { ContractId, ContractState } from "../core/facts/types.js";
 import { observeActiveContractWorld, observeContractAt } from "../git/observe.js";
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
-import { reconcileDependentWorktree } from "../git/reconcile.js";
-import { worktreePath } from "../git/workspace.js";
-import { completeCandidate, type PlacementStop, type Placed, type PlacementReceipt } from "../protocol/completion.js";
+import { completeCandidate, type PlacementStop, type PlacementReceipt } from "../protocol/completion.js";
 import { executionIssue, isOperationalStop, type ProtocolProgress } from "../protocol/progress.js";
 import type { RepositoryScope } from "../protocol/operations.js";
 import { contractIdSchema } from "../protocol/operations.js";
-import { readPlaceRegister } from "../workspace-place.js";
 import { z } from "zod";
 
 export const continuationNormalReportSchema = z
@@ -65,31 +62,15 @@ type ContinuationInput = Readonly<{
   scope: RepositoryScope;
   channel: GitDecodeChannel;
   primary: ContractId;
-  placed: Placed;
   progress: ProtocolProgress;
   signal?: AbortSignal;
 }>;
 
-async function attemptDependent(
-  input: ContinuationInput,
-  id: ContractId,
-  predecessor: SnapshotId,
-): Promise<PlacementReceipt> {
+async function attemptDependent(input: ContinuationInput, id: ContractId): Promise<PlacementReceipt> {
   try {
     input.signal?.throwIfAborted();
     const observed = await observeContractAt(input.scope, input.channel, id);
     if (observed.state === null) return { placed: false, reason: "contract-missing" };
-    const place = (await readPlaceRegister(input.scope)).get(id);
-    if (place !== undefined) {
-      const physical = await reconcileDependentWorktree(
-        input.scope,
-        id,
-        worktreePath(input.scope, place),
-        predecessor,
-        (delta) => input.progress.recordPhysical(id, delta),
-      );
-      if (physical.lag.length > 0) return { placed: false, reason: "physical-lag" };
-    }
     const { placement } = await completeCandidate({
       repository: input.scope,
       channel: input.channel,
@@ -114,13 +95,12 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
     input.signal?.throwIfAborted();
     const world = await withGitReadObservation(input.scope, input.channel, observeActiveContractWorld);
     const dependents = reverseDependents(world);
-    const queue = [{ contractId: primary, target: input.placed.after }];
     const attempted = new Set<ContractId>();
+    // Set iteration visits new claims in insertion order, including those added during the walk.
     const newlyClaimed = new Set<ContractId>([primary]);
-    while (queue.length > 0) {
+    for (const parent of newlyClaimed) {
       input.signal?.throwIfAborted();
-      const parent = queue.shift()!;
-      for (const candidate of dependents.get(parent.contractId) ?? []) {
+      for (const candidate of dependents.get(parent) ?? []) {
         const id = candidate.id;
         if (
           attempted.has(id) ||
@@ -132,11 +112,10 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
           continue;
         input.signal?.throwIfAborted();
         attempted.add(id);
-        const placement = await attemptDependent(input, id, parent.target);
+        const placement = await attemptDependent(input, id);
         if (placement.placed) {
           claimed.push(id);
           newlyClaimed.add(id);
-          queue.push({ contractId: id, target: placement.after });
         } else {
           input.progress.recordCandidate(id, placement);
           stopped.push(compactContinuationStop(id, placement));

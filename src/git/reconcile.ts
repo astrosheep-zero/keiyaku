@@ -42,7 +42,7 @@ import {
   repairDetachedTerminalCustody,
   updateRef,
 } from "./terminal-reconcile.js";
-import { followDependentManagedWorktree, retireConflictHandoff, worktreePath } from "./workspace.js";
+import { retireConflictHandoff, worktreePath } from "./workspace.js";
 
 class WorktreeCustodyError extends Error {
   constructor(
@@ -55,17 +55,11 @@ class WorktreeCustodyError extends Error {
 
 export type Effect =
   | Readonly<{ kind: "worktree"; path: string; action: "created" | "removed" | "unchanged" }>
-  | Readonly<{ kind: "worktree"; path: string; action: "followed"; before: SnapshotId; after: SnapshotId }>
   | Readonly<{ kind: "recovery-snapshot"; snapshot: SnapshotId }>
   | Readonly<{ kind: "target-checkout"; path: string; target: string }>
   | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>;
 export type ReconcileLag =
   | Readonly<{ kind: "worktree-retained"; path: string; diagnostic?: string }>
-  | Readonly<{
-      kind: "worktree-follow-retained";
-      path: string;
-      reason: "head-moved" | "head-attached" | "operation-in-progress";
-    }>
   | Readonly<{ kind: "unsealed-bytes"; path: string }>
   | z.infer<typeof targetCheckoutLagSchema>
   | z.infer<typeof targetWorkspaceLagSchema>
@@ -434,44 +428,6 @@ export async function cleanupTerminalContract(
     },
   );
   return { appointedPathAbsent, report: acc.report };
-}
-
-/** Follow one retained dependent workspace under its normal effect and incoming custody. */
-export async function reconcileDependentWorktree(
-  repository: GitRepository,
-  contractId: ContractId,
-  path: string,
-  target: SnapshotId,
-  onPhysical?: ReconcileInput["onPhysical"],
-): Promise<ReconcileResult> {
-  const acc = reconcileAccumulation(repository, onPhysical);
-  await withReconcileLock(
-    () => acquireEffectLock(repository, contractId),
-    acc,
-    async () => {
-      await withReconcileLock(
-        () => acquireTargetPlacementFence(repository, contractId),
-        acc,
-        async () => {
-          const place = (await readPlaceRegister(repository)).get(contractId);
-          if (place === undefined || worktreePath(repository, place) !== path)
-            throw new WorktreeCustodyError(`dependent Contract workspace appointment changed: ${contractId}`, true);
-          const follow = await followDependentManagedWorktree(repository, path, target);
-          if (follow.kind === "followed")
-            acc.recordEffect({
-              kind: "worktree",
-              path,
-              action: "followed",
-              before: follow.before,
-              after: follow.after,
-            });
-          if (follow.kind === "retained")
-            acc.recordLag({ kind: "worktree-follow-retained", path, reason: follow.reason });
-        },
-      );
-    },
-  );
-  return acc.report;
 }
 
 export function reconcileEffectFailure(error: unknown): ReconcileResult {

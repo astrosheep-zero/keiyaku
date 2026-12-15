@@ -879,7 +879,6 @@ async function advanceAndContinue(
     channel,
     progress: accumulator,
     primary: contractId,
-    placed: resolvedPlacement,
     ...(signal === undefined ? {} : { signal }),
   });
   accumulator.observe({ kind: "stage", contractId, stage: "continuation", state: "finished" });
