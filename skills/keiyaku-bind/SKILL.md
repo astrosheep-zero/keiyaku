@@ -84,44 +84,16 @@ acceptance settles it `done`.
   journal facts, or placement effects. Executable checks in `## Verification`
   use closed `bash`, `zsh`, or `pwsh` fences (with optional surrounding notes;
   without `verified`, the section may be reference-only or omitted).
-- **Independent scratch:** each executable fence starts in a clean worktree.
-  Include any required build in that fence or its setup hook. Earlier fences
-  cannot prepare later ones.
+- **Independent scratch:** each fence starts clean. Put shared setup in a
+  replay-safe script. Commit it with `worktree.create` in `.keiyaku/settings.json`
+  for managed worktrees and each scratch. For npm, restore a private copy keyed
+  by lockfile, Node version and platform, or run `npm ci` on a miss.
 
-### Sharing setup across checks
-
-Before adding an install step to every fence, check `worktree.create` in the
-project's `.keiyaku/settings.json`. It runs when a managed worktree is created
-and before **each** verification fence in its own scratch. Verification reads
-the settings from the prospective integration, so commit the settings and any
-setup script the hook calls.
-
-For example, an npm project with a provisioning script can use this entry:
-
-```json
-{
-  "worktree": {
-    "create": [
-      {
-        "name": "provision-dependencies",
-        "argv": ["node", "scripts/provision-worktree-dependencies.js"],
-        "timeoutMs": 300000
-      }
-    ]
-  }
-}
-```
-
-Supply the script in your project. Commands run in order from the new
-worktree's root. Give each a unique name and make the whole phase safe to
-repeat. Once the hook provides dependencies, keep just the build and check
-in the fence.
-
-Moving `npm ci` into the hook still installs once per scratch. To skip repeat
-installs, have the script restore a private copy from an immutable cache
-keyed by the lockfile, runtime, platform and install options. On a miss,
-run the project's locked install. Keep writable dependencies isolated
-between worktrees.
+  ```json
+  { "worktree": { "create": [
+    { "name": "deps", "argv": ["node", "scripts/provision-worktree-dependencies.js"], "timeoutMs": 300000 }
+  ] } }
+  ```
 
 ## 3. After Binding
 
