@@ -33,6 +33,14 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 - **`report` on long tasks:** a worker records mid-turn progress without stopping and immediately wakes any waiting
   caller (including `wait --all`) with `report/<n>`; read full text in `history`.
 
+### Context inheritance
+
+- **`spawn` — Fresh context.** A new worker starts without the previous worker's conversation. Supply the relevant assignment and evidence explicitly.
+- **`tell` — Continue existing context.** Reuse the worker's accumulated understanding, including prior assumptions and context consumption.
+- **`fork` — Branch existing context.** Start an independent worker from a retained answered Turn, sharing the investigation up to that point without sharing subsequent work. Requires provider support.
+
+An investigator can continue into implementation via `tell`, branch into competing implementations via `fork`, or hand settled findings to a fresh implementer via `spawn`.
+
 ## 3. Observing, Branching, And Automation
 
 - **`kanshi`, `status`, `history`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@alias>`
