@@ -886,7 +886,7 @@ async function advanceAndContinue(
     integration,
     tail: {
       placement: resolvedPlacement,
-      ...(continuation.claimed === undefined && continuation.stopped === undefined ? {} : { continuation }),
+      ...(Object.keys(continuation).length === 0 ? {} : { continuation }),
     },
   };
 }

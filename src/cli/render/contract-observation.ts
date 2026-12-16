@@ -1,5 +1,5 @@
 import type { ContractDetail, ContractGateReport } from "../../protocol/read/status.js";
-import type { RequirementProblem } from "../../protocol/completion.js";
+import type { RequirementProblem } from "../../protocol/result-leaves.js";
 
 const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/iu;
 const VERIFICATION_DIGEST = /^verification:sha256:([0-9a-f]{64})$/u;

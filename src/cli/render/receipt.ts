@@ -1,6 +1,7 @@
 import type { Diagnostics, MovementEffect, PartialOutcomeEnvelope, RecoverySnapshot } from "../../library/outcome.js";
 import type { KeiyakuRefusal } from "../../library/refusal.js";
 import type { PlacementReceipt } from "../../protocol/completion.js";
+import type { RequirementProblem } from "../../protocol/result-leaves.js";
 import type { VerificationCheck } from "../../protocol/verify.js";
 import type { FailureReceipt } from "../../library/outcome.js";
 import {
@@ -109,10 +110,13 @@ export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbrevi
   });
 }
 
-export function diagnosticReceipts(value: Diagnostics): string[] {
+export function diagnosticReceipts(value: Diagnostics, rendered: readonly string[] = []): string[] {
   const lines: string[] = [];
   for (const warning of value.warnings ?? []) payload(lines, "warning", warning);
-  for (const error of value.errors ?? []) payload(lines, "error", error);
+  const echoes = new Set(rendered);
+  for (const error of value.errors ?? []) {
+    if (!echoes.delete(error)) payload(lines, "error", error);
+  }
   return lines;
 }
 
@@ -123,21 +127,47 @@ export function recoveryLines(recoveries: readonly RecoverySnapshot[] | undefine
   );
 }
 
+function requirementSummary(problem: RequirementProblem, indent: string): string[] {
+  return [
+    `${indent}${shortRequirementId(problem.gate, problem)} summary`,
+    ...exactIndentedLines(problem.summary ?? "", indent),
+  ];
+}
+
+export function unblockedGateLines(
+  contractId: string,
+  unmet: readonly RequirementProblem[],
+  diagnostic: string | undefined,
+): string[] {
+  const mark = unmet.some(({ state }) => state === "unsatisfied") ? "✗" : "⧗";
+  const facts = unmet.map((problem) => {
+    if (problem.state !== "missing" && problem.state !== "applicability-pending") return compactRequirement(problem);
+    const name = shortRequirementId(problem.gate, problem);
+    return problem.state === "missing"
+      ? `awaiting ${name}`
+      : `${name} applicability pending${problem.priorVerdict === undefined ? "" : ` (recorded ${problem.priorVerdict})`}`;
+  });
+  return [
+    `    ${mark} ${contractId} · ${facts.join(" · ")}`,
+    ...unmet.flatMap((problem) => (problem.summary === undefined ? [] : requirementSummary(problem, "      "))),
+    ...(diagnostic === undefined ? [] : ["      diagnostic", ...exactIndentedLines(diagnostic, "      ")]),
+  ];
+}
+
 export function placementLines(placement: PlacementReceipt, ids: GitAbbreviations = new Map()): string[] {
-  if (!placement.placed && placement.unmet !== undefined)
+  if (!placement.placed && placement.reason === "gates-unsatisfied") {
+    // The addressed receipt keeps its existing requirement identity wording.
+    const unmet = placement.unmet.map(({ index: _index, ...problem }) => problem);
     return [
-      `  not placed · ${placement.unmet.map(compactRequirement).join(" · ")}`,
-      ...placement.unmet.flatMap((problem) =>
-        problem.state === "unsatisfied"
-          ? [
-              `  ${shortRequirementId(problem.gate, problem)} summary`,
-              ...exactIndentedLines(problem.summary ?? "", "  "),
-            ]
-          : [],
-      ),
+      `  not placed · ${unmet.map(compactRequirement).join(" · ")}`,
+      ...unmet.flatMap((problem) => (problem.state === "unsatisfied" ? requirementSummary(problem, "  ") : [])),
     ];
-  if (!placement.placed && placement.blockedBy !== undefined)
-    return [`  not placed · ${placement.blockedBy.map((p) => `blocked by ${p.contractId} (${p.state})`).join(" · ")}`];
+  }
+  if (!placement.placed && placement.reason === "prerequisites-unsatisfied")
+    return [
+      `  not placed · ${placement.blockedBy.map((p) => `blocked by ${p.contractId} (${p.state})`).join(" · ")}`,
+      ...detailLines({ diagnostic: placement.diagnostic }, ids),
+    ];
   if (!placement.placed) {
     const { reason, ...evidence } = placement;
     return [`  not placed · ${reasonWords(reason)}`, ...detailLines(evidence, ids)];

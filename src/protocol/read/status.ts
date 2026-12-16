@@ -1,7 +1,13 @@
 import { errorCategory } from "../../errors.js";
 import { z } from "zod";
 import { contractIdSchema, contractJournalPaths, snapshotIdSchema } from "../../git/identity.js";
-import { gateReportSchema, gateCurrentSchema, requirementReportSchema } from "../result-leaves.js";
+import {
+  compactUnmetRequirements,
+  gateReportSchema,
+  gateCurrentSchema,
+  requirementReportSchema,
+} from "../result-leaves.js";
+import type { CompactUnmetRequirement } from "../result-leaves.js";
 import {
   contractJournal,
   countActiveContractJournals,
@@ -22,10 +28,10 @@ import {
   type GitDecodeChannel,
   type GitReadObservation,
 } from "../../git/read-observation.js";
-import { gateReports, type GateReport, type GateStaleReason } from "../../core/facts/gate.js";
+import { gateReports, type GateReport } from "../../core/facts/gate.js";
 import { contractState } from "../../core/facts/observation.js";
 import { unmetPrerequisites } from "../../core/verbs/placement.js";
-import { verificationRequirement } from "../../verification/declaration.js";
+import { verificationPositions } from "../../verification/declaration.js";
 import {
   targetName,
   type ContractId,
@@ -247,15 +253,6 @@ async function managedWorkspaceFacts(
   };
 }
 
-function verificationPositions(document: ReturnType<typeof documentFor>): ReadonlyMap<string, number> {
-  const indexes = new Map<string, number>();
-  document?.verification.forEach((declaration, index) => {
-    const requirement = verificationRequirement(declaration);
-    if (!indexes.has(requirement)) indexes.set(requirement, index + 1);
-  });
-  return indexes;
-}
-
 function targetSnapshotFacts(
   state: ContractState,
   observed: RawTargetObservation,
@@ -297,7 +294,7 @@ export async function readContractObservation(
   const rawTargetObservation = await deliveryTargetObserver(observation)(state);
   const after = unmetPrerequisites(state.terms.after, decision);
   const document = documentFor(state);
-  const indexes = verificationPositions(document);
+  const indexes = verificationPositions(document?.verification);
   const facts = await managedWorkspaceFacts(repository, state, workspace, rawTargetObservation);
   const reports = gateReports(state).reports;
   const gates = reports.map(compactGate);
@@ -383,19 +380,10 @@ export async function readContractCatalogue(
   };
 }
 
-type BoardRequirement = Readonly<
-  Pick<ContractGateReport, "requirement" | "index"> &
-    (
-      | { state: "missing" | "unsatisfied" }
-      | { state: "applicability-pending"; priorVerdict: "satisfied" | "unsatisfied" }
-      | { state: "stale"; priorVerdict: "satisfied" | "unsatisfied"; staleReason?: GateStaleReason["kind"] }
-    )
->;
-
 type BoardGate = Readonly<{
   gate: GateReport["gate"];
   requirementCount: number;
-  unmet: readonly BoardRequirement[];
+  unmet: readonly CompactUnmetRequirement[];
 }>;
 
 type BoardPrerequisite = Readonly<{ contractId: ContractId; state: ContractAfterEdge["state"] | "unknown" }>;
@@ -403,32 +391,10 @@ export type ContractBoardRow = ContractSummary &
   Readonly<{ unmetGates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
 
 function unmetBoardGates(state: ContractState, document: ReturnType<typeof documentFor>): readonly BoardGate[] {
-  const indexes = verificationPositions(document);
-  return gateReports(state).reports.flatMap(({ gate, satisfied, requirements }) => {
-    if (satisfied) return [];
-    const unmet = requirements.flatMap(({ requirement, current }): readonly BoardRequirement[] => {
-      if (current.kind === "attested" && current.verdict === "satisfied") return [];
-      const index = gate === "verified" ? indexes.get(requirement) : undefined;
-      const coordinate = { requirement, ...(index === undefined ? {} : { index }) };
-      switch (current.kind) {
-        case "attested":
-          return [{ ...coordinate, state: "unsatisfied" }];
-        case "missing":
-          return [{ ...coordinate, state: "missing" }];
-        case "applicability-pending":
-          return [{ ...coordinate, state: current.kind, priorVerdict: current.priorVerdict }];
-        case "stale":
-          return [
-            {
-              ...coordinate,
-              state: current.kind,
-              priorVerdict: current.priorVerdict,
-              ...(current.reason === undefined ? {} : { staleReason: current.reason.kind }),
-            },
-          ];
-      }
-    });
-    return [{ gate, requirementCount: requirements.length, unmet }];
+  const positions = verificationPositions(document?.verification);
+  return gateReports(state).reports.flatMap((report) => {
+    const unmet = compactUnmetRequirements(report, positions);
+    return unmet.length === 0 ? [] : [{ gate: report.gate, requirementCount: report.requirements.length, unmet }];
   });
 }
 

@@ -196,15 +196,17 @@ retry remains distinct from failure. Verification testimony admission has its
 own judgment: refusal or cancellation is a failure to finish recording, and
 retry remains retryable regardless of the executed check's verdict.
 The addressed result carries the native placement judgment without
-reinterpreting it. Dependent continuation retains the stop's kind and any
-supplied diagnostic rather than repeating its placement detail. A stop belongs to the work it prevented;
+reinterpreting it. Dependent stops retain their kind, diagnostics, and the
+unmet requirements or prerequisites they actually found. A stop belongs to the work it prevented;
 an independent failure after a confirmed claim is an issue, not another
 placement conclusion. Successful placement retains the destination and before
 and after movement. A Contract destination is named as a Contract, not a branch or private
 reference. Newly confirmed placement may include a compact plain-text diffstat; known emptiness and unavailability remain distinct. Presentation failure is optional diagnostic evidence and cannot reverse placement. Known movement survives later presentation failure. Unmet gates and
 prerequisites retain their ordered actionable identities and distinguish
-missing, stale, and unsatisfied testimony; already satisfied evidence need not
-be repeated. Consumers never recompute currentness or eligibility.
+missing, stale, current unsatisfied, and applicability-pending testimony;
+already satisfied evidence need not be repeated. Verification positions belong
+to the terms judged by that attempt. Consumers never recompute currentness or
+eligibility.
 
 Explicit verify reports the captured snapshot once and accounts for every
 selected check that ran or stopped. Its invocation verdict summarizes the
@@ -221,15 +223,24 @@ A selected success alone does not establish whole-gate satisfaction. Ordinary
 completion can place only an already-delivered Contract whose current
 prerequisites and gates pass.
 
-A continuation reports every dependent actually attempted, identifying claimed
-dependents alongside independent semantic, physical, or operational stops.
+A continuation distinguishes confirmed dependent claims, attempted stops, and
+undelivered dependents observed with all direct prerequisites now satisfied.
+The latter are observations, not attempts, and may be the only downstream fact.
+An attempt's fresh judgment takes precedence over discovery. A gate-only stop
+acknowledges satisfied prerequisites without implying that gates passed or that
+placement is guaranteed. Unmet prerequisites or operational uncertainty never
+establish an unlock. This evidence describes the invocation's observation, not
+exclusive causation or when implementation may start.
+
 Ordinary continuation does not repeat each child's complete movement receipt;
 that detail remains available from the addressed child. Exceptional invocation
-evidence preserves consequential movements already confirmed before failure.
-A discovery or traversal stop outside a dependent attempt is an invocation
-issue, not a dependent result. It preserves any earlier dependent results and
-confirmed effects. Dependent ownership is explicit and never substitutes a
-dependent's identity for the addressed Contract.
+evidence preserves consequential movements and native stops already confirmed
+before failure. A dependent operational or retry stop also contributes to the
+invocation's aggregate diagnostics without turning its leading admission into
+a refusal. A discovery or traversal stop outside a dependent attempt is an
+invocation issue, not a dependent result; an interrupted walk supplies no
+conclusion for unvisited dependents. Dependent ownership is explicit and never
+substitutes a dependent's identity for the addressed Contract.
 
 A normal integration conflict refuses without admission. Explicit conflict
 materialization instead concludes as incomplete and hands off the appointed worktree, captured handoff

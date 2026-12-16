@@ -1,7 +1,8 @@
 import { isKeiyakuError } from "../../errors.js";
+import type { ContinuationReport } from "../../library/continuation.js";
 import type { PartialOutcomeEnvelope } from "../../library/outcome.js";
 import type { VerbCompletion, VerbDisposition, VerbInput, VerbOutput } from "../../library/keiyaku-verbs.js";
-import { failureReceipt, type FailureReceipt } from "../../library/outcome.js";
+import { continuationErrors, failureReceipt, type FailureReceipt } from "../../library/outcome.js";
 import type { RepoReconcileReport } from "../../library/reconcile.js";
 import {
   admissionLines,
@@ -15,7 +16,7 @@ import {
   payload,
   placementLines,
   reasonLines,
-  reasonWords,
+  unblockedGateLines,
 } from "./receipt.js";
 import { callLines, refusalRecoveryLines } from "./refusal.js";
 import { displayGitId, receiptAbbreviations, shortBranchRef, type GitAbbreviations } from "./contract-observation.js";
@@ -131,8 +132,22 @@ function reachedLines(head: HeadInput & { value: ContractEvidence }, showAdmissi
   const { value, operation, input, ids } = head;
   const lines: string[] = [];
   if (operation === "bind" && "worktreePath" in value) fact(lines, "worktree", value.worktreePath);
-  if ("admitted" in value) for (const admission of value.admitted ?? []) lines.push(...admissionLines(admission, ids));
-  else if (showAdmission && value.kind === "accepted") lines.push(`  admitted  ${operation}`);
+  if ("admitted" in value) {
+    const dependentClaims = new Set(
+      value.effects?.flatMap((effect) =>
+        "placed" in effect && effect.contractId !== undefined ? [effect.contractId] : [],
+      ),
+    );
+    for (const admission of value.admitted ?? []) {
+      if (
+        admission.kind === "claimed" &&
+        admission.contractId !== undefined &&
+        dependentClaims.has(admission.contractId)
+      )
+        continue;
+      lines.push(...admissionLines(admission, ids));
+    }
+  } else if (showAdmission && value.kind === "accepted") lines.push(`  admitted  ${operation}`);
   if (operation === "deliver" && value.kind === "accepted" && !("admission" in value) && "message" in input)
     payload(lines, "note", input.message);
   if (operation === "abandon" && value.kind === "accepted" && "note" in input) payload(lines, "note", input.note);
@@ -147,20 +162,42 @@ function dirtyLines(changes: Extract<VerbOutput<"review">, { kind: "accepted" }>
   return lines;
 }
 
-function resultEvidenceLines(value: ContractEvidence, checks: string | undefined, ids: GitAbbreviations): string[] {
+function continuationLines(
+  continuation: ContinuationReport | undefined,
+  claimed: readonly string[],
+  ids: GitAbbreviations,
+) {
+  const stopped: string[] = [];
+  const unblocked: string[] = [];
+  for (const { contractId, ...stop } of continuation?.stopped ?? []) {
+    if (stop.reason === "gates-unsatisfied")
+      unblocked.push(...unblockedGateLines(contractId, stop.unmet, stop.diagnostic));
+    else stopped.push(`  dependent  ${contractId}`, ...placementLines({ placed: false, ...stop }, ids));
+  }
+  for (const contractId of continuation?.undelivered ?? []) unblocked.push(`    ○ ${contractId} · undelivered`);
+  return {
+    stopped,
+    groups: [
+      ...(claimed.length === 0 ? [] : ["", "  Automatically placed", ...claimed]),
+      ...(unblocked.length === 0 ? [] : ["", "  Unblocked", ...unblocked]),
+    ],
+  };
+}
+
+function resultEvidence(value: ContractEvidence, checks: string | undefined, ids: GitAbbreviations) {
   const lines: string[] = [];
+  const continuation: ContinuationReport | undefined = "continuation" in value ? value.continuation : undefined;
+  const claimed = continuation?.claimed?.map((contractId) => `    ✓ ${contractId}`) ?? [];
   if ("checks" in value && checks === undefined) lines.push(...checkLines(value.checks ?? [], ids));
   if ("placement" in value && value.placement !== undefined) lines.push(...placementLines(value.placement, ids));
-  if ("effects" in value) for (const effect of value.effects ?? []) lines.push(...effectLines(effect, ids));
-  const continuation = "continuation" in value ? value.continuation : undefined;
-  for (const contract of continuation?.claimed ?? []) fact(lines, "dependent placed", contract);
-  for (const dependent of continuation?.stopped ?? [])
-    lines.push(
-      `  dependent  ${dependent.contractId}`,
-      `  not placed · ${reasonWords(dependent.reason)}`,
-      ...(dependent.diagnostic === undefined ? [] : diagnosticLines(dependent.diagnostic)),
-    );
-  return lines;
+  if ("effects" in value)
+    for (const effect of value.effects ?? []) {
+      if ("placed" in effect && effect.contractId !== undefined)
+        claimed.push(`    ✓ ${effect.contractId}`, ...placementLines(effect, ids).map((line) => `    ${line}`));
+      else lines.push(...effectLines(effect, ids));
+    }
+  const { stopped, groups } = continuationLines(continuation, claimed, ids);
+  return { lines: [...lines, ...stopped], groups, continuation };
 }
 
 function overlapLines(value: ContractEvidence): string[] {
@@ -265,16 +302,23 @@ function worldLines(
 
 function contractLines(receipt: HeadInput & { value: ContractEvidence }, context: ContractRenderContext): string[] {
   const { value, disposition, checks, ids } = receipt;
+  const evidence = resultEvidence(value, checks, ids);
   return [
     ...reachedLines(receipt, disposition !== "accepted"),
-    ...resultEvidenceLines(value, checks, ids),
+    ...evidence.lines,
     ...overlapLines(value),
     ...diffLines(value),
     ...("target" in value && typeof value.target === "object" ? previewTargetLines(value.target, ids) : []),
     ...conclusionLines(value, ids),
-    ...("warnings" in value || "errors" in value ? diagnosticReceipts(value) : []),
+    ...("warnings" in value || "errors" in value
+      ? diagnosticReceipts(
+          value,
+          continuationErrors(evidence.continuation).map(({ diagnostic }) => diagnostic),
+        )
+      : []),
     ...recoveryLines("recoverySnapshots" in value ? value.recoverySnapshots : undefined),
     ...contractRecoveryLines(receipt, context),
+    ...evidence.groups,
   ];
 }
 

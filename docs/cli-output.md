@@ -36,8 +36,8 @@ invocation can still retain admitted work and landed movement. Rendering never
 judges eligibility, currentness, severity, or completion again.
 
 One sparse composition selects workspace and target, semantic term changes,
-chapter, candidate and integration identities, checks, placement, attempted
-dependents, overlap observations, issues, and recovery coordinates in that order,
+chapter, candidate and integration identities, checks, placement, dependent
+stops, overlap observations, issues, and recovery coordinates in that order,
 omitting absent collections. Contract-family paths stay complete regardless of
 terminal width; Git identities and refs use the shared short display. Placement
 names its destination and before/after movement before its native conclusion;
@@ -52,6 +52,17 @@ individual declaration position, verdict or execution stop, admission
 conclusion and retained scratch. Execution without recording, admitted
 testimony, reused testimony, and stopped recording remain distinct; delivery
 and review never imply a check ran.
+
+Placement receipts append separate, nonempty groups for confirmed dependent
+claims and unblocked dependents, in that order. The latter distinguishes an
+observed undelivered dependent from one whose attempted placement found only
+unmet gates. It names the actual requirement evidence and distinguishes a
+current negative verdict from pending work. Fresh prerequisite refusals and
+physical or operational stops remain outside those groups, with their native
+evidence. A confirmed dependent movement conveys the claim without repeating
+its admission; a stop's diagnostic stays with that stop rather than being
+repeated from the result's aggregate errors. Neither group
+recommends an action or implies readiness beyond what was observed.
 
 Stops and issues share native kinds as words and present labeled coordinates,
 reasons and the complete supplied diagnostics. Receipt rendering does not

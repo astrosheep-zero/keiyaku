@@ -53,7 +53,10 @@ type IdenticalTarget = Readonly<{
 }>;
 
 type PlacedAdmission = AcceptedAdmission & Readonly<{ placement: Placed }>;
-type PlacementDecision = Exclude<ProtocolResult<PlacementRefusal | TargetPlacementRefusal>, AcceptedAdmission>;
+type ObservedPlacementRefusal =
+  | Exclude<PlacementRefusal | TargetPlacementRefusal, { kind: "gates-unsatisfied" }>
+  | (Extract<PlacementRefusal, { kind: "gates-unsatisfied" }> & Readonly<{ document: string }>);
+type PlacementDecision = Exclude<ProtocolResult<ObservedPlacementRefusal>, AcceptedAdmission>;
 export type PlacementProtocolResult =
   | PlacementDecision
   | PlacedAdmission
@@ -119,11 +122,7 @@ export function confirmPlacement(progress: ProtocolProgress, state: ContractStat
 async function runPlacement(input: PlacementAdmissionInput): Promise<PlacementProtocolResult> {
   const { repository, channel, target, placement, progress } = input;
   const { contractId } = placement;
-  const result = await runBoundedAttempts<
-    undefined,
-    PlacedAdmission | TargetMovedStop,
-    PlacementRefusal | TargetPlacementRefusal
-  >(
+  const result = await runBoundedAttempts<undefined, PlacedAdmission | TargetMovedStop, ObservedPlacementRefusal>(
     mintAttempts({ entryCount: 1 }),
     async () => ({ kind: "prepared", prepared: undefined }),
     async (_, attempt) =>
@@ -144,7 +143,12 @@ async function runPlacement(input: PlacementAdmissionInput): Promise<PlacementPr
           });
           if (decision.kind === "refused") {
             const { refusal } = decision;
-            return refusal.kind === "target-moved" ? refusal : { kind: "refused", refusal };
+            if (refusal.kind === "target-moved") return refusal;
+            if (refusal.kind === "gates-unsatisfied") {
+              if (state === null) throw new Error("gate refusal requires the observed Contract");
+              return { kind: "refused", refusal: { ...refusal, document: state.terms.document.bytes } };
+            }
+            return { kind: "refused", refusal };
           }
           const { offer } = decision;
           const admitted = await admitDecidedOffer({

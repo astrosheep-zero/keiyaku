@@ -24,7 +24,7 @@ const bindSchema = verbs.bind.normal
   .readonly();
 const verifyShape = verbs.verify.normal.unwrap();
 const verifySchema = verifyShape
-  .pick({ kind: true, contractId: true, verdict: true })
+  .pick({ kind: true, contractId: true, verdict: true, continuation: true })
   .extend({
     placed: z.boolean().exactOptional(),
     reason: z.string().exactOptional(),
@@ -142,7 +142,6 @@ const snapshotLines = (snapshots: z.output<typeof verbs.bind.normal>["recoverySn
 
 type VerifyInput = z.output<typeof verbs.verify.normal>;
 type Placement = NonNullable<VerifyInput["placement"]>;
-type Continuation = NonNullable<VerifyInput["continuation"]>;
 type Unmet = NonNullable<Extract<Placement, { placed: false }>["unmet"]>[number];
 
 const unmetText = (item: Unmet) =>
@@ -162,13 +161,6 @@ const placementDetail = (placement: Placement | undefined) => {
     ...field("observed", shortHash(placement.observed)),
   ];
 };
-const continuationDetail = (continuation: Continuation | undefined) => [
-  ...(continuation?.claimed?.map((id) => `claimed: ${id}`) ?? []),
-  ...(continuation?.stopped?.map(
-    (stop) =>
-      `stopped ${stop.contractId}: ${stop.reason}${stop.diagnostic === undefined ? "" : ` - ${stop.diagnostic}`}`,
-  ) ?? []),
-];
 const checkText = (check: VerifyInput["checks"][number]) =>
   `#${check.index} (${shortRequirement(check.requirement)}): ${check.status} (${check.admission})${check.retainedPath === undefined ? "" : ` - retained: ${check.retainedPath}`}${check.summary === undefined ? "" : ` - ${check.summary}`}`;
 
@@ -192,7 +184,7 @@ function formatBind(input: z.output<typeof verbs.bind.normal>) {
 }
 
 function formatVerify(input: VerifyInput) {
-  const { kind, contractId, verdict, checks, placement } = input;
+  const { kind, contractId, verdict, checks, placement, continuation } = input;
   const unplaced = placement?.placed === false ? placement : undefined;
   return {
     kind,
@@ -205,9 +197,9 @@ function formatVerify(input: VerifyInput) {
       ? {}
       : { blockedBy: unplaced.blockedBy.map((item) => `${item.contractId}: ${item.state}`) }),
     checks: checks.map(checkText),
+    ...(continuation === undefined ? {} : { continuation }),
     ...presentDetail([
       ...placementDetail(placement),
-      ...continuationDetail(input.continuation),
       ...(snapshotLines(input.recoverySnapshots) ?? []),
       ...(input.warnings?.map((warning) => `warning: ${warning}`) ?? []),
     ]),

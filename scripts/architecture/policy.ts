@@ -305,7 +305,9 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         any("protocol/deliver.ts", ["prepareDelivery", "deliveryIntegrationSnapshots"]),
         any("verification/declaration.ts", ["VERIFIED", "verificationRequirement"]),
         types("protocol/deliver.ts", ["MechanicalPreparationRefusal"]),
-        any("protocol/completion.ts", ["compactScope", "unmetGateProblems", "CompactScope", "RequirementProblem"]),
+        any("protocol/completion.ts", ["compactScope", "CompactScope"]),
+        runtime("protocol/result-leaves.ts", ["unmetGateProblems"]),
+        types("protocol/result-leaves.ts", ["RequirementProblem"]),
         any("workspace-place.ts"),
       ],
     },
@@ -313,7 +315,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       source: "protocol/completion.ts",
       allow: protocolOwner.allow,
       deny: [
-        ...protocolOwner.deny.filter((rule) => rule.target !== "core/facts/gate.ts"),
+        ...protocolOwner.deny,
         runtime("verification/execution.ts"),
         runtime("protocol/verify.ts", ["verifyOperation"]),
       ],
@@ -333,6 +335,15 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       ],
     },
     {
+      source: "protocol/result-leaves.ts",
+      allow: [
+        types("core/facts/gate.ts", ["GateReport"]),
+        any("core/facts/types.ts", ["gate", "requirementId", "ChangeId", "DeliverData", "RequirementId", "SnapshotId"]),
+        runtime("git/identity.ts", ["changeIdSchema", "snapshotIdSchema"]),
+        runtime("verification/declaration.ts", ["VERIFIED"]),
+      ],
+    },
+    {
       source: "protocol/read/**",
       allow: [
         runtime("errors.ts", ["errorCategory"]),
@@ -342,6 +353,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         any("git/**"),
         any("protocol/read/**"),
         runtime("protocol/result-leaves.ts", [
+          "compactUnmetRequirements",
           "contractTargetSchema",
           "gateCurrentSchema",
           "gateReportSchema",
@@ -349,7 +361,8 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
           "gateStaleReasonSchema",
           "requirementReportSchema",
         ]),
-        any("verification/declaration.ts", ["verificationRequirement"]),
+        types("protocol/result-leaves.ts", ["CompactUnmetRequirement"]),
+        runtime("verification/declaration.ts", ["verificationPositions"]),
         any("workspace-place.ts"),
       ],
     },
@@ -451,7 +464,12 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     })),
     {
       source: "library/continuation.ts",
-      allow: [...libraryOwner.allow, any("protocol/completion.ts"), any("protocol/progress.ts")],
+      allow: [
+        ...libraryOwner.allow,
+        any("protocol/completion.ts"),
+        any("protocol/progress.ts"),
+        runtime("protocol/result-leaves.ts", ["unmetRequirementsSchema"]),
+      ],
       deny: libraryOwner.deny,
     },
     {
@@ -969,7 +987,8 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         runtime("history.ts", ["canonicalDecimalSchema"]),
         runtime("core/facts/types.ts", ["targetName", "contractId"]),
         types("core/facts/gate.ts", ["GateStaleReason"]),
-        types("protocol/completion.ts", ["PlacementReceipt", "RequirementProblem"]),
+        types("protocol/completion.ts", ["PlacementReceipt"]),
+        types("protocol/result-leaves.ts", ["RequirementProblem"]),
         types("protocol/verify.ts", ["VerificationCheck"]),
         any("akuma/**"),
         any("cli/**"),

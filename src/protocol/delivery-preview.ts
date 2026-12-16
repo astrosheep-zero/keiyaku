@@ -18,7 +18,9 @@ import { observeTargetLag, type ContractTargetLag } from "../git/workspace.js";
 import { readManagedWorktreeAppointment } from "../workspace-place.js";
 import { deliveryIntegrationSnapshots, prepareDelivery } from "./deliver.js";
 import type { MechanicalPreparationRefusal } from "./deliver.js";
-import { compactScope, unmetGateProblems, type CompactScope, type RequirementProblem } from "./completion.js";
+import { compactScope, type CompactScope } from "./completion.js";
+import { unmetGateProblems } from "./result-leaves.js";
+import type { RequirementProblem } from "./result-leaves.js";
 import type { DocumentDerivation, RepositoryScope } from "./operations.js";
 
 type PlaceableTarget = Readonly<{

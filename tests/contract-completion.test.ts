@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import test, { describe } from "node:test";
 import { Keis, Settings } from "../src/index.js";
-import { cachedRepoAt } from "./support/git.js";
+import { cachedRepoAt, waitForFile, withGitShim } from "./support/git.js";
 import { commitCandidate, document, managedCandidate, repositoryWithMain, present, accepted } from "./support/library-verbs.js";
 
 // Each case owns a separate repository and scoped fault injection, never a process-wide mock.
@@ -109,7 +109,7 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     assert.equal(history.kind, "contract");
     assert.equal(history.events.at(-1)?.kind, "reintegrated");
     assert.deepEqual(reviewed.placement, { placed: false, reason: "gates-unsatisfied", unmet: [{
-      gate: "verified", requirement: check.requirement, state: "stale",
+      gate: "verified", requirement: check.requirement, state: "stale", index: 1,
       staleReason: "snapshot-changed",
     }] });
   });
@@ -160,5 +160,134 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     const history = await child.kei.history();
     assert.equal(history.kind, "contract");
     assert.equal(history.events.at(-1)?.kind, "attestation");
+  });
+
+  test("review-triggered fan-in attempts a delivered child once and excludes work with another active prerequisite", async () => {
+    const repository = repositoryWithMain();
+    const upstream = await managedCandidate(repository, ["reviewed"]);
+    const contracts = Keis.of(await cachedRepoAt(repository.path));
+    const bind = async (title: string, after: readonly (typeof upstream.id)[], gates: string[] = [], terms = document()) =>
+      accepted(await contracts.bind({ terms: terms.replace("# Library verbs", `# ${title}`), target: null, after, gates }));
+    accepted(await upstream.contract.deliver());
+    const left = await bind("Left branch", [upstream.id]);
+    const right = await bind("Right branch", [upstream.id]);
+    const shared = await bind("Shared descendant", [left.contractId, right.contractId], ["reviewed", "verified"],
+      document(":\n~~~\n\n~~~bash timeout=5m\n:\n~~~\n\n~~~bash timeout=5m\nfalse"));
+    const remaining = await bind("Remaining prerequisite", []);
+    const stillBlocked = await bind("Still blocked", [upstream.id, remaining.contractId]);
+    for (const candidate of [left, right, shared, stillBlocked]) {
+      commitCandidate(repository, candidate.worktreePath!);
+      accepted(await candidate.kei.deliver());
+    }
+    const before = present(await stillBlocked.kei.state()).head;
+    const starts: string[] = [];
+    const checked: string[] = [];
+    const result = accepted(await upstream.contract.review({ verdict: "satisfied", summary: "Upstream ready" }, {
+      observe(event) {
+        if (event.kind === "stage" && event.stage === "placement" && event.state === "started") starts.push(event.contractId);
+        if (event.kind === "verification") checked.push(event.contractId);
+      },
+    }));
+    assert.ok(result.placement?.placed);
+    assert.deepEqual(result.continuation?.claimed, [left.contractId, right.contractId]);
+    assert.deepEqual(result.continuation?.stopped?.map((stop) => {
+      assert.ok(stop.reason === "gates-unsatisfied", stop.reason);
+      return { id: stop.contractId, unmet: stop.unmet.map(({ gate, state, index }) => [gate, state, index]) };
+    }), [{ id: shared.contractId, unmet: [["reviewed", "missing", undefined], ["verified", "missing", 1], ["verified", "missing", 3]] }]);
+    assert.deepEqual(starts, [upstream.id, left.contractId, right.contractId, shared.contractId]);
+    assert.deepEqual(checked, []);
+    assert.equal(result.continuation?.undelivered, undefined);
+    assert.equal(present(await stillBlocked.kei.state()).head, before);
+  });
+
+  test("verify reports an undelivered-only unlock without attempting either undelivered row", async () => {
+    const repository = repositoryWithMain();
+    const contracts = Keis.of(await cachedRepoAt(repository.path));
+    const parent = accepted(await contracts.bind({ terms: document(":"), target: null, gates: ["verified"] }));
+    const other = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
+    const ready = accepted(await contracts.bind({ terms: document(), target: null, after: [parent.contractId], gates: [] }));
+    const waiting = accepted(await contracts.bind({ terms: document(), target: null, after: [parent.contractId, other.contractId], gates: [] }));
+    const readyBefore = present(await ready.kei.state()).head;
+    const waitingBefore = present(await waiting.kei.state()).head;
+    commitCandidate(repository, parent.worktreePath!);
+    accepted(await parent.kei.deliver());
+
+    const attempts: string[] = [];
+    const verified = accepted(await parent.kei.verify(undefined, {
+      observe(event) {
+        if (event.kind === "stage" && event.stage === "placement" && event.state === "started") attempts.push(event.contractId);
+      },
+    }));
+    assert.ok(verified.placement?.placed);
+    assert.deepEqual(verified.continuation, { undelivered: [ready.contractId] });
+    assert.deepEqual(attempts, [parent.contractId]);
+    assert.equal(present(await ready.kei.state()).head, readyBefore);
+    assert.equal(present(await waiting.kei.state()).head, waitingBefore);
+  });
+
+  test("a prerequisite added after discovery was pinned is reported from the fresh refusal", async () => {
+    const repository = repositoryWithMain();
+    const contracts = Keis.of(await cachedRepoAt(repository.path));
+    const upstream = await managedCandidate(repository);
+    const dependent = accepted(await contracts.bind({ terms: document(), target: null, after: [upstream.id], gates: [] }));
+    const added = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
+    commitCandidate(repository, dependent.worktreePath!);
+    accepted(await dependent.kei.deliver());
+
+    const armed = join(repository.path, ".git", "pause-discovery");
+    const pinned = `${armed}-pinned`;
+    const release = `${armed}-release`;
+    await withGitShim([
+      'if [ "$1 $2 $3 $4" = "ls-tree -z -r -t" ] && [ -e "$ARMED" ] && [ ! -e "$PINNED" ]; then',
+      '  touch "$PINNED"',
+      '  i=0; while [ ! -e "$RELEASE" ]; do i=$((i + 1)); [ "$i" -lt 1500 ] || exit 1; sleep 0.01; done',
+      'fi',
+      'exec "$KEIYAKU_REAL_GIT" "$@"',
+    ].join("\n"), { ARMED: armed, PINNED: pinned, RELEASE: release }, async (gitPath) => {
+      const parent = Keis.of(await cachedRepoAt(repository.path, gitPath)).kei(upstream.id);
+      const landing = parent.deliver(undefined, {
+        observe(event) {
+          if (event.kind === "stage" && event.stage === "continuation" && event.state === "started") writeFileSync(armed, "");
+        },
+      });
+      void landing.catch(() => undefined);
+      try {
+        await waitForFile(pinned, 5000);
+        accepted(await dependent.kei.amend({ after: [upstream.id, added.contractId] }));
+      } finally {
+        writeFileSync(release, "");
+        await landing.catch(() => undefined);
+      }
+      const result = accepted(await landing);
+      assert.ok(result.placement?.placed);
+      assert.deepEqual(result.continuation, { stopped: [{
+        contractId: dependent.contractId, reason: "prerequisites-unsatisfied",
+        blockedBy: [{ contractId: added.contractId, state: "active" }],
+      }] });
+      assert.equal(result.errors, undefined);
+      assert.equal(present(await dependent.kei.state()).terminal, null);
+    });
+  });
+
+  test("cancelling after a dependent claim retains that claim without reporting unvisited downstream work", async () => {
+    const repository = repositoryWithMain();
+    const contracts = Keis.of(await cachedRepoAt(repository.path));
+    const upstream = await managedCandidate(repository);
+    const child = accepted(await contracts.bind({ terms: document(), target: null, after: [upstream.id], gates: [] }));
+    const downstream = accepted(await contracts.bind({ terms: document(), target: null, after: [child.contractId], gates: [] }));
+    commitCandidate(repository, child.worktreePath!);
+    accepted(await child.kei.deliver());
+    const controller = new AbortController();
+    const result = accepted(await upstream.contract.deliver({ signal: controller.signal }, {
+      observe(event) {
+        if (event.kind === "stage" && event.stage === "placement" && event.state === "finished" && event.contractId === child.contractId)
+          controller.abort(new Error("stop after child placed"));
+      },
+    }));
+    assert.ok(result.placement?.placed);
+    assert.deepEqual(result.continuation, { claimed: [child.contractId] });
+    assert.ok(result.errors?.some((error) => error.includes("stop after child placed")));
+    assert.equal(present(await child.kei.state()).terminal?.kind, "claimed");
+    assert.equal(present(await downstream.kei.state()).delivery, null);
   });
 });

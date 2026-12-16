@@ -3,6 +3,9 @@ import test from "node:test";
 import { contractId, changeId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
 import { KeiyakuError } from "../src/index.js";
 import { classifyVerb, type VerbOutput } from "../src/library/keiyaku-verbs.js";
+import { InvocationAccumulator } from "../src/library/invocation.js";
+import { modelToolOutput } from "../src/library/model-tools.js";
+import { failureReceipt, project, withOutcomeReceipt } from "../src/library/outcome.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { contractWaitMemberText } from "../src/cli/render/contract-wait.js";
 import { placementLines, effectLines } from "../src/cli/render/receipt.js";
@@ -119,13 +122,88 @@ test("failed delivery keeps independent admitted work, placed movement and depen
     continuation: { stopped: [{ contractId: contractId("kei/dependent"), reason: "failed", diagnostic: "dependent Git failed" }] },
     warnings: ["target-checkout-retained: /tmp/target: refs/heads/main: checkout cannot follow"],
   };
-  const text = renderVerb("deliver", { selector: id }, { kind: "returned", value }, context);
+  const result = project(new InvocationAccumulator().snapshot(), value);
+  assert.ok(result.kind === "returned");
+  const text = renderVerb("deliver", { selector: id }, { kind: "returned", value: result.outcome }, context);
   assert.equal(text.split("\n")[0], `× deliver failed  ${id}`);
   assert.ok(text.includes("  admitted  deliver"));
   assert.ok(text.includes("  placed -> main (ddddddd..bbbbbbb)"));
   assert.match(text, /dependent  kei\/dependent\n  not placed · failed\n  diagnostic\n  dependent Git failed/u);
+  assert.equal(text.split("dependent Git failed").length, 2);
   assert.ok(text.includes("checkout cannot follow"));
-  assert.equal(JSON.parse(JSON.stringify(value)).placement.placed, true);
+  const json = JSON.parse(JSON.stringify(result.outcome));
+  assert.equal(json.placement.placed, true);
+  assert.deepEqual(json.errors, ["kei/dependent: failed: dependent Git failed"]);
+});
+
+test("an exceptional receipt retains confirmed dependent movement and both native refusal variants", () => {
+  const child = contractId("kei/placed-child");
+  const gated = contractId("kei/gated-child");
+  const blocked = contractId("kei/blocked-child");
+  const need = contractId("kei/added-prerequisite");
+  const after = snapshotId("b".repeat(40));
+  const accumulator = new InvocationAccumulator();
+  accumulator.recordCompletion(child, { after });
+  const unmet = [{ gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "missing" as const }];
+  accumulator.recordCandidate(gated, { placed: false, reason: "gates-unsatisfied", unmet });
+  const blockedBy = [{ contractId: need, state: "active" as const }];
+  const failed = new KeiyakuError("internal", "downstream observation stopped", {
+    outcome: { kind: "contract", contractId: id, admitted: [{ kind: "claimed", contractId: child }] },
+  });
+  const error = withOutcomeReceipt(failed, {
+    kind: "contract", contractId: blocked,
+    placement: { placed: false, reason: "prerequisites-unsatisfied", blockedBy, diagnostic: "prerequisites changed" },
+  });
+  const result = project(accumulator.snapshot(), { kind: "failed", contract: id, error });
+  assert.ok(result.kind === "failed");
+  const { outcome } = failureReceipt(result.error, "deliver");
+  assert.deepEqual(JSON.parse(JSON.stringify(outcome)).continuation, { stopped: [
+    { contractId: blocked, reason: "prerequisites-unsatisfied", blockedBy, diagnostic: "prerequisites changed" },
+    { contractId: gated, reason: "gates-unsatisfied", unmet },
+  ] });
+  const text = renderVerb("deliver", { selector: id }, { kind: "threw", error: result.error }, context);
+  assert.match(text, /deliver failed.*\n[\s\S]*downstream observation stopped/u);
+  assert.ok(text.includes(`dependent  ${blocked}\n  not placed · blocked by ${need} (active)\n  diagnostic\n  prerequisites changed`));
+  assert.ok(text.includes(`Automatically placed\n    ✓ ${child}\n      placed (bbbbbbb)`));
+  assert.ok(text.includes(`Unblocked\n    ⧗ ${gated} · awaiting review`));
+  for (const dependent of [child, gated, blocked]) assert.equal(text.split(dependent).length, 2);
+});
+
+test("stop-only verification failures and retries keep native and transport dispositions", () => {
+  const child = contractId("kei/child");
+  const snapshot = snapshotId("a".repeat(40));
+  const diagnostic = "dependent publication stopped";
+  for (const [reason, disposition] of [["retry", "retryable"], ["execution-stopped", "failed"]] as const) {
+    const stop = { contractId: child, reason, diagnostic };
+    const value = {
+      kind: "accepted", contractId: id, snapshot, verdict: "unsatisfied",
+      checks: [{ index: 1, requirement: "check", status: "unsatisfied", admission: "admitted", summary: "check failed" }],
+      continuation: { stopped: [stop] },
+    } as const satisfies VerbOutput<"verify">;
+    assert.equal(classifyVerb("verify", { kind: "returned", value }), disposition);
+    const accumulator = new InvocationAccumulator();
+    const result = project(accumulator.snapshot(), value);
+    assert.ok(result.kind === "returned");
+    const json = JSON.parse(JSON.stringify(result.outcome));
+    assert.deepEqual(json.errors, [`${child}: ${reason}: ${diagnostic}`]);
+    assert.equal(json.retryable, reason === "retry" ? true : undefined);
+    assert.equal(classifyVerb("verify", { kind: "returned", value: result.outcome }), disposition);
+    assert.deepEqual(modelToolOutput("verify", { kind: "returned", value: result.outcome }, disposition), { isError: true });
+
+    accumulator.recordCandidate(child, { placed: false, reason, diagnostic });
+    const failed = project(accumulator.snapshot(), { kind: "failed", contract: id, error: new Error("observation failed") });
+    assert.ok(failed.kind === "failed");
+    const completion = { kind: "threw", error: failed.error } as const;
+    const failure = failureReceipt(failed.error, "verify");
+    assert.equal(failure.disposition, "failed");
+    assert.ok(failure.outcome?.kind === "contract");
+    assert.deepEqual(failure.outcome.errors, json.errors);
+    assert.equal(failure.outcome.retryable, json.retryable);
+    assert.deepEqual(failure.outcome.continuation, { stopped: [stop] });
+    assert.deepEqual(modelToolOutput("verify", completion, failure.disposition), { isError: true });
+    const text = renderVerb("verify", { selector: id }, completion, context);
+    assert.equal(text.split(diagnostic).length, 2);
+  }
 });
 
 test("recovery snapshots remain copyable and abandon refusal does not print the note", () => {

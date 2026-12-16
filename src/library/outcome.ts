@@ -75,6 +75,16 @@ type ContractConclusion = Diagnostics &
     continuation?: ContinuationReport;
   }>;
 
+/** The same dependent failure evidence feeds aggregate SDK diagnostics and receipt text. */
+export function continuationErrors(continuation: ContinuationReport | undefined) {
+  return (continuation?.stopped ?? []).flatMap(({ contractId, reason, diagnostic }) => {
+    const outcome = placementOutcome(reason);
+    return outcome === "benign"
+      ? []
+      : [{ outcome, diagnostic: [contractId, reason, diagnostic].filter(Boolean).join(": ") }];
+  });
+}
+
 function trailingDiagnostics(result: ContractConclusion): Diagnostics {
   const errors: string[] = [];
   let retryable = true;
@@ -98,11 +108,7 @@ function trailingDiagnostics(result: ContractConclusion): Diagnostics {
         `check #${check.index} admission: ${check.admission.kind}${"diagnostic" in check.admission ? `: ${check.admission.diagnostic}` : ""}`,
       );
   }
-  for (const dependent of result.continuation?.stopped ?? [])
-    add(
-      placementOutcome(dependent.reason),
-      [dependent.contractId, dependent.reason, dependent.diagnostic].filter(Boolean).join(": "),
-    );
+  for (const { outcome, diagnostic } of continuationErrors(result.continuation)) add(outcome, diagnostic);
   return requiredDiagnostics(errors, retryable);
 }
 
@@ -189,7 +195,7 @@ type PartialContractEnvelope = Readonly<{
   contractId?: ContractId;
   admitted?: readonly AdmissionEvidence[];
   placement?: PlacementReceipt;
-  continuation?: ContinuationReport & Readonly<{ claimed?: never }>;
+  continuation?: Pick<ContinuationReport, "stopped">;
   effects?: readonly ScopedEffect[];
   recoverySnapshots?: readonly RecoverySnapshot[];
   snapshot?: SnapshotId;
@@ -442,12 +448,7 @@ function mergePlacementEvidence(
   const placement = previous.placement;
   if (peer !== undefined && placement !== undefined) {
     if (placement.placed) effects.push({ ...placement, contractId: peer });
-    else
-      stopped.push({
-        contractId: peer,
-        reason: placement.reason,
-        ...(placement.diagnostic === undefined ? {} : { diagnostic: placement.diagnostic }),
-      });
+    else stopped.push(compactContinuationStop(peer, placement));
   }
   effects.push(...scopeLeaves(current.effects, current.contractId, addressed));
   stopped.push(...(current.continuation?.stopped ?? []));

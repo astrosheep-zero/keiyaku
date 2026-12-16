@@ -16,8 +16,7 @@ import {
   type JournalEntry,
 } from "../src/core/facts/types.js";
 import { dependencyKeySet } from "../src/core/subject.js";
-import { unmetGateProblems, requirementProblemSchema } from "../src/protocol/completion.js";
-import { gateCurrentSchema } from "../src/protocol/result-leaves.js";
+import { compactUnmetRequirements, gateCurrentSchema, requirementProblemSchema, unmetGateProblems } from "../src/protocol/result-leaves.js";
 import { decidePlacement } from "../src/core/verbs/placement.js";
 import { uniqueEntryUlid } from "./support/journal.js";
 
@@ -154,6 +153,20 @@ test("stale explanations preserve currentness, content precedence, and unknown c
   });
   const unrelated = delivered({ ...old, subject: dependencyKeySet([{ kind: "document", value: documentKey("old-document") }]) });
   assert.deepEqual(gateReports(unrelated).reports[0]!.requirements[0]!.current, { kind: "stale", priorVerdict: "satisfied" });
+});
+
+test("the shared unmet projection keeps board verdicts without copying testimony prose", () => {
+  const old = { ...attestation(first, "unsatisfied"), subject: dependencyKeySet([{ kind: "snapshot", value: snapshotId("previous") }]) };
+  const summary = "Detailed failure evidence for the addressed receipt";
+  const { reports } = gateReports(delivered(old, { ...attestation(second, "unsatisfied"), summary }));
+  assert.deepEqual(compactUnmetRequirements(reports[0]!), [
+    { requirement: first, state: "stale", priorVerdict: "unsatisfied", staleReason: "snapshot-changed" },
+    { requirement: second, state: "unsatisfied" },
+  ]);
+  assert.deepEqual(unmetGateProblems(reports), [
+    { gate: selectedGate, requirement: first, state: "stale", staleReason: "snapshot-changed" },
+    { gate: selectedGate, requirement: second, state: "unsatisfied", summary },
+  ]);
 });
 
 test("pending applicability neither satisfies a gate nor conceals stronger unmet requirements", () => {

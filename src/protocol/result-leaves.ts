@@ -1,6 +1,15 @@
 import { z } from "zod";
-import { gate, requirementId, type ChangeId, type DeliverData, type SnapshotId } from "../core/facts/types.js";
+import {
+  gate,
+  requirementId,
+  type ChangeId,
+  type DeliverData,
+  type RequirementId,
+  type SnapshotId,
+} from "../core/facts/types.js";
+import type { GateReport } from "../core/facts/gate.js";
 import { changeIdSchema, snapshotIdSchema } from "../git/identity.js";
+import { VERIFIED } from "../verification/declaration.js";
 
 export const gateSchema = z.string().transform((value, context) => {
   try {
@@ -60,3 +69,79 @@ export const gateReportSchema = z
     current: z.enum(["missing", "stale", "satisfied", "unsatisfied", "applicability-pending"]),
   })
   .readonly();
+
+export const requirementProblemSchema = z
+  .strictObject({
+    gate: gateSchema,
+    requirement: requirementIdSchema,
+    state: z.enum(["missing", "unsatisfied", "stale", "applicability-pending"]),
+    index: z.number().int().positive().exactOptional(),
+    priorVerdict: verdictSchema.exactOptional(),
+    summary: z.string().exactOptional(),
+    staleReason: z.enum(["snapshot-changed", "candidate-content-changed"]).exactOptional(),
+  })
+  .readonly();
+export type RequirementProblem = z.output<typeof requirementProblemSchema>;
+export const unmetRequirementsSchema = z.array(requirementProblemSchema).min(1).readonly();
+
+type Verdict = z.output<typeof verdictSchema>;
+export type CompactUnmetRequirement = Readonly<
+  { requirement: RequirementId; index?: number } & (
+    | { state: "missing" | "unsatisfied" }
+    | { state: "applicability-pending"; priorVerdict: Verdict }
+    | { state: "stale"; priorVerdict: Verdict; staleReason?: z.output<typeof gateStaleReasonSchema>["kind"] }
+  )
+>;
+type CompactRequirementEvidence = CompactUnmetRequirement & Readonly<{ summary?: string }>;
+
+/** Keep unmet evidence in its judged order. Thin reads omit testimony prose. */
+export function compactUnmetRequirements(
+  report: GateReport,
+  positions?: ReadonlyMap<RequirementId, number>,
+  includeSummary = false,
+): readonly CompactRequirementEvidence[] {
+  if (report.satisfied) return [];
+  return report.requirements.flatMap(({ requirement, current }): CompactRequirementEvidence[] => {
+    const index = report.gate === VERIFIED ? positions?.get(requirement) : undefined;
+    const coordinate = { requirement, ...(index === undefined ? {} : { index }) };
+    switch (current.kind) {
+      case "missing":
+        return [{ ...coordinate, state: current.kind }];
+      case "attested":
+        return current.verdict === "satisfied"
+          ? []
+          : [
+              {
+                ...coordinate,
+                state: "unsatisfied",
+                ...(includeSummary && current.summary !== undefined ? { summary: current.summary } : {}),
+              },
+            ];
+      case "applicability-pending":
+        return [{ ...coordinate, state: current.kind, priorVerdict: current.priorVerdict }];
+      case "stale":
+        return [
+          {
+            ...coordinate,
+            state: current.kind,
+            priorVerdict: current.priorVerdict,
+            ...(current.reason === undefined ? {} : { staleReason: current.reason.kind }),
+          },
+        ];
+    }
+  });
+}
+
+export function unmetGateProblems(
+  reports: readonly GateReport[],
+  positions?: ReadonlyMap<RequirementId, number>,
+): readonly RequirementProblem[] {
+  return reports.flatMap((report) =>
+    compactUnmetRequirements(report, positions, true).map((evidence) => {
+      if (evidence.state !== "stale") return { gate: report.gate, ...evidence };
+      // Placement and preview report stale evidence, not its superseded verdict.
+      const { priorVerdict: _, ...stale } = evidence;
+      return { gate: report.gate, ...stale };
+    }),
+  );
+}

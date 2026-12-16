@@ -2,52 +2,55 @@ import { contractState } from "../core/facts/observation.js";
 import type { ContractId, ContractState } from "../core/facts/types.js";
 import { observeActiveContractWorld, observeContractAt } from "../git/observe.js";
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
-import { completeCandidate, type PlacementStop, type PlacementReceipt } from "../protocol/completion.js";
+import {
+  completeCandidate,
+  unmetPrerequisitesSchema,
+  type PlacementStop,
+  type PlacementReceipt,
+} from "../protocol/completion.js";
 import { executionIssue, isOperationalStop, type ProtocolProgress } from "../protocol/progress.js";
 import type { RepositoryScope } from "../protocol/operations.js";
 import { contractIdSchema } from "../protocol/operations.js";
+import { unmetRequirementsSchema } from "../protocol/result-leaves.js";
 import { z } from "zod";
 
+const dependent = { contractId: contractIdSchema, diagnostic: z.string().exactOptional() };
+const normalStop = z.union([
+  z.strictObject({ ...dependent, reason: z.literal("gates-unsatisfied"), unmet: unmetRequirementsSchema }).readonly(),
+  z
+    .strictObject({ ...dependent, reason: z.literal("prerequisites-unsatisfied"), blockedBy: unmetPrerequisitesSchema })
+    .readonly(),
+  z
+    .strictObject({
+      ...dependent,
+      reason: z.enum(["delivery-missing", "physical-lag", "target-content-identical"]),
+    })
+    .readonly(),
+]);
+const dependentIds = z.array(contractIdSchema).min(1).readonly().exactOptional();
 export const continuationNormalReportSchema = z
   .strictObject({
-    claimed: z.array(contractIdSchema).min(1).readonly().exactOptional(),
-    stopped: z
-      .array(
-        z
-          .strictObject({
-            contractId: contractIdSchema,
-            reason: z.enum([
-              "delivery-missing",
-              "prerequisites-unsatisfied",
-              "gates-unsatisfied",
-              "physical-lag",
-              "target-content-identical",
-            ]),
-            diagnostic: z.string().exactOptional(),
-          })
-          .readonly(),
-      )
-      .min(1)
-      .readonly()
-      .exactOptional(),
+    claimed: dependentIds,
+    stopped: z.array(normalStop).min(1).readonly().exactOptional(),
+    undelivered: dependentIds,
   })
   .readonly();
 export type ContinuationReport = Readonly<{
   claimed?: readonly ContractId[];
-  stopped?: readonly Readonly<{ contractId: ContractId; reason: PlacementStop["reason"]; diagnostic?: string }>[];
+  stopped?: readonly Readonly<ReturnType<typeof compactContinuationStop>>[];
+  undelivered?: readonly ContractId[];
 }>;
 export function compactContinuationStop(contractId: ContractId, stop: PlacementStop) {
-  return {
-    contractId,
-    reason: stop.reason,
-    ...(stop.diagnostic === undefined ? {} : { diagnostic: stop.diagnostic }),
-  };
+  const base = { contractId, ...(stop.diagnostic === undefined ? {} : { diagnostic: stop.diagnostic }) };
+  if (stop.reason === "gates-unsatisfied") return { ...base, reason: stop.reason, unmet: stop.unmet };
+  if (stop.reason === "prerequisites-unsatisfied") return { ...base, reason: stop.reason, blockedBy: stop.blockedBy };
+  return { ...base, reason: stop.reason };
 }
 
 function reverseDependents(world: Awaited<ReturnType<typeof observeActiveContractWorld>>) {
   const index = new Map<ContractId, ContractState[]>();
   for (const { state } of world.journals.values()) {
-    if (state === null || state.terminal !== null || state.delivery === null) continue;
+    if (state === null || state.terminal !== null) continue;
     for (const prerequisite of state.terms.after) {
       const dependents = index.get(prerequisite) ?? [];
       dependents.push(state);
@@ -67,23 +70,28 @@ type ContinuationInput = Readonly<{
 }>;
 
 async function attemptDependent(input: ContinuationInput, id: ContractId): Promise<PlacementReceipt> {
+  let placement: PlacementStop;
   try {
     input.signal?.throwIfAborted();
     const observed = await observeContractAt(input.scope, input.channel, id);
-    if (observed.state === null) return { placed: false, reason: "contract-missing" };
-    const { placement } = await completeCandidate({
-      repository: input.scope,
-      channel: input.channel,
-      checkpoint: { state: observed.state, journal: observed.entries },
-      progress: input.progress,
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    });
-    return placement;
+    if (observed.state !== null) {
+      const completed = await completeCandidate({
+        repository: input.scope,
+        channel: input.channel,
+        checkpoint: { state: observed.state, journal: observed.entries },
+        progress: input.progress,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+      return completed.placement;
+    }
+    placement = { placed: false, reason: "contract-missing" };
   } catch (error) {
     if (!isOperationalStop(error, input.signal)) throw error;
     const stop = executionIssue(error, input.signal);
-    return { placed: false, reason: stop.kind, diagnostic: `${stop.reason}: ${stop.diagnostic}` };
+    placement = { placed: false, reason: stop.kind, diagnostic: `${stop.reason}: ${stop.diagnostic}` };
   }
+  input.progress.recordCandidate(id, placement);
+  return placement;
 }
 
 /** One bounded invocation-local walk. Discovery is scheduling input, never placement authority. */
@@ -91,11 +99,12 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
   const { primary } = input;
   const claimed: ContractId[] = [];
   const stopped: NonNullable<ContinuationReport["stopped"]>[number][] = [];
+  const undelivered: ContractId[] = [];
   try {
     input.signal?.throwIfAborted();
     const world = await withGitReadObservation(input.scope, input.channel, observeActiveContractWorld);
     const dependents = reverseDependents(world);
-    const attempted = new Set<ContractId>();
+    const visited = new Set<ContractId>();
     // Set iteration visits new claims in insertion order, including those added during the walk.
     const newlyClaimed = new Set<ContractId>([primary]);
     for (const parent of newlyClaimed) {
@@ -103,7 +112,7 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
       for (const candidate of dependents.get(parent) ?? []) {
         const id = candidate.id;
         if (
-          attempted.has(id) ||
+          visited.has(id) ||
           !candidate.terms.after.every(
             (dependency) =>
               newlyClaimed.has(dependency) || contractState(world.decision, dependency)?.terminal?.kind === "claimed",
@@ -111,15 +120,16 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
         )
           continue;
         input.signal?.throwIfAborted();
-        attempted.add(id);
+        visited.add(id);
+        if (candidate.delivery === null) {
+          undelivered.push(id);
+          continue;
+        }
         const placement = await attemptDependent(input, id);
         if (placement.placed) {
           claimed.push(id);
           newlyClaimed.add(id);
-        } else {
-          input.progress.recordCandidate(id, placement);
-          stopped.push(compactContinuationStop(id, placement));
-        }
+        } else stopped.push(compactContinuationStop(id, placement));
       }
     }
   } catch (error) {
@@ -129,5 +139,6 @@ export async function continueDeliveredDependents(input: ContinuationInput): Pro
   return {
     ...(claimed.length === 0 ? {} : { claimed }),
     ...(stopped.length === 0 ? {} : { stopped }),
+    ...(undelivered.length === 0 ? {} : { undelivered }),
   };
 }

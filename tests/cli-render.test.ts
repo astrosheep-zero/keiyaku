@@ -618,6 +618,60 @@ test("continuation checkout stop keeps its reason after the dependent context", 
   ]);
 });
 
+test("placement receipts append only the witnessed continuation groups", () => {
+  const contract = contractId("kei/parent");
+  const placed = contractId("kei/landed");
+  const waiting = contractId("kei/waiting");
+  const undelivered = contractId("kei/untendered");
+  const blocked = contractId("kei/still-blocked");
+  const prerequisite = contractId("kei/prerequisite");
+  const value = acceptedReceipt("deliver", {
+    contractId: contract, ...deliveryIdentity(), ...placedDelivery(),
+  });
+  const render = (result: typeof value) => renderVerb("deliver", { selector: contract }, {
+    kind: "returned", value: result,
+  }, RECEIPT_CONTEXT);
+  const main = render(value);
+  assert.doesNotMatch(main, /Automatically placed|Unblocked/u);
+  assert.equal(render({ ...value, continuation: { claimed: [placed] } }),
+    `${main}\n\n  Automatically placed\n    ✓ ${placed}`);
+  assert.equal(render({ ...value, continuation: { undelivered: [undelivered] } }),
+    `${main}\n\n  Unblocked\n    ○ ${undelivered} · undelivered`);
+  const grouped = render({ ...value, continuation: {
+    claimed: [placed], undelivered: [undelivered], stopped: [
+      { contractId: waiting, reason: "gates-unsatisfied", unmet: [
+        { gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "missing" },
+      ] },
+      { contractId: blocked, reason: "prerequisites-unsatisfied", blockedBy: [{ contractId: prerequisite, state: "abandoned" }] },
+    ],
+  } });
+  assert.equal(grouped, [
+    main,
+    `  dependent  ${blocked}`,
+    `  not placed · blocked by ${prerequisite} (abandoned)`,
+    "", "  Automatically placed", `    ✓ ${placed}`,
+    "", "  Unblocked", `    ⧗ ${waiting} · awaiting review`, `    ○ ${undelivered} · undelivered`,
+  ].join("\n"));
+});
+
+test("unblocked gate rows keep negative, stale, missing and pending applicability evidence", () => {
+  const contract = contractId("kei/parent");
+  const child = contractId("kei/gated-child");
+  const value = acceptedReceipt("deliver", {
+    contractId: contract, ...deliveryIdentity(), ...placedDelivery(),
+    continuation: { stopped: [{ contractId: child, reason: "gates-unsatisfied", unmet: [
+      { gate: gate("verified"), requirement: requirementId("check-1"), index: 1, state: "missing" },
+      { gate: gate("verified"), requirement: requirementId("check-3"), index: 3, state: "unsatisfied", summary: "build failed" },
+      { gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "stale", staleReason: "candidate-content-changed" },
+      { gate: gate("audit"), requirement: requirementId("gate:audit"), state: "applicability-pending", priorVerdict: "satisfied" },
+    ] }] },
+  });
+  const text = renderVerb("deliver", { selector: contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
+  assert.ok(text.includes(`✗ ${child} · awaiting verification #1 · verification #3 unsatisfied · review stale (candidate changed) · audit applicability pending (recorded satisfied)`));
+  assert.match(text, /verification #3 summary\s+build failed/u);
+  assert.equal(text.split(child).length, 2);
+});
+
 test("a retry placement stop keeps the leading delivery admission", () => {
   const contract = contractId("kei/retry-stops-receipt");
   const value = acceptedReceipt("deliver", {

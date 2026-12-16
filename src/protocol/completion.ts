@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { ContractState, SnapshotId } from "../core/facts/types.js";
+import { decodeContractDocument } from "../document/decode.js";
+import { errorCategory } from "../errors.js";
+import { VERIFIED, verificationPositions } from "../verification/declaration.js";
 import { snapshotIdSchema, contractIdSchema } from "../git/identity.js";
 import type { DeliveryDiffScope } from "../git/integration.js";
 export { readPlacementDiffStat } from "../git/integration.js";
-import { requirementIdSchema, gateSchema } from "./result-leaves.js";
-import type { GateReport } from "../core/facts/gate.js";
+import { unmetGateProblems, unmetRequirementsSchema, type RequirementProblem } from "./result-leaves.js";
 import type { GitRepository } from "../git/process.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { admitPlacement, confirmPlacement, type PlacementProtocolResult } from "./placement.js";
@@ -30,55 +32,13 @@ import {
 
 const MAX_REINTEGRATION_CYCLES = 3;
 
-export const requirementProblemSchema = z
-  .strictObject({
-    gate: gateSchema,
-    requirement: requirementIdSchema,
-    state: z.enum(["missing", "unsatisfied", "stale"]),
-    summary: z.string().exactOptional(),
-    staleReason: z.enum(["snapshot-changed", "candidate-content-changed"]).exactOptional(),
-  })
-  .readonly();
-export type RequirementProblem = z.output<typeof requirementProblemSchema>;
-
-/** Select already-adjudicated unmet requirements; never recompute currentness. */
-export function unmetGateProblems(reports: readonly GateReport[]): readonly RequirementProblem[] {
-  return reports
-    .filter((report) => !report.satisfied)
-    .flatMap((report) =>
-      report.requirements.flatMap(({ requirement, current }): RequirementProblem[] => {
-        const coordinate = { gate: report.gate, requirement };
-        if (current.kind === "missing") return [{ ...coordinate, state: "missing" }];
-        if (current.kind === "attested")
-          return current.verdict === "satisfied"
-            ? []
-            : [
-                {
-                  ...coordinate,
-                  state: "unsatisfied",
-                  ...(current.summary === undefined ? {} : { summary: current.summary }),
-                },
-              ];
-        if (current.kind === "applicability-pending") {
-          throw new Error("integration-based gate judgment cannot have pending applicability");
-        }
-        return [
-          {
-            ...coordinate,
-            state: "stale",
-            ...(current.reason === undefined ? {} : { staleReason: current.reason.kind }),
-          },
-        ];
-      }),
-    );
-}
-
 export const unmetPrerequisiteSchema = z
   .strictObject({
     contractId: contractIdSchema,
     state: z.enum(["missing", "active", "abandoned"]),
   })
   .readonly();
+export const unmetPrerequisitesSchema = z.array(unmetPrerequisiteSchema).min(1).readonly();
 export type PlacementReason =
   | Readonly<{ kind: "delivery-missing" }>
   | Readonly<{ kind: "prerequisites-unsatisfied"; unmet: readonly z.output<typeof unmetPrerequisiteSchema>[] }>
@@ -148,8 +108,8 @@ export const normalPlacementSchema = z.union([
       target: z.string().exactOptional(),
       expected: snapshotIdSchema.exactOptional(),
       observed: snapshotIdSchema.nullable().exactOptional(),
-      unmet: z.array(requirementProblemSchema).min(1).readonly().exactOptional(),
-      blockedBy: z.array(unmetPrerequisiteSchema).min(1).readonly().exactOptional(),
+      unmet: unmetRequirementsSchema.exactOptional(),
+      blockedBy: unmetPrerequisitesSchema.exactOptional(),
     })
     .readonly(),
 ]);
@@ -196,13 +156,26 @@ export function compactScope(scope: DeliveryDiffScope): CompactScope {
 
 type PlacementAttempt = PlacementProtocolResult | ReintegrationResult;
 
+function refusedVerificationPositions(document: string) {
+  try {
+    return verificationPositions(decodeContractDocument(document).verification);
+  } catch (error) {
+    if (errorCategory(error) === "invalid-input") return undefined;
+    throw error;
+  }
+}
+
 function placementConclusion(result: Exclude<PlacementAttempt, { kind: "accepted" | "target-moved" }>): PlacementStop {
   const stopped = { placed: false as const };
   switch (result.kind) {
     case "refused": {
       const refusal = result.refusal;
-      if (refusal.kind === "gates-unsatisfied")
-        return { ...stopped, reason: refusal.kind, unmet: unmetGateProblems(refusal.unmet) };
+      if (refusal.kind === "gates-unsatisfied") {
+        const positions = refusal.unmet.some(({ gate }) => gate === VERIFIED)
+          ? refusedVerificationPositions(refusal.document)
+          : undefined;
+        return { ...stopped, reason: refusal.kind, unmet: unmetGateProblems(refusal.unmet, positions) };
+      }
       if (refusal.kind === "prerequisites-unsatisfied")
         return { ...stopped, reason: refusal.kind, blockedBy: refusal.unmet };
       const problem =

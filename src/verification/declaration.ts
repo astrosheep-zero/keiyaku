@@ -42,6 +42,18 @@ export function verificationRequirement(declaration: VerificationDeclaration): R
   return requirementId(`verification:sha256:${createHash("sha256").update(content).digest("hex")}`);
 }
 
+/** Identical declarations share evidence; display the first position for that requirement. */
+export function verificationPositions(
+  declarations: readonly VerificationDeclaration[] = [],
+): ReadonlyMap<RequirementId, number> {
+  const positions = new Map<RequirementId, number>();
+  declarations.forEach((declaration, index) => {
+    const requirement = verificationRequirement(declaration);
+    if (!positions.has(requirement)) positions.set(requirement, index + 1);
+  });
+  return positions;
+}
+
 export function singletonRequirement(declaredGate: Gate): RequirementId {
   return requirementId(`gate:${declaredGate}`);
 }

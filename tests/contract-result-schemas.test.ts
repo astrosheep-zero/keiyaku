@@ -84,7 +84,7 @@ test("all routing projections validate and retain selected diagnostic facts", ()
   assert.equal("snapshot" in verify, false);
   assert.equal(verify.reason, "prerequisites-unsatisfied");
   assert.deepEqual(verify.blockedBy, ["kei/other: active"]);
-  assert.match(verify.detail ?? "", /physical-lag.*offline/u);
+  assert.deepEqual(verify.continuation, values.verify.continuation);
   assert.deepEqual(verify.checks, ["#1 (verification:bbbbbbb): satisfied (admitted)"]);
   const bind = modelOutputSchemas.bind.parse(projectModelOutput("bind", values.bind));
   assert.deepEqual(bind.overlaps, ["kei/other: src/** <-> src/a (theirs-within-mine)"]);
@@ -235,9 +235,36 @@ test("bind and verify publish compact native normal answers", () => {
   assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, placement: { placed: true } }).success, false);
   const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", verify));
   assert.deepEqual(projected.unmet, ["verified (check): stale - snapshot-changed"]);
-  assert.match(projected.detail ?? "", /stopped kei\/dependent: physical-lag/u);
+  assert.deepEqual(projected.continuation, verify.continuation);
   const bytes = ["bind", "verify"].reduce((sum, name) => sum + Buffer.byteLength(JSON.stringify(published(name).outputSchema)), 0);
   assert.ok(bytes < 3900, `combined output schemas: ${bytes} bytes`);
+});
+
+test("verify publishes typed dependent claims, stops, and undelivered observations", () => {
+  const base = {
+    kind: "accepted", contractId: "kei/parent", snapshot: "a".repeat(40), verdict: "satisfied",
+    checks: [{ index: 1, requirement: "check", admission: "admitted", status: "satisfied" }],
+    placement: { placed: true, after: "a".repeat(40) },
+  } as const;
+  const undelivered = ["kei/untendered"];
+  const stopped = [
+    { contractId: "kei/gated", reason: "gates-unsatisfied", unmet: [
+      { gate: "verified", requirement: "check-three", index: 3, state: "unsatisfied", summary: "check failed" },
+    ] },
+    { contractId: "kei/blocked", reason: "prerequisites-unsatisfied", diagnostic: "new prerequisites",
+      blockedBy: [{ contractId: "kei/previous", state: "abandoned" }] },
+  ];
+  for (const continuation of [{ undelivered }, { claimed: ["kei/landed"], stopped, undelivered }]) {
+    const result = { ...base, continuation };
+    assertWireRoundTrip(verifyNormalOutcomeSchema, result);
+    assertPublishedOutput("verify", result);
+    const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", result));
+    assert.deepEqual(projected.continuation, continuation);
+  }
+  for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "execution-stopped"]) {
+    const result = { ...base, continuation: { stopped: [{ contractId: "kei/child", reason }] } };
+    assert.equal(verifyNormalOutcomeSchema.safeParse(result).success, false);
+  }
 });
 
 test("Contract catalogue and addressed status publish the native gate judgment", async () => {
