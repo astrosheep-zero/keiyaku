@@ -152,7 +152,9 @@ only selected active rows receive physical observation. Settled rows come from
 existing terminal journals, retain their terminal phase, and carry no workspace
 or target attention. They never observe retired workspaces or physical targets.
 Exact addressed observation owns full physical workspace detail and preserves
-native per-requirement evidence and stable identities. A current Verification
+native per-requirement evidence and stable identities. A retired workspace
+has no target distance; absence of a comparison is not an unknown distance.
+A current Verification
 position supplements that identity for display; it never replaces it.
 Contract selector resolution is a read-only, invocation-scoped capability. A
 complete identity is validated without consulting repository authority or proving

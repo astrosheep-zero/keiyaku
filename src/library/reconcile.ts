@@ -93,6 +93,7 @@ async function reconcileContractWork(
     contractId,
     hooks: input.hooks,
     retryHooks: input.retryHooks,
+    followTarget: !accumulator.placed(contractId),
     attestedSnapshots: (state: ContractState) =>
       state.attestations.flatMap(({ data }) => attestedVerificationSnapshots(data)),
     onPhysical: (report: ReconcileResult) => accumulator.recordPhysical(contractId, report),

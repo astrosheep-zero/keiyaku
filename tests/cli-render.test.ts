@@ -645,15 +645,15 @@ test("a dependent conflict retains the child subject without a parent or fresh-t
 
 test("every supplied checkout lag remains visible even without placement", () => {
   const contract = contractId("kei/retained-checkout");
-  const errors = ["target-checkout-retained: /repo: refs/heads/main: kept", "target-checkout-retained: /repo/.keiyaku/wt/fridge: refs/heads/main: kept"] as const;
+  const warnings = ["target-checkout-retained: /repo: refs/heads/main: kept", "target-checkout-retained: /repo/.keiyaku/wt/fridge: refs/heads/main: kept"] as const;
   for (const placement of [movement(), undefined]) {
-    const value = acceptedReceipt("review", { contractId: contract, verdict: "satisfied", subject: dependencyKeySet([]), errors, ...(placement === undefined ? {} : { placement }) });
+    const value = acceptedReceipt("review", { contractId: contract, verdict: "satisfied", subject: dependencyKeySet([]), warnings, ...(placement === undefined ? {} : { placement }) });
     const text = renderVerb("review", { selector: contract, verdict: "satisfied", summary: "Confirmed" }, {
       kind: "returned", value,
     }, RECEIPT_CONTEXT);
-    assert.match(text, /^× review failed  kei\/retained-checkout · satisfied$/mu);
+    assert.match(text, /^✓ reviewed  kei\/retained-checkout · satisfied$/mu);
     assert.equal(text.includes("  placed -> main ("), placement !== undefined);
-    for (const error of errors) assert.ok(text.includes(`  error\n  ${error}`));
+    for (const warning of warnings) assert.ok(text.includes(`  warning\n  ${warning}`));
   }
 });
 

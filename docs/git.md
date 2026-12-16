@@ -198,29 +198,35 @@ is not a condition of atomic journal admission and reference movement. Physical
 following happens afterward under the target fence, outside the publication
 seat. Preview, following, and recovery judge the same exact movement.
 
-Following observes the movement's changed paths rather than whole-checkout
-cleanliness, and the unforced native movement is the sole judge of real
-contact. A checkout whose index and worktree on those paths already match the
-candidate needs no movement. Otherwise they must match the predecessor on the
-changed paths before that movement decides; a real staged, unstaged, untracked,
-directory or file, or other native obstruction retains the whole checkout.
+Following observes the movement's changed paths, not whole-checkout
+cleanliness. An index already at the candidate on those paths needs no
+movement and later local edits remain local. Otherwise the index must match
+the predecessor there. Native unforced checkout is preferred. If unstaged
+edits touch ordinary tracked text files, Git may instead carry them through
+a clean three-way merge against that exact predecessor. This never overrides
+a repository's choice of a different merge driver. The candidate alone
+enters the index; the caller's merged edits stay unstaged. Preparation uses
+isolated custody, and application rechecks the index and working content before
+writing. Conflicts, staged contact, unsafe conversions and unproven movement
+retain the checkout without projecting conflict markers or forcing a reset.
 State outside the changed paths -- staged, unstaged, untracked, or ignored
-runtime -- is not evidence against following and survives untouched. Mixed or
-locally changed state on the movement's changed paths is retained, never
-partially repaired. Preview, following, and recovery observe the native
-preconditions without refreshing the caller's index. Equal content does not
-override a native refusal; that diagnostic belongs to the checkout, not the
-ref. After movement, following confirms the candidate on the changed paths;
-command success alone does not establish completion. Sparse checkouts and
+runtime -- is not evidence against following and survives untouched. Mixed
+index state is never partially repaired. Preview, following, and recovery
+observe native preconditions without refreshing the caller's index. Content
+equality alone cannot authorize a forced checkout. Following confirms both the candidate index and the expected working
+content; command success alone does not establish completion. Index publication
+and filesystem updates are not crash-atomic. Interrupted movement grants no
+authority to erase local bytes or assume a new base. Sparse checkouts and
 indexes are retained unchanged even when all predecessor files are present;
 following never expands them. Foreign worktree
 operations and dirty submodule internals that contact a changed gitlink path
 are retained. Git alone adjudicates whether ignored or aliased physical entries
 obstruct the movement; Keiyaku keeps no separate contact matcher. Unrelated
 ignored runtime and cache files do not cause lag. Checkout retention is not an
-integration conflict or reversal of placement. Target lag names the checkout
-against the frozen target. ContractHead and journal blob custody identifiers
-remain private to ordinary text.
+integration conflict or reversal of placement. A proven predecessor, local
+changes and inability to establish checkout state are distinct observations.
+Local edits alone never prove lag. ContractHead and journal blob custody
+identifiers remain private to ordinary text.
 
 ## Custody And Cleanup
 

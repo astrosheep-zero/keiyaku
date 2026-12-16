@@ -222,7 +222,7 @@ async function managedWorkspaceFacts(
   if (appointed === undefined) {
     return {
       worktreeState: "unappointed",
-      ...(state.coordinates.target === undefined ? {} : { targetBehind: "unknown" }),
+      ...(state.terminal !== null || state.coordinates.target === undefined ? {} : { targetBehind: "unknown" }),
     };
   }
   const path = appointed.workspace;
@@ -412,7 +412,7 @@ async function selectedDetailWithIssue(
       },
       integration.predecessor,
     );
-    return issue === undefined ? row : { ...row, warnings: [...(row.warnings ?? []), "checkout behind"] };
+    return issue === undefined ? row : { ...row, warnings: [...(row.warnings ?? []), issue] };
   } catch (error) {
     return {
       ...row,

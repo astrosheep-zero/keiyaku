@@ -72,6 +72,7 @@ type ReconcileInput = Readonly<{
   contractId: ContractId;
   hooks: WorktreeHooks;
   retryHooks: boolean;
+  followTarget: boolean;
   attestedSnapshots: (state: ContractState) => readonly SnapshotId[];
   onPhysical?: (report: ReconcileResult) => void;
 }>;
@@ -326,7 +327,12 @@ export async function repairContractEffects(input: ReconcileInput) {
       const before = (await observeContractAt(repository, channel, contractId)).state;
       if (before === null) return;
       const target = before.coordinates.target;
-      if (before.terminal?.kind === "claimed" && target !== undefined && before.delivery !== null) {
+      if (
+        input.followTarget &&
+        before.terminal?.kind === "claimed" &&
+        target !== undefined &&
+        before.delivery !== null
+      ) {
         await withReconcileLock(
           () => acquireTargetPlacementFence(repository, targetName(target)),
           acc,

@@ -117,7 +117,7 @@ test("failed delivery keeps independent admitted work, placed movement and depen
     candidate: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)), contentId: changeId("c".repeat(40)),
     placement: { placed: true, after: snapshotId("b".repeat(40)), target: "refs/heads/main", before: snapshotId("d".repeat(40)) },
     continuation: { stopped: [{ contractId: contractId("kei/dependent"), reason: "failed", diagnostic: "dependent Git failed" }] },
-    errors: ["target-checkout-retained: /tmp/target: refs/heads/main: checkout cannot follow"],
+    warnings: ["target-checkout-retained: /tmp/target: refs/heads/main: checkout cannot follow"],
   };
   const text = renderVerb("deliver", { selector: id }, { kind: "returned", value }, context);
   assert.equal(text.split("\n")[0], `× deliver failed  ${id}`);

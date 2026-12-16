@@ -39,6 +39,7 @@ function classifyReconcileLag(
     case "unsealed-bytes":
       return { scope: "none", failure: false };
     case "target-checkout-retained":
+      return { scope: "placement", failure: false };
     case "target-workspace-retained":
       return { scope: "placement", failure: true };
     case "worktree-hook-failed":

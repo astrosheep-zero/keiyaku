@@ -16,6 +16,7 @@ import {
   targetWorkspaceCauseSchema,
   type TargetWorkspaceRefusal,
 } from "./target.js";
+import { carryCheckoutEdits } from "./checkout-merge.js";
 import { workspaceMergeStatePresent } from "./workspace.js";
 
 export type TargetPlacementRefusal = TargetWorkspaceRefusal;
@@ -38,7 +39,11 @@ export const targetWorkspaceLagSchema = z
   .readonly();
 type TargetPlacementPhysicalResult = Readonly<{
   effects: readonly Readonly<{ kind: "target-checkout"; path: string; target: string }>[];
-  lag: readonly (z.infer<typeof targetCheckoutLagSchema> | z.infer<typeof targetWorkspaceLagSchema>)[];
+  lag: readonly (
+    | z.infer<typeof targetCheckoutLagSchema>
+    | z.infer<typeof targetWorkspaceLagSchema>
+    | { kind: "reconcile-failed"; diagnostic: string }
+  )[];
 }>;
 
 type Movement = Readonly<{ target: ContractTarget; predecessor: SnapshotId; candidate: SnapshotId }>;
@@ -105,7 +110,9 @@ async function noDiff(repository: GitRepository, args: readonly string[], env: N
   }
 }
 
-type CheckoutShape = Readonly<{ kind: "complete" | "followable" }> | Readonly<{ kind: "retained"; diagnostic: string }>;
+type CheckoutShape =
+  | Readonly<{ kind: "complete" | "followable" | "local" }>
+  | Readonly<{ kind: "retained"; diagnostic: string; edits?: readonly string[] }>;
 
 async function sparseCheckout(repository: GitRepository, path: string): Promise<boolean> {
   const git = (...args: string[]) => executeGit(repository, ["-C", path, ...args]);
@@ -195,11 +202,11 @@ async function dirtyChangedGitlinks(
   ));
 }
 
-async function changedPathWorktreeClean(
+async function changedPathEdits(
   repository: GitRepository,
   path: string,
   changes: readonly string[],
-): Promise<boolean> {
+): Promise<string[] | null> {
   const output = await executeGit(
     repository,
     [
@@ -219,16 +226,14 @@ async function changedPathWorktreeClean(
     undefined,
     { GIT_OPTIONAL_LOCKS: "0" },
   );
-  // The index column is already proven equal to the candidate; only the second, worktree-vs-index
-  // column decides. Status keeps its native content recheck; staged bytes alone are not dirt.
-  let start = 0;
-  while (start < output.length) {
-    const end = output.indexOf(0, start);
-    if (end < 0) return false;
-    if (output[start + 1] !== 0x20) return false;
-    start = end + 1;
+  if (!isUtf8(output)) return null;
+  const edits: string[] = [];
+  for (const record of decodeGitNameOnly(output)) {
+    if (record[1] === " ") continue;
+    if (record[1] !== "M" || !changes.includes(record.slice(3))) return null;
+    edits.push(record.slice(3));
   }
-  return true;
+  return edits;
 }
 
 async function nativeCheckoutRefusal(
@@ -263,19 +268,16 @@ async function classifyCheckout(
   if (!atPredecessor) {
     if (!(await changedPathIndexState(repository, path, after, changes)))
       return { kind: "retained", diagnostic: "target checkout has mixed or local state on changed paths" };
-    if (!(await changedPathWorktreeClean(repository, path, changes)))
-      return { kind: "retained", diagnostic: "target checkout has local state on changed paths" };
+    return { kind: (await changedPathEdits(repository, path, changes))?.length === 0 ? "complete" : "local" };
   }
-  if (atPredecessor) {
-    const dirtyGitlinks = await dirtyChangedGitlinks(repository, path, [before, after], changes);
-    if (dirtyGitlinks === null)
-      return { kind: "retained", diagnostic: "target checkout cannot prove changed submodule paths" };
-    if (dirtyGitlinks) return { kind: "retained", diagnostic: "target checkout has dirty changed submodule internals" };
-  }
-  // Native Git alone decides real worktree contact; its refusal retains the whole checkout.
+  const dirtyGitlinks = await dirtyChangedGitlinks(repository, path, [before, after], changes);
+  if (dirtyGitlinks === null)
+    return { kind: "retained", diagnostic: "target checkout cannot prove changed submodule paths" };
+  if (dirtyGitlinks) return { kind: "retained", diagnostic: "target checkout has dirty changed submodule internals" };
   const refusal = await nativeCheckoutRefusal(repository, path, movement);
-  if (refusal !== undefined) return { kind: "retained", diagnostic: refusal };
-  return { kind: atPredecessor ? "followable" : "complete" };
+  if (refusal === undefined) return { kind: "followable" };
+  const edits = await changedPathEdits(repository, path, changes);
+  return { kind: "retained", diagnostic: refusal, ...(edits?.length ? { edits } : {}) };
 }
 
 function checkoutDiagnostic(repository: GitRepository, error: unknown): string {
@@ -300,7 +302,14 @@ async function inspectCheckout(
   trees: Awaited<ReturnType<typeof movementTrees>>,
 ): Promise<CheckoutShape> {
   try {
-    return await classifyCheckout(repository, path, trees);
+    const shape = await classifyCheckout(repository, path, trees);
+    if (
+      shape.kind === "retained" &&
+      shape.edits &&
+      (await carryCheckoutEdits(repository, path, trees, shape.edits, true))
+    )
+      return { kind: "followable" };
+    return shape;
   } catch (error) {
     return { kind: "retained", diagnostic: checkoutDiagnostic(repository, error) };
   }
@@ -371,18 +380,18 @@ export async function adjudicatePreviewTarget(
 export async function observeTargetCheckoutShape(
   repository: GitRepository,
   movement: Movement,
-): Promise<CheckoutShape["kind"]> {
+): Promise<CheckoutShape> {
   const resolved = await resolveTargetCheckouts(repository, movement.target);
-  if (resolved.kind === "refused") return "retained";
-  if (resolved.paths.length === 0) return "complete";
+  if (resolved.kind === "refused") return { kind: "retained", diagnostic: resolved.refusal.reason };
+  if (resolved.paths.length === 0) return { kind: "complete" };
   const trees = await movementTrees(repository, movement);
-  let kind: "complete" | "followable" = "complete";
+  let result: CheckoutShape = { kind: "complete" };
   for (const path of resolved.paths) {
-    const shape = await inspectCheckout(repository, path, trees);
-    if (shape.kind === "retained") return "retained";
-    if (shape.kind === "followable") kind = "followable";
+    const shape = await classifyCheckout(repository, path, trees);
+    if (shape.kind === "retained") return shape;
+    if (shape.kind === "followable" || result.kind === "complete") result = shape;
   }
-  return kind;
+  return result;
 }
 
 function claimedMovement(state: ContractState) {
@@ -390,6 +399,29 @@ function claimedMovement(state: ContractState) {
   const integration = state.currentIntegration;
   if (state.terminal?.kind !== "claimed" || target === undefined || integration === null) return undefined;
   return { target, integration };
+}
+
+async function followCheckout(
+  repository: GitRepository,
+  path: string,
+  movement: Awaited<ReturnType<typeof movementTrees>>,
+) {
+  let shape = await classifyCheckout(repository, path, movement);
+  if (shape.kind === "followable") shape = await classifyCheckout(repository, path, movement);
+  if (shape.kind === "complete" || shape.kind === "local") return;
+  if (shape.kind === "retained") {
+    if (!shape.edits || !(await carryCheckoutEdits(repository, path, movement, shape.edits, false))) return shape;
+  } else {
+    await executeGit(repository, checkoutReadTree(path, movement));
+  }
+  const followed = await classifyCheckout(repository, path, movement);
+  if (followed.kind === "complete" || (shape.kind === "retained" && followed.kind === "local"))
+    return { kind: "followed" as const };
+  throw new GitPlumbingError({
+    status: null,
+    stderr: "",
+    message: followed.kind === "retained" ? followed.diagnostic : "target checkout did not follow the candidate",
+  });
 }
 
 /** Follow only the exact durable movement, under the caller's target fence. */
@@ -420,28 +452,25 @@ export async function recoverTargetPlacement(
   if (current !== candidate || resolved.paths.length === 0) return { effects, lag };
   const trees = movementTrees(repository, { target, predecessor, candidate });
   for (const path of resolved.paths) {
-    let issue: string | undefined;
+    let result;
     try {
-      const movement = await trees;
-      let shape = await classifyCheckout(repository, path, movement);
-      if (shape.kind === "followable") shape = await classifyCheckout(repository, path, movement);
-      if (shape.kind === "complete") continue;
-      if (shape.kind === "retained") issue = shape.diagnostic;
-      else {
-        await executeGit(repository, checkoutReadTree(path, movement));
-        const followed = await classifyCheckout(repository, path, movement);
-        if (followed.kind !== "complete")
-          issue = followed.kind === "retained" ? followed.diagnostic : "target checkout did not follow the candidate";
-      }
+      result = await followCheckout(repository, path, await trees);
     } catch (error) {
-      issue = checkoutDiagnostic(repository, error);
+      const failure = {
+        kind: "reconcile-failed" as const,
+        diagnostic: `${path}: ${checkoutDiagnostic(repository, error)}`,
+      };
+      lag.push(failure);
+      onPhysical?.({ effects: [], lag: [failure] });
+      continue;
     }
-    if (issue !== undefined) {
+    if (!result) continue;
+    if (result.kind === "retained") {
       const retained = {
         kind: "target-checkout-retained" as const,
         path,
         target: targetName(target),
-        diagnostic: issue,
+        diagnostic: result.diagnostic,
       };
       lag.push(retained);
       onPhysical?.({ effects: [], lag: [retained] });

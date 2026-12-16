@@ -154,6 +154,10 @@ export class InvocationAccumulator implements ProtocolProgress {
     this.verification.set(contract, { snapshot, checks: [...checks, check] });
   }
 
+  placed(contract: ContractId): boolean {
+    return this.placements.get(contract)?.placed === true;
+  }
+
   recordCandidate(contract: ContractId, placement: PlacementReceipt | undefined): void {
     if (placement === undefined) this.placements.delete(contract);
     else this.placements.set(contract, placement);

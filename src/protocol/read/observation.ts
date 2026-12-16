@@ -3,7 +3,7 @@ import type { GitRepository } from "../../git/process.js";
 import { observeTargetCheckoutShape } from "../../git/target-placement.js";
 import type { ContractDetail } from "./status.js";
 
-export type CurrentPhysicalIssue = Readonly<{ kind: "target-checkout-retained" }>;
+export type CurrentPhysicalIssue = "checkout behind" | "checkout has local changes" | `checkout retained: ${string}`;
 
 /** Selected-only pure projection of retained target checkout state. */
 export async function observeCurrentPhysicalIssue(
@@ -22,5 +22,14 @@ export async function observeCurrentPhysicalIssue(
     return undefined;
   if (row.observedHead !== integration) return undefined;
   const shape = await observeTargetCheckoutShape(repository, { target, predecessor, candidate: integration });
-  return shape === "retained" ? { kind: "target-checkout-retained" } : undefined;
+  switch (shape.kind) {
+    case "complete":
+      return undefined;
+    case "local":
+      return "checkout has local changes";
+    case "followable":
+      return "checkout behind";
+    case "retained":
+      return `checkout retained: ${shape.diagnostic}`;
+  }
 }

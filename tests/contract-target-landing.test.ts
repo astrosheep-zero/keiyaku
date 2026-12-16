@@ -200,7 +200,8 @@ test("ignored parent bytes follow the child candidate without changing main", as
   assert.equal(result.placement?.placed, true);
   assert.equal(present(await child.kei.state()).terminal?.kind, "claimed");
   assert.equal(raw.run(["-C", parentPath, "rev-parse", "HEAD"]).trim(), result.integration);
-  assert.ok(!result.errors?.some((diagnostic) => diagnostic.includes("target-checkout-retained")));
+  assert.equal(result.errors, undefined);
+  assert.equal(result.warnings, undefined);
   assert.equal(raw.run(["-C", parentPath, "show", ":ignored.txt"]).trim(), "candidate");
   assert.equal(raw.run(["-C", parentPath, "status", "--porcelain"]), "");
   assert.equal(readFileSync(join(parentPath, "ignored.txt"), "utf8"), "candidate\n");
