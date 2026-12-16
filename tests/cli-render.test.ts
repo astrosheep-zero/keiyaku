@@ -31,6 +31,7 @@ import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import { type ActivityRow, type ToolRow } from "../src/akuma/projection.js";
 import type { AkumaObservation, DeliverOutcome } from "../src/index.js";
+import type { RequirementProblem } from "../src/protocol/result-leaves.js";
 import type { Placed } from "../src/protocol/completion.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import {
@@ -595,11 +596,10 @@ test("a gates-refused placement keeps each requirement's evidence and native sta
   );
   assert.deepEqual(text.split("\n"), [
     "✓ delivered  kei/blocked-review (tender -> integration)",
-    "  not placed · verification check-one unsatisfied · review stale · manual missing",
+    "  not placed · verification check-one failed · review stale · awaiting manual",
     "  verification check-one summary",
     "  [1 bash exit 1]",
   ]);
-  assert.doesNotMatch(text, /awaiting/u, "no await tail is synthesized from native state");
   assert.doesNotMatch(text, /gates-unsatisfied/u, "no refusal kind prints");
 });
 
@@ -667,9 +667,63 @@ test("unblocked gate rows keep negative, stale, missing and pending applicabilit
     ] }] },
   });
   const text = renderVerb("deliver", { selector: contract }, { kind: "returned", value }, RECEIPT_CONTEXT);
-  assert.ok(text.includes(`✗ ${child} · awaiting verification #1 · verification #3 unsatisfied · review stale (candidate changed) · audit applicability pending (recorded satisfied)`));
+  assert.ok(text.includes(`✗ ${child} · awaiting verification #1 · verification #3 failed · review stale (candidate changed) · audit applicability pending (recorded satisfied)`));
   assert.match(text, /verification #3 summary\s+build failed/u);
   assert.equal(text.split(child).length, 2);
+});
+
+test("two-check unmet evidence shares phrases across placement and unblocked rows", () => {
+  const contract = contractId("kei/two-check");
+  const child = contractId("kei/two-check-child");
+  const renderPlacement = (unmet: readonly RequirementProblem[], diagnostic?: string) =>
+    renderVerb("deliver", { selector: contract }, {
+      kind: "returned",
+      value: acceptedReceipt("deliver", {
+        contractId: contract,
+        ...deliveryIdentity(),
+        placement: {
+          placed: false, reason: "gates-unsatisfied", unmet,
+          ...(diagnostic === undefined ? {} : { diagnostic }),
+        },
+      }),
+    }, RECEIPT_CONTEXT);
+  const missingSecond = renderPlacement([
+    { gate: gate("verified"), requirement: requirementId("check-one"), index: 1, state: "stale", staleReason: "snapshot-changed" },
+    { gate: gate("verified"), requirement: requirementId("check-two"), index: 2, state: "missing" },
+    { gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
+  ], "placement evidence");
+  assert.ok(missingSecond.includes("  not placed · verification #1 stale (snapshot changed) · awaiting verification #2 · review rejected"));
+  assert.match(missingSecond, /diagnostic\s+placement evidence/u);
+  const negativeSecond = renderPlacement([
+    { gate: gate("verified"), requirement: requirementId("check-two"), index: 2, state: "unsatisfied", summary: "build failed" },
+    { gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
+  ]);
+  assert.ok(negativeSecond.includes("  not placed · verification #2 failed · review rejected"));
+  assert.match(negativeSecond, /verification #2 summary\s+build failed/u);
+  const bareUnsatisfied = renderPlacement([
+    { gate: gate("verified"), requirement: requirementId("check-two"), index: 2, state: "unsatisfied" },
+  ]);
+  assert.equal(bareUnsatisfied.includes("summary"), false);
+  const missingWithSummary = renderPlacement([
+    { gate: gate("verified"), requirement: requirementId("check-two"), index: 2, state: "missing", summary: "awaiting evidence" },
+  ]);
+  assert.match(missingWithSummary, /verification #2 summary\s+awaiting evidence/u);
+  const fallback = renderPlacement([
+    { gate: gate("verified"), requirement: requirementId(`verification:sha256:${"a".repeat(64)}`), state: "missing" },
+    { gate: gate("manual"), requirement: requirementId("gate:manual"), state: "missing" },
+  ]);
+  assert.ok(fallback.includes("  not placed · awaiting verification sha256:aaaaaaa · awaiting manual"));
+  const unblocked = renderVerb("deliver", { selector: contract }, {
+    kind: "returned",
+    value: acceptedReceipt("deliver", {
+      contractId: contract, ...deliveryIdentity(), ...placedDelivery(),
+      continuation: { stopped: [{ contractId: child, reason: "gates-unsatisfied", unmet: [
+        { gate: gate("verified"), requirement: requirementId("check-two"), index: 2, state: "missing" },
+        { gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
+      ] }] },
+    }),
+  }, RECEIPT_CONTEXT);
+  assert.ok(unblocked.includes(`✗ ${child} · awaiting verification #2 · review rejected`));
 });
 
 test("a retry placement stop keeps the leading delivery admission", () => {

@@ -156,6 +156,66 @@ test("a denied review and an unknown endpoint do not imply the same delivery con
   assert.ok(!text.includes("Undelivered"));
 });
 
+test("World board shares unmet vocabulary, grouping and compact singleton wording", () => {
+  const digest = requirementId(`verification:sha256:${"a".repeat(64)}`);
+  const third = contractSummary({ id: contractId("kei/third"), title: "Singleton" });
+  const fourth = contractSummary({ id: contractId("kei/fourth"), title: "Fallback" });
+  const text = renderKanshiText({
+    ...report([]),
+    contracts: {
+      counts: { ...emptyCounts, delivered: 4, negativeEvidence: 2 },
+      rows: [
+        {
+          ...first,
+          delivered: true,
+          unmetGates: [
+            { gate: gate("verified"), requirementCount: 2, unmet: [
+              { requirement: requirementId("check-two"), index: 2, state: "missing" },
+            ] },
+            { gate: gate("reviewed"), requirementCount: 1, unmet: [
+              { requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
+            ] },
+          ],
+        },
+        {
+          ...second,
+          delivered: true,
+          unmetGates: [
+            { gate: gate("verified"), requirementCount: 2, unmet: [
+              { requirement: requirementId("check-one"), index: 1, state: "stale", staleReason: "snapshot-changed", priorVerdict: "satisfied" },
+              { requirement: requirementId("check-two"), index: 2, state: "unsatisfied" },
+            ] },
+            { gate: gate("audit"), requirementCount: 1, unmet: [
+              { requirement: requirementId("gate:audit"), state: "applicability-pending", priorVerdict: "satisfied" },
+            ] },
+          ],
+        },
+        {
+          ...third,
+          delivered: true,
+          unmetGates: [{ gate: gate("verified"), requirementCount: 1, unmet: [
+            { requirement: digest, index: 1, state: "missing" },
+          ] }],
+        },
+        {
+          ...fourth,
+          delivered: true,
+          unmetGates: [{ gate: gate("verified"), requirementCount: 1, unmet: [
+            { requirement: digest, state: "missing" },
+          ] }],
+        },
+      ],
+    },
+  });
+  assert.ok(text.includes("kei/first · awaiting verification #2 · review rejected"));
+  assert.ok(text.includes(
+    "kei/second · verification #1 stale (snapshot changed) · verification #2 failed · audit applicability pending (recorded satisfied)",
+  ));
+  assert.ok(text.includes("kei/third · awaiting verification"));
+  assert.equal(text.includes("kei/third · awaiting verification #1"), false);
+  assert.ok(text.includes("kei/fourth · awaiting verification sha256:aaaaaaa"));
+});
+
 test("World renders delivery age only on delivered rows", () => {
   const observedAt = "2026-01-01T12:00:00.000Z";
   const delivered = (slug: string, title: string, deliveredAt: string) => ({

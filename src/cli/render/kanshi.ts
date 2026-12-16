@@ -13,10 +13,11 @@ import {
   gateRequirementFacts,
   lifecycleWord,
   mergeSummary,
-  requirementText,
+  requirementPosition,
   shortRequirementId,
   receiptAbbreviations,
   targetFacts,
+  unmetRequirementPhrase,
 } from "./contract-observation.js";
 import { ageText, DEFAULT_CLI_COLUMNS, previewLines, safeText, type TextRenderContext } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
@@ -105,33 +106,24 @@ const CONTRACT_AGE_MIN_WIDTH = 4;
 const CONTRACT_AGE_GAP = "   ";
 
 type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
+type BoardUnmet = BoardGate["unmet"][number];
 function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readonly string[] {
   const name = gateDisplayName(gate);
-  const labels = {
-    missing: `awaiting ${name}`,
-    stale: `${name} stale`,
-    "applicability-pending": `${name} applicability pending`,
-    unsatisfied:
-      gate === "reviewed" ? "review rejected" : gate === "verified" ? "verification failed" : `${name} unsatisfied`,
-  };
-  const facts = new Map<keyof typeof labels, string[]>();
-  for (const { state, index, requirement } of unmet) {
-    const position =
-      gate === "verified"
-        ? index === undefined
-          ? requirementText(requirement)
-          : requirementCount > 1
-            ? `#${index}`
-            : undefined
-        : requirementCount === 1 && requirement === `gate:${gate}`
-          ? undefined
-          : requirement;
-    let positions = facts.get(state);
-    if (positions === undefined) facts.set(state, (positions = []));
-    if (position !== undefined) positions.push(position);
+  const groups = new Map<string, { problem: BoardUnmet; positions: string[] }>();
+  for (const problem of unmet) {
+    const key =
+      problem.state === "stale"
+        ? `stale:${problem.staleReason ?? ""}`
+        : problem.state === "applicability-pending"
+          ? `pending:${problem.priorVerdict}`
+          : problem.state;
+    const position = requirementPosition(gate, problem, requirementCount);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { problem, positions: position === undefined ? [] : [position] });
+    else if (position !== undefined) group.positions.push(position);
   }
-  return [...facts].map(([state, positions]) =>
-    positions.length === 0 ? labels[state] : `${labels[state]} ${positions.join(", ")}`,
+  return [...groups.values()].map(({ problem, positions }) =>
+    unmetRequirementPhrase(gate, problem, positions.length === 0 ? name : `${name} ${positions.join(", ")}`),
   );
 }
 

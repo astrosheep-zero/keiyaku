@@ -5,11 +5,11 @@ import type { RequirementProblem } from "../../protocol/result-leaves.js";
 import type { VerificationCheck } from "../../protocol/verify.js";
 import type { FailureReceipt } from "../../library/outcome.js";
 import {
-  compactRequirement,
   displayGitId,
   shortBranchRef,
   requirementText,
   shortRequirementId,
+  unmetRequirementPhrase,
   type GitAbbreviations,
 } from "./contract-observation.js";
 import { exactIndentedLines, kindWords, quotedText, safeText } from "./terminal.js";
@@ -127,11 +127,15 @@ export function recoveryLines(recoveries: readonly RecoverySnapshot[] | undefine
   );
 }
 
-function requirementSummary(problem: RequirementProblem, indent: string): string[] {
-  return [
-    `${indent}${shortRequirementId(problem.gate, problem)} summary`,
-    ...exactIndentedLines(problem.summary ?? "", indent),
-  ];
+function requirementSummaries(unmet: readonly RequirementProblem[], indent: string): string[] {
+  return unmet.flatMap((problem) =>
+    problem.summary === undefined
+      ? []
+      : [
+          `${indent}${shortRequirementId(problem.gate, problem)} summary`,
+          ...exactIndentedLines(problem.summary, indent),
+        ],
+  );
 }
 
 export function unblockedGateLines(
@@ -140,27 +144,21 @@ export function unblockedGateLines(
   diagnostic: string | undefined,
 ): string[] {
   const mark = unmet.some(({ state }) => state === "unsatisfied") ? "✗" : "⧗";
-  const facts = unmet.map((problem) => {
-    if (problem.state !== "missing" && problem.state !== "applicability-pending") return compactRequirement(problem);
-    const name = shortRequirementId(problem.gate, problem);
-    return problem.state === "missing"
-      ? `awaiting ${name}`
-      : `${name} applicability pending${problem.priorVerdict === undefined ? "" : ` (recorded ${problem.priorVerdict})`}`;
-  });
+  const facts = unmet.map((problem) => unmetRequirementPhrase(problem.gate, problem));
   return [
     `    ${mark} ${contractId} · ${facts.join(" · ")}`,
-    ...unmet.flatMap((problem) => (problem.summary === undefined ? [] : requirementSummary(problem, "      "))),
+    ...requirementSummaries(unmet, "      "),
     ...(diagnostic === undefined ? [] : ["      diagnostic", ...exactIndentedLines(diagnostic, "      ")]),
   ];
 }
 
 export function placementLines(placement: PlacementReceipt, ids: GitAbbreviations = new Map()): string[] {
   if (!placement.placed && placement.reason === "gates-unsatisfied") {
-    // The addressed receipt keeps its existing requirement identity wording.
-    const unmet = placement.unmet.map(({ index: _index, ...problem }) => problem);
+    const unmet = placement.unmet;
     return [
-      `  not placed · ${unmet.map(compactRequirement).join(" · ")}`,
-      ...unmet.flatMap((problem) => (problem.state === "unsatisfied" ? requirementSummary(problem, "  ") : [])),
+      `  not placed · ${unmet.map((problem) => unmetRequirementPhrase(problem.gate, problem)).join(" · ")}`,
+      ...requirementSummaries(unmet, "  "),
+      ...detailLines({ diagnostic: placement.diagnostic }, ids),
     ];
   }
   if (!placement.placed && placement.reason === "prerequisites-unsatisfied")

@@ -193,7 +193,11 @@ Status and catalogue rows state gate evidence in words beside the gate and
 requirement identity. Contract receipts and previews
 retain the native requirement evidence described above; JSON retains native
 values. Current declarations may be labeled by current one-based position while
-removed historical requirements retain stable identity. A raw
+removed historical requirements retain stable identity. Contract-board,
+primary placement and unblocked dependent evidence share one unmet-state
+vocabulary: a supplied current position travels with the gate and state,
+short requirement identity appears only when no position is supplied, and
+native board grouping keeps its compact singleton wording. A raw
 caller answer remains raw when that operation promises answer bytes and has no
 meaningful failure, control, or recovery evidence. Otherwise the shared receipt
 presents the answer together with confirmed admission, association, wake,

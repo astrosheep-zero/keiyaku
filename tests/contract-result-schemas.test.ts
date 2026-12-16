@@ -236,6 +236,18 @@ test("bind and verify publish compact native normal answers", () => {
   const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", verify));
   assert.deepEqual(projected.unmet, ["verified (check): stale - snapshot-changed"]);
   assert.deepEqual(projected.continuation, verify.continuation);
+  const indexed = {
+    ...verify,
+    placement: { placed: false, reason: "gates-unsatisfied", unmet: [
+      { gate: "verified", requirement: "check", index: 2, state: "missing" },
+    ] },
+  };
+  assertWireRoundTrip(verifyNormalOutcomeSchema, indexed);
+  assertPublishedOutput("verify", indexed);
+  assert.deepEqual(
+    modelOutputSchemas.verify.parse(projectModelOutput("verify", indexed)).unmet,
+    ["verified #2 (check): missing"],
+  );
   const bytes = ["bind", "verify"].reduce((sum, name) => sum + Buffer.byteLength(JSON.stringify(published(name).outputSchema)), 0);
   assert.ok(bytes < 3900, `combined output schemas: ${bytes} bytes`);
 });

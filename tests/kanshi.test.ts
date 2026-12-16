@@ -640,7 +640,7 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   assert.ok(text.indexOf("Delivered") < text.indexOf("Undelivered"));
   assert.ok(text.indexOf(fan.contractId) < text.indexOf(blocked.contractId));
   assert.ok(text.indexOf(blocked.contractId) < text.indexOf(old.contractId));
-  assert.ok(text.includes(`awaiting review · awaiting verification #1, #3 · verification failed #2 · verification stale #4 · awaiting qa`));
+  assert.ok(text.includes(`awaiting review · awaiting verification #1, #3 · verification #2 failed · verification #4 stale (candidate changed) · awaiting qa`));
   const lines = text.split("\n");
   const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
   assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*✗/u);

@@ -145,7 +145,7 @@ type Placement = NonNullable<VerifyInput["placement"]>;
 type Unmet = NonNullable<Extract<Placement, { placed: false }>["unmet"]>[number];
 
 const unmetText = (item: Unmet) =>
-  `${item.gate} (${shortRequirement(item.requirement)}): ${item.state}${item.staleReason === undefined ? "" : ` - ${item.staleReason}`}${item.summary === undefined ? "" : ` - ${item.summary}`}`;
+  `${item.gate}${item.index === undefined ? "" : ` #${item.index}`} (${shortRequirement(item.requirement)}): ${item.state}${item.staleReason === undefined ? "" : ` - ${item.staleReason}`}${item.summary === undefined ? "" : ` - ${item.summary}`}`;
 const placementDetail = (placement: Placement | undefined) => {
   if (placement === undefined) return [];
   if (placement.placed)

@@ -30,29 +30,45 @@ export function lifecycleWord(phase: ContractDetail["phase"]): string {
   return phase === "claimed" ? "accepted" : phase;
 }
 
+export function requirementPosition(
+  gate: string,
+  requirement: Readonly<{ requirement?: string | undefined; index?: number | undefined }>,
+  requirementCount?: number,
+): string | undefined {
+  const id = requirement.requirement;
+  if (gate === "verified") {
+    if (requirement.index !== undefined) return requirementCount === 1 ? undefined : `#${requirement.index}`;
+    return id === undefined ? undefined : requirementText(id);
+  }
+  if (id === undefined || id === `gate:${gate}`) return undefined;
+  return id;
+}
+
 export function shortRequirementId(
   gate: string,
   requirement: Readonly<{ requirement?: string | undefined; index?: number | undefined }>,
 ): string {
   const name = gateDisplayName(gate);
-  const id = requirement.requirement;
-  if (gate !== "verified" && (id === undefined || id === `gate:${gate}`)) return name;
-  if (gate !== "verified") return `${name} ${id}`;
-  if (requirement.index !== undefined) return `${name} #${requirement.index}`;
-  return id === undefined ? name : `${name} ${requirementText(id)}`;
+  const position = requirementPosition(gate, requirement);
+  return position === undefined ? name : `${name} ${position}`;
 }
 
-/** Unmet requirement evidence as one decision phrase, naming only the stale reason class. */
-export function compactRequirement(problem: RequirementProblem): string {
-  const name = shortRequirementId(problem.gate, problem);
-  if (problem.state !== "stale") return `${name} ${problem.state}`;
-  const changed =
-    problem.staleReason === "snapshot-changed"
-      ? "snapshot"
-      : problem.staleReason === "candidate-content-changed"
-        ? "candidate"
-        : "";
-  return `${name} stale${changed === "" ? "" : ` (${changed} changed)`}`;
+type UnmetRequirement = Pick<RequirementProblem, "requirement" | "index" | "state" | "staleReason" | "priorVerdict">;
+
+const STALE_CAUSE: Readonly<Record<string, string>> = {
+  "snapshot-changed": " (snapshot changed)",
+  "candidate-content-changed": " (candidate changed)",
+};
+
+/** One unmet-state vocabulary shared by boards, placement lines and unblocked rows. */
+export function unmetRequirementPhrase(gate: string, problem: UnmetRequirement, subject?: string): string {
+  const name = subject ?? shortRequirementId(gate, problem);
+  if (problem.state === "missing") return `awaiting ${name}`;
+  if (problem.state === "stale")
+    return `${name} stale${problem.staleReason === undefined ? "" : (STALE_CAUSE[problem.staleReason] ?? "")}`;
+  if (problem.state === "applicability-pending")
+    return `${name} applicability pending${problem.priorVerdict === undefined ? "" : ` (recorded ${problem.priorVerdict})`}`;
+  return `${name} ${gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied"}`;
 }
 
 export function staleReasonFact(reason: NonNullable<ContractGateReport["current"]["reason"]>): string {
