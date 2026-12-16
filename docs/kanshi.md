@@ -156,6 +156,20 @@ not switch Worlds, broaden into hidden joins, claim touched paths, predict Git
 conflicts, or give ownership advice. An invalid or ambiguous selector is a
 refusal, while a well-formed unmatched selector is an explicit missing result.
 
+A shared Region selection turns the same frozen active declaration set into
+cross-Contract overlap evidence. Each canonical pattern declared by at least
+two distinct Contracts appears once with all of its declarers. Distinct
+patterns share a group only when the existing Region overlap relation finds
+them intersecting and at least one declaring Contract differs across them;
+each pattern keeps its own declarers and appears once in that unordered pair.
+Self-only overlaps, guessed common paths, and transitive clusters are never
+derived. Sides are ordered by pattern with the directional relation relative to
+the left side, declarers keep native declaration order, and groups rank by
+descending distinct participant count then stable pattern order without claiming
+severity. This selection keeps the ordinary Region absence, failure, and
+frozen-observation boundaries and adds no worktree probe, path expansion,
+persistent index, conflict judgment, or lifecycle change.
+
 The report preserves complete identities and the owner-provided facts needed
 to understand current availability, lifecycle, declared evidence, and
 association. Composition preserves native catalogue omissions and skipped

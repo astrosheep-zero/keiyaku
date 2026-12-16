@@ -373,3 +373,9 @@ unavailability remains distinct from known absence; neither asserts a code confl
 Exceptional Contract execution preserves confirmed admissions, consequential
 movement, resource ownership coordinates and the native failure boundary without
 rereading authority or copying journal records.
+
+Shared Region text answers directly: a single shared pattern is grouped with its
+complete declarers; a differing intersecting pair presents both patterns, their
+containment direction or intersection, and every complete declarer attached to
+its own pattern. The projection stays compact, claims no severity or code
+conflict, and an empty shared observation gives an explicit empty answer.

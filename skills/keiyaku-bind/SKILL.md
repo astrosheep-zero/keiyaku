@@ -35,7 +35,9 @@ without each making the decision.
 
 **What must be agreed before work can proceed in parallel?**
 
-- Run independent work in parallel. Inspect active write surfaces with `region`.
+- Run independent work in parallel. Use `region --shared` to see where active
+  Contracts plan to write in common, or `region --path <pattern>` to check a
+  proposed write.
 - In each affected `## Design`, name who owns each shared rule or state,
   what the other side consumes, and the shared types, signatures, and
   invariants. If the seam cannot be fixed up front, keep both sides in one

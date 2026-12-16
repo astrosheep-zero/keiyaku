@@ -1,5 +1,29 @@
-import { emptyCatalogue } from "./terminal.js";
+import { emptyCatalogue, opaqueCoordinate } from "./terminal.js";
 import type { RegionOverlap, RegionRead } from "../../kanshi/index.js";
+import type { RegionSharedGroup, RegionSharedRelation } from "../../kanshi/report.js";
+
+function sharedRelationText(relation: RegionSharedRelation): string {
+  if (relation === "mine-within-theirs") return "left within right";
+  if (relation === "theirs-within-mine") return "right within left";
+  return relation;
+}
+
+function sharedDeclarationRows(pattern: string, contracts: readonly string[], width: number): readonly string[] {
+  const indent = " ".repeat(width);
+  return contracts.map((id, index) => `  ${(index === 0 ? pattern : indent).padEnd(width)}  ${id}`);
+}
+
+function sharedGroupBlock(group: RegionSharedGroup): string {
+  const leftPattern = opaqueCoordinate(group.left.pattern);
+  if (!("right" in group)) return [leftPattern, ...group.left.contracts.map((id) => `  ${id}`)].join("\n");
+  const rightPattern = opaqueCoordinate(group.right.pattern);
+  const width = Math.max(leftPattern.length, rightPattern.length);
+  return [
+    `${leftPattern} ~ ${rightPattern}  ${sharedRelationText(group.relation)}`,
+    ...sharedDeclarationRows(leftPattern, group.left.contracts, width),
+    ...sharedDeclarationRows(rightPattern, group.right.contracts, width),
+  ].join("\n");
+}
 
 function overlapBlocks(overlaps: readonly RegionOverlap[]): readonly string[] {
   return overlaps.flatMap(({ contractId, patterns }) => [
@@ -26,6 +50,12 @@ export function renderRegionText(result: RegionObservation): string {
   if (result.kind === "region-overlaps") {
     const overlaps = result.overlaps;
     return (overlaps === undefined ? ["region  none"] : overlapBlocks(overlaps)).join("\n");
+  }
+  if (result.kind === "region-shared") {
+    const groups = result.groups;
+    return groups === undefined || groups.length === 0
+      ? emptyCatalogue("region")
+      : groups.map(sharedGroupBlock).join("\n\n");
   }
   const declarations = result.declarations ?? [];
   return declarations.length === 0

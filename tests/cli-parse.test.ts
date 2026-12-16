@@ -359,6 +359,31 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
       (error: unknown) => error instanceof CliUsageError && pattern.test(error.message),
     );
   }
+  const sharedCases: ReadonlyArray<readonly [argv: readonly string[], pattern: RegExp]> = [
+    [["region", "kei/one", "--shared"], /--shared cannot combine with a contract/],
+    [["region", "--shared", "--path", "src/**"], /--shared cannot combine with --path/],
+    [["region", "kei/one", "--shared", "--path", "src/**"], /--shared cannot combine with a contract/],
+  ];
+  for (const [argv, pattern] of sharedCases) {
+    assert.throws(
+      () => parseArgv(argv),
+      (error: unknown) => error instanceof CliUsageError && pattern.test(error.message),
+    );
+  }
+  assert.deepEqual(command(["region", "--shared"]), {
+    name: "region",
+    input: { shared: true },
+    output: "text",
+  });
+  assert.deepEqual(command(["region", "--shared", "--json"]), {
+    name: "region",
+    input: { shared: true },
+    output: "json",
+  });
+  assert.deepEqual(parseArgv(["region", "--shared", "--repo", "/repo"]), {
+    repo: "/repo",
+    command: { name: "region", input: { shared: true }, output: "text" },
+  });
   assert.deepEqual(command(["review", "--unsatisfied", "--summary", "  keep  "]), {
     name: "review",
     input: { verdict: "unsatisfied", summary: "  keep  " },

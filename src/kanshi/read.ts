@@ -106,6 +106,10 @@ function regionSelection(value: unknown): KanshiRegionSelection {
     exactKeys(selection, ["kind"], "region selection");
     return { kind: "declarations" };
   }
+  if (selection.kind === "shared") {
+    exactKeys(selection, ["kind"], "region selection");
+    return { kind: "shared" };
+  }
   if (selection.kind === "contract") {
     exactKeys(selection, ["kind", "contract"], "region selection");
     if (typeof selection.contract !== "string")

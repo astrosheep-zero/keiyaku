@@ -46,6 +46,7 @@ function targetFromArgs(verb: string, args: Record<string, unknown> | undefined)
     case "report":
       return asString(args.text) ? firstLine(asString(args.text)!) : undefined;
     case "region": {
+      if (args.shared === true) return undefined;
       const paths = asStrings(args.paths);
       return paths.length > 0
         ? paths.length <= 2
@@ -96,6 +97,8 @@ function callQualifier(verb: string, args: Record<string, unknown> | undefined):
       return joinParts([asString(args.state), typeof args.priority === "number" ? `p${args.priority}` : undefined]);
     case "ls":
       return joinParts([asString(args.lifecycle), args.mine === true ? "mine" : undefined]);
+    case "region":
+      return args.shared === true ? "--shared" : undefined;
     default:
       return undefined;
   }

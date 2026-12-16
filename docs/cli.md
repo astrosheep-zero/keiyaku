@@ -81,7 +81,7 @@ owner's judgment, and returns the owner result or an edge-level usage refusal.
 | kanshi | Read the selector-free composite World report. | Render independent section availability without changing classification for section failure. |
 | status, ls | Read one addressed Contract or Akuma, or list one owner's catalogue. | Render the owner observation without manufacturing facts. |
 | show | Read one explicitly selected Debt or Contract's guidance; refuse absent or plural selection before reading. | Return the selected owner's native value without an envelope. |
-| region | Read declared Contract file patterns, optionally for selected paths. | Return the owner region observation or an edge refusal. |
+| region | Read declared Contract file patterns — all, one Contract's, selected paths, or patterns shared across active Contracts. | Return the owner region observation or an edge refusal. |
 | settings | Read the shared Settings resource for the invocation World. | Return its read-only observation, including scoped failure or absence. |
 | report | Record the invoking Akuma's explicit progress on its current execution; refused when not executing; no recipient selection or inferred caller fallback. | Return native report admission; recorded never claims notification receipt. |
 | surveil, unsurveil | Change the invocation Owner's surveillance of one born Akuma in the selected World; refuse missing attribution or an invalid selection. | Return native admission without claiming that notifications were delivered. |

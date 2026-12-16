@@ -460,21 +460,35 @@ export const verbs = Object.freeze({
     effect: "read",
   },
   region: {
-    description: "Check active Contract write paths (Regions) and overlaps.",
+    description: "Check active Contract write paths (Regions), overlaps, or declarations shared across Contracts.",
     input: z
       .strictObject({
-        selector: completeContract.exactOptional().describe("kei/...; excludes paths; omit both for all."),
+        selector: completeContract
+          .exactOptional()
+          .describe(
+            "kei/...; exclusive with paths and shared: true. Omit selector, paths, and shared for declarations.",
+          ),
         paths: z
           .array(text)
           .min(1)
           .readonly()
           .refine((paths): paths is readonly [string, ...string[]] => paths.length > 0)
           .exactOptional()
-          .describe("Repo-relative globs; excludes selector."),
+          .describe("Repo-relative globs; exclusive with selector and shared: true."),
+        shared: z
+          .boolean()
+          .exactOptional()
+          .describe(
+            "Select patterns shared across Contracts; false or omitted does not select it. Exclusive with selector and paths.",
+          ),
       })
       .refine(
         ({ selector, paths }) => selector === undefined || paths === undefined,
         "selector and paths are mutually exclusive",
+      )
+      .refine(
+        ({ selector, paths, shared }) => shared !== true || (selector === undefined && paths === undefined),
+        "shared cannot combine with selector or paths",
       )
       .readonly(),
     effect: "read",

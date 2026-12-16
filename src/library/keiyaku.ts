@@ -356,11 +356,13 @@ export class Keiyaku {
       if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
       const repo = at.repo;
       const selected: KanshiRegionSelection =
-        input.paths !== undefined
-          ? { kind: "path", patterns: input.paths }
-          : input.selector === undefined
-            ? { kind: "declarations" }
-            : { kind: "contract", contract: await this.#resolve(Keis.of(repo), input.selector, at.cwd) };
+        input.shared === true
+          ? { kind: "shared" }
+          : input.paths !== undefined
+            ? { kind: "path", patterns: input.paths }
+            : input.selector === undefined
+              ? { kind: "declarations" }
+              : { kind: "contract", contract: await this.#resolve(Keis.of(repo), input.selector, at.cwd) };
       const result = await Kanshi.of({ world: at.world, repo }).region(selected);
       if (result.kind === "absent") throw new Error("Region observation with a Repo cannot be absent");
       return result;

@@ -98,8 +98,18 @@ export type KanshiReport = Readonly<{
 export type KanshiRegionSelection =
   | Readonly<{ kind: "declarations" }>
   | Readonly<{ kind: "contract"; contract: ContractId }>
-  | Readonly<{ kind: "path"; patterns: readonly [string, ...string[]] }>;
+  | Readonly<{ kind: "path"; patterns: readonly [string, ...string[]] }>
+  | Readonly<{ kind: "shared" }>;
 export type RegionDeclaration = Readonly<{ id: ContractId; patterns: readonly string[] }>;
+export type RegionSharedRelation = NonNullable<RegionOverlap["patterns"][number]["relation"]>;
+export type RegionSharedDeclaration = Readonly<{ pattern: string; contracts: readonly ContractId[] }>;
+export type RegionSharedGroup =
+  | Readonly<{ left: RegionSharedDeclaration }>
+  | Readonly<{
+      left: RegionSharedDeclaration;
+      right: RegionSharedDeclaration;
+      relation: RegionSharedRelation;
+    }>;
 export type { RegionOverlap };
 export type RegionResult =
   | Readonly<{ kind: "region-declarations"; declarations?: readonly RegionDeclaration[] }>
@@ -110,6 +120,7 @@ export type RegionResult =
       overlaps?: readonly RegionOverlap[];
     }>
   | Readonly<{ kind: "region-overlaps"; overlaps?: readonly RegionOverlap[] }>
+  | Readonly<{ kind: "region-shared"; groups?: readonly RegionSharedGroup[] }>
   | Readonly<{ kind: "failed"; diagnostic: string }>
   | Readonly<{ kind: "contract-missing"; id: ContractId }>
   | Readonly<{ kind: "contract-terminal"; id: ContractId }>;

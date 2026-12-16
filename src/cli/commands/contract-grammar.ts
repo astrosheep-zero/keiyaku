@@ -173,10 +173,13 @@ function parseRegion(parts: ContractTokens): VerbRequest<"region"> {
   const selector = parts.positionals[0];
   const pathFlag = parts.flags.path;
   const paths = pathFlag === undefined ? undefined : Array.isArray(pathFlag) ? pathFlag : [pathFlag];
+  const shared = parts.flags.shared === true;
+  if (shared && selector !== undefined) refuse("region", "--shared cannot combine with a contract");
+  if (shared && paths !== undefined) refuse("region", "--shared cannot combine with --path");
   if (paths !== undefined && selector !== undefined) refuse("region", "--path cannot combine with a contract");
   return {
     name: "region",
-    input: paths !== undefined ? { paths } : selector === undefined ? {} : { selector },
+    input: shared ? { shared: true } : paths !== undefined ? { paths } : selector === undefined ? {} : { selector },
     output: parts.output,
   };
 }

@@ -299,10 +299,13 @@ export const CONTRACT_COMMAND_SPECS = {
   region: {
     positional: "optional",
     stdin: "none",
-    flags: { path: "repeat", json: "boolean" },
-    usage: "region [<kei/...>] [--repo <path>]\nregion --path <pattern> [--path <pattern>]... [--repo <path>]",
-    purpose: "Show declared Contract write patterns — all, one Contract's, or those overlapping given paths.",
-    details: "Check overlap before starting parallel work.",
+    flags: { path: "repeat", shared: "boolean", json: "boolean" },
+    usage:
+      "region [<kei/...>] [--repo <path>]\nregion --path <pattern> [--path <pattern>]... [--repo <path>]\nregion --shared [--repo <path>]",
+    purpose:
+      "Show declared Contract write patterns — all, one Contract's, those overlapping given paths, or patterns shared across active Contracts.",
+    details:
+      "Check overlap before starting parallel work. --shared groups patterns declared by multiple Contracts and intersecting patterns declared across Contracts; it cannot combine with a contract or --path.",
   },
 } as const satisfies Readonly<Record<string, ContractCommandSpec>>;
 
