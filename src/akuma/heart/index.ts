@@ -21,6 +21,7 @@ import {
   type TurnFact,
   type TurnOutcome,
   type TurnStartFact,
+  type TurnTiming,
   type ReportAdmission,
   BodyControlledError,
   HeartUnbornError,
@@ -83,6 +84,8 @@ import {
   turnLosses,
   type LostTurn,
   lastActivityAt as readLastActivityAt,
+  lastRetirementActivityAt,
+  observeTurnTiming,
   pruneActivityFacts,
   waitReportFrontier,
   type ActivityFactSlice,
@@ -214,7 +217,7 @@ export async function activitySlice(paths: AkumaPaths): Promise<ActivitySlice> {
 }
 
 export async function readStatusFacts(paths: AkumaPaths, signal?: AbortSignal): Promise<ActivitySlice["rows"]> {
-  return await withReadOnlyHeart(paths, statusFacts, signal);
+  return await withReadOnlyHeart(paths, (heart) => statusFacts(heart).timeline, signal);
 }
 
 export const STREAM_WINDOW = 500;
@@ -273,33 +276,51 @@ export function createTimelineReader(paths: AkumaPaths): Readonly<{
   };
 }
 
+export type WaitFactDetail = Readonly<{
+  reportAfter: number | null | undefined;
+  includeTail: boolean;
+  includeTiming: boolean;
+}>;
+
 /** One observation owns read custody; every read decodes its current transaction. */
 export function createStatusFactReader(paths: AkumaPaths) {
   const reader = createHeartReader(paths);
   return {
     wait: (
-      reportAfter: number | null | undefined,
-      running: (snapshot: LifeSnapshot) => boolean,
-      includeTail: boolean,
+      { reportAfter, includeTail, includeTiming }: WaitFactDetail,
+      driving: (snapshot: LifeSnapshot) => number | undefined,
       signal?: AbortSignal,
     ): Promise<WaitFacts> =>
       reader.read((heart) => {
         const snapshot = lifeSnapshot(heart);
         const reportFrontier = reportAfter === undefined ? undefined : waitReportFrontier(heart, reportAfter);
         const outcome = latestTurnEndFact(heart);
-        const body = snapshot.latestBody;
-        const turn = body !== null && running(snapshot) ? latestTurnFactForBody(heart, body.sequence) : null;
-        const openTurn = turn !== null && turn.end === undefined ? turn.sequence : undefined;
+        const body = driving(snapshot);
+        const turn = body === undefined ? null : latestTurnFactForBody(heart, body);
+        const open = turn?.end === undefined ? (turn ?? undefined) : undefined;
+        let turnTiming: TurnTiming | undefined;
         let activity: readonly TimelineFact[] | undefined;
         let activityDiagnostic: string | undefined;
-        if (includeTail && openTurn !== undefined) {
+        if (open !== undefined) {
           try {
-            activity = currentTurnTailFacts(heart, openTurn);
+            if (includeTiming) {
+              turnTiming = { startedAt: open.startedAt };
+              turnTiming = observeTurnTiming(heart, open);
+            }
+            if (includeTail) activity = currentTurnTailFacts(heart, open.sequence);
           } catch (error) {
             activityDiagnostic = error instanceof Error ? error.message : String(error);
           }
         }
-        return { ...snapshot, reportFrontier, outcome, openTurn, activity, activityDiagnostic };
+        return {
+          ...snapshot,
+          reportFrontier,
+          outcome,
+          openTurn: open?.sequence,
+          turnTiming,
+          activity,
+          activityDiagnostic,
+        };
       }, signal),
     tellOutcome: (id: string, includeLive: boolean, signal?: AbortSignal) =>
       reader.read((heart) => {
@@ -321,15 +342,15 @@ export function createStatusFactReader(paths: AkumaPaths) {
         (heart) => ({
           ...lifeSnapshot(heart),
           ...(includeSurveillance ? { surveillants: observeSurveillance(heart) } : {}),
-          timeline: statusFacts(heart),
+          ...statusFacts(heart),
         }),
         signal,
       ),
   };
 }
 
-type LifeSnapshot = Pick<HeartSnapshot, "soul" | "latestBody" | "latestSession" | "latestKill" | "lastActivityAt"> &
-  Readonly<{ hasPendingTell: boolean }>;
+type LifeSnapshot = Pick<HeartSnapshot, "soul" | "latestBody" | "latestSession" | "latestKill"> &
+  Readonly<{ hasPendingTell: boolean; lastActivityAt: string | null }>;
 
 export type WaitReportFrontier = ReturnType<typeof waitReportFrontier>;
 
@@ -338,6 +359,7 @@ export type WaitFacts = LifeSnapshot &
     reportFrontier: WaitReportFrontier;
     outcome: TurnEndFact | undefined;
     openTurn: number | undefined;
+    turnTiming: TurnTiming | undefined;
     activity: readonly TimelineFact[] | undefined;
     activityDiagnostic: string | undefined;
   }>;
@@ -835,6 +857,21 @@ export function readRosterSnapshot(paths: AkumaPaths) {
   }));
 }
 
+export async function readRetirementSnapshot(paths: AkumaPaths) {
+  try {
+    return await withReadOnlyHeart(paths, (heart) => ({
+      soul: soulFact(heart),
+      latestBody: latestBodyFact(heart),
+      latestKill: latestKillFact(heart),
+      hasPendingTell: hasPendingTell(heart),
+      retirementActivityAt: lastRetirementActivityAt(heart),
+    }));
+  } catch (error) {
+    if (isHeartAbsent(error)) return null;
+    throw error;
+  }
+}
+
 export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<HeartSnapshot> {
   try {
     return await withReadOnlyHeart(
@@ -847,7 +884,6 @@ export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promis
         latestKill: latestKillFact(heart),
         stop: stopFact(heart),
         pause: pauseFact(heart),
-        lastActivityAt: readLastActivityAt(heart),
       }),
       signal,
     );
@@ -861,7 +897,6 @@ export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promis
         latestKill: null,
         stop: null,
         pause: null,
-        lastActivityAt: null,
       };
     }
     throw error;

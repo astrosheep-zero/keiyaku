@@ -1,7 +1,7 @@
 import type { AkumaKanshiRow, KanshiReport } from "../../kanshi/report.js";
 import type { AkumaList } from "../../index.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
-import { currentWorkLines, warningLines } from "./akuma-activity.js";
+import { akumaFactLines, currentWorkLines, turnScanLines, warningLines } from "./akuma-activity.js";
 import { akumaMark } from "./marks.js";
 import { ageText, emptyCatalogue, identityLine, safeText, type TextRenderContext } from "./terminal.js";
 
@@ -16,20 +16,63 @@ export function associationFact(
   return contract.contractId;
 }
 
+function openWork(row: AkumaKanshiRow) {
+  const { work } = row;
+  return work?.kind === "open" && work.turn !== undefined ? { ...work, turn: work.turn } : undefined;
+}
+
+function runningRowLines(
+  row: AkumaKanshiRow,
+  work: NonNullable<ReturnType<typeof openWork>>,
+  observedAt: string,
+  { columns, owner }: TextRenderContext,
+  aliasWidth: number,
+): readonly string[] {
+  const [alias, ...others] = row.aliases ?? [];
+  const surveillance = surveillanceSummary(row.surveillants, owner);
+  const [first, ...rest] = [
+    ...(alias === undefined ? [] : [row.id]),
+    ...others.filter((name) => name !== alias),
+    ...(row.contract === undefined ? [] : [row.contract]),
+    ...(surveillance === undefined ? [] : [surveillance]),
+    ...(row.parentAkumaId === undefined ? [] : [`by ${row.parentAkumaId}`]),
+  ];
+  return [
+    ...turnScanLines({
+      mark: akumaMark("running"),
+      name: alias ?? row.id,
+      turn: `turn/${work.turn.sequence}`,
+      timing: work.turnTiming,
+      aliasWidth: alias === undefined ? 0 : aliasWidth,
+      observedAt,
+      columns,
+    }),
+    ...[...currentWorkLines(work), ...warningLines(row.warnings)].map((line) => `  ${line}`),
+    ...(first === undefined ? [] : akumaFactLines(`  ${first}`, rest, columns)),
+  ];
+}
+
+function rosterAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
+  const life = lifeAt === undefined ? undefined : ageText(lifeAt, observedAt);
+  const activity = lastActivityAt === undefined ? undefined : ageText(lastActivityAt, observedAt);
+  return [
+    ...(life === undefined ? [] : [life]),
+    ...(activity === undefined || activity === life ? [] : [`activity ${activity}`]),
+  ];
+}
+
 function akumaRowLines(
   row: AkumaKanshiRow,
   observedAt: string,
   { caller, owner }: Pick<TextRenderContext, "owner"> & { caller?: string },
+  standalone: boolean,
 ): readonly string[] {
-  const lifeAge = row.lifeAt === undefined ? undefined : ageText(row.lifeAt, observedAt);
-  const activityAge = row.lastActivityAt === undefined ? undefined : ageText(row.lastActivityAt, observedAt);
   const work = row.work;
   const pending = work?.kind === "unavailable" ? undefined : work?.pending;
   const surveillance = surveillanceSummary(row.surveillants, owner);
   const facts = [
     row.life,
-    ...(lifeAge === undefined ? [] : [lifeAge]),
-    ...(activityAge === undefined || activityAge === lifeAge ? [] : [`activity ${activityAge}`]),
+    ...(standalone || row.life !== "running" ? rosterAges(row, observedAt) : []),
     ...(row.pending === undefined || pending !== undefined ? [] : [`pending input ${row.pending}`]),
     ...(surveillance === undefined ? [] : [surveillance]),
     ...(row.contract === undefined ? [] : [row.contract]),
@@ -67,10 +110,18 @@ export function renderAkumaBoard(
   const skipped = "skipped" in section ? section.skipped : undefined;
   if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
+  const aliasWidth = standalone
+    ? 0
+    : Math.max(0, ...rows.map((row) => (openWork(row) === undefined ? 0 : (row.aliases?.[0]?.length ?? 0))));
   return [
     "AKUMA",
     "",
-    ...rows.flatMap((row) => akumaRowLines(row, observedAt, context)),
+    ...rows.flatMap((row) => {
+      const work = standalone ? undefined : openWork(row);
+      return work === undefined
+        ? akumaRowLines(row, observedAt, context, standalone)
+        : runningRowLines(row, work, observedAt, context, aliasWidth);
+    }),
     ...diagnostics,
     ...(skipped === undefined ? [] : [`! ${skipped} skipped`]),
     ...(section.more === true ? ["…"] : []),

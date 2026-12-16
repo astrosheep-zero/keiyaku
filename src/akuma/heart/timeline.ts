@@ -1,5 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { CallFact, ReportFact, SurveillanceFact, TellFact, TurnEndFact, TurnStartFact } from "./facts.js";
+import type {
+  CallFact,
+  ReportFact,
+  SurveillanceFact,
+  TellFact,
+  TurnEndFact,
+  TurnStartFact,
+  TurnTiming,
+} from "./facts.js";
 import { surveillanceFactsAt } from "./surveillance.js";
 import {
   decodeReportRow,
@@ -28,7 +36,41 @@ export type ActivityFactSlice = Readonly<{
   highest: number | null;
 }>;
 
-export function lastActivityAt(database: DatabaseSync): string | null {
+/** Read just the last worker evidence, globally or through the per-Turn indexes. */
+export function lastActivityAt(database: DatabaseSync, turn?: number): string | null {
+  const where = turn === undefined ? "" : "WHERE turn_sequence = :turn";
+  const latest = database.prepare(
+    `SELECT at FROM (
+      SELECT * FROM (SELECT sequence, at FROM activity ${where} ORDER BY sequence DESC LIMIT 1)
+      UNION ALL
+      SELECT * FROM (SELECT sequence, at FROM reports ${where} ORDER BY sequence DESC LIMIT 1)
+    ) ORDER BY sequence DESC LIMIT 1`,
+  );
+  const row = (turn === undefined ? latest.get() : latest.get({ turn })) as { at: string } | undefined;
+  return row?.at ?? null;
+}
+
+export function observeTurnTiming(
+  database: DatabaseSync,
+  turn: Pick<TurnStartFact, "sequence" | "startedAt">,
+): TurnTiming {
+  const at = lastActivityAt(database, turn.sequence);
+  if (at !== null) return { startedAt: turn.startedAt, lastActivityAt: at };
+  // A sweep can update its cursor without deleting anything. If one crossed
+  // the opening, prove continuity only over a bounded interval of coordinates.
+  const { sequence, startedAt } = turn;
+  const checked = lastRetentionCheck(database);
+  const complete =
+    checked <= sequence ||
+    (checked - sequence < ACTIVITY_LIMIT &&
+      database.prepare("SELECT COUNT(*) AS count FROM timeline WHERE sequence BETWEEN ? AND ?").get(sequence, checked)
+        ?.count ===
+        checked - sequence + 1);
+  return { startedAt, ...(complete ? { lastActivityAt: null } : {}) };
+}
+
+/** Keep the input-inclusive retirement rule independent of the worker clock. */
+export function lastRetirementActivityAt(database: DatabaseSync): string | null {
   const row = database
     .prepare(
       `SELECT CASE timeline.kind
@@ -46,8 +88,7 @@ export function lastActivityAt(database: DatabaseSync): string | null {
     ORDER BY timeline.sequence DESC LIMIT 1`,
     )
     .get() as { at: string | null } | undefined;
-  if (row === undefined || row.at === null) return null;
-  return row.at;
+  return row?.at ?? null;
 }
 
 export function waitReportFrontier(database: DatabaseSync, after: number | null) {
@@ -68,14 +109,18 @@ export function waitReportFrontier(database: DatabaseSync, after: number | null)
 
 export const ACTIVITY_LIMIT = 5_000;
 
+function lastRetentionCheck(database: DatabaseSync): number {
+  const checked = database.prepare("SELECT checked_sequence FROM activity_retention WHERE singleton = 1").get() as
+    | { checked_sequence: number }
+    | undefined;
+  return checked?.checked_sequence ?? 0;
+}
+
 export function pruneActivityFacts(database: DatabaseSync, limit: number, protectionReleased = false): void {
   const highest = database.prepare("SELECT COALESCE(MAX(sequence), 0) AS value FROM timeline").get() as {
     value: number;
   };
-  const checked = database.prepare("SELECT checked_sequence FROM activity_retention WHERE singleton = 1").get() as
-    | { checked_sequence: number }
-    | undefined;
-  if (!protectionReleased && highest.value <= Math.max(limit + 500, (checked?.checked_sequence ?? 0) + 500)) return;
+  if (!protectionReleased && highest.value <= Math.max(limit, lastRetentionCheck(database)) + 500) return;
   // This cursor records attempted maintenance, including sweeps that delete no
   // protected facts. It never determines the retention window or lifecycle.
   database
@@ -219,7 +264,7 @@ export function currentTurnTailFacts(database: DatabaseSync, turn: number): read
 }
 
 /** Select the latest Turn, its delivered input, pending input and latest retained outcome. */
-export function statusFacts(database: DatabaseSync): readonly TimelineFact[] {
+export function statusFacts(database: DatabaseSync) {
   const frontier = database.prepare("SELECT sequence FROM turns ORDER BY sequence DESC LIMIT 1").get() as
     | { sequence: number }
     | undefined;
@@ -231,7 +276,9 @@ export function statusFacts(database: DatabaseSync): readonly TimelineFact[] {
     ) SELECT timeline.sequence, timeline.kind FROM timeline JOIN selected USING(sequence) ORDER BY sequence`,
     )
     .all({ turn: frontier?.sequence ?? null }) as unknown as readonly TimelineRow[];
-  return decodeTimelineBatch(readTimelineBatch(database, rows));
+  const timeline = decodeTimelineBatch(readTimelineBatch(database, rows));
+  const turn = timeline.find((fact) => fact.kind === "turn-start");
+  return { timeline, turnTiming: turn === undefined ? undefined : observeTurnTiming(database, turn) };
 }
 
 export type LostTurn = Readonly<{ turnSequence: number; reason: "untidy" | "hung" | "stranded" }>;

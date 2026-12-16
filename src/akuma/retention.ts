@@ -1,8 +1,9 @@
 import { lstat } from "node:fs/promises";
 import type { KnownAkuma } from "./akuma.js";
-import { rosterListRow } from "./akuma-observe.js";
+import { readRetirementObservation } from "./akuma-observe.js";
 import { removeAkumaCustody } from "./custody.js";
-import { HeldAkumaLeash, life, lifeAt, readHeart } from "./heart/index.js";
+import { HeldAkumaLeash, life, lifeAt, readRetirementSnapshot } from "./heart/index.js";
+import type { AkumaLife } from "./heart/facts.js";
 
 /** The one default age after which an inactive Akuma entry may be retired. */
 export const AKUMA_RETENTION_MAX_IDLE_MS = 15 * 24 * 60 * 60 * 1_000;
@@ -58,22 +59,18 @@ export async function retentionCandidateBound(paths: KnownAkuma["paths"], now: n
  * malformed, and missing-age entries never become candidates.
  */
 export async function readRetentionCandidate(entry: KnownAkuma, now: number): Promise<KnownAkuma | null> {
-  const row = await rosterListRow(entry.paths, entry.id);
-  if (row.kind !== "born" || row.life === "running" || row.pending !== undefined) return null;
-  return isStale(now, latestRetentionActivity(row.lifeAt ?? null, row.lastActivityAt ?? null)) ? entry : null;
+  const observed = await readRetirementObservation(entry.paths, entry.id);
+  if (observed === null) return null;
+  return isStale(now, inactiveAgeAnchor(observed.snapshot, observed.currentLife)) ? entry : null;
 }
 
-function currentStoppedActivity(snapshot: Awaited<ReturnType<typeof readHeart>>): number | null {
-  const soul = snapshot.soul;
-  if (soul === null) return null;
-  if (snapshot.latestBody?.end === undefined || snapshot.latestBody.hung) return null;
-  if (snapshot.pending.length > 0) return null;
-  const currentLife = life({ leash: "free", body: snapshot.latestBody, kill: snapshot.latestKill });
-  if (currentLife === "running") return null;
-  return latestRetentionActivity(
-    lifeAt(currentLife, snapshot.latestBody, snapshot.latestKill, soul.createdAt),
-    snapshot.lastActivityAt,
-  );
+function inactiveAgeAnchor(
+  snapshot: NonNullable<Awaited<ReturnType<typeof readRetirementSnapshot>>>,
+  currentLife: AkumaLife,
+): number | null {
+  const { soul, latestBody, latestKill, retirementActivityAt } = snapshot;
+  if (soul === null || snapshot.hasPendingTell || currentLife === "running") return null;
+  return latestRetentionActivity(lifeAt(currentLife, latestBody, latestKill, soul.createdAt), retirementActivityAt);
 }
 
 /**
@@ -100,9 +97,11 @@ export async function retireInactiveAkuma(
   if (leash === null) return "busy";
   try {
     const eligible = async (): Promise<boolean> => {
-      const snapshot = await readHeart(input.entry.paths);
-      if (snapshot.soul === null || snapshot.soul.id !== input.entry.id) return false;
-      return isStale(input.now, currentStoppedActivity(snapshot));
+      const snapshot = await readRetirementSnapshot(input.entry.paths);
+      if (snapshot?.soul?.id !== input.entry.id || snapshot.latestBody?.end === undefined || snapshot.latestBody.hung)
+        return false;
+      const currentLife = life({ leash: "free", body: snapshot.latestBody, kill: snapshot.latestKill });
+      return isStale(input.now, inactiveAgeAnchor(snapshot, currentLife));
     };
     if (!(await eligible())) return "retained";
     return await input.retireUnderCustody(async () => {

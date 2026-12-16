@@ -239,7 +239,7 @@ test("wait refreshes its Heart read under free-seat custody when a Tell arrives"
     assert.equal(result.reason, "deadline", "new pending work invalidates the completed probe");
     assert.equal(probes, 2, "the protected read finishes without another probe at expiry");
     const item = result.results[0]!;
-    assert.deepEqual(item, { akuma: id, state: "waiting", pending: true, lastActivityAt: value.soul.createdAt });
+    assert.deepEqual(item, { akuma: id, state: "waiting", pending: true });
     assert.equal((await readTell(paths, "new-pending"))?.state, "pending");
     const status = await bornStatus(paths, id);
     assert.equal(status.turn, undefined);
@@ -350,7 +350,9 @@ test("status reads retain delivered frontier Tells without a global told substit
     assert.equal(status.turn, `turn/${frontier.sequence}`);
     assert.deepEqual(status.outcome, { turn: `turn/${earlier.sequence}`, state: "failed", at, reason: "earlier finished" });
     assert.deepEqual(status.recent?.map(row => row.id), [opening.tell.sequence, frontier.sequence, live.tell.sequence]);
-    assert.equal(status.activityId, live.tell.sequence);
+    assert.equal(status.activityId, undefined, "delivered Tell is history, not a worker preview");
+    assert.equal(status.lastActivityAt, undefined, "neither historical Calls nor Tells are worker activity");
+    assert.equal(status.turnTiming?.lastActivityAt, null);
   } finally {
     leash.release();
     value.close();

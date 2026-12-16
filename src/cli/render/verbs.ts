@@ -104,9 +104,14 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
   const selectedAlias = input.selectors.length === 1 ? aliasSelector(input.selectors[0]) : undefined;
   const incomplete =
     (context.disposition ?? classifyVerb("wait", { kind: "returned", value: result })) === "incomplete";
+  const now = new Date(context.now ?? Date.now()).toISOString();
+  const aliasWidth = Math.max(
+    0,
+    ...result.members.map((member) => ("alias" in member ? (member.alias?.length ?? 0) : 0)),
+  );
   const rows = result.members.map((member) => {
     if ("contract" in member) return contractWaitMemberText(member);
-    const row = akumaWaitMemberText(member, selectedAlias);
+    const row = akumaWaitMemberText(member, member.alias ?? selectedAlias, now, context.columns, aliasWidth);
     if (member.report === undefined) return row;
     return [row, `  ${member.report.report}`, ...exactIndentedLines(member.report.text, "    ")].join("\n");
   });

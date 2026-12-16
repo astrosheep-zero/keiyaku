@@ -59,6 +59,8 @@ const waitAkuma = z
     state: akumaMember.shape.state,
     life: akumaMember.shape.life,
     turn: akumaMember.shape.turn,
+    turnTiming: akumaMember.shape.turnTiming,
+    alias: akumaMember.shape.alias,
     answer: akumaMember.shape.answer,
     reason: akumaMember.shape.reason,
     pending: akumaMember.shape.pending,
@@ -95,6 +97,8 @@ const akumaStatus = z
     cwd: akumaShape.shape.cwd,
     contract: akumaShape.shape.contract,
     turn: akumaShape.shape.turn,
+    turnTiming: akumaShape.shape.turnTiming,
+    latestReport: akumaShape.shape.latestReport,
     pending: z.number().int().positive().exactOptional(),
     awaiting: strings,
     recent: strings,
@@ -283,10 +287,13 @@ export function surveillanceSummary(owners: readonly string[] | undefined, owner
 }
 
 function formatAkumaStatus(input: AkumaStatus, owner?: string) {
-  const { kind, id, life, cwd, awaiting, recent, warnings } = input;
+  const { kind, id, life, cwd, awaiting, recent, warnings, turnTiming, latestReport } = input;
   const outcome = input.outcome;
-  const recentLines = (recent ?? []).filter(({ text }) => text !== "").map((item) => `#${item.id}: ${item.text}`);
-  const represented = recent?.some((item) => item.id === input.activityId && item.text !== "") === true;
+  const recentRows = (recent ?? []).filter(
+    ({ id, text }) => text !== "" && id !== awaiting?.id && `report/${id}` !== latestReport?.id,
+  );
+  const recentLines = recentRows.map((item) => `#${item.id}: ${item.text}`);
+  const represented = recentRows.some((item) => item.id === input.activityId);
   return {
     kind,
     id,
@@ -294,7 +301,9 @@ function formatAkumaStatus(input: AkumaStatus, owner?: string) {
     cwd,
     ...(input.contract === undefined ? {} : { contract: input.contract }),
     ...(input.turn === undefined ? {} : { turn: input.turn }),
-    ...(input.pending === undefined || input.pending.length === 0 ? {} : { pending: input.pending.length }),
+    ...(turnTiming === undefined ? {} : { turnTiming }),
+    ...(latestReport === undefined ? {} : { latestReport }),
+    ...(input.pending === undefined ? {} : { pending: input.pending.length }),
     ...(awaiting === undefined
       ? {}
       : { awaiting: awaiting.requests.map((request) => permissionLine(awaiting, request)) }),
@@ -305,7 +314,7 @@ function formatAkumaStatus(input: AkumaStatus, owner?: string) {
       ...field("provider", input.model === undefined ? input.provider : `${input.provider} (${input.model})`),
       ...(input.activity === undefined || represented ? [] : field("activity", input.activity)),
       ...(represented ? [] : field("activity id", input.activityId)),
-      ...field("last activity at", input.lastActivityAt),
+      ...(turnTiming === undefined ? field("last activity at", input.lastActivityAt) : []),
       ...(outcome === undefined
         ? []
         : [
@@ -333,6 +342,8 @@ function waitAkumaFacts(member: AkumaMember) {
   return {
     ...("life" in member && member.life !== undefined ? { life: member.life } : {}),
     ...("turn" in member && member.turn !== undefined ? { turn: member.turn } : {}),
+    ...(member.state === "running" && member.turnTiming !== undefined ? { turnTiming: member.turnTiming } : {}),
+    ...(member.alias === undefined ? {} : { alias: member.alias }),
     ...("answer" in member && member.answer !== undefined ? { answer: member.answer } : {}),
     ...("reason" in member && member.reason !== undefined ? { reason: member.reason } : {}),
     ...("pending" in member && member.pending !== undefined ? { pending: member.pending } : {}),

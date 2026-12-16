@@ -63,14 +63,17 @@ evidence never proves that the provider cannot be waiting.
 A status reports semantic current work directly from the retained frontier:
 an open Turn, pending input, and the latest settled outcome are independent
 facts. Their coordinates address retained evidence rather than internal execution mirrors.
-A bounded current-action summary prioritizes pending approval, then the latest unmatched tool start on an open Turn, then the latest
-speech or delivered input. Its clipping remains visible. Optional recent detail
-is a fixed small tail of frontier rows, independent of approval, tool, and input
-evidence; there are no pinned rows, inline gaps, or shared detail budgets.
-Status never proves native liveness, and an absent summary proves neither
-inactivity nor idle. Its latest retained activity time has the same Heart-owned
-meaning as roster activity ([akuma-heart.md](akuma-heart.md)). Exact reads and
-native timeline streams preserve the complete typed evidence.
+A bounded current-action summary prioritizes pending approval, then the latest
+unmatched tool start on an open Turn, then retained speech. Input never stands
+in for worker action. The open Turn's start and latest worker activity come
+from the same observation as its work, without borrowing from its Body or
+prior Turns. Addressed status also keeps that Turn's latest report address,
+time and bounded preview, independently of the recent detail window. Recent
+detail does not decide current work, timing, approvals or input custody.
+Status never proves native liveness. Roster activity and Turn-local activity
+use the same Heart-owned evidence ([akuma-heart.md](akuma-heart.md)), scoped
+to their respective observations. Exact reads and native timeline streams
+preserve the complete typed evidence.
 
 Status does not infer a file ledger from tool activity. Exact retained tool evidence remains independently readable.
 
@@ -202,8 +205,10 @@ ordered identities and distinguishing missing authority from unavailable reads.
 Lifecycle-only waits do not decode retained activity. A requested running tail
 selects only a bounded membership of the witnessed current Turn before decoding;
 it is not a full status observation or an exact answer. Activity failure stays
-local. An expired bound does not authorize another read; evidence already
-witnessed remains usable. If expiry prevents a fresh life judgment, a retained
+local. Actual expiry of a positive bound can return witnessed Turn timing for
+still-running members. A zero-bound snapshot, completion, report wake or caller
+cancellation does not supply timeout evidence. Expiry does not authorize another
+read; evidence already witnessed remains usable. If expiry prevents a fresh life judgment, a retained
 outcome already verified for that identity remains separate from the unavailable
 current observation.
 Kill distinguishes local closure after loss or hung custody from a proven

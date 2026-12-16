@@ -31,9 +31,10 @@ export function writeStderr(body: string): void {
 
 /** Presentation context for the shared transport renderer. */
 export function displayContext(): TextRenderContext {
+  const { columns, isTTY } = process.stdout;
   return {
-    columns: DEFAULT_CLI_COLUMNS,
-    color: process.stdout.isTTY === true && process.env.NO_COLOR === undefined,
+    columns: isTTY === true && Number.isSafeInteger(columns) && columns > 0 ? columns : DEFAULT_CLI_COLUMNS,
+    color: isTTY === true && process.env.NO_COLOR === undefined,
     now: Date.now(),
   };
 }

@@ -143,9 +143,12 @@ and may stand in for them in this compact view. Debt associations remain in
 the typed result and addressed presentation, not the Contract board text.
 
 The standalone Contract catalogue keeps its own thin projection. World Akuma
-and Debt retain native row order and catalogue aperture. An Akuma's supplied
-Contract association stays inline with its complete identity. Availability and
-bounded omissions remain visible independently. Alias failure is stated once
+and Debt retain native row order and catalogue aperture. The World Akuma board
+foregrounds the primary alias or complete identity and Turn timing when current
+work is available, followed by observed work and remaining identity and context.
+The supplied Contract association stays visible even for links outside the
+active Contract section. Standalone Akuma roster presentation is unchanged.
+Availability and bounded omissions remain visible independently. Alias failure is stated once
 for the section, not for each member; addressed status retains local Alias
 evidence. A present empty section omits its header unless it carries a
 diagnostic; absent and unavailable sections remain explicit. Layout lets the
@@ -188,8 +191,8 @@ Roster, world-status, and debt rows state each fact once in words. Native pendin
 input coordinates take precedence over a catalogue count of the same evidence.
 A Contract association prints as the bare Contract id inline; a free row states no
 association at all; the association carries a parenthetical only when the read
-established a reason a person can act on. A row prints its activity age only
-when it differs from the state age. Activity previews keep observed source
+established a reason a person can act on. Thin roster rows may omit redundant ages; a current Turn's elapsed time and
+its worker activity age answer different questions even when they round alike. Activity previews keep observed source
 punctuation and never rewrite what an Akuma said. The aperture for previews of
 raw content is fixed in source lines and whole graphemes, independent of
 terminal width. It makes both presentation omission and owner-reported partial
@@ -234,12 +237,17 @@ exact content do not use the preview aperture; exact text preserves source
 lines and indentation with terminal-safe handling where appropriate, and raw
 reads keep their bytes.
 
-Akuma panels place complete identity and known context before native work or
-chronological activity, life, and diagnostics. Coordinates appear once;
-unknown facts stay absent. Status foregrounds retained activity age, never Turn
-opening or inferred liveness, and renders the owner's bounded current-action
-summary with exact detail coordinates. Status and World do not expand a chat
-timeline. Thin catalogue and World rows share the native projection. History and live observation preserve owner order,
+Addressed Akuma status leads with complete identity and association. For running
+work it foregrounds life, Turn elapsed time, worker activity age, current work,
+and the latest report with its own address and age, before supporting context.
+The board omits report detail. Turn clocks share one observation instant but
+remain separate, with known absence distinct from unavailable evidence. Work
+and report previews are never dated with another event's time. Narrow layouts
+use available terminal width without cutting coordinates. Off-terminal text has
+an independent fallback. Report previews preserve whole graphemes and leave
+the exact history address usable. Status detail omits a repeated presentation of the same event, not
+other events with identical content. Status and World do not expand a chat
+timeline. History and live observation preserve owner order,
 selection, omissions, payloads, and attribution. Identity, conclusion, and
 pending or failure evidence stay visible. Diagnostics keep subject, availability, cause,
 and recovery together. A timeline conclusion is not repeated.
@@ -254,9 +262,9 @@ read presents the complete retained historical record, including amended terms
 and authored payloads, without terminal clipping or substitution by current
 guidance. Unavailable Dispatch enrichment stays beside readable page rows.
 Status consumes the same completion judgment as wait,
-including outstanding input on a sleeping Akuma. Only an observed input wait
-justifies elapsed-duration text. Activity omits wall-clock timestamps while retaining witnessed tool
-and wait durations.
+including outstanding input on a sleeping Akuma. Execution elapsed time requires an observed Turn opening; observation
+duration belongs to the wait, not to its worker. Activity omits wall-clock
+timestamps while retaining witnessed tool and wait durations.
 
 Bounded free-text previews preserve multiline paragraphs and indentation, fold
 single-line whitespace, and keep speech, input, thought, and action distinct without
@@ -329,8 +337,10 @@ Wait opens no live frame. Its compact projection preserves ordered member states
 and identities without recomputing satisfaction. The shared presentation
 keeps success, failure, cancellation, missing or unavailable evidence, and
 unfinished work distinct. It labels an older conclusion separately and preserves
-exact answer text. A running member can show only its witnessed compact current
-activity or local activity failure. A group summary appears only when it helps
+exact answer text. A running member keeps its witnessed compact current activity
+or local activity failure. Only actual bound expiry adds witnessed current Turn
+clocks to still-running members; no report detail is added by the timeout.
+A group summary appears only when it helps
 interpret multiple members or an incomplete observation; any elapsed time is
 observation time, not liveness. An incomplete receipt includes a copyable
 continuation when the resolved scope, identities and selection intent can be

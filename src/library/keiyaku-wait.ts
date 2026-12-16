@@ -8,6 +8,7 @@ import { akumaWaitItemSchema, type AkumaWaitItem } from "../akuma/selection-obse
 import type { ContractId } from "../core/facts/types.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { contractIdSchema } from "../git/identity.js";
+import { akumaAliasSchema, type AkumaAlias } from "../identity/selector.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import { contractJournalSummarySchema } from "../protocol/read/status.js";
 import type { WorldRoot } from "../world.js";
@@ -24,11 +25,17 @@ const contractMember = contractJournalSummarySchema
     state: z.enum(["changed", "accepted", "abandoned", "waiting", "missing", "unavailable"]),
   })
   .readonly();
-const akumaMember = akumaWaitItemSchema.unwrap().extend({ report: waitReportSchema.exactOptional() }).readonly();
+const akumaMember = akumaWaitItemSchema
+  .unwrap()
+  .extend({
+    report: waitReportSchema.exactOptional(),
+    alias: akumaAliasSchema.exactOptional(),
+  })
+  .readonly();
 const invocationWaitMemberSchema = z.union([contractMember, akumaMember]);
 export type InvocationWaitMember =
   | z.output<typeof contractMember>
-  | (AkumaWaitItem & Readonly<{ report?: z.output<typeof waitReportSchema> }>);
+  | (AkumaWaitItem & Readonly<{ report?: z.output<typeof waitReportSchema>; alias?: AkumaAlias }>);
 export type InvocationWaitResult = Readonly<{
   kind: "wait";
   members: readonly InvocationWaitMember[];
@@ -54,19 +61,24 @@ export const invocationWaitNormalResultSchema = waitResult;
 
 type Subject = Readonly<{ kind: "contract"; id: ContractId }> | Readonly<{ kind: "akuma"; id: AkumaId }>;
 
-function freezeSubjects(selectors: readonly string[], expansions: readonly (readonly AkumaId[])[]): Subject[] {
+function freezeSubjects(selectors: readonly string[], expansions: readonly (readonly AkumaId[])[]) {
   let index = 0;
   const seen = new Set<string>();
-  return selectors.flatMap((selector): Subject[] => {
+  const aliases = new Map<AkumaId, AkumaAlias>();
+  const subjects = selectors.flatMap((selector): Subject[] => {
     const selected: Subject[] = selector.startsWith("kei/")
       ? [{ kind: "contract", id: selector as ContractId }]
-      : expansions[index++]!.map((id) => ({ kind: "akuma", id }));
+      : expansions[index++]!.map((id) => {
+          if (selector.startsWith("@") && !aliases.has(id)) aliases.set(id, selector as AkumaAlias);
+          return { kind: "akuma", id };
+        });
     return selected.filter(({ id }) => {
       if (seen.has(id)) return false;
       seen.add(id);
       return true;
     });
   });
+  return { subjects, aliases };
 }
 
 type WaitInput = Readonly<{
@@ -83,8 +95,7 @@ export async function waitInvocation(input: WaitInput): Promise<InvocationWaitRe
   const addressed =
     akumaSelectors.length === 0 ? undefined : await readAkumaSet({ path: input.world, akuma: akumaSelectors });
   input.signal?.throwIfAborted();
-  const subjects = freezeSubjects(input.selectors, addressed?.selections ?? []);
-  return await observeSubjects(input, subjects, addressed);
+  return await observeSubjects(input, freezeSubjects(input.selectors, addressed?.selections ?? []), addressed);
 }
 
 function contractEvidence({
@@ -141,13 +152,15 @@ function rejectWaitFailures(
 
 async function observeSubjects(
   input: WaitInput,
-  subjects: readonly Subject[],
+  { subjects, aliases }: ReturnType<typeof freezeSubjects>,
   addressed: Awaited<ReturnType<typeof readAkumaSet>> | undefined,
 ): Promise<InvocationWaitResult> {
   const ids = subjects.flatMap((subject) => (subject.kind === "contract" ? [subject.id] : []));
   const journals = ids.length === 0 ? undefined : createContractWaitObserver(scopeForRepo(input.repo!), ids);
   const akumas =
-    addressed === undefined ? undefined : createAkumaWaitObserver(addressed.path, addressed.orderedIds, true);
+    addressed === undefined
+      ? undefined
+      : createAkumaWaitObserver(addressed.path, addressed.orderedIds, true, (input.timeoutMs ?? 0) > 0);
   const complete = () => {
     const contracts = new Set(journals?.satisfied());
     const ready = (subject: Subject) =>
@@ -177,25 +190,29 @@ async function observeSubjects(
         ...(akumas === undefined ? [] : [round(() => akumas.observe(signal, clock.beforeRead))]),
       ]);
       rejectWaitFailures(reads, input.signal, akumas?.unavailableCauses());
-      if (signal.aborted || clock.remaining() <= 0) break;
+      if (input.timeoutMs === 0 || signal.aborted || clock.expired()) break;
       try {
         await delay(Math.min(OBSERVATION_POLL_MS, clock.remaining()), undefined, { signal });
       } catch (error) {
         if (!isWaitAbort(error, signal)) throw error;
         break;
       }
-    } while (clock.remaining() > 0);
+    } while (true);
     rejectWaitFailures([], input.signal, akumas?.unavailableCauses());
     const contracts = new Map(journals?.members().map((member) => [member.id, contractEvidence(member)]));
-    const report = complete() ? undefined : akumas?.reported();
-    const members: InvocationWaitMember[] = subjects.map((subject) =>
-      subject.kind === "contract"
-        ? contracts.get(subject.id)!
-        : {
-            ...(akumas?.items.get(subject.id) ?? { akuma: subject.id, state: "unavailable" as const }),
-            ...(report?.id === subject.id ? { report: report.preview } : {}),
-          },
-    );
+    const completed = complete();
+    const report = completed ? undefined : akumas?.reported();
+    const expired = !completed && report === undefined && !missing() && clock.expired();
+    const members: InvocationWaitMember[] = subjects.map((subject) => {
+      if (subject.kind === "contract") return contracts.get(subject.id)!;
+      const member = akumas!.resultItem(subject.id, expired);
+      const alias = member.state === "running" && member.turnTiming !== undefined ? aliases.get(subject.id) : undefined;
+      return {
+        ...member,
+        ...(alias === undefined ? {} : { alias }),
+        ...(report?.id === subject.id ? { report: report.preview } : {}),
+      };
+    });
     return {
       kind: "wait",
       members,

@@ -46,6 +46,7 @@ export const akumaWaitItemSchema = z
     pending: z.literal(true).exactOptional(),
     life: z.enum(["stranded", "hung", "untidy", "killed"]).exactOptional(),
     turn: turnHistoryIdSchema.exactOptional(),
+    turnTiming: nativeStatus.shape.turnTiming,
     at: settledTurnSchema.unwrap().shape.at.exactOptional(),
     answer: z.string().exactOptional(),
     reason: z.string().exactOptional(),
@@ -82,6 +83,7 @@ export type AkumaWaitItem =
       Readonly<{
         state: "running";
         turn?: TurnHistoryId;
+        turnTiming?: NonNullable<z.output<typeof nativeStatus.shape.turnTiming>>;
         events?: z.output<typeof nativeStatus.shape.recent> | Readonly<{ reason: string }>;
       }>)
   | (WaitSubject & PreviousTurn & Readonly<{ state: "waiting" }>)

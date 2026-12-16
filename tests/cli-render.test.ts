@@ -748,7 +748,7 @@ test("status and World keep the complete native summary and retained activity ID
   const line = `${sequence} read ${path} · L7-10`;
   for (const columns of [12, 120]) {
     const context = { columns, color: false };
-    assert.equal(snapshotText(view, context).split("\n").filter((row) => row === line).length, 1);
+    assert.equal(snapshotText(view, context).split("\n").filter((row) => row.trimStart() === line).length, 1);
     assert.equal(renderKanshiText(report, context).split("\n").filter((row) => row === `  ${line}`).length, 1);
   }
 });

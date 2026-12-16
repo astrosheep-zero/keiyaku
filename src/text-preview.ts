@@ -1,18 +1,27 @@
 const GRAPHEMES = new Intl.Segmenter("und", { granularity: "grapheme" });
 const PREVIEW_GRAPHEMES = 160;
 
+function previewEnd(text: string, budget: number, columns = false): number {
+  for (const { segment, index } of GRAPHEMES.segment(text)) {
+    if (segment === "\n") continue;
+    // In a column budget, reserve room for a wide grapheme instead of splitting it.
+    budget -= columns && !/^[ -~]$/u.test(segment) ? 2 : 1;
+    if (budget < 0) return index;
+  }
+  return text.length;
+}
+
+/** Fit an already bounded, single-line preview without cutting a grapheme. */
+export function clipPreviewToColumns(text: string, columns: number): string {
+  if (previewEnd(text, columns, true) === text.length) return text;
+  return `${text.slice(0, previewEnd(text, columns - 1, true)).trimEnd()}…`;
+}
+
 /** The content aperture is independent of prefixes and terminal width. */
 export function previewLines(text: string, prefix: string, lineLimit = 3, alreadyClipped = false): string[] {
   const source = lineLimit === 1 ? [safeText(text).replace(/\s+/gu, " ").trim()] : text.split(/\r?\n/u, lineLimit + 1);
   const selected = source.slice(0, lineLimit).map(safeText).join("\n");
-  let end = selected.length;
-  let count = 0;
-  for (const { segment, index } of GRAPHEMES.segment(selected)) {
-    if (segment !== "\n" && count++ === PREVIEW_GRAPHEMES) {
-      end = index;
-      break;
-    }
-  }
+  const end = previewEnd(selected, PREVIEW_GRAPHEMES);
   const omitted = alreadyClipped || source.length > lineLimit || end < selected.length;
   return `${selected.slice(0, end)}${omitted ? "…" : ""}`.split("\n").map((line) => `${prefix}${line}`);
 }

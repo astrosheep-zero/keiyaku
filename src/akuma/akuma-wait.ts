@@ -44,6 +44,7 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
   let exhausted = false;
   const remaining = () => deadline - performance.now();
   function expire(): void {
+    if (signal.aborted) return;
     exhausted = true;
     stop.abort();
   }
@@ -52,8 +53,12 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
     if (left <= 0) expire();
     else timeout = setTimeout(schedule, Math.min(left, 2_147_483_647));
   }
+  function expired(): boolean {
+    if (timeoutMs !== undefined && timeoutMs > 0 && remaining() <= 0) expire();
+    return exhausted;
+  }
   function beforeRead(): void {
-    if (timeoutMs !== 0 && remaining() <= 0) expire();
+    expired();
     signal.throwIfAborted();
   }
   // A requested zero still grants the one initial observation.
@@ -64,13 +69,19 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
     remaining,
     beforeRead,
     startedAt,
-    expired: () => exhausted,
+    expired,
     close: () => clearTimeout(timeout),
   };
 }
 
+function waitEvents({ activity, activityDiagnostic }: WaitStatusObservation) {
+  return activityDiagnostic === undefined
+    ? (activity ?? []).map((fact) => compactTimelineItem(projectFact(fact)))
+    : { reason: diagnostic(activityDiagnostic) };
+}
+
 function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): AkumaWaitItem {
-  const { id: akuma, life, outcome, lastActivityAt, openTurn, activity, activityDiagnostic } = snapshot;
+  const { id: akuma, life, outcome, lastActivityAt, openTurn, turnTiming } = snapshot;
   const subject = {
     akuma,
     ...(lastActivityAt === null ? {} : { lastActivityAt }),
@@ -84,14 +95,8 @@ function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): 
       ...history,
       state: "running",
       ...(openTurn === undefined ? {} : { turn: `turn/${openTurn}` as const }),
-      ...(includeTail
-        ? {
-            events:
-              activityDiagnostic === undefined
-                ? (activity ?? []).map((fact) => compactTimelineItem(projectFact(fact)))
-                : { reason: diagnostic(activityDiagnostic) },
-          }
-        : {}),
+      ...(turnTiming === undefined ? {} : { turnTiming }),
+      ...(includeTail ? { events: waitEvents(snapshot) } : {}),
     };
   if (!waitComplete(life, snapshot.hasPendingTell)) return { ...subject, ...history, state: "waiting" };
   if (life === "asleep") return last === undefined ? { ...subject, state: "idle" } : { ...subject, ...last };
@@ -141,6 +146,7 @@ export function createAkumaWaitObserver(
   path: WorldRoot,
   selected: readonly AkumaId[],
   includeInvocationDetail = false,
+  includeTiming = false,
 ) {
   const ids = [...new Set(selected)];
   const readers = new Map<AkumaId, ReturnType<typeof createLiveStatusReader>>();
@@ -158,32 +164,17 @@ export function createAkumaWaitObserver(
       report = { id, preview: { report: `report/${sequence}`, text: clipActionText(text).text } };
     }
   };
-  const readerFor = (id: AkumaStatus["id"]) => {
-    let reader = readers.get(id);
-    if (reader === undefined) {
-      reader = createLiveStatusReader(pathsForAkumaId(path, id), id);
-      readers.set(id, reader);
-    }
-    return reader;
-  };
-  const satisfied = (id: AkumaId) => {
-    const item = items.get(id);
-    return (
-      item !== undefined &&
-      item.state !== "missing" &&
-      item.state !== "unavailable" &&
-      item.state !== "running" &&
-      item.state !== "waiting"
-    );
-  };
+  const satisfied = (id: AkumaId) =>
+    ![undefined, "missing", "unavailable", "running", "waiting"].includes(items.get(id)?.state);
   const observe = async (signal?: AbortSignal, beforeRead = () => signal?.throwIfAborted()): Promise<void> => {
     for (const id of ids) {
       beforeRead();
       const witnessed: RetainedWaitEvidence = {};
       try {
-        const snapshot = await readerFor(id).wait(
-          includeInvocationDetail,
-          reportAfter(id),
+        const reader = readers.get(id) ?? createLiveStatusReader(pathsForAkumaId(path, id), id);
+        readers.set(id, reader);
+        const snapshot = await reader.wait(
+          { includeTail: includeInvocationDetail, includeTiming, reportAfter: reportAfter(id) },
           signal,
           beforeRead,
           ({ outcome, lastActivityAt, reportFrontier }) => {
@@ -207,6 +198,12 @@ export function createAkumaWaitObserver(
   };
   return {
     items,
+    resultItem(id: AkumaId, expired: boolean): AkumaWaitItem {
+      const item = items.get(id) ?? { state: "unavailable", akuma: id };
+      if (item.state !== "running" || expired || item.turnTiming === undefined) return item;
+      const { turnTiming: _timing, ...observed } = item;
+      return observed;
+    },
     satisfied,
     reported: () => report,
     unavailableCauses: () => unavailable.values(),
@@ -229,7 +226,7 @@ export async function executeWaitAkuma(
   }>,
 ): Promise<NativeWaitResult> {
   const ids = [...new Set(input.ids)];
-  const observer = createAkumaWaitObserver(input.path, ids);
+  const observer = createAkumaWaitObserver(input.path, ids, false, (input.timeoutMs ?? 0) > 0);
   const clock = startWaitClock(input.timeoutMs, input.signal);
   const complete = () =>
     ids.length > 0 && (input.completion === "any" ? ids.some(observer.satisfied) : ids.every(observer.satisfied));
@@ -240,11 +237,12 @@ export async function executeWaitAkuma(
         if (
           complete() ||
           [...observer.items.values()].some((item) => item.state === "missing") ||
-          clock.remaining() <= 0
+          input.timeoutMs === 0 ||
+          clock.expired()
         )
           break;
         await abortableDelay(Math.min(OBSERVATION_POLL_MS, clock.remaining()), clock.signal);
-      } while (clock.remaining() > 0);
+      } while (true);
     } catch (error) {
       if (!clock.expired() || !isWaitAbort(error, clock.stop.signal)) throw error;
     }
@@ -253,9 +251,12 @@ export async function executeWaitAkuma(
     clock.close();
     observer.clear();
   }
+  const completed = complete();
+  const expired =
+    !completed && ![...observer.items.values()].some((item) => item.state === "missing") && clock.expired();
   await observer.notify(input.outcomeObserved);
   return {
-    reason: complete() ? "completed" : "deadline",
-    results: ids.map((akuma) => observer.items.get(akuma) ?? { state: "unavailable", akuma }),
+    reason: completed ? "completed" : "deadline",
+    results: ids.map((akuma) => observer.resultItem(akuma, expired)),
   };
 }

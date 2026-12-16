@@ -164,7 +164,8 @@ test("a narrow panel never truncates a copyable identity", () => {
   const view = observation(status, contractId("kei/narrow-columns"));
   const text = snapshotText(view, context);
   assert.equal(text, snapshotText(view, { ...context, columns: 120 }));
-  assert.deepEqual(text.split("\n").slice(0, 2), [`${id} · kei/narrow-columns`, `  ${cwd}`]);
+  assert.match(text, /^aku\/worker\/abcd1234 · kei\/narrow-columns/u);
+  assert.ok(text.includes(cwd));
   assert.ok(text.includes("👩‍💻"), "whole graphemes survive preview rendering");
 });
 
@@ -180,9 +181,53 @@ test("snapshotText renders non-empty recent activity rows beneath the current ac
     ],
   });
   const lines = snapshotText(observation(status), DEFAULT_CONTEXT).split("\n");
-  const action = lines.indexOf("9 current action");
+  const action = lines.findIndex(line => line.trim() === "9 current action");
   assert.ok(action >= 0);
-  assert.deepEqual(lines.slice(action + 1, action + 3), ["first recent row", "third recent row"]);
-  assert.equal(lines.filter((line) => line === "").length, 0);
-  assert.ok(lines.findIndex((line) => line.includes("running turn/1")) > action);
+  assert.ok(lines.findIndex(line => line.includes("running turn/1")) < action);
+  assert.ok(lines.indexOf("first recent row") > action);
+  assert.ok(lines.indexOf("third recent row") > lines.indexOf("first recent row"));
+  assert.ok(!lines.includes(""));
+});
+
+test("running status keeps report and worker clocks distinct and deduplicates only event identities", () => {
+  const at = AKUMA_ACTIVITY_AT;
+  const reportId = "report/123456789";
+  const preview = "Geometry integrated; checking two collisions and continuing with the remaining regression checks.";
+  const status = statusOf(SPECIMEN_ID, "running", [turnStarted()], {
+    activity: "Read src/simulation/solver.ts", activityId: 91,
+    turnTiming: { startedAt: at, lastActivityAt: at },
+    latestReport: { id: reportId, at, text: preview },
+    recent: [{ id: 91, text: "Repeated work" }, { id: 92, text: "Repeated work" }, { id: 123456789, text: "Repeated report" }],
+  });
+  const view = observation(status);
+  const context = { ...DEFAULT_CONTEXT, now: Date.parse(at) };
+  const text = snapshotText(view, context, { alias: "@solver" });
+  assert.match(text, /running turn\/1[^\n]*just started[^\n]*last activity now/u);
+  assert.doesNotMatch(text, /now ago|Repeated report/u);
+  assert.equal(text.match(/Repeated work/gu)?.length, 1, "only the repeated activity coordinate is hidden");
+  assert.ok(text.indexOf(reportId) < text.indexOf(view.cwd));
+  assert.match(text, /report\/123456789[^\n]*now[^\n]*Geometry integrated; checking/u);
+  const narrow = snapshotText(view, { ...context, columns: 26 });
+  assert.match(narrow, /report\/123456789[^\n]*now\n +Geometry[^\n]*…/u);
+  assert.ok(narrow.includes(view.id));
+  assert.match(snapshotText({ ...view, turnTiming: { startedAt: at, lastActivityAt: null } }, context), /no activity yet/u);
+  assert.doesNotMatch(snapshotText({ ...view, turnTiming: { startedAt: at } }, context), /last activity|no activity yet/u);
+});
+
+test("wait timeout is a compact scan line with full identity, preserving its prior evidence", () => {
+  const input = { selectors: ["@solver"], duration: "5s" } as const;
+  const turn = "turn/3";
+  const member = {
+    akuma: SPECIMEN_ID, state: "running", turn,
+    turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT },
+    events: [{ id: 91, text: "observed read" }],
+  } as const;
+  const context = { ...DEFAULT_CONTEXT, now: Date.parse(AKUMA_ACTIVITY_AT) + 8_000 };
+  const receipt = { kind: "returned", value: { kind: "wait", members: [member] } } as const;
+  const text = renderVerb("wait", input, receipt, context);
+  assert.match(text, /^⧗ @solver +turn\/3[^\n]*elapsed[^\n]*last activity[^\n]*aku\/worker\/1234abcd/mu);
+  assert.match(text, /observed read/u);
+  const narrow = renderVerb("wait", input, receipt, { ...context, columns: 24 });
+  assert.match(narrow, /^⧗ @solver +turn\/3/mu);
+  assert.match(narrow, /^ +aku\/worker\/1234abcd$/mu);
 });

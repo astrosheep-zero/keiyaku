@@ -108,23 +108,23 @@ projection moves, merges, or hides those retained identities. Current work and
 reported changes derive directly from the latest retained frontier, without a
 second timeline or store.
 
-The latest retained activity time is the time of the last retained input,
-provider narration, or explicit progress report in durable timeline order.
-Turn transitions are lifecycle structure, not activity, whether opening or
-ending a Turn. Status and roster consume this one Heart-owned definition;
-absence of retained activity leaves its time unknown.
+The latest worker activity is the last retained provider narration or explicit
+progress report in durable timeline order, not the greatest timestamp. Input
+admission and delivery, historical Calls, surveillance, and life transitions
+are not worker activity. Heart preserves the input and lifecycle evidence
+independently. For the driving Body's open Turn, only evidence from that Turn
+can qualify. Its opening, latest worker activity, and latest report are distinct
+facts. No retained evidence proves liveness, and uncertain activity is not
+known absence.
 
-Recent roster observations derive their activity order and bounded extent solely
-from that Heart projection. Custody metadata may conservatively bound which
-unread Hearts need opening, but it is never returned, treated as activity, used
-for lifecycle judgment, or allowed to choose membership, order, or extent.
-Default inactive retirement measures semantic age from the later of that
-activity time and durable life time, including Body settlement; it does not
-count arbitrary Heart writes as activity. Filesystem metadata only bounds which
-Hearts need opening and never decides staleness. Heart gains no durable activity
-index, cache, daemon, or migration for that read or for retention. When those private bounds
-cannot prove the semantic observation, the remaining candidates are observed
-through fixed bounded concurrency before the roster observation is returned.
+Roster recency uses durable life and this worker activity. Default inactive
+retirement separately preserves the input-inclusive age judgment: it considers
+the later of durable life and the timestamp of the last retained input,
+provider narration, or report in durable order. Candidate selection and final
+revalidation use that same evidence; arbitrary Heart writes do not renew it.
+Custody metadata may conservatively bound which unread Hearts need opening,
+but never decides membership, order, extent, life or staleness. Heart gains no
+new durable activity index, cache, daemon, or migration.
 
 ## Durable Facts And Judges
 

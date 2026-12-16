@@ -237,7 +237,12 @@ export type HeartSnapshot = Readonly<{
   latestKill: KillFact | null;
   stop: StopFact | null;
   pause: PauseFact | null;
-  lastActivityAt: string | null;
+}>;
+
+export type TurnTiming = Readonly<{
+  startedAt: string;
+  // Null is known absence; omission is unavailable retained evidence.
+  lastActivityAt?: string | null;
 }>;
 
 export function life(

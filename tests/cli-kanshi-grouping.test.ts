@@ -6,7 +6,7 @@ import { parseAkumaAlias } from "../src/identity/selector.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import type { AkumaKanshiRow, KanshiReport } from "../src/kanshi/report.js";
 import { contractSummary } from "./support/cli-fixtures.js";
-import { startedTool, turnStarted, activityAkumaRow } from "./support/kanshi-activity.js";
+import { AKUMA_ACTIVITY_AT, startedTool, turnStarted, activityAkumaRow } from "./support/kanshi-activity.js";
 
 const at = "2026-01-01T10:00:05.000Z";
 const first = contractSummary({ id: contractId("kei/first"), title: "First" });
@@ -82,9 +82,8 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(text.indexOf(outside.id) < text.indexOf(unknown.id));
   assert.ok(text.indexOf(unknown.id) < text.indexOf("DEBTS"));
   assert.match(text, /aku\/worker\/00000002 · unborn · kei\/second/u);
-  assert.match(text, /aku\/worker\/00000001 \(@delivery\) · running[^\n]* · kei\/first/u);
-  assert.ok(text.includes("@delivery"));
-  assert.ok(text.includes("running"));
+  assert.match(text, /^● @delivery +turn\/1/mu);
+  assert.match(text, /^ +aku\/worker\/00000001 · kei\/first/mu);
   assert.ok(text.includes("npm test"));
   assert.ok(text.includes("kei/outside-page"));
   assert.ok(text.includes("contract association unavailable"));
@@ -155,4 +154,30 @@ test("a denied review and an unknown endpoint do not imply the same delivery con
   assert.match(text, /^\s*✗\s+First\n\s+kei\/first · review rejected$/mu);
   assert.match(text, /^\s*○\s+Second\n\s+kei\/second · needs unknown \(unknown\)$/mu);
   assert.ok(!text.includes("Undelivered"));
+});
+
+test("board scans running names before clocks and keeps independent roster context", () => {
+  const sample = activityAkumaRow("aku/worker/00000009", "running", [
+    turnStarted(), startedTool(91, "read", { kind: "read", path: "src/simulation/solver.ts" }),
+  ]);
+  assert.ok(sample.work?.kind === "open");
+  const work = { ...sample.work, turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT } };
+  const solver = {
+    ...sample, work, aliases: [parseAkumaAlias("@solver"), parseAkumaAlias("@geometry")],
+    contract: first.id, surveillants: ["lead"], parentAkumaId: worker("00000008").id,
+  };
+  const noAlias = { ...sample, id: worker("00000007").id, work };
+  const context = { columns: 100, color: false, owner: "lead" };
+  const text = renderKanshiText(report([solver, noAlias]), context);
+  assert.match(text, /^● @solver +turn\/1[^\n]*elapsed[^\n]*last activity/mu);
+  assert.match(text, /^● aku\/worker\/00000007 +turn\/1/mu);
+  assert.match(text, /^ +91 .*src\/simulation\/solver\.ts/mu);
+  assert.match(text, /^ +aku\/worker\/00000009[^\n]*@geometry[^\n]*kei\/first[^\n]*watching[^\n]*by aku\/worker\/00000008/mu);
+  once(text, noAlias.id);
+  assert.equal(renderKanshiText(report([{ ...solver, lifeAt: at, lastActivityAt: at }, noAlias]), context), text,
+    "stale roster timestamps are not Turn clocks");
+  const narrow = renderKanshiText(report([solver]), { ...context, columns: 25 });
+  assert.match(narrow, /^● @solver +turn\/1/mu);
+  assert.match(narrow, /^ +last activity/mu);
+  once(narrow, solver.id);
 });

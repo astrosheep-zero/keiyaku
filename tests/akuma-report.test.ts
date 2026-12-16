@@ -8,7 +8,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { Akumas, Keiyaku, KeiyakuError, type AkumaReportResult } from "../src/index.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
-import { activitySlice, beginTurn, endTurn, finishBodyIfIdle, readHeart, recordReport, recordSurveillance } from "../src/akuma/heart/index.js";
+import { readAkumaWork } from "../src/akuma/akuma-observe.js";
+import { moveAlias } from "../src/alias/index.js";
+import { parseAkumaAlias } from "../src/identity/selector.js";
+import { modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
+import { invocationWaitNormalResultSchema } from "../src/library/keiyaku-wait.js";
+import { activitySlice, appendActivity, beginTurn, endTurn, finishBodyIfIdle, readHeart, recordReport, recordSurveillance, recordTell } from "../src/akuma/heart/index.js";
 import { insertActivityFact } from "../src/akuma/heart/rows.js";
 import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
@@ -18,7 +23,7 @@ import { parseArgv } from "../src/cli/parse.js";
 import { pluginRuntime } from "../src/plugin/runtime.js";
 import { Settings } from "../src/settings.js";
 import { World } from "../src/world.js";
-import { bornBody, bornDirectAkuma, allocatedHeart, claudeBodyLaunch, driveWithTell, noBodyLaunch } from "./support/akuma-fixtures.js";
+import { bornBody, bornDirectAkuma, bornLineageAkuma, allocatedHeart, claudeBodyLaunch, driveWithTell, noBodyLaunch } from "./support/akuma-fixtures.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";
 import { fixtureAdapter } from "./support/akuma-tell.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
@@ -117,6 +122,56 @@ test("native report is a distinct durable history/stream row and does not comple
       assert.deepEqual(final.value.rows.filter(row => row.kind === "report"), [report]);
     } finally { await stream.return?.(); }
   } finally { value.holder.release(); }
+});
+
+test("actual expiry, not an early completion or report wake, returns running Turn timing", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-report-wait-clocks-");
+  const { world, holder, turn, allocated: { id, paths } } = await reportFixture(root, "feed0022");
+  const peer = await reportFixture(root, "feed0023");
+  t.after(() => { holder.release(); peer.holder.release(); });
+  const settled = await bornLineageAkuma({ root, akumaName: "claude", draw: "feed0024", createdAt: AT });
+  const alias = parseAkumaAlias("@waiter");
+  await moveAlias({ world, alias, akumaId: id });
+  const facet = Keiyaku.for({ cwd: world, environment: {}, home: join(root, "empty-home") });
+  const lastActivityAt = "2026-10-30T00:00:02.000Z";
+  await appendActivity(paths, { turnSequence: turn.sequence, at: lastActivityAt, event: { type: "note", text: "doing work" } });
+  const selectors = [id, alias, settled.id];
+  const snapshot = await facet.wait({ selectors, duration: "0ms" });
+  const completed = await facet.wait({ selectors, duration: "5s" });
+  for (const observation of [snapshot, completed]) {
+    const member = observation.members[0]!;
+    assert.ok("akuma" in member && member.state === "running");
+    assert.equal(member.turnTiming, undefined);
+  }
+  const expired = await facet.wait({ selectors, completion: "all", duration: "750ms" });
+  invocationWaitNormalResultSchema.parse(JSON.parse(JSON.stringify(expired)));
+  const member = expired.members[0]!;
+  assert.ok("akuma" in member && member.state === "running");
+  assert.equal(member.turn, `turn/${turn.sequence}`);
+  assert.equal(member.alias, alias);
+  assert.deepEqual(member.turnTiming, { startedAt: AT, lastActivityAt });
+  assert.ok(!("turnTiming" in expired.members[1]!));
+  const wire = modelOutputSchemas.wait.parse(projectModelOutput("wait", expired)).members[0]!;
+  assert.ok(wire.kind === "akuma");
+  assert.deepEqual(wire.turnTiming, member.turnTiming);
+
+  const baseline = deferred<void>();
+  const prepare = DatabaseSync.prototype.prepare;
+  let sampled = 0;
+  t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
+    const statement = prepare.call(this, sql);
+    if (sql === "SELECT sequence FROM reports ORDER BY sequence DESC LIMIT 1" && ++sampled === 2) baseline.resolve();
+    return statement;
+  });
+  const waiting = facet.wait({ selectors: [alias, peer.allocated.id], completion: "all", duration: "5s" });
+  await Promise.race([baseline.promise, waiting.then(() => assert.fail("wait ended before both report baselines"))]);
+  const report = await recordReport(peer.allocated.paths, { text: "peer progress", at: lastActivityAt });
+  assert.ok(report.kind === "recorded");
+  const woke = await waiting;
+  assert.ok(woke.members.every(item => "akuma" in item && item.state === "running" && item.turnTiming === undefined));
+  const reporter = woke.members[1]!;
+  assert.ok("akuma" in reporter);
+  assert.equal(reporter.report?.report, `report/${report.report.sequence}`);
 });
 
 test("a deadline crossing the completion and report witness retains the exact answer", async (t) => {
@@ -236,6 +291,73 @@ test("exact report history selects retained identity without observing outcomes"
     assert.equal(last.kind, "akuma-answer");
     if (last.kind === "akuma-answer") assert.equal(last.answer, "final");
   } finally { value.holder.release(); }
+});
+
+test("current Turn timing and report follow retained worker evidence, not Tell recency", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-report-status-clocks-");
+  const { holder, turn, body, world, allocated: { paths, id } } = await reportFixture(root, "feed0025");
+  const peer = await bornBody(root, "feed0026", "2026-10-30T00:05:00.000Z");
+  t.after(() => { holder.release(); peer.holder.release(); });
+  const facet = Keiyaku.for({ cwd: world, environment: {}, home: join(root, "empty-home") });
+  const status = async () => {
+    const result = await facet.status({ selector: id });
+    assert.ok(result.kind === "akuma");
+    return result;
+  };
+  const first = await status();
+  assert.deepEqual(first.turnTiming, { startedAt: AT, lastActivityAt: null });
+  const reportAt = "2026-10-30T00:04:00.000Z";
+  const text = `Geometry integrated!
+  ${"👩‍💻".repeat(180)}
+`;
+  const admission = await recordReport(paths, { text, at: reportAt });
+  assert.ok(admission.kind === "recorded");
+  const reportId = `report/${admission.report.sequence}`;
+  assert.equal((await status()).turnTiming?.lastActivityAt, reportAt);
+  const lastActivityAt = "2026-10-30T00:03:00.000Z";
+  for (const step of ["reread", "compare", "retest"])
+    await appendActivity(paths, { turnSequence: turn.sequence, at: lastActivityAt, event: { type: "note", text: step } });
+  const before = await status();
+  assert.equal(before.turnTiming?.lastActivityAt, lastActivityAt, "latest means durable order, not greatest timestamp");
+  assert.ok(!before.recent?.some(({ id }) => id === admission.report.sequence));
+  assert.equal(before.latestReport?.id, reportId);
+  assert.equal(before.latestReport?.at, reportAt);
+  assert.match(before.latestReport?.text ?? "", /^Geometry integrated! (?:👩‍💻)+…$/u);
+
+  const tell = await recordTell(paths, { kind: "tell", id: "ping", body: "still there?", recordedAt: "2026-10-30T00:08:00.000Z" });
+  assert.ok(tell.kind === "recorded");
+  const after = await status();
+  assert.deepEqual(after.turnTiming, before.turnTiming);
+  assert.deepEqual(after.latestReport, before.latestReport);
+  assert.deepEqual(after.pending, [{ id: tell.tell.sequence }]);
+  assert.equal(after.activity, undefined);
+  const roster = (await Akumas.of(world).list()).rows;
+  assert.deepEqual(roster?.map(row => row.id), [peer.allocated.id, id], "input recency cannot promote the worker");
+  assert.equal(roster?.find(row => row.id === id)?.lastActivityAt, lastActivityAt);
+  assert.deepEqual((await readAkumaWork(world, id)).turnTiming, before.turnTiming);
+  const wire = modelOutputSchemas.status.parse(projectModelOutput("status", after));
+  assert.ok(wire.kind === "akuma");
+  assert.deepEqual(wire.turnTiming, before.turnTiming);
+  assert.deepEqual(wire.latestReport, before.latestReport);
+  const exact = await facet.history({ selector: id, item: reportId });
+  assert.ok(exact.kind === "akuma-report");
+  assert.equal(exact.text, text);
+
+  const nextAt = "2026-10-30T00:09:00.000Z";
+  await endTurn(paths, { turnSequence: turn.sequence, completedAt: nextAt, outcome: { kind: "canceled" } });
+  const next = await beginTurn(paths, { bodySequence: body.sequence, startedAt: nextAt });
+  const newer = await status();
+  assert.equal(newer.turn, `turn/${next.sequence}`);
+  assert.deepEqual(newer.turnTiming, { startedAt: nextAt, lastActivityAt: null });
+  assert.equal(newer.latestReport, undefined);
+  assert.equal(newer.activity, undefined);
+  assert.deepEqual((await readAkumaWork(world, id)).turnTiming, newer.turnTiming);
+
+  await appendActivity(paths, { turnSequence: next.sequence, at: nextAt, event: { type: "note", text: "old narration" } });
+  await recordTell(paths, { kind: "tell", id: "new-ping", body: "new input", recordedAt: nextAt });
+  await withHeartTransaction(paths, database => pruneActivityFacts(database, 1, true));
+  const pruned = await status();
+  assert.deepEqual(pruned.turnTiming, { startedAt: nextAt }, "lost activity is not known absence");
 });
 
 test("answer keeps its exact Turn through later failure, cancellation and reports, including empty bytes", async (context) => {

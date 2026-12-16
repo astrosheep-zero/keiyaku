@@ -5,6 +5,10 @@ export function oneLine(value: string): string {
   return value.replace(/\s+/gu, " ").trim();
 }
 
+export function reportPreview(text: string): string {
+  return previewLines(text, "", 1)[0]!;
+}
+
 const ACTION_PREVIEW_LIMIT = 300;
 
 export function clipActionText(text: string, partial = false): Readonly<{ text: string; clipped?: true }> {

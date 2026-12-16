@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { HeldAkumaLeash, initializeHeart, readHeart, recordTell } from "../src/akuma/heart/index.js";
+import { beginTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, initializeHeart, readHeart, recordTell, recordTellDeliveries } from "../src/akuma/heart/index.js";
 import { akumaRunRoot, allocateAkumaDirectory, parseAkumaId, pathsForAkumaId, type AllocatedAkuma } from "../src/akuma/identity.js";
 import { readRetentionCandidate, retireInactiveAkuma } from "../src/akuma/retention.js";
 import { moveAlias, readAliases } from "../src/alias/index.js";
@@ -261,6 +261,43 @@ test("a pending Tell observed by the final read prevents removal", async (contex
   });
   assert.equal(receipt, "retained");
   assert.equal(existsSync(allocated.paths.heart), true);
+});
+
+test("settled input protects retirement age without becoming roster activity", async (context) => {
+  const world = await worldAt(context, "keiyaku-retention-settled-input-");
+  const now = Date.parse("2030-01-01T00:00:00.000Z");
+  const { allocated: entry, leash } = await runningAkuma(world, "e0000005");
+  const { paths, id } = entry;
+  let turn;
+  try {
+    const body = (await readHeart(paths)).latestBody!;
+    turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: OLD });
+    await endTurn(paths, { turnSequence: turn.sequence, completedAt: OLD, outcome: { kind: "canceled" } });
+    assert.equal((await finishBodyIfIdle(paths, { sequence: body.sequence, at: OLD })).kind, "finished");
+  } finally {
+    leash.release();
+  }
+  assert.ok(await readRetentionCandidate(entry, now));
+
+  const receipt = await retireInactiveAkuma({
+    entry, now,
+    retireUnderCustody: async (retire) => {
+      const at = new Date(now).toISOString();
+      const input = await recordTell(paths, { kind: "tell", id: "settled", body: "late input", recordedAt: at });
+      assert.ok(input.kind === "recorded");
+      await recordTellDeliveries(paths, [{
+        tellId: input.tell.id, route: "launch", turnSequence: turn.sequence, fence: "launch", deliveredAt: at,
+      }]);
+      assert.deepEqual((await readHeart(paths)).pending, []);
+      return await retire() ? "retired" : "retained";
+    },
+  });
+  assert.equal(receipt, "retained", "the final age check still considers input");
+  assert.equal(await readRetentionCandidate(entry, now), null, "candidate selection uses the same retirement age");
+  const row = (await Akumas.of(world).list({ selection: "settled" })).rows?.find(row => row.id === id);
+  assert.ok(row);
+  assert.equal(row.lastActivityAt, undefined);
+  assert.equal(row.lifeAt, OLD);
 });
 
 test("unborn, stillborn, foreign bytes, and noncanonical directories are preserved", async (context) => {

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { TurnTiming } from "./heart/facts.js";
+import { reportHistoryIdSchema } from "./identity.js";
 import {
   publicPermissionRequestSchema,
   retainedTurnOutcome,
@@ -6,16 +8,36 @@ import {
   turnHistoryIdSchema,
   type SettledTurn,
   type PermissionRow,
+  type ReportRow,
   type ActivityRow,
   type ToolRow,
 } from "./projection.js";
-import { clipActionText, compactTimelineItem, oneLine, permissionText, toolSummary } from "./timeline-text.js";
+import {
+  clipActionText,
+  compactTimelineItem,
+  oneLine,
+  permissionText,
+  reportPreview,
+  toolSummary,
+} from "./timeline-text.js";
 
 const sequence = z.number().int().nonnegative().safe();
+const turnTimingSchema = z
+  .strictObject({
+    startedAt: z.string(),
+    lastActivityAt: z.string().nullable().exactOptional(),
+  })
+  .readonly()
+  .exactOptional();
+const latestReportSchema = z
+  .strictObject({ id: reportHistoryIdSchema, at: z.string(), text: z.string() })
+  .readonly()
+  .exactOptional();
 export const currentWorkSchema = z
   .strictObject({
     kind: z.enum(["open", "idle"]),
     turn: z.strictObject({ sequence }).readonly().exactOptional(),
+    turnTiming: turnTimingSchema,
     awaiting: z
       .strictObject({
         kind: z.literal("permission"),
@@ -46,6 +68,8 @@ export const currentWorkSchema = z
 export type CurrentWork = z.output<typeof currentWorkSchema>;
 export const statusWorkFields = {
   turn: turnHistoryIdSchema.exactOptional(),
+  turnTiming: turnTimingSchema,
+  latestReport: latestReportSchema,
   pending: currentWorkSchema.unwrap().shape.pending,
   awaiting: currentWorkSchema.unwrap().shape.awaiting,
   activity: z.string().exactOptional(),
@@ -57,7 +81,7 @@ function currentAction(row: ActivityRow): CurrentWork["summary"] {
   let source: string;
   if (row.kind === "permission") source = permissionText(row);
   else if (row.kind === "tool") source = toolSummary(row);
-  else if (row.kind === "call" || row.kind === "tell" || row.kind === "said") source = row.text;
+  else if (row.kind === "said") source = row.text;
   else return undefined;
   const text = oneLine(source);
   if (text === "") return undefined;
@@ -94,7 +118,7 @@ function latestUnmatchedTool(rows: readonly ActivityRow[], turnSequence: number)
 }
 
 /** Current work reads the complete directly retained frontier, never a bounded tail. */
-function workFrontier(rows: readonly ActivityRow[], driving: number | undefined) {
+function workFrontier(rows: readonly ActivityRow[], driving: number | undefined, turnTiming?: TurnTiming) {
   const turn = rows.findLast((row) => row.kind === "turn");
   const outcome = rows.findLast((row) => row.kind === "outcome");
   const open = turn !== undefined && turn.bodySequence === driving && outcome?.turnSequence !== turn.sequence;
@@ -106,15 +130,12 @@ function workFrontier(rows: readonly ActivityRow[], driving: number | undefined)
   const selected =
     awaiting ??
     (open ? latestUnmatchedTool(rows, turn.sequence) : undefined) ??
-    rows.findLast(
-      (row) =>
-        (row.kind === "said" || row.kind === "call" || (row.kind === "tell" && row.state === "told")) &&
-        belongsToTurn(row, turn?.sequence),
-    );
+    rows.findLast((row) => row.kind === "said" && belongsToTurn(row, turn?.sequence));
   const summary = selected === undefined ? undefined : currentAction(selected);
   const work: Omit<CurrentWork, "outcome"> = {
     kind: open ? "open" : "idle",
     ...(turn === undefined ? {} : { turn: { sequence: turn.sequence } }),
+    ...(open && turnTiming !== undefined ? { turnTiming } : {}),
     ...(awaiting === undefined
       ? {}
       : {
@@ -131,17 +152,35 @@ function workFrontier(rows: readonly ActivityRow[], driving: number | undefined)
   return { work, turn, outcome };
 }
 
-export function projectCurrentWork(rows: readonly ActivityRow[], driving: number | undefined): CurrentWork {
-  const { work, outcome } = workFrontier(rows, driving);
+export function projectCurrentWork(
+  rows: readonly ActivityRow[],
+  driving: number | undefined,
+  turnTiming?: TurnTiming,
+): CurrentWork {
+  const { work, outcome } = workFrontier(rows, driving, turnTiming);
   if (outcome === undefined) return work;
   return { ...work, outcome: { historyId: `turn/${outcome.turnSequence}`, verdict: outcome.outcome.kind } };
 }
 
-export function summarizeFrontier(rows: readonly ActivityRow[], driving: number | undefined) {
-  const { work, turn, outcome } = workFrontier(rows, driving);
+export function summarizeFrontier(rows: readonly ActivityRow[], driving: number | undefined, turnTiming?: TurnTiming) {
+  const { work, turn, outcome } = workFrontier(rows, driving, turnTiming);
+  const report =
+    work.kind === "open"
+      ? rows.findLast((row): row is ReportRow => row.kind === "report" && row.turnSequence === turn?.sequence)
+      : undefined;
   const recent = frontierTail(rows);
   return {
     ...(work.kind !== "open" || turn === undefined ? {} : { turn: `turn/${turn.sequence}` as const }),
+    ...(work.turnTiming === undefined ? {} : { turnTiming: work.turnTiming }),
+    ...(report === undefined
+      ? {}
+      : {
+          latestReport: {
+            id: `report/${report.sequence}` as const,
+            at: report.at,
+            text: reportPreview(report.text),
+          },
+        }),
     ...(work.pending === undefined ? {} : { pending: work.pending }),
     ...(work.awaiting === undefined ? {} : { awaiting: work.awaiting }),
     ...(work.summary === undefined ? {} : { activity: work.summary.text, activityId: work.summary.id }),
