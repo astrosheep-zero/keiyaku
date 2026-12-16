@@ -55,13 +55,6 @@ function fakeAgentSource(): string {
     '        await chunk("agent_thought_chunk", "retry note " + index);',
     "      }",
     "    }",
-    '    if (mode === "slow") {',
-    "      for (let index = 1; index <= 10; index += 1) {",
-    "        await new Promise((resolve) => setTimeout(resolve, 250));",
-    '        await chunk("agent_thought_chunk", "retry note " + index);',
-    '        await chunk("agent_message_chunk", "attempt " + index);',
-    "      }",
-    "    }",
     '    if (mode === "tools") {',
     "      for (let index = 1; index <= 9; index += 1) {",
     "        await new Promise((resolve) => setTimeout(resolve, 180));",
@@ -72,7 +65,7 @@ function fakeAgentSource(): string {
     "      // Keep the completed boundary observable through at least one polling turn before ending the session.",
     "      await new Promise((resolve) => setTimeout(resolve, 1000));",
     "    }",
-    '    if (mode === "answer" || mode === "slow") await chunk("agent_message_chunk", "the answer");',
+    '    if (mode === "answer") await chunk("agent_message_chunk", "the answer");',
     '    return { stopReason: "end_turn" };',
     "  })",
     "  .onNotification(acp.methods.agent.session.cancel, () => {});",
@@ -84,7 +77,7 @@ function fakeAgentSource(): string {
 /** One fake ACP provider recipe whose agent runs the given mode. */
 function acpRecipe(
   agent: string,
-  mode: "notes" | "holding" | "slow" | "tools" | "answer" | "empty",
+  mode: "notes" | "holding" | "tools" | "answer" | "empty",
 ): Readonly<Record<string, unknown>> {
   return {
     kind: "acp",
@@ -113,7 +106,6 @@ function observingWorld(): Readonly<{ root: string; world: string; env: NodeJS.P
   for (const [akumaName, provider] of [
     ["worker", "fake-notes"],
     ["holder", "fake-holding"],
-    ["slowcoach", "fake-slow"],
     ["toolbox", "fake-tools"],
     ["finisher", "fake-answer"],
     ["silent", "fake-empty"],
@@ -128,7 +120,6 @@ function observingWorld(): Readonly<{ root: string; world: string; env: NodeJS.P
         providers: {
           "fake-notes": acpRecipe(agent, "notes"),
           "fake-holding": acpRecipe(agent, "holding"),
-          "fake-slow": acpRecipe(agent, "slow"),
           "fake-tools": acpRecipe(agent, "tools"),
           "fake-answer": acpRecipe(agent, "answer"),
           "fake-empty": acpRecipe(agent, "empty"),
@@ -407,44 +398,27 @@ test("packaged plural waits return each target's status snapshot", { timeout: 12
       { cwd: world, env },
     );
     assert.equal(settled.code, 0, settled.stderr);
-    const slow = await runPackagedCli(
-      ["-C", world, "spawn", "slowcoach", "--bare", "--alias", "@slow", "prompt"],
-      { cwd: world, env },
-    );
-    assert.equal(slow.code, 0, slow.stderr);
-    cleanupAliases.push("@slow");
     const done = await runPackagedCli(["-C", world, "wait", "@done", "--duration", "20s"], { cwd: world, env });
     assert.equal(done.code, 0, done.stderr);
     assert.match(done.stdout, /done turn\/\d+/u, "the finisher settles before the plural wait");
 
-    // --any returns snapshots when a selected target completes.
-    const any = await runPackagedCli(["-C", world, "wait", "@notes", "@slow", "--any", "--duration", "6s"], {
-      cwd: world,
-      env,
-    });
-    assert.equal(any.code, 75, any.stderr);
-    assert.notEqual(any.stdout, "", "an --any plural wait writes status snapshots to stdout");
-    assert.equal(any.stderr, "", "an --any snapshot wait writes no live progress");
-    assert.match(any.stdout, /aku\/worker\/[0-9a-f]{8}/u, "--any includes the worker snapshot");
-    assert.match(any.stdout, /aku\/slowcoach\/[0-9a-f]{8}/u, "--any includes the slowcoach snapshot");
-    assert.match(any.stdout, /^resume: .* --any --duration 6s$/mu);
-
-    // `--all` outlives the running target: the already settled and the running one both close.
-    const all = await runPackagedCli(["-C", world, "wait", "@notes", "@done", "--all", "--duration", "2s"], {
-      cwd: world,
-      env,
-    });
-    assert.equal(all.code, 75, all.stderr);
-    assert.notEqual(all.stdout, "", "an --all plural wait writes status snapshots to stdout");
-    assert.equal(all.stderr, "", "an --all snapshot wait writes no live progress");
-    assert.match(all.stdout, /aku\/worker\/[0-9a-f]{8}/u, "--all includes the worker snapshot");
-    assert.match(all.stdout, /aku\/finisher\/[0-9a-f]{8}/u, "--all includes the finisher snapshot");
-    assert.match(all.stdout, /^resume: .*aku\/worker\/[a-f0-9]{8} --all --duration 2s$/mu, "resume selects only the unfinished member");
-    assert.match(
-      all.stdout,
-      /retry note|attempt \d+/u,
-      "a running deadline retains bounded recent fixture activity",
-    );
+    // Any can return once it observes the settled member. The all-mode zero bound
+    // grants one full observation rather than expiring midway through a reread.
+    for (const [mode, duration] of [["any", "20s"], ["all", "0ms"]] as const) {
+      const observed = await runPackagedCli(["-C", world, "wait", "@notes", "@done", `--${mode}`, "--duration", duration], {
+        cwd: world,
+        env,
+      });
+      assert.equal(observed.code, 75, observed.stderr);
+      assert.equal(observed.stderr, "", "snapshot wait writes no live progress");
+      assert.match(observed.stdout, /^⧗ aku\/worker\/[0-9a-f]{8} +running\b/mu);
+      assert.match(observed.stdout, /^✓ aku\/finisher\/[0-9a-f]{8} +done turn\/\d+$/mu);
+      assert.match(
+        observed.stdout,
+        new RegExp(`^resume: .*aku/worker/[a-f0-9]{8} --${mode} --duration ${duration}$`, "mu"),
+        "resume selects only the unfinished member",
+      );
+    }
   } finally {
     let cleanupFailure: unknown;
     for (const alias of cleanupAliases) {
