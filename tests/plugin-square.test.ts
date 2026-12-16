@@ -161,7 +161,7 @@ test("direct cards preserve exact full content and the captured audience without
       `\`aku/forms/1234abcd\` ✓ done\n${answer}\n\n---\n\n\`turn/1\` · \`kei/example\``,
       "`aku/forms/1234abcd` × failed\nfailure detail\n\n---\n\n`turn/2`",
       "`aku/forms/1234abcd` ○ canceled\n\n---\n\n`turn/3` · `kei/example`",
-    ].map(text => text + " · unsubscribe: `keiyaku unsurveil aku/forms/1234abcd`"),
+    ].map(text => text + " · unsurveil to stop notifications"),
   );
   assert.deepEqual(
     rows.map((row) => row.key),
@@ -213,7 +213,8 @@ test("alias-first card snapshots keep identity keys and do not follow later alia
     assert.equal(card.details.body, presentations[index]?.body);
     assert.equal((card.details as { at?: number }).at, Date.parse("2026-11-09T00:00:00Z"));
     assert.ok(card.text.startsWith(`\`${label}\``));
-    assert.ok(card.text.endsWith(`unsubscribe: \`keiyaku unsurveil ${id}\``));
+    assert.ok(card.text.includes(`---\n\n\`${id}\` · `));
+    assert.ok(card.text.endsWith("unsurveil to stop notifications"));
   }
   assert.match(before[2]!.text, /× interrupted\nbroke-off: provider disappeared/u);
   assert.equal((await f.cards(f.bob))[0]?.text, before[1]?.text);
@@ -275,7 +276,7 @@ test("early and late exact suppression survive producer restart and remain Owner
   });
   const reportCard = (await f.cards()).find((card) => deliveryKeyEqual(card.key, key("aku/early/1234abcd", "report/1")));
   assert.ok(reportCard);
-  assert.equal(reportCard.text, `\`aku/early/1234abcd\` ▸ update\n${report}\n\n---\n\n\`report/1\` · unsubscribe: \`keiyaku unsurveil aku/early/1234abcd\``);
+  assert.equal(reportCard.text, `\`aku/early/1234abcd\` ▸ update\n${report}\n\n---\n\n\`report/1\` · unsurveil to stop notifications`);
   const at = (reportCard.details as { at?: number }).at;
   assert.equal(at, Date.parse("2026-11-04T00:00:00Z"));
   assert.deepEqual(reportCard.details, {

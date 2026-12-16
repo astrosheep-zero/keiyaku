@@ -144,9 +144,10 @@ const plugin = {
             const ref = `${kind}/${sequence}`;
             const { content, contractId, ...presentation } = notice;
             const footer = [
+                ...(label === akumaId ? [] : [`\`${akumaId}\``]),
                 `\`${ref}\``,
                 ...(contractId === undefined ? [] : [`\`${contractId}\``]),
-                `unsubscribe: \`keiyaku unsurveil ${akumaId}\``,
+                "unsurveil to stop notifications",
             ].join(" · ");
             const text = `\`${label}\` ${content}\n\n---\n\n${footer}`;
             const ledger = await DeliveryLedger.open({ location, ...(cancellation === undefined ? {} : { signal: cancellation }) });
