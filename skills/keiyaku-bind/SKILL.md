@@ -15,32 +15,37 @@ codebase yourself or send an `Akuma` to settle the approach first (or record a
 `Debt` if deferring the work). Associating an open `Debt` at `bind` holds it;
 acceptance settles it `done`.
 
-## 1. Boundaries, Seams, `Arcs`, And Parallelism
+## 1. Planning The Work
 
-- **One independently acceptable outcome per `kei`:** if part of the work can
-  be reviewed and accepted while another part remains unfinished, `bind` them as
-  separate `kei`s. Shared themes, workers, verification commands, or
-  overlapping `Regions` do not justify combining outcomes.
-- **Lock down seams when splitting `kei`s:** write the exact seam into each
-  `kei`'s `## Design` — who owns the boundary, the shared types and signatures,
-  and the invariants both sides rely on. A loose seam makes both sides validate,
-  transform, or track the same state twice, or tempts an extra adapter or shim
-  to paper over a mismatch. If the seam cannot be fixed up front, keep both
-  sides in one `kei` (advanced with `Arcs`) or `bind` a prerequisite `kei` that
-  establishes the shared boundary first (`after`).
-- **Divide complex `kei`s into `Arcs`:** when one indivisible outcome is still
-  large or multi-stage, break its execution into **`Arcs`** (`arc`) so each
-  commission tackles one focused chapter (`This Arc: ...`) rather than a
-  monolith.
-- **Parallel lanes, targets, stacking, and `after`:** run independent `kei`s in parallel.
-  Inspect active write surfaces with `region` for planning, and declare `after`
-  only for true logical prerequisites (ready dependents auto-land when prerequisites
-  accept). Omitting the target selects the current branch, or no target on a
-  detached HEAD; `--no-target` (`target: null`) binds without a landing target.
-  Targeting another active `kei/...` stacks onto its appointed worktree (starting
-  from its committed `HEAD` and landing there instead of the main branch). Use
-  `bind --fork-of <kei/...>` to copy an existing `Contract`'s terms and target
-  as a fresh starting point.
+**What can be accepted independently?**
+
+- Separate `kei`s for independently acceptable outcomes. Each has its own
+  delivery, integration, and gate lifecycle. Shared workers, verification
+  commands, or overlapping `Regions` do not justify combining outcomes.
+- Use `Arcs` for chapters of one indivisible outcome. Each chapter can be
+  commissioned separately without creating another acceptance boundary.
+
+**What must be agreed before work can proceed in parallel?**
+
+- Run independent work in parallel. Inspect active write surfaces with `region`.
+- When splitting across a seam, specify ownership, shared types, signatures,
+  and invariants in both Contracts. If the seam cannot be fixed up front, keep
+  both sides in one `kei` or establish the seam in a prerequisite `kei`.
+
+**Does one delivery depend on another?**
+
+- **Landing order — `after`.** Work can start immediately; placement waits for
+  the prerequisite to be accepted. Ready dependents land automatically. `after`
+  does not supply the prerequisite's code.
+- **Code dependency — target another `kei`.** Start from its committed `HEAD`
+  and land into its worktree rather than the final branch. The destination must
+  remain active. This does not impose an `after` relationship.
+
+**Other binding options**
+
+Omitting the target selects the current branch, or no target on a detached HEAD.
+`--no-target` binds without a landing target. `bind --fork-of <kei/...>` copies
+an existing Contract's terms and target as a fresh starting point.
 
 ## 2. Authoring The `Contract` Document
 
@@ -87,17 +92,22 @@ acceptance settles it `done`.
   journal facts, or placement effects. Executable checks in `## Verification`
   use closed `bash`, `zsh`, or `pwsh` fences (with optional surrounding notes;
   without `verified`, the section may be reference-only or omitted).
-- **Independent scratch and worktree hooks:** each fence starts clean. Put
-  shared setup in a replay-safe script. Commit it with `worktree.create` in
-  `.keiyaku/settings.json` for managed worktrees and each scratch. For
-  npm, restore a private copy keyed by lockfile, Node version and platform, or
-  run `npm ci` on a miss.
 
-  ```json
-  { "worktree": { "create": [
-    { "name": "deps", "argv": ["node", "scripts/provision-worktree-dependencies.js"], "timeoutMs": 300000 }
-  ] } }
-  ```
+**Verification granularity.** Each fence runs in its own clean scratch, with
+independent evidence and setup costs. Separate checks can be rerun individually
+(`verify --index`); checks in one fence share setup and intermediate artifacts
+but pass or fail together.
+
+**Worktree hooks.** Put shared setup in a replay-safe script. Commit it with
+`worktree.create` in `.keiyaku/settings.json` for managed worktrees and each
+scratch. For npm, restore a private copy keyed by lockfile, Node version and
+platform, or run `npm ci` on a miss.
+
+```json
+{ "worktree": { "create": [
+  { "name": "deps", "argv": ["node", "scripts/provision-worktree-dependencies.js"], "timeoutMs": 300000 }
+] } }
+```
 
 ## 3. After Binding
 
