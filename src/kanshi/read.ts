@@ -330,11 +330,7 @@ export async function observeKanshi(
       : Promise.resolve(absent),
     contract === undefined ? debtRowsAt(world) : Promise.resolve(absent),
   ]);
-  const worldReport = (
-    contracts: ContractBoardSection,
-    holders: Holders,
-    dispatches: Dispatches,
-  ): KanshiReport => {
+  const worldReport = (contracts: ContractBoardSection, holders: Holders, dispatches: Dispatches): KanshiReport => {
     const akumas =
       "kind" in akumaProduct
         ? withWarnings<AkumaKanshiRow>(akumaProduct, [

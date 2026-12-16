@@ -332,10 +332,11 @@ export function observeReadableContractJournals(read: GitReadObservation, select
 
 /** Observe only referenced direct endpoints beyond the readable active journals. Unobserved keys are unknown. */
 export async function observeReadableActiveContracts(read: GitReadObservation): Promise<
-  ReadableJournals & Readonly<{
-    endpoints: ReadonlyMap<ContractId, ContractState | null>;
-    prerequisiteFailure?: Error;
-  }>
+  ReadableJournals &
+    Readonly<{
+      endpoints: ReadonlyMap<ContractId, ContractState | null>;
+      prerequisiteFailure?: Error;
+    }>
 > {
   const active = await observeReadableContractJournals(read, "active");
   const endpoints = new Map<ContractId, ContractState | null>();

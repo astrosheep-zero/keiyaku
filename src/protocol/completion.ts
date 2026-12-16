@@ -71,8 +71,9 @@ export type PlacementStop = Readonly<{
   target?: string;
   expected?: SnapshotId;
   observed?: SnapshotId | null;
-  diagnostic?: string;
 }> &
+  PlacementStopEvidence;
+export type PlacementStopEvidence = Readonly<{ diagnostic?: string }> &
   (
     | Readonly<{ reason: "gates-unsatisfied"; unmet: readonly RequirementProblem[]; blockedBy?: never }>
     | Readonly<{

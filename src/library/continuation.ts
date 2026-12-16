@@ -6,6 +6,7 @@ import {
   completeCandidate,
   unmetPrerequisitesSchema,
   type PlacementStop,
+  type PlacementStopEvidence,
   type PlacementReceipt,
 } from "../protocol/completion.js";
 import { executionIssue, isOperationalStop, type ProtocolProgress } from "../protocol/progress.js";
@@ -35,12 +36,13 @@ export const continuationNormalReportSchema = z
     undelivered: dependentIds,
   })
   .readonly();
+type DependentStop = Readonly<{ contractId: ContractId }> & PlacementStopEvidence;
 export type ContinuationReport = Readonly<{
   claimed?: readonly ContractId[];
-  stopped?: readonly Readonly<ReturnType<typeof compactContinuationStop>>[];
+  stopped?: readonly DependentStop[];
   undelivered?: readonly ContractId[];
 }>;
-export function compactContinuationStop(contractId: ContractId, stop: PlacementStop) {
+export function compactContinuationStop(contractId: ContractId, stop: PlacementStop): DependentStop {
   const base = { contractId, ...(stop.diagnostic === undefined ? {} : { diagnostic: stop.diagnostic }) };
   if (stop.reason === "gates-unsatisfied") return { ...base, reason: stop.reason, unmet: stop.unmet };
   if (stop.reason === "prerequisites-unsatisfied") return { ...base, reason: stop.reason, blockedBy: stop.blockedBy };
@@ -98,7 +100,7 @@ async function attemptDependent(input: ContinuationInput, id: ContractId): Promi
 export async function continueDeliveredDependents(input: ContinuationInput): Promise<ContinuationReport> {
   const { primary } = input;
   const claimed: ContractId[] = [];
-  const stopped: NonNullable<ContinuationReport["stopped"]>[number][] = [];
+  const stopped: DependentStop[] = [];
   const undelivered: ContractId[] = [];
   try {
     input.signal?.throwIfAborted();
