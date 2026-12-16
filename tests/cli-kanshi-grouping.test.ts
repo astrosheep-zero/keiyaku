@@ -216,7 +216,7 @@ test("World board shares unmet vocabulary, grouping and compact singleton wordin
   assert.ok(text.includes("kei/fourth · awaiting verification sha256:aaaaaaa"));
 });
 
-test("World renders delivery age only on delivered rows", () => {
+test("World renders delivery age as a delivered title suffix", () => {
   const observedAt = "2026-01-01T12:00:00.000Z";
   const delivered = (slug: string, title: string, deliveredAt: string) => ({
     ...contractSummary({ id: contractId(`kei/${slug}`), title, delivered: true }),
@@ -226,25 +226,43 @@ test("World renders delivery age only on delivered rows", () => {
     ...report([]),
     observedAt,
     contracts: {
-      counts: { ...emptyCounts, delivered: 3, undelivered: 1 },
+      counts: { ...emptyCounts, delivered: 3, undelivered: 2 },
+      dispatchPartial: 1,
+      warnings: ["Dispatch partial: 1 damaged leaf"],
       rows: [
         delivered("minutes", "Minutes elapsed", "2026-01-01T11:32:00.000Z"),
         delivered("wide", "Wide age", "2022-01-01T12:00:00.000Z"),
         delivered("future", "Future source", "2026-01-01T12:00:30.000Z"),
-        contractSummary({ id: contractId("kei/undelivered"), title: "Awaiting delivery" }),
+        { ...contractSummary({ id: contractId("kei/undelivered"), title: "Awaiting delivery" }),
+          akumas: [{ id: parseAkumaId("aku/worker/00000001").id, aliases: [parseAkumaAlias("@rm-perch")] }] },
+        contractSummary({ id: contractId("kei/unknown"), title: "Unknown association" }),
       ],
     },
   };
   const text = renderKanshiText(input, { columns: 120, color: false });
   assert.match(text, /^Delivered\s+3$/mu);
-  assert.match(text, /^Undelivered\s+1$/mu);
-  assert.match(text, /\b28m\b[^\n]*Minutes elapsed/u);
-  assert.match(text, /\b1461d\b[^\n]*Wide age/u);
-  assert.match(text, /\bnow\b[^\n]*Future source/u);
-  const undelivered = text.split("\n").find((line) => line.trimEnd().endsWith("Awaiting delivery"));
-  assert.ok(undelivered, "rendered undelivered title line");
+  assert.match(text, /^Undelivered\s+2$/mu);
+  assert.ok(text.includes("CONTRACTS  5 · Dispatch partial"));
+  assert.match(text, /^\s*○\s+Minutes elapsed · 28m ago$/mu);
+  assert.match(text, /^\s*○\s+Wide age · 1461d ago$/mu);
+  assert.match(text, /^\s*○\s+Future source · now$/mu);
+  assert.ok(!text.includes("now ago"));
+  assert.match(text, /^\s*●\s+Awaiting delivery$/mu);
+  assert.match(text, /^\s*kei\/undelivered · @rm-perch$/mu);
+  assert.match(text, /^\s*\?\s+Unknown association$/mu);
+  assert.ok(text.includes("kei/unknown"));
+  assert.ok(text.includes("! Dispatch partial: 1 damaged leaf"));
+  const lines = text.split("\n");
+  for (const [title, id] of [["Minutes elapsed", "kei/minutes"], ["Awaiting delivery", "kei/undelivered"]]) {
+    const titleLine = lines.find((line) => line.includes(title));
+    assert.ok(titleLine, `title line for ${title}`);
+    const idLine = lines[lines.indexOf(titleLine) + 1];
+    assert.ok(idLine.includes(id), `full id below ${title}`);
+    assert.equal(idLine.indexOf(id), titleLine.indexOf(title), "full id aligns under title");
+  }
+  const undelivered = lines.find((line) => line.includes("Awaiting delivery"));
+  assert.ok(undelivered);
   assert.doesNotMatch(undelivered, /\b(?:\d+[smhd]|now)\b/u);
-  for (const id of ["kei/minutes", "kei/wide", "kei/future", "kei/undelivered"]) assert.ok(text.includes(id));
 });
 
 test("board scans running names before clocks and keeps independent roster context", () => {

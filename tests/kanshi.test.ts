@@ -673,15 +673,17 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   const normalizeTitleAges = (text: string) =>
     text
       .split("\n")
-      .map((line) => {
-        if (!deliveredTitles.some((deliveredTitle) => line.trimEnd().endsWith(deliveredTitle))) return line;
-        return line.replace(/^(  [^ ] )\s*(?:\d+[smhd]|now)(?=\s)/u, "$1 <age>");
-      })
+      .map((line) =>
+        deliveredTitles.some((deliveredTitle) => line.includes(`${deliveredTitle} · `))
+          ? line.replace(/ · (?:\d+[smhd] ago|now)$/u, " · <age>")
+          : line,
+      )
       .join("\n");
   assert.equal(normalizeTitleAges(lead.content[0]?.text ?? ""), normalizeTitleAges(cli.stdout.trimEnd()));
   for (const deliveredTitle of deliveredTitles) {
-    assert.match(cli.stdout, new RegExp(`\\b(?:\\d+[smhd]|now)\\b[^\\n]*${deliveredTitle}`, "u"));
-    assert.match(lead.content[0]?.text ?? "", new RegExp(`\\b(?:\\d+[smhd]|now)\\b[^\\n]*${deliveredTitle}`, "u"));
+    const ageSuffix = new RegExp(`${deliveredTitle} · (?:\\d+[smhd] ago|now)$`, "mu");
+    assert.match(cli.stdout, ageSuffix);
+    assert.match(lead.content[0]?.text ?? "", ageSuffix);
   }
   assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
   const text = cli.stdout;
@@ -694,7 +696,7 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   const lines = text.split("\n");
   const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
   assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*✗/u);
-  assert.ok(lines[rowLine(fan.contractId) - 1]?.endsWith(title));
+  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", new RegExp(`${title} · (?:\\d+[smhd] ago|now)$`, "u"));
   assert.match(lines[rowLine(blocked.contractId) - 1] ?? "", /^\s*‖/u);
   assert.match(lines[rowLine(old.contractId) - 1] ?? "", /^\s*⧗/u);
   assert.match(lines[rowLine(linked.contractId) - 1] ?? "", /^\s*●/u);

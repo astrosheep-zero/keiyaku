@@ -102,9 +102,6 @@ function boardBlock<Row>(
     : [label, "", ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
 }
 
-const CONTRACT_AGE_MIN_WIDTH = 4;
-const CONTRACT_AGE_GAP = "   ";
-
 type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
 type BoardUnmet = BoardGate["unmet"][number];
 function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readonly string[] {
@@ -130,8 +127,7 @@ function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readon
 function contractBoardRowLines(
   row: ContractKanshiRow,
   dispatchIncomplete: boolean,
-  age: string,
-  ageWidth: number,
+  observedAt: string,
 ): readonly string[] {
   const facts = [row.id, ...(row.unmetGates ?? []).flatMap(contractGateFacts)];
   if (!row.delivered) {
@@ -143,9 +139,11 @@ function contractBoardRowLines(
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const prefix = `  ${contractBoardMark(row, dispatchIncomplete)} ${age.padStart(ageWidth)}${CONTRACT_AGE_GAP}`;
+  const age = row.delivered && row.deliveredAt !== undefined ? ageText(row.deliveredAt, observedAt) : undefined;
+  const ageSuffix = age === undefined ? "" : age === "now" ? " · now" : ` · ${age} ago`;
+  const prefix = `  ${contractBoardMark(row, dispatchIncomplete)}  `;
   return [
-    `${prefix}${safeText(row.title ?? "title unavailable")}`,
+    `${prefix}${safeText(row.title ?? "title unavailable")}${ageSuffix}`,
     `${" ".repeat(prefix.length)}${facts.map(safeText).join(" · ")}`,
   ];
 }
@@ -158,15 +156,10 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
   const skipped = section.skipped;
   const partial = section.dispatchPartial !== undefined;
   if (total === 0 && skipped === undefined && !partial && warnings.length === 0) return [];
-  let ageWidth = CONTRACT_AGE_MIN_WIDTH;
-  const rows = (section.rows ?? []).map((row) => {
-    const age = row.delivered && row.deliveredAt !== undefined ? ageText(row.deliveredAt, observedAt) : "";
-    if (age !== "") ageWidth = Math.max(ageWidth, age.length);
-    return { row, age };
-  });
+  const rows = section.rows ?? [];
   const groups = [
-    { label: "Delivered", count: delivered, rows: rows.filter(({ row }) => row.delivered) },
-    { label: "Undelivered", count: undelivered, rows: rows.filter(({ row }) => !row.delivered) },
+    { label: "Delivered", count: delivered, rows: rows.filter((row) => row.delivered) },
+    { label: "Undelivered", count: undelivered, rows: rows.filter((row) => !row.delivered) },
   ];
   return [
     `CONTRACTS  ${total}${skipped === undefined ? "" : " readable"}${partial ? " · Dispatch partial" : ""}`,
@@ -176,8 +169,8 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
         : [
             "",
             `${label}  ${count}`,
-            ...rows.flatMap(({ row, age }) =>
-              contractBoardRowLines(row, partial || section.dispatchUnavailable === true, age, ageWidth),
+            ...rows.flatMap((row) =>
+              contractBoardRowLines(row, partial || section.dispatchUnavailable === true, observedAt),
             ),
           ],
     ),
