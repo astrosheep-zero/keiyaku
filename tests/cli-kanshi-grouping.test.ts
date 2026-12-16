@@ -156,6 +156,37 @@ test("a denied review and an unknown endpoint do not imply the same delivery con
   assert.ok(!text.includes("Undelivered"));
 });
 
+test("World renders delivery age only on delivered rows", () => {
+  const observedAt = "2026-01-01T12:00:00.000Z";
+  const delivered = (slug: string, title: string, deliveredAt: string) => ({
+    ...contractSummary({ id: contractId(`kei/${slug}`), title, delivered: true }),
+    deliveredAt,
+  });
+  const input: KanshiReport = {
+    ...report([]),
+    observedAt,
+    contracts: {
+      counts: { ...emptyCounts, delivered: 3, undelivered: 1 },
+      rows: [
+        delivered("minutes", "Minutes elapsed", "2026-01-01T11:32:00.000Z"),
+        delivered("wide", "Wide age", "2022-01-01T12:00:00.000Z"),
+        delivered("future", "Future source", "2026-01-01T12:00:30.000Z"),
+        contractSummary({ id: contractId("kei/undelivered"), title: "Awaiting delivery" }),
+      ],
+    },
+  };
+  const text = renderKanshiText(input, { columns: 120, color: false });
+  assert.match(text, /^Delivered\s+3$/mu);
+  assert.match(text, /^Undelivered\s+1$/mu);
+  assert.match(text, /\b28m\b[^\n]*Minutes elapsed/u);
+  assert.match(text, /\b1461d\b[^\n]*Wide age/u);
+  assert.match(text, /\bnow\b[^\n]*Future source/u);
+  const undelivered = text.split("\n").find((line) => line.trimEnd().endsWith("Awaiting delivery"));
+  assert.ok(undelivered, "rendered undelivered title line");
+  assert.doesNotMatch(undelivered, /\b(?:\d+[smhd]|now)\b/u);
+  for (const id of ["kei/minutes", "kei/wide", "kei/future", "kei/undelivered"]) assert.ok(text.includes(id));
+});
+
 test("board scans running names before clocks and keeps independent roster context", () => {
   const sample = activityAkumaRow("aku/worker/00000009", "running", [
     turnStarted(), startedTool(91, "read", { kind: "read", path: "src/simulation/solver.ts" }),

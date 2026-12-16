@@ -388,7 +388,7 @@ type BoardGate = Readonly<{
 
 type BoardPrerequisite = Readonly<{ contractId: ContractId; state: ContractAfterEdge["state"] | "unknown" }>;
 export type ContractBoardRow = ContractSummary &
-  Readonly<{ unmetGates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
+  Readonly<{ deliveredAt?: string; unmetGates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
 
 function unmetBoardGates(state: ContractState, document: ReturnType<typeof documentFor>): readonly BoardGate[] {
   const positions = verificationPositions(document?.verification);
@@ -401,21 +401,26 @@ function unmetBoardGates(state: ContractState, document: ReturnType<typeof docum
 /** Complete readable active membership and compact evidence from one journal observation. */
 export async function readContractBoard(observation: GitReadObservation) {
   const { journals, endpoints, skipped, prerequisiteFailure } = await observeReadableActiveContracts(observation);
-  const unresolved = new Map(unmetPrerequisites([...endpoints.keys()], endpoints).map((edge) => [edge.contractId, edge]));
-  const rows = selectedContractStates(journals).sort(compareRecentContracts).map(({ state }): ContractBoardRow => {
-    const document = documentFor(state);
-    const unmetGates = state.delivery === null ? [] : unmetBoardGates(state, document);
-    const prerequisites = state.terms.after.flatMap((contractId): readonly BoardPrerequisite[] => {
-      if (!endpoints.has(contractId)) return [{ contractId, state: "unknown" }];
-      const edge = unresolved.get(contractId);
-      return edge === undefined ? [] : [edge];
+  const unresolved = new Map(
+    unmetPrerequisites([...endpoints.keys()], endpoints).map((edge) => [edge.contractId, edge]),
+  );
+  const rows = selectedContractStates(journals)
+    .sort(compareRecentContracts)
+    .map(({ state }): ContractBoardRow => {
+      const document = documentFor(state);
+      const unmetGates = state.delivery === null ? [] : unmetBoardGates(state, document);
+      const prerequisites = state.terms.after.flatMap((contractId): readonly BoardPrerequisite[] => {
+        if (!endpoints.has(contractId)) return [{ contractId, state: "unknown" }];
+        const edge = unresolved.get(contractId);
+        return edge === undefined ? [] : [edge];
+      });
+      return {
+        ...summaryFor(state, document),
+        ...(state.delivery === null ? {} : { deliveredAt: state.delivery.at }),
+        ...(unmetGates.length === 0 ? {} : { unmetGates }),
+        ...(prerequisites.length === 0 ? {} : { prerequisites }),
+      };
     });
-    return {
-      ...summaryFor(state, document),
-      ...(unmetGates.length === 0 ? {} : { unmetGates }),
-      ...(prerequisites.length === 0 ? {} : { prerequisites }),
-    };
-  });
   return { rows, skipped, prerequisiteFailure };
 }
 

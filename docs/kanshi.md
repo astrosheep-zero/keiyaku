@@ -59,7 +59,13 @@ or denied testimony. A known unresolved prerequisite affects placement, not
 permission to start work. No reverse or transitive dependency discovery belongs
 on this board. Referenced endpoints share the same journal snapshot; only
 distinct required journals beyond the active set are read. An unproved endpoint
-is unknown, not missing, and does not establish a blocker.
+is unknown, not missing, and does not establish a blocker. Delivered rows retain
+the current recorded delivery fact's observation instant from the same journal
+observation as their displayed candidate. Reusing that recorded delivery, or
+later verification, review, reintegration, or amendment without replacing it,
+keeps the same instant; a replacement delivery records a new one. Undelivered
+rows carry no delivered-candidate instant. Any presented age reads against the
+report observation time, not a per-row clock or a new persisted fact.
 
 Board counts describe the observed Contracts, not requirements. Delivery groups
 partition membership; different kinds of outstanding evidence can count the

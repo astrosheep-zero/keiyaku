@@ -149,9 +149,12 @@ labels, and counts observed membership in place. Partial coverage is explicit.
 Its marks distinguish current negative evidence, known prerequisite blockers,
 and waiting for gate evidence in that order without claiming placement. Before
 delivery the mark instead distinguishes known Dispatch links from none or an
-unavailable observation. Aliases supplement full identities in typed results
-and may stand in for them in this compact view. Debt associations remain in
-the typed result and addressed presentation, not the Contract board text.
+unavailable observation. Delivered candidates present the elapsed age of their
+current recorded delivery against the report observation time, with future
+sources read as now; undelivered rows present no age. Aliases supplement full
+identities in typed results and may stand in for them in this compact view.
+Debt associations remain in the typed result and addressed presentation, not
+the Contract board text.
 
 The standalone Contract catalogue keeps its own thin projection. World Akuma
 and Debt retain native row order and catalogue aperture. The World Akuma board

@@ -594,6 +594,8 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
     negativeEvidence: 1,
     blockedOnPrerequisites: 3,
   });
+  assert.equal(typeof rows?.find(({ delivered }) => delivered)?.deliveredAt, "string");
+  assert.equal(rows?.find(({ delivered }) => !delivered)?.deliveredAt, undefined);
   assert.equal(skipped, 1);
   assert.equal(rows?.at(-1)?.id, old.contractId, "the oldest waiting delivery is not lost to the ten newer bindings");
   const observed = rows?.find(({ id }) => id === fan.contractId);
@@ -617,7 +619,20 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   const cli = await runCli(["kanshi"], runtime);
   assert.equal(cli.exit, 0);
   const lead = await callModelTool("kanshi", {}, runtime);
-  assert.equal(lead.content[0]?.text, cli.stdout.trimEnd());
+  const deliveredTitles = ["Old waiting delivery", "Waiting on foundation work", title];
+  const normalizeTitleAges = (text: string) =>
+    text
+      .split("\n")
+      .map((line) => {
+        if (!deliveredTitles.some((deliveredTitle) => line.trimEnd().endsWith(deliveredTitle))) return line;
+        return line.replace(/^(  [^ ] )\s*(?:\d+[smhd]|now)(?=\s)/u, "$1 <age>");
+      })
+      .join("\n");
+  assert.equal(normalizeTitleAges(lead.content[0]?.text ?? ""), normalizeTitleAges(cli.stdout.trimEnd()));
+  for (const deliveredTitle of deliveredTitles) {
+    assert.match(cli.stdout, new RegExp(`\\b(?:\\d+[smhd]|now)\\b[^\\n]*${deliveredTitle}`, "u"));
+    assert.match(lead.content[0]?.text ?? "", new RegExp(`\\b(?:\\d+[smhd]|now)\\b[^\\n]*${deliveredTitle}`, "u"));
+  }
   assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
   const text = cli.stdout;
   assert.match(text, /^CONTRACTS\s+14 readable$/mu);
@@ -635,6 +650,85 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   assert.match(lines[rowLine(linked.contractId) - 1] ?? "", /^\s*●/u);
   assert.ok(lines[rowLine(linked.contractId)]?.includes(`@assigned · needs ${old.contractId.slice(4)}`));
   assert.match(text, /^\s*○\s+New unassigned work/mu);
+});
+
+test("World delivered ages follow the current recorded delivery across reuse, evidence and replacement", async (t) => {
+  const repository = fixtureRepository(t);
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const world = await World.at(repository.path);
+  const repo = await Repo.at(repository.path);
+  const keis = Keis.of(repo);
+  const blocker = accepted(await keis.bind({ terms: document("Blocking prerequisite"), target: "main", gates: [] }));
+  const blockerId = present(await blocker.kei.state()).id;
+  const subject = accepted(
+    await keis.bind({
+      terms: `${document("Delivered candidate age")}\n\n## Verification\n\n\`\`\`bash timeout=10s\ntrue\n\`\`\`\n`,
+      target: "main",
+      gates: ["reviewed", "verified"],
+      after: [blockerId],
+    }),
+  );
+  const id = present(await subject.kei.state()).id;
+  const worktree = subject.worktreePath!;
+  const observe = async () => {
+    const report = worldReport(await Kanshi.of({ world, repo }).board());
+    assert.ok(!("kind" in report.contracts));
+    const rows = report.contracts.rows ?? [];
+    return {
+      row: rows.find((row) => row.id === id),
+      blockerRow: rows.find((row) => row.id === blockerId),
+    };
+  };
+
+  commitCandidate(repository, worktree);
+  accepted(await subject.kei.deliver());
+  const firstState = present(await subject.kei.state());
+  const firstDelivery = firstState.delivery;
+  assert.ok(firstDelivery !== null);
+  const firstDeliveryAt = firstDelivery.at;
+  const firstDeliveryEntry = firstDelivery.entry;
+  const initial = await observe();
+  assert.equal(initial.row?.delivered, true);
+  assert.equal(initial.row?.deliveredAt, firstDeliveryAt);
+  assert.equal(initial.blockerRow?.delivered, undefined);
+  assert.equal(initial.blockerRow !== undefined && "deliveredAt" in initial.blockerRow, false);
+
+  const reused = accepted(await subject.kei.deliver());
+  assert.equal(reused.admission, "reused");
+  const afterReuse = present(await subject.kei.state());
+  assert.equal(afterReuse.delivery?.entry, firstDeliveryEntry);
+  assert.equal(afterReuse.delivery?.at, firstDeliveryAt);
+  assert.equal((await observe()).row?.deliveredAt, firstDeliveryAt);
+
+  writeFileSync(join(repository.path, "target-only.txt"), "moved\n");
+  repository.run(["add", "target-only.txt"]);
+  repository.run(["commit", "--quiet", "-m", "advance target"]);
+  const verified = accepted(await subject.kei.verify({ index: 1 }));
+  assert.ok(verified.placement?.placed === false);
+  const afterVerify = present(await subject.kei.state());
+  assert.equal(afterVerify.delivery?.at, firstDeliveryAt);
+  assert.notEqual(afterVerify.currentIntegration?.snapshot, firstState.currentIntegration?.snapshot);
+  assert.equal((await observe()).row?.deliveredAt, firstDeliveryAt);
+
+  const reviewed = accepted(await subject.kei.review({ verdict: "satisfied", summary: "Reviewed delivery age" }));
+  assert.ok(reviewed.placement?.placed === false);
+  assert.equal(present(await subject.kei.state()).delivery?.at, firstDeliveryAt);
+  accepted(await subject.kei.amend({ edits: "## Replace: Objective\n\nRevised objective.\n" }));
+  assert.equal(present(await subject.kei.state()).delivery?.at, firstDeliveryAt);
+  assert.equal((await observe()).row?.deliveredAt, firstDeliveryAt);
+
+  writeFileSync(join(worktree, "candidate.txt"), "replacement\n");
+  repository.run(["-C", worktree, "add", "candidate.txt"]);
+  repository.run(["-C", worktree, "commit", "--quiet", "-m", "replacement candidate"]);
+  const replacement = accepted(await subject.kei.deliver());
+  assert.notEqual(replacement.admission, "reused");
+  const replaced = present(await subject.kei.state());
+  const replacementDelivery = replaced.delivery;
+  assert.ok(replacementDelivery !== null);
+  assert.notEqual(replacementDelivery.entry, firstDeliveryEntry);
+  const afterReplacement = await observe();
+  assert.equal(afterReplacement.row?.deliveredAt, replacementDelivery.at);
+  assert.equal(afterReplacement.blockerRow !== undefined && "deliveredAt" in afterReplacement.blockerRow, false);
 });
 
 test("addressed status shows both directions of current direct dependencies, unlike the board", async (t) => {

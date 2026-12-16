@@ -18,7 +18,7 @@ import {
   receiptAbbreviations,
   targetFacts,
 } from "./contract-observation.js";
-import { DEFAULT_CLI_COLUMNS, previewLines, safeText, type TextRenderContext } from "./terminal.js";
+import { ageText, DEFAULT_CLI_COLUMNS, previewLines, safeText, type TextRenderContext } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
 import { contractBoardMark } from "./marks.js";
 import { debtRowLines } from "./debt.js";
@@ -101,9 +101,8 @@ function boardBlock<Row>(
     : [label, "", ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
 }
 
-// Reserved time column for delivery age (9fad); no age is inferred or displayed here.
-const CONTRACT_AGE_WIDTH = 6;
-const CONTRACT_TITLE_INDENT = " ".repeat(5 + CONTRACT_AGE_WIDTH);
+const CONTRACT_AGE_MIN_WIDTH = 4;
+const CONTRACT_AGE_GAP = "   ";
 
 type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
 function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readonly string[] {
@@ -112,13 +111,21 @@ function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readon
     missing: `awaiting ${name}`,
     stale: `${name} stale`,
     "applicability-pending": `${name} applicability pending`,
-    unsatisfied: gate === "reviewed" ? "review rejected" : gate === "verified" ? "verification failed" : `${name} unsatisfied`,
+    unsatisfied:
+      gate === "reviewed" ? "review rejected" : gate === "verified" ? "verification failed" : `${name} unsatisfied`,
   };
   const facts = new Map<keyof typeof labels, string[]>();
   for (const { state, index, requirement } of unmet) {
-    const position = gate === "verified"
-      ? index === undefined ? requirementText(requirement) : requirementCount > 1 ? `#${index}` : undefined
-      : requirementCount === 1 && requirement === `gate:${gate}` ? undefined : requirement;
+    const position =
+      gate === "verified"
+        ? index === undefined
+          ? requirementText(requirement)
+          : requirementCount > 1
+            ? `#${index}`
+            : undefined
+        : requirementCount === 1 && requirement === `gate:${gate}`
+          ? undefined
+          : requirement;
     let positions = facts.get(state);
     if (positions === undefined) facts.set(state, (positions = []));
     if (position !== undefined) positions.push(position);
@@ -128,7 +135,12 @@ function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readon
   );
 }
 
-function contractBoardRowLines(row: ContractKanshiRow, dispatchUnavailable: boolean): readonly string[] {
+function contractBoardRowLines(
+  row: ContractKanshiRow,
+  dispatchUnavailable: boolean,
+  age: string,
+  ageWidth: number,
+): readonly string[] {
   const facts = [row.id, ...(row.unmetGates ?? []).flatMap(contractGateFacts)];
   if (!row.delivered) {
     const links = (row.akumas ?? []).flatMap<string>(({ id, aliases }) => aliases ?? [id]);
@@ -139,28 +151,42 @@ function contractBoardRowLines(row: ContractKanshiRow, dispatchUnavailable: bool
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const ageSlot = " ".repeat(CONTRACT_AGE_WIDTH);
+  const prefix = `  ${contractBoardMark(row, dispatchUnavailable)} ${age.padStart(ageWidth)}${CONTRACT_AGE_GAP}`;
   return [
-    `  ${contractBoardMark(row, dispatchUnavailable)} ${ageSlot} ${safeText(row.title ?? "title unavailable")}`,
-    `${CONTRACT_TITLE_INDENT}${facts.map(safeText).join(" · ")}`,
+    `${prefix}${safeText(row.title ?? "title unavailable")}`,
+    `${" ".repeat(prefix.length)}${facts.map(safeText).join(" · ")}`,
   ];
 }
 
-function contractBoardBlock(section: ContractBoardSection): readonly string[] {
+function contractBoardBlock(section: ContractBoardSection, observedAt: string): readonly string[] {
   const warnings = boardWarnings(section);
   if ("kind" in section) return unavailableBoardBlock("CONTRACTS", section, warnings);
   const { delivered, undelivered } = section.counts;
   const total = delivered + undelivered;
   const skipped = section.skipped;
   if (total === 0 && skipped === undefined && warnings.length === 0) return [];
+  let ageWidth = CONTRACT_AGE_MIN_WIDTH;
+  const rows = (section.rows ?? []).map((row) => {
+    const age = row.delivered && row.deliveredAt !== undefined ? ageText(row.deliveredAt, observedAt) : "";
+    if (age !== "") ageWidth = Math.max(ageWidth, age.length);
+    return { row, age };
+  });
   const groups = [
-    { label: "Delivered", count: delivered, rows: (section.rows ?? []).filter((row) => row.delivered) },
-    { label: "Undelivered", count: undelivered, rows: (section.rows ?? []).filter((row) => !row.delivered) },
+    { label: "Delivered", count: delivered, rows: rows.filter(({ row }) => row.delivered) },
+    { label: "Undelivered", count: undelivered, rows: rows.filter(({ row }) => !row.delivered) },
   ];
   return [
     `CONTRACTS  ${total}${skipped === undefined ? "" : " readable"}`,
     ...groups.flatMap(({ label, count, rows }) =>
-      count === 0 ? [] : ["", `${label}  ${count}`, ...rows.flatMap((row) => contractBoardRowLines(row, section.dispatchUnavailable === true))],
+      count === 0
+        ? []
+        : [
+            "",
+            `${label}  ${count}`,
+            ...rows.flatMap(({ row, age }) =>
+              contractBoardRowLines(row, section.dispatchUnavailable === true, age, ageWidth),
+            ),
+          ],
     ),
     ...(skipped === undefined ? [] : [`! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
     ...warnings,
@@ -173,7 +199,7 @@ export function renderKanshiText(
 ): string {
   if (!("contracts" in report)) return renderSelectedContract(report).join("\n");
   const blocks = [
-    contractBoardBlock(report.contracts),
+    contractBoardBlock(report.contracts, report.observedAt),
     renderAkumaBoard(report.akumas, report.observedAt, context, false),
     boardBlock("DEBTS", report.debts, debtRowLines),
   ].filter((block) => block.length > 0);
