@@ -267,33 +267,28 @@ test(
         { cwd: world, env },
       );
       assert.equal(started.code, 0, started.stderr);
-      assert.match(
-        started.stdout,
-        /^✓ spawned aku\/worker\/[0-9a-f]{8} \(@notes\)$/mu,
-        "spawn identifies the born Akuma",
-      );
-      assert.match(started.stdout, /^  turn\/[1-9][0-9]*$/mu);
-      assert.match(started.stdout, /^  input \S+$/mu);
-      assert.doesNotMatch(started.stdout, /attempt \d+|answered|● running/u, "spawn waits for no answer");
-      assert.equal(started.stderr, "", "spawn writes no live progress");
+      try {
+        assert.match(
+          started.stdout,
+          /^✓ spawned aku\/worker\/[0-9a-f]{8} \(@notes\)$/mu,
+          "spawn identifies the born Akuma",
+        );
+        assert.match(started.stdout, /^  turn\/[1-9][0-9]*$/mu);
+        assert.match(started.stdout, /^  input \S+$/mu);
+        assert.doesNotMatch(started.stdout, /attempt \d+|answered|● running/u, "spawn waits for no answer");
+        assert.equal(started.stderr, "", "spawn writes no live progress");
 
-      const single = await runPackagedCli(["-C", world, "wait", "@notes", "--duration", "10s"], { cwd: world, env });
-      assert.equal(single.code, 75, single.stderr);
-      assert.notEqual(single.stdout, "", "an unfinished single wait writes its status snapshot to stdout");
-      assert.equal(single.stderr, "", "snapshot-only wait writes no live progress to stderr");
-      assert.match(single.stdout, /aku\/worker\/[0-9a-f]{8}/u, "the snapshot names the selected Akuma");
-      assert.match(
-        single.stdout,
-        /⧗ aku\/worker\/[0-9a-f]{8}(?: \(@notes\))? +running/u,
-        "the snapshot states the observed life",
-      );
-      assert.match(single.stdout, /^resume: .*--duration 10s$/mu);
-      assert.match(
-        single.stdout,
-        /retry note|attempt \d+/u,
-        "a running deadline retains bounded recent fixture activity",
-      );
-      await runPackagedCli(["-C", world, "kill", "@notes"], { cwd: world, env });
+        const single = await runPackagedCli(["-C", world, "wait", "@notes", "--duration", "10s"], { cwd: world, env });
+        assert.equal(single.code, 75, single.stderr);
+        assert.equal(single.stderr, "", "snapshot-only wait writes no live progress to stderr");
+        assert.match(single.stdout, /aku\/worker\/[0-9a-f]{8}/u, "the snapshot names the selected Akuma");
+        assert.match(single.stdout, /^⧗ 1 running after /mu, "the snapshot states the observed life");
+        assert.match(single.stdout, /^⧗ @notes\b.*turn\/\d+.*elapsed.*last activity/mu, "the running row keeps both clocks");
+        assert.match(single.stdout, /^resume: .*--duration 10s$/mu);
+        assert.match(single.stdout, /retry note|attempt \d+/u, "a running deadline retains bounded recent fixture activity");
+      } finally {
+        await killAndAwaitPluralTarget(await World.at(world), "@notes");
+      }
 
       let detachedStarted = false;
       try {

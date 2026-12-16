@@ -182,8 +182,23 @@ test("published package installs one keiyaku CLI and runs against a real reposit
   };
   assert.deepEqual(
     status.contracts,
-    {},
+    {
+      counts: {
+        delivered: 0,
+        undelivered: 0,
+        awaitingReview: 0,
+        awaitingVerification: 0,
+        negativeEvidence: 0,
+        blockedOnPrerequisites: 0,
+      },
+    },
     "an established empty Git World reports an observed empty Contract section",
+  );
+
+  assert.deepEqual(
+    JSON.parse(installedCommand(["-C", repository, "region", "--shared", "--json"], installed)),
+    { kind: "region-shared" },
+    "the packaged shared Region command reports known emptiness",
   );
 
   const providerRegistry = join(
