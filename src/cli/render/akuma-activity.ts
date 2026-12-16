@@ -167,7 +167,8 @@ type AkumaPresentation = Readonly<{
 export function waitStateMark(state: string): string {
   if (state === "running" || state === "waiting") return "⧗";
   if (state === "failed") return "✗";
-  if (state === "canceled") return "⊘";
+  if (state === "canceled" || state === "abandoned") return "⊘";
+  if (state === "idle" || state === "changed") return "·";
   if (state === "missing" || state === "unavailable") return "?";
   return "✓";
 }

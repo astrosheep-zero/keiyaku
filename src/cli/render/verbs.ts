@@ -110,13 +110,13 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
     if (member.report === undefined) return row;
     return [row, `  ${member.report.report}`, ...exactIndentedLines(member.report.text, "    ")].join("\n");
   });
-  const done = result.members.filter(({ state }) =>
-    ["done", "idle", "changed", "accepted", "abandoned"].includes(state),
-  ).length;
+  const states = new Map<string, number>();
+  for (const { state } of result.members) states.set(state, (states.get(state) ?? 0) + 1);
+  const summary = Array.from(states, ([state, count]) => `${count} ${state}`).join(" · ");
   const head =
     incomplete || rows.length > 1
       ? [
-          `${incomplete ? "⧗ " : ""}${done} of ${rows.length} done${result.elapsedMs === undefined ? "" : ` after ${Math.floor(result.elapsedMs / 1000)}s`}`,
+          `${incomplete ? "⧗ " : ""}${summary}${result.elapsedMs === undefined ? "" : ` after ${Math.floor(result.elapsedMs / 1000)}s`}`,
         ]
       : [];
   const coordinates = context.recoveryCoordinates;

@@ -145,7 +145,9 @@ test("keiyakuToolTimelineTransformer projects structuredContent, streaming calls
   assert.equal(parsedVerify.copyId, "kei/ui/1234");
   assert.ok(parsedVerify.badges.some((b) => b.label === "landed" && b.tone === "success"));
   assert.equal(parsedVerify.rows.length, 1);
-  assert.equal(parsedVerify.body, null);
+  assert.equal(parsedVerify.body, "✓ verified kei/ui/1234");
+  assert.equal(parsedVerify.rows[0]?.state, "passed");
+  assert.equal(parsedVerify.summary, "1/1 passed");
 
   // Codex observe call with JSON text output
   const waitCard = buildKeiyakuToolCard(
@@ -173,9 +175,9 @@ test("keiyakuToolTimelineTransformer projects structuredContent, streaming calls
   const parsedWait = keiyakuToolCardSchema.parse(waitCard);
   assert.equal(parsedWait.archetype, "observe");
   assert.equal(parsedWait.rows.length, 2);
-  assert.ok(parsedWait.badges.some((b) => b.label === "1/2 done"));
+  assert.equal(parsedWait.summary, "1 done · 1 waiting");
 
-  // Bind trims refs/heads/ and exposes markdown terms as body
+  // Preserve input and receipt independently.
   const bindCard = buildKeiyakuToolCard(
     {
       type: "tool_call",
@@ -203,7 +205,8 @@ test("keiyakuToolTimelineTransformer projects structuredContent, streaming calls
   assert.equal(bindCard.target, "Clarify Model Tool Descriptions");
   assert.equal(bindCard.subtitle, "kei/sample-d386 · wt/henhouse");
   assert.ok(bindCard.badges.some((b) => b.label === "→ main"));
-  assert.match(bindCard.body ?? "", /^# Clarify Model Tool Descriptions/u);
+  assert.match(bindCard.prompt ?? "", /^# Clarify Model Tool Descriptions/u);
+  assert.equal(bindCard.body, "✓ bound kei/sample-d386 -> main");
 });
 
 test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text, and extracts errors", () => {
@@ -269,6 +272,7 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.deepEqual(kanshi.badges, []);
   assert.deepEqual(kanshi.rows, []);
   assert.equal(kanshi.body, kanshiText);
+  assert.match(kanshi.summary ?? "", /stranded/u);
 
   const deliverText = "✓ delivered  kei/sample-d386 (8df4a75 -> 85f7dea)\n  note\n  Ship fixes";
   const deliver = buildKeiyakuToolCard(
@@ -319,6 +323,29 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.ok(arcFailed.badges.some((b) => b.label === "usage" && b.tone === "danger"));
 });
 
+test("a review summary preserves the reported verdict as well as placement", () => {
+  const card = buildKeiyakuToolCard({
+    type: "tool_call", callId: "review", name: "keiyaku_review", status: "completed", error: null,
+    detail: { type: "unknown", input: { selector: "kei/demo" },
+      output: "✓ reviewed  kei/demo · satisfied\n  not placed · verification missing" },
+  }, "complete");
+  assert.match(card?.summary ?? "", /satisfied.*not placed · verification missing/u);
+});
+
+test("cards retain warnings beside placement and label omitted evidence", () => {
+  const output = ["✓ delivered  kei/demo", "  placed -> main (aaaaaaa..bbbbbbb)", "  warning",
+    "  target-checkout-retained: /repo", "path\n".repeat(3000)].join("\n");
+  const card = buildKeiyakuToolCard({
+    type: "tool_call", callId: "p-3", name: "keiyaku_deliver", status: "completed", error: null,
+    detail: { type: "unknown", input: { selector: "kei/demo", message: "a".repeat(4100) }, output },
+  }, "complete");
+  assert.equal(card?.status, "completed");
+  assert.match(card?.summary ?? "", /placed -> main.*target-checkout-retained/u);
+  assert.ok(card?.badges.some(b => b.tone === "warning"));
+  assert.match(card?.prompt ?? "", /truncated/u);
+  assert.match(card?.body ?? "", /truncated/u);
+});
+
 test("Paseo compiler bundles both client and server entries of keiyaku-paseo cleanly", async (t) => {
   const compiler = await loadPaseoCompiler();
   if (compiler === undefined) {
@@ -350,7 +377,10 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
         useState: (initial: unknown) => [initial, () => {}],
       };
     }
-    if (name === "react/jsx-runtime") return { jsx: () => null, jsxs: () => null, Fragment: Symbol("Fragment") };
+    if (name === "react/jsx-runtime") {
+      const jsx = (_type: unknown, props: { children?: unknown; header?: unknown }) => props.header ?? props.children;
+      return { jsx, jsxs: jsx, Fragment: Symbol("Fragment") };
+    }
     if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable" };
     if (name === "@getpaseo/plugin/client/ui") {
       return { Icon: "Icon", Markdown: "Markdown", ScrollView: "ScrollView", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) };
@@ -372,6 +402,16 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   });
   assert.equal(transformers.length, 1);
   assert.equal(renderers.length, 1);
+  const data = buildKeiyakuToolCard({
+    type: "tool_call", callId: "card", name: "keiyaku_status", status: "completed", error: null,
+    detail: { type: "unknown", input: { selector: "kei/demo" }, output: { structuredContent: {
+      kind: "contract", id: "kei/demo", phase: "accepted", detail: "warning: checkout retained: edits",
+    } } },
+  }, "complete");
+  const renderer = renderers[0] as { Component(props: unknown): unknown };
+  const header = renderer.Component({ item: { data }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: true } });
+  assert.match(JSON.stringify(header), /accepted.*checkout retained: edits/u);
   cleanup();
   assert.equal(removed, 2);
 });

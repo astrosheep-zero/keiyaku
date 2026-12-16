@@ -53,35 +53,29 @@ export interface TimelineToolCallLike {
   readonly name: string;
   readonly status: "running" | "completed" | "failed" | "canceled";
   readonly error: unknown;
+  readonly metadata?: unknown;
   readonly detail: { readonly type: string; readonly input?: unknown; readonly output?: unknown };
 }
 
-const KNOWN_VERBS = new Set([
-  "bind", "amend", "arc", "deliver", "verify", "review", "abandon", "show", "reconcile",
-  "spawn", "fork", "tell", "surveil", "kill", "wait", "history", "report", "whoami",
-  "kanshi", "status", "ls", "region", "debt.add", "debt.update",
-]);
-const DISPATCH_VERBS = new Set(["spawn", "fork", "tell", "report"]);
-const GATE_VERBS = new Set(["bind", "amend", "arc", "deliver", "verify", "review", "abandon"]);
-const OBSERVE_VERBS = new Set(["wait", "kanshi", "status", "ls", "show", "history", "region", "whoami"]);
+const families = {
+  bind: "gate", amend: "gate", arc: "gate", deliver: "gate", verify: "gate", review: "gate", abandon: "gate", reconcile: "gate",
+  spawn: "dispatch", fork: "dispatch", tell: "dispatch", kill: "dispatch", report: "dispatch",
+  surveil: "observe", wait: "observe", kanshi: "observe", status: "observe", ls: "observe", show: "observe",
+  history: "observe", region: "observe", whoami: "observe",
+  "debt.add": "debt", "debt.update": "debt",
+} satisfies Record<string, KeiyakuArchetype>;
+type Verb = keyof typeof families;
 const ID_PATTERN = /\b(?:kei|aku|debt)\/[A-Za-z0-9._/-]+\b/u;
 
 /** Normalize Pi (`keiyaku_spawn`), Claude (`mcp__keiyaku__spawn`), or Codex (`keiyaku.spawn`) names. */
-export function normalizeKeiyakuToolName(rawName: string): string | null {
+export function normalizeKeiyakuToolName(rawName: string): Verb | null {
   return keiyakuVerb(stripToolPrefix(rawName, "keiyaku"));
 }
 
-function keiyakuVerb(suffix: string | null): string | null {
+function keiyakuVerb(suffix: string | null): Verb | null {
   if (!suffix) return null;
   const canonical = suffix.startsWith("debt_") ? `debt.${suffix.slice("debt_".length)}` : suffix;
-  return KNOWN_VERBS.has(canonical) ? canonical : null;
-}
-
-export function classifyKeiyakuArchetype(verb: string): KeiyakuArchetype {
-  if (DISPATCH_VERBS.has(verb)) return "dispatch";
-  if (GATE_VERBS.has(verb)) return "gate";
-  if (OBSERVE_VERBS.has(verb)) return "observe";
-  return "debt";
+  return Object.hasOwn(families, canonical) ? canonical as Verb : null;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
@@ -104,10 +98,10 @@ const firstLine = (s: string) =>
 
 function toneForWord(word: string): KeiyakuTone {
   const lower = word.toLowerCase();
-  if (["satisfied", "passed", "accepted", "done", "idle", "spawned", "forked", "landed", "ok", "changed"].includes(lower)) {
+  if (["satisfied", "passed", "accepted", "done", "spawned", "forked", "landed", "ok"].includes(lower)) {
     return "success";
   }
-  if (["unsatisfied", "failed", "refused", "error", "invalid", "unavailable", "abandoned", "stranded", "usage"].includes(lower)) {
+  if (["unsatisfied", "failed", "refused", "error", "invalid", "unavailable", "stranded", "hung", "usage"].includes(lower)) {
     return "danger";
   }
   if (["incomplete", "blocked", "stale", "waiting", "running", "pending", "timeout", "canceled", "unplaced", "missing"].includes(lower)) {
@@ -189,15 +183,27 @@ function extractError(error: unknown): { text?: string; full?: string; dispositi
 }
 
 function rowFromCheckString(raw: string): KeiyakuRow {
-  const text = raw.replace(/\(verification:sha256:([0-9a-f]{7})[0-9a-f]*\)/gu, "(verify:$1)").replace(/\s*\(gate:[^)]+\)/gu, "");
-  const tone: KeiyakuTone = /\b(?:passed|satisfied)\b/iu.test(text)
-    ? "success"
-    : /\b(?:failed|unsatisfied)\b/iu.test(text)
-      ? "danger"
-      : "warning";
-  const idx = text.indexOf(":");
-  if (idx < 0) return { id: null, label: text, state: null, tone, detail: null };
-  return { id: null, label: text.slice(0, idx).trim(), state: text.slice(idx + 1).trim(), tone, detail: null };
+  const idx = raw.indexOf(": ");
+  const label = idx < 0 ? raw : raw.slice(0, idx);
+  const [state, ...rest] = idx < 0 ? [] : raw.slice(idx + 2).trim().split(/\s+/u);
+  return { id: null, label, state: state ?? null, tone: toneForWord(state ?? ""), detail: rest.join(" ") || null };
+}
+
+// A mirror holds the provider's bounded invocation, not the original argument object.
+function invocation(raw: unknown) {
+  const record = asRecord(raw);
+  if (record?.kind !== "other") return { args: record };
+  const input = asRecord(record.input);
+  if (input?.truncated === true) return { notice: "input truncated" };
+  if (typeof input?.json === "string") {
+    try {
+      const args = asRecord(JSON.parse(input.json));
+      if (args) return { args };
+    } catch {
+      // Neither malformed nor partial input can establish intent.
+    }
+  }
+  return { notice: "input unavailable" };
 }
 
 function extractInputFields(verb: string, input: Record<string, unknown> | undefined) {
@@ -239,7 +245,6 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     if (typeof input.index === "number") subParts.push(`check #${input.index}`);
     if (input.includeDirty === true) subParts.push("include dirty");
   } else if (verb === "deliver") {
-    if (input.dryRun === true) subParts.push("dry-run");
     if (input.includeDirty === true) subParts.push("include dirty");
   } else if (verb === "wait") {
     if (asString(input.completion)) subParts.push(asString(input.completion)!);
@@ -248,8 +253,6 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
   } else if (verb === "debt.update") {
     if (asString(input.state)) subParts.push(asString(input.state)!);
     if (typeof input.priority === "number") subParts.push(`P${input.priority}`);
-  } else if (verb === "surveil") {
-    subParts.push(input.off === true ? "release" : "watch");
   } else if (verb === "ls") {
     if (asString(input.lifecycle)) subParts.push(asString(input.lifecycle)!);
     if (input.mine === true) subParts.push("mine");
@@ -270,7 +273,7 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
                 ? asString(input.message)
                 : undefined;
 
-  return { target, subtitle: subParts.join(" · ") || undefined, prompt };
+  return { target, subtitle: subParts.join(" · ") || undefined, prompt: verb === "bind" ? asString(input.terms) : prompt };
 }
 
 function extractStructuredFields(
@@ -291,28 +294,28 @@ function extractStructuredFields(
       const reason = asString(s.reason);
       badges.push({ label: reason === "gates-unsatisfied" ? "not placed" : (reason ?? "not placed"), tone: "warning" });
     }
-    for (const c of asStrings(s.checks)) rows.push(rowFromCheckString(c));
-    for (const u of [...asStrings(s.unmet), ...asStrings(s.details).filter((l) => !l.startsWith("reason:"))]) {
-      rows.push(rowFromCheckString(u));
-    }
-    return {
-      ...(id ? { target: id, copyId: id } : {}),
-      ...(asString(s.detail) ? { summary: singleLine(asString(s.detail)!) } : {}),
-      badges,
-      rows,
-    };
+    const checks = asStrings(s.checks);
+    const unmet = [...asStrings(s.unmet), ...asStrings(s.blockedBy)];
+    for (const c of [...checks, ...unmet]) rows.push(rowFromCheckString(c));
+    const passed = rows.slice(0, checks.length).filter(row => row.state === "satisfied" || row.state === "passed").length;
+    const summary = [
+      checks.length ? `${passed}/${checks.length} passed` : undefined,
+      unmet.length ? `${unmet.length} unmet` : undefined,
+      rows.find(row => row.tone === "danger")?.label,
+    ].filter(Boolean).join(" · ");
+    return { ...(id ? { target: id, copyId: id } : {}), ...(summary ? { summary } : {}), badges, rows };
   }
 
   if (verb === "wait") {
     const members = Array.isArray(s.members) ? s.members : [];
-    let done = 0;
+    const counts = new Map<string, number>();
     for (const entry of members) {
       const m = asRecord(entry);
       if (!m) continue;
       const id = asString(m.id) ?? "?";
       const state = asString(m.state) ?? "unknown";
-      if (["done", "idle", "changed", "accepted", "abandoned"].includes(state)) done += 1;
-      const detail = asString(m.report) ?? asString(m.reason) ?? asString(m.answer);
+      counts.set(state, (counts.get(state) ?? 0) + 1);
+      const detail = asString(m.reason) ?? asString(m.report) ?? asString(m.answer);
       rows.push({
         id: extractId(id) ?? null,
         label: id,
@@ -321,8 +324,8 @@ function extractStructuredFields(
         detail: detail ? clip(singleLine(detail), 140) : null,
       });
     }
-    if (members.length > 0) badges.push({ label: `${done}/${members.length} done`, tone: done === members.length ? "success" : "warning" });
-    return { ...(rows[0]?.id ? { copyId: rows[0].id } : {}), badges, rows };
+    const summary = Array.from(counts, ([state, count]) => `${count} ${state}`).join(" · ");
+    return { ...(rows.length === 1 && rows[0]?.id ? { copyId: rows[0].id } : {}), ...(summary ? { summary } : {}), badges, rows };
   }
 
   if (verb === "status") {
@@ -337,7 +340,11 @@ function extractStructuredFields(
       for (const a of asStrings(s.akumas)) rows.push({ id: extractId(a) ?? null, label: a, state: "akuma", tone: "muted", detail: null });
       const branch = shortRef(asString(s.target));
       const target = asString(s.title) ?? id;
-      const detail = asString(s.detail);
+      const blocked = asStrings(s.blockedBy);
+      const conflicts = asStrings(s.conflicts);
+      if (blocked.length) badges.push({ label: "blocked", tone: "warning" });
+      if (conflicts.length) badges.push({ label: "conflict", tone: "danger" });
+      const detail = conflicts[0] ?? blocked[0] ?? [id === target ? undefined : id, branch ? `→ ${branch}` : undefined].filter(Boolean).join(" · ");
       const subtitle = [id, branch ? `→ ${branch}` : undefined, shortPath(asString(s.worktree))].filter(Boolean).join(" · ") || undefined;
       return {
         ...(target ? { target } : {}),
@@ -353,9 +360,11 @@ function extractStructuredFields(
       if (life) badges.push({ label: life, tone: toneForWord(life) });
       if (asString(s.turn)) badges.push({ label: asString(s.turn)!, tone: "muted" });
       if (typeof s.pending === "number" && s.pending > 0) badges.push({ label: `${s.pending} queued`, tone: "warning" });
-      for (const r of asStrings(s.recent).slice(0, 5)) rows.push({ id: null, label: r, state: null, tone: "muted", detail: null });
+      for (const r of asStrings(s.recent)) rows.push({ id: null, label: r, state: null, tone: "muted", detail: null });
       const subtitle = [asString(s.contract), shortPath(asString(s.cwd))].filter(Boolean).join(" · ") || undefined;
-      const summary = asString(s.answer) ? clip(singleLine(asString(s.answer)!), 140) : undefined;
+      const awaiting = asStrings(s.awaiting);
+      if (awaiting.length) badges.push({ label: "approval", tone: "warning" });
+      const summary = awaiting[0] ?? asString(s.answer) ?? asStrings(s.recent).at(-1);
       return { ...(id ? { target: id, copyId: id } : {}), ...(subtitle ? { subtitle } : {}), ...(summary ? { summary } : {}), badges, rows };
     }
   }
@@ -372,7 +381,7 @@ function extractStructuredFields(
     const title = asString(input?.terms) ? firstLine(asString(input?.terms)!) : undefined;
     const target = title ?? id;
     const subtitle = [id, shortPath(asString(s.worktreePath))].filter(Boolean).join(" · ") || undefined;
-    return { ...(target ? { target } : {}), ...(id ? { copyId: id } : {}), ...(subtitle ? { subtitle } : {}), badges, rows };
+    return { ...(target ? { target } : {}), ...(id ? { copyId: id } : {}), ...(subtitle ? { subtitle, summary: subtitle } : {}), badges, rows };
   }
 
   if (verb === "spawn") {
@@ -389,7 +398,7 @@ function extractStructuredFields(
       ...(target ? { target } : {}),
       ...(id ? { copyId: id } : {}),
       ...(subtitle ? { subtitle } : {}),
-      ...(asString(s.detail) ? { summary: singleLine(asString(s.detail)!) } : {}),
+      ...(subtitle ? { summary: subtitle } : {}),
       badges,
       rows,
     };
@@ -398,7 +407,7 @@ function extractStructuredFields(
   if (verb === "fork") {
     const child = asString(s.childAkumaId);
     const parent = asString(s.parentAkumaId);
-    badges.push({ label: "forked", tone: "success" });
+    if (s.kind === "forked") badges.push({ label: "forked", tone: "success" });
     return { ...(child ? { target: child, copyId: child } : {}), ...(parent ? { subtitle: `from ${parent}` } : {}), badges, rows };
   }
 
@@ -420,13 +429,52 @@ function extractStructuredFields(
   return { badges, rows };
 }
 
+function bounded(value: string, limit: number): string {
+  if (value.length <= limit) return value;
+  const prefix = value.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${prefix}\n… truncated`;
+}
+
+// Quote the receipt, never turn a piece of prose into a verdict or copyable identity.
+function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Record<string, unknown>) {
+  const raw = text?.trimStart().startsWith("{") ? [] : text?.split(/\r?\n/u) ?? [];
+  const head = raw.find(line => line.trim())?.trim();
+  // A quoted delivery message may itself contain lines like "placed -> main".
+  const note = raw.indexOf("  note");
+  if (note >= 0 && (verb === "deliver" || verb === "abandon")) {
+    const message = verb === "deliver" ? input?.message : input?.note;
+    if (typeof message !== "string") return { line: head };
+    raw.splice(note, 1 + message.split(/\r?\n/u).length);
+  }
+  const lines = raw.filter(line => line.trim());
+  const warning = detail?.split("\n").find(line => line.startsWith("warning: "))?.slice("warning: ".length);
+  const selector = asString(input?.selector);
+  if (verb === "surveil" && selector && head?.endsWith(` ${selector}`))
+    return { line: head.slice(0, -selector.length).trimEnd() };
+  if (verb === "kanshi" || verb === "ls") {
+    const first = lines.find(line => line.startsWith("! ")) ?? lines.find(line => !/^[A-Z ]+$/u.test(line));
+    return { line: first ?? head };
+  }
+  if (families[verb] === "gate" || verb === "status") {
+    const dependent = lines.findIndex(line => line.startsWith("  dependent  "));
+    const primary = dependent < 0 ? lines : lines.slice(0, dependent);
+    const movement = primary.find(line => /^  (?:not placed ·|placed ->|target  (?:placeable|refused|failed|moved))/u.test(line));
+    const index = lines.findIndex(line => /^  (?:warning|error|diagnostic)$/u.test(line));
+    const issue = warning ?? (index < 0 ? lines.find(line => /^  (?:! |checkout cannot follow )/u.test(line)) : lines[index + 1]);
+    const outcome = verb === "review" || verb === "verify" ? [head, movement].filter(Boolean).join(" · ") : movement;
+    const alert = issue && [movement, issue].filter(Boolean).join(" · ");
+    return { line: outcome ?? head, alert };
+  }
+  return { line: head, alert: warning };
+}
+
 /** Deterministically project a Paseo `tool_call` timeline item from `details` + `structuredContent`, else plain text. */
 export function buildKeiyakuToolCard(
   item: TimelineToolCallLike,
   phase: "streaming" | "complete",
 ): KeiyakuToolCardData | null {
   // Antigravity reports the MCP dispatcher as the tool, with the target inside its arguments.
-  const params = item.detail.type === "unknown" ? asRecord(item.detail.input) : undefined;
+  const { args: params, notice } = invocation(item.detail.type === "unknown" ? item.detail.input : undefined);
   const dispatched = item.name === "call_mcp_tool";
   if (dispatched && params?.ServerName !== "keiyaku_tools" && params?.ServerName !== "keiyaku") return null;
   const verb = dispatched ? keiyakuVerb(asString(params?.ToolName) ?? null) : normalizeKeiyakuToolName(item.name);
@@ -434,23 +482,25 @@ export function buildKeiyakuToolCard(
 
   const input = dispatched ? asRecord(params?.Arguments) : params;
   const envelope = item.detail.type === "unknown" ? extractOutputEnvelope(item.detail.output) : { details: { badges: [], preview: [] } };
-  const rawText = envelope.text?.trim();
+  const rawText = envelope.text ?? asString(asRecord(item.detail.output)?.message);
   const structured = extractStructuredFields(verb, envelope.structured, input);
   const inputFields = extractInputFields(verb, input);
-  const archetype = classifyKeiyakuArchetype(verb);
-  const effectiveStatus: KeiyakuStatus = item.status === "completed" && envelope.isError === true ? "failed" : item.status;
+  const archetype = families[verb];
+  const failedSpawn = verb === "spawn" && envelope.structured?.kind === "failed";
+  const effectiveStatus: KeiyakuStatus = item.status === "completed" && (envelope.isError || failedSpawn) ? "failed" : item.status;
 
   const errorInfo = extractError(item.error);
   const errorDisposition = errorInfo.disposition ?? envelope.details.disposition;
-  const errorText = errorInfo.text ?? (effectiveStatus === "failed" && rawText ? extractError(rawText).text : undefined);
+  const errorText = errorInfo.text ?? (failedSpawn ? asStrings(envelope.structured?.errors)[0] : undefined) ??
+    (effectiveStatus === "failed" && rawText ? extractError(rawText).text : undefined);
 
   const target = structured.target ?? inputFields.target ?? envelope.details.target;
   const copyId =
     structured.copyId ??
-    extractId(target) ??
     extractId(asString(input?.selector)) ??
     extractId(asString(input?.debt)) ??
-    extractId(asString(input?.contract));
+    extractId(asString(input?.contract)) ??
+    extractId(envelope.details.target);
 
   const statusBadge: KeiyakuBadge | undefined =
     effectiveStatus === "running"
@@ -461,43 +511,26 @@ export function buildKeiyakuToolCard(
           ? { label: "canceled", tone: "warning" }
           : undefined;
 
-  const extraBadges: KeiyakuBadge[] = [];
-  if (structured.badges.length > 0) {
-    extraBadges.push(...structured.badges);
-  } else if (envelope.details.badges.length > 0) {
-    extraBadges.push(...envelope.details.badges.filter((b) => b.label !== statusBadge?.label));
-  } else if (verb === "review" && effectiveStatus === "completed" && asString(input?.verdict)) {
-    const verdict = asString(input?.verdict)!;
-    extraBadges.push({ label: verdict, tone: toneForWord(verdict) });
-  }
-  const badges = [...(statusBadge ? [statusBadge] : []), ...extraBadges].slice(0, 5);
-
-  const rows: KeiyakuRow[] =
-    structured.rows.length > 0
-      ? structured.rows.slice(0, 12)
-      : envelope.details.preview.slice(0, 8).map((line) => ({ id: extractId(line) ?? null, label: line, state: null, tone: "muted", detail: null }));
-
+  const badges = statusBadge ? [statusBadge] : [];
+  const add = (badge: KeiyakuBadge) => {
+    if (!badges.some(b => b.label === badge.label)) badges.push(badge);
+  };
+  if (notice) add({ label: notice, tone: "warning" });
+  if (asRecord(item.metadata)?.truncated === true) add({ label: "partial capture", tone: "warning" });
+  for (const badge of structured.badges.length ? structured.badges : envelope.details.badges) add(badge);
+  const allRows = structured.rows.length ? structured.rows : envelope.details.preview.map(line => ({
+    id: extractId(line) ?? null, label: line, state: null, tone: "muted" as const, detail: null,
+  }));
+  const rows = allRows.slice(0, 12);
+  if (allRows.length > rows.length) rows.push({
+    id: null, label: `… ${allRows.length - rows.length} more rows`, state: null, tone: "muted", detail: null,
+  });
   const prompt = inputFields.prompt;
-  const rawSummary = structured.summary ?? (structured.rows.length === 0 ? envelope.details.summary : undefined);
-  const summary = rawSummary && prompt && singleLine(rawSummary) === singleLine(prompt) ? undefined : rawSummary;
   const subtitle = structured.subtitle ?? inputFields.subtitle;
-
-  const rawLines = rawText ? rawText.split(/\r?\n/u).filter((l) => l.trim().length > 0).length : 0;
-  // The dispatcher forwards plain text only. It may be the only receipt carrying a new ID.
-  const textReceipt = dispatched && rawText !== undefined && envelope.structured === undefined;
-  const omitShortReceipt =
-    !textReceipt &&
-    effectiveStatus !== "failed" &&
-    ((verb === "verify" && rows.length > 0 && rawLines <= rows.length + 2) ||
-      (verb === "spawn" && prompt !== undefined) ||
-      (verb === "debt.add" && rawLines <= 2));
-  const bodySource =
-    !textReceipt && verb === "bind" && asString(input?.terms)
-      ? asString(input?.terms)!
-      : omitShortReceipt
-        ? undefined
-        : (rawText ?? errorInfo.full);
-  const body = bodySource && bodySource.length > 0 ? bodySource.slice(0, 12_000) : undefined;
+  const body = rawText ?? errorInfo.full ?? (envelope.structured ? JSON.stringify(envelope.structured, null, 2) : undefined);
+  const receipt = receiptPreview(verb, rawText, asString(envelope.structured?.detail), input);
+  const summary = receipt.alert ?? structured.summary ?? envelope.details.summary ?? receipt.line ?? subtitle;
+  if (receipt.alert && effectiveStatus !== "failed") add({ label: "warning", tone: "warning" });
 
   return {
     verb,
@@ -505,13 +538,14 @@ export function buildKeiyakuToolCard(
     archetype,
     status: effectiveStatus,
     phase,
-    title: verb,
+    title: verb === "deliver" && input?.dryRun === true ? "deliver --dry-run" :
+      verb === "surveil" && input?.off === true ? "unsurveil" : verb,
     target: target ?? null,
     copyId: copyId ?? null,
     subtitle: subtitle ?? null,
-    summary: summary ?? null,
-    prompt: prompt ? prompt.slice(0, 4_000) : null,
-    body: body ?? null,
+    summary: summary ? clip(singleLine(summary), 280) : null,
+    prompt: prompt ? bounded(prompt, 4_000) : null,
+    body: body ? bounded(body, 12_000) : null,
     error: errorText ? clip(singleLine(errorText), 240) : null,
     badges,
     rows,

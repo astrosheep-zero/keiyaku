@@ -47,14 +47,15 @@ modified by the adapter.
 
 ## Status and `/keiyaku`
 
-Interactive Pi sessions show counts for running Akumas, active Contracts, and
-open Debts across all namespaces. `0` is observed empty, `-` is absent, and `?`
-is unknown or failed. The sampler refreshes five seconds after each read and on
+Interactive Pi sessions show running Akumas in the caller's subtree, active
+Contracts and open Debts. `0` is observed empty, `-` is absent, and `?` is
+unknown or failed. The sampler refreshes five seconds after each read and on
 `agent_settled`; shutdown or reload removes it. Non-TUI modes run no sampler.
 
-`/keiyaku` opens a centered, read-only overlay of `keiyaku kanshi` from `PATH`.
-A failed read shows `status unavailable`. Native model tools do not invoke the
-CLI or a stdio server.
+`/keiyaku` opens a read-only World snapshot using the native Kanshi operation.
+Use the arrow keys, Page Up/Down or Home/End to scroll; Esc, q or Enter closes
+the board. No CLI or stdio server is involved. Nested tool calls are presented
+by Pi's codemode, not as independent Keiyaku tool rows.
 
 ## Lifetime
 

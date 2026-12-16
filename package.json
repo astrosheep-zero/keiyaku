@@ -66,7 +66,8 @@
     "test:e2e:built": "node scripts/run-tests.mjs tests/packaged-cli.e2e.ts tests/cli-akuma-packaged.e2e.ts"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "^1.5.2"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.5.2",

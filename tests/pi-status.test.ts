@@ -1,10 +1,11 @@
 import { noGitWorldError } from "../src/git/repository.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { World } from "../src/index.js";
 import { harnessOwner } from "@astrosheep/square";
-import { registerKeiyakuStatus } from "../src/pi/status.js";
+import { boardOverlay, registerKeiyakuStatus } from "../src/pi/status.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
 
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
@@ -39,6 +40,21 @@ const report = (akuma: unknown, contracts: unknown, debts: unknown) => ({
 const absent = { kind: "absent" };
 const failed = { kind: "failed", failure: { message: "unavailable" } };
 
+test("a small World overlay can reach the last wrapped row and return to the first", () => {
+  let closed = false, rendered = false;
+  const tui = { terminal: { rows: 8 }, requestRender() { rendered = true; } } as unknown as TUI;
+  const theme = { fg: (_color: string, text: string) => text } as Theme;
+  const board = boardOverlay(["CONTRACTS", "契約".repeat(50), "debt/last-item"], tui, theme, () => { closed = true; });
+  assert.match(board.render(24).join("\n"), /CONTRACTS/u);
+  board.handleInput("\u001b[F");
+  assert.ok(rendered);
+  assert.match(board.render(24).join("\n"), /debt\/last-item/u);
+  board.handleInput("\u001b[H");
+  assert.match(board.render(30).join("\n"), /CONTRACTS/u);
+  board.handleInput("q");
+  assert.ok(closed);
+});
+
 test("only TUI starts asynchronous observations; scope and section availability stay honest", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const calls: unknown[] = [];
@@ -69,7 +85,7 @@ test("only TUI starts asynchronous observations; scope and section availability 
   ]);
   first.resolve(report(0, absent, failed));
   await flush();
-  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku 0 · kei - · debt ?"]);
+  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku 0 running · kei - · debt ?"]);
   t.mock.timers.tick(5_000);
   await flush();
   assert.equal(calls.length, 6);
@@ -91,7 +107,7 @@ test("the Pi footer renders zero from an actual empty World", { timeout: 10_000 
   const ctx = f.context("tui", world);
   t.after(() => f.emit("session_shutdown", ctx));
   f.emit("session_start", ctx);
-  assert.equal(await shown.promise, "aku 0 · kei - · debt 0");
+  assert.equal(await shown.promise, "aku 0 running · kei - · debt 0 open");
 });
 
 test("settled bursts coalesce, replacement fences delayed reads, and failures do not preserve old values", async (t) => {
@@ -128,7 +144,7 @@ test("settled bursts coalesce, replacement fences delayed reads, and failures do
   assert.equal(f.writes.length, before);
   reads[2]!.resolve(report(1, absent, 2));
   await flush();
-  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku 1 · kei - · debt 2"]);
+  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku 1 running · kei - · debt 2 open"]);
   discoveryFails = true;
   f.emit("agent_settled", current);
   await flush();

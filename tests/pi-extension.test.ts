@@ -375,7 +375,7 @@ test("Pi board uses the current session for surveillance and skips non-UI calls"
     sessionManager: { getSessionId: () => session },
     ui: {
       async custom(factory: (tui: unknown, theme: unknown, keys: unknown, done: () => void) => Overlay) {
-        const overlay = factory(undefined, { fg: (_role: string, value: string) => value }, undefined, () => {});
+        const overlay = factory({ terminal: { rows: 24 }, requestRender() {} }, { fg: (_role: string, value: string) => value }, undefined, () => {});
         displays.push(overlay.render(180).join("\n"));
         overlay.handleInput("\r");
       },

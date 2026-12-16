@@ -1,3 +1,4 @@
+import { matchesKey, ScrollView, Text, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { callModelTool } from "../mcp/call.js";
 import { isKeiyakuError } from "../errors.js";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
@@ -7,38 +8,45 @@ import { World } from "../world.js";
 import { akumaCallerFromEnvironment } from "../library/keiyaku-identity.js";
 import type { KeiyakuFor } from "../library/keiyaku.js";
 
-function lineForWidth(value: string, width: number): string {
-  const clean = value.replaceAll(/[\u0000-\u001f\u007f]/gu, " ");
-  return clean.length <= width ? clean : `${clean.slice(0, Math.max(0, width - 1))}…`;
-}
-
-function overlay(lines: readonly string[], theme: Theme, done: () => void) {
+export function boardOverlay(
+  lines: readonly string[],
+  tui: Pick<TUI, "terminal" | "requestRender">,
+  theme: Theme,
+  done: () => void,
+) {
+  const text = lines.join("\n").replaceAll(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/gu, " ");
+  const content = new Text(text, 0, 0);
+  const view = new ScrollView(content, { scrollbar: "hidden" });
   return {
-    invalidate(): void {},
+    invalidate: () => content.invalidate(),
     handleInput(data: string): void {
-      if (data === "\u001b" || data === "q" || data === "Q" || data === "\r") done();
+      if (matchesKey(data, "escape") || matchesKey(data, "enter") || data === "q" || data === "Q") return done();
+      if (matchesKey(data, "home")) view.scrollToStart();
+      else if (matchesKey(data, "end")) view.scrollToEnd();
+      else if (matchesKey(data, "up") || data === "k") view.scrollBy(-1);
+      else if (matchesKey(data, "down") || data === "j") view.scrollBy(1);
+      else if (matchesKey(data, "pageUp")) view.scrollBy(-view.viewportHeight);
+      else if (matchesKey(data, "pageDown")) view.scrollBy(view.viewportHeight);
     },
     render(width: number): string[] {
-      const inner = Math.max(1, Math.min(100, width - 2));
-      const border = theme.fg("border", "+");
-      const rule = theme.fg("border", "-".repeat(inner));
+      const body = content.render(width);
+      const height = Math.max(1, tui.terminal.rows - 4);
+      view.updateLayout(body.length, height, () => tui.requestRender());
+      const start = view.scrollTop;
+      const visible = body.slice(start, start + height);
+      const position = body.length > height ? `  ${start + 1}-${start + visible.length}/${body.length}` : "";
+      const hint = position ? "q close · up/down · pgup/pgdn · home/end" : "q close";
       return [
-        `${border}${rule}${border}`,
-        `${theme.fg("border", "|")}${lineForWidth("Keiyaku", inner).padEnd(inner)}${theme.fg("border", "|")}`,
-        `${theme.fg("border", "|")}${" ".repeat(inner)}${theme.fg("border", "|")}`,
-        ...lines.map(
-          (line) => `${theme.fg("border", "|")}${lineForWidth(line, inner).padEnd(inner)}${theme.fg("border", "|")}`,
-        ),
-        `${theme.fg("border", "|")}${" ".repeat(inner)}${theme.fg("border", "|")}`,
-        `${theme.fg("border", "|")}${lineForWidth("esc/q/enter close", inner).padEnd(inner)}${theme.fg("border", "|")}`,
-        `${border}${rule}${border}`,
+        theme.fg("accent", truncateToWidth(`Keiyaku · World${position}`, width)),
+        ...visible,
+        theme.fg("muted", truncateToWidth(hint, width)),
       ];
     },
   };
 }
 
-const countValue = (section: number | { kind: "absent" | "failed" }): string =>
-  typeof section === "number" ? String(section) : section.kind === "absent" ? "-" : "?";
+const countValue = (section: number | { kind: "absent" | "failed" }, label: string): string =>
+  typeof section === "number" ? `${section} ${label}` : section.kind === "absent" ? "-" : "?";
 
 type StatusReaders = {
   repo: typeof Repo.at;
@@ -91,7 +99,7 @@ export function registerKeiyakuStatus(
         { world: world.root, ...(repo === undefined ? {} : { repo }) },
         { akumaCaller: (await caller) ?? null },
       );
-      return `aku ${countValue(report.akuma)} · kei ${countValue(report.contracts)} · debt ${countValue(report.debts)}`;
+      return `aku ${countValue(report.akuma, "running")} · kei ${countValue(report.contracts, "active")} · debt ${countValue(report.debts, "open")}`;
     };
     const request = (): void => {
       if (!live) return;
@@ -148,9 +156,9 @@ function registerBoardCommand(pi: ExtensionAPI, capture: (ctx: ExtensionContext)
       } catch {
         body = ["status unavailable"];
       }
-      await ctx.ui.custom<void>((_tui, theme, _keybindings, done) => overlay(body, theme, done), {
+      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => boardOverlay(body, tui, theme, done), {
         overlay: true,
-        overlayOptions: { anchor: "center", width: 100, maxHeight: 40 },
+        overlayOptions: { anchor: "center", width: "95%" },
       });
     },
   });

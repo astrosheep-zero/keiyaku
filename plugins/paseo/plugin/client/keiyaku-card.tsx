@@ -24,7 +24,7 @@ type Theme = PluginTimelineItemProps<KeiyakuToolCardData>["theme"];
 const SEAL_CHAR: Record<KeiyakuArchetype, string> = { gate: "契", dispatch: "悪", observe: "監", debt: "債" };
 const SEAL_SIZE = 16;
 const SEAL_GAP = 7;
-const COLLAPSED_ERROR_INSET = SEAL_SIZE + SEAL_GAP;
+const SUMMARY_INSET = SEAL_SIZE + SEAL_GAP;
 const SEAL_FONT_WEB = '"Hiragino Mincho ProN", "Songti SC", "Yu Mincho", "PingFang SC", serif';
 
 interface Palette {
@@ -106,24 +106,16 @@ function formatBadgeText(badge: KeiyakuBadge): string {
 }
 
 function pickHeaderBadges(data: KeiyakuToolCardData, compact: boolean): KeiyakuBadge[] {
-  if (data.status === "completed" && isLanded(data)) {
-    const landed = data.badges.find((b) => b.label === "landed" || b.label === "accepted");
-    return landed ? [landed] : data.badges.slice(0, 1);
-  }
-  const limit = compact && Boolean(data.target) ? 1 : 2;
-  if (data.verb === "status") {
-    const phase = data.badges.find((b) => !b.label.includes(":"));
-    const alert = data.badges.find((b) => b.label.includes(":") && (b.tone === "danger" || b.tone === "warning"));
-    return (alert && limit === 1 ? [alert] : [phase, alert]).filter((b): b is KeiyakuBadge => Boolean(b));
-  }
-  return data.badges.slice(0, limit);
+  const rank = (b: KeiyakuBadge) => b.tone === "danger" ? 0 : b.tone === "warning" ? 1 : b.tone === "success" ? 2 : 3;
+  return [...data.badges].sort((a, b) => rank(a) - rank(b)).slice(0, compact && data.target ? 1 : 2);
 }
 
 function HankoSeal({ data, p }: { data: KeiyakuToolCardData; p: Palette }) {
   const landed = data.status === "completed" && isLanded(data);
   const danger = hasDanger(data);
   const running = data.status === "running";
-  const color = landed || danger ? p.vermilion : running ? p.warning : p.muted;
+  const warning = data.badges.some(b => b.tone === "warning");
+  const color = danger ? p.vermilion : warning || running ? p.warning : landed ? p.success : p.muted;
   return (
     <View
       style={{
@@ -131,8 +123,8 @@ function HankoSeal({ data, p }: { data: KeiyakuToolCardData; p: Palette }) {
         height: SEAL_SIZE,
         borderRadius: 2,
         borderWidth: 0.75,
-        borderColor: landed || danger ? withAlpha(p.vermilion, p.dark ? 0.6 : 0.54) : running ? withAlpha(p.warning, 0.52) : p.sealEdge,
-        backgroundColor: landed ? withAlpha(p.vermilion, p.dark ? 0.18 : 0.11) : "transparent",
+        borderColor: landed || danger || warning || running ? withAlpha(color, p.dark ? 0.6 : 0.54) : p.sealEdge,
+        backgroundColor: landed ? withAlpha(color, p.dark ? 0.18 : 0.11) : "transparent",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
@@ -153,7 +145,7 @@ function DrawerRow({ row, p, ruled }: { row: KeiyakuRow; p: Palette; ruled: bool
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
           <Text selectable style={{ ...p.mono, color: p.ink, flex: 1, minWidth: 0 }}>{row.label}</Text>
-          {row.state ? <Text style={{ ...p.monoSmall, color: signal, flexShrink: 0 }}>{row.state}</Text> : null}
+          {row.state ? <Text style={{ ...p.monoSmall, color: signal, flexShrink: 1 }}>{row.state}</Text> : null}
         </View>
         {row.detail ? <Text selectable style={{ ...p.uiSmall, color: p.muted }}>{row.detail}</Text> : null}
       </View>
@@ -172,16 +164,15 @@ export function KeiyakuToolCard({
 
   const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
   const badges = pickHeaderBadges(data, layout.compact);
-  const hasBody = Boolean(data.body && data.body.trim().length > 0 && data.body.trim() !== data.summary?.trim());
+  const hasBody = Boolean(data.body?.trim());
   const hasDrawerContent = Boolean(hasBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
-  const useMarkdown = Boolean(data.body && ["show", "arc", "report", "bind"].includes(data.verb));
-  const metaLabel =
-    data.subtitle ??
-    (data.copyId && data.copyId !== data.target ? data.copyId : null) ??
-    (!hasDrawerContent && data.badges.length > 0 ? data.badges.map((b) => b.label).join(" · ") : null);
-  const inlineCopy = Boolean(!metaLabel && data.copyId && !hasBody && !data.prompt && !data.summary && !data.error && data.rows.length > 0);
-  const showMetaHeader = Boolean(metaLabel || (data.copyId && !inlineCopy));
+  const useMarkdown = data.verb === "show" && data.status === "completed";
+  const otherBadges = data.badges.filter(b => !badges.includes(b));
+  const secondary = otherBadges.find(b => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
+  const preview = [secondary?.label, data.error ?? data.summary ?? data.subtitle].filter(Boolean).join(" · ");
+  const metaLabel = data.subtitle ?? (data.copyId !== data.target ? data.copyId : null);
+  const showMetaHeader = Boolean(metaLabel || data.copyId);
 
   const header = (
     <View style={{ gap: 1.5, paddingVertical: layout.compact ? 1.5 : 1 }}>
@@ -207,8 +198,8 @@ export function KeiyakuToolCard({
         ) : null}
         {canExpand ? <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={11} color={p.faint} /> : null}
       </View>
-      {!expanded && data.error ? (
-        <Text style={{ ...p.uiSmall, color: p.vermilion, paddingLeft: COLLAPSED_ERROR_INSET }} numberOfLines={1}>{data.error}</Text>
+      {!expanded && preview ? (
+        <Text style={{ ...p.uiSmall, color: data.error ? p.vermilion : p.muted, paddingLeft: SUMMARY_INSET }} numberOfLines={2}>{preview}</Text>
       ) : null}
     </View>
   );
@@ -243,7 +234,7 @@ export function KeiyakuToolCard({
               ...(hasDrawerContent ? { paddingBottom: 5, borderBottomWidth: 0.5, borderBottomColor: p.divider } : {}),
             }}
           >
-            {metaLabel ? <Text selectable style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0 }} numberOfLines={1}>{metaLabel}</Text> : null}
+            {metaLabel ? <Text selectable style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0 }}>{metaLabel}</Text> : null}
             {data.copyId ? (
               <CopyButton
                 value={data.copyId}
@@ -257,43 +248,41 @@ export function KeiyakuToolCard({
             ) : null}
           </View>
         ) : null}
-        {data.error ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
-        {data.summary && data.summary !== data.error ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
-        {data.prompt ? (
-          <View style={{ borderLeftWidth: 1, borderLeftColor: withAlpha(p.vermilion, p.dark ? 0.42 : 0.34), paddingLeft: 8 }}>
-            <Text selectable style={{ ...p.uiSmall, color: p.muted }}>{data.prompt}</Text>
+        {otherBadges.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {otherBadges.map((b, i) => <Text key={i} style={{ ...p.monoSmall, color: toneColor(b.tone, p) }}>{formatBadgeText(b)}</Text>)}
           </View>
         ) : null}
+        {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
+        {!hasBody && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
         {data.rows.length > 0 ? (
           <View>
             {data.rows.map((row, index) => <DrawerRow key={`${row.label}-${index}`} row={row} p={p} ruled={index > 0} />)}
-            {inlineCopy && data.copyId ? (
-              <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingTop: 2 }}>
-                <CopyButton
-                  value={data.copyId}
-                  label="copy id"
-                  copiedLabel="copied"
-                  color={p.muted}
-                  copiedColor={p.success}
-                  textStyle={p.monoSmall}
-                  iconSize={11}
-                />
-              </View>
-            ) : null}
           </View>
         ) : null}
         {hasBody && data.body ? (
-          <InsetScrollBox
-            maxHeight={layout.compact ? 200 : 280}
-            backgroundColor={p.insetBg}
-            borderColor={p.divider}
-            borderRadius={2}
-            paddingHorizontal={8}
-            paddingVertical={6}
-            horizontal={!useMarkdown}
-          >
-            {useMarkdown ? <Markdown>{data.body}</Markdown> : <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>}
-          </InsetScrollBox>
+          <View style={{ gap: 4 }}>
+            <Text style={{ ...p.monoSmall, color: p.faint }}>Receipt</Text>
+            <InsetScrollBox
+              maxHeight={layout.compact ? 200 : 280}
+              backgroundColor={p.insetBg}
+              borderColor={p.divider}
+              borderRadius={2}
+              paddingHorizontal={8}
+              paddingVertical={6}
+              horizontal={!useMarkdown}
+            >
+              {useMarkdown ? <Markdown>{data.body}</Markdown> : <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>}
+            </InsetScrollBox>
+          </View>
+        ) : null}
+        {data.prompt ? (
+          <View style={{ gap: 4 }}>
+            <Text style={{ ...p.monoSmall, color: p.faint }}>Input</Text>
+            <InsetScrollBox maxHeight={layout.compact ? 140 : 200} backgroundColor={p.insetBg} borderColor={p.divider} borderRadius={2} paddingHorizontal={8} paddingVertical={6}>
+              {data.verb === "bind" ? <Markdown>{data.prompt}</Markdown> : <Text selectable style={{ ...p.uiSmall, color: p.muted }}>{data.prompt}</Text>}
+            </InsetScrollBox>
+          </View>
         ) : null}
       </View>
     </DisclosureRow>

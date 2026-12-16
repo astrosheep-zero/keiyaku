@@ -20,7 +20,9 @@ observation and failure to complete the operation remain distinct.
 The CLI owns its numeric exit projection; changing either the classification or
 its exit mapping is a product change, and ordinary receipt text never carries
 the numeric map. Wait follows that same mapping: an unfinished observation is
-not a refusal or a failed completed observation. Final text rendering is shared,
+not a refusal or a failed completed observation. Wait groups observations by
+their reported state. A changed Contract, idle Akuma, abandoned delivery and
+completed Turn never become one success count. Final text rendering is shared,
 pure projection of native answers and supplied presentation context. Native recovery facts and diagnostics
 are syntax-neutral. Render a recovery call only when the surface can preserve
 the repository context, addressed subject, and intent; otherwise show the evidence alone.

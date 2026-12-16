@@ -1,74 +1,25 @@
 import type { Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import type { describeModelTools } from "../library/model-tools.js";
 
-export type ModelToolVerb = ReturnType<typeof describeModelTools>[number]["verb"];
-export type KeiyakuArchetype = "dispatch" | "gate" | "observe" | "debt";
-export type KeiyakuTone = "accent" | "success" | "warning" | "error" | "muted";
-export type KeiyakuBadge = Readonly<{ label: string; tone: KeiyakuTone }>;
-
-export type KeiyakuToolDetails = Readonly<{
-  disposition: string;
-  verb: string;
-  archetype: KeiyakuArchetype;
-  target?: string;
-  summary?: string;
-  badges?: readonly KeiyakuBadge[];
-  preview?: readonly string[];
-  isError?: boolean;
-}>;
-
-type RenderComponent = { invalidate(): void; render(width: number): string[] };
+type ModelToolVerb = ReturnType<typeof describeModelTools>[number]["verb"];
 type ToolResultLike = Readonly<{
   content?: readonly { type: string; text?: string }[];
-  details?: unknown;
   isError?: boolean;
-  structuredContent?: unknown;
 }>;
 
-const DISPATCH_VERBS = new Set(["spawn", "fork", "tell", "report"]);
-const GATE_VERBS = new Set(["bind", "amend", "arc", "deliver", "verify", "review", "abandon"]);
-const OBSERVE_VERBS = new Set(["wait", "kanshi", "status", "ls", "show", "history", "region", "whoami"]);
-const ERROR_DISPOSITIONS = new Set(["failed", "refused", "invalid", "unavailable", "error", "usage"]);
-const WARN_DISPOSITIONS = new Set(["incomplete", "blocked", "stale", "unsatisfied", "timeout", "canceled"]);
-
-export function archetypeForVerb(verb: string): KeiyakuArchetype {
-  if (DISPATCH_VERBS.has(verb)) return "dispatch";
-  if (GATE_VERBS.has(verb)) return "gate";
-  if (OBSERVE_VERBS.has(verb)) return "observe";
-  return "debt";
-}
-
-const asRecord = (v: unknown): Record<string, unknown> | undefined =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-const asString = (v: unknown): string | undefined =>
-  typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
-const asStrings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-const singleLine = (s: string) =>
+const clean = (s: string) => s.replaceAll(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/gu, " ");
+const singleLine = (s: string) => clean(s).replaceAll(/\s+/gu, " ").trim();
+const firstLine = (s: string) =>
   s
-    .replaceAll(/[\r\n\t\u0000-\u001f\u007f]+/gu, " ")
-    .replaceAll(/\s+/gu, " ")
-    .trim();
-const clip = (s: string, max: number) =>
-  max <= 1 ? (max === 1 ? "…" : "") : s.length <= max ? s : `${s.slice(0, max - 1)}…`;
-const shortRef = (ref: string | undefined) => ref?.replace(/^refs\/heads\//u, "");
-const joinParts = (parts: readonly (string | undefined)[]) =>
-  parts.filter((p): p is string => Boolean(p)).join(" · ") || undefined;
-
-function firstLine(text: string): string | undefined {
-  for (const raw of text.split(/\r?\n/u)) {
-    const line = singleLine(raw.replace(/^#+\s*/u, ""));
-    if (line.length > 0) return line;
-  }
-  return undefined;
-}
-
-function extractResultText(result: ToolResultLike): string {
-  return (result.content ?? [])
-    .flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : []))
-    .join("\n")
-    .trim();
-}
+    .split("\n")
+    .map(singleLine)
+    .find(Boolean)
+    ?.replace(/^#+\s*/u, "");
+const asString = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const asStrings = (v: unknown) =>
+  Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
+const joinParts = (parts: readonly (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
 
 function targetFromArgs(verb: string, args: Record<string, unknown> | undefined): string | undefined {
   if (args === undefined) return undefined;
@@ -111,7 +62,7 @@ function callQualifier(verb: string, args: Record<string, unknown> | undefined):
   if (args === undefined) return undefined;
   const quote = (v: unknown) => {
     const text = asString(v);
-    return text === undefined ? undefined : `"${clip(singleLine(text), 56)}"`;
+    return text === undefined ? undefined : `"${truncateToWidth(singleLine(text), 56)}"`;
   };
   switch (verb) {
     case "spawn":
@@ -130,7 +81,7 @@ function callQualifier(verb: string, args: Record<string, unknown> | undefined):
     case "review":
       return joinParts([
         asString(args.verdict),
-        asString(args.summary) ? clip(singleLine(asString(args.summary)!), 48) : undefined,
+        asString(args.summary) ? truncateToWidth(singleLine(asString(args.summary)!), 48) : undefined,
       ]);
     case "verify":
       return joinParts([
@@ -138,263 +89,61 @@ function callQualifier(verb: string, args: Record<string, unknown> | undefined):
         args.includeDirty === true ? "dirty" : undefined,
       ]);
     case "deliver":
-      return joinParts([
-        args.dryRun === true ? "dry-run" : undefined,
-        args.includeDirty === true ? "dirty" : undefined,
-      ]);
+      return joinParts([args.includeDirty === true ? "dirty" : undefined]);
     case "wait":
       return joinParts([asString(args.completion), asString(args.duration)]);
     case "debt.update":
       return joinParts([asString(args.state), typeof args.priority === "number" ? `p${args.priority}` : undefined]);
     case "ls":
       return joinParts([asString(args.lifecycle), args.mine === true ? "mine" : undefined]);
-    case "surveil":
-      return args.off === true ? "off" : undefined;
     default:
       return undefined;
   }
 }
 
-const gateTone = (value: string): KeiyakuTone =>
-  value === "satisfied" || value === "passed" || value === "accepted"
-    ? "success"
-    : value === "unsatisfied" || value === "failed"
-      ? "error"
-      : "warning";
-
-type StructuredSummary = { target?: string; summary?: string; badges: KeiyakuBadge[]; preview?: string[] };
-
-function summarizeStructured(verb: string, s: Record<string, unknown> | undefined): StructuredSummary {
-  if (s === undefined) return { badges: [] };
-  const badges: KeiyakuBadge[] = [];
-  if (verb === "verify") {
-    const verdict = asString(s.verdict);
-    if (verdict) badges.push({ label: verdict, tone: gateTone(verdict) });
-    if (s.placed === true) badges.push({ label: "landed", tone: "success" });
-    else if (s.placed === false) {
-      const reason = asString(s.reason);
-      badges.push({ label: reason === "gates-unsatisfied" ? "not placed" : (reason ?? "not placed"), tone: "warning" });
-    }
-    const checks = asStrings(s.checks);
-    const unmet = [...asStrings(s.unmet), ...asStrings(s.details).filter((l) => !l.startsWith("reason:"))];
-    const summary = joinParts([
-      checks.length > 0 ? `${checks.length} check${checks.length === 1 ? "" : "s"}` : undefined,
-      unmet.length > 0 ? `${unmet.length} unmet` : undefined,
-    ]);
-    const target = asString(s.contractId);
-    return {
-      ...(target ? { target } : {}),
-      ...(summary ? { summary } : {}),
-      badges,
-    };
-  }
-  if (verb === "wait") {
-    const members = Array.isArray(s.members) ? s.members : [];
-    const preview: string[] = [];
-    let done = 0;
-    for (const raw of members) {
-      const m = asRecord(raw);
-      if (!m) continue;
-      const state = asString(m.state) ?? "unknown";
-      if (["done", "idle", "changed", "accepted", "abandoned"].includes(state)) done += 1;
-      const extra = asString(m.report) ?? asString(m.reason) ?? asString(m.answer);
-      preview.push(`${asString(m.id) ?? "?"} · ${state}${extra ? ` — ${clip(singleLine(extra), 72)}` : ""}`);
-    }
-    if (members.length > 0)
-      badges.push({ label: `${done}/${members.length} done`, tone: done === members.length ? "success" : "warning" });
-    return { ...(preview[0] ? { summary: preview[0] } : {}), badges, preview };
-  }
-  if (verb === "status") {
-    const target = asString(s.id);
-    if (s.kind === "contract") {
-      const phase = asString(s.phase);
-      if (phase)
-        badges.push({
-          label: phase,
-          tone: phase === "accepted" ? "success" : phase === "abandoned" ? "muted" : "accent",
-        });
-      for (const [gate, state] of Object.entries(asRecord(s.gates) ?? {})) {
-        if (typeof state === "string") badges.push({ label: `${gate}:${state}`, tone: gateTone(state) });
-      }
-      if (typeof s.behind === "number" && s.behind > 0) badges.push({ label: `behind ${s.behind}`, tone: "muted" });
-      const summary = joinParts([
-        asString(s.title),
-        shortRef(asString(s.target)) ? `-> ${shortRef(asString(s.target))}` : undefined,
-      ]);
-      return { ...(target ? { target } : {}), ...(summary ? { summary } : {}), badges };
-    }
-    if (s.kind === "akuma") {
-      const life = asString(s.life);
-      if (life)
-        badges.push({ label: life, tone: life === "running" ? "accent" : life === "idle" ? "success" : "muted" });
-      if (asString(s.turn)) badges.push({ label: asString(s.turn)!, tone: "muted" });
-      if (typeof s.pending === "number" && s.pending > 0)
-        badges.push({ label: `${s.pending} queued`, tone: "warning" });
-      const raw = asString(s.answer) ?? asString(s.contract);
-      return { ...(target ? { target } : {}), ...(raw ? { summary: clip(singleLine(raw), 88) } : {}), badges };
-    }
-    return { ...(target ? { target } : {}), badges };
-  }
-  if (verb === "bind") {
-    const branch = shortRef(asString(s.target));
-    if (branch) badges.push({ label: `-> ${branch}`, tone: "accent" });
-    const overlaps = asStrings(s.overlaps);
-    if (overlaps.length > 0) badges.push({ label: `${overlaps.length} overlap`, tone: "warning" });
-    const target = asString(s.contractId);
-    const worktreePath = asString(s.worktreePath);
-    return {
-      ...(target ? { target } : {}),
-      ...(worktreePath ? { summary: worktreePath } : {}),
-      badges,
-    };
-  }
-  if (verb === "spawn") {
-    const kind = asString(s.kind);
-    const turn = asString(s.turn);
-    if (kind === "failed") badges.push({ label: "failed", tone: "error" });
-    else if (turn) badges.push({ label: turn, tone: "muted" });
-    const target = asString(s.akumaId);
-    const detail = asString(s.detail);
-    return {
-      ...(target ? { target } : {}),
-      ...(detail ? { summary: singleLine(detail) } : {}),
-      badges,
-    };
-  }
-  if (verb === "fork") {
-    const child = asString(s.childAkumaId);
-    const parent = asString(s.parentAkumaId);
-    return {
-      ...(child ? { target: child } : {}),
-      ...(parent ? { summary: `from ${parent}` } : {}),
-      badges: [{ label: "forked", tone: "success" }],
-    };
-  }
-  if (verb === "debt.add") {
-    const id = asString(s.id);
-    return { ...(id ? { target: id } : {}), badges: [{ label: "open", tone: "accent" }] };
-  }
-  return { badges };
-}
-
-/** Build compact display details carried alongside every Pi tool result. */
-export function buildKeiyakuToolDetails(
-  verb: ModelToolVerb,
-  args: Record<string, unknown> | undefined,
-  result: ToolResultLike,
-  disposition: string,
-): KeiyakuToolDetails {
-  const archetype = archetypeForVerb(verb);
-  const isError = result.isError === true || ERROR_DISPOSITIONS.has(disposition);
-  const structured = summarizeStructured(verb, asRecord(result.structuredContent));
-  const target = structured.target ?? targetFromArgs(verb, args);
-  const badges: KeiyakuBadge[] = [];
-  if (isError || WARN_DISPOSITIONS.has(disposition)) {
-    badges.push({ label: disposition, tone: isError ? "error" : "warning" });
-  }
-  for (const badge of structured.badges) {
-    if (!badges.some((b) => b.label === badge.label)) badges.push(badge);
-  }
-  if (verb === "review" && !isError && asString(args?.verdict)) {
-    badges.push({ label: asString(args?.verdict)!, tone: gateTone(asString(args?.verdict)!) });
-  }
-  const preview = structured.preview?.slice(0, 3);
-  return {
-    disposition,
-    verb,
-    archetype,
-    ...(target ? { target } : {}),
-    ...(structured.summary ? { summary: structured.summary } : {}),
-    ...(badges.length > 0 ? { badges: badges.slice(0, 4) } : {}),
-    ...(preview && preview.length > 0 ? { preview } : {}),
-    ...(isError ? { isError: true } : {}),
-  };
-}
-
-const ARCHETYPE_GLYPH: Record<KeiyakuArchetype, string> = { dispatch: "▸", gate: "◆", observe: "◎", debt: "◇" };
-const ARCHETYPE_TONE: Record<KeiyakuArchetype, KeiyakuTone> = {
-  dispatch: "accent",
-  gate: "warning",
-  observe: "muted",
-  debt: "accent",
-};
-const componentOf = (renderLines: (width: number) => string[]): RenderComponent => ({
-  invalidate() {},
-  render: (width) => renderLines(Math.max(20, width)),
-});
-
-/** Render a compact header line for a Keiyaku tool invocation in Pi TUI. */
 export function renderKeiyakuCall(
   verb: ModelToolVerb,
   args: Record<string, unknown> | undefined,
   theme: Theme,
-): RenderComponent {
-  const archetype = archetypeForVerb(verb);
-  const target = targetFromArgs(verb, args);
-  const qualifier = callQualifier(verb, args);
-  return componentOf((width) => {
-    const title = `${theme.fg(ARCHETYPE_TONE[archetype], ARCHETYPE_GLYPH[archetype])} ${theme.fg("toolTitle", theme.bold(`keiyaku ${verb}`))}`;
-    const rest = [
-      target ? theme.fg("accent", clip(target, Math.max(16, Math.floor(width * 0.45)))) : undefined,
-      qualifier ? theme.fg("muted", clip(qualifier, Math.max(16, Math.floor(width * 0.45)))) : undefined,
-    ].filter((p): p is string => Boolean(p));
-    return [rest.length === 0 ? title : `${title} ${rest.join(theme.fg("dim", " · "))}`];
-  });
+): Component {
+  const action = verb === "surveil" && args?.off === true ? "unsurveil" : verb;
+  const title = `keiyaku ${action}${verb === "deliver" && args?.dryRun === true ? " --dry-run" : ""}`;
+  const rest = joinParts([targetFromArgs(verb, args), callQualifier(verb, args)]);
+  return {
+    invalidate() {},
+    render(width) {
+      const label = theme.fg("toolTitle", theme.bold(title));
+      return [truncateToWidth(rest ? `${label} ${theme.fg("accent", singleLine(rest))}` : label, width)];
+    },
+  };
 }
 
-/** Render a Keiyaku tool result in Pi TUI, adapting to collapsed, expanded, and partial states. */
+// Direct tool hosts get the same receipt as MCP. Codemode owns its own nested rows.
 export function renderKeiyakuResult(
   verb: ModelToolVerb,
   result: ToolResultLike,
   options: ToolRenderResultOptions,
   theme: Theme,
-): RenderComponent {
-  if (options.isPartial) {
-    const archetype = archetypeForVerb(verb);
-    return componentOf(() => [
-      `${theme.fg(ARCHETYPE_TONE[archetype], ARCHETYPE_GLYPH[archetype])} ${theme.fg("toolTitle", `keiyaku ${verb}`)} ${theme.fg("muted", "running…")}`,
-    ]);
-  }
-  const rawDetails = asRecord(result.details);
-  const details: KeiyakuToolDetails =
-    rawDetails && typeof rawDetails.verb === "string" && typeof rawDetails.archetype === "string"
-      ? (rawDetails as unknown as KeiyakuToolDetails)
-      : buildKeiyakuToolDetails(
-          verb,
-          undefined,
-          result,
-          asString(rawDetails?.disposition) ?? (result.isError ? "failed" : "ok"),
-        );
-  const rawText = extractResultText(result);
-  return componentOf((width) => {
-    const badges = details.badges?.map((b) => theme.fg(b.tone, `[${b.label}]`)).join(" ") ?? "";
-    const head = [
-      `${theme.fg(details.isError ? "error" : ARCHETYPE_TONE[details.archetype], ARCHETYPE_GLYPH[details.archetype])} ${theme.fg("toolTitle", theme.bold(details.verb))}`,
-      details.target ? theme.fg("accent", clip(details.target, Math.max(16, Math.floor(width * 0.4)))) : undefined,
-      badges || undefined,
-    ]
-      .filter((p): p is string => Boolean(p))
-      .join(" ");
-    const lines = [head];
-    if (options.expanded) {
-      if (rawText.length > 0) {
-        const rawLines = rawText.split(/\r?\n/u);
-        for (const l of rawLines.slice(0, 40))
-          lines.push(theme.fg("toolOutput", `  ${clip(l.replaceAll("\t", "  "), Math.max(16, width - 2))}`));
-        if (rawLines.length > 40) lines.push(theme.fg("dim", `  … ${rawLines.length - 40} more lines`));
-      }
-      return lines;
-    }
-    const fallbackLine = rawText
-      .split(/\r?\n/u)
-      .map(singleLine)
-      .find((l) => l.length > 0 && l !== details.disposition);
-    const summary = details.summary ?? (fallbackLine ? clip(fallbackLine, 100) : undefined);
-    if (summary)
-      lines.push(theme.fg(details.isError ? "error" : "muted", `  ${clip(summary, Math.max(16, width - 2))}`));
-    for (const extra of (details.preview ?? []).slice(1, 3)) {
-      lines.push(theme.fg("dim", `  ${clip(singleLine(extra), Math.max(16, width - 2))}`));
-    }
-    return lines;
-  });
+): Component {
+  const text = (result.content ?? [])
+    .flatMap((block) => (block.type === "text" && block.text !== undefined ? [block.text] : []))
+    .join("\n");
+  const lines = clean(text.replaceAll("\r\n", "\n")).split("\n");
+  const tone = result.isError ? "error" : "toolOutput";
+  return {
+    invalidate() {},
+    render(width) {
+      if (options.isPartial) return [theme.fg("muted", truncateToWidth(`${verb} running...`, width))];
+      if (options.expanded)
+        return lines.flatMap((line) => wrapTextWithAnsi(line, width).map((row) => theme.fg(tone, row)));
+      const content = lines.filter((line) => line.trim());
+      const preview = content.slice(0, 4);
+      const issue = content.findIndex((line) => /^\s*(?:! |warning$|error$|diagnostic$)/u.test(line));
+      if (issue >= 3) preview.splice(2, 2, ...content.slice(issue, issue + 2));
+      const rows = preview.map((line) => theme.fg(tone, truncateToWidth(line, width)));
+      if (content.length > preview.length)
+        rows.push(theme.fg("muted", truncateToWidth("... expand for full receipt", width)));
+      return rows;
+    },
+  };
 }

@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { harnessOwner } from "@astrosheep/square";
 import { registerKeiyakuStatus } from "./status.js";
-import { buildKeiyakuToolDetails, renderKeiyakuCall, renderKeiyakuResult } from "./presentation.js";
+import { renderKeiyakuCall, renderKeiyakuResult } from "./presentation.js";
 import { describeModelTools } from "../library/model-tools.js";
 import { callModelTool } from "../mcp/call.js";
 import { installedPackageVersion } from "../cli/version.js";
@@ -42,7 +42,7 @@ export function registerKeiyakuTools(pi: ExtensionAPI): void {
       async execute(_id, args, signal, _onUpdate, ctx) {
         const recordArgs = args as Record<string, unknown>;
         const { disposition, ...result } = await callModelTool(name, recordArgs, invocationContext(ctx), signal);
-        return { ...result, details: buildKeiyakuToolDetails(name, recordArgs, result, disposition) };
+        return { ...result, details: { disposition } };
       },
       renderCall(args, theme) {
         return renderKeiyakuCall(name, args as Record<string, unknown> | undefined, theme);

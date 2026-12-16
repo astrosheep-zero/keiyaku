@@ -28,7 +28,17 @@ birth-caller tree; inside an Akuma it selects that actor's subtree, not separate
 native sessions. Tell recipients never establish ancestry. Caller failure makes
 only the Akuma count unavailable, never World-wide. Contract and Debt counts and
 the World-board overlay retain their scope. Session replacement fences old
-reads; refresh uses one read at a time and coalesces requests.
+reads; refresh uses one read at a time and coalesces requests. Counts describe
+membership, not health or readiness. The board keeps the complete supplied
+observation reachable even on a small terminal.
+
+Tool presentations share the invocation receipt. Native calls and mirrors
+distinguish requested intent, observed outcomes and diagnostic evidence.
+A compact view favors the subject, result and exceptions over repeating
+the request. Neither host completion nor successful placement cancels a
+warning or proves another outcome. Expanded views separate input from the
+receipt and make omissions visible. Partial or unreadable capture is not
+permission to infer missing arguments, identity or success.
 
 ## Contract And Selection
 

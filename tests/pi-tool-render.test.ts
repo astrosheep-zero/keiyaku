@@ -3,12 +3,9 @@ import test from "node:test";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { describeModelTools } from "../src/library/model-tools.js";
 import { registerKeiyakuTools } from "../src/pi/index.js";
-import {
-  archetypeForVerb,
-  buildKeiyakuToolDetails,
-  renderKeiyakuCall,
-  renderKeiyakuResult,
-} from "../src/pi/presentation.js";
+import { renderKeiyakuCall, renderKeiyakuResult } from "../src/pi/presentation.js";
+import { renderVerb } from "../src/cli/render/verbs.js";
+import { contractId } from "../src/core/facts/types.js";
 
 const plainTheme = {
   fg: (_token: string, text: string) => text,
@@ -40,11 +37,9 @@ test("every registered Pi Keiyaku tool installs renderCall and renderResult", ()
   }
 });
 
-test("renderKeiyakuCall formats all four archetypes with targets and qualifiers", () => {
-  assert.equal(archetypeForVerb("spawn"), "dispatch");
-  assert.equal(archetypeForVerb("verify"), "gate");
-  assert.equal(archetypeForVerb("wait"), "observe");
-  assert.equal(archetypeForVerb("debt.add"), "debt");
+test("call previews separate requested mode from the subject", () => {
+  const preview = renderKeiyakuCall("deliver", { selector: "kei/feat/1234", dryRun: true }, plainTheme);
+  assert.match(preview.render(80).join(" "), /deliver --dry-run kei\/feat\/1234/u);
 
   const spawn = renderKeiyakuCall(
     "spawn",
@@ -76,126 +71,22 @@ test("renderKeiyakuCall formats all four archetypes with targets and qualifiers"
   assert.match(debt[0] ?? "", /Fix flaky cleanup/u);
 });
 
-test("buildKeiyakuToolDetails and renderKeiyakuResult summarize structured outputs, partial, expanded, and legacy details", () => {
-  const verifyResult = {
-    content: [{ type: "text" as const, text: "✓ verified kei/feat/1234\n#1 passed" }],
-    isError: false,
-    structuredContent: {
-      kind: "accepted",
-      contractId: "kei/feat/1234",
-      verdict: "passed",
-      placed: true,
-      checks: ["#1 (verification:1234567): passed (executed)"],
-    },
-  };
-  const verifyDetails = buildKeiyakuToolDetails("verify", { selector: "kei/feat/1234" }, verifyResult, "ok");
-  assert.equal(verifyDetails.disposition, "ok");
-  assert.equal(verifyDetails.target, "kei/feat/1234");
-  assert.ok(verifyDetails.badges?.some((b) => b.label === "landed"));
-
-  const collapsed = renderKeiyakuResult(
-    "verify",
-    { ...verifyResult, details: verifyDetails },
-    { expanded: false, isPartial: false },
-    plainTheme,
-  ).render(100);
-  assert.match(collapsed[0] ?? "", /kei\/feat\/1234/u);
-  assert.match(collapsed[0] ?? "", /\[landed\]/u);
-  assert.match(collapsed[1] ?? "", /1 check/u);
-
-  const expanded = renderKeiyakuResult(
-    "verify",
-    { ...verifyResult, details: verifyDetails },
-    { expanded: true, isPartial: false },
-    plainTheme,
-  ).render(100);
-  assert.ok(expanded.some((line) => line.includes("#1 passed")));
-
-  const partial = renderKeiyakuResult(
-    "verify",
-    verifyResult,
-    { expanded: false, isPartial: true },
-    plainTheme,
-  ).render(100);
-  assert.match(partial[0] ?? "", /running…/u);
-
-  // Legacy persisted session entry containing only { disposition }.
-  const legacy = renderKeiyakuResult(
-    "status",
-    {
-      content: [{ type: "text" as const, text: "kei/legacy/9999 bound\nworktree clean" }],
-      details: { disposition: "ok" },
-    },
-    { expanded: false, isPartial: false },
-    plainTheme,
-  ).render(100);
-  assert.match(legacy[0] ?? "", /status/u);
-  assert.ok(!(legacy[0] ?? "").includes("[ok]"));
-  assert.match(legacy[1] ?? "", /kei\/legacy\/9999 bound/u);
-
-  // Error result preserves failure badge and summary.
-  const errored = renderKeiyakuResult(
-    "tell",
-    {
-      content: [{ type: "text" as const, text: "failed\n× tell failed\n  reason Akuma not found" }],
-      isError: true,
-      details: buildKeiyakuToolDetails(
-        "tell",
-        { selector: "@ghost", prompt: "hi" },
-        { content: [{ type: "text", text: "failed\n× tell failed\n  reason Akuma not found" }], isError: true },
-        "failed",
-      ),
-    },
-    { expanded: false, isPartial: false },
-    plainTheme,
-  ).render(100);
-  assert.match(errored[0] ?? "", /@ghost/u);
-  assert.match(errored[0] ?? "", /\[failed\]/u);
-  assert.match(errored[1] ?? "", /tell failed/u);
+test("direct renders share the native wait receipt without upgrading a changed or abandoned Contract to done", () => {
+  const a = contractId("kei/changed");
+  const b = contractId("kei/abandoned");
+  const text = renderVerb("wait", { selectors: [a, b] }, { kind: "returned", value: {
+    kind: "wait", members: [{ contract: a, state: "changed" }, { contract: b, state: "abandoned" }],
+  } }, { columns: 100, color: false });
+  const result = renderKeiyakuResult("wait", { content: [{ type: "text", text }] },
+    { expanded: false, isPartial: false }, plainTheme);
+  assert.match(result.render(80).join("\n"), /^1 changed · 1 abandoned/u);
 });
 
-test("renderKeiyakuResult projects wait and akuma/contract status views", () => {
-  const waitResult = {
-    content: [{ type: "text" as const, text: "1 of 2 done" }],
-    structuredContent: {
-      kind: "waited",
-      members: [
-        { kind: "akuma", id: "aku/coder/1111", state: "done", answer: "Finished tests" },
-        { kind: "contract", id: "kei/feat/2222", state: "waiting", phase: "bound" },
-      ],
-    },
-  };
-  const waitDetails = buildKeiyakuToolDetails("wait", { selectors: ["aku/coder/1111", "kei/feat/2222"] }, waitResult, "incomplete");
-  const lines = renderKeiyakuResult(
-    "wait",
-    { ...waitResult, details: waitDetails },
-    { expanded: false, isPartial: false },
-    plainTheme,
-  ).render(100);
-  assert.match(lines[0] ?? "", /\[incomplete\]/u);
-  assert.match(lines[0] ?? "", /\[1\/2 done\]/u);
-  assert.ok(lines.some((line) => line.includes("aku/coder/1111")));
-  assert.ok(lines.some((line) => line.includes("kei/feat/2222")));
-
-  const statusDetails = buildKeiyakuToolDetails(
-    "status",
-    { selector: "kei/feat/2222" },
-    {
-      content: [{ type: "text" as const, text: "kei/feat/2222 · bound" }],
-      structuredContent: {
-        kind: "contract",
-        id: "kei/feat/2222",
-        title: "Behind target",
-        phase: "bound",
-        worktreeState: "clean",
-        target: "refs/heads/main",
-        behind: 3,
-      },
-    },
-    "accepted",
-  );
-  assert.deepEqual(
-    statusDetails.badges?.find((badge) => badge.label === "behind 3"),
-    { label: "behind 3", tone: "muted" },
-  );
+test("compact receipts keep the diagnostic and expansion reaches the entire wrapped output", () => {
+  const text = ["delivered kei/receipt", "  placed -> main", ...Array(50).fill("  path"),
+    "  warning", "  checkout retained: " + "長".repeat(40) + " last-file"].join("\n");
+  const view = (expanded: boolean) => renderKeiyakuResult("deliver", { content: [{ type: "text", text }] },
+    { expanded, isPartial: false }, plainTheme).render(35).join("\n");
+  assert.match(view(false), /placed -> main[^]*checkout retained/u);
+  assert.match(view(true), /last-file/u);
 });

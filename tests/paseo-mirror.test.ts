@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ProviderEventSchema, type ProviderEvent } from "@getpaseo/plugin/server/provider";
 import { historySchema, type History, type Row } from "../plugins/paseo/plugin/server/keiyaku.js";
+import { buildKeiyakuToolCard } from "../plugins/paseo/plugin/shared/timeline-tool.js";
 import { createMirror } from "../plugins/paseo/plugin/server/mirror.js";
 
 const at = "2026-10-15T00:00:00.000Z";
@@ -118,6 +119,32 @@ test("actual producer ids keep identical overlapping tool calls distinct across 
   ]);
   assert.deepEqual(calls[2]?.error, { status: "error", message: "permission denied" });
   assert.deepEqual(calls[3]?.detail, { type: "read", filePath: "same.ts", offset: 2, limit: 4, content: "same content" });
+});
+
+test("mirror cards recover complete arguments without guessing from truncated previews", () => {
+  const { events, mirror } = collect();
+  const action = (sequence: number, verb: string, args: object, truncated = false): Row => ({
+    kind: "tool", sequence, turnSequence: 1, at, name: "keiyaku_" + verb, toolId: String(sequence), phase: "completed",
+    call: { kind: "other", input: { json: JSON.stringify(args), ...(truncated ? { truncated: true } : {}) } },
+    result: { status: "ok", output: "receipt" },
+  });
+  const selector = "aku/worker/1234abcd";
+  mirror.publish(window([turn(1), action(2, "surveil", { selector, off: true }),
+    action(3, "deliver", { selector: "kei/example", dryRun: true }),
+    action(4, "tell", { selector, prompt: "Check it", interrupt: true }),
+    action(5, "surveil", { selector }, true)]));
+  const [watch, preview, tell, partial] = items(events).flatMap(item =>
+    item.type === "tool_call" ? [buildKeiyakuToolCard(item, "complete")] : []);
+  assert.equal(watch?.title, "unsurveil");
+  assert.equal(watch?.archetype, "observe");
+  assert.equal(watch?.copyId, selector);
+  assert.equal(preview?.title, "deliver --dry-run");
+  assert.equal(preview?.target, "kei/example");
+  assert.equal(tell?.prompt, "Check it");
+  assert.equal(tell?.subtitle, "interrupt");
+  assert.equal(partial?.target, null);
+  assert.equal(partial?.subtitle, null);
+  assert.ok(partial?.badges.some(b => b.label === "input truncated"));
 });
 
 test("generic invocation previews, truncation, exact results and thought output survive the decoder", () => {
