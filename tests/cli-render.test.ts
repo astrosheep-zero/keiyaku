@@ -318,7 +318,7 @@ test("empty World status has one explicit empty row", () => {
       {
         kind: "world",
         observedAt: "2026-08-12T00:00:00.000Z",
-        contracts: {},
+        contracts: { counts: { delivered: 0, undelivered: 0, awaitingReview: 0, awaitingVerification: 0, negativeEvidence: 0, blockedOnPrerequisites: 0 } },
         debts: {},
         akumas: {},
       },

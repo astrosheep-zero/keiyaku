@@ -10,7 +10,7 @@ import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation }
 import { Repo, scopeForRepo } from "../library/repo.js";
 import { readDocuments } from "../protocol/read/documents.js";
 import {
-  readContractCatalogue,
+  readContractBoard,
   readContractObservation,
   readContractPhase,
   readDirectActiveDependents,
@@ -18,17 +18,21 @@ import {
 import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settlement/holder.js";
 import { observeRecentDebtStatus } from "../debt/index.js";
 import type { WorldRoot } from "../world.js";
-import type {
-  BoardSection,
-  ContractKanshiRow,
-  DebtKanshiRow,
-  AkumaKanshiRow,
-  ContractKanshiDetail,
-  KanshiContractReport,
-  KanshiRegionSelection,
-  KanshiReport,
-  RegionRead,
-  Section,
+import {
+  hasKnownContractBlocker,
+  hasNegativeContractEvidence,
+  type BoardSection,
+  type ContractBoardCounts,
+  type ContractBoardSection,
+  type ContractKanshiRow,
+  type DebtKanshiRow,
+  type AkumaKanshiRow,
+  type ContractKanshiDetail,
+  type KanshiContractReport,
+  type KanshiRegionSelection,
+  type KanshiReport,
+  type RegionRead,
+  type Section,
 } from "./report.js";
 import { selectRegion } from "./select.js";
 
@@ -172,38 +176,72 @@ function joinedDebts(debts: BoardSection<DebtKanshiRow>, holders: Holders): Boar
   });
   return withWarnings({ ...debts, rows }, warnings);
 }
-function contractAssociations(
-  id: ContractId,
-  { holders, dispatches, aliases }: AssociationSources,
-): Pick<ContractKanshiDetail, "debt" | "akumas"> {
-  const holder = holders.kind === "present" ? holders.value.get(id) : undefined;
-  const akumas =
-    dispatches.kind === "present"
-      ? dispatches.value.flatMap((item) => {
-          if (item.contractId !== id) return [];
-          const names =
-            aliases.kind === "present"
-              ? aliases.value.filter((binding) => binding.akumaId === item.akumaId).map((binding) => binding.alias)
-              : [];
-          return [{ id: item.akumaId, ...(names.length === 0 ? {} : { aliases: names }) }];
-        })
-      : [];
-  return {
-    ...(holder?.disposition === "held" ? { debt: holder.debtId } : {}),
-    ...(akumas.length === 0 ? {} : { akumas }),
+type ContractAkumaLink = NonNullable<ContractKanshiDetail["akumas"]>[number];
+function contractAssociations({ holders, dispatches, aliases }: AssociationSources) {
+  const names = new Map<AliasBinding["akumaId"], AliasBinding["alias"][]>();
+  for (const { akumaId, alias } of aliases.kind === "present" ? aliases.value : []) {
+    const existing = names.get(akumaId);
+    if (existing === undefined) names.set(akumaId, [alias]);
+    else existing.push(alias);
+  }
+  const byContract = new Map<ContractId, ContractAkumaLink[]>();
+  for (const { contractId, akumaId } of dispatches.kind === "present" ? dispatches.value : []) {
+    const labels = names.get(akumaId);
+    const link = { id: akumaId, ...(labels === undefined ? {} : { aliases: labels }) };
+    const existing = byContract.get(contractId);
+    if (existing === undefined) byContract.set(contractId, [link]);
+    else existing.push(link);
+  }
+  return (id: ContractId): Pick<ContractKanshiDetail, "debt" | "akumas"> => {
+    const holder = holders.kind === "present" ? holders.value.get(id) : undefined;
+    const akumas = byContract.get(id);
+    return {
+      ...(holder?.disposition === "held" ? { debt: holder.debtId } : {}),
+      ...(akumas === undefined ? {} : { akumas }),
+    };
   };
 }
-async function contractsAt(
-  observation: GitReadObservation,
-  limit: number,
-  links: AssociationSources,
-): Promise<BoardSection<ContractKanshiRow>> {
+
+function countContractBoard(rows: readonly ContractKanshiRow[]): ContractBoardCounts {
+  let delivered = 0;
+  let awaitingReview = 0;
+  let awaitingVerification = 0;
+  let negativeEvidence = 0;
+  let blockedOnPrerequisites = 0;
+  for (const row of rows) {
+    if (hasKnownContractBlocker(row)) blockedOnPrerequisites++;
+    if (!row.delivered) continue;
+    delivered++;
+    for (const { gate, unmet } of row.unmetGates ?? []) {
+      if (!unmet.some(({ state }) => state === "missing")) continue;
+      if (gate === "reviewed") awaitingReview++;
+      if (gate === "verified") awaitingVerification++;
+    }
+    if (hasNegativeContractEvidence(row)) negativeEvidence++;
+  }
+  return {
+    delivered,
+    undelivered: rows.length - delivered,
+    awaitingReview,
+    awaitingVerification,
+    negativeEvidence,
+    blockedOnPrerequisites,
+  };
+}
+
+async function contractsAt(observation: GitReadObservation, links: AssociationSources): Promise<ContractBoardSection> {
   try {
-    const { rows, more, skipped } = await readContractCatalogue(observation, limit, "active");
+    const board = await readContractBoard(observation);
+    const associations = contractAssociations(links);
+    const rows = board.rows.map((row) => ({ ...row, ...associations(row.id) }));
     return {
-      ...(rows === undefined ? {} : { rows: rows.map((row) => ({ ...row, ...contractAssociations(row.id, links) })) }),
-      ...(more === undefined ? {} : { more }),
-      ...(skipped === undefined ? {} : { skipped }),
+      ...(rows.length === 0 ? {} : { rows }),
+      counts: countContractBoard(rows),
+      ...(board.skipped === 0 ? {} : { skipped: board.skipped }),
+      ...(links.dispatches.kind === "present" ? {} : { dispatchUnavailable: true }),
+      ...(board.prerequisiteFailure === undefined
+        ? {}
+        : { warnings: warning("prerequisite journals", failure(board.prerequisiteFailure)) }),
     };
   } catch (error) {
     return boardFailure(error);
@@ -237,7 +275,7 @@ async function selectedContract(
   }
   return {
     ...selected.value,
-    ...contractAssociations(id, links),
+    ...contractAssociations(links)(id),
     ...(requiredBy === undefined ? {} : { requiredBy }),
     ...(warnings.length === 0 ? {} : { warnings }),
   };
@@ -293,7 +331,7 @@ export async function observeKanshi(
     contract === undefined ? debtRowsAt(world) : Promise.resolve(absent),
   ]);
   const worldReport = (
-    contracts: BoardSection<ContractKanshiRow>,
+    contracts: ContractBoardSection,
     holders: Holders,
     dispatches: Dispatches,
   ): KanshiReport => {
@@ -325,7 +363,7 @@ export async function observeKanshi(
         observed =
           contract !== undefined
             ? await selectedContract(observation, contract, links)
-            : worldReport(await contractsAt(observation, 10, links), holders, dispatches);
+            : worldReport(await contractsAt(observation, links), holders, dispatches);
         return observed;
       }),
     );

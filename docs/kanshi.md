@@ -49,39 +49,43 @@ explicit DebtHolder observation; it does not discover a collection of owned
 Debts. Holder failure leaves that association unavailable while independently
 readable World Debt rows remain visible.
 
-The bare World Contract section is likewise a bounded active catalogue using
-the Contract owner's selection before its display limit. A
-selected Contract retains its exact owner observation, so the convenience of a
-World aperture never weakens the detail that selection asks the Contract owner
-to explain. Selected status retains supplied holder, delivery, requirement,
-prerequisite, workspace, physical issue, and association facts across every
-phase; terminal lifecycle does not erase available evidence or establish
-placement from gate testimony. The World Contract section retains the owner's
-concise catalogue facts. Addressed Contract evidence retains each requirement's
+The World Contract section retains every readable active Contract in native
+recent-journal order, independent of the standalone catalogue's aperture.
+Delivery divides that membership without making delivery a lifecycle phase.
+The board exposes compact unmet gate evidence for delivered Contracts and direct
+prerequisite evidence throughout, using the lifecycle owner's judgment rather
+than judging placement. A pending applicability decision is not missing, stale,
+or denied testimony. A known unresolved prerequisite affects placement, not
+permission to start work. No reverse or transitive dependency discovery belongs
+on this board. Referenced endpoints share the same journal snapshot; only
+distinct required journals beyond the active set are read. An unproved endpoint
+is unknown, not missing, and does not establish a blocker.
+
+Board counts describe the observed Contracts, not requirements. Delivery groups
+partition membership; different kinds of outstanding evidence can count the
+same delivery. Skipped journals make membership and its counts explicitly
+partial, never a known zero or a claim of complete totals.
+
+The selector-free World report identifies its composite family. Each product
+owns its default membership and order; Akuma and Debt keep their existing
+apertures. Kanshi keeps unresolved Akuma faults visible without treating them
+as running. Every selected Akuma stays in its own section with its supplied
+complete Contract association, including links to terminal or missing
+Contracts. Failed Contract or association observation never hides readable
+peers or establishes an absent link. Dispatch association does not assert
+liveness. No priority, responsibility, or need for intervention is inferred
+from age or lack of motion.
+
+The standalone Contract catalogue is strictly journal-only and retains bounded
+omissions and unreadable records independently. The World Contract board also
+never observes targets or appointed workspaces and does not call addressed
+status for its rows. Selected Contract status retains its exact owner observation
+across every phase; terminal lifecycle does not erase evidence or establish
+placement from gate testimony. Addressed evidence retains each requirement's
 stable identity and full native judgment. Current Verification positions
 supplement those identities for display. Kanshi does not manufacture aggregate
-testimony, recompute currentness, or infer a producer run. An association outside
-that aperture is unavailable rather than missing; Kanshi uses missing only
-when the Contract observation is complete enough to establish absence.
-
-The selector-free World report identifies its composite family and reuses the
-native thin catalogue rows. Each product owns its default membership; Kanshi
-keeps unresolved Akuma faults visible without treating them as running. Contract, Akuma,
-and Debt sections remain independent and flat, preserving each owner's native
-order. Every selected Akuma stays in its own section with its supplied complete
-Contract association, including links outside the page, terminal Contracts,
-and missing Contracts. Failed Contract or association observation never hides
-readable Akumas or establishes that their association is absent. Composition
-does not expand any catalogue aperture. Native rows, section availability,
-association evidence, and bounded omissions remain independently visible. No
-priority, responsibility, or need for intervention is inferred from age or lack
-of motion.
-
-A Contract catalogue is strictly journal-only. It identifies and orders readable
-members, retaining bounded omissions and unreadable records independently. It
-never observes targets, appointed workspaces, or current requirement detail.
-The board reuses that catalogue and may enrich it with already observed links.
-Physical evidence belongs to addressed status, which requires selection of a
+testimony, recompute currentness, or infer a producer run. Physical evidence
+belongs to addressed status, which requires selection of a
 single Contract or Akuma rather than standing in for the board or counts.
 Unmerged index evidence remains visible even without a live merge operation;
 an unavailable index never proves a conflict-free workspace.
@@ -148,9 +152,8 @@ refusal, while a well-formed unmatched selector is an explicit missing result.
 
 The report preserves complete identities and the owner-provided facts needed
 to understand current availability, lifecycle, declared evidence, and
-association. Catalogue observations share the native owner's concise summary,
-including its bounded omissions and skipped journal evidence; composition neither
-drops that evidence nor re-observes it. Selected detail retains
+association. Composition preserves native catalogue omissions and skipped
+journal evidence without re-observing it. Selected detail retains
 workspace appointment even when its physical
 observation fails. Missing links, unavailable link authority, and unrequested
 detail remain distinct, including when independently observed partial links

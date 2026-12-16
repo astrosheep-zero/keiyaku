@@ -147,7 +147,7 @@ test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and ab
   assert.ok(selected.kind === "contract" && native.kind === "contract");
   assert.ok(native.gates?.length);
   assert.deepEqual(selected.gates, native.gates);
-  assert.deepEqual(selected, native);
+  assert.deepEqual(selected, { ...native, requiredBy: [] });
   const declarations = [{ id: bound.contractId, patterns: ["src/**"] }];
   const selectedRegion = selectRegionValue({
     declarations,

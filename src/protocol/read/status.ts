@@ -8,6 +8,7 @@ import {
   deliveryTargetObserver,
   observeContractJournals,
   observeContractView,
+  observeReadableActiveContracts,
   observeReadableContractJournals,
   withContractReadObservationAt,
 } from "../../git/observe.js";
@@ -21,8 +22,9 @@ import {
   type GitDecodeChannel,
   type GitReadObservation,
 } from "../../git/read-observation.js";
-import { gateReports, type GateReport } from "../../core/facts/gate.js";
+import { gateReports, type GateReport, type GateStaleReason } from "../../core/facts/gate.js";
 import { contractState } from "../../core/facts/observation.js";
+import { unmetPrerequisites } from "../../core/verbs/placement.js";
 import { verificationRequirement } from "../../verification/declaration.js";
 import {
   targetName,
@@ -192,8 +194,8 @@ export function journalSummaryFor(state: ContractState): ContractJournalSummary 
   };
 }
 
-function summaryFor(state: ContractState): ContractSummary {
-  const title = titleFor(documentFor(state));
+function summaryFor(state: ContractState, document: ReturnType<typeof documentFor>): ContractSummary {
+  const title = titleFor(document);
   return {
     id: state.id,
     ...(title === undefined ? {} : { title }),
@@ -245,20 +247,13 @@ async function managedWorkspaceFacts(
   };
 }
 
-function afterEndpoint(state: ContractState | null): ContractAfterEdge["state"] | undefined {
-  if (state === null) return "missing";
-  if (state.terminal?.kind === "claimed") return undefined;
-  return state.terminal?.kind === "abandoned" ? "abandoned" : "active";
-}
-
-function afterEdges(
-  state: ContractState,
-  endpoints: ReadonlyMap<ContractId, ContractState | null>,
-): readonly ContractAfterEdge[] {
-  return state.terms.after.flatMap((contractId) => {
-    const endpoint = afterEndpoint(contractState(endpoints, contractId));
-    return endpoint === undefined ? [] : [{ contractId, state: endpoint }];
+function verificationPositions(document: ReturnType<typeof documentFor>): ReadonlyMap<string, number> {
+  const indexes = new Map<string, number>();
+  document?.verification.forEach((declaration, index) => {
+    const requirement = verificationRequirement(declaration);
+    if (!indexes.has(requirement)) indexes.set(requirement, index + 1);
   });
+  return indexes;
 }
 
 function targetSnapshotFacts(
@@ -300,13 +295,9 @@ export async function readContractObservation(
   const register = await readPlaceRegister(repository);
   const workspace = appointedWorkspace(repository, register, state);
   const rawTargetObservation = await deliveryTargetObserver(observation)(state);
-  const after = afterEdges(state, decision);
+  const after = unmetPrerequisites(state.terms.after, decision);
   const document = documentFor(state);
-  const indexes = new Map<string, number>();
-  document?.verification.forEach((declaration, index) => {
-    const requirement = verificationRequirement(declaration);
-    if (!indexes.has(requirement)) indexes.set(requirement, index + 1);
-  });
+  const indexes = verificationPositions(document);
   const facts = await managedWorkspaceFacts(repository, state, workspace, rawTargetObservation);
   const reports = gateReports(state).reports;
   const gates = reports.map(compactGate);
@@ -355,7 +346,7 @@ function compareRecentContracts(left: SelectedContractState, right: SelectedCont
 
 function selectedContractStates(
   contracts: ReadonlyMap<ContractId, Readonly<{ state: ContractState | null; entries: readonly JournalEntry[] }>>,
-): readonly SelectedContractState[] {
+): SelectedContractState[] {
   return [...contracts.values()].flatMap((record) =>
     record.state === null
       ? []
@@ -383,13 +374,83 @@ export async function readContractCatalogue(
     .filter(({ state }) => selection === "all" || contractLifecycle(phaseFor(state)) === selection)
     .sort(compareRecentContracts);
   const selected = limit === undefined ? { rows: matching, hasMore: false } : projectBoundedList(matching, limit);
-  const rows = selected.rows.map(({ state }) => summaryFor(state));
+  const rows = selected.rows.map(({ state }) => summaryFor(state, documentFor(state)));
   return {
     kind: "contract-catalogue",
     ...(rows.length === 0 ? {} : { rows }),
     ...(selected.hasMore ? { more: true as const } : {}),
     ...(skipped === 0 ? {} : { skipped }),
   };
+}
+
+type BoardRequirement = Readonly<
+  Pick<ContractGateReport, "requirement" | "index"> &
+    (
+      | { state: "missing" | "unsatisfied" }
+      | { state: "applicability-pending"; priorVerdict: "satisfied" | "unsatisfied" }
+      | { state: "stale"; priorVerdict: "satisfied" | "unsatisfied"; staleReason?: GateStaleReason["kind"] }
+    )
+>;
+
+type BoardGate = Readonly<{
+  gate: GateReport["gate"];
+  requirementCount: number;
+  unmet: readonly BoardRequirement[];
+}>;
+
+type BoardPrerequisite = Readonly<{ contractId: ContractId; state: ContractAfterEdge["state"] | "unknown" }>;
+export type ContractBoardRow = ContractSummary &
+  Readonly<{ unmetGates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
+
+function unmetBoardGates(state: ContractState, document: ReturnType<typeof documentFor>): readonly BoardGate[] {
+  const indexes = verificationPositions(document);
+  return gateReports(state).reports.flatMap(({ gate, satisfied, requirements }) => {
+    if (satisfied) return [];
+    const unmet = requirements.flatMap(({ requirement, current }): readonly BoardRequirement[] => {
+      if (current.kind === "attested" && current.verdict === "satisfied") return [];
+      const index = gate === "verified" ? indexes.get(requirement) : undefined;
+      const coordinate = { requirement, ...(index === undefined ? {} : { index }) };
+      switch (current.kind) {
+        case "attested":
+          return [{ ...coordinate, state: "unsatisfied" }];
+        case "missing":
+          return [{ ...coordinate, state: "missing" }];
+        case "applicability-pending":
+          return [{ ...coordinate, state: current.kind, priorVerdict: current.priorVerdict }];
+        case "stale":
+          return [
+            {
+              ...coordinate,
+              state: current.kind,
+              priorVerdict: current.priorVerdict,
+              ...(current.reason === undefined ? {} : { staleReason: current.reason.kind }),
+            },
+          ];
+      }
+    });
+    return [{ gate, requirementCount: requirements.length, unmet }];
+  });
+}
+
+/** Complete readable active membership and compact evidence from one journal observation. */
+export async function readContractBoard(observation: GitReadObservation) {
+  const { journals, endpoints, skipped, prerequisiteFailure } = await observeReadableActiveContracts(observation);
+  const unresolved = new Map(unmetPrerequisites([...endpoints.keys()], endpoints).map((edge) => [edge.contractId, edge]));
+  const rows = selectedContractStates(journals).sort(compareRecentContracts).map(({ state }): ContractBoardRow => {
+    const document = documentFor(state);
+    const unmetGates = state.delivery === null ? [] : unmetBoardGates(state, document);
+    const prerequisites = state.terms.after.flatMap((contractId): readonly BoardPrerequisite[] => {
+      if (!endpoints.has(contractId)) return [{ contractId, state: "unknown" }];
+      const edge = unresolved.get(contractId);
+      return edge === undefined ? [] : [edge];
+    });
+    return {
+      ...summaryFor(state, document),
+      ...(unmetGates.length === 0 ? {} : { unmetGates }),
+      ...(prerequisites.length === 0 ? {} : { prerequisites }),
+    };
+  });
+  return { rows, skipped, prerequisiteFailure };
 }
 
 /**

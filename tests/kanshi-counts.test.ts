@@ -97,12 +97,15 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     const observed = await traceGit(tracePath, () => view.board());
     const board = observed.value.contracts;
     assert.ok(!("kind" in board), JSON.stringify(board));
-    assert.equal(board.more, true);
+    assert.deepEqual(new Set(board.rows?.map((row) => row.id)), new Set(active.map((bound) => bound.contractId)));
+    assert.equal(board.rows?.find((row) => row.id === waiting.contractId)?.delivered, true);
     const physical = (commands: string[][]) => commands.filter(args => args.includes("--porcelain=v2") || args.includes("rev-list") || args[0] === "-C");
     assert.deepEqual(physical(observed.commands), []);
     const catalogue = await traceGit(tracePath, () => Keis.of(repo).list({ limit: 10 }));
     assert.deepEqual(physical(catalogue.commands), []);
-    assert.deepEqual(catalogue.value.rows, board.rows);
+    assert.equal(catalogue.value.more, true);
+    assert.equal(catalogue.value.rows?.length, 10);
+    assert.deepEqual(catalogue.value.rows?.map((row) => row.id), board.rows?.slice(0, 10).map((row) => row.id));
     const selected = active.at(-1)!;
     const path = selected.worktreePath!;
     const targetPath = active[2]!.worktreePath;
@@ -205,7 +208,7 @@ test("addressed status retains unmerged index evidence after merge metadata is r
   assert.ok(status.kind === "contract");
   assert.equal(status.worktreeState, "dirty");
   assert.deepEqual(status.conflicts, ["shared.txt"]);
-  assert.deepEqual(await bound.kei.observe(), status);
+  assert.deepEqual(status, { ...await bound.kei.observe(), requiredBy: [] });
   assert.equal(repository.run(["-C", path, "ls-files", "-u"]), unmerged);
   renameSync(index, `${index}.fixture`);
   try {

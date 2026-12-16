@@ -1,15 +1,12 @@
 import type { AkumaNameCatalog } from "../../index.js";
-import type { ContractCatalogue } from "../../protocol/read/status.js";
-import type { ContractKanshiRow } from "../../kanshi/report.js";
+import type { ContractCatalogue, ContractSummary } from "../../protocol/read/status.js";
 import { lifecycleWord } from "./contract-observation.js";
 import { emptyCatalogue, safeText } from "./terminal.js";
 
-/** Native catalogue facts shared by standalone lists and World. */
-export function contractRowLines(row: ContractKanshiRow): readonly string[] {
+function contractRowLines(row: ContractSummary): readonly string[] {
   return [
     `${safeText(row.id)} · ${lifecycleWord(row.phase)} · ${safeText(row.title ?? "title unavailable")}`,
     `  delivery ${row.delivered === true ? "present" : "absent"}`,
-    ...(row.debt === undefined ? [] : [`  debt  ${safeText(row.debt)}`]),
   ];
 }
 

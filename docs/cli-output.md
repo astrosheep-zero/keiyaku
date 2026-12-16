@@ -130,17 +130,26 @@ when the delivery Owner is known, whether it belongs. A repeated surveillance
 request states the unchanged membership rather than implying a new change.
 
 Kanshi owns what a composite report means; this chapter owns its terminal
-projection. World presents independent flat Contract, Akuma, and Debt sections
-in that order, preserving each owner's native row order and catalogue aperture.
-World and standalone catalogues share each family's thin row projection. An
-Akuma's supplied Contract association stays inline with its complete identity,
-including links outside the displayed Contract page. Availability and bounded
-omissions remain visible independently. Alias failure is stated once for the
-section, not for each member; addressed status retains local Alias evidence.
-A present empty section omits its header unless it carries a diagnostic; absent
-and unavailable sections remain explicit. Catalogue rows use one layout across
-terminal widths and state lifecycle, delivery, and native gate verdicts in words.
-They add no aggregate alarm or age-based tone judgment.
+projection. World presents independent Contract, Akuma, and Debt sections in
+that order. The World Contract section groups by delivery and preserves native
+order within each group. It keeps full titles and copyable identities together,
+foregrounds overlapping outstanding conditions rather than repeating lifecycle
+labels, and counts observed membership in place. Partial coverage is explicit.
+Its marks distinguish current negative evidence, known prerequisite blockers,
+and waiting for gate evidence in that order without claiming placement. Before
+delivery the mark instead distinguishes known Dispatch links from none or an
+unavailable observation. Aliases supplement full identities in typed results
+and may stand in for them in this compact view. Debt associations remain in
+the typed result and addressed presentation, not the Contract board text.
+
+The standalone Contract catalogue keeps its own thin projection. World Akuma
+and Debt retain native row order and catalogue aperture. An Akuma's supplied
+Contract association stays inline with its complete identity. Availability and
+bounded omissions remain visible independently. Alias failure is stated once
+for the section, not for each member; addressed status retains local Alias
+evidence. A present empty section omits its header unless it carries a
+diagnostic; absent and unavailable sections remain explicit. Layout lets the
+terminal wrap and adds no aggregate alarm or age-based tone judgment.
 Debt owns Debt facts and [cli-debt.md](cli-debt.md) owns their
 Debt-facing presentation. Contract, Git, and Akuma renderers receive their
 facts from their respective public results. Recent Akuma activity uses the

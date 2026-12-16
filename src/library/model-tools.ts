@@ -265,7 +265,7 @@ function formatContractStatus(input: ContractStatus) {
         }),
     ...presentDetail([
       ...field("target head", shortHash(input.targetHead)),
-      ...(input.expectedTargetHead === undefined || input.expectedTargetHead === input.targetHead
+      ...(input.expectedTargetHead === input.targetHead
         ? []
         : field("expected target head", shortHash(input.expectedTargetHead))),
       ...field("integration", shortHash(input.integration)),

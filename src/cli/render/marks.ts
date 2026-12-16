@@ -1,6 +1,7 @@
 import type { AkumaLife } from "../../akuma/heart/index.js";
 import type { DebtDisposition } from "../../debt/board.js";
 import type { DebtState } from "../../debt/document.js";
+import { hasKnownContractBlocker, hasNegativeContractEvidence, type ContractKanshiRow } from "../../kanshi/report.js";
 
 export type DebtMarkWord = DebtDisposition | DebtState | "missing";
 
@@ -27,6 +28,14 @@ export function akumaMark(life: AkumaLife | "unborn" | "stillborn"): string {
     default:
       return unreachable(life);
   }
+}
+
+/** Marks summarize supplied board evidence; they do not decide status or placement. */
+export function contractBoardMark(row: ContractKanshiRow, dispatchUnavailable: boolean): string {
+  if (!row.delivered) return dispatchUnavailable ? "?" : row.akumas === undefined ? "○" : "●";
+  if (hasNegativeContractEvidence(row)) return "✗";
+  if (hasKnownContractBlocker(row)) return "‖";
+  return row.unmetGates === undefined ? "○" : "⧗";
 }
 
 /** The board's derived dispositions have their own exhaustive source lock. */

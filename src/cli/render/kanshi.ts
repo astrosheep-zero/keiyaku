@@ -1,16 +1,26 @@
-import type { KanshiContractReport, KanshiReport, ContractKanshiDetail, BoardSection } from "../../kanshi/report.js";
+import type {
+  BoardSection,
+  ContractBoardSection,
+  ContractKanshiDetail,
+  ContractKanshiRow,
+  KanshiContractReport,
+  KanshiReport,
+  Unavailable,
+} from "../../kanshi/report.js";
 import {
   displayGitId,
+  gateDisplayName,
   gateRequirementFacts,
   lifecycleWord,
   mergeSummary,
+  requirementText,
   shortRequirementId,
   receiptAbbreviations,
   targetFacts,
 } from "./contract-observation.js";
 import { DEFAULT_CLI_COLUMNS, previewLines, safeText, type TextRenderContext } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
-import { contractRowLines } from "./catalog.js";
+import { contractBoardMark } from "./marks.js";
 import { debtRowLines } from "./debt.js";
 
 function payload(label: string, text: string): readonly string[] {
@@ -65,18 +75,24 @@ function renderSelectedContract(report: KanshiContractReport): readonly string[]
   return renderSelectedContractRow(report);
 }
 
+function boardWarnings(section: Readonly<{ warnings?: readonly string[] }>): readonly string[] {
+  return (section.warnings ?? []).map((warning) => `! ${safeText(warning)}`);
+}
+
+function unavailableBoardBlock(label: string, section: Unavailable, warnings: readonly string[]): readonly string[] {
+  if (section.kind === "absent") return [`${label} // absent`, ...warnings];
+  const diagnostic =
+    section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
+  return [`${label} // unavailable`, "", `! ${safeText(diagnostic)}`, ...warnings];
+}
+
 function boardBlock<Row>(
   label: string,
   section: BoardSection<Row>,
   rowLines: (row: Row) => readonly string[],
 ): readonly string[] {
-  const warnings = (section.warnings ?? []).map((warning) => `! ${safeText(warning)}`);
-  if ("kind" in section) {
-    if (section.kind === "absent") return [`${label} // absent`, ...warnings];
-    const diagnostic =
-      section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
-    return [`${label} // unavailable`, "", `! ${safeText(diagnostic)}`, ...warnings];
-  }
+  const warnings = boardWarnings(section);
+  if ("kind" in section) return unavailableBoardBlock(label, section, warnings);
   const rows = section.rows ?? [];
   const skipped =
     section.skipped === undefined ? [] : [`! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
@@ -85,13 +101,79 @@ function boardBlock<Row>(
     : [label, "", ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
 }
 
+// Reserved time column for delivery age (9fad); no age is inferred or displayed here.
+const CONTRACT_AGE_WIDTH = 6;
+const CONTRACT_TITLE_INDENT = " ".repeat(5 + CONTRACT_AGE_WIDTH);
+
+type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
+function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readonly string[] {
+  const name = gateDisplayName(gate);
+  const labels = {
+    missing: `awaiting ${name}`,
+    stale: `${name} stale`,
+    "applicability-pending": `${name} applicability pending`,
+    unsatisfied: gate === "reviewed" ? "review rejected" : gate === "verified" ? "verification failed" : `${name} unsatisfied`,
+  };
+  const facts = new Map<keyof typeof labels, string[]>();
+  for (const { state, index, requirement } of unmet) {
+    const position = gate === "verified"
+      ? index === undefined ? requirementText(requirement) : requirementCount > 1 ? `#${index}` : undefined
+      : requirementCount === 1 && requirement === `gate:${gate}` ? undefined : requirement;
+    let positions = facts.get(state);
+    if (positions === undefined) facts.set(state, (positions = []));
+    if (position !== undefined) positions.push(position);
+  }
+  return [...facts].map(([state, positions]) =>
+    positions.length === 0 ? labels[state] : `${labels[state]} ${positions.join(", ")}`,
+  );
+}
+
+function contractBoardRowLines(row: ContractKanshiRow, dispatchUnavailable: boolean): readonly string[] {
+  const facts = [row.id, ...(row.unmetGates ?? []).flatMap(contractGateFacts)];
+  if (!row.delivered) {
+    const links = (row.akumas ?? []).flatMap<string>(({ id, aliases }) => aliases ?? [id]);
+    if (links.length > 0) facts.push(links.join(", "));
+  }
+  const needs = row.prerequisites?.map(({ contractId, state }) => {
+    const id = contractId.slice("kei/".length);
+    return state === "active" ? id : `${id} (${state})`;
+  });
+  if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
+  const ageSlot = " ".repeat(CONTRACT_AGE_WIDTH);
+  return [
+    `  ${contractBoardMark(row, dispatchUnavailable)} ${ageSlot} ${safeText(row.title ?? "title unavailable")}`,
+    `${CONTRACT_TITLE_INDENT}${facts.map(safeText).join(" · ")}`,
+  ];
+}
+
+function contractBoardBlock(section: ContractBoardSection): readonly string[] {
+  const warnings = boardWarnings(section);
+  if ("kind" in section) return unavailableBoardBlock("CONTRACTS", section, warnings);
+  const { delivered, undelivered } = section.counts;
+  const total = delivered + undelivered;
+  const skipped = section.skipped;
+  if (total === 0 && skipped === undefined && warnings.length === 0) return [];
+  const groups = [
+    { label: "Delivered", count: delivered, rows: (section.rows ?? []).filter((row) => row.delivered) },
+    { label: "Undelivered", count: undelivered, rows: (section.rows ?? []).filter((row) => !row.delivered) },
+  ];
+  return [
+    `CONTRACTS  ${total}${skipped === undefined ? "" : " readable"}`,
+    ...groups.flatMap(({ label, count, rows }) =>
+      count === 0 ? [] : ["", `${label}  ${count}`, ...rows.flatMap((row) => contractBoardRowLines(row, section.dispatchUnavailable === true))],
+    ),
+    ...(skipped === undefined ? [] : [`! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
+    ...warnings,
+  ];
+}
+
 export function renderKanshiText(
   report: KanshiReport | KanshiContractReport,
   context: TextRenderContext = { columns: DEFAULT_CLI_COLUMNS, color: false },
 ): string {
   if (!("contracts" in report)) return renderSelectedContract(report).join("\n");
   const blocks = [
-    boardBlock("CONTRACTS", report.contracts, contractRowLines),
+    contractBoardBlock(report.contracts),
     renderAkumaBoard(report.akumas, report.observedAt, context, false),
     boardBlock("DEBTS", report.debts, debtRowLines),
   ].filter((block) => block.length > 0);

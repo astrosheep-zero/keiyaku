@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contractId } from "../src/core/facts/types.js";
+import { contractId, gate, requirementId } from "../src/core/facts/types.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
@@ -11,6 +11,9 @@ import { startedTool, turnStarted, activityAkumaRow } from "./support/kanshi-act
 const at = "2026-01-01T10:00:05.000Z";
 const first = contractSummary({ id: contractId("kei/first"), title: "First" });
 const second = contractSummary({ id: contractId("kei/second"), title: "Second" });
+const emptyCounts = {
+  delivered: 0, undelivered: 0, awaitingReview: 0, awaitingVerification: 0, negativeEvidence: 0, blockedOnPrerequisites: 0,
+};
 function worker(suffix: string, contract?: AkumaKanshiRow["contract"]): AkumaKanshiRow {
   return {
     id: parseAkumaId(`aku/worker/${suffix}`).id,
@@ -25,7 +28,7 @@ function report(rows: readonly AkumaKanshiRow[]): KanshiReport {
   return {
     kind: "world",
     observedAt: at,
-    contracts: { rows: [first, second] },
+    contracts: { rows: [first, second], counts: { ...emptyCounts, undelivered: 2 } },
     akumas: { rows },
     debts: {},
   };
@@ -34,7 +37,7 @@ function once(text: string, identity: string): void {
   assert.equal(text.split(identity).length - 1, 1, `${identity} appears once`);
 }
 
-test("World keeps three flat owner-ordered sections with complete links and native work", () => {
+test("World keeps independent owner-ordered sections with complete links and native work", () => {
   const child = {
     ...activityAkumaRow(
       "aku/worker/00000001",
@@ -62,7 +65,7 @@ test("World keeps three flat owner-ordered sections with complete links and nati
         },
         second,
       ],
-      more: true,
+      counts: { ...emptyCounts, undelivered: 2 },
     },
     akumas: { rows: [peer, child, free, outside, unknown], more: true },
     debts: { rows: [{ id: "debt/free", title: "Independent", priority: 2, disposition: "ready" }], more: true },
@@ -85,15 +88,17 @@ test("World keeps three flat owner-ordered sections with complete links and nati
   assert.ok(text.includes("npm test"));
   assert.ok(text.includes("kei/outside-page"));
   assert.ok(text.includes("contract association unavailable"));
-  assert.ok(text.includes("debt/held"));
+  assert.ok(!text.includes("debt/held"));
+  assert.match(text, /^Undelivered\s+2$/mu);
+  assert.ok(text.includes("kei/first · @delivery, aku/worker/99999999"));
   assert.ok(text.includes("debt/free"));
   assert.equal(
     text.split("\n").filter((line) => line === "…").length,
-    3,
-    "each bounded owner page keeps its omission",
+    2,
+    "each bounded owner page keeps its omission; Contracts are not bounded",
   );
   const sections = text.split(/\n\n(?=AKUMA|DEBTS)/u);
-  assert.ok(sections.every((section) => section.endsWith("…")));
+  assert.ok(sections.slice(1).every((section) => section.endsWith("…")));
 });
 
 test("unavailable Contract authority leaves every selected Akuma visible and preserves failure evidence", () => {
@@ -115,7 +120,7 @@ test("unavailable Contract authority leaves every selected Akuma visible and pre
 test("empty Alias failure and unavailable current work stay beside readable peers", () => {
   const empty = renderKanshiText({
     ...report([]),
-    contracts: {},
+    contracts: { counts: emptyCounts },
     akumas: { warnings: ["aliases unavailable: Alias read failed"] },
   });
   assert.equal(empty, "AKUMA\n\n! aliases unavailable: Alias read failed");
@@ -124,4 +129,30 @@ test("empty Alias failure and unavailable current work stay beside readable peer
   const text = renderKanshiText(report([peer, unavailable]));
   assert.match(text, /aku\/worker\/00000001 · unborn/u);
   assert.match(text, /aku\/worker\/00000002 · unborn\n  ! work unavailable · Heart read failed/u);
+});
+
+test("a denied review and an unknown endpoint do not imply the same delivery condition", () => {
+  const text = renderKanshiText({
+    ...report([]),
+    contracts: {
+      counts: { ...emptyCounts, delivered: 2, negativeEvidence: 1 },
+      rows: [
+        {
+          ...first,
+          delivered: true,
+          unmetGates: [{ gate: gate("reviewed"), requirementCount: 1, unmet: [
+            { requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
+          ] }],
+        },
+        {
+          ...second,
+          delivered: true,
+          prerequisites: [{ contractId: contractId("kei/unknown"), state: "unknown" }],
+        },
+      ],
+    },
+  });
+  assert.match(text, /^\s*✗\s+First\n\s+kei\/first · review rejected$/mu);
+  assert.match(text, /^\s*○\s+Second\n\s+kei\/second · needs unknown \(unknown\)$/mu);
+  assert.ok(!text.includes("Undelivered"));
 });

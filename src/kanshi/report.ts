@@ -6,7 +6,7 @@ import { debtIdSchema } from "../debt/identity.js";
 import { contractIdSchema } from "../git/identity.js";
 import { akumaAliasSchema } from "../identity/selector.js";
 import { contractDetailSchema } from "../protocol/read/status.js";
-import type { ContractSummary } from "../protocol/read/status.js";
+import type { ContractBoardRow } from "../protocol/read/status.js";
 import type { RegionOverlap } from "../library/region.js";
 import type { ContractId } from "../core/facts/types.js";
 export type { CurrentPhysicalIssue } from "../protocol/read/observation.js";
@@ -52,7 +52,34 @@ export type ContractStatus =
   | Readonly<{ kind: "contract-missing"; id: ContractId }>;
 // Standalone Kanshi can be constructed without a Repo; the invocation Contract read requires one.
 export type KanshiContractReport = ContractStatus | Readonly<{ kind: "contract-absent"; id: ContractId }>;
-export type ContractKanshiRow = ContractSummary & z.output<typeof contractLinksSchema>;
+export type ContractKanshiRow = ContractBoardRow & z.output<typeof contractLinksSchema>;
+
+export function hasNegativeContractEvidence(row: ContractKanshiRow): boolean {
+  return row.unmetGates?.some(({ unmet }) => unmet.some(({ state }) => state === "unsatisfied")) === true;
+}
+
+export function hasKnownContractBlocker(row: ContractKanshiRow): boolean {
+  return row.prerequisites?.some(({ state }) => state !== "unknown") === true;
+}
+
+export type ContractBoardCounts = Readonly<{
+  delivered: number;
+  undelivered: number;
+  awaitingReview: number;
+  awaitingVerification: number;
+  negativeEvidence: number;
+  blockedOnPrerequisites: number;
+}>;
+export type ContractBoardSection = Readonly<{ warnings?: readonly string[] }> &
+  (
+    | Unavailable
+    | Readonly<{
+        rows?: readonly ContractKanshiRow[];
+        counts: ContractBoardCounts;
+        skipped?: number;
+        dispatchUnavailable?: true;
+      }>
+  );
 export type DebtKanshiRow = DebtSummary & Readonly<{ disposition: "ready" | "blocked"; contract?: Association }>;
 export type AkumaKanshiRow = z.output<typeof akumaCatalogueRowSchema> &
   Readonly<{
@@ -63,7 +90,7 @@ export type AkumaKanshiWorld = Omit<z.output<typeof akumaCatalogueSchema>, "kind
 export type KanshiReport = Readonly<{
   kind: "world";
   observedAt: string;
-  contracts: BoardSection<ContractKanshiRow>;
+  contracts: ContractBoardSection;
   debts: BoardSection<DebtKanshiRow>;
   akumas: BoardSection<AkumaKanshiRow>;
 }>;

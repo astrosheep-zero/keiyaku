@@ -290,36 +290,84 @@ async function collectJournals(
   return journals;
 }
 
-/** Readable-only catalogue collection over one frozen batch read; only local journal corruption leaves no row. */
-export async function observeReadableContractJournals(
+type ReadableJournals = Readonly<{ journals: ReadonlyMap<ContractId, PresentJournalRecord>; skipped: number }>;
+
+async function readReadableJournals(
   read: GitReadObservation,
-  selection?: ContractJournalClass,
-): Promise<Readonly<{ journals: ContractJournals; skipped: number }>> {
-  const skippedPaths = new Set<string>();
+  paths: GitSnapshot["paths"],
+  sources: Iterable<readonly [string, TreeEntry]>,
+): Promise<ReadableJournals> {
+  let skipped = 0;
   const selected: Array<readonly [string, GitOid]> = [];
-  for (const [path, entry] of journalSources(read.snapshot.paths, selection)) {
-    if (entry.type !== "blob") skippedPaths.add(path);
+  for (const [path, entry] of sources) {
+    if (entry.type !== "blob") skipped += 1;
     else selected.push([path, entry.oid]);
   }
   const blobs = await read.readBlobs(selected.map(([, oid]) => oid));
-  const journals = new Map<ContractId, GitJournalRecord>();
+  const journals = new Map<ContractId, PresentJournalRecord>();
   for (const [path, oid] of selected) {
     const blob = blobs.get(oid);
     if (blob === undefined) throw new Error(`missing batched journal result: ${path}`);
     try {
       if (blob.kind === "missing") throw authorityCorruptionError(`missing Git journal object: ${path}`);
       const decoded = decodeJournalEntries(path, blob);
-      if (contractJournalPaths(decoded.id).some((other) => other !== path && read.snapshot.paths.has(other))) {
-        skippedPaths.add(path);
+      if (contractJournalPaths(decoded.id).some((other) => other !== path && paths.has(other))) {
+        skipped += 1;
         continue;
       }
       journals.set(decoded.id, foldJournalRecord(path, oid, blob, decoded));
     } catch (error) {
       if (!isKeiyakuError(error, "authority-corruption")) throw error;
-      skippedPaths.add(path);
+      skipped += 1;
     }
   }
-  return { journals, skipped: skippedPaths.size };
+  return { journals, skipped };
+}
+
+/** Readable-only catalogue collection over one frozen batch read; only local journal corruption leaves no row. */
+export function observeReadableContractJournals(read: GitReadObservation, selection?: ContractJournalClass) {
+  const paths = read.snapshot.paths;
+  return readReadableJournals(read, paths, journalSources(paths, selection));
+}
+
+/** Observe only referenced direct endpoints beyond the readable active journals. Unobserved keys are unknown. */
+export async function observeReadableActiveContracts(read: GitReadObservation): Promise<
+  ReadableJournals & Readonly<{
+    endpoints: ReadonlyMap<ContractId, ContractState | null>;
+    prerequisiteFailure?: Error;
+  }>
+> {
+  const active = await observeReadableContractJournals(read, "active");
+  const endpoints = new Map<ContractId, ContractState | null>();
+  const additional = new Set<ContractId>();
+  for (const { state } of active.journals.values()) {
+    for (const id of state.terms.after) {
+      const record = active.journals.get(id);
+      if (record === undefined) additional.add(id);
+      else endpoints.set(id, record.state);
+    }
+  }
+  if (additional.size === 0) return { ...active, endpoints };
+  try {
+    const paths = await read.selectPaths([...additional].flatMap(contractJournalPaths));
+    for (const id of additional) {
+      const occupied = contractJournalPaths(id).some((path) => {
+        // Exact selection also returns a non-tree ancestor that prevents reaching the requested path.
+        for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+          if (paths.has(path.slice(0, end))) return true;
+        }
+        return false;
+      });
+      if (!occupied) endpoints.set(id, null);
+    }
+    const settled = await readReadableJournals(read, paths, journalSources(paths, "terminal"));
+    for (const [id, { state }] of settled.journals) endpoints.set(id, state);
+    return { ...active, endpoints };
+  } catch (cause) {
+    if (read.repository.signal?.aborted) throw cause;
+    if (!(cause instanceof GitPlumbingError || isKeiyakuError(cause, "authority-corruption"))) throw cause;
+    return { ...active, endpoints, prerequisiteFailure: cause };
+  }
 }
 
 export function observeContractJournals(

@@ -33,8 +33,9 @@ import { contractJournalPath } from "../src/git/identity.js";
 import { executeGit, withPrivateGitIndex } from "../src/git/process.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
 import type { AkumaAlias } from "../src/identity/selector.js";
+import { callModelTool } from "../src/mcp/call.js";
 import { KeiyakuError } from "../src/errors.js";
-import { Akumas, Keis, Keiyaku, Repo } from "../src/index.js";
+import { Akumas, Keis, Keiyaku, Repo, Settings } from "../src/index.js";
 import { akumaCatalogueSchema } from "../src/akuma/selection-observation.js";
 import { Kanshi } from "../src/kanshi/index.js";
 import { observeKanshi } from "../src/kanshi/read.js";
@@ -130,7 +131,7 @@ function fixtureRepository(t: TestContext) {
 
 async function replacePrivateState(
   repository: ReturnType<typeof makeGitRepository>,
-  replacements: ReadonlyMap<string, string>,
+  replacements: ReadonlyMap<string, string | null>,
 ) {
   const git = await repositoryAt(repository.path);
   const snapshot = await withGitDecodeChannel(git, (channel) =>
@@ -144,6 +145,7 @@ async function replacePrivateState(
     for (const [path, bytes] of replacements) {
       const descendants = await executeGit(git, [...config, "ls-files", "-z", "--", `:(literal)${path}`], undefined, environment);
       await executeGit(git, [...config, "update-index", "--force-remove", "-z", "--stdin"], descendants, environment);
+      if (bytes === null) continue;
       const oid = await writeBlob(git, bytes);
       await executeGit(git, [...config, "update-index", "-z", "--index-info"], `100644 ${oid}\t${path}\0`, environment);
     }
@@ -249,6 +251,7 @@ test("World selects active Akumas before bounding and exposes native work under 
     const boardRow = failed.contracts.rows?.find(row => row.id === bound.contractId);
     assert.equal(boardRow?.debt, held.id);
     assert.equal(boardRow?.akumas, undefined);
+    assert.equal(failed.contracts.dispatchUnavailable, true);
     assert.equal(failed.akumas.warnings?.length, 1);
     assert.match(failed.akumas.warnings![0]!, /akuma association unavailable.*Dispatch/iu);
     const heldRow = "kind" in failed.debts ? undefined : failed.debts.rows?.find(row => row.id === held.id);
@@ -264,6 +267,7 @@ test("World selects active Akumas before bounding and exposes native work under 
     assert.match(failedChild?.warnings?.[0] ?? "", /contract association unavailable/u);
     assert.deepEqual(failedChild?.aliases, ["@watch"]);
     const failedText = renderKanshiText(failed, { columns: 100, color: false });
+    assert.match(failedText, /^\s*\?\s+Kanshi contract$/mu);
     assert.equal(failedText.match(/akuma association unavailable/gu)?.length, 1);
     assert.match(failedText, /contract association unavailable/u);
   } finally { for (const worker of workers) worker.holder.release(); }
@@ -519,6 +523,118 @@ test("catalogue Alias failures survive empty and readable membership; source fai
   assert.ok(text.includes(report.akumas.diagnostic));
   assert.ok(text.includes(nonempty.warnings![0]!));
   assert.equal(text.match(/aliases unavailable/giu)?.length, 1);
+});
+
+test("World Contracts retain old deliveries, overlapping gate facts and direct prerequisites on CLI and Lead", async (t) => {
+  const repository = fixtureRepository(t);
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const world = await World.at(repository.path);
+  const repo = await Repo.at(repository.path);
+  writeFileSync(
+    join(world, ".keiyaku", "settings.json"),
+    JSON.stringify({ gates: { qa: { kind: "bundle", gates: ["qa"] } } }),
+  );
+  const keis = Keis.of(repo, { settings: await Settings.load({ cwd: world }) });
+  const bind = async (title: string, options: Partial<Parameters<typeof keis.bind>[0]> = {}) =>
+    accepted(await keis.bind({ terms: document(title), target: "main", gates: [], ...options }));
+  function commit(worktree: string, file: string, bytes: string): void {
+    writeFileSync(join(worktree, file), bytes);
+    repository.run(["-C", worktree, "add", file]);
+    repository.run(["-C", worktree, "commit", "--quiet", "-m", bytes]);
+  }
+
+  const predecessor = await bind("Accepted foundation");
+  commit(predecessor.worktreePath!, "foundation", "first foundation");
+  assert.equal(accepted(await predecessor.kei.deliver()).placement?.placed, true);
+  const old = await bind("Old waiting delivery", { gates: ["reviewed"] });
+  commit(old.worktreePath!, "old.txt", "old patch");
+  accepted(await old.kei.deliver());
+  const abandoned = await bind("Abandoned predecessor");
+  const missing = await bind("Missing predecessor");
+  const unknown = await bind("Unreadable predecessor");
+  const title = "Fan-in delivery coordinates the terrain editor, native terrarium renderer, and complete browser playthrough";
+  const checks = ["true", "exit 1", "echo third", "echo fourth"]
+    .map((body) => `\`\`\`bash timeout=10s\n${body}\n\`\`\``)
+    .join("\n\n");
+  const fan = await bind(title, {
+    terms: `${document(title)}\n\n## Verification\n\n${checks}\n`,
+    gates: ["reviewed", "verified", "qa"],
+    after: [predecessor, old, abandoned, missing, unknown].map(({ contractId }) => contractId),
+  });
+  const blocked = await bind("Waiting on foundation work", { after: [old.contractId] });
+  const linked = await bind("Linked but not started", { after: [old.contractId] });
+  const child = await bornAkuma(world, "fab10001", "2026-08-09T00:00:00.000Z", true);
+  const git = await repositoryAt(world);
+  assert.equal((await publishDispatch({ repository: git, akumaId: child, contractId: linked.contractId })).kind, "dispatched");
+  await moveAlias({ world, alias: "@assigned" as AkumaAlias, akumaId: child });
+  accepted(await abandoned.kei.abandon());
+
+  commit(blocked.worktreePath!, "blocked.txt", "blocked patch");
+  accepted(await blocked.kei.deliver());
+  commit(fan.worktreePath!, "fan.txt", "first fan-in patch");
+  accepted(await fan.kei.deliver());
+  assert.equal(accepted(await fan.kei.verify({ index: 4 })).checks[0]?.status, "satisfied");
+  commit(fan.worktreePath!, "fan.txt", "changed fan-in patch");
+  accepted(await fan.kei.deliver());
+  assert.equal(accepted(await fan.kei.verify({ index: 2 })).checks[0]?.status, "unsatisfied");
+  for (let index = 0; index < 10; index++) await bind(`New unassigned work ${index + 1}`);
+
+  await replacePrivateState(repository, new Map([
+    [contractJournalPath(missing.contractId, "active"), null],
+    [contractJournalPath(unknown.contractId, "active"), "not a journal\n"],
+  ]));
+  const board = await Kanshi.of({ world, repo }).board();
+  assert.ok(!("kind" in board.contracts));
+  const { rows, counts, skipped } = board.contracts;
+  assert.deepEqual(counts, {
+    delivered: 3,
+    undelivered: 11,
+    awaitingReview: 2,
+    awaitingVerification: 1,
+    negativeEvidence: 1,
+    blockedOnPrerequisites: 3,
+  });
+  assert.equal(skipped, 1);
+  assert.equal(rows?.at(-1)?.id, old.contractId, "the oldest waiting delivery is not lost to the ten newer bindings");
+  const observed = rows?.find(({ id }) => id === fan.contractId);
+  assert.deepEqual(observed?.prerequisites, [
+    { contractId: old.contractId, state: "active" },
+    { contractId: abandoned.contractId, state: "abandoned" },
+    { contractId: missing.contractId, state: "missing" },
+    { contractId: unknown.contractId, state: "unknown" },
+  ]);
+  const verified = observed?.unmetGates?.find(({ gate }) => gate === "verified");
+  assert.deepEqual(verified?.unmet.map(({ index, state }) => [index, state]), [
+    [1, "missing"],
+    [2, "unsatisfied"],
+    [3, "missing"],
+    [4, "stale"],
+  ]);
+  assert.equal(new Set(verified?.unmet.map(({ requirement }) => requirement)).size, 4);
+  assert.deepEqual(rows?.find(({ id }) => id === linked.contractId)?.akumas, [{ id: child, aliases: ["@assigned"] }]);
+
+  const runtime = { cwd: repository.path, environment: process.env };
+  const cli = await runCli(["kanshi"], runtime);
+  assert.equal(cli.exit, 0);
+  const lead = await callModelTool("kanshi", {}, runtime);
+  assert.equal(lead.content[0]?.text, cli.stdout.trimEnd());
+  assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
+  const text = cli.stdout;
+  assert.match(text, /^CONTRACTS\s+14 readable$/mu);
+  assert.match(text, /^! 1 journal skipped$/mu);
+  assert.ok(text.indexOf("Delivered") < text.indexOf("Undelivered"));
+  assert.ok(text.indexOf(fan.contractId) < text.indexOf(blocked.contractId));
+  assert.ok(text.indexOf(blocked.contractId) < text.indexOf(old.contractId));
+  assert.ok(text.includes(`awaiting review · awaiting verification #1, #3 · verification failed #2 · verification stale #4 · awaiting qa`));
+  const lines = text.split("\n");
+  const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
+  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*✗/u);
+  assert.ok(lines[rowLine(fan.contractId) - 1]?.endsWith(title));
+  assert.match(lines[rowLine(blocked.contractId) - 1] ?? "", /^\s*‖/u);
+  assert.match(lines[rowLine(old.contractId) - 1] ?? "", /^\s*⧗/u);
+  assert.match(lines[rowLine(linked.contractId) - 1] ?? "", /^\s*●/u);
+  assert.ok(lines[rowLine(linked.contractId)]?.includes(`@assigned · needs ${old.contractId.slice(4)}`));
+  assert.match(text, /^\s*○\s+New unassigned work/mu);
 });
 
 test("addressed status shows both directions of current direct dependencies, unlike the board", async (t) => {
