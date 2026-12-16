@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "tools": {
+      "command": "keiyaku-mcp",
+      "env": {
+        "KEIYAKU_ANTIGRAVITY_MCP_CONTEXT": "1"
+      }
+    }
+  }
+}

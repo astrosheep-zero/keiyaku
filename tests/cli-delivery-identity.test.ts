@@ -10,6 +10,7 @@ test("one native coordinate selects its host Owner, ahead of Paseo", () => {
     ["CODEX_THREAD_ID", "codex"],
     ["OPENCODE_SESSION_ID", "opencode"],
     ["PI_SESSION_ID", "pi"],
+    ["ANTIGRAVITY_CONVERSATION_ID", "antigravity"],
   ] as const) {
     assert.equal(
       deliveryOwner({ [variable]: "session", PASEO_AGENT_ID: "fallback" }),

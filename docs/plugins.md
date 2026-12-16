@@ -165,7 +165,9 @@ non-authoritative, and opportunity-driven, without a repair store or retry daemo
 Paseo native parent matching uses the host's persisted native session identity,
 not a configured provider alias. A custom provider preserves its underlying
 native identity when the host records it; absent that evidence, only its recorded
-provider identity is available. Matching still requires a unique exact session
+provider identity is available. For Antigravity, only the persisted native
+conversation establishes the session. An opaque host resume handle cannot
+substitute for that evidence. Matching still requires a unique exact session
 and a fresh, unchanged, unarchived parent before attachment.
 
 Paseo mirrors instead converge to current bindings at their next ordinary

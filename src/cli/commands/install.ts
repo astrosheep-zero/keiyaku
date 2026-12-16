@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { ProcessInput, ProcessOutcome } from "../../runtime/proc/run.js";
 import { CliUsageError, commandGuide, usageLine } from "../usage.js";
 
-const HARNESS_NAMES = ["codex", "claude", "opencode", "pi"] as const;
+const HARNESS_NAMES = ["codex", "claude", "opencode", "pi", "antigravity"] as const;
 type HarnessName = (typeof HARNESS_NAMES)[number];
 
 export type ParsedInstallCommand = Readonly<{
@@ -26,7 +26,7 @@ export type InstallInvocationResult = Readonly<{
 
 type InstallRunner = (input: ProcessInput) => Promise<ProcessOutcome>;
 
-export const INSTALL_USAGE = "install <codex|claude|opencode|pi>\ninstall --all";
+export const INSTALL_USAGE = `install <${HARNESS_NAMES.join("|")}>\ninstall --all`;
 export const INSTALL_ROOT_PURPOSE = "Install the Keiyaku plugin into a supported coding harness.";
 
 function isHarness(value: string | undefined): value is HarnessName {
@@ -88,6 +88,8 @@ function recipes(harness: HarnessName): readonly (readonly string[])[] {
       ];
     case "opencode":
       return [["opencode", "plugin", OPENCODE_PLUGIN_ROOT, "--global", "--force"]];
+    case "antigravity":
+      return [["agy", "plugin", "install", resolve(ASSET_ROOT, "antigravity")]];
     case "pi":
       return [["pi", "install", PI_PACKAGE_SOURCE]];
   }

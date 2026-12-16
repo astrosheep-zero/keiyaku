@@ -25,7 +25,9 @@ A present `plugins` namespace is the explicit plugin set. Include a Square entry
 as well if that observer should remain enabled.
 
 Ordinary CLI calls capture the host's native identity: Codex `CODEX_THREAD_ID`,
-Pi `PI_SESSION_ID`, or Claude `CLAUDE_CODE_SESSION_ID`. The existing external
+Pi `PI_SESSION_ID`, Claude `CLAUDE_CODE_SESSION_ID`, or Antigravity
+`ANTIGRAVITY_CONVERSATION_ID`. Antigravity MCP calls supply the same conversation
+via `antigravity.google/conversation_id` in request metadata. The existing external
 caller records the provider and session ID; no Paseo session-open env injection
 is installed. A complete Akuma parent declaration wins. Multiple nonempty native
 host IDs refuse as ambiguous instead of guessing. With no native ID, the existing
@@ -50,11 +52,12 @@ creation. Membership changes invalidate attempt evidence. Unreadable, ambiguous,
 cyclic or deep ancestry refuses without blocking independent runtime refresh.
 
 External parents match `persistence.metadata.provider` (or `persistence.provider`
-when absent) plus `persistence.sessionId`, never Pi's file-path handle. This
-preserves native identity for custom providers such as `wwz` extending `claude`;
-a configured alias alone proves nothing. The same fresh unique, unarchived check
-applies. Only `codex`, `pi`, and `claude` external callers attach. Generic `paseo`
-attribution remains readable but never selects a parent or attaches a mirror.
+when absent) plus the native session. Codex, Pi and Claude use
+`persistence.sessionId`. Antigravity uses the version 1 conversation ID at
+`persistence.metadata.pluginProviderPersistence.data.conversationId`. Its opaque resume
+handle cannot substitute for a missing conversation. A custom provider must
+retain the underlying provider identity. All matches require one fresh,
+unarchived parent. Generic `paseo` attribution never selects a parent.
 
 Creation uses daemon idempotency for canonical World/AkuId and an immutable bare
 AkuId title. Successful attachment and ordinary refresh each attempt a bounded

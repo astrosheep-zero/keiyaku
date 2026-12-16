@@ -7,13 +7,19 @@ operations accept cwd but not repo; composite operations accept repo only when
 the selected branch uses a Contract repository. Kanshi has no business fields.
 Status requires a complete Contract or Akuma identity or an Akuma @alias.
 Unknown fields and incompatible options are usage errors.
-Relative cwd is resolved from the server startup directory; repo independently
+By default, relative cwd resolves from the server startup directory. The repo option independently
 selects the Contract repository. Tool results share
 Keiyaku's CLI text. Routing tools publish compact structured decision facts;
 other tools return text only. Show returns complete unclipped guidance or Debt
 detail. Native calls and CLI --json retain complete owner answers. Errors return text led by their
 classification. An unsatisfied verification verdict is a normal answer.
 Administration and raw import stay on the CLI.
+
+Use keiyaku install antigravity to install the bundled Antigravity plugin.
+Each plugin tool request must carry its conversation UUID in the
+antigravity.google/conversation_id metadata entry. The plugin resolves omitted
+or relative cwd from the current workspace root. Use an absolute cwd when
+the host reports multiple roots or none.
 
 Pi uses the shipped Keiyaku extension's native keiyaku_* tools through codemode,
 not this server. The extension activates codemode when loaded; SDK hosts must

@@ -19,7 +19,7 @@ function callerFromOwner(owner: Owner): AkumaCaller {
   if (
     coordinate !== undefined &&
     coordinate.agent === undefined &&
-    ["pi", "codex", "claude-code", "opencode", "paseo"].includes(coordinate.channel)
+    ["pi", "codex", "claude-code", "opencode", "paseo", "antigravity"].includes(coordinate.channel)
   ) {
     const caller = akumaCallerSchema.safeParse({
       kind: "external",
@@ -54,6 +54,11 @@ export async function akumaCallerFromEnvironment(
     { integration: "codex", variable: "CODEX_THREAD_ID", id: environment.CODEX_THREAD_ID },
     { integration: "pi", variable: "PI_SESSION_ID", id: environment.PI_SESSION_ID },
     { integration: "claude", variable: "CLAUDE_CODE_SESSION_ID", id: environment.CLAUDE_CODE_SESSION_ID },
+    {
+      integration: "antigravity",
+      variable: "ANTIGRAVITY_CONVERSATION_ID",
+      id: environment.ANTIGRAVITY_CONVERSATION_ID,
+    },
   ].filter(({ id }) => id !== undefined && id !== "");
   if (hosts.length > 1) {
     throw new KeiyakuError(

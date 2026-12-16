@@ -11,6 +11,7 @@ export function deliveryOwner(environment: NodeJS.ProcessEnv, owner?: Owner): Ow
     ["CODEX_THREAD_ID", "codex"],
     ["OPENCODE_SESSION_ID", "opencode"],
     ["PI_SESSION_ID", "pi"],
+    ["ANTIGRAVITY_CONVERSATION_ID", "antigravity"],
   ].flatMap(([variable, channel]) => {
     const session = environment[variable!]?.trim();
     return session ? [{ channel: channel!, session }] : [];

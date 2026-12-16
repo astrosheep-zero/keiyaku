@@ -10,6 +10,7 @@ import { temporaryDirectory } from "./support/process.js";
 test("CLI captures native host IDs in the existing external caller and ignores non-ID hints", async () => {
   for (const [integration, variable] of [
     ["codex", "CODEX_THREAD_ID"], ["pi", "PI_SESSION_ID"], ["claude", "CLAUDE_CODE_SESSION_ID"],
+    ["antigravity", "ANTIGRAVITY_CONVERSATION_ID"],
   ]) {
     assert.deepEqual(await akumaCallerFromEnvironment({ [variable!]: "native-session",
       KEIYAKU_EXTERNAL_CALLER: "paseo:stale-parent" }),
@@ -25,7 +26,7 @@ test("CLI captures native host IDs in the existing external caller and ignores n
 test("complete Akuma parent wins; incomplete custody and ambiguous native hosts refuse", async (t) => {
   const world = join(temporaryDirectory(t, "native-caller-"), "world");
   mkdirSync(world);
-  const hosts = { CODEX_THREAD_ID: "codex", PI_SESSION_ID: "pi", CLAUDE_CODE_SESSION_ID: "claude" };
+  const hosts = { CODEX_THREAD_ID: "codex", PI_SESSION_ID: "pi", CLAUDE_CODE_SESSION_ID: "claude", ANTIGRAVITY_CONVERSATION_ID: "agy" };
   assert.deepEqual(await akumaCallerFromEnvironment({ ...hosts,
     KEIYAKU_ACTOR_ID: "aku/parent/1234abcd", KEIYAKU_ACTOR_WORLD: world }),
     { kind: "akuma", akumaId: "aku/parent/1234abcd", world: realpathSync(world) });
@@ -36,7 +37,7 @@ test("complete Akuma parent wins; incomplete custody and ambiguous native hosts 
     assert.equal(error.category, "invalid-input");
     assert.equal(
       error.message,
-      "Ambiguous native host caller: CODEX_THREAD_ID, PI_SESSION_ID, CLAUDE_CODE_SESSION_ID",
+      "Ambiguous native host caller: CODEX_THREAD_ID, PI_SESSION_ID, CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID",
     );
     return true;
   });
@@ -51,6 +52,7 @@ test("complete Akuma parent wins; incomplete custody and ambiguous native hosts 
 
 test("existing execution boundary prevents inherited host identity from attributing the next Akuma", async () => {
   const inherited = { CODEX_THREAD_ID: "codex-parent", PI_SESSION_ID: "pi-parent",
+    ANTIGRAVITY_CONVERSATION_ID: "agy-parent", KEIYAKU_ANTIGRAVITY_MCP_CONTEXT: "1",
     CLAUDE_CODE_SESSION_ID: "claude-parent", KEIYAKU_EXTERNAL_CALLER: "paseo:old-parent", KEEP: "yes" };
   const cleaned = akumaExecutionEnvironment(inherited);
   assert.deepEqual(cleaned, { KEEP: "yes" });

@@ -10,6 +10,7 @@ const root = resolve(import.meta.dirname, "..");
 const codexPath = resolve(root, "plugins/codex/.codex-plugin/plugin.json");
 const manifestPaths = [
   codexPath,
+  resolve(root, "plugins/antigravity/plugin.json"),
   resolve(root, "plugins/claude/.claude-plugin/plugin.json"),
   resolve(root, "plugins/opencode/package.json"),
 ];

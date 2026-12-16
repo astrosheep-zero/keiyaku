@@ -122,6 +122,11 @@ retain their full opaque identity as Square external attribution rather than
 collapsing distinct hosts or inventing sessions. Existing durable facts are never
 rewritten.
 
+An Antigravity conversation identifies one native caller across shell and
+hosted tool calls. The hosted integration requires a valid conversation identity
+on each request. It supplies that identity as the invocation Owner, independent
+of earlier requests and inherited host sessions.
+
 Identity observation is one strict, read-only observation of the effective
 actor's own Heart: it observes the Soul and the open Turn of the current open,
 non-hung Body in one transaction whose schema judgment never authorizes

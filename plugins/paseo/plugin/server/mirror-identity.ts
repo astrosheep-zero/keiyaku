@@ -2,6 +2,24 @@ import { realpath } from "node:fs/promises";
 import type { PaseoAgent } from "@getpaseo/client";
 import { z } from "zod";
 
+const antigravityPersistence = z.object({
+  version: z.literal(1),
+  data: z.object({ conversationId: z.string().min(1) }),
+});
+
+export function persistedNativeIdentity(agent: PaseoAgent) {
+  const persistence = agent.persistence;
+  if (!persistence) return undefined;
+  const provider = persistence.metadata?.provider ?? persistence.provider;
+  if (typeof provider !== "string") return undefined;
+  if (provider === "antigravity") {
+    // Paseo's sessionId is an opaque plugin resume handle for this provider.
+    const parsed = antigravityPersistence.safeParse(persistence.metadata?.pluginProviderPersistence);
+    return parsed.success ? { provider, sessionId: parsed.data.data.conversationId } : undefined;
+  }
+  return persistence.sessionId ? { provider, sessionId: persistence.sessionId } : undefined;
+}
+
 const mirrorPersistence = z.object({ version: z.literal(1),
   data: z.object({ world: z.string(), akuId: z.string() }) });
 

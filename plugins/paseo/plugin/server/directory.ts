@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import type { OwnedSubscription, PaseoAgent, PaseoAgentListResult, PaseoApi } from "@getpaseo/client";
-import { persistedMirrorIdentity } from "./mirror-identity.js";
+import { persistedMirrorIdentity, persistedNativeIdentity } from "./mirror-identity.js";
 import { raceAbort } from "./transport.js";
 
 const FILTER = { includeArchived: true, includeBackground: true };
@@ -30,12 +30,10 @@ export class StaleDirectory extends Error {
 }
 
 function fact(agent: PaseoAgent): Fact {
-  const persistence = agent.persistence;
-  const provider = persistence?.metadata?.provider ?? persistence?.provider;
+  const native = persistedNativeIdentity(agent);
   const mirror = persistedMirrorIdentity(agent);
   return { id: agent.id, archivedAt: agent.archivedAt, updatedAt: agent.updatedAt,
-    ...(typeof provider === "string" && persistence?.sessionId
-      ? { native: { provider, sessionId: persistence.sessionId } } : {}),
+    ...(native ? { native } : {}),
     ...(mirror ? { mirror } : {}),
   };
 }

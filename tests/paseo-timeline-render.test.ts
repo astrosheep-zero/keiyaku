@@ -52,6 +52,24 @@ test("normalizeKeiyakuToolName handles Pi, Claude MCP, and Codex naming while ig
   assert.equal(normalizeKeiyakuToolName("keiyaku_unknown_verb"), null);
 });
 
+test("Antigravity MCP cards unwrap only Keiyaku calls and preserve the native tool result", () => {
+  const card = (ServerName: string, ToolName: string, Arguments: Record<string, string> = {}, output = "worker status") => buildKeiyakuToolCard({
+    type: "tool_call", callId: "step-2", name: "call_mcp_tool", status: "completed", error: null,
+    detail: { type: "unknown", input: { ServerName, ToolName, Arguments }, output },
+  }, "complete");
+  const status = card("keiyaku_tools", "status", { selector: "aku/worker/1234abcd" });
+  assert.equal(status?.verb, "status");
+  assert.equal(status?.copyId, "aku/worker/1234abcd");
+  assert.equal(status?.body, "worker status");
+  const receipt = "spawned aku/worker/1234abcd";
+  const spawn = card("keiyaku_tools", "spawn", { akumaName: "worker", prompt: "Check the patch" }, receipt);
+  assert.equal(spawn?.prompt, "Check the patch");
+  assert.equal(spawn?.body, receipt);
+  assert.equal(card("keiyaku", "debt_add")?.verb, "debt.add");
+  assert.equal(card("square_tools", "status"), null);
+  assert.equal(card("keiyaku_tools", "unknown"), null);
+});
+
 test("keiyakuToolTimelineTransformer projects structuredContent, streaming calls, and errors across providers", () => {
   const nonKeiyaku = keiyakuToolTimelineTransformer.transform({
     item: {

@@ -4,7 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
 import type { attachRpc } from "../shared/attach-rpc.js";
 import { raceAbort, type StatusReader } from "./transport.js";
-import { matchesCanonicalMirror } from "./mirror-identity.js";
+import { matchesCanonicalMirror, persistedNativeIdentity } from "./mirror-identity.js";
 import { StaleDirectory, type DirectoryEvidence, type DirectoryIndex } from "./directory.js";
 
 type Input = z.output<typeof attachRpc.input>;
@@ -70,18 +70,17 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
       return create(world, target.akuId, parent);
     }
     if (caller?.kind !== "external") return skip("caller is not an external host");
-    if (!["codex", "pi", "claude"].includes(caller.integration))
+    if (!["codex", "pi", "claude", "antigravity"].includes(caller.integration))
       return skip(`unsupported caller integration ${caller.integration}`);
-    const matches = (agent: PaseoAgent) =>
-      agent.persistence?.sessionId === caller.id &&
-      (agent.persistence.metadata?.provider ?? agent.persistence.provider) === caller.integration;
     const candidates = evidence.native(caller.integration, caller.id);
     if (candidates.length > 1) return skip(`ambiguous ${caller.integration} session ${caller.id}: multiple parents`);
     const candidate = candidates[0];
     if (!candidate) return skip(`no parent for ${caller.integration} session ${caller.id}`);
     const parent = await fresh(candidate);
     if (parent.archivedAt) return skip(`parent ${parent.id} is archived`);
-    if (!matches(parent)) evidence.changed(`parent ${parent.id} changed native identity`);
+    const native = persistedNativeIdentity(parent);
+    if (native?.provider !== caller.integration || native.sessionId !== caller.id)
+      evidence.changed(`parent ${parent.id} changed native identity`);
     return create(world, target.akuId, parent);
   }
   async function create(world: string, akuId: string, parent: PaseoAgent) {

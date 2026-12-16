@@ -17,6 +17,7 @@ import { deferred, restoreEnvironmentValues } from "./support/process.js";
 
 const identityNames = [
   "PI_SESSION_ID",
+  "ANTIGRAVITY_CONVERSATION_ID",
   "CODEX_THREAD_ID",
   "CLAUDE_CODE_SESSION_ID",
   "CLAUDE_CODE_CHILD_SESSION",
@@ -301,6 +302,21 @@ test("early and late exact suppression survive producer restart and remain Owner
     (await f.cards()).map((card) => card.key),
     [key("aku/early/1234abcd", "report/1")],
   );
+});
+
+test("Antigravity shell observation suppresses only its own conversation's card", async (t) => {
+  const f = await fixture(t);
+  delete process.env.PI_SESSION_ID;
+  process.env.ANTIGRAVITY_CONVERSATION_ID = "8626cb66-f010-4d82-90b9-50e40452f8fd";
+  const owner = harnessOwner({ channel: "antigravity", session: process.env.ANTIGRAVITY_CONVERSATION_ID });
+  assert.ok(await f.ledger.attach({ owner, expectedGeneration: null, routes: [] }));
+  const plugin = await f.activate();
+  const akumaId = "aku/scoped/1234abcd";
+  await f.turn(akumaId, 1, [owner, f.alice]);
+  assert.equal((await f.cards(owner)).length, 1);
+  await plugin.signals!["akuma.outcome-observed"]!({ kind: "akuma.outcome-observed", akumaId, historyId: "turn/1" });
+  assert.equal((await f.cards(owner)).length, 0);
+  assert.equal((await f.cards()).length, 1);
 });
 
 test("overlapping prefix scopes release independently; exact observation survives both releases", async (t) => {

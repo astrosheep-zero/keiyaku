@@ -11,6 +11,8 @@ export const CALLER_ENVIRONMENT_PREFIXES = Object.freeze([
   "KEIYAKU_",
   "SQUARE_",
   "PASEO_",
+  "ANTIGRAVITY_",
+  "AGY_",
   "CLAUDE_CODE_",
   "CODEX_",
   "OPENCODE_",

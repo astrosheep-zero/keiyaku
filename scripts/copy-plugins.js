@@ -1,13 +1,13 @@
 import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-// The built marketplace mirrors the source plugin layout: the four host
+// The built marketplace mirrors the source plugin layout: the host
 // directories and the two marketplace manifests. The shared skills have one
 // source at the repository root and are copied into build/skills and each
 // host that packages its own copy.
-const HOST_DIRECTORIES = ["claude", "codex", "opencode", "pi"];
+const HOST_DIRECTORIES = ["antigravity", "claude", "codex", "opencode", "pi"];
 const MARKETPLACE_MANIFESTS = [".claude-plugin", ".agents"];
-const SKILL_HOSTS = ["claude", "codex", "opencode"];
+const SKILL_HOSTS = ["antigravity", "claude", "codex", "opencode"];
 
 const root = resolve(import.meta.dirname, "..");
 const plugins = resolve(root, "plugins");

@@ -30,7 +30,7 @@ test("install parses one supported harness and --all", () => {
     command: { command: "install", harnesses: ["claude"], output: "json" },
   });
   assert.deepEqual(parseArgv(["install", "--all"]), {
-    command: { command: "install", harnesses: ["codex", "claude", "opencode", "pi"], output: "text" },
+    command: { command: "install", harnesses: ["codex", "claude", "opencode", "pi", "antigravity"], output: "text" },
   });
 });
 
@@ -58,7 +58,7 @@ test("--all records failure and continues in fixed harness order", async () => {
     calls.push([...input.argv]);
     return input.argv[0] === "claude" ? terminal(7, "not configured") : terminal();
   };
-  const result = await installHarnesses(["codex", "claude", "opencode", "pi"], {}, runner);
+  const result = await installHarnesses(["codex", "claude", "opencode", "pi", "antigravity"], {}, runner);
   assert.deepEqual(
     result.results.map((item) => [item.harness, item.status]),
     [
@@ -66,14 +66,16 @@ test("--all records failure and continues in fixed harness order", async () => {
       ["claude", "failed"],
       ["opencode", "installed"],
       ["pi", "installed"],
+      ["antigravity", "installed"],
     ],
   );
   assert.deepEqual(
     calls.map((argv) => argv[0]),
-    ["codex", "codex", "claude", "opencode", "pi"],
+    ["codex", "codex", "claude", "opencode", "pi", "agy"],
   );
   assert.deepEqual(calls[3], ["opencode", "plugin", join(assetsRoot, "opencode"), "--global", "--force"]);
   assert.deepEqual(calls[4], ["pi", "install", "npm:@astrosheep/keiyaku"]);
+  assert.deepEqual(calls[5], ["agy", "plugin", "install", join(assetsRoot, "antigravity")]);
   assert.equal(installOutcome(result), "failed");
   assert.match(renderInstallText(result), /claude failed: claude exited 7: not configured/);
 });

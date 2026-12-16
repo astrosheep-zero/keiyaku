@@ -7,6 +7,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Keis, Repo, World } from "../src/index.js";
 import { bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
@@ -79,6 +80,45 @@ test("packaged stdio server launches from its documented standalone configuratio
   processOnEof.stdin.end();
   assert.equal(await exit, 0);
   assert.equal(stdout, "");
+});
+
+test("Antigravity plugin scopes each stdio request to its own native conversation", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kei-agy-stdio-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = JSON.parse(readFileSync("build/plugins/antigravity/mcp_config.json", "utf8")).mcpServers.tools;
+  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+  const work = mkdirSync(join(root, "work tree"), { recursive: true })!;
+  const roots = [{ uri: pathToFileURL(work).href }];
+  const client = new Client({ name: "test", version: "1" }, { capabilities: { roots: {} } });
+  client.setRequestHandler(ListRootsRequestSchema, () => ({ roots }));
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [resolve(manifest.bin[config.command])], cwd: root, stderr: "pipe",
+    env: { ...isolatedTestEnvironment(process.env, root), CODEX_THREAD_ID: "stale", ...config.env },
+  });
+  await client.connect(transport);
+  t.after(() => client.close());
+  const meta = (id: string) => ({ "antigravity.google/conversation_id": id });
+  const ids = ["8626cb66-f010-4d82-90b9-50e40452f8fd", "3976dc68-aacc-474c-b331-44a4fa818ab0"] as const;
+  const child = await bornLineageAkuma({
+    root: await World.at(work), akumaName: "worker", draw: "abcd1234", createdAt: "2026-08-08T00:00:00.000Z",
+    caller: { kind: "external", integration: "antigravity", id: ids[0] },
+  });
+  await Promise.all(ids.map(async id => {
+    const reply = await client.callTool({ name: "whoami", arguments: {}, _meta: meta(id) });
+    assert.ok((reply.content as { text: string }[])[0]!.text.startsWith(`antigravity:${id} `));
+    const mine = await client.callTool({
+      name: "ls", arguments: { cwd: ".", selector: "aku/*/*", mine: true, lifecycle: "all" }, _meta: meta(id),
+    });
+    assert.equal(mine.isError, false);
+    assert.equal(JSON.stringify(mine.content).includes(child.id), id === ids[0]);
+  }));
+  for (const _meta of [{}, meta("bad")]) {
+    await assert.rejects(client.callTool({ name: "whoami", arguments: {}, _meta }), /Antigravity conversation UUID/u);
+  }
+  roots.push({ uri: pathToFileURL(root).href });
+  const query = { name: "whoami", _meta: meta(ids[0]) };
+  await assert.rejects(client.callTool(query), /absolute cwd/u);
+  assert.equal((await client.callTool({ ...query, arguments: { cwd: work } })).isError, false);
 });
 
 test("packaged stdio fixture cannot reach the launching caller's actor World", async (t) => {

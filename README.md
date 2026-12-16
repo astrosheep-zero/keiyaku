@@ -320,6 +320,15 @@ thinking option id. Spawn with
 npm install -g @astrosheep/keiyaku
 ```
 
+For Antigravity, run `keiyaku install antigravity` with `agy` on `PATH`. This
+installs the shared skills and the `keiyaku_tools` MCP server. Keep
+`keiyaku-mcp` on the host's `PATH` and enable the plugin in Antigravity.
+The MCP `whoami` tool and `keiyaku whoami` in a shell command should both
+show `antigravity:<conversation UUID>`. The plugin reads the conversation UUID
+on every request and uses the current workspace root. Supply an absolute
+`cwd` if Antigravity reports several roots or none. When using Paseo, see the
+[mirror setup](plugins/paseo/README.md) for parent matching.
+
 Pi's shipped extension registers native `keiyaku_*` tools reached through
 codemode, adds a live status entry, and supplies the `/keiyaku` Kanshi overlay.
 It activates codemode at session start and registers no Keiyaku MCP server.
@@ -332,7 +341,7 @@ Node ≥ 22.19. Product law lives in [`docs/`](docs/README.md).
 ## Source builds
 
 Host integration sources live in `plugins/pi`, `plugins/claude`, `plugins/codex`,
-and `plugins/opencode`. Shared skills live in `skills/`; the build copies them
+`plugins/antigravity`, and `plugins/opencode`. Shared skills live in `skills/`; the build copies them
 into each host package so native installations are self-contained. The separate
 `plugins/square` workspace is Keiyaku's internal Square observer, not a coding
 harness plugin. Installation recipes and harness package metadata select the built

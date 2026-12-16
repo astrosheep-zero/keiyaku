@@ -68,7 +68,10 @@ const ID_PATTERN = /\b(?:kei|aku|debt)\/[A-Za-z0-9._/-]+\b/u;
 
 /** Normalize Pi (`keiyaku_spawn`), Claude (`mcp__keiyaku__spawn`), or Codex (`keiyaku.spawn`) names. */
 export function normalizeKeiyakuToolName(rawName: string): string | null {
-  const suffix = stripToolPrefix(rawName, "keiyaku");
+  return keiyakuVerb(stripToolPrefix(rawName, "keiyaku"));
+}
+
+function keiyakuVerb(suffix: string | null): string | null {
   if (!suffix) return null;
   const canonical = suffix.startsWith("debt_") ? `debt.${suffix.slice("debt_".length)}` : suffix;
   return KNOWN_VERBS.has(canonical) ? canonical : null;
@@ -422,10 +425,14 @@ export function buildKeiyakuToolCard(
   item: TimelineToolCallLike,
   phase: "streaming" | "complete",
 ): KeiyakuToolCardData | null {
-  const verb = normalizeKeiyakuToolName(item.name);
+  // Antigravity reports the MCP dispatcher as the tool, with the target inside its arguments.
+  const params = item.detail.type === "unknown" ? asRecord(item.detail.input) : undefined;
+  const dispatched = item.name === "call_mcp_tool";
+  if (dispatched && params?.ServerName !== "keiyaku_tools" && params?.ServerName !== "keiyaku") return null;
+  const verb = dispatched ? keiyakuVerb(asString(params?.ToolName) ?? null) : normalizeKeiyakuToolName(item.name);
   if (verb === null) return null;
 
-  const input = item.detail.type === "unknown" ? asRecord(item.detail.input) : undefined;
+  const input = dispatched ? asRecord(params?.Arguments) : params;
   const envelope = item.detail.type === "unknown" ? extractOutputEnvelope(item.detail.output) : { details: { badges: [], preview: [] } };
   const rawText = envelope.text?.trim();
   const structured = extractStructuredFields(verb, envelope.structured, input);
@@ -476,13 +483,16 @@ export function buildKeiyakuToolCard(
   const subtitle = structured.subtitle ?? inputFields.subtitle;
 
   const rawLines = rawText ? rawText.split(/\r?\n/u).filter((l) => l.trim().length > 0).length : 0;
+  // The dispatcher forwards plain text only. It may be the only receipt carrying a new ID.
+  const textReceipt = dispatched && rawText !== undefined && envelope.structured === undefined;
   const omitShortReceipt =
+    !textReceipt &&
     effectiveStatus !== "failed" &&
     ((verb === "verify" && rows.length > 0 && rawLines <= rows.length + 2) ||
       (verb === "spawn" && prompt !== undefined) ||
       (verb === "debt.add" && rawLines <= 2));
   const bodySource =
-    verb === "bind" && asString(input?.terms)
+    !textReceipt && verb === "bind" && asString(input?.terms)
       ? asString(input?.terms)!
       : omitShortReceipt
         ? undefined

@@ -38,6 +38,11 @@ Guidance and Debt detail remain complete, unclipped text at this edge. Kanshi is
 always text-only. A disconnected caller cannot be promised a late receipt, even
 when an owner has admitted facts that remain available through ordinary reads.
 
+The bundled Antigravity integration uses the host's current workspace for
+omitted or relative invocation directories. It requires one unambiguous local
+root per request. An explicit absolute directory remains usable independently.
+The plugin installation directory supplies no workspace evidence.
+
 ## Invocation and scope
 
 The edge owns literal command usage, input acquisition, and the distinction

@@ -87,9 +87,12 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
   const restore = installAkumaBodyPidReceipt(receipt);
   let operationFailed = true;
   try {
-    for (const [facet, expectedCaller] of [
-      [explicit, { kind: "external", integration: "pi", id: "current-session" }],
-      [acting, actor],
+    const conversation = "8626cb66-f010-4d82-90b9-50e40452f8fd";
+    const antigravity = Keiyaku.for({ cwd: world, environment: { ANTIGRAVITY_CONVERSATION_ID: conversation }, home });
+    for (const [facet, expectedCaller, initiator] of [
+      [explicit, { kind: "external", integration: "pi", id: "current-session" }, "pi:current-session"],
+      [acting, actor, identity.owner],
+      [antigravity, { kind: "external", integration: "antigravity", id: conversation }, `antigravity:${conversation}`],
     ] as const) {
       const spawned = await facet.spawn({ akumaName: "acp-worker", bare: true, prompt: "complete" });
       assert.equal(spawned.kind, "spawned");
@@ -99,8 +102,7 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       assert.deepEqual((await child.status()).birth.caller, expectedCaller);
       const paths = pathsForAkumaId(world, child.id);
       const body = (await readHeart(paths)).latestBody!;
-      assert.equal((await readLatestTurnForBody(paths, body.sequence))?.initiator,
-        facet === explicit ? "pi:current-session" : identity.owner);
+      assert.equal((await readLatestTurnForBody(paths, body.sequence))?.initiator, initiator);
       const mine = await facet.ls({ selector: "aku/*/*", mine: true, lifecycle: "all" });
       assert.equal(mine.kind, "akuma-catalogue");
       if (mine.kind !== "akuma-catalogue") assert.fail("expected Akuma list");

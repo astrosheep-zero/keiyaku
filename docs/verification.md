@@ -176,8 +176,8 @@ its owned ledger; nested runners create their own root instead of reusing a
 parent's. Unrelated ambient
 environment continues to pass through, including network proxy configuration and
 neutral fixture inputs. The reserved caller environment does not: Keiyaku
-configuration and identity, Square, Paseo, Codex, OpenCode, Pi, and Claude native
-host sessions including OAuth and session material, and the exact Claude host
+configuration and identity, Square, Paseo, Antigravity, Codex, OpenCode, Pi,
+and Claude native host sessions including OAuth and session material, and the exact Claude host
 marker are removed before the fixture home and owned Square ledger are installed,
 including Windows key-case variants. Only documented test selectors survive that
 removal.
