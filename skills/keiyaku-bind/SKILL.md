@@ -41,14 +41,24 @@ without each making the decision.
   invariants. If the seam cannot be fixed up front, keep both sides in one
   `kei` or establish it in a prerequisite `kei`.
 
-**Does one delivery depend on another?**
+**Where should the changes land, and in what order?**
 
-- **Landing order — `after`.** Work can start immediately; placement waits for
-  the prerequisite to be accepted. Ready dependents land automatically. `after`
-  does not supply the prerequisite's code.
-- **Code dependency — target another `kei`.** Start from its committed `HEAD`
-  and land into its worktree rather than the final branch. The destination must
-  remain active. This does not impose an `after` relationship.
+- **Landing order - `after`.** Work can start now; placement waits for the
+  prerequisite to be accepted. Ready dependents land automatically. This
+  orders placement without supplying code.
+- **Shared starting point - `--target kei/...`.** If B needs A's unlanded
+  code, target A. B starts from the committed `HEAD` of A's appointed
+  worktree and lands back into it. A must stay active. Targeting does not
+  imply `after`.
+- **Combined delivery - same target, different reason.** For example, a
+  board and a receipt can each be accepted separately, yet still need to
+  agree on how they present the same failed check. Both can target one
+  active Contract for that combined outcome and work in parallel. After
+  both land, its holder can run the case through both views, fix the
+  combined change, and put it through that Contract's own delivery and
+  gates. A child landing changes the destination worktree, not the
+  destination's terms, candidate, testimony, or acceptance. Nothing keeps
+  the destination open for its children automatically.
 
 **Other binding options**
 
