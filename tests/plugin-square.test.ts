@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import test, { type TestContext } from "node:test";
-import { DeliveryLedger, deliveryKeyEqual, harnessOwner, isCardPresentation } from "@astrosheep/square";
+import { DeliveryLedger, akumaDeliveryOwner, deliveryKeyEqual, harnessOwner, isCardPresentation } from "@astrosheep/square";
 import "./support/local-public-package.js";
 import { World } from "../src/world.js";
 import { moveAlias } from "../src/alias/index.js";
@@ -627,6 +627,53 @@ test("unknown and deleted sessions remain undeliverable without registration", a
   assert.equal(await f.ledger.session(unknown), undefined);
   assert.equal((await f.ledger.session(f.bob))?.state, "deleted");
   assert.deepEqual(await f.cards(), []);
+});
+
+test("confirmed retirement deletes only the addressed actor owner and is idempotent", async (t) => {
+  const f = await fixture(t);
+  const id = "aku/retire/1234abcd";
+  const sibling = "aku/retire/8765abcd";
+  const owner = akumaDeliveryOwner({ world: f.root, akuId: id });
+  const other = akumaDeliveryOwner({ world: f.root, akuId: sibling });
+  for (const target of [owner, other]) {
+    assert.ok(await f.ledger.attach({ owner: target, expectedGeneration: null, routes: [] }));
+  }
+  await f.plugin.signals!["akuma.retired"]!({ kind: "akuma.retired", akumaId: id });
+  assert.equal((await f.ledger.session(owner))?.state, "deleted");
+  for (const retained of [other, f.alice, f.bob]) {
+    assert.equal((await f.ledger.session(retained))?.state, "attached");
+  }
+  await f.plugin.signals!["akuma.retired"]!({ kind: "akuma.retired", akumaId: id });
+  assert.equal((await f.ledger.session(owner))?.state, "deleted");
+  assert.equal((await f.ledger.session(other))?.state, "attached");
+});
+
+test("retirement is fenced by the generation it observed, not a later replacement", async (t) => {
+  const f = await fixture(t);
+  const id = "aku/fence/1234abcd";
+  const owner = akumaDeliveryOwner({ world: f.root, akuId: id });
+  const original = await f.ledger.attach({ owner, expectedGeneration: null, routes: [] });
+  assert.ok(original);
+  const session = DeliveryLedger.prototype.session;
+  let rotated: string | undefined;
+  t.mock.method(
+    DeliveryLedger.prototype,
+    "session",
+    async function (this: DeliveryLedger, ...args: Parameters<DeliveryLedger["session"]>) {
+      const observed = await session.apply(this, args);
+      if (args[0] === owner && observed?.generation === original.generation) {
+        const next = await f.ledger.attach({ owner, expectedGeneration: original.generation, routes: [] });
+        assert.ok(next);
+        rotated = next.generation;
+      }
+      return observed;
+    },
+  );
+  await f.plugin.signals!["akuma.retired"]!({ kind: "akuma.retired", akumaId: id });
+  assert.ok(rotated && rotated !== original.generation);
+  const current = await f.ledger.session(owner);
+  assert.equal(current?.generation, rotated);
+  assert.equal(current?.state, "attached");
 });
 
 test("native non-Codex push honors prefix release and accepted custody cannot be recalled", async (t) => {

@@ -1,13 +1,9 @@
 import { stat } from "node:fs/promises";
-import * as square from "@astrosheep/square";
-import { DeliveryLedger, deliveryLedgerLocation, harnessOwner, requireOwner, postAndDispatch, dispatchEligibleCards, } from "@astrosheep/square";
+import { DeliveryLedger, deliveryLedgerLocation, harnessOwner, requireOwner, postAndDispatch, dispatchEligibleCards, akumaDeliveryOwner, } from "@astrosheep/square";
 const TURN_HISTORY = /^turn\/[1-9]\d*$/u;
 const WAIT_TTL_MS = 5 * 60_000;
 const WAIT_RENEW_MS = 2 * 60_000;
-const { akumaDeliveryOwner } = square;
 async function retireDeliveryOwner(world, akuId, location, signal) {
-    if (typeof akumaDeliveryOwner !== "function")
-        return;
     const owner = akumaDeliveryOwner({ world, akuId });
     try {
         await stat(location);

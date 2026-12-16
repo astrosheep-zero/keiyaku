@@ -21,6 +21,6 @@
     "@astrosheep/keiyaku": "^4.6.40"
   },
   "dependencies": {
-    "@astrosheep/square": "^0.5.3"
+    "@astrosheep/square": "^0.7.2"
   }
 }

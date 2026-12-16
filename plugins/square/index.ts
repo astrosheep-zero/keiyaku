@@ -1,5 +1,4 @@
 import { stat } from "node:fs/promises";
-import * as square from "@astrosheep/square";
 import {
   DeliveryLedger,
   deliveryLedgerLocation,
@@ -7,6 +6,7 @@ import {
   requireOwner,
   postAndDispatch,
   dispatchEligibleCards,
+  akumaDeliveryOwner,
   type CardPresentation,
   type HandoffResult,
   type Owner,
@@ -17,12 +17,7 @@ const TURN_HISTORY = /^turn\/[1-9]\d*$/u;
 const WAIT_TTL_MS = 5 * 60_000;
 const WAIT_RENEW_MS = 2 * 60_000;
 
-const { akumaDeliveryOwner } = square as typeof square & {
-  akumaDeliveryOwner?: (actor: Readonly<{ world: string; akuId: string }>) => Owner;
-};
-
 async function retireDeliveryOwner(world: string, akuId: string, location: string, signal?: AbortSignal): Promise<void> {
-  if (typeof akumaDeliveryOwner !== "function") return;
   const owner = akumaDeliveryOwner({ world, akuId });
   try {
     await stat(location);
