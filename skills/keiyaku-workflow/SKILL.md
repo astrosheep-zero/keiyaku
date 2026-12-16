@@ -35,12 +35,11 @@ candidate under review.
 - **Automatic placement:** whichever of `deliver`, satisfied `review`, or post-delivery `verify` satisfies the last
   gate and `after` prerequisite lands the candidate, retiring the worktree, settling bound `Debts`, and cascading
   ready `after` dependents.
-- **Target movement:** do not rebase, re-`deliver`, or re-`verify` just because the target moved; Keiyaku
-  re-integrates clean movement automatically, and both `review` and default (`optimistic`) `verify` evidence stay
-  valid while the diff is unchanged. Act only if the receipt reports a merge conflict (run
-  `deliver --materialize-conflict --include-dirty` in the appointed worktree to preserve edits and project the
-  conflict, resolve it, then `deliver --include-dirty`) or `⧗ awaiting verification ...` (under `strict`
-  verification mode, unverified checks, or a changed diff: run a fresh `verify` directly).
+- **Target movement:** by default, Keiyaku handles clean merges against the latest target at placement.
+  `review` and default (`optimistic`) `verify` evidence stay valid while the diff is unchanged.
+  - Merge conflict: run `deliver --materialize-conflict --include-dirty` in the appointed worktree to preserve
+    edits and project the conflict, resolve it, then `deliver --include-dirty`.
+  - `⧗ awaiting verification ...` (`strict` mode, unverified checks, or changed diff): run a fresh `verify` directly.
 
 ## 3. Commissioning And Next Moves
 

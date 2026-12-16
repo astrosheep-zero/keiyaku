@@ -22,8 +22,8 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
   kills workers. Pass `--duration 0ms` for a non-blocking snapshot across multiple selectors (since `status` takes one).
 - **One input's text answer:** `tell --wait [<duration>]` bounds that exact input's observation; worker-wide
   completion is a separate `wait`, which for a `kei/...` member means the next journal change or terminal state.
-- **Interrupting `tell`:** `tell` queues steering without blocking; interrupt only when the worker is on the wrong
-  track and must yield its current attempt.
+- **Interrupting `tell`:** ordinary `tell` steers without interrupting the worker. `--interrupt` preempts the
+  current attempt and may abort commands already running.
 
 ## 2. Commissioning Context
 

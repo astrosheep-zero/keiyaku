@@ -30,7 +30,7 @@ Keiyaku has three pillars that work alone or together:
 - Splitting acceptance boundaries and authoring a `Contract`: `keiyaku-bind`
 - Running a `Contract`'s fulfillment loop (`deliver`, `verify`, `review`): `keiyaku-workflow`
 - Spawning, aliasing, steering, and waiting on `Akumas`: `keiyaku-akuma`
-- Supervising multiple active `Contracts` and `Akumas` in parallel: `keiyaku-babysit`
+- Planning or managing parallel work across multiple `Akumas` or `Contracts`: `keiyaku-babysit`
 
 Get exact command or tool syntax from CLI `--help` or the exposed tool
 descriptions.
