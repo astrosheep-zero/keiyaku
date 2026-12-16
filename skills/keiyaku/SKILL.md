@@ -15,14 +15,14 @@ Keiyaku has three pillars that work alone or together:
 - **`Debt` (`keiyaku-debt`):** confirmed unresolved work and its dependencies.
   Does **not** require a closed design — record a `Debt` as soon as a problem or
   prerequisite is confirmed, even while the solution is still open.
-- **`Contract` (`kei`):** one independently acceptable delivery whose objective,
-  design, and acceptance boundary are already closed, owned by **one and only
-  one holder** (you by default, or one `Akuma` handed the whole `Contract` loop). If
-  the design is not closed yet, investigate the codebase yourself or send an
-  `Akuma` to settle the approach before binding. Complex `kei`s divide their
-  execution into **`Arcs`** (chapters inside that one acceptance boundary).
-- **`Akuma` (`keiyaku-akuma`):** delegated workers addressed by `@alias` or
-  `AkuId` across parallel lanes.
+- **`Contract` (`kei`):** one independently acceptable delivery with **one holder**
+  (you unless you delegate the whole loop to one Akuma). Bind when the objective,
+  design, and acceptance boundary are clear enough to implement and judge.
+  Expect to learn more as you build. Revising active terms with `amend` is
+  ordinary work, not a sign that binding failed. Use `Arcs` for chapters of
+  one delivery.
+- **`Akuma` (`keiyaku-akuma`):** delegate work to Akumas and address them by
+  `@alias` or `AkuId`.
 
 ## Which Skill To Read
 

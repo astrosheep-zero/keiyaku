@@ -16,9 +16,14 @@ description: >-
   the active lanes, their holders, pending decisions, and what to escalate. Tell holders who now coordinates
   them and confirm the handoff. Each `kei` still has one holder.
 
+Connect Akumas whose decisions affect each other, even across disjoint files. A shared fact,
+open question, or behavior is a reason to introduce them; a shared project alone is not.
+Let them compare evidence directly. If a new dependency surfaces, connect the relevant Akumas
+rather than relaying every exchange or asking everyone to follow the whole team.
+
 ## 2. Match Capacity to the Bottleneck
 
-- **Direct holder review:** review a worker's small, clear diff yourself to skip startup and handoff costs.
+- **Direct holder review:** review an Akuma's small, clear diff yourself to skip startup and handoff costs.
   Large diffs can crowd out supervision; an independent reviewer can catch shared design blind spots.
 - **Shared `@reviewer`:** reuse one reviewer at the repo root across related `kei`s to catch cross-lane drift.
   Pass each `kei` ID and worktree path via `tell`. Rotate when context bloats; add reviewers when lanes queue.
@@ -26,15 +31,15 @@ description: >-
   Reuse the same reviewer across rework rounds.
 - **Expensive checks:** if the machine can run only two heavy `verify` jobs at once, queue just those jobs.
   Keep independent implementation and review moving. For a shared queue, give one coordinator the ready
-  candidates and have workers report starts and finishes. A `wait` timeout does not free a slot.
+  candidates and have Akumas report starts and finishes. A `wait` timeout does not free a slot.
 
 ## 3. Catch Missed Handoffs
 
 1. **Scan `kanshi` before waiting.** Look for ready work with nobody advancing it: a delivered candidate
    awaiting review, a candidate ready for `verify` but missing from the queue, or a reviewer who returned analysis
    without recording a verdict. Check `status` or `history` and route the handoff to its owner.
-2. **Wait across lanes.** Include in-flight worker aliases and delegated `kei/...` IDs in one `wait`.
+2. **Wait across lanes.** Include active Akuma aliases and delegated `kei/...` IDs in one `wait`.
    Act on the waking lane immediately, then wait on the remaining work. When doing your own work,
    use notifications and rescan the board when you return.
-3. **Silent or wedged worker:** check `history <aku>` for progress before intervening. Steer with `tell`, or
+3. **Silent or wedged Akuma:** check `history <aku>` for progress before intervening. Steer with `tell`, or
    `kill` and spawn a replacement under the same `@alias`.

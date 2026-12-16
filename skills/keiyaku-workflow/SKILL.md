@@ -19,7 +19,7 @@ candidate under review.
   `Reviewer` tasks never transfers or splits holder ownership.
 - **`Deliverer`:** builds the change in the appointed worktree and tenders it with `deliver`.
 - **`Reviewer`:** judges the candidate against the `Contract` terms and records `satisfied` or `unsatisfied` with
-  `review`; the holder may review a worker's delivery directly.
+  `review`; the holder may review an Akuma's delivery directly.
 
 ## 2. Lifecycle And Evidence
 
@@ -44,7 +44,7 @@ candidate under review.
 ## 3. Commissioning And Next Moves
 
 Each appointed worktree already contains read-only `.keiyaku/KEIYAKU.md` (admitted terms and current `Arc`) plus
-seat skills (`keiyaku-onboarding`, `keiyaku-deliver`, `keiyaku-review`), so workers spawned inside the worktree do
+seat skills (`keiyaku-onboarding`, `keiyaku-deliver`, `keiyaku-review`), so Akumas spawned inside the worktree do
 not need the full `Contract` pasted into their prompt; a shared `@reviewer` at the repo root cannot see worktree
 seat skills and reads terms via `show` or the worktree path.
 
@@ -63,13 +63,16 @@ Then:
 
 - **Unmet gates or review findings:** steer `@deliverer` with `tell`, observe its settlement with
   `wait @deliverer --duration <duration>`, or open the next `arc`.
-- **When parallel changes meet:** inspect both implementations together, even if Git merges them cleanly.
-  Trace the same case through both. If two lanes decide the same thing, or one discards information the
-  other reconstructs, check whether a real external constraint requires it. Revisit the terms you wrote
-  before asking a worker to patch around them. When a worker challenges a clear term, check what it
-  protects and who depends on it. Explain why it must stand or revise it before the affected work lands.
-- **Resolve the mismatch:** decide which side owns the rule and what the other can delete. Coordinate
-  through each affected holder. Use `tell` for work within the terms; have the holder `amend` any active
-  terms that must change within the same objective and acceptance boundary. Give the reviewer both code
-  locations and the case that exposed the mismatch.
-- **Objective or acceptance boundary changes:** `abandon` and `bind` a new `kei`.
+- **As soon as related implementations take shape**, trace one case through them together, even across
+  different files. If one side reconstructs a fact the other discarded, or both decide the same rule,
+  find out why. Agree on who owns the fact and what can be removed before more code depends on it.
+- **Revisit your own terms.** When evidence challenges a constraint, check what it protects. Use `tell`
+  for changes within the terms. Where the design must change, have each affected holder `amend` active
+  terms now, including the parent's if needed. Don't wait for rejection or weaken a check to get a pass.
+  If the objective or acceptance boundary changes, `abandon` and `bind` a new `kei`.
+- **For a combined delivery**, keep the parent active until the intended children land. Hold off on
+  parent delivery: nothing waits for children automatically. Landing changes the destination worktree,
+  not the parent's terms, candidate, or testimony. Inspect the full change from the parent's starting
+  point. Preserve the outcomes, not the split: simplify across accepted parts in the parent worktree.
+  Run the parent's own `verify` and have the complete result reviewed against its terms. Give the reviewer
+  the shared case and both code paths. Child receipts cannot stand in for either check.

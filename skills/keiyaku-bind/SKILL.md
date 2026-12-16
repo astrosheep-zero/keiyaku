@@ -25,13 +25,17 @@ facts, applies the rules, and transforms the data? Decide what to reuse,
 replace, or remove. Two views of the same decision can present it differently
 without each making the decision.
 
-**What can be accepted independently?**
+**What still needs judging after the parts pass?**
 
-- Separate `kei`s for independently acceptable outcomes. Each has its own
-  delivery, integration, and gate lifecycle. Shared workers, verification
-  commands, or overlapping `Regions` do not justify combining outcomes.
-- Use `Arcs` for chapters of one indivisible outcome. Each chapter can be
-  commissioned separately without creating another acceptance boundary.
+- **Nothing together:** bind independent `kei`s directly to their destination.
+  Shared Akumas, checks, or files alone do not call for a parent.
+- **A combined outcome:** if each part stands on its own but the whole has a
+  promise neither part can prove, bind that outcome first. Target the parts
+  at this active parent with `--target kei/...`. Plan the integration edits in
+  its Design and Region, state the shared rule in Criteria, and select both
+  `verified` and `reviewed` for the combined change.
+- **Only the whole makes sense:** use one `kei` with separately commissioned
+  `Arcs`, not separate acceptance boundaries.
 
 **What must be agreed before work can proceed in parallel?**
 
@@ -52,15 +56,11 @@ without each making the decision.
   code, target A. B starts from the committed `HEAD` of A's appointed
   worktree and lands back into it. A must stay active. Targeting does not
   imply `after`.
-- **Combined delivery - same target, different reason.** For example, a
-  board and a receipt can each be accepted separately, yet still need to
-  agree on how they present the same failed check. Both can target one
-  active Contract for that combined outcome and work in parallel. After
-  both land, its holder can run the case through both views, fix the
-  combined change, and put it through that Contract's own delivery and
-  gates. A child landing changes the destination worktree, not the
-  destination's terms, candidate, testimony, or acceptance. Nothing keeps
-  the destination open for its children automatically.
+- **Combined delivery:** `@aki` holds the parent Contract to kill the Chewing
+  Gum Devil without civilian casualties. Both child Contracts target it:
+  `@power` rescues the civilians trapped in the gum, and `@denji` kills the
+  Devil. Before accepting the parent, `@aki` confirms the Devil is dead and
+  every civilian made it out safely.
 
 **Other binding options**
 
@@ -104,7 +104,7 @@ without it. Distinguish the required outcome from the chosen approach.>
   say which fields a client reads and what can change. If the aim is only to
   avoid unrelated edits, say so in the commission. Leave private choices open
   unless the outcome depends on them. A rationale explains a binding term;
-  it does not authorize a worker to waive it.
+  it does not authorize an Akuma to waive it.
 - **Structure scales with the change:** a small change needs one tight paragraph
   naming the exact files and functions, their inputs and outputs, and the edge
   cases. A cross-module, stateful, or algorithmic change adds only the
