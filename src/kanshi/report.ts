@@ -78,6 +78,7 @@ export type ContractBoardSection = Readonly<{ warnings?: readonly string[] }> &
         counts: ContractBoardCounts;
         skipped?: number;
         dispatchUnavailable?: true;
+        dispatchPartial?: number;
       }>
   );
 export type DebtKanshiRow = DebtSummary & Readonly<{ disposition: "ready" | "blocked"; contract?: Association }>;

@@ -9,10 +9,12 @@ import { moveAlias, readAliases } from "../src/alias/index.js";
 import { parseAkumaId, type AkumaId } from "../src/akuma/identity.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
 import { contractId } from "../src/core/facts/types.js";
-import { observeDispatchAssociations, publishDispatch, readDispatch, readDispatches } from "../src/dispatch/index.js";
+import { observeDispatchAssociations, observeDispatchesAt, publishDispatch, readDispatch, readDispatches } from "../src/dispatch/index.js";
+import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
 
 import { isolateUserHome } from "./support/user-home.js";
 import {
+  GIT_FORMAT_BYTES,
   GIT_REF,
   readGitPaths,
   repositoryAt,
@@ -168,21 +170,94 @@ const ASSOCIATION_IDS = [
   parseAkumaId("aku/worker/00000003").id,
 ] as const;
 
-test("complete Dispatch reads reject an unrelated obsolete fact", async () => {
+function completeObservation(repository: GitRepository) {
+  return withGitDecodeChannel(repository, (channel) => withGitReadObservation(repository, channel, observeDispatchesAt));
+}
+
+test("complete observation retains canonical Dispatches while strict reads and writes refuse bad slots", async () => {
   const raw = makeGitRepository();
   const repository = await repositoryAt(raw.path);
   const owner = contractId("kei/strict-members");
-  assert.equal(
-    (await publishDispatch({ repository, akumaId: ASSOCIATION_IDS[0], contractId: owner })).kind,
-    "dispatched",
-  );
-  const unrelated = ASSOCIATION_IDS[1];
+  const [first, obsolete, last] = ASSOCIATION_IDS;
+  const missing = parseAkumaId("aku/worker/00000004").id;
+  const wrong = parseAkumaId("aku/worker/00000005").id;
+  assert.equal((await publishDispatch({ repository, akumaId: last, contractId: owner })).kind, "dispatched");
   await overwriteDispatchFact(
     repository,
-    unrelated,
-    `${JSON.stringify({ akuId: unrelated, contractId: "kei/unrelated", dispatchedAt: "2026-08-09T00:00:00.000Z" })}\n`,
+    obsolete,
+    `${JSON.stringify({ akuId: obsolete, contractId: "kei/unrelated", dispatchedAt: "2026-08-09T00:00:00.000Z" })}\n`,
   );
+  assert.equal((await publishDispatch({ repository, akumaId: first, contractId: owner })).kind, "dispatched");
+  await overwriteDispatchFact(repository, wrong, "replaced blob\n");
+  const wrongOid = raw.run(["rev-parse", `${GIT_REF}:${dispatchPathFor(wrong)}`]).trim();
+  const treeOid = raw.run(["mktree"], "").trim();
+  const snapshot = await readGitPaths(repository, []);
+  const missingOid = raw.run(["hash-object", "--stdin"], "not written\n").trim();
+  const leaves = raw.run(["ls-tree", "-z", `${GIT_REF}:dispatch`]);
+  const dispatchTree = raw.run(["mktree", "--missing", "-z"],
+    `${leaves}100644 blob ${missingOid}\t${dispatchPathFor(missing).slice("dispatch/".length)}\0`,
+  ).trim();
+  const root = raw.run(["ls-tree", "-z", GIT_REF]).split("\0").filter((entry) => entry && !entry.endsWith("\tdispatch"));
+  const tree = raw.run(["mktree", "-z"], [...root, `040000 tree ${dispatchTree}\tdispatch`, ""].join("\0")).trim();
+  const commit = await writeStateCommit({ repository, tree, parent: snapshot.commit });
+  assert.equal((await updateRefsAtomically(repository, [{ ref: GIT_REF, newOid: commit, expectedOid: snapshot.commit }])).kind, "published");
+  raw.run(["replace", "-f", wrongOid, treeOid]);
+
+  const complete = await completeObservation(repository);
+  assert.deepEqual(complete.facts.map(({ akumaId }) => akumaId), [first, last]);
+  assert.equal(complete.partial?.count, 3);
+  assert.equal(complete.partial?.category, "authority-corruption");
+  assert.deepEqual(await completeObservation(repository), complete);
+  const bad = [
+    [obsolete, "invalid fields"],
+    [missing, "missing Dispatch Git object"],
+    [wrong, "not a blob"],
+  ] as const;
+  const earliest = [...bad].sort(([left], [right]) => dispatchPathFor(left).localeCompare(dispatchPathFor(right)))[0]!;
+  assert.ok(complete.partial?.diagnostic.includes(dispatchPathFor(earliest[0])));
+  assert.ok(complete.partial?.diagnostic.includes(earliest[1]));
+  const targeted = await observeDispatchAssociations(repository, [first, ...bad.map(([id]) => id), last]);
+  for (const [id, reason] of bad) {
+    const corrupt = (error: unknown) => isKeiyakuError(error, "authority-corruption") && error.message.includes(reason);
+    await assert.rejects(readDispatch(repository, id), corrupt);
+    await assert.rejects(publishDispatch({ repository, akumaId: id, contractId: owner }), corrupt);
+    const failed = targeted.get(id);
+    assert.ok(failed?.kind === "failed" && failed.diagnostic.includes(reason));
+  }
+  assert.deepEqual(targeted.get(last), { kind: "associated", contractId: owner });
   await assert.rejects(readDispatches(repository), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
+});
+
+test("a Dispatch directory occupying a slot counts once, empty or populated", async () => {
+  const raw = makeGitRepository();
+  const repository = await repositoryAt(raw.path);
+  const [emptySlot, absent, populatedSlot] = ASSOCIATION_IDS;
+  const owner = contractId("kei/tree-occupied");
+  const timestamp = "2026-08-09T00:00:00.000Z";
+  const empty = raw.run(["mktree"], "").trim();
+  const blob = await writeBlob(repository, "not Dispatch\n");
+  const populated = raw.run(["mktree"], `100644 blob ${blob}\tfirst.json\n100644 blob ${blob}\tsecond.json\n`).trim();
+  const dispatch = raw.run(["mktree"], [
+    `040000 tree ${empty}\t${dispatchPathFor(emptySlot).slice("dispatch/".length)}\n`,
+    `040000 tree ${populated}\t${dispatchPathFor(populatedSlot).slice("dispatch/".length)}\n`,
+  ].join("")).trim();
+  const format = await writeBlob(repository, GIT_FORMAT_BYTES);
+  const meta = raw.run(["mktree"], `100644 blob ${format}\tformat.json\n`).trim();
+  const tree = raw.run(["mktree"], `040000 tree ${dispatch}\tdispatch\n040000 tree ${meta}\tmeta\n`).trim();
+  const commit = await writeStateCommit({ repository, tree, parent: null, at: timestamp });
+  assert.equal((await updateRefsAtomically(repository, [{ ref: GIT_REF, newOid: commit, expectedOid: null }])).kind, "published");
+
+  const complete = await completeObservation(repository);
+  assert.deepEqual(complete.facts, []);
+  assert.equal(complete.partial?.count, 2);
+  assert.match(complete.partial!.diagnostic, /Dispatch path is not a blob/u);
+  const corrupt = (error: unknown) => isKeiyakuError(error, "authority-corruption") && error.message.includes(dispatchPathFor(emptySlot));
+  await assert.rejects(readDispatch(repository, emptySlot), corrupt);
+  await assert.rejects(publishDispatch({ repository, akumaId: emptySlot, contractId: owner }), corrupt);
+  await assert.rejects(readDispatches(repository), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
+  const selected = await observeDispatchAssociations(repository, [emptySlot, absent]);
+  assert.equal(selected.get(emptySlot)?.kind, "failed");
+  assert.deepEqual(selected.get(absent), { kind: "none" });
 });
 
 test("a selected association read answers every requested identity from one targeted observation", async () => {

@@ -7,6 +7,7 @@ import type { ContractCatalogue } from "../protocol/read/status.js";
 import type { Settings } from "../settings.js";
 import type { DebtId } from "../debt/identity.js";
 import type { AkumaId } from "../akuma/identity.js";
+import type { DispatchPartial } from "../dispatch/index.js";
 
 /** Public gate words remain ordinary strings; private policy interprets them. */
 export type { Gate } from "../core/facts/types.js";
@@ -72,11 +73,13 @@ export type ContractHistory =
       omitted?: number;
       lowestRetainedSequence?: number;
       highestSequence?: number;
-      dispatches?: Readonly<{
-        kind: "unavailable";
-        category: "authority-corruption" | "internal";
-        diagnostic: string;
-      }>;
+      dispatches?:
+        | DispatchPartial
+        | Readonly<{
+            kind: "unavailable";
+            category: "authority-corruption" | "internal";
+            diagnostic: string;
+          }>;
     }>
   | Readonly<{ kind: "contract-exact"; contractId: ContractId; event: ContractJournalRow }>
   | Readonly<{ kind: "contract-unknown-history"; contractId: ContractId }>

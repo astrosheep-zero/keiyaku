@@ -183,10 +183,10 @@ export function renderContractHistory(
     }
     lines.push(`${clock(event)} ${event.kind === "dispatch" ? "" : `${event.id} `}${eventLine(event)}`);
   }
-  if (history.dispatches !== undefined)
-    lines.push(
-      "",
-      `! Dispatch history unavailable · ${history.dispatches.category} · ${safeText(history.dispatches.diagnostic)}`,
-    );
+  if (history.dispatches !== undefined) {
+    const { kind, category, diagnostic } = history.dispatches;
+    const omitted = kind === "partial" ? ` · ${history.dispatches.count} skipped` : "";
+    lines.push("", `! Dispatch history ${kind}${omitted} · ${category} · ${safeText(diagnostic)}`);
+  }
   return lines.join("\n");
 }

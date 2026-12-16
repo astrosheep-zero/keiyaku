@@ -148,8 +148,9 @@ foregrounds overlapping outstanding conditions rather than repeating lifecycle
 labels, and counts observed membership in place. Partial coverage is explicit.
 Its marks distinguish current negative evidence, known prerequisite blockers,
 and waiting for gate evidence in that order without claiming placement. Before
-delivery the mark instead distinguishes known Dispatch links from none or an
-unavailable observation. Delivered candidates present the elapsed age of their
+delivery the mark instead distinguishes a proved Dispatch link, proved absence,
+and unknown association. A proved link keeps its mark under partial coverage;
+partial and unavailable coverage remain distinguishable beside the rows. Delivered candidates present the elapsed age of their
 current recorded delivery against the report observation time, with future
 sources read as now; undelivered rows present no age. Aliases supplement full
 identities in typed results and may stand in for them in this compact view.
@@ -207,9 +208,9 @@ completion does not establish a candidate.
 
 Roster, world-status, and debt rows state each fact once in words. Native pending
 input coordinates take precedence over a catalogue count of the same evidence.
-A Contract association prints as the bare Contract id inline; a free row states no
-association at all; the association carries a parenthetical only when the read
-established a reason a person can act on. Thin roster rows may omit redundant ages; a current Turn's elapsed time and
+A proved Contract association prints as the bare Contract identity inline.
+Unmatched roster rows under partial Dispatch coverage are not reported as free;
+the bounded coverage diagnostic explains the uncertainty once for the section. Thin roster rows may omit redundant ages; a current Turn's elapsed time and
 its worker activity age answer different questions even when they round alike. Activity previews keep observed source
 punctuation and never rewrite what an Akuma said. The aperture for previews of
 raw content is fixed in source lines and whole graphemes, independent of
@@ -278,7 +279,8 @@ implies current lifecycle from the slice. An amendment row names the event and
 any retained retarget, not inferred changes to the terms. An exact Contract
 read presents the complete retained historical record, including amended terms
 and authored payloads, without terminal clipping or substitution by current
-guidance. Unavailable Dispatch enrichment stays beside readable page rows.
+guidance. Partial Dispatch enrichment keeps proved events, and its coverage
+loss is distinguished from unavailable enrichment beside readable page rows.
 Status consumes the same completion judgment as wait,
 including outstanding input on a sleeping Akuma. Execution elapsed time requires an observed Turn opening; observation
 duration belongs to the wait, not to its worker. Activity omits wall-clock

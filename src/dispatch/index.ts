@@ -16,8 +16,6 @@ import {
   GIT_FORMAT_BYTES,
   GIT_FORMAT_PATH,
   GIT_REF,
-  readBlob,
-  readGitPaths,
   updateGitTree,
   updateRefsAtomically,
   writeBlob,
@@ -26,11 +24,13 @@ import {
   type TreeChange,
 } from "../git/repository.js";
 import type { GitRepository } from "../git/process.js";
+import type { TreeEntry } from "../git/tree.js";
 import {
   readRef,
   withGitDecodeChannel,
   withGitReadObservation,
   withGitTargetedReadObservation,
+  type GitObjectResult,
   type GitReadObservation,
 } from "../git/read-observation.js";
 import { NO_DISPATCH_ASSOCIATION, type DispatchAssociation } from "../akuma/dispatch-association.js";
@@ -114,44 +114,84 @@ function decode(path: string, bytes: Uint8Array): Dispatch {
   return dispatch;
 }
 
-async function dispatchFromSnapshot(
-  repository: GitRepository,
-  snapshot: GitSnapshot,
-  akumaId: AkumaId,
-): Promise<Dispatch | null> {
-  const path = pathFor(akumaId);
-  const entry = snapshot.paths.get(path);
-  if (entry === undefined) return null;
+function assertDispatchRoot(paths: GitSnapshot["paths"]): void {
+  const root = paths.get(DISPATCH_ROOT);
+  if (root !== undefined && root.type !== "tree") corruption(`Dispatch authority root is not a tree: ${DISPATCH_ROOT}`);
+}
+
+function readObjectsAt(observation: GitReadObservation, entries: Iterable<TreeEntry | undefined>) {
+  observation.repository.signal?.throwIfAborted();
+  return observation.readObjects(Array.from(entries).flatMap((entry) => (entry?.type === "blob" ? [entry.oid] : [])));
+}
+
+function dispatchAt(path: string, entry: TreeEntry, objects: ReadonlyMap<string, GitObjectResult>): Dispatch {
+  if (!path.endsWith(DISPATCH_SUFFIX)) corruption(`unexpected Dispatch authority path: ${path}`);
   if (entry.type !== "blob") corruption(`Dispatch path is not a blob: ${path}`);
-  return decode(path, await readBlob(repository, entry.oid));
+  const object = objects.get(entry.oid)!;
+  if (object.kind === "missing") corruption(`missing Dispatch Git object: ${path}`);
+  if (object.type !== "blob") corruption(`Dispatch Git object is ${object.type}, not a blob: ${path}`);
+  return decode(path, object.bytes);
+}
+
+function readDispatchSlot(repository: GitRepository, path: string) {
+  return withGitDecodeChannel(repository, (channel) =>
+    withGitTargetedReadObservation(repository, channel, { paths: [path] }, async (observation) => {
+      const { snapshot } = observation;
+      assertDispatchRoot(snapshot.paths);
+      const entry = snapshot.paths.get(path);
+      const objects = await readObjectsAt(observation, [entry]);
+      observation.repository.signal?.throwIfAborted();
+      return { snapshot, dispatch: entry === undefined ? null : dispatchAt(path, entry, objects) };
+    }),
+  );
 }
 
 export async function readDispatch(repository: GitRepository, value: AkumaId): Promise<Dispatch | null> {
-  const akumaId = parseAkumaId(value).id;
-  const path = pathFor(akumaId);
-  return await dispatchFromSnapshot(repository, await readGitPaths(repository, [path]), akumaId);
+  return (await readDispatchSlot(repository, pathFor(parseAkumaId(value).id))).dispatch;
+}
+
+export type DispatchPartial = Readonly<{
+  kind: "partial";
+  count: number;
+  category: "authority-corruption";
+  diagnostic: string;
+}>;
+export type DispatchProjection = Readonly<{ facts: readonly Dispatch[]; partial?: DispatchPartial }>;
+
+async function projectDispatchesAt(observation: GitReadObservation, strict: boolean): Promise<DispatchProjection> {
+  assertDispatchRoot(observation.snapshot.paths);
+  const entries = await observation.readDirectory(DISPATCH_ROOT);
+  const objects = await readObjectsAt(observation, entries.values());
+  observation.repository.signal?.throwIfAborted();
+  const facts: Dispatch[] = [];
+  let count = 0;
+  let example: string | undefined;
+  for (const [name, entry] of entries) {
+    try {
+      facts.push(dispatchAt(`${DISPATCH_PREFIX}${name}`, entry, objects));
+    } catch (error) {
+      if (strict || !isKeiyakuError(error, "authority-corruption")) throw error;
+      // The immutable Git directory supplies a deterministic entry order.
+      count++;
+      example ??= error.message.length <= 240 ? error.message : `${error.message.slice(0, 237)}...`;
+    }
+  }
+  facts.sort((left, right) => Buffer.compare(Buffer.from(left.akumaId), Buffer.from(right.akumaId)));
+  return {
+    facts,
+    ...(example === undefined
+      ? {}
+      : { partial: { kind: "partial", count, category: "authority-corruption", diagnostic: example } }),
+  };
+}
+
+/** Optional complete-source enrichment; only independently proved bad slots are skipped. */
+export function observeDispatchesAt(observation: GitReadObservation): Promise<DispatchProjection> {
+  return projectDispatchesAt(observation, false);
 }
 
 export async function readDispatchesAt(observation: GitReadObservation): Promise<readonly Dispatch[]> {
-  const entries = [...observation.snapshot.paths].filter(
-    ([path, entry]) => path.startsWith(DISPATCH_PREFIX) && entry.type === "blob",
-  );
-  const blobs = await observation.readBlobs(entries.map(([, entry]) => entry.oid));
-  const dispatches: Dispatch[] = [];
-  const seen = new Set<AkumaId>();
-  for (const [path, entry] of observation.snapshot.paths) {
-    if (path === DISPATCH_ROOT) corruption(`Dispatch authority root is not a tree: ${path}`);
-    if (!path.startsWith(DISPATCH_PREFIX)) continue;
-    if (!path.endsWith(DISPATCH_SUFFIX)) corruption(`unexpected Dispatch authority path: ${path}`);
-    if (entry.type !== "blob") corruption(`Dispatch path is not a blob: ${path}`);
-    const result = blobs.get(entry.oid);
-    if (result?.kind !== "present") corruption(`missing Dispatch Git object: ${path}`);
-    const dispatch = decode(path, result.bytes);
-    if (seen.has(dispatch.akumaId)) corruption(`duplicate Dispatch identity: ${dispatch.akumaId}`);
-    seen.add(dispatch.akumaId);
-    dispatches.push(dispatch);
-  }
-  return dispatches.sort((left, right) => Buffer.compare(Buffer.from(left.akumaId), Buffer.from(right.akumaId)));
+  return (await projectDispatchesAt(observation, true)).facts;
 }
 
 export async function readDispatches(repository: GitRepository): Promise<readonly Dispatch[]> {
@@ -221,8 +261,7 @@ export async function publishDispatch(
     withPrivateStatePublicationSeat<DispatchPublication>(
       input.repository,
       async (seat) => {
-        const snapshot = await readGitPaths(input.repository, [path]);
-        const current = await dispatchFromSnapshot(input.repository, snapshot, akumaId);
+        const { snapshot, dispatch: current } = await readDispatchSlot(input.repository, path);
         if (current !== null) {
           if (current.contractId !== owner) throw new DispatchPublicationRefusal({ kind: "conflict", current });
           confirmPrivateStatePublication(seat);
@@ -296,27 +335,30 @@ export async function observeDispatchAssociations(
   try {
     await withGitDecodeChannel(repository, (channel) =>
       withGitTargetedReadObservation(repository, channel, { paths: requested.map(pathFor) }, async (observation) => {
+        const { paths } = observation.snapshot;
+        assertDispatchRoot(paths);
         const entries = requested.map((akumaId) => {
           const path = pathFor(akumaId);
-          return [akumaId, path, observation.snapshot.paths.get(path)] as const;
+          return [akumaId, path, paths.get(path)] as const;
         });
-        const blobs = await observation.readBlobs(
-          entries.flatMap(([, , entry]) => (entry?.type === "blob" ? [entry.oid] : [])),
+        const objects = await readObjectsAt(
+          observation,
+          entries.map(([, , entry]) => entry),
         );
+        observation.repository.signal?.throwIfAborted();
         for (const [akumaId, path, entry] of entries) {
           if (entry === undefined) continue;
           try {
-            if (entry.type !== "blob") corruption(`Dispatch path is not a blob: ${path}`);
-            const result = blobs.get(entry.oid);
-            if (result?.kind !== "present") corruption(`missing Dispatch Git object: ${path}`);
-            associations.set(akumaId, { kind: "associated", contractId: decode(path, result.bytes).contractId });
+            associations.set(akumaId, { kind: "associated", contractId: dispatchAt(path, entry, objects).contractId });
           } catch (error) {
-            associations.set(akumaId, { kind: "failed", diagnostic: diagnostic(error) });
+            if (!isKeiyakuError(error, "authority-corruption")) throw error;
+            associations.set(akumaId, { kind: "failed", diagnostic: error.message });
           }
         }
       }),
     );
   } catch (error) {
+    if (repository.signal?.aborted) throw error;
     const message = diagnostic(error);
     for (const akumaId of requested) associations.set(akumaId, { kind: "failed", diagnostic: message });
   }

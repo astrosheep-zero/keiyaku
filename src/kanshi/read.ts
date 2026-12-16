@@ -1,11 +1,18 @@
 import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { boundedListLimit } from "../bounded-list.js";
-import { akumaRowsAt, joinedAkumas, aliasesAt, dispatchesAt, diagnostic } from "../library/akumas.js";
+import {
+  akumaRowsAt,
+  joinedAkumas,
+  aliasesAt,
+  dispatchesAt,
+  dispatchWarnings,
+  diagnostic,
+  type DispatchSection,
+} from "../library/akumas.js";
 import { type AliasBinding } from "../alias/index.js";
 import { decodeContractDocument } from "../document/decode.js";
 import { assertRegionPattern } from "../document/region.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
-import type { Dispatch } from "../dispatch/index.js";
 import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation } from "../git/read-observation.js";
 import { Repo, scopeForRepo } from "../library/repo.js";
 import { readDocuments } from "../protocol/read/documents.js";
@@ -46,10 +53,9 @@ export type KanshiCoordinates = Readonly<{ world: WorldRoot | null; repo?: Repo 
 type KanshiInput = KanshiCoordinates &
   (Readonly<{ contract: ContractId; signal?: AbortSignal }> | Readonly<{ contract?: undefined; signal?: never }>);
 type Holders = Section<DebtHolderProjection>;
-type Dispatches = Section<readonly Dispatch[]>;
 type AssociationSources = Readonly<{
   holders: Holders;
-  dispatches: Dispatches;
+  dispatches: DispatchSection;
   aliases: Section<readonly AliasBinding[]>;
 }>;
 const absent = { kind: "absent" } as const;
@@ -189,7 +195,7 @@ function contractAssociations({ holders, dispatches, aliases }: AssociationSourc
     else existing.push(alias);
   }
   const byContract = new Map<ContractId, ContractAkumaLink[]>();
-  for (const { contractId, akumaId } of dispatches.kind === "present" ? dispatches.value : []) {
+  for (const { contractId, akumaId } of dispatches.kind === "present" ? dispatches.value.facts : []) {
     const labels = names.get(akumaId);
     const link = { id: akumaId, ...(labels === undefined ? {} : { aliases: labels }) };
     const existing = byContract.get(contractId);
@@ -242,7 +248,11 @@ async function contractsAt(observation: GitReadObservation, links: AssociationSo
       ...(rows.length === 0 ? {} : { rows }),
       counts: countContractBoard(rows),
       ...(board.skipped === 0 ? {} : { skipped: board.skipped }),
-      ...(links.dispatches.kind === "present" ? {} : { dispatchUnavailable: true }),
+      ...(links.dispatches.kind !== "present"
+        ? { dispatchUnavailable: true }
+        : links.dispatches.value.partial === undefined
+          ? {}
+          : { dispatchPartial: links.dispatches.value.partial.count }),
       ...(board.prerequisiteFailure === undefined
         ? {}
         : { warnings: warning("prerequisite journals", failure(board.prerequisiteFailure)) }),
@@ -266,7 +276,7 @@ async function selectedContract(
   const warnings = [
     ...(selected.value.warnings ?? []),
     ...warning("holder association", links.holders),
-    ...warning("akuma association", links.dispatches),
+    ...dispatchWarnings(links.dispatches),
     ...warning("aliases", links.aliases),
   ];
   let requiredBy: readonly ContractId[] | undefined;
@@ -334,13 +344,14 @@ export async function observeKanshi(
       : Promise.resolve(absent),
     contract === undefined ? debtRowsAt(world) : Promise.resolve(absent),
   ]);
-  const worldReport = (contracts: ContractBoardSection, holders: Holders, dispatches: Dispatches): KanshiReport => {
+  const worldReport = (
+    contracts: ContractBoardSection,
+    holders: Holders,
+    dispatches: DispatchSection,
+  ): KanshiReport => {
     const akumas =
       "kind" in akumaProduct
-        ? withWarnings<AkumaKanshiRow>(akumaProduct, [
-            ...warning("akuma association", dispatches),
-            ...warning("aliases", aliases),
-          ])
+        ? withWarnings<AkumaKanshiRow>(akumaProduct, [...dispatchWarnings(dispatches), ...warning("aliases", aliases)])
         : joinedAkumas(akumaProduct, aliases, dispatches);
     return {
       kind: "world",

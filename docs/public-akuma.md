@@ -154,7 +154,9 @@ owner operations or one shared set-observation algorithm. Addressed status
 projects the native life and current actionable work, adding separate read-only
 Dispatch associations where available; it never intersects them into
 Akuma state or re-evaluates lifecycle. Native current work and bounded recent detail remain independent of association
-enrichment. Unavailable associations are explicit diagnostics, not inferred links. Debt creation establishes no Akuma
+enrichment. Exact status uses the targeted Dispatch judgment: an unrelated
+bad slot does not make the selected link unavailable, and an obstructed or
+unreadable slot is not absent. Debt creation establishes no Akuma
 association. Execution history preserves requested
 historical content and correlation independently of current associations.
 Latest-answer selection keeps the actual answered Turn coordinate beside its full
@@ -232,10 +234,11 @@ family remains explicit. Alias failure
 leaves readable membership and known emptiness intact with explicit catalogue
 availability, omitting unproven bindings. An optional explicit Repo supplies one
 shared Dispatch observation, without selecting another World or reading attached
-Contract journals, Hearts, or Debt boards. Absent Repo or known absence of a link
-omits the association; an independently failed Dispatch source makes links
-unavailable. Native roster source failures and whole Git observation or retirement
-failures remain exceptional at the catalogue boundary. World composition consumes
+Contract journals, Hearts, or Debt boards. Partial Dispatch coverage preserves
+proved links and reports that unmatched rows are inconclusive; a failed Dispatch
+source makes its links unavailable. No Repo requests no enrichment. Native
+roster source failures and whole Git observation or retirement failures remain
+exceptional at the catalogue boundary. World composition consumes
 the same rows and joins within its own bounded observation and failure isolation.
 akumaName definitions are listed by their definition owner through `Akumas.akumaNames`. A World-bound composition uses its captured World as the project
 configuration coordinate; standalone catalogue access accepts an explicit

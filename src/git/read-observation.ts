@@ -44,6 +44,9 @@ export type GitReadObservation = Readonly<{
   repository: GitRepository;
   snapshot: GitSnapshot;
   selectPaths(paths: readonly string[]): Promise<GitSnapshot["paths"]>;
+  /** Immediate children, including trees, named relative to the requested directory. */
+  readDirectory(path: string): Promise<ReadonlyMap<string, TreeEntry>>;
+  readObjects(oids: readonly GitOid[]): Promise<ReadonlyMap<GitOid, GitObjectResult>>;
   readBlobs(oids: readonly GitOid[]): Promise<ReadonlyMap<GitOid, GitBlobResult>>;
   resolveRef(ref: string): Promise<GitOid | null>;
 }>;
@@ -62,6 +65,7 @@ export type GitDecodeChannel = Readonly<{
   readObjects(oids: readonly GitOid[]): Promise<ReadonlyMap<GitOid, GitObjectResult>>;
   readRef(ref: string): Promise<GitOid | null>;
   readTreeSelection(root: GitOid, selection: GitTreeSelection | null): Promise<GitSnapshot["paths"]>;
+  readDirectory(root: GitOid, path: string): Promise<ReadonlyMap<string, TreeEntry>>;
 }>;
 
 function parseBatch(output: Buffer, oids: readonly GitOid[]): ReadonlyMap<GitOid, GitObjectResult> {
@@ -125,6 +129,19 @@ async function allTrees(repository: GitRepository, oids: readonly GitOid[]): Pro
   return lines.every((line) => line.endsWith(" tree"));
 }
 
+function indexTree(path: string, entries: ReadonlyMap<string, TreeEntry>, leaves: Map<string, TreeEntry>) {
+  const directories = new Map<string, Map<string, TreeEntry>>([[path, new Map()]]);
+  for (const [relative, entry] of entries) {
+    const full = path.length === 0 ? relative : `${path}/${relative}`;
+    const slash = full.lastIndexOf("/");
+    const parent = slash < 0 ? "" : full.slice(0, slash);
+    directories.get(parent)!.set(full.slice(slash + 1), entry);
+    if (entry.type === "tree") directories.set(full, new Map());
+    else leaves.set(full, entry);
+  }
+  return directories;
+}
+
 /** Native directory reads rooted only in an immutable tree, shared by later selections. */
 function treeLoader(repository: GitRepository, root: GitOid) {
   const directoriesAreCorrupt = async (output: Buffer): Promise<boolean> => {
@@ -157,44 +174,46 @@ function treeLoader(repository: GitRepository, root: GitOid) {
     pending.set(path, loaded);
     return loaded;
   };
-  return async (selection: GitTreeSelection | null): Promise<GitSnapshot["paths"]> => {
-    const paths = new Map<string, TreeEntry>();
-    const select = async (path: string, subtree: boolean): Promise<void> => {
-      validPath(path);
-      let oid = root;
-      let prefix = "";
-      for (const name of path.split("/")) {
-        const entry = (await directory(prefix, oid)).get(name);
-        if (entry === undefined) return;
-        prefix = prefix.length === 0 ? name : `${prefix}/${name}`;
-        if (prefix === path || entry.type !== "tree") {
-          paths.set(prefix, entry);
-          if (prefix === path && subtree && entry.type === "tree") await enumerate(path, entry.oid);
-          return;
-        }
-        oid = entry.oid;
-      }
-    };
-    const enumerate = async (path: string, oid: GitOid): Promise<void> => {
-      const entries = await list(oid, true);
-      const loaded = new Map<string, Map<string, TreeEntry>>([[path, new Map()]]);
-      for (const [relative, entry] of entries) {
-        const full = path.length === 0 ? relative : `${path}/${relative}`;
-        const slash = full.lastIndexOf("/");
-        const parent = slash < 0 ? "" : full.slice(0, slash);
-        loaded.get(parent)!.set(full.slice(slash + 1), entry);
-        if (entry.type === "tree") loaded.set(full, new Map());
-        else paths.set(full, entry);
-      }
-      for (const [parent, children] of loaded) pending.set(parent, Promise.resolve(children));
-    };
-    if (selection === null) await enumerate("", root);
-    else {
-      const subtrees = new Set(selection.subtrees);
-      for (const path of new Set([GIT_FORMAT_PATH, ...(selection.paths ?? []), ...subtrees]))
-        await select(path, subtrees.has(path));
+  const select = async (path: string): Promise<readonly [string, TreeEntry] | undefined> => {
+    validPath(path);
+    let oid = root;
+    let prefix = "";
+    for (const name of path.split("/")) {
+      const entry = (await directory(prefix, oid)).get(name);
+      if (entry === undefined) return undefined;
+      prefix = prefix.length === 0 ? name : `${prefix}/${name}`;
+      if (prefix === path || entry.type !== "tree") return [prefix, entry];
+      oid = entry.oid;
     }
-    return paths;
+    return undefined;
+  };
+  return {
+    async readDirectory(path: string): Promise<ReadonlyMap<string, TreeEntry>> {
+      const selected = await select(path);
+      if (selected === undefined) return new Map();
+      const [prefix, entry] = selected;
+      if (entry.type !== "tree") throw authorityCorruptionError(`Git directory path is not a tree: ${prefix}`);
+      return await directory(path, entry.oid);
+    },
+    async readSelection(selection: GitTreeSelection | null): Promise<GitSnapshot["paths"]> {
+      const paths = new Map<string, TreeEntry>();
+      const enumerate = async (path: string, oid: GitOid): Promise<void> => {
+        for (const [parent, children] of indexTree(path, await list(oid, true), paths))
+          pending.set(parent, Promise.resolve(children));
+      };
+      if (selection === null) await enumerate("", root);
+      else {
+        const subtrees = new Set(selection.subtrees);
+        for (const path of new Set([GIT_FORMAT_PATH, ...(selection.paths ?? []), ...subtrees])) {
+          const selected = await select(path);
+          if (selected === undefined) continue;
+          const [prefix, entry] = selected;
+          paths.set(prefix, entry);
+          if (prefix === path && subtrees.has(path) && entry.type === "tree") await enumerate(path, entry.oid);
+        }
+      }
+      return paths;
+    },
   };
 }
 
@@ -233,12 +252,12 @@ export async function withGitDecodeChannel<Value>(
     }
     return new Map(await Promise.all(unique.map(async (oid) => [oid, await objects.get(oid)!] as const)));
   };
-  const readTreeSelection = async (root: GitOid, selection: GitTreeSelection | null): Promise<GitSnapshot["paths"]> => {
+  const treeAt = (root: GitOid) => {
     assertActive();
     gitObjectId(root, "Git tree");
     const load = trees.get(root) ?? treeLoader(repository, root);
     trees.set(root, load);
-    return await load(selection);
+    return load;
   };
   const channel = {
     [gitDecodeChannelBrand]: true,
@@ -247,7 +266,8 @@ export async function withGitDecodeChannel<Value>(
       assertActive();
       return await own(readRef(repository, ref));
     },
-    readTreeSelection: (root, selection) => own(readTreeSelection(root, selection)),
+    readTreeSelection: async (root, selection) => await own(treeAt(root).readSelection(selection)),
+    readDirectory: async (root, path) => await own(treeAt(root).readDirectory(path)),
   } satisfies GitDecodeChannel;
   let failure: unknown[] = [];
   try {
@@ -323,6 +343,14 @@ async function observeEpoch<Value>(
       selectPaths: async (requested) => {
         assertActive();
         return tree === null ? paths : channel.readTreeSelection(tree, { paths: requested });
+      },
+      readDirectory: async (path) => {
+        assertActive();
+        return tree === null ? paths : await channel.readDirectory(tree, path);
+      },
+      readObjects: async (oids) => {
+        assertActive();
+        return await channel.readObjects(oids);
       },
       readBlobs: async (oids) => {
         assertActive();

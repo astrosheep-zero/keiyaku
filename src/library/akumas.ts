@@ -11,7 +11,7 @@ import type { AkumaRosterInput } from "../akuma/akuma.js";
 import { observeAkumaRoster, readAkumaWork, rosterInput } from "../akuma/akuma.js";
 import { boundedListLimit, type LifecycleSelection } from "../bounded-list.js";
 import { boundedMap } from "../akuma/read-pool.js";
-import { readDispatchesAt, type Dispatch } from "../dispatch/index.js";
+import { observeDispatchesAt, type DispatchProjection } from "../dispatch/index.js";
 import { KeiyakuError } from "../errors.js";
 import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation } from "../git/read-observation.js";
 import { Repo, scopeForRepo } from "./repo.js";
@@ -217,12 +217,23 @@ export async function aliasesAt(world: WorldRoot | null): Promise<Section<readon
     return { kind: "failed", failure: { message: diagnostic(error) } };
   }
 }
-export async function dispatchesAt(observation: GitReadObservation): Promise<Section<readonly Dispatch[]>> {
+export type DispatchSection = Section<DispatchProjection>;
+export async function dispatchesAt(observation: GitReadObservation): Promise<DispatchSection> {
   try {
-    return { kind: "present", value: await readDispatchesAt(observation) };
+    return { kind: "present", value: await observeDispatchesAt(observation) };
   } catch (error) {
+    if (observation.repository.signal?.aborted) throw error;
     return { kind: "failed", failure: { message: diagnostic(error) } };
   }
+}
+export function dispatchWarnings(dispatches: DispatchSection): readonly string[] {
+  if (dispatches.kind === "failed") return [`akuma association unavailable: ${dispatches.failure.message}`];
+  const partial = dispatches.kind === "present" ? dispatches.value.partial : undefined;
+  if (partial === undefined) return [];
+  const { count, diagnostic } = partial;
+  return [
+    `akuma association partial: ${count} bad Dispatch slot${count === 1 ? "" : "s"}; unmatched links unknown · ${diagnostic}`,
+  ];
 }
 async function thinAkumaRowsAt(
   world: WorldRoot,
@@ -263,25 +274,12 @@ export async function akumaRowsAt(
   });
   return { ...catalogue, rows };
 }
-function akumaAssociationWarnings(aliases: Section<unknown>, dispatches: Section<unknown>): readonly string[] {
-  return (
-    [
-      ["akuma association", dispatches],
-      ["aliases", aliases],
-    ] as const
-  ).flatMap(([source, section]) => {
-    if (section.kind !== "failed") return [];
-    const { message, coordinate } = section.failure;
-    return [`${source} unavailable: ${coordinate === undefined ? message : `${coordinate}: ${message}`}`];
-  });
-}
-
 export function joinedAkumas<T extends AkumaKanshiWorld>(
   product: T,
   aliases: Section<readonly AliasBinding[]>,
-  dispatches: Section<readonly Dispatch[]>,
+  dispatches: DispatchSection,
 ): T {
-  const byId = new Map(dispatches.kind === "present" ? dispatches.value.map((item) => [item.akumaId, item]) : []);
+  const byId = new Map(dispatches.kind === "present" ? dispatches.value.facts.map((item) => [item.akumaId, item]) : []);
   const rows = (product.rows ?? []).map((row): AkumaKanshiRow => {
     const dispatch = byId.get(row.id);
     const names =
@@ -298,7 +296,10 @@ export function joinedAkumas<T extends AkumaKanshiWorld>(
           : { contract: dispatch.contractId }),
     };
   });
-  const warnings = akumaAssociationWarnings(aliases, dispatches);
+  const warnings = [
+    ...dispatchWarnings(dispatches),
+    ...(aliases.kind === "failed" ? [`aliases unavailable: ${aliases.failure.message}`] : []),
+  ];
   return {
     ...product,
     ...(rows.length === 0 ? {} : { rows }),

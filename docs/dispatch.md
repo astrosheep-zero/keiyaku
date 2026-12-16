@@ -10,26 +10,28 @@ identity, global registry, reverse index, or cross-repository meaning.
 
 An Akuma has at most one immutable Dispatch fact. Dispatch alone owns its
 private Git storage, canonical decoding, targeted and complete reads, and
-publication. A complete read uses one call-scoped Git observation and returns
-only Dispatch facts selected from it; product readers, not Git, judge their
-canonicality and duplication. Corrupt, missing, malformed, or duplicate durable
-Dispatch authority raises an `authority-corruption` `KeiyakuError`, never a partly repaired read
-or cache entry.
+publication. All reads judge a fact by its occupied slot, object evidence, and
+canonical current bytes in one frozen Git observation. Authoritative reads
+refuse corrupt authority; neither observation nor publication repairs it or
+accepts older representations. Exact absence requires observing the requested
+slot: an unreadable or obstructing ancestor does not establish absence.
 
-Contract history composes optional Dispatch enrichment only after establishing
-readable Contract authority, from that same frozen observation. Missing
-Contracts remain missing. An unavailable complete Dispatch source leaves the
-Contract journal readable and explicitly reports the association failure; it
-never supplies partial membership or establishes absence. Contract authority,
-observation, cancellation, and resource-retirement failures retain their own
-exceptional meaning.
+Optional complete-source observation retains every proved fact when individual
+occupied slots are proved corrupt, including a directory occupying a slot.
+The omitted extent and one deterministic bounded cause remain explicit even
+when no fact survives. A match is positive evidence; no match establishes
+absence only with complete coverage. An exact association observation can
+prove absence at its own slot despite unrelated corruption. Unavailable root
+or enumeration evidence and failed object acquisition cannot establish local
+corruption or supply partial facts. Cancellation and resource retirement retain
+their own failure boundaries.
 
-Read-time composition retains available Dispatch associations on Contract
-journal rows. Association is read-time only: a Dispatch enriches the journal
-record it follows in the same frozen chronological observation, and Dispatch
-never supplies, renumbers, or consumes a journal address or page bound. An
-unavailable association source leaves readable Contract rows present with
-explicit unavailable evidence, never partial membership.
+Contract history pages enrich only readable journals, from the same frozen
+observation. A Dispatch enriches the journal record it follows in chronological
+order and never supplies, renumbers, or consumes a journal address or page
+bound. Partial coverage preserves proved associations; an unavailable source
+leaves the readable journal with explicit unavailability. Exact journal access
+does not request this enrichment.
 
 Membership is exact Contract identity. This projection creates no Contract
 back-pointer, Akuma-history expansion, second timestamp, or reverse index.

@@ -31,8 +31,8 @@ export function akumaMark(life: AkumaLife | "unborn" | "stillborn"): string {
 }
 
 /** Marks summarize supplied board evidence; they do not decide status or placement. */
-export function contractBoardMark(row: ContractKanshiRow, dispatchUnavailable: boolean): string {
-  if (!row.delivered) return dispatchUnavailable ? "?" : row.akumas === undefined ? "○" : "●";
+export function contractBoardMark(row: ContractKanshiRow, dispatchIncomplete: boolean): string {
+  if (!row.delivered) return row.akumas !== undefined ? "●" : dispatchIncomplete ? "?" : "○";
   if (hasNegativeContractEvidence(row)) return "✗";
   if (hasKnownContractBlocker(row)) return "‖";
   return row.unmetGates === undefined ? "○" : "⧗";

@@ -2,7 +2,7 @@
 import { renderContractGuidance } from "../contract-guidance.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
 import { normalizeTitle } from "../markdown/query.js";
-import { readDispatchesAt, type Dispatch } from "../dispatch/index.js";
+import { observeDispatchesAt, type Dispatch } from "../dispatch/index.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
 import {
   withGitDecodeChannel,
@@ -729,13 +729,15 @@ async function journalPage(
     request,
   );
   let associations: ReadonlyMap<number, readonly ContractDispatchRow[]> = new Map();
-  let unavailable: Extract<ContractHistory, { kind: "contract" }>["dispatches"];
+  let coverage: Extract<ContractHistory, { kind: "contract" }>["dispatches"];
   try {
-    associations = associateDispatches(journal.entries, await readDispatchesAt(observation), contractId);
+    const { facts, partial } = await observeDispatchesAt(observation);
+    associations = associateDispatches(journal.entries, facts, contractId);
+    coverage = partial;
   } catch (error) {
     const category = errorCategory(error);
     if (category === "aborted" || scope.signal?.aborted === true) throw error;
-    unavailable = {
+    coverage = {
       kind: "unavailable",
       category: category === "authority-corruption" ? category : "internal",
       diagnostic: error instanceof Error ? error.message : String(error),
@@ -753,7 +755,7 @@ async function journalPage(
     ...(page.omitted === 0 ? {} : { omitted: page.omitted }),
     lowestRetainedSequence: 1,
     highestSequence: journal.entries.length,
-    ...(unavailable === undefined ? {} : { dispatches: unavailable }),
+    ...(coverage === undefined ? {} : { dispatches: coverage }),
   };
 }
 

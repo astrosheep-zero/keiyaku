@@ -2,6 +2,7 @@ import { accepted, commitCandidate, present } from "./support/library-verbs.js";
 import { isolateUserHome } from "./support/user-home.js";
 isolateUserHome();
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -201,7 +202,7 @@ test("World selects active Akumas before bounding and exposes native work under 
   const repo = await Repo.at(repository.path);
   const held = accepted(await Debts.of(world).add({ title: "Dispatch holder" }));
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [], debt: held.id }));
-  await bornLineageAkuma({ root: world, akumaName: "watcher", draw: "cafe0010", createdAt: "2026-10-31T00:00:00.000Z" });
+  const free = await bornLineageAkuma({ root: world, akumaName: "watcher", draw: "cafe0010", createdAt: "2026-10-31T00:00:00.000Z" });
   const workers: Awaited<ReturnType<typeof bornBody>>[] = [];
   try {
     for (const [suffix, command] of [["cafe0011", "npm test"], ["cafe0012", "square perceive"]] as const) {
@@ -245,13 +246,62 @@ test("World selects active Akumas before bounding and exposes native work under 
     await moveAlias({ world: repository.path as WorldRoot, alias: "@watch" as AkumaAlias, akumaId: child });
     assertWireRoundTrip(akumaCatalogueSchema, await Akumas.of(world).list());
 
+    const unmatched = accepted(await Keis.of(repo).bind({ terms: document("Unmatched work"), gates: [] }));
+    const badId = workers[1]!.allocated.id;
+    const badPath = `dispatch/${createHash("sha256").update(badId).digest("hex")}.json`;
+    await replacePrivateState(repository, new Map([[badPath,
+      `${JSON.stringify({ akuId: badId, contractId: missingContract, dispatchedAt: "2026-08-09T00:00:00.000Z" })}\n`,
+    ]]));
+    const board = await view.board();
+    assert.ok(!("kind" in board.contracts) && !("kind" in board.akumas));
+    assert.equal(board.contracts.dispatchPartial, 1);
+    assert.equal(board.contracts.dispatchUnavailable, undefined);
+    const linkedRow = board.contracts.rows?.find(({ id }) => id === bound.contractId);
+    assert.deepEqual(linkedRow?.akumas, [{ id: child, aliases: ["@watch"] }]);
+    assert.equal(linkedRow?.debt, held.id);
+    assert.equal(board.contracts.rows?.find(({ id }) => id === unmatched.contractId)?.akumas, undefined);
+    assert.deepEqual(board.akumas.rows?.map(({ id, contract }) => [id, contract]), [[child, bound.contractId], [badId, undefined]]);
+    assert.equal(board.akumas.warnings?.length, 1);
+    const warning = board.akumas.warnings![0]!;
+    assert.match(warning, /akuma association partial: 1 bad Dispatch slot; unmatched links unknown/u);
+    assert.ok(warning.includes(badPath));
+    const text = renderKanshiText(board);
+    assert.match(text, /^\s*●\s+Kanshi contract$/mu);
+    assert.match(text, /^\s*\?\s+Unmatched work$/mu);
+    assert.equal(text.split(warning).length, 2, "one shared diagnostic");
+
+    const detail = contractReport(await view.contract(bound.contractId));
+    assert.deepEqual(detail.akumas, linkedRow?.akumas);
+    assert.equal(detail.debt, held.id);
+    assert.ok(detail.warnings?.includes(warning));
+    assert.ok(renderKanshiText(detail).includes(warning));
+    const akumas = Akumas.of(world);
+    const roster = await akumas.list({ repo });
+    assertWireRoundTrip(akumaCatalogueSchema, roster);
+    assert.deepEqual(roster.rows?.map(({ id, contract }) => [id, contract]), [[child, bound.contractId], [badId, undefined]]);
+    assert.deepEqual(roster.warnings, [warning]);
+    const cli = await runCli(["ls", "aku/*/*"], { cwd: repository.path, environment: process.env });
+    assert.equal(cli.exit, 0, cli.stderr);
+    for (const fact of ["@watch", bound.contractId, warning]) assert.ok(cli.stdout.includes(fact), fact);
+    const healthy = await akumas.status({ akuma: child, repo });
+    assert.equal(healthy.contract, bound.contractId);
+    const unreadable = await akumas.status({ akuma: badId, repo });
+    assert.equal(unreadable.contract, undefined);
+    assert.ok(unreadable.warnings?.some((item) => item.includes(badPath)));
+    const absent = await akumas.status({ akuma: free.id, repo });
+    assert.equal(absent.contract, undefined);
+    assert.ok(!absent.warnings?.some((item) => /association unavailable/iu.test(item)));
+
     await replacePrivateState(repository, new Map([["dispatch", "not a Dispatch tree\n"]]));
+    const obstructed = await akumas.status({ akuma: free.id, repo });
+    assert.ok(obstructed.warnings?.some((item) => /Dispatch authority root is not a tree/u.test(item)));
     const failed = worldReport(await view.board());
     assert.ok(!("kind" in failed.contracts) && !("kind" in failed.akumas) && !("kind" in failed.debts));
     const boardRow = failed.contracts.rows?.find(row => row.id === bound.contractId);
     assert.equal(boardRow?.debt, held.id);
     assert.equal(boardRow?.akumas, undefined);
     assert.equal(failed.contracts.dispatchUnavailable, true);
+    assert.equal(failed.contracts.dispatchPartial, undefined);
     assert.equal(failed.akumas.warnings?.length, 1);
     assert.match(failed.akumas.warnings![0]!, /akuma association unavailable.*Dispatch/iu);
     const heldRow = "kind" in failed.debts ? undefined : failed.debts.rows?.find(row => row.id === held.id);

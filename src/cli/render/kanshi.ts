@@ -129,7 +129,7 @@ function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readon
 
 function contractBoardRowLines(
   row: ContractKanshiRow,
-  dispatchUnavailable: boolean,
+  dispatchIncomplete: boolean,
   age: string,
   ageWidth: number,
 ): readonly string[] {
@@ -143,7 +143,7 @@ function contractBoardRowLines(
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const prefix = `  ${contractBoardMark(row, dispatchUnavailable)} ${age.padStart(ageWidth)}${CONTRACT_AGE_GAP}`;
+  const prefix = `  ${contractBoardMark(row, dispatchIncomplete)} ${age.padStart(ageWidth)}${CONTRACT_AGE_GAP}`;
   return [
     `${prefix}${safeText(row.title ?? "title unavailable")}`,
     `${" ".repeat(prefix.length)}${facts.map(safeText).join(" · ")}`,
@@ -156,7 +156,8 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
   const { delivered, undelivered } = section.counts;
   const total = delivered + undelivered;
   const skipped = section.skipped;
-  if (total === 0 && skipped === undefined && warnings.length === 0) return [];
+  const partial = section.dispatchPartial !== undefined;
+  if (total === 0 && skipped === undefined && !partial && warnings.length === 0) return [];
   let ageWidth = CONTRACT_AGE_MIN_WIDTH;
   const rows = (section.rows ?? []).map((row) => {
     const age = row.delivered && row.deliveredAt !== undefined ? ageText(row.deliveredAt, observedAt) : "";
@@ -168,7 +169,7 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
     { label: "Undelivered", count: undelivered, rows: rows.filter(({ row }) => !row.delivered) },
   ];
   return [
-    `CONTRACTS  ${total}${skipped === undefined ? "" : " readable"}`,
+    `CONTRACTS  ${total}${skipped === undefined ? "" : " readable"}${partial ? " · Dispatch partial" : ""}`,
     ...groups.flatMap(({ label, count, rows }) =>
       count === 0
         ? []
@@ -176,7 +177,7 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
             "",
             `${label}  ${count}`,
             ...rows.flatMap(({ row, age }) =>
-              contractBoardRowLines(row, section.dispatchUnavailable === true, age, ageWidth),
+              contractBoardRowLines(row, partial || section.dispatchUnavailable === true, age, ageWidth),
             ),
           ],
     ),

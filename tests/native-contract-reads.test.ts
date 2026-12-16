@@ -2,6 +2,9 @@ import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { publishDispatch } from "../src/dispatch/index.js";
@@ -18,6 +21,7 @@ import {
 import { Keis, KeiyakuError, Repo } from "../src/index.js";
 import { type ContractHistory } from "../src/library/contract-types.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
+import { withGitShim } from "./support/git.js";
 
 /** Address-bearing row labels: enough to prove order, stable addresses and enrichment placement. */
 function rowLabels(history: ContractHistory): readonly string[] {
@@ -131,7 +135,7 @@ async function overwriteAuthority(path: string, changes: ReadonlyMap<string, str
   );
 }
 
-test("Contract history retains its journal when unrelated Dispatch authority is malformed", async () => {
+test("Contract history retains journal anchors and proved Dispatch links under partial coverage", async () => {
   const raw = repositoryWithMain();
   const contracts = Keis.of(await Repo.at(raw.path));
   const bound = accepted(await contracts.bind({ terms: document(), target: null }));
@@ -164,13 +168,21 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
     ]),
   );
   const history = await bound.kei.history();
-  // Unavailable association authority supplies no partial membership at all.
-  assert.deepEqual(rowLabels(history), ["bind 1", "amend 2", "arc 3"]);
+  assert.deepEqual(rowLabels(history), rowLabels(enriched));
   assert.ok(history.kind === "contract");
-  assert.equal(history.dispatches?.kind, "unavailable");
-  assert.equal(history.dispatches?.category, "authority-corruption");
-  assert.ok(history.dispatches?.diagnostic.includes(badPath));
+  assert.deepEqual(history.dispatches, {
+    kind: "partial", count: 1, category: "authority-corruption", diagnostic: `Dispatch has invalid fields: ${badPath}`,
+  });
   assert.deepEqual(JSON.parse(JSON.stringify(history)), history);
+  const page = await bound.kei.history({ limit: 1 });
+  assert.deepEqual(rowLabels(page), ["arc 3", `dispatch ${member}`]);
+  assert.ok(page.kind === "contract");
+  assert.equal(page.omitted, 2);
+  assert.deepEqual(page.dispatches, history.dispatches);
+  const text = renderContractHistory(page);
+  assert.ok(text.includes(`dispatch · ${member}`));
+  assert.match(text, /Dispatch history partial · 1 skipped · authority-corruption/u);
+  assert.ok(text.includes(badPath));
   await overwriteAuthority(raw.path, new Map([[contractJournalPath(bound.contractId), "not a journal\n"]]));
   for (const request of [undefined, { item: "1" }] as const) {
     await assert.rejects(bound.kei.history(request), (error: unknown) => {
@@ -178,6 +190,58 @@ test("Contract history retains its journal when unrelated Dispatch authority is 
       assert.equal(error.category, "authority-corruption");
       assert.ok(isKeiyakuError(error.cause, "authority-corruption"));
       return true;
+    });
+  }
+});
+
+test("failed Dispatch acquisition leaks no frames and exact journal reads never request it", {
+  skip: process.platform === "win32",
+}, async () => {
+  const raw = repositoryWithMain();
+  const bound = accepted(await Keis.of(await Repo.at(raw.path)).bind({ terms: document(), target: null }));
+  const git = await repositoryAt(raw.path);
+  const member = parseAkumaId("aku/worker/00000001").id;
+  assert.equal((await publishDispatch({ repository: git, akumaId: member, contractId: bound.contractId })).kind, "dispatched");
+  const expected = await bound.kei.history({ item: "1" });
+  const oid = raw.run(["rev-parse", `${GIT_REF}:${dispatchPath(member)}`]).trim();
+  const dispatchTree = raw.run(["rev-parse", `${GIT_REF}:dispatch`]).trim();
+  for (const problem of ["exit", "frame"]) {
+    const trace = join(raw.path, `dispatch-${problem}.trace`);
+    await withGitShim(`
+if [ "$1" = ls-tree ]; then
+  for arg do
+    if [ "$arg" = "$DISPATCH_TREE" ]; then printf 'directory\n' >> "$TRACE"; fi
+  done
+fi
+if [ "$1" = cat-file ] && [ "$2" = --batch ]; then
+  input=$(cat)
+  case "$input" in
+    *"$DISPATCH_OID"*)
+      printf 'attempt\n' >> "$TRACE"
+      printf '%s\n' "$input" | "$KEIYAKU_REAL_GIT" "$@" || exit $?
+      if [ "$PROBLEM" = exit ]; then exit 42; fi
+      printf 'invalid trailing frame'
+      exit 0
+      ;;
+  esac
+  printf '%s\n' "$input" | "$KEIYAKU_REAL_GIT" "$@"
+  exit $?
+fi
+exec "$KEIYAKU_REAL_GIT" "$@"
+`, { DISPATCH_OID: oid, DISPATCH_TREE: dispatchTree, TRACE: trace, PROBLEM: problem }, async (gitPath) => {
+      const contracts = Keis.of(await Repo.at(raw.path, { gitPath }));
+      const kei = contracts.kei(bound.contractId);
+      assert.deepEqual(await kei.history({ item: "1" }), expected);
+      const catalogue = await contracts.list();
+      assert.ok(catalogue.rows?.some(({ id }) => id === bound.contractId));
+      assert.equal(existsSync(trace), false);
+      const history = await kei.history();
+      assert.deepEqual(rowLabels(history), ["bind 1"]);
+      assert.ok(history.kind === "contract");
+      assert.equal(history.dispatches?.kind, "unavailable");
+      assert.equal(history.dispatches?.category, "internal");
+      assert.match(history.dispatches!.diagnostic, problem === "exit" ? /exit.*42/u : /malformed cat-file.*trailing bytes/u);
+      assert.equal(readFileSync(trace, "utf8"), "attempt\n", "cached directory, one acquisition, no per-record retry");
     });
   }
 });

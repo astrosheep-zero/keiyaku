@@ -33,9 +33,10 @@ observed peers, and a failed retirement cannot turn unavailable authority into
 known emptiness.
 
 Read-time association is enrichment, not a prerequisite for observing either
-product. A failed DebtHolder or Dispatch observation makes affected links
-unavailable; it does not fail readable Debt or Akuma rows or establish that no
-link exists. Alias availability belongs to the observation, not to any single Akuma: a
+product. Partial Dispatch coverage keeps proved links and leaves unmatched
+Contracts and Akumas inconclusive. An unavailable DebtHolder or Dispatch source
+makes its links unavailable, not absent, without failing independently readable
+rows. Alias availability belongs to the observation, not to any single Akuma: a
 failed Alias read leaves readable Akumas and an observed empty roster intact.
 Contract board and addressed reads enrich from frozen association observations.
 Holder, roster, and Alias failures remain independent, with their causes, even
@@ -175,9 +176,8 @@ to understand current availability, lifecycle, declared evidence, and
 association. Composition preserves native catalogue omissions and skipped
 journal evidence without re-observing it. Selected detail retains
 workspace appointment even when its physical
-observation fails. Missing links, unavailable link authority, and unrequested
-detail remain distinct, including when independently observed partial links
-are still available. Counts and ordering are observations, not persisted counters or
+observation fails. Proved absence, partial coverage, unavailable link authority, and unrequested
+detail remain distinct. Counts and ordering are observations, not persisted counters or
 new status law. The report has no destructive or mutating operation.
 
 ## Presentation boundary
