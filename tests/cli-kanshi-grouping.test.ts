@@ -253,10 +253,11 @@ test("World renders delivery age as a delivered title suffix", () => {
   assert.ok(text.includes("kei/unknown"));
   assert.ok(text.includes("! Dispatch partial: 1 damaged leaf"));
   const lines = text.split("\n");
-  for (const [title, id] of [["Minutes elapsed", "kei/minutes"], ["Awaiting delivery", "kei/undelivered"]]) {
+  for (const [title, id] of [["Minutes elapsed", "kei/minutes"], ["Awaiting delivery", "kei/undelivered"]] as const) {
     const titleLine = lines.find((line) => line.includes(title));
     assert.ok(titleLine, `title line for ${title}`);
     const idLine = lines[lines.indexOf(titleLine) + 1];
+    assert.ok(idLine, `line below ${title}`);
     assert.ok(idLine.includes(id), `full id below ${title}`);
     assert.equal(idLine.indexOf(id), titleLine.indexOf(title), "full id aligns under title");
   }
