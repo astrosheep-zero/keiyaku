@@ -63,5 +63,13 @@ Then:
 
 - **Unmet gates or review findings:** steer `@deliverer` with `tell`, observe its settlement with
   `wait @deliverer --duration <duration>`, or open the next `arc`.
-- **Terms change within the same objective and boundary:** run `amend`.
+- **When parallel changes meet:** inspect both implementations together, even if Git merges them cleanly.
+  Trace the same case through both. If two lanes decide the same thing, or one discards information the
+  other reconstructs, check whether a real external constraint requires it. Revisit the terms you wrote
+  before asking a worker to patch around them. When a worker challenges a clear term, check what it
+  protects and who depends on it. Explain why it must stand or revise it before the affected work lands.
+- **Resolve the mismatch:** decide which side owns the rule and what the other can delete. Coordinate
+  through each affected holder. Use `tell` for work within the terms; have the holder `amend` any active
+  terms that must change within the same objective and acceptance boundary. Give the reviewer both code
+  locations and the case that exposed the mismatch.
 - **Objective or acceptance boundary changes:** `abandon` and `bind` a new `kei`.

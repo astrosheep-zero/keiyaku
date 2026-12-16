@@ -54,7 +54,7 @@ export const CONTRACT_COMMAND_SPECS = {
       "  # <title>",
       "  ## Context       motivation, authority, baseline, and boundaries",
       "  ## Objective    one observable end state",
-      "  ## Design       settled design: decisions the implementation must follow",
+      "  ## Design       settled decisions; for key constraints, say who relies on them and why",
       "  ## Region       narrowest justified intended writes for this approach, one pattern per line",
       "  ## Criteria     acceptance conditions",
       "  ## Verification optional executable checks and reference notes",

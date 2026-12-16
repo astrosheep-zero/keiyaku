@@ -45,7 +45,9 @@ Debt reads scan documents ad hoc.
 One typed query surface over the whole board.
 
 ## Design
-A single evaluator over persisted facts.
+The CLI parses shell input into a typed predicate. Evaluate it once in the
+Debt library so CLI and library callers get the same answer. The library
+must not require a shell: embedded callers supply predicates directly.
 
 ## Region
 ```

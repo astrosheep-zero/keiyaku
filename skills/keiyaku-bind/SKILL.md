@@ -17,6 +17,14 @@ acceptance settles it `done`.
 
 ## 1. Planning The Work
 
+**What should the combined change look like?**
+
+Design it as if you were implementing it alone. Before splitting the work,
+trace one real case across the proposed boundary. Which code already owns the
+facts, applies the rules, and transforms the data? Decide what to reuse,
+replace, or remove. Two views of the same decision can present it differently
+without each making the decision.
+
 **What can be accepted independently?**
 
 - Separate `kei`s for independently acceptable outcomes. Each has its own
@@ -28,9 +36,10 @@ acceptance settles it `done`.
 **What must be agreed before work can proceed in parallel?**
 
 - Run independent work in parallel. Inspect active write surfaces with `region`.
-- When splitting across a seam, specify ownership, shared types, signatures,
-  and invariants in both Contracts. If the seam cannot be fixed up front, keep
-  both sides in one `kei` or establish the seam in a prerequisite `kei`.
+- In each affected `## Design`, name who owns each shared rule or state,
+  what the other side consumes, and the shared types, signatures, and
+  invariants. If the seam cannot be fixed up front, keep both sides in one
+  `kei` or establish it in a prerequisite `kei`.
 
 **Does one delivery depend on another?**
 
@@ -59,7 +68,9 @@ an existing Contract's terms and target as a fresh starting point.
 <One observable, independently acceptable outcome.>
 
 ## Design
-<Concrete mechanism, seam contracts, data/control flow, invariants, and failure handling.>
+<Concrete mechanism, seam contracts, data/control flow, invariants, and failure handling.
+For a constraint that limits the design, name its source and what would break
+without it. Distinguish the required outcome from the chosen approach.>
 
 ## Region
 <Narrowest repository-relative write paths/globs this approach actually edits; trailing / means /**.>
@@ -76,6 +87,12 @@ an existing Contract's terms and target as a fresh starting point.
 - **Depth bar:** `## Design` settles the concrete mechanism, seam contracts,
   data/control flow, invariants, and failure handling clearly enough that two
   independent `Deliverers` would not invent incompatible designs.
+- **Explain consequential constraints:** name the caller, promise, or failure
+  that justifies the restriction. Instead of "keep the receipt unchanged,"
+  say which fields a client reads and what can change. If the aim is only to
+  avoid unrelated edits, say so in the commission. Leave private choices open
+  unless the outcome depends on them. A rationale explains a binding term;
+  it does not authorize a worker to waive it.
 - **Structure scales with the change:** a small change needs one tight paragraph
   naming the exact files and functions, their inputs and outputs, and the edge
   cases. A cross-module, stateful, or algorithmic change adds only the
