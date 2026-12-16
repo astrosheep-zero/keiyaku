@@ -7,7 +7,7 @@ import { DeliveryLedger, deliveryKeyPrefix, harnessOwner } from "@astrosheep/squ
 import squarePlugin from "../plugins/square/index.js";
 import test, { type TestContext } from "node:test";
 import { Akumas, World, type AkumaTellResult, type WorldRoot } from "../src/index.js";
-import { cliJson } from "./support/cli-fixtures.js";
+import { cliJson, runCli } from "./support/cli-fixtures.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { readAkumaWork } from "../src/akuma/akuma.js";
 import { beginTurn, endTurn, finishBodyIfIdle, readHeart, readTell, recordTell } from "../src/akuma/heart/index.js";
@@ -522,6 +522,12 @@ test("coalesced Tell and standing Owners receive reports and outcomes through on
     assert.equal(fact.initiator, owner);
     receipts.push(result.value.tellId);
   }
+  const asOther = { environment: { KEIYAKU_INITIATOR: observed.other } };
+  for (const query of [["status", id], ["ls", "aku/*/*"], ["kanshi"]]) {
+    const result = await runCli(["-C", world, ...query], asOther);
+    assert.match(result.stdout, /(?<!not )watching \(3\)/u);
+  }
+  assert.equal((await runCli(["-C", world, "surveil", id], asOther)).stdout.trim(), `already surveilled ${id}`);
   target.holder.release();
   const ready = deferred<void>();
   const release = deferred<void>();
@@ -553,6 +559,8 @@ test("coalesced Tell and standing Owners receive reports and outcomes through on
     }
     const off = await cliJson(["-C", world, "unsurveil", id], { environment: { KEIYAKU_INITIATOR: observed.other } });
     assert.deepEqual(off.value, { id, kind: "recorded" });
+    assert.equal((await runCli(["-C", world, "unsurveil", id], asOther)).stdout.trim(), `not surveilled ${id}`);
+    assert.match((await runCli(["-C", world, "kanshi"], asOther)).stdout, /not watching \(2\)/u);
     assert.equal((await akuma.report("after withdrawal")).kind, "recorded");
   } finally {
     release.resolve();
@@ -587,7 +595,9 @@ test("coalesced Tell and standing Owners receive reports and outcomes through on
     const abnormal = cards.find((card) => card.text.includes(`body/${ended!.sequence}`));
     assert.match(abnormal?.text ?? "", /interrupted\nbroke-off/u);
   }
-  assert.equal((await observed.cards(observed.other)).length, 1, "no recipient fallback from a queued or earlier Turn");
+  const rejoined = await observed.cards(observed.other);
+  assert.equal(rejoined.length, 2, "new Tell restores standing before binding");
+  assert.ok(rejoined.some(card => card.text.includes(`body/${ended!.sequence}`)));
 });
 
 for (const route of ["wait", "idle"] as const) {

@@ -1,4 +1,5 @@
 import { isKeiyakuError } from "../../errors.js";
+import { deliveryOwner } from "../../library/keiyaku-attribution.js";
 import { classifyVerb } from "../../library/keiyaku-verbs.js";
 import { renderVerb } from "../render/verbs.js";
 import { resolveInvocationCwd } from "../coordinates.js";
@@ -55,6 +56,10 @@ async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promi
     });
   const completion = { kind: "returned" as const, value };
   const disposition = classifyVerb(request.name, completion);
+  const owner =
+    request.name === "ls" || request.name === "kanshi" || request.name === "status"
+      ? deliveryOwner(runtime.environment)
+      : undefined;
   return emit(
     request.output,
     value,
@@ -63,15 +68,8 @@ async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promi
         ...displayContext(),
         disposition,
         recoveryCoordinates: runtime.recoveryCoordinates,
-        ...(request.name === "report" && runtime.environment.KEIYAKU_ACTOR_ID !== undefined
-          ? { actor: runtime.environment.KEIYAKU_ACTOR_ID }
-          : {}),
-        ...(request.name === "ls" &&
-        "mine" in request.input &&
-        request.input.mine === true &&
-        runtime.environment.KEIYAKU_ACTOR_ID !== undefined
-          ? { actor: runtime.environment.KEIYAKU_ACTOR_ID }
-          : {}),
+        ...(owner === undefined ? {} : { owner }),
+        ...(runtime.environment.KEIYAKU_ACTOR_ID === undefined ? {} : { actor: runtime.environment.KEIYAKU_ACTOR_ID }),
       }),
     disposition,
   );

@@ -19,6 +19,7 @@ export const akumaCatalogueRowSchema = z
     aliases: z.array(akumaAliasSchema).nonempty().readonly().exactOptional(),
     parentAkumaId: akumaIdSchema.exactOptional(),
     contract: contractIdSchema.exactOptional(),
+    surveillants: akumaStatusSchema.unwrap().shape.surveillants,
     warnings,
   })
   .readonly();

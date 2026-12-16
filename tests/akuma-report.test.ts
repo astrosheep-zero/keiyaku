@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Akumas, Keiyaku, KeiyakuError, type AkumaReportResult } from "../src/index.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
-import { activitySlice, beginTurn, endTurn, finishBodyIfIdle, readHeart, recordReport } from "../src/akuma/heart/index.js";
+import { activitySlice, beginTurn, endTurn, finishBodyIfIdle, readHeart, recordReport, recordSurveillance } from "../src/akuma/heart/index.js";
 import { insertActivityFact } from "../src/akuma/heart/rows.js";
 import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
@@ -362,6 +362,7 @@ export default { manifest: { id: 'report-test', apiVersion: 1 }, activate() {
   const diagnostics: string[] = [];
   const akuma = Akumas.of(world, { reportDiagnostic: message => diagnostics.push(message) }).akuma(value.allocated.id);
   try {
+    await recordSurveillance(value.allocated.paths, akuma.id, "Alice", false);
     const turn = await beginTurn(value.allocated.paths, { bodySequence: value.body.sequence, startedAt: AT, initiator: "Alice" });
     const recorded = await akuma.report("exact\nreport", {});
     if (recorded.kind !== "recorded") assert.fail("report refused");
@@ -378,11 +379,11 @@ export default { manifest: { id: 'report-test', apiVersion: 1 }, activate() {
     assert.equal(report.text, "exact\nreport");
     await endTurn(value.allocated.paths, { turnSequence: turn.sequence, completedAt: AT, outcome: { kind: "canceled" } });
     await beginTurn(value.allocated.paths, { bodySequence: value.body.sequence, startedAt: AT });
-    const unattributed = await akuma.report("without recipient", {});
+    const unattributed = await akuma.report("next Turn", {});
     assert.equal(unattributed.kind, "recorded");
     const signals = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
     assert.equal(signals.length, 2, "one attempt per committed report; reads do not replay");
-    assert.deepEqual(signals[1]!.audience, [], "a new Turn cannot inherit the earlier owner");
+    assert.deepEqual(signals[1]!.audience, ["Alice"], "standing continues across Turns");
   } finally { value.holder.release(); }
 });
 
@@ -400,6 +401,8 @@ test("an unreadable audience stays diagnostic without discarding native status o
     await withHeartTransaction(value.allocated.paths, (db) => db.exec("DROP TABLE surveillance"));
     const status = await akuma.status();
     assert.equal(status.life, "running");
+    assert.equal(status.surveillants, undefined);
+    assert.match(status.warnings?.join(" ") ?? "", /surveillance unavailable/u);
     assert.equal((await akuma.surveillants()).kind, "unavailable");
     const report = await akuma.report("recorded without audience");
     assert.equal(report.kind, "recorded");

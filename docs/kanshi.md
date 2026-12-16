@@ -86,7 +86,8 @@ single Contract or Akuma rather than standing in for the board or counts.
 Unmerged index evidence remains visible even without a live merge operation;
 an unavailable index never proves a conflict-free workspace.
 Contract wait observes the journal without enriching it with physical evidence.
-Akuma catalogue rows retain life and associations; a bounded separate current-work
+Akuma rows preserve the roster's standing surveillance or its diagnostic.
+Membership never selects or orders the board. A bounded separate current-work
 observation adds the native semantic frontier and concrete current-action summary
 from the same read. Optional recent detail never controls approval or pending-input
 evidence. No terminal-chat timeline or answer preview belongs in the World report.

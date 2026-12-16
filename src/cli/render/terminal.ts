@@ -21,6 +21,7 @@ export type TextRenderContext = Readonly<{
   columns: number;
   color: boolean;
   actor?: string;
+  owner?: string;
   now?: number;
   surface?: "cli" | "mcp";
   recoveryCoordinates?: RecoveryCoordinates;

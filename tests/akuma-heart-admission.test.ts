@@ -6,7 +6,7 @@ import { bornBody, heartFixture } from "./support/akuma-fixtures.js";
 import { withHeartTransaction, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
 import {
   activitySlice, appendActivity, beginTurn, bindTellsToTurn, cancelBodyTurns, endTurn, HeldAkumaLeash,
-  readHeart, readTurn, recordTell, recordTellDeliveries, requestStop,
+  readHeart, readTurn, recordSurveillance, recordTell, recordTellDeliveries, requestStop,
 } from "../src/akuma/heart/index.js";
 import { projectFact } from "../src/akuma/projection.js";
 import type { AgentEvent } from "../src/akuma/provider.js";
@@ -41,10 +41,10 @@ test("controlled cancellation atomically closes all exact-Body open Turns and pr
     assert.deepEqual(await activitySlice(paths), before, "failed terminalization leaves neither Body end nor stray timeline row");
     const canceled = await cancelBodyTurns(paths, { bodySequence: body.sequence, at });
     const exactEnds = await Promise.all([unbound, bound].map(async (turn) => (await readTurn(paths, turn.sequence))!.end!));
-    assert.deepEqual(canceled, exactEnds.map((end, index) => ({
+    assert.deepEqual(canceled, exactEnds.map((end) => ({
       ...end,
       bodySequence: body.sequence,
-      audience: { kind: "known", owners: [index === 0 ? "opening" : "bound"] },
+      audience: { kind: "known", owners: ["bound"] },
     })));
     assert.deepEqual(exactEnds.map((end) => end.outcome), [{ kind: "canceled" }, { kind: "canceled" }]);
     assert.equal((await readTurn(paths, answered.sequence))?.end?.outcome.kind, "answered");
@@ -129,6 +129,7 @@ test("a controlled kill excludes its attributed Owner from the canceled audience
     const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at, initiator: "alice" });
     await recordTell(paths, { kind: "tell", id: "bound", body: "work", recordedAt: at, initiator: "bob" });
     await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: ["bound"], boundAt: at });
+    await recordSurveillance(paths, allocated.id, "alice", false);
     assert.equal((await requestStop(paths, at, undefined, "alice")).kind, "requested");
     const canceled = await cancelBodyTurns(paths, { bodySequence: body.sequence, at });
     assert.deepEqual(canceled.map(({ audience }) => audience), [{ kind: "known", owners: ["bob"] }]);
@@ -145,6 +146,7 @@ test("unattributed control excludes nobody from the canceled audience", async ()
       const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at, initiator: "alice" });
       await recordTell(paths, { kind: "tell", id: "bound", body: "work", recordedAt: at, initiator: "bob" });
       await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: ["bound"], boundAt: at });
+      await recordSurveillance(paths, allocated.id, "alice", false);
       const admitted = control.kind === "interrupt"
         ? await recordTell(paths, { kind: "tell", id: "interrupt", body: "yield", recordedAt: at }, { interrupt: true })
         : await requestStop(paths, at);

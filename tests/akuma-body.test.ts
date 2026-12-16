@@ -424,7 +424,7 @@ test("outcome plugins observe each committed Turn once and finish before the nex
     const sequences = await committedTurnSequences(allocated.paths);
     const expectedSubmissions = groups.map((group) => group.map(({ id, body }) => ({ id, text: body })));
     assert.deepEqual(starts.map((start) => start.launchTells), expectedSubmissions);
-    const audiences = [["Alice", "Submitter"], ["Bob", "Carol", "Submitter"], ["Dana", "Submitter"]];
+    const audiences = [["Alice", "Submitter"], ["Alice", "Bob", "Carol", "Submitter"], ["Alice", "Bob", "Carol", "Dana", "Submitter"]];
     assert.deepEqual(
       recorder.observations.map(({ signal }) => signal),
       audiences.map((audience, index) => ({
@@ -491,7 +491,7 @@ test("normal Body-end mirrors without an audience; abnormal no-Turn end uses onl
     assert.deepEqual(recorder.signals, [
       { kind: "akuma.body-ended", akumaId: allocated.id, bodySequence: 1, end: "exited", at: "2026-08-08T00:00:00.000Z" },
       { kind: "akuma.body-ended", akumaId: allocated.id, bodySequence: 2, end: "exited", at: "2026-08-08T00:00:00.000Z" },
-      { kind: "akuma.body-ended", akumaId: allocated.id, bodySequence: 3, end: "broke-off", at: "2026-08-08T00:00:03.000Z", audience: ["Standing"] },
+      { kind: "akuma.body-ended", akumaId: allocated.id, bodySequence: 3, end: "broke-off", at: "2026-08-08T00:00:03.000Z", audience: ["Alice", "Carol", "Standing"] },
     ]);
   } finally {
     delete bodyEndPluginGlobal.__keiyakuBodyEndPluginRecorder;

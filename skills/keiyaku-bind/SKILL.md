@@ -89,9 +89,7 @@ acceptance settles it `done`.
   without `verified`, the section may be reference-only or omitted).
 - **Independent scratch and worktree hooks:** each fence starts clean. Put
   shared setup in a replay-safe script. Commit it with `worktree.create` in
-  `.keiyaku/settings.json` for managed worktrees and each scratch (use
-  `worktree.destroy` to clean up external resources on retirement, and
-  `reconcile --retry-hooks` to rerun setup hooks on an existing worktree). For
+  `.keiyaku/settings.json` for managed worktrees and each scratch. For
   npm, restore a private copy keyed by lockfile, Node version and platform, or
   run `npm ci` on a miss.
 

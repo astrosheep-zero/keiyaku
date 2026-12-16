@@ -116,6 +116,10 @@ export function tellIdsForFence(database: DatabaseSync, turnSequence: number, fe
     .map((row) => (row as { tell_id: string }).tell_id);
 }
 
+export function pendingTellCount(database: DatabaseSync): number {
+  return Number(database.prepare(`SELECT COUNT(*) AS n FROM tells WHERE ${tellStateSql} = 'pending'`).get()!.n);
+}
+
 export function pendingTellFacts(database: DatabaseSync): readonly TellFact[] {
   return decodeTellBatch(readTellBatch(database, `${tellStateSql} = 'pending'`));
 }

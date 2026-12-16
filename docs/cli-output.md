@@ -123,7 +123,9 @@ caller-scoped Akuma catalogue names a descendant row's immediate calling
 Akuma when the resolved selected caller is available to the renderer; a direct
 child of that caller needs no such label. When the selected caller is unavailable,
 the label is omitted without another observation or a new result envelope.
-Ordinary catalogue rows keep their shape.
+Akuma status, catalogue and World rows show standing audience size and,
+when the delivery Owner is known, whether it belongs. A repeated surveillance
+request states the unchanged membership rather than implying a new change.
 
 Kanshi owns what a composite report means; this chapter owns its terminal
 projection. World presents independent flat Contract, Akuma, and Debt sections

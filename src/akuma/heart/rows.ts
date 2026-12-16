@@ -24,7 +24,7 @@ import {
   heartCorruptionError,
 } from "./facts.js";
 import { agentEventSchema, type AgentEvent } from "./activity-schema.js";
-import { observeSurveillance, surveillanceAudience } from "./surveillance.js";
+import { observeSurveillance } from "./surveillance.js";
 
 export type SealRow = Readonly<{ evidence: string; at: string }>;
 
@@ -407,7 +407,7 @@ export function endBodyFact(
     .prepare("UPDATE bodies SET end = ?, ended_at = ? WHERE sequence = ? AND end IS NULL RETURNING hung_at")
     .get(end, at, bodySequence);
   if (end !== "broke-off" || row?.hung_at !== null) return undefined;
-  const audience = observeSurveillance(() => surveillanceAudience(database, { bodySequence }));
+  const audience = observeSurveillance(database);
   return { bodySequence, end, at, audience };
 }
 
@@ -423,7 +423,7 @@ export function markBodyHung(
     .run(input.diagnostic, input.at, input.sequence);
   if (result.changes !== 1) throw new Error(`Akuma Body ${input.sequence} cannot record hung custody`);
   const { sequence: bodySequence, at, diagnostic } = input;
-  const audience = observeSurveillance(() => surveillanceAudience(database, { bodySequence }));
+  const audience = observeSurveillance(database);
   return { bodySequence, end: "hung", at, diagnostic, audience };
 }
 

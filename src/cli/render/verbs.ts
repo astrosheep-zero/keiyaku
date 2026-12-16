@@ -212,8 +212,13 @@ function renderReport(result: VerbOutput<"report">, context: TextRenderContext):
 }
 
 function renderSurveil(input: VerbInput<"surveil">, result: VerbOutput<"surveil">): string {
-  const state =
-    result.kind === "unchanged" ? "surveillance unchanged" : input.off === true ? "unsurveilled" : "surveilled";
+  const state = input.off
+    ? result.kind === "unchanged"
+      ? "not surveilled"
+      : "unsurveilled"
+    : result.kind === "unchanged"
+      ? "already surveilled"
+      : "surveilled";
   return `${state} ${safeText(result.id)}`;
 }
 

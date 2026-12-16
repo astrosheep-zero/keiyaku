@@ -34,6 +34,8 @@ export type AkumaRosterRow =
       lastActivityAt?: string;
       pending?: number;
       caller?: AkumaCaller;
+      surveillants?: readonly string[];
+      warnings?: readonly string[];
     }>
   | Readonly<{
       kind: "unborn";
@@ -71,6 +73,7 @@ export const akumaStatusSchema = z
     model: z.string().exactOptional(),
     lastActivityAt: z.string().exactOptional(),
     ...statusWorkFields,
+    surveillants: z.array(z.string().min(1)).readonly().exactOptional(),
     recent: z.array(timelineItemSchema).max(3).readonly().exactOptional(),
     warnings: z.array(z.string()).nonempty().readonly().exactOptional(),
   })

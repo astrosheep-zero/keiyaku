@@ -138,7 +138,7 @@ nonblank environment redirect wins, followed by the supplied host Owner, then
 the existing environment-only recipient selection. An actor never substitutes
 its own identity for that recipient. Without supplied identity, environment
 fallback behavior is unchanged. This same opaque Owner supplies optional
-standing at birth, optional attribution on new input, and the required identity
+standing at birth and on new input, and the required identity
 for changing one's own surveillance of one born Akuma. Surveillance never
 accepts another recipient as business input or expands a World or subject set.
 Its inverse is the same native operation, not a second described verb.

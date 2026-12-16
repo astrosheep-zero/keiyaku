@@ -904,5 +904,5 @@ test("leaf help surfaces recognized settings and clean-movement discoverability"
   assert.match(settingsHelp, /\bplugins\b/u);
   assert.match(renderContractHelp("deliver"), /clean target movement reintegrates automatically/u);
   assert.match(renderContractHelp("review"), /keeps its review across rebase or clean target movement/u);
-  assert.match(renderAkumaHelp("surveil"), /not only children you spawned/u);
+  assert.match(renderAkumaHelp("surveil"), /tell subscribe you automatically across turns/u);
 });

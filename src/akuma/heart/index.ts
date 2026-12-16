@@ -66,6 +66,7 @@ import {
   insertTellBindingFact,
   openBoundTurns,
   pendingTellFacts,
+  pendingTellCount,
   hasPendingTell,
   requireTell,
   tellFact,
@@ -99,7 +100,7 @@ import {
   withReadOnlyHeart,
 } from "./storage.js";
 import { setSoulModel, soulFact } from "./soul.js";
-import { changeSurveillanceFact, observeSurveillance, surveillanceAudience } from "./surveillance.js";
+import { changeSurveillanceFact, observeSurveillance } from "./surveillance.js";
 export {
   HeartAbsentError,
   HeldAkumaLeash,
@@ -315,8 +316,15 @@ export function createStatusFactReader(paths: AkumaPaths) {
         }
       }, signal),
     clear: reader.clear,
-    read: (signal?: AbortSignal) =>
-      reader.read((heart) => ({ ...lifeSnapshot(heart), timeline: statusFacts(heart) }), signal),
+    read: (signal?: AbortSignal, includeSurveillance = true) =>
+      reader.read(
+        (heart) => ({
+          ...lifeSnapshot(heart),
+          ...(includeSurveillance ? { surveillants: observeSurveillance(heart) } : {}),
+          timeline: statusFacts(heart),
+        }),
+        signal,
+      ),
   };
 }
 
@@ -471,8 +479,7 @@ export async function readSurveillants(paths: AkumaPaths, id: Soul["id"]) {
   try {
     return await withReadOnlyHeart(paths, (heart) => {
       if (soulAt(heart, id) === null) throw new HeartUnbornError(id);
-      const body = latestBodyFact(heart);
-      return observeSurveillance(() => surveillanceAudience(heart, body && { bodySequence: body.sequence }));
+      return observeSurveillance(heart);
     });
   } catch (error) {
     if (isHeartAbsent(error)) throw new HeartUnbornError(id);
@@ -530,7 +537,7 @@ export async function recordReport(
           bodySequence: turn.bodySequence,
           turnSequence: turn.sequence,
         });
-        const audience = observeSurveillance(() => surveillanceAudience(heart, turn.sequence));
+        const audience = observeSurveillance(heart);
         if (audience.kind === "known") pruneActivityFacts(heart, ACTIVITY_LIMIT);
         return { kind: "recorded", report, audience };
       },
@@ -761,7 +768,7 @@ export async function readLatestTurnForBody(paths: AkumaPaths, bodySequence: num
 type TurnEndInput = Readonly<{ turnSequence: number; outcome: TurnOutcome; completedAt: string }>;
 
 function admitTurnEnd(heart: DatabaseSync, input: TurnEndInput, excluding: readonly string[] = []): ObservedTurnEnd {
-  const audience = observeSurveillance(() => surveillanceAudience(heart, input.turnSequence, null, excluding));
+  const audience = observeSurveillance(heart, excluding);
   return { ...insertTurnEndFact(heart, { kind: "turn-end", ...input }), audience };
 }
 
@@ -815,6 +822,17 @@ export function createBodyHeartReader(paths: AkumaPaths) {
       }
     },
   };
+}
+
+export function readRosterSnapshot(paths: AkumaPaths) {
+  return withReadOnlyHeart(paths, (heart) => ({
+    soul: soulFact(heart),
+    latestBody: latestBodyFact(heart),
+    latestKill: latestKillFact(heart),
+    lastActivityAt: readLastActivityAt(heart),
+    pending: pendingTellCount(heart),
+    surveillants: observeSurveillance(heart),
+  }));
 }
 
 export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<HeartSnapshot> {

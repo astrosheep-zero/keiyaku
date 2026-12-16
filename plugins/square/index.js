@@ -106,30 +106,9 @@ function turnOutcomeContent(signal) {
     const result = turnOutcomeResult(signal);
     return result.trim() === "" ? verdict : `${verdict}\n${result}`;
 }
-function turnOutcomeBody(signal, label) {
-    const footer = [
-        label === signal.akumaId ? undefined : `\`${signal.akumaId}\``,
-        `\`turn/${signal.turnSequence}\``,
-        signal.contractId === undefined ? undefined : `\`${signal.contractId}\``,
-    ]
-        .filter((value) => value !== undefined)
-        .join(" · ");
-    return `\`${label}\` ${turnOutcomeContent(signal)}\n\n---\n\n${footer}`;
-}
 function bodyEndContent(signal) {
     const diagnostic = signal.diagnostic === undefined ? "" : `: ${signal.diagnostic}`;
     return `× interrupted\n${signal.end}${diagnostic}`;
-}
-function bodyEndExpression(signal, label) {
-    const footer = [
-        label === signal.akumaId ? undefined : `\`${signal.akumaId}\``,
-        `\`body/${signal.bodySequence}\``,
-        signal.contractId === undefined ? undefined : `\`${signal.contractId}\``,
-        "ignore if you have already seen this.",
-    ]
-        .filter((value) => value !== undefined)
-        .join(" · ");
-    return `\`${label}\` ${bodyEndContent(signal)}\n\n---\n\n${footer}`;
 }
 const bodyKey = (signal) => `${signal.akumaId}/body/${signal.bodySequence}`;
 const plugin = {
@@ -147,7 +126,7 @@ const plugin = {
             state.tail = result.catch(() => { });
             return result;
         };
-        const sendNotice = async (akumaId, kind, sequence, renderNotice, recipients, cancellation, committed) => {
+        const sendNotice = async (akumaId, kind, sequence, notice, recipients, cancellation, committed) => {
             cancellation?.throwIfAborted();
             if (!recipients?.length)
                 return;
@@ -163,7 +142,13 @@ const plugin = {
             }
             cancellation?.throwIfAborted();
             const ref = `${kind}/${sequence}`;
-            const { text, ...presentation } = renderNotice(label);
+            const { content, contractId, ...presentation } = notice;
+            const footer = [
+                `\`${ref}\``,
+                ...(contractId === undefined ? [] : [`\`${contractId}\``]),
+                `unsubscribe: \`keiyaku unsurveil ${akumaId}\``,
+            ].join(" · ");
+            const text = `\`${label}\` ${content}\n\n---\n\n${footer}`;
             const ledger = await DeliveryLedger.open({ location, ...(cancellation === undefined ? {} : { signal: cancellation }) });
             const lifetime = ledgerLifetime(ledger);
             try {
@@ -302,11 +287,7 @@ const plugin = {
                     await retireDeliveryOwner(world, signal.akumaId, location, cancellation);
                 },
                 async "akuma.reported"(signal, cancellation) {
-                    await sendNotice(signal.akumaId, "report", signal.reportSequence, (label) => ({
-                        text: `\`${label}\` ▸ update\n${signal.text}\n\n---\n\n${label === signal.akumaId ? "" : `\`${signal.akumaId}\` · `}\`report/${signal.reportSequence}\``,
-                        label: "update", body: signal.text,
-                        at: Date.parse(signal.at),
-                    }), signal.audience, cancellation);
+                    await sendNotice(signal.akumaId, "report", signal.reportSequence, { content: `▸ update\n${signal.text}`, label: "update", body: signal.text, at: Date.parse(signal.at) }, signal.audience, cancellation);
                 },
                 async "akuma.outcome-observed"(signal, cancellation) {
                     cancellation?.throwIfAborted();
@@ -330,8 +311,13 @@ const plugin = {
                 },
                 async "akuma.turn-outcome"(signal, cancellation) {
                     await serialize(signal, async (state) => {
-                        await sendNotice(signal.akumaId, "turn", signal.turnSequence, (label) => ({ text: turnOutcomeBody(signal, label), label: signal.outcome.kind === "answered" ? "done" : signal.outcome.kind, body: turnOutcomeResult(signal),
-                            ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }) }), signal.audience, cancellation, (recipient) => {
+                        await sendNotice(signal.akumaId, "turn", signal.turnSequence, {
+                            content: turnOutcomeContent(signal),
+                            label: signal.outcome.kind === "answered" ? "done" : signal.outcome.kind,
+                            body: turnOutcomeResult(signal),
+                            ...(signal.contractId === undefined ? {} : { contractId: signal.contractId }),
+                            ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }),
+                        }, signal.audience, cancellation, (recipient) => {
                             if (signal.outcome.kind !== "answered")
                                 state.terminalRecipients.add(recipient);
                         });
@@ -342,8 +328,13 @@ const plugin = {
                         try {
                             if (signal.end === "exited" || signal.end === "put-down")
                                 return;
-                            await sendNotice(signal.akumaId, "body", signal.bodySequence, (label) => ({ text: bodyEndExpression(signal, label), label: signal.end, body: signal.diagnostic ?? "",
-                                ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }) }), signal.audience?.filter((recipient) => !state.terminalRecipients.has(recipient)), cancellation);
+                            await sendNotice(signal.akumaId, "body", signal.bodySequence, {
+                                content: bodyEndContent(signal),
+                                label: signal.end,
+                                body: signal.diagnostic ?? "",
+                                ...(signal.contractId === undefined ? {} : { contractId: signal.contractId }),
+                                ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }),
+                            }, signal.audience?.filter((recipient) => !state.terminalRecipients.has(recipient)), cancellation);
                         }
                         finally {
                             if (bodyNotifications.get(bodyKey(signal)) === state)

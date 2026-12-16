@@ -312,7 +312,7 @@ export const verbs = Object.freeze({
   },
   spawn: {
     description:
-      "Spawn an Akuma, optionally sending its first prompt. Returns the spawned ID, not an answer; errors may still leave it spawned.",
+      "Spawn an Akuma and subscribe to its notifications. Returns its ID, not an answer; errors may still leave it spawned.",
     input: z
       .strictObject({
         ...spawnFields,
@@ -323,7 +323,7 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   fork: {
-    description: "Fork an idle Akuma from an answered turn, if supported.",
+    description: "Fork an idle Akuma from an answered turn, if supported, and subscribe to the new Akuma.",
     input: z
       .strictObject({
         selector: akumaSelector.describe("Source aku/... or @alias (single, no globs)."),
@@ -337,7 +337,8 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   tell: {
-    description: "Tell an Akuma what to do; optionally wait up to a timeout for its turn.",
+    description:
+      "Send a prompt and subscribe to future notifications, even after unsubscribing. Optionally wait for its turn.",
     input: z
       .strictObject({
         selector: akumaSelector.describe(oneAkumaDescription),
@@ -349,11 +350,12 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   surveil: {
-    description: "Subscribe to (or withdraw from) notifications for any born Akuma, not only your own children.",
+    description:
+      "Subscribe to any born Akuma's notifications across turns. Spawn, fork and tell subscribe you automatically.",
     input: z
       .strictObject({
         selector: z.union([akumaIdSchema, akumaAliasSchema]).describe(oneAkumaDescription),
-        off: optBool,
+        off: optBool.describe("Unsubscribe until your next tell or surveil."),
       })
       .readonly(),
     effect: "write",
@@ -368,8 +370,7 @@ export const verbs = Object.freeze({
     effect: "destroy",
   },
   wait: {
-    description:
-      "Wait for Contract changes or Akuma turns to finish (duration 0ms takes a multi-selector snapshot); reports wake both any and all. Never stops work.",
+    description: "Wait for Contract changes or Akuma turns to finish. Never stops work.",
     input: z
       .strictObject({
         selectors: z

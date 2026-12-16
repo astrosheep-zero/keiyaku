@@ -115,32 +115,9 @@ function turnOutcomeContent(signal: PluginSignalMap["akuma.turn-outcome"]): stri
   return result.trim() === "" ? verdict : `${verdict}\n${result}`;
 }
 
-function turnOutcomeBody(signal: PluginSignalMap["akuma.turn-outcome"], label: string): string {
-  const footer = [
-    label === signal.akumaId ? undefined : `\`${signal.akumaId}\``,
-    `\`turn/${signal.turnSequence}\``,
-    signal.contractId === undefined ? undefined : `\`${signal.contractId}\``,
-  ]
-    .filter((value) => value !== undefined)
-    .join(" · ");
-  return `\`${label}\` ${turnOutcomeContent(signal)}\n\n---\n\n${footer}`;
-}
-
 function bodyEndContent(signal: PluginSignalMap["akuma.body-ended"]): string {
   const diagnostic = signal.diagnostic === undefined ? "" : `: ${signal.diagnostic}`;
   return `× interrupted\n${signal.end}${diagnostic}`;
-}
-
-function bodyEndExpression(signal: PluginSignalMap["akuma.body-ended"], label: string): string {
-  const footer = [
-    label === signal.akumaId ? undefined : `\`${signal.akumaId}\``,
-    `\`body/${signal.bodySequence}\``,
-    signal.contractId === undefined ? undefined : `\`${signal.contractId}\``,
-    "ignore if you have already seen this.",
-  ]
-    .filter((value) => value !== undefined)
-    .join(" · ");
-  return `\`${label}\` ${bodyEndContent(signal)}\n\n---\n\n${footer}`;
 }
 
 type BodyNotificationState = { tail: Promise<void>; terminalRecipients: Set<string> };
@@ -168,7 +145,7 @@ const plugin: KeiyakuPlugin = {
       akumaId: string,
       kind: "report" | "turn" | "body",
       sequence: number,
-      renderNotice: (label: string) => Readonly<{ text: string; label: string; body: string; at?: number }>,
+      notice: Readonly<{ content: string; contractId?: string; label: string; body: string; at?: number }>,
       recipients: readonly string[] | undefined,
       cancellation?: AbortSignal,
       committed?: (recipient: string) => void,
@@ -185,7 +162,13 @@ const plugin: KeiyakuPlugin = {
       }
       cancellation?.throwIfAborted();
       const ref = `${kind}/${sequence}`;
-      const { text, ...presentation } = renderNotice(label);
+      const { content, contractId, ...presentation } = notice;
+      const footer = [
+        `\`${ref}\``,
+        ...(contractId === undefined ? [] : [`\`${contractId}\``]),
+        `unsubscribe: \`keiyaku unsurveil ${akumaId}\``,
+      ].join(" · ");
+      const text = `\`${label}\` ${content}\n\n---\n\n${footer}`;
       const ledger = await DeliveryLedger.open({ location, ...(cancellation === undefined ? {} : { signal: cancellation }) });
       const lifetime = ledgerLifetime(ledger);
       try {
@@ -336,11 +319,7 @@ const plugin: KeiyakuPlugin = {
             signal.akumaId,
             "report",
             signal.reportSequence,
-            (label) => ({
-              text: `\`${label}\` ▸ update\n${signal.text}\n\n---\n\n${label === signal.akumaId ? "" : `\`${signal.akumaId}\` · `}\`report/${signal.reportSequence}\``,
-              label: "update", body: signal.text,
-              at: Date.parse(signal.at),
-            }),
+            { content: `▸ update\n${signal.text}`, label: "update", body: signal.text, at: Date.parse(signal.at) },
             signal.audience,
             cancellation,
           );
@@ -368,8 +347,13 @@ const plugin: KeiyakuPlugin = {
               signal.akumaId,
               "turn",
               signal.turnSequence,
-              (label) => ({ text: turnOutcomeBody(signal, label), label: signal.outcome.kind === "answered" ? "done" : signal.outcome.kind, body: turnOutcomeResult(signal),
-                ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }) }),
+              {
+                content: turnOutcomeContent(signal),
+                label: signal.outcome.kind === "answered" ? "done" : signal.outcome.kind,
+                body: turnOutcomeResult(signal),
+                ...(signal.contractId === undefined ? {} : { contractId: signal.contractId }),
+                ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }),
+              },
               signal.audience,
               cancellation,
               (recipient) => {
@@ -386,8 +370,13 @@ const plugin: KeiyakuPlugin = {
                 signal.akumaId,
                 "body",
                 signal.bodySequence,
-                (label) => ({ text: bodyEndExpression(signal, label), label: signal.end, body: signal.diagnostic ?? "",
-                  ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }) }),
+                {
+                  content: bodyEndContent(signal),
+                  label: signal.end,
+                  body: signal.diagnostic ?? "",
+                  ...(signal.contractId === undefined ? {} : { contractId: signal.contractId }),
+                  ...(signal.at === undefined ? {} : { at: Date.parse(signal.at) }),
+                },
                 signal.audience?.filter((recipient) => !state.terminalRecipients.has(recipient)),
                 cancellation,
               );

@@ -25,12 +25,10 @@ candidate under review.
 
 - **Work & Preview:** commit in the appointed worktree (use `arc` to advance complex `kei`s chapter by chapter),
   or pass `--include-dirty` on `verify`/`deliver` to capture non-ignored edits without moving `HEAD` or the real
-  index. Use `deliver --dry-run` to inspect the candidate, conflicts, standing evidence, target lag, and checkout
-  followability without mutating state.
+  index. Use `deliver --dry-run` to inspect the candidate, conflicts, and evidence without mutating state.
 - **`verify`:** runs `## Verification` fences in independent clean scratch against the prospective integration
   regardless of gate selection. Use `--index <n>` to run one declaration by its 1-based position; each check tracks
-  its own canonical executor, script, and timeout, so reordering or editing one check preserves other checks'
-  evidence. With `verified`, it records evidence and may complete placement; without it, results carry no testimony,
+  its own evidence. With `verified`, it records evidence and may complete placement; without it, results carry no testimony,
   journal facts, or placement effects.
 - **`deliver` & `review`:** `deliver` tenders the worktree candidate and `review` records verdict testimony before
   or after it; neither runs `Verification`.

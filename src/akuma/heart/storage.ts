@@ -40,7 +40,7 @@ import {
 import { insertTellFact, tellFact, tellTerminalWriter, tellWasUndelivered } from "./tells.js";
 import { ACTIVITY_LIMIT, pruneActivityFacts } from "./timeline.js";
 import { insertSoulFact, soulFact } from "./soul.js";
-import { insertSurveillanceFact } from "./surveillance.js";
+import { changeSurveillanceFact } from "./surveillance.js";
 
 const SQLITE_CANTOPEN = 14;
 const TRANSACTION_ACQUISITION_MS = 5_000;
@@ -276,6 +276,7 @@ export function recordPendingTell(
   tell: Omit<TellFact, "sequence" | "state" | "deliveries" | "binding">,
 ): Readonly<{ kind: "recorded"; tell: TellFact }> {
   const sequence = insertTellFact(heart, tell);
+  changeSurveillanceFact(heart, tell.initiator, false, tell.recordedAt);
   pruneActivityFacts(heart, ACTIVITY_LIMIT);
   return { kind: "recorded", tell: { sequence, ...tell, state: "pending", deliveries: [] } };
 }
@@ -331,7 +332,7 @@ export class HeldAkumaLeash {
       if (soulFact(heart) !== null) return "already-born";
       insertSoulFact(heart, soul);
       if (session !== undefined) insertSessionFact(heart, session);
-      if (typeof owner === "string" && owner !== "") insertSurveillanceFact(heart, owner, false, soul.createdAt);
+      changeSurveillanceFact(heart, owner, false, soul.createdAt);
       return "born";
     });
   }

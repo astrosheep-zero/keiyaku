@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { deliveryOwner } from "../library/keiyaku-attribution.js";
 import { usageError } from "../library/keiyaku-coordinates.js";
 import { Keiyaku, type KeiyakuFor } from "../library/keiyaku.js";
 import {
@@ -44,6 +45,10 @@ export async function callModelTool(
   const disposition = classifyVerb(name, completion);
   const failure = completion.kind === "threw" ? failureReceipt(completion.error, name) : undefined;
   const actor = invocation.environment.KEIYAKU_ACTOR_ID;
+  const owner =
+    name === "ls" || name === "kanshi" || name === "status"
+      ? deliveryOwner(invocation.environment, invocation.identity?.owner)
+      : undefined;
   const text = renderVerb(name, input, completion, {
     surface: "mcp",
     disposition,
@@ -51,9 +56,10 @@ export async function callModelTool(
     ...(recoveryCoordinates === undefined ? {} : { recoveryCoordinates }),
     columns: DEFAULT_CLI_COLUMNS,
     color: false,
+    ...(owner === undefined ? {} : { owner }),
     ...(actor === undefined ? {} : { actor }),
   });
-  const output = modelToolOutput(name, completion, disposition, failure?.spawn);
+  const output = modelToolOutput(name, completion, disposition, failure?.spawn, owner);
   return {
     content: [{ type: "text" as const, text: output.isError ? `${disposition}\n${text}` : text }],
     ...output,

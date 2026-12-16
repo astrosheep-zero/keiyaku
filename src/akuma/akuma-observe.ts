@@ -9,7 +9,7 @@ import {
   life,
   lifeAt,
   probeLeash,
-  readHeart,
+  readRosterSnapshot,
   readSeal,
   type HeartSnapshot,
   type Soul,
@@ -17,7 +17,7 @@ import {
   type WaitFacts,
 } from "./heart/index.js";
 import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
-import { drivingBody, localClosure, type LeashProbe } from "./heart/facts.js";
+import { drivingBody, localClosure, type LeashProbe, type SurveillanceAudience } from "./heart/facts.js";
 import { projectFact, type ActivityRow, type TimelineItem } from "./projection.js";
 import { compactTimelineItem } from "./timeline-text.js";
 import { projectCurrentWork, summarizeFrontier, type CurrentWork } from "./status-projection.js";
@@ -27,17 +27,19 @@ import type { WorldRoot } from "../world.js";
 import type { AkumaRosterRow, AkumaStatus } from "./akuma.js";
 
 export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promise<AkumaRosterRow> {
-  const snapshot = await readHeart(paths);
-  if (snapshot.soul !== null) {
-    const observed = await bornObservation(paths, expected, () => readHeart(paths), snapshot);
+  const snapshot = await readRosterSnapshot(paths).catch((error: unknown) => {
+    if (isHeartAbsent(error)) return null;
+    throw error;
+  });
+  if (snapshot?.soul) {
+    const observed = await bornObservation(paths, expected, () => readRosterSnapshot(paths), snapshot);
     const lifeAtValue = lifeAt(
       observed.currentLife,
       observed.snapshot.latestBody,
       observed.snapshot.latestKill,
       observed.soul.createdAt,
     );
-    const lastActivityAt = observed.snapshot.lastActivityAt;
-    const pending = observed.snapshot.pending.length;
+    const { lastActivityAt, pending, surveillants } = observed.snapshot;
     return {
       kind: "born",
       id: observed.soul.id,
@@ -46,6 +48,9 @@ export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promi
       ...(lastActivityAt === null ? {} : { lastActivityAt }),
       ...(pending === 0 ? {} : { pending }),
       ...(observed.soul.caller === undefined ? {} : { caller: observed.soul.caller }),
+      ...(surveillants.kind === "known"
+        ? { surveillants: surveillants.owners }
+        : { warnings: [`surveillance unavailable: ${surveillants.diagnostic}`] }),
     };
   }
   const unborn = (life: "unborn" | "stillborn", diagnostic?: string) => ({
@@ -127,7 +132,9 @@ export type LiveStatusObservation = Readonly<{ status: AkumaStatus; rows: readon
 export type WaitStatusObservation = WaitFacts & Readonly<{ id: AkumaId; life: AkumaStatus["life"] }>;
 
 async function projectStatus(
-  snapshot: Pick<HeartSnapshot, "latestSession" | "lastActivityAt" | "latestBody">,
+  snapshot: Pick<HeartSnapshot, "latestSession" | "lastActivityAt" | "latestBody"> & {
+    surveillants?: SurveillanceAudience;
+  },
   soul: Soul,
   currentLife: AkumaStatus["life"],
   rows: readonly ActivityRow[],
@@ -140,6 +147,8 @@ async function projectStatus(
   const closure = currentLife === "killed" ? localClosure(body) : undefined;
   const warnings = resumeUnsupported ? ["resume-unsupported"] : [];
   if (closure) warnings.push(closure, body?.hung?.diagnostic ?? "provider stop unconfirmed");
+  const { surveillants } = snapshot;
+  if (surveillants?.kind === "unavailable") warnings.push(`surveillance unavailable: ${surveillants.diagnostic}`);
   return {
     kind: "akuma",
     id: soul.id,
@@ -148,6 +157,7 @@ async function projectStatus(
     cwd: soul.cwd,
     provider: soul.provider.name,
     ...(soul.options.model === undefined ? {} : { model: soul.options.model }),
+    ...(surveillants?.kind === "known" ? { surveillants: surveillants.owners } : {}),
     ...(warnings.length ? { warnings } : {}),
     ...summarizeFrontier(rows, drivingBody(body, currentLife)),
     ...(snapshot.lastActivityAt === null ? {} : { lastActivityAt: snapshot.lastActivityAt }),
@@ -263,7 +273,7 @@ export async function readAkumaWork(worldPath: WorldRoot, id: AkumaId): Promise<
   const paths = pathsForAkumaId(worldPath, id);
   const reader = createStatusFactReader(paths);
   try {
-    const { snapshot, currentLife } = await bornObservation(paths, id, () => reader.read());
+    const { snapshot, currentLife } = await bornObservation(paths, id, () => reader.read(undefined, false));
     return projectCurrentWork(snapshot.timeline.map(projectFact), drivingBody(snapshot.latestBody, currentLife));
   } finally {
     reader.clear();

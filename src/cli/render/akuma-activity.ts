@@ -5,6 +5,7 @@ import type { SettledTurn } from "../../akuma/projection.js";
 import { approvalLines, exactActivityText } from "../../akuma/timeline-text.js";
 import type { AkumaTellResult, AkumaWaitResult, AkumaWaitItem } from "../../akuma/selection-observation.js";
 import type { AkumaObservation } from "../../index.js";
+import { surveillanceSummary } from "../../library/model-tools.js";
 import type { AkumaHistoryResult } from "../../library/selection.js";
 import {
   ageText,
@@ -108,11 +109,13 @@ export function snapshotText(
     view.lastActivityAt === undefined
       ? undefined
       : ageText(view.lastActivityAt, new Date(context.now ?? Date.now()).toISOString());
+  const surveillance = surveillanceSummary(view.surveillants, context.owner);
   const head = panelHead(view.id, options.alias, view.contract, [
     safeText(view.cwd),
     ...(activityAge === undefined
       ? []
       : [`${view.life} · last activity ${activityAge === "now" ? activityAge : `${activityAge} ago`}`]),
+    ...(surveillance === undefined ? [] : [surveillance]),
   ]);
   const { awaiting, activity, activityId, pending, outcome } = view;
   const recent = view.recent?.map(({ text }) => text).filter(Boolean) ?? [];

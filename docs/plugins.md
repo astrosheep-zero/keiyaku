@@ -119,7 +119,9 @@ An unavailable audience contributes no guessed recipient. Birth remains silent.
 Full readable notice content remains model-facing text, with generic presentation
 facts for receivers. Each recipient owns an independent card under the stable
 Akuma/event identity; repeat posting is idempotent. Reports, Turn outcomes, and
-Body endings have distinct identities.
+Body endings have distinct identities. Each directed notice identifies how
+the recipient can unsubscribe from that exact Akuma, independently of alias
+movement or the author's message.
 
 Aliases are observer presentation, never identity, routing, or execution
 authority. Observers prefer all current bindings without inventing a primary

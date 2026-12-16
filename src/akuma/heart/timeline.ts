@@ -91,14 +91,11 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
   database
     .prepare(
       `WITH open_turns AS (
-      SELECT sequence, initiator FROM turns WHERE end_sequence IS NULL
-    ), open_bindings AS (
-      SELECT b.sequence, i.sequence AS tell, i.initiator
-      FROM open_turns t JOIN tell_bindings b ON b.turn_sequence = t.sequence JOIN tells i ON i.id = b.tell_id
+      SELECT sequence FROM turns WHERE end_sequence IS NULL
     ), protected_tells(sequence) AS (
       SELECT sequence FROM tells WHERE ${tellStateSql} = 'pending'
       UNION SELECT tells.sequence FROM tells JOIN tell_disposition_members m ON m.tell_id = tells.id
-      UNION SELECT tell FROM open_bindings
+      UNION SELECT i.sequence FROM open_turns t JOIN tell_bindings b ON b.turn_sequence = t.sequence JOIN tells i ON i.id = b.tell_id
     ), protected_turns(sequence) AS (
       SELECT sequence FROM open_turns
       UNION SELECT turn_sequence FROM calls WHERE sequence >= ?
@@ -108,10 +105,6 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
       UNION SELECT d.turn_sequence FROM tell_deliveries d
         JOIN tells ON tells.id = d.tell_id
         WHERE tells.sequence IN (SELECT sequence FROM protected_tells)
-    ), openers AS (
-      SELECT initiator AS owner, MIN(sequence) AS first_turn FROM open_turns GROUP BY initiator
-    ), binders AS (
-      SELECT initiator AS owner, MIN(sequence) AS first_binding FROM open_bindings GROUP BY initiator
     ), protected(sequence) AS (
       SELECT sequence FROM protected_turns
       UNION SELECT MAX(sequence) FROM activity
@@ -122,10 +115,6 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
       UNION SELECT sequence FROM protected_tells
       UNION SELECT s.sequence FROM surveillance s WHERE s.binding_frontier IS NULL
         AND s.sequence = (SELECT MAX(sequence) FROM surveillance WHERE owner = s.owner)
-      UNION SELECT MAX(s.sequence) FROM surveillance s
-        LEFT JOIN openers o USING(owner) LEFT JOIN binders b USING(owner)
-        WHERE s.binding_frontier IS NOT NULL AND (o.first_turn < s.sequence OR b.first_binding <= s.binding_frontier)
-        GROUP BY s.owner
     )
     DELETE FROM timeline WHERE sequence < ? AND sequence NOT IN protected`,
     )

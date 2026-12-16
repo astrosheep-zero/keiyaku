@@ -206,6 +206,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [
         any("library/keiyaku.ts"),
         any("library/keiyaku-coordinates.ts", ["usageError"]),
+        runtime("library/keiyaku-attribution.ts", ["deliveryOwner"]),
         any("library/keiyaku-verbs.ts"),
         any("library/model-tools.ts"),
         any("library/outcome.ts", ["failureReceipt"]),

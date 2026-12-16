@@ -65,6 +65,11 @@ test("Akuma wait, status and catalogue keep compact native wire evidence", () =>
   assert.equal(node(node(akuma.properties)?.contract)?.type, "string");
 
   const id = "aku/worker/feeda111";
+  const view = projectModelOutput("status", {
+    kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", surveillants: ["private-owner"],
+  }, "private-owner");
+  assert.match(String(node(view)?.detail), /surveillance: watching \(1\)/u);
+  assert.doesNotMatch(JSON.stringify(view), /private-owner/u);
   const last = { turn: "turn/1", at: "2026-11-16T00:00:00.000Z", state: "done", answer: "ok" };
   const values = [
     ["wait", { kind: "wait", members: [{ akuma: id, state: "running", turn: "turn/2", last, events: [{ id: 1, text: "working" }] }] }],

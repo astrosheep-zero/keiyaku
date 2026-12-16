@@ -6,6 +6,10 @@ import test from "node:test";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { createPiProvider, type PiSdk } from "../src/akuma/providers/pi/index.js";
+import { harnessOwner } from "@astrosheep/square";
+import { World } from "../src/world.js";
+import { recordSurveillance } from "../src/akuma/heart/index.js";
+import { bornBody } from "./support/akuma-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
 
 type PackageJson = {
@@ -346,124 +350,44 @@ test("Pi reports extension load failures to stderr and Akuma activity", async (t
   }
 });
 
-type Handler = (event: unknown, context: ExtensionContext) => unknown;
-
 type CommandHandler = (args: string, context: ExtensionContext) => Promise<void>;
 type Overlay = Readonly<{ handleInput(data: string): void; render(width: number): string[] }>;
-type ExecResult = Readonly<{ stdout: string; stderr: string; code: number; killed: boolean }>;
 
-function install(execute: (command: string, args: string[]) => Promise<ExecResult>) {
-  const handlers = new Map<string, Handler>();
-  const tools: Array<{ name: string; exposure?: string }> = [];
-  const mcpServers: Array<{ name: string; config: Parameters<ExtensionAPI["registerMcpServer"]>[1] }> = [];
+test("Pi board uses the current session for surveillance and skips non-UI calls", async (t) => {
   let command: CommandHandler | undefined;
-  const pi = {
-    on(event: string, handler: Handler): void {
-      handlers.set(event, handler);
-    },
-    registerFlag(): void {},
-    getFlag(): boolean {
-      return false;
-    },
-    registerTool(tool: { name: string; exposure?: string }): void {
-      tools.push(tool);
-    },
-    registerMcpServer(name: string, config: Parameters<ExtensionAPI["registerMcpServer"]>[1]): void {
-      mcpServers.push({ name, config });
-    },
-    registerCommand(name: string, options: { handler: CommandHandler }): void {
+  keiyakuExtension({
+    on() {},
+    registerTool() {},
+    registerCommand(name: string, options: { handler: CommandHandler }) {
       assert.equal(name, "keiyaku");
       command = options.handler;
     },
-    exec(commandName: string, args: string[]): Promise<ExecResult> {
-      return execute(commandName, args);
-    },
-  } as unknown as ExtensionAPI;
-
-  keiyakuExtension(pi);
+  } as unknown as ExtensionAPI);
   assert.ok(command);
-  return { command, handlers, tools, mcpServers };
-}
-
-test("Pi command runs one text status and does not refresh when dismissed", async () => {
-  const calls: Array<{ command: string; args: string[] }> = [];
-  const { command } = install(async (commandName, args) => {
-    calls.push({ command: commandName, args });
-    return { stdout: "Contract status\nAkuma status\n", stderr: "", code: 0, killed: false };
-  });
-  let overlay: Overlay | undefined;
-  const { promise: closed, resolve: closeOverlay } = promiseBarrier<void>();
-  const context = {
-    hasUI: true,
+  const cwd = await World.at(temporaryDirectory(t, "keiyaku-pi-board-"));
+  const { allocated, holder } = await bornBody(cwd, "fa11ab1e", "2026-08-08T00:00:00.000Z");
+  t.after(() => holder.release());
+  await recordSurveillance(allocated.paths, allocated.id, harnessOwner({ channel: "pi", session: "watcher" }), false);
+  const displays: string[] = [];
+  let session = "watcher";
+  const ctx = {
+    cwd, hasUI: true,
+    sessionManager: { getSessionId: () => session },
     ui: {
-      custom(factory: unknown): Promise<void> {
-        overlay = (
-          factory as (
-            tui: unknown,
-            theme: { fg(role: string, value: string): string },
-            keybindings: unknown,
-            done: () => void,
-          ) => Overlay
-        )(undefined, { fg: (_role, value) => value }, undefined, closeOverlay);
-        return closed;
+      async custom(factory: (tui: unknown, theme: unknown, keys: unknown, done: () => void) => Overlay) {
+        const overlay = factory(undefined, { fg: (_role: string, value: string) => value }, undefined, () => {});
+        displays.push(overlay.render(180).join("\n"));
+        overlay.handleInput("\r");
       },
     },
   } as unknown as ExtensionContext;
-
-  const invocation = command("", context);
-  await new Promise<void>((resolve) => setImmediate(resolve));
-
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.command, "keiyaku");
-  assert.deepEqual(calls[0]?.args, ["kanshi"]);
-  assert.equal(calls[0]?.args.includes("--json"), false);
-  assert.ok(overlay);
-  assert.equal(
-    overlay.render(80).some((line) => line.includes("Contract status")),
-    true,
-  );
-  overlay.handleInput("\r");
-  await invocation;
-  assert.equal(calls.length, 1);
-});
-
-test("Pi command skips no-UI calls and preserves status diagnostics", async () => {
-  let calls = 0;
-  const noUi = install(async () => {
-    calls++;
-    return { stdout: "", stderr: "", code: 0, killed: false };
-  });
-  await noUi.command("", { hasUI: false } as ExtensionContext);
-  assert.equal(calls, 0);
-
-  for (const [stderr, expected] of [
-    ["database unreachable", "database unreachable"],
-    ["", "status unavailable"],
-  ] as const) {
-    let displayed: string[] = [];
-    const { command } = install(async () => ({ stdout: "", stderr, code: 1, killed: false }));
-    await command("", {
-      hasUI: true,
-      ui: {
-        custom(factory: unknown): Promise<void> {
-          const component = (
-            factory as (
-              tui: unknown,
-              theme: { fg(role: string, value: string): string },
-              keybindings: unknown,
-              done: () => void,
-            ) => Overlay
-          )(undefined, { fg: (_role, value) => value }, undefined, () => undefined);
-          displayed = component.render(100);
-          return Promise.resolve();
-        },
-      },
-    } as ExtensionContext);
-    assert.equal(
-      displayed.some((line) => line.includes(expected)),
-      true,
-    );
-  }
+  await command("", ctx);
+  session = "other";
+  await command("", ctx);
+  await command("", { ...ctx, hasUI: false });
+  assert.equal(displays.length, 2);
+  assert.match(displays[0]!, /running.* · watching \(1\)/u);
+  assert.match(displays[1]!, /running.* · not watching \(1\)/u);
 });
 
 test("Pi provider supplies built-in codemode so native Pi Akumas activate Keiyaku tools", async (t) => {

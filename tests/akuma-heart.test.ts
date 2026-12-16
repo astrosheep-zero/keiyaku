@@ -15,10 +15,9 @@ import type { LiveBodyLaunch } from "../src/akuma/body-launch.js";
 import { tellWakeRuntime } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import { noBodyLaunch } from "./support/akuma-fixtures.js";
-import { HeldAkumaLeash, activitySlice, appendActivity, BodyControlledError, beginTurn, bindTellsToTurn, breakBody, cancelBodyTurns, drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, readHeart, readForkPoint, readLatestTurnForBody, readTell, readTellAction, recordCurrentModel, recordSession, recordSurveillance, recordTell as heartRecordTell, recordTellDeliveries, recordTellReceipt, readTurn, requestStop, type Soul } from "../src/akuma/heart/index.js";
+import { HeldAkumaLeash, activitySlice, appendActivity, BodyControlledError, beginTurn, bindTellsToTurn, breakBody, cancelBodyTurns, drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, readHeart, readForkPoint, readLatestTurnForBody, readTell, readTellAction, recordCurrentModel, recordSession, readSurveillants, recordSurveillance, recordTell as heartRecordTell, recordTellDeliveries, recordTellReceipt, readTurn, requestStop, type Soul } from "../src/akuma/heart/index.js";
 import { decodeSoul } from "../src/akuma/heart/soul.js";
-import { withHeartTransaction, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
-import { surveillanceAudience } from "../src/akuma/heart/surveillance.js";
+import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
 import { errorCategory, KeiyakuError } from "../src/errors.js";
 import { isolateUserHome } from "./support/user-home.js";
@@ -104,7 +103,7 @@ test("attributed standing commits with Soul and never comes from frozen caller o
     await withHeartTransaction(paths, (db) => db.exec("DROP TRIGGER refuse_standing"));
     assert.equal(await leash.birth(paths, value.soul, undefined, "opaque:birth/owner"), "born");
     assert.equal(await leash.birth(paths, value.soul, undefined, "opaque:not-the-birth"), "already-born");
-    assert.deepEqual(await withReadOnlyHeart(paths, (db) => surveillanceAudience(db, null)), ["opaque:birth/owner"]);
+    assert.deepEqual(await readSurveillants(paths, id), { kind: "known", owners: ["opaque:birth/owner"] });
     assert.deepEqual((await activitySlice(paths)).rows, [
       { kind: "surveillance", sequence: 1, owner: "opaque:birth/owner", off: false, at: value.soul.createdAt },
     ]);
@@ -115,84 +114,55 @@ test("attributed standing commits with Soul and never comes from frozen caller o
   }
 });
 
-test("self-withdrawal is idempotent across open Turns and survives compaction without excluding a later binding", async () => {
+test("only a fresh Tell or explicit join restores standing after withdrawal, even across compaction", async () => {
   const value = await fixture();
   const { id, paths } = value.allocated;
   const owner = "opaque:alpha";
   const other = "opaque:beta";
-  const { createdAt: at } = value.soul;
+  const at = value.soul.createdAt;
   const leash = (await HeldAkumaLeash.try(paths))!;
-  const owners = (turn: number | null) => withReadOnlyHeart(paths, (db) => surveillanceAudience(db, turn));
+  const pending = { id: "pending", body: "work", initiator: owner, recordedAt: at };
   const toggle = (off: boolean) => recordSurveillance(paths, id, owner, off);
   try {
-    await leash.birth(paths, { ...value.soul, caller: { kind: "external", integration: "square", id: owner } });
-    assert.deepEqual(await owners(null), []);
-    assert.equal(await toggle(false), "recorded");
-    assert.equal(await recordSurveillance(paths, id, other, false), "recorded");
+    await leash.birth(paths, value.soul, undefined, other);
     const body = await leash.recordBody(paths, { leashTakenAt: at });
-    const first = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at, initiator: owner });
-    const second = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at });
-    for (const tellId of ["old", "pending-before-off"]) {
-      await recordTell(paths, { id: tellId, body: tellId, initiator: owner, recordedAt: at });
-    }
-    const bind = (sequence: number, tellId: string) => bindTellsToTurn(paths, {
-      turnSequence: sequence, tellIds: [tellId], boundAt: at,
-    });
-    await bind(second.sequence, "old");
-    await recordTellDeliveries(paths, [{ tellId: "old", route: "launch", turnSequence: second.sequence, fence: "old", deliveredAt: at }]);
-    await withHeartTransaction(paths, (db) => db.exec("UPDATE sqlite_sequence SET seq=9000 WHERE name='tell_bindings'"));
-    assert.deepEqual(await owners(first.sequence), [owner, other]);
-    assert.deepEqual(await owners(second.sequence), [owner, other]);
+    await recordTell(paths, pending);
+    assert.deepEqual(await readSurveillants(paths, id), { kind: "known", owners: [owner, other] });
     assert.equal(await toggle(false), "unchanged");
     assert.equal(await toggle(true), "recorded");
     const after = await activitySlice(paths);
     assert.equal(await toggle(true), "unchanged");
+    await recordTell(paths, pending);
     assert.deepEqual(await activitySlice(paths), after);
-    await withHeartTransaction(paths, (db) => pruneActivityFacts(db, 2, true));
-    await bind(second.sequence, "old");
-    assert.deepEqual(await owners(first.sequence), [other]);
-    assert.deepEqual(await owners(second.sequence), [other]);
-    assert.equal((await readTurn(paths, first.sequence))?.initiator, owner);
-    assert.equal((await readTell(paths, "old"))?.initiator, owner);
-    await bind(second.sequence, "pending-before-off");
-    assert.deepEqual(await owners(first.sequence), [other]);
-    assert.deepEqual(await owners(second.sequence), [owner, other]);
-    assert.deepEqual(await owners(null), [other]);
+    const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at, initiator: owner });
+    await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: [pending.id], boundAt: at });
+    await withHeartTransaction(paths, db => pruneActivityFacts(db, 1, true));
+    assert.deepEqual(await readSurveillants(paths, id), { kind: "known", owners: [other] });
+    assert.equal((await readTurn(paths, turn.sequence))?.initiator, owner);
+    assert.equal((await readTell(paths, pending.id))?.initiator, owner);
+    await recordTell(paths, { ...pending, id: "new" });
+    assert.deepEqual(await readSurveillants(paths, id), { kind: "known", owners: [owner, other] });
   } finally {
     leash.release();
     value.close();
   }
 });
 
-test("terminal audience does not move to a later Turn, and abnormal Body end only uses its own latest open Turn", async () => {
+test("Turn and abnormal Body outcomes capture standing at each admission, not Turn attribution", async () => {
   const value = await fixture();
   const { paths, id } = value.allocated;
   const at = value.soul.createdAt;
   const leash = (await HeldAkumaLeash.try(paths))!;
   try {
     await leash.birth(paths, value.soul, undefined, "standing");
-    const first = await leash.recordBody(paths, { leashTakenAt: at });
-    await beginTurn(paths, { bodySequence: first.sequence, startedAt: at, initiator: "earlier-still-open" });
-    const latest = await beginTurn(paths, { bodySequence: first.sequence, startedAt: at, initiator: "latest" });
-    const terminal = await endTurn(paths, { turnSequence: latest.sequence, completedAt: at, outcome: { kind: "canceled" } });
-    assert.deepEqual(terminal.audience, { kind: "known", owners: ["latest", "standing"] });
-    const firstEnd = await breakBody(paths, { sequence: first.sequence, end: "broke-off", at });
-    leash.release();
-    const successor = (await HeldAkumaLeash.try(paths))!;
-    try {
-      const second = await successor.recordBody(paths, { leashTakenAt: at });
-      await beginTurn(paths, { bodySequence: second.sequence, startedAt: at, initiator: "successor-open" });
-      const secondEnd = await breakBody(paths, { sequence: second.sequence, end: "broke-off", at });
-      assert.equal(await recordSurveillance(paths, id, "standing", true), "recorded");
-      assert.deepEqual(firstEnd, {
-        bodySequence: first.sequence, end: "broke-off", at, audience: { kind: "known", owners: ["standing"] },
-      });
-      assert.deepEqual(secondEnd?.audience, { kind: "known", owners: ["standing", "successor-open"] });
-      assert.equal(await breakBody(paths, { sequence: second.sequence, end: "broke-off", at }), undefined);
-      assert.deepEqual(terminal.audience, { kind: "known", owners: ["latest", "standing"] }, "withdrawal does not rewrite handed-off evidence");
-    } finally {
-      successor.release();
-    }
+    const body = await leash.recordBody(paths, { leashTakenAt: at });
+    const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at, initiator: "historical" });
+    const terminal = await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome: { kind: "canceled" } });
+    assert.equal(await recordSurveillance(paths, id, "standing", true), "recorded");
+    const end = await breakBody(paths, { sequence: body.sequence, end: "broke-off", at });
+    assert.deepEqual(end?.audience, { kind: "known", owners: [] });
+    assert.deepEqual(terminal.audience, { kind: "known", owners: ["standing"] });
+    assert.equal(await breakBody(paths, { sequence: body.sequence, end: "broke-off", at }), undefined);
   } finally {
     leash.release();
     value.close();

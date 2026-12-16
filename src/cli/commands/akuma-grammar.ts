@@ -42,7 +42,7 @@ const AKUMA_COMMAND_SPECS = {
     },
     usage:
       "spawn <akuma-name> [--contract <kei/...>] [--repo <path>] [--workdir <path>] [--alias <name>] [--bare] [<prompt> | -]",
-    purpose: "Spawn a new Akuma into the world.",
+    purpose: "Spawn a new Akuma and subscribe to its notifications.",
     details: [
       "Use keiyaku ls aku/ to list available Akuma names.",
       "Omit the prompt to birth without a Tell; otherwise give <prompt> as one argument, or use - to read stdin.",
@@ -74,7 +74,7 @@ const AKUMA_COMMAND_SPECS = {
     stdin: true,
     flags: { interrupt: "boolean", wait: "value", json: "boolean" },
     usage: "tell <aku/...|@name> [--interrupt] [--wait <duration>] (<prompt> | -)",
-    purpose: "Submit new orders to an Akuma.",
+    purpose: "Submit new orders and subscribe to future notifications, even after unsurveil.",
     details: [
       "Give <prompt> as one argument, or use - to read stdin.",
       "--interrupt admits the Tell and asks current work to yield; the Tell remains admitted even if yielding cannot be confirmed.",
@@ -109,7 +109,7 @@ const AKUMA_COMMAND_SPECS = {
     stdin: false,
     flags: { at: "value", bare: "boolean", json: "boolean" },
     usage: "fork <aku/...|@name> --at <historyId> [--bare] [--repo <path>]",
-    purpose: "Create a new Akuma from an answered turn.",
+    purpose: "Create a new Akuma from an answered turn and subscribe to it.",
     details: [
       "--at takes a retained answered turn id (turn/<n>); find it in paged keiyaku history <aku/...|@name>. Fork also requires a retained provider fork point.",
       "A fork inherits bare; --bare additionally omits only the child's Keiyaku runtime instructions.",
@@ -122,14 +122,14 @@ const AKUMA_COMMAND_SPECS = {
     usage: "surveil <aku/...|@name> [--json]",
     purpose: "Watch any born Akuma as the invoking delivery owner.",
     details:
-      "Works for any born Akuma in the World, not only children you spawned, routing its completion and progress notifications to your current host owner.",
+      "Spawn, fork and tell subscribe you automatically across turns. Check status or kanshi; use unsurveil to unsubscribe.",
   },
   unsurveil: {
     arity: 1,
     stdin: false,
     flags: { json: "boolean" },
     usage: "unsurveil <aku/...|@name> [--json]",
-    purpose: "Withdraw yourself from standing surveillance and current work.",
+    purpose: "Unsubscribe from notifications until your next tell or surveil. Work continues.",
   },
   kill: {
     arity: 1,

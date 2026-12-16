@@ -274,7 +274,13 @@ function formatContractStatus(input: ContractStatus) {
     ]),
   };
 }
-function formatAkumaStatus(input: AkumaStatus) {
+export function surveillanceSummary(owners: readonly string[] | undefined, owner?: string): string | undefined {
+  if (owners === undefined) return undefined;
+  if (owner === undefined) return `${owners.length} watcher${owners.length === 1 ? "" : "s"}`;
+  return `${owners.includes(owner) ? "watching" : "not watching"} (${owners.length})`;
+}
+
+function formatAkumaStatus(input: AkumaStatus, owner?: string) {
   const { kind, id, life, cwd, awaiting, recent, warnings } = input;
   const outcome = input.outcome;
   const recentLines = (recent ?? []).filter(({ text }) => text !== "").map((item) => `#${item.id}: ${item.text}`);
@@ -293,6 +299,7 @@ function formatAkumaStatus(input: AkumaStatus) {
     ...(recentLines.length === 0 ? {} : { recent: recentLines }),
     ...(outcome !== undefined && "answer" in outcome ? { answer: outcome.answer } : {}),
     ...presentDetail([
+      ...field("surveillance", surveillanceSummary(input.surveillants, owner)),
       ...field("provider", input.model === undefined ? input.provider : `${input.provider} (${input.model})`),
       ...(input.activity === undefined || represented ? [] : field("activity", input.activity)),
       ...(represented ? [] : field("activity id", input.activityId)),
@@ -383,7 +390,7 @@ function formatSpawn(input: z.output<typeof verbs.spawn.normal>) {
   };
 }
 
-export function projectModelOutput(name: keyof typeof modelOutputSchemas, value: unknown): unknown {
+export function projectModelOutput(name: keyof typeof modelOutputSchemas, value: unknown, owner?: string): unknown {
   if (value === null || typeof value !== "object") return value;
   const kind = "kind" in value ? value.kind : undefined;
   if ((name === "bind" || name === "verify") && kind !== "accepted") return value;
@@ -400,7 +407,7 @@ export function projectModelOutput(name: keyof typeof modelOutputSchemas, value:
     case "status":
       return kind === "contract"
         ? formatContractStatus(value as ContractStatus)
-        : formatAkumaStatus(value as AkumaStatus);
+        : formatAkumaStatus(value as AkumaStatus, owner);
     default:
       return value;
   }
@@ -415,6 +422,7 @@ export function modelToolOutput(
   completion: VerbCompletion<unknown>,
   disposition: VerbDisposition,
   exceptionalSpawn?: VerbOutput<"spawn">,
+  owner?: string,
 ) {
   const isError = verbDispositionIsError(disposition);
   const value =
@@ -424,7 +432,7 @@ export function modelToolOutput(
         ? exceptionalSpawn
         : undefined;
   return value !== undefined && hasOutputSchema(name) && (!isError || name === "spawn")
-    ? { isError: false, structuredContent: JSON.parse(JSON.stringify(projectModelOutput(name, value))) }
+    ? { isError: false, structuredContent: JSON.parse(JSON.stringify(projectModelOutput(name, value, owner))) }
     : { isError };
 }
 

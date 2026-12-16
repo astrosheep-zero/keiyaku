@@ -25,10 +25,11 @@ An exact retained report is independently readable by its own timeline identity,
 even while its Turn is open. That read observes no Turn outcome; a pruned or
 wrong-kind coordinate remains unknown rather than selecting other evidence.
 
-A selected handle independently observes its current Heart surveillance audience.
-A known empty audience is not unavailable. This is an open observation of
-membership, not a delivery receipt or a lifecycle predicate. Status, wait, the
-board, and the roster do not enrich their observations with it.
+A selected handle can observe standing surveillance independently. Born status
+and roster observations include it from their own Heart snapshot. A known empty
+audience differs from unavailable membership, which leaves the other facts
+readable with a diagnostic. Standing proves neither delivery nor lifecycle
+and does not enter completion waits.
 
 ## One Public Timeline
 

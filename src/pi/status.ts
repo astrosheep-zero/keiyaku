@@ -1,3 +1,4 @@
+import { callModelTool } from "../mcp/call.js";
 import { isKeiyakuError } from "../errors.js";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Kanshi } from "../kanshi/index.js";
@@ -132,18 +133,18 @@ export function registerKeiyakuStatus(
     close = undefined;
     refresh = undefined;
   });
-  registerBoardCommand(pi);
+  registerBoardCommand(pi, capture);
 }
 
-function registerBoardCommand(pi: ExtensionAPI): void {
+function registerBoardCommand(pi: ExtensionAPI, capture: (ctx: ExtensionContext) => KeiyakuFor): void {
   pi.registerCommand("keiyaku", {
     description: "Open the Kanshi world status",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;
       let body: string[];
       try {
-        const result = await pi.exec("keiyaku", ["kanshi"]);
-        body = result.code === 0 ? result.stdout.trimEnd().split("\n") : [result.stderr.trim() || "status unavailable"];
+        const result = await callModelTool("kanshi", {}, capture(ctx));
+        body = result.content.flatMap(({ text }) => text.trimEnd().split("\n"));
       } catch {
         body = ["status unavailable"];
       }

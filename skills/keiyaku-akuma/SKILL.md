@@ -31,18 +31,15 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
   Point the working directory at the appointed worktree and put the `Contract` ID, worktree path, current `Arc`,
   and expected return in the prompt.
 - **`report` on long tasks:** a worker records mid-turn progress without stopping and immediately wakes any waiting
-  caller (including `wait --all`) with `report/<n>`; ask workers to report milestones or blockers rather than polling,
-  and read full text in `history`.
-- **Runtime instructions (`--bare`):** pass `--bare` on `spawn`/`fork` to omit Keiyaku's runtime instruction section
-  (required for generic ACP providers).
+  caller (including `wait --all`) with `report/<n>`; read full text in `history`.
 
 ## 3. Observing, Branching, And Automation
 
-- **`kanshi`, `status`, `history`, `surveil`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@alias>`
+- **`kanshi`, `status`, `history`:** `kanshi` shows the `World` board; `status <aku/...|kei/...|@alias>`
   observes one identity (plural selectors are refused); `history` pages bounded entries, `--id` expands a printed row
-  or one `turn/N`/`report/N`, and `--answer` returns the latest retained answered Turn; `surveil` / `unsurveil`
-  subscribes or withdraws your host owner from completion and report notifications for any born `Akuma` in the World,
-  not only children you spawned.
+  or one `turn/N`/`report/N`, and `--answer` returns the latest retained answered Turn.
+- **Notifications:** `spawn`, `fork`, `tell` and `surveil` subscribe you across turns. Check `status` or `kanshi`;
+  `unsurveil` stops notifications until you `tell` or `surveil` again.
 - **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*/*` or
   `aku/<name>/*`, with `--mine` for your call tree) or `kei/`; `fork --at turn/N` branches a new `Akuma` from a
   retained answered turn found in `history` (requires a provider fork point); `kill` stops work or closes lost local
