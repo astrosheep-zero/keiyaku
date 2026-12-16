@@ -43,7 +43,8 @@ work yourself.
   dependents, and both `review` and default (`optimistic`) `verify` evidence stay valid while the diff is
   unchanged. Act only on the receipt:
   - `⧗ awaiting verification ...` (`strict` mode, unverified checks, or changed diff): run a fresh `verify` directly.
-  - Merge conflict: the `Deliverer` merges the target branch in the appointed worktree, resolves, and re-`deliver`s.
+  - Merge conflict: the `Deliverer` runs `deliver --materialize-conflict --include-dirty` in the appointed worktree,
+    resolves the conflict, and re-`deliver`s with `--include-dirty`.
 - **Silent or wedged worker:** on an empty answer with a clean worktree, or a stall without progress, check
   `history <aku>`, send one steering `tell`, or `kill` it and spawn a replacement under the same `@alias`.
 - **Unrecorded review verdict:** if `@reviewer` left its analysis in `history` without recording `review`, read

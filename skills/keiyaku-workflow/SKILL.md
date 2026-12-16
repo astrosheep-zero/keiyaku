@@ -24,10 +24,14 @@ candidate under review.
 ## 2. Lifecycle And Evidence
 
 - **Work & Preview:** commit in the appointed worktree (use `arc` to advance complex `kei`s chapter by chapter),
-  and preview delivery to inspect the candidate, standing evidence, and target movement without mutating state.
+  or pass `--include-dirty` on `verify`/`deliver` to capture non-ignored edits without moving `HEAD` or the real
+  index. Use `deliver --dry-run` to inspect the candidate, conflicts, standing evidence, target lag, and checkout
+  followability without mutating state.
 - **`verify`:** runs `## Verification` fences in independent clean scratch against the prospective integration
-  regardless of gate selection. With `verified`, it records evidence and may complete placement; without it,
-  results carry no testimony, journal facts, or placement effects.
+  regardless of gate selection. Use `--index <n>` to run one declaration by its 1-based position; each check tracks
+  its own canonical executor, script, and timeout, so reordering or editing one check preserves other checks'
+  evidence. With `verified`, it records evidence and may complete placement; without it, results carry no testimony,
+  journal facts, or placement effects.
 - **`deliver` & `review`:** `deliver` tenders the worktree candidate and `review` records verdict testimony before
   or after it; neither runs `Verification`.
 - **Automatic placement:** whichever of `deliver`, satisfied `review`, or post-delivery `verify` satisfies the last
@@ -35,11 +39,17 @@ candidate under review.
   ready `after` dependents.
 - **Target movement:** do not rebase, re-`deliver`, or re-`verify` just because the target moved; Keiyaku
   re-integrates clean movement automatically, and both `review` and default (`optimistic`) `verify` evidence stay
-  valid while the diff is unchanged. Act only if the receipt reports a merge conflict (merge the target head in the
-  appointed worktree, then re-`deliver`) or `⧗ awaiting verification ...` (under `strict` verification mode,
-  unverified checks, or a changed diff: run a fresh `verify` directly).
+  valid while the diff is unchanged. Act only if the receipt reports a merge conflict (run
+  `deliver --materialize-conflict --include-dirty` in the appointed worktree to preserve edits and project the
+  conflict, resolve it, then `deliver --include-dirty`) or `⧗ awaiting verification ...` (under `strict`
+  verification mode, unverified checks, or a changed diff: run a fresh `verify` directly).
 
 ## 3. Commissioning And Next Moves
+
+Each appointed worktree already contains read-only `.keiyaku/KEIYAKU.md` (admitted terms and current `Arc`) plus
+seat skills (`keiyaku-onboarding`, `keiyaku-deliver`, `keiyaku-review`), so workers spawned inside the worktree do
+not need the full `Contract` pasted into their prompt; a shared `@reviewer` at the repo root cannot see worktree
+seat skills and reads terms via `show` or the worktree path.
 
 Assign a role `@alias` when spawning an `Akuma` (`keiyaku-akuma`), pass the appointed worktree as its working
 directory, and state the `Contract` ID, worktree path, and current `Arc` in the prompt:

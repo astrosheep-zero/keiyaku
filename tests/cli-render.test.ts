@@ -25,6 +25,8 @@ import {
   snapshotText,
 } from "../src/cli/render/akuma-activity.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
+import { renderContractHelp } from "../src/cli/commands/contract-help.js";
+import { renderAkumaHelp } from "../src/cli/commands/akuma.js";
 import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import { type ActivityRow, type ToolRow } from "../src/akuma/projection.js";
@@ -827,4 +829,80 @@ test("a selected Contract renders its explicit held Debt and unavailable associa
   assert.match(renderKanshiText(report, { columns: 120, color: false }), /holder  debt\/held-work/u);
   const failed = contractReport(contractDetail({ warnings: ["holder association unavailable: Holder read failed"] }));
   assert.match(renderKanshiText(failed, { columns: 120, color: false }), /holder association unavailable: Holder read failed/u);
+});
+
+test("verify and review integration conflicts emit the materialize-conflict recovery call", () => {
+  const contract = contractId("kei/conflicted-gate");
+  const head = snapshotId("c".repeat(40));
+  const cliContext = { ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" } };
+  const mcpContext = { ...cliContext, surface: "mcp" as const };
+  const verifyRefused = renderVerb(
+    "verify",
+    { selector: contract },
+    {
+      kind: "returned",
+      value: { kind: "refused", contractId: contract, reason: { kind: "integration-conflict", targetHead: head, conflictPaths: ["a.ts"] } },
+    },
+    cliContext,
+  );
+  assert.match(verifyRefused, new RegExp(`^  available  keiyaku -C /repo deliver ${contract} --materialize-conflict --include-dirty$`, "mu"));
+
+  const reviewConflict = acceptedReceipt("review", {
+    contractId: contract,
+    verdict: "satisfied",
+    subject: dependencyKeySet([]),
+    placement: { placed: false, reason: "integration-conflict", diagnostic: "a.ts" },
+  });
+  const reviewCli = renderVerb(
+    "review",
+    { selector: contract, verdict: "satisfied", summary: "ok" },
+    { kind: "returned", value: reviewConflict },
+    cliContext,
+  );
+  assert.match(reviewCli, new RegExp(`^  available  keiyaku -C /repo deliver ${contract} --materialize-conflict --include-dirty$`, "mu"));
+  const reviewMcp = renderVerb(
+    "review",
+    { selector: contract, verdict: "satisfied", summary: "ok" },
+    { kind: "returned", value: reviewConflict },
+    mcpContext,
+  );
+  assert.match(
+    reviewMcp,
+    new RegExp(`^  available  deliver \\{"cwd":"/repo","selector":"${contract}","materializeConflict":true,"includeDirty":true\\}$`, "mu"),
+  );
+});
+
+test("not-based-on-target names git.requireBranchesToBeUpToDate on refusal and placement stops", () => {
+  const contract = contractId("kei/up-to-date-policy");
+  const head = snapshotId("d".repeat(40));
+  const refused = renderVerb(
+    "deliver",
+    { selector: contract },
+    { kind: "returned", value: { kind: "refused", contractId: contract, reason: { kind: "not-based-on-target", targetHead: head } } },
+    RECEIPT_CONTEXT,
+  );
+  assert.match(refused, /^  reason  not based on target \(git\.requireBranchesToBeUpToDate\)$/mu);
+
+  const placementStop = acceptedReceipt("review", {
+    contractId: contract,
+    verdict: "satisfied",
+    subject: dependencyKeySet([]),
+    placement: { placed: false, reason: "not-based-on-target" },
+  });
+  const stopped = renderVerb(
+    "review",
+    { selector: contract, verdict: "satisfied", summary: "ok" },
+    { kind: "returned", value: placementStop },
+    RECEIPT_CONTEXT,
+  );
+  assert.match(stopped, /^  not placed · not based on target \(git\.requireBranchesToBeUpToDate\)$/mu);
+});
+
+test("leaf help surfaces recognized settings and clean-movement discoverability", () => {
+  const settingsHelp = renderContractHelp("settings");
+  assert.match(settingsHelp, /verification\.mode/u);
+  assert.match(settingsHelp, /\bplugins\b/u);
+  assert.match(renderContractHelp("deliver"), /clean target movement reintegrates automatically/u);
+  assert.match(renderContractHelp("review"), /keeps its review across rebase or clean target movement/u);
+  assert.match(renderAkumaHelp("surveil"), /not only children you spawned/u);
 });

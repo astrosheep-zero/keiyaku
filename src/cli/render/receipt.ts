@@ -60,6 +60,10 @@ function formatted(key: string, value: unknown, ids: GitAbbreviations): string |
   return value as string | number | null;
 }
 
+export function reasonWords(kind: string): string {
+  return kind === "not-based-on-target" ? "not based on target (git.requireBranchesToBeUpToDate)" : kindWords(kind);
+}
+
 export function detailLines(value: Evidence | Readonly<Record<string, unknown>>, ids: GitAbbreviations): string[] {
   const lines: string[] = [];
   const record = value as unknown as Readonly<Record<string, unknown>>;
@@ -75,16 +79,16 @@ export function detailLines(value: Evidence | Readonly<Record<string, unknown>>,
   ] as const)
     for (const path of Array.isArray(record[key]) ? (record[key] as readonly string[]) : []) fact(lines, label, path);
   const reason = record.reason;
-  if (typeof reason === "string") fact(lines, "detail", kindWords(reason));
+  if (typeof reason === "string") fact(lines, "detail", reasonWords(reason));
   else if (typeof reason === "object" && reason !== null)
-    lines.push(`  cause  ${kindWords((reason as { kind: string }).kind)}`, ...detailLines(reason as Evidence, ids));
+    lines.push(`  cause  ${reasonWords((reason as { kind: string }).kind)}`, ...detailLines(reason as Evidence, ids));
   if (typeof record.diagnostic === "string") payload(lines, "diagnostic", record.diagnostic);
   return lines;
 }
 
 /** One native stop or refusal as its reason phrase plus complete decision evidence. */
 export function reasonLines(value: Evidence, label = "reason", ids: GitAbbreviations = new Map()): string[] {
-  return [`  ${label}  ${kindWords(value.kind)}`, ...detailLines(value, ids)];
+  return [`  ${label}  ${reasonWords(value.kind)}`, ...detailLines(value, ids)];
 }
 
 export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbreviations = new Map()): string[] {
@@ -136,7 +140,7 @@ export function placementLines(placement: PlacementReceipt, ids: GitAbbreviation
     return [`  not placed · ${placement.blockedBy.map((p) => `blocked by ${p.contractId} (${p.state})`).join(" · ")}`];
   if (!placement.placed) {
     const { reason, ...evidence } = placement;
-    return [`  not placed · ${kindWords(reason)}`, ...detailLines(evidence, ids)];
+    return [`  not placed · ${reasonWords(reason)}`, ...detailLines(evidence, ids)];
   }
   const after = displayGitId(placement.after, ids);
   const range = placement.before === undefined ? after : `${displayGitId(placement.before, ids)}..${after}`;

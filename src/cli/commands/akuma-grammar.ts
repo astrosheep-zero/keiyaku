@@ -120,7 +120,9 @@ const AKUMA_COMMAND_SPECS = {
     stdin: false,
     flags: { json: "boolean" },
     usage: "surveil <aku/...|@name> [--json]",
-    purpose: "Watch one born Akuma as the invoking delivery owner.",
+    purpose: "Watch any born Akuma as the invoking delivery owner.",
+    details:
+      "Works for any born Akuma in the World, not only children you spawned, routing its completion and progress notifications to your current host owner.",
   },
   unsurveil: {
     arity: 1,

@@ -15,6 +15,7 @@ import {
   payload,
   placementLines,
   reasonLines,
+  reasonWords,
 } from "./receipt.js";
 import { callLines, refusalRecoveryLines } from "./refusal.js";
 import { displayGitId, receiptAbbreviations, shortBranchRef, type GitAbbreviations } from "./contract-observation.js";
@@ -156,7 +157,7 @@ function resultEvidenceLines(value: ContractEvidence, checks: string | undefined
   for (const dependent of continuation?.stopped ?? [])
     lines.push(
       `  dependent  ${dependent.contractId}`,
-      `  not placed · ${kindWords(dependent.reason)}`,
+      `  not placed · ${reasonWords(dependent.reason)}`,
       ...(dependent.diagnostic === undefined ? [] : diagnosticLines(dependent.diagnostic)),
     );
   return lines;
@@ -228,8 +229,15 @@ function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }, co
     }
     if (reason !== undefined) return refusalRecoveryLines(reason, { verb: operation, input: delivery }, context);
   }
-  if (operation === "verify" && reason !== undefined)
-    return refusalRecoveryLines(reason, { verb: operation, input: addressed as VerbInput<"verify"> }, context);
+  if (operation === "verify" || operation === "review") {
+    if (reason?.kind === "integration-conflict")
+      return callLines(
+        { verb: "deliver", input: { selector: contract, materializeConflict: true, includeDirty: true } },
+        context,
+      );
+    if (operation === "verify" && reason !== undefined)
+      return refusalRecoveryLines(reason, { verb: operation, input: addressed as VerbInput<"verify"> }, context);
+  }
   return [];
 }
 

@@ -216,7 +216,7 @@ function summarizeStructured(verb: string, s: Record<string, unknown> | undefine
       for (const [gate, state] of Object.entries(asRecord(s.gates) ?? {})) {
         if (typeof state === "string") badges.push({ label: `${gate}:${state}`, tone: gateTone(state) });
       }
-      if (typeof s.behind === "number" && s.behind > 0) badges.push({ label: `behind ${s.behind}`, tone: "warning" });
+      if (typeof s.behind === "number" && s.behind > 0) badges.push({ label: `behind ${s.behind}`, tone: "muted" });
       const summary = joinParts([
         asString(s.title),
         shortRef(asString(s.target)) ? `-> ${shortRef(asString(s.target))}` : undefined,

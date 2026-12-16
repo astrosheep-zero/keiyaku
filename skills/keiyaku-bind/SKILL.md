@@ -32,12 +32,15 @@ acceptance settles it `done`.
   large or multi-stage, break its execution into **`Arcs`** (`arc`) so each
   commission tackles one focused chapter (`This Arc: ...`) rather than a
   monolith.
-- **Parallel lanes, targets, and `after`:** run independent `kei`s in parallel.
+- **Parallel lanes, targets, stacking, and `after`:** run independent `kei`s in parallel.
   Inspect active write surfaces with `region` for planning, and declare `after`
-  only for true logical prerequisites. Omitting the target selects the current
-  branch, or no target on a detached HEAD; `--no-target` (`target: null`) binds
-  without a landing target; targeting another active `kei` stacks on its
-  appointed worktree.
+  only for true logical prerequisites (ready dependents auto-land when prerequisites
+  accept). Omitting the target selects the current branch, or no target on a
+  detached HEAD; `--no-target` (`target: null`) binds without a landing target.
+  Targeting another active `kei/...` stacks onto its appointed worktree (starting
+  from its committed `HEAD` and landing there instead of the main branch). Use
+  `bind --fork-of <kei/...>` to copy an existing `Contract`'s terms and target
+  as a fresh starting point.
 
 ## 2. Authoring The `Contract` Document
 
@@ -84,10 +87,13 @@ acceptance settles it `done`.
   journal facts, or placement effects. Executable checks in `## Verification`
   use closed `bash`, `zsh`, or `pwsh` fences (with optional surrounding notes;
   without `verified`, the section may be reference-only or omitted).
-- **Independent scratch:** each fence starts clean. Put shared setup in a
-  replay-safe script. Commit it with `worktree.create` in `.keiyaku/settings.json`
-  for managed worktrees and each scratch. For npm, restore a private copy keyed
-  by lockfile, Node version and platform, or run `npm ci` on a miss.
+- **Independent scratch and worktree hooks:** each fence starts clean. Put
+  shared setup in a replay-safe script. Commit it with `worktree.create` in
+  `.keiyaku/settings.json` for managed worktrees and each scratch (use
+  `worktree.destroy` to clean up external resources on retirement, and
+  `reconcile --retry-hooks` to rerun setup hooks on an existing worktree). For
+  npm, restore a private copy keyed by lockfile, Node version and platform, or
+  run `npm ci` on a miss.
 
   ```json
   { "worktree": { "create": [

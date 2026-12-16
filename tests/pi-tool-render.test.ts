@@ -176,4 +176,26 @@ test("renderKeiyakuResult projects wait and akuma/contract status views", () => 
   assert.match(lines[0] ?? "", /\[1\/2 done\]/u);
   assert.ok(lines.some((line) => line.includes("aku/coder/1111")));
   assert.ok(lines.some((line) => line.includes("kei/feat/2222")));
+
+  const statusDetails = buildKeiyakuToolDetails(
+    "status",
+    { selector: "kei/feat/2222" },
+    {
+      content: [{ type: "text" as const, text: "kei/feat/2222 · bound" }],
+      structuredContent: {
+        kind: "contract",
+        id: "kei/feat/2222",
+        title: "Behind target",
+        phase: "bound",
+        worktreeState: "clean",
+        target: "refs/heads/main",
+        behind: 3,
+      },
+    },
+    "accepted",
+  );
+  assert.deepEqual(
+    statusDetails.badges?.find((badge) => badge.label === "behind 3"),
+    { label: "behind 3", tone: "muted" },
+  );
 });

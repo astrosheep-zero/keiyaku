@@ -127,7 +127,9 @@ const commonBind = {
   target: text
     .nullable()
     .exactOptional()
-    .describe("Branch, Contract, or null (none); defaults to current branch (or source's target on forkOf)."),
+    .describe(
+      "Branch, active kei/... (stacks onto its worktree), or null (none); defaults to current branch (or source's target on forkOf).",
+    ),
 };
 const historySelectorDescription = "kei/..., aku/..., or @alias.";
 const historyItemDescription = 'Seq, turn/<n>, report/<n>, or "answer" (Akuma); excludes paging.';
@@ -179,7 +181,9 @@ export const verbs = Object.freeze({
         forkOf: completeContract.exactOptional().describe("Copy Contract; excludes terms/debt/after/gates."),
         debt: debtIdSchema.exactOptional().describe("Hold an open Debt under this Contract."),
         ...commonBind,
-        after: contractIds.exactOptional().describe("Prerequisite kei/... IDs."),
+        after: contractIds
+          .exactOptional()
+          .describe("Prerequisite kei/... IDs; ready dependents auto-land when prerequisites accept."),
         gates: gates.exactOptional().describe("Override gates; [] disables."),
       })
       .refine(
@@ -196,13 +200,18 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   amend: {
-    description: "Edit Contract terms, target, prerequisites or gates; return changes.",
+    description:
+      "Edit Contract terms, target, prerequisites or gates; retargeting stales verify while unchanged diff keeps review.",
     input: amendInputSchema
       .extend({
         edits: amendInputSchema.shape.edits.describe("Section edits (e.g. ## Replace: Objective)."),
-        after: contractIds.exactOptional().describe("Replace prerequisites; [] clears."),
+        after: contractIds
+          .exactOptional()
+          .describe("Replace prerequisites; [] clears. Ready dependents auto-land when prerequisites accept."),
         gates: gates.exactOptional().describe("Replace gates; [] clears."),
-        target: amendInputSchema.shape.target.describe("Branch or Contract; omit keeps current."),
+        target: amendInputSchema.shape.target.describe(
+          "Branch or active kei/... (stacks onto its worktree); omit keeps current.",
+        ),
       })
       .extend(workingContract)
       .readonly(),
@@ -340,7 +349,7 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   surveil: {
-    description: "Put an Akuma under your surveillance (or release it) to receive notifications.",
+    description: "Subscribe to (or withdraw from) notifications for any born Akuma, not only your own children.",
     input: z
       .strictObject({
         selector: z.union([akumaIdSchema, akumaAliasSchema]).describe(oneAkumaDescription),
@@ -359,7 +368,8 @@ export const verbs = Object.freeze({
     effect: "destroy",
   },
   wait: {
-    description: "Wait for Contract changes or Akuma turns to finish; reports also wake. Never stops work.",
+    description:
+      "Wait for Contract changes or Akuma turns to finish (duration 0ms takes a multi-selector snapshot); reports wake both any and all. Never stops work.",
     input: z
       .strictObject({
         selectors: z
