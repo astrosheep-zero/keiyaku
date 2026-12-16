@@ -128,6 +128,17 @@ of Settlement and Dispatch. Kanshi never writes an association, infers one
 from names or directories, or uses an attachment as permission to change any
 product.
 
+Addressed Contract status also observes which active Contracts directly name
+that Contract as a prerequisite in their current terms, whether delivered or
+not. This uses the same frozen journal authority as the addressed detail and
+does not follow transitive edges, stacking destinations, or historical terms.
+The board does not repeat these reverse links. Incomplete coverage preserves
+proven links and never establishes their absence. Isolated reverse-read failure
+leaves exact status readable, without relaxing its strict reads or concealing
+cancellation or shared authority failure. Caller cancellation applies to the
+entire addressed Contract observation, not just its reverse enrichment. Neither
+direction is a new judgment of readiness, causality, or placement.
+
 Callers may select a complete Contract or Akuma identity, request a
 catalogue, or ask the Region owner for declared planning regions and their
 intersections. A selection narrows the already described observation; it does

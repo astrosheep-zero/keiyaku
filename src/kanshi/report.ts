@@ -3,6 +3,7 @@ import { currentWorkSchema } from "../akuma/status-projection.js";
 import { akumaCatalogueSchema, akumaCatalogueRowSchema } from "../akuma/selection-observation.js";
 import type { DebtSummary } from "../debt/index.js";
 import { debtIdSchema } from "../debt/identity.js";
+import { contractIdSchema } from "../git/identity.js";
 import { akumaAliasSchema } from "../identity/selector.js";
 import { contractDetailSchema } from "../protocol/read/status.js";
 import type { ContractSummary } from "../protocol/read/status.js";
@@ -40,7 +41,10 @@ const contractLinksSchema = z.strictObject({
     .readonly()
     .exactOptional(),
 });
-export const contractNormalStatusSchema = contractDetailSchema.unwrap().extend(contractLinksSchema.shape).readonly();
+export const contractNormalStatusSchema = contractDetailSchema
+  .unwrap()
+  .extend({ ...contractLinksSchema.shape, requiredBy: z.array(contractIdSchema).readonly().exactOptional() })
+  .readonly();
 export type ContractKanshiDetail = z.output<typeof contractNormalStatusSchema>;
 export type ContractStatus =
   | ContractKanshiDetail

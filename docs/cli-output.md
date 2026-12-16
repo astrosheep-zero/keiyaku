@@ -263,8 +263,12 @@ text remains raw retained bytes. Capture and retention limits remain honest.
 Selected Contract status uses the same ordered facts across active and terminal
 phases: complete identity, title and lifecycle; explicit holder observation;
 supplied delivery identities; each requirement's native currentness, verdict and
-stale reason; prerequisites; workspace appointment, availability and merge facts;
-retained physical issues; and attached Akumas. Supplied summaries and abandonment
+stale reason; dependency evidence; workspace appointment, availability and merge
+facts; retained physical issues; and attached Akumas. Dependency evidence names
+unmet direct prerequisites and active direct dependents separately, with complete
+identities. Active prerequisites need no qualifier; missing and abandoned ones
+keep their native state. Empty directions add no text, but partial and unavailable
+reverse evidence remain explicit. Supplied summaries and abandonment
 notes remain labeled bounded prose. Terminal state neither hides evidence nor
 selects a preferred review, and gate evidence never establishes placement.
 A delivered integration observed before target movement is identified as such.

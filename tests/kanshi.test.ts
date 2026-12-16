@@ -1,8 +1,8 @@
-import { accepted, present } from "./support/library-verbs.js";
+import { accepted, commitCandidate, present } from "./support/library-verbs.js";
 import { isolateUserHome } from "./support/user-home.js";
 isolateUserHome();
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
@@ -29,11 +29,12 @@ import {
   writeStateCommit,
   repositoryAt,
 } from "../src/git/repository.js";
+import { contractJournalPath } from "../src/git/identity.js";
 import { executeGit, withPrivateGitIndex } from "../src/git/process.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
 import type { AkumaAlias } from "../src/identity/selector.js";
 import { KeiyakuError } from "../src/errors.js";
-import { Akumas, Keis, Repo } from "../src/index.js";
+import { Akumas, Keis, Keiyaku, Repo } from "../src/index.js";
 import { akumaCatalogueSchema } from "../src/akuma/selection-observation.js";
 import { Kanshi } from "../src/kanshi/index.js";
 import { observeKanshi } from "../src/kanshi/read.js";
@@ -51,7 +52,8 @@ function contractReport(report: KanshiReport | KanshiContractReport): ContractKa
 import { Debts } from "../src/debt/index.js";
 import type { WorldRoot } from "../src/world.js";
 import { World } from "../src/world.js";
-import { makeGitRepository } from "./support/git.js";
+import { makeGitRepository, withGitShim } from "./support/git.js";
+import { cliJson, runCli } from "./support/cli-fixtures.js";
 import { contractMarkdown } from "./support/markdown.js";
 
 function document(title = "Kanshi contract"): string {
@@ -517,4 +519,142 @@ test("catalogue Alias failures survive empty and readable membership; source fai
   assert.ok(text.includes(report.akumas.diagnostic));
   assert.ok(text.includes(nonempty.warnings![0]!));
   assert.equal(text.match(/aliases unavailable/giu)?.length, 1);
+});
+
+test("addressed status shows both directions of current direct dependencies, unlike the board", async (t) => {
+  const repository = fixtureRepository(t);
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const repo = await Repo.at(repository.path);
+  const contracts = Keis.of(repo);
+  const view = Kanshi.of({ repo });
+  const bind = async (title: string, after: readonly ReturnType<typeof contractId>[] = [], target = "main") =>
+    accepted(await contracts.bind({ terms: document(title), gates: [], after, target }));
+  const first = await bind("First prerequisite");
+  const second = await bind("Second prerequisite");
+  const selected = await bind("Selected", [first.contractId, second.contractId]);
+  accepted(await second.kei.abandon());
+  const delivered = await bind("Delivered dependent", [selected.contractId]);
+  assert.ok(delivered.worktreePath);
+  commitCandidate(repository, delivered.worktreePath);
+  const delivery = accepted(await delivered.kei.deliver());
+  assert.ok(delivery.placement?.placed === false && delivery.placement.reason === "prerequisites-unsatisfied");
+  const incoming = await bind("New dependent");
+  accepted(await incoming.kei.amend({ after: [selected.contractId] }));
+  const outgoing = await bind("Former dependent", [selected.contractId]);
+  accepted(await outgoing.kei.amend({ after: [] }));
+  const indirect = await bind("Indirect dependent", [incoming.contractId]);
+  const terminal = await bind("Terminal dependent", [selected.contractId]);
+  accepted(await terminal.kei.abandon());
+  await bind("Stacking target only", [], selected.contractId);
+
+  const report = contractReport(await view.contract(selected.contractId));
+  assert.deepEqual(report.blockedBy, [
+    { contractId: first.contractId, state: "active" },
+    { contractId: second.contractId, state: "abandoned" },
+  ]);
+  assert.ok(report.requiredBy);
+  assert.deepEqual(new Set(report.requiredBy), new Set([delivered.contractId, incoming.contractId]));
+  assert.equal(report.requiredBy.length, 2);
+  assert.deepEqual(contractReport(await view.contract(indirect.contractId)).requiredBy, []);
+  assert.deepEqual(contractReport(await view.contract(second.contractId)).requiredBy, [selected.contractId]);
+  assert.equal("requiredBy" in await selected.kei.observe(), false, "native internal detail does not expand its read");
+
+  const cli = { cwd: repository.path };
+  const json = await cliJson<ContractKanshiDetail>(["status", selected.contractId], cli);
+  assert.equal(json.exit, 0);
+  assert.deepEqual(json.value.blockedBy, report.blockedBy);
+  assert.deepEqual(json.value.requiredBy, report.requiredBy);
+  const text = await runCli(["status", selected.contractId], cli);
+  assert.equal(text.exit, 0);
+  const dependencyPanel = [
+    `  Requires      ${first.contractId}`,
+    `                ${second.contractId} · abandoned`,
+    `  Required by   ${report.requiredBy[0]}`,
+    `                ${report.requiredBy[1]}`,
+  ].join("\n");
+  assert.ok(text.stdout.includes(dependencyPanel), text.stdout);
+  t.diagnostic(dependencyPanel);
+  const board = await view.board();
+  assert.ok(!("kind" in board.contracts));
+  const rows = board.contracts.rows;
+  assert.ok(rows !== undefined && rows.some(({ id }) => id === selected.contractId));
+  assert.ok(rows.every((row) => !("requiredBy" in row)));
+  assert.doesNotMatch(renderKanshiText(board), /Required by/u);
+
+  const invalidJournal = new Map([[contractJournalPath(outgoing.contractId), "not a journal\n"]]);
+  await replacePrivateState(repository, invalidJournal);
+  const partial = contractReport(await view.contract(selected.contractId));
+  assert.deepEqual(partial.requiredBy, report.requiredBy);
+  assert.match(renderKanshiText(partial), /required by.*partial.*1 journal.*skipped/iu);
+  const noProvenMatch = contractReport(await view.contract(indirect.contractId));
+  assert.equal(noProvenMatch.requiredBy, undefined);
+  assert.match(noProvenMatch.warnings?.join(" ") ?? "", /required by.*partial/iu);
+  assert.equal((await view.contract(outgoing.contractId)).kind, "contract-failed");
+});
+
+test("addressed status batches reverse evidence without reading dependent worktrees or targets", async (t) => {
+  const repository = fixtureRepository(t);
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  repository.run(["branch", "other-target"]);
+  const contracts = Keis.of(await Repo.at(repository.path));
+  const selected = accepted(await contracts.bind({ terms: document("Selected"), target: "main", gates: [] }));
+  const dependent = async (index: number) => accepted(await contracts.bind({
+    terms: document(`Dependent ${index}`), target: "other-target", gates: [], after: [selected.contractId],
+  }));
+  const first = await dependent(1);
+  const trace = join(repository.path, ".git", "status-commands");
+  await withGitShim(
+    'printf "%s\\n" "$*" >> "$TRACE"\nexec "$KEIYAKU_REAL_GIT" "$@"',
+    { TRACE: trace },
+    async (gitPath) => {
+      const view = Kanshi.of({ repo: await Repo.at(repository.path, { gitPath }) });
+      const read = async () => {
+        writeFileSync(trace, "");
+        const report = contractReport(await view.contract(selected.contractId));
+        const commands = readFileSync(trace, "utf8").trim().split("\n");
+        const physical = commands.filter((command) => command.startsWith("-C "));
+        assert.ok(physical.some((command) => command.startsWith(`-C ${selected.worktreePath} `)));
+        assert.ok(physical.every((command) => command.startsWith(`-C ${selected.worktreePath} `)), physical.join("\n"));
+        assert.ok(commands.every((command) => !command.includes("refs/heads/other-target")));
+        return { ids: report.requiredBy, batches: commands.filter((command) => command === "cat-file --batch").length };
+      };
+      const one = await read();
+      assert.deepEqual(one.ids, [first.contractId]);
+      const ids = [first.contractId];
+      for (let index = 2; index <= 5; index++) ids.push((await dependent(index)).contractId);
+      const many = await read();
+      assert.deepEqual(new Set(many.ids), new Set(ids));
+      assert.equal(many.batches, one.batches);
+    },
+  );
+
+  const journal = repository.run(["rev-parse", `keiyaku-state:${contractJournalPath(first.contractId)}`]).trim();
+  const tree = repository.run(["rev-parse", "main^{tree}"]).trim();
+  repository.run(["replace", "-f", journal, tree]);
+  const report = contractReport(await Kanshi.of({ repo: await Repo.at(repository.path) }).contract(selected.contractId));
+  assert.equal(report.requiredBy, undefined);
+  assert.match(renderKanshiText(report), /required by unavailable.*not a blob/iu);
+});
+
+test("invocation cancellation stops an issued addressed Contract observation", async (t) => {
+  const repository = fixtureRepository(t);
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const contracts = Keis.of(await Repo.at(repository.path));
+  const selected = accepted(await contracts.bind({ terms: document(), gates: [] }));
+  const invocation = Keiyaku.for({ cwd: repository.path, environment: {} });
+  const input = { selector: selected.contractId };
+  const controller = new AbortController();
+  const { signal } = controller;
+  const reason = new Error("caller stopped Contract status");
+  const listen = signal.addEventListener.bind(signal);
+  // Abort once the read has taken cancellation custody, not before invocation entry.
+  t.mock.method(signal, "addEventListener", (...args: Parameters<AbortSignal["addEventListener"]>) => {
+    listen(...args);
+    queueMicrotask(() => controller.abort(reason));
+  });
+  await assert.rejects(
+    invocation.run("status", input, { signal }),
+    (error: unknown) => error === reason || (error instanceof Error && error.cause === reason),
+  );
+  assert.equal((await invocation.run("status", input)).kind, "contract");
 });

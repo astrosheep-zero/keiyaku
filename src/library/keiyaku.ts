@@ -333,11 +333,14 @@ export class Keiyaku {
       const at = await this.#coordinates("optional");
       return Kanshi.of({ world: at.world, ...(at.repo === undefined ? {} : { repo: at.repo }) }).board();
     },
-    status: async ({ selector }) => {
+    status: async ({ selector }, controls) => {
       const at = await this.#coordinates(repoUse("status", { selector }));
       if (selector.startsWith("kei/")) {
         if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
-        const report = await Kanshi.of({ world: at.world, repo: at.repo }).contract(contractId(selector));
+        const report = await Kanshi.of({ world: at.world, repo: at.repo }).contract(
+          contractId(selector),
+          executionSignal(controls),
+        );
         if (report.kind === "contract-absent") throw new Error("Contract observation with a Repo cannot be absent");
         return report;
       }

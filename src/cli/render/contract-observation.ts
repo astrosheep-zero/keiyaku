@@ -1,4 +1,4 @@
-import type { ContractAfterEdge, ContractDetail, ContractGateReport } from "../../protocol/read/status.js";
+import type { ContractDetail, ContractGateReport } from "../../protocol/read/status.js";
 import type { RequirementProblem } from "../../protocol/completion.js";
 
 const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/iu;
@@ -78,11 +78,6 @@ export function gateRequirementFacts(requirement: ContractGateReport): readonly 
   const reason =
     current.kind === "stale" && current.reason !== undefined ? ` · ${staleReasonFact(current.reason)}` : "";
   return [`${shortRequirementId(requirement.gate, requirement)} · ${state}${reason}`];
-}
-
-/** Every unresolved prerequisite edge names the condition that still blocks the candidate. */
-export function afterWording(edge: ContractAfterEdge): string {
-  return `blocked by  ${edge.contractId} · ${edge.state}`;
 }
 
 export function mergeSummary(conflicts: readonly string[] | undefined): string | undefined {

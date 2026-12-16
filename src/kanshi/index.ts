@@ -31,8 +31,8 @@ class KanshiHandle {
     return readKanshiRegion(this.#scope.repo, selection);
   }
 
-  async contract(id: ContractId): Promise<KanshiContractReport> {
-    return observeKanshi({ ...this.#scope, contract: contractId(id) });
+  async contract(id: ContractId, { signal }: Readonly<{ signal?: AbortSignal }> = {}): Promise<KanshiContractReport> {
+    return observeKanshi({ ...this.#scope, contract: contractId(id), ...(signal === undefined ? {} : { signal }) });
   }
 }
 

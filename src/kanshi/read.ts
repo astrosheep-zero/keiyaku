@@ -9,7 +9,12 @@ import type { Dispatch } from "../dispatch/index.js";
 import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation } from "../git/read-observation.js";
 import { Repo, scopeForRepo } from "../library/repo.js";
 import { readDocuments } from "../protocol/read/documents.js";
-import { readContractCatalogue, readContractObservation, readContractPhase } from "../protocol/read/status.js";
+import {
+  readContractCatalogue,
+  readContractObservation,
+  readContractPhase,
+  readDirectActiveDependents,
+} from "../protocol/read/status.js";
 import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settlement/holder.js";
 import { observeRecentDebtStatus } from "../debt/index.js";
 import type { WorldRoot } from "../world.js";
@@ -34,7 +39,8 @@ export type KanshiScopeInput = Readonly<{ world?: WorldRoot | null; repo?: Repo 
 export type KanshiBoardOptions = Readonly<{ akumaLimit?: number }>;
 
 export type KanshiCoordinates = Readonly<{ world: WorldRoot | null; repo?: Repo }>;
-type KanshiInput = KanshiCoordinates & Readonly<{ contract?: ContractId }>;
+type KanshiInput = KanshiCoordinates &
+  (Readonly<{ contract: ContractId; signal?: AbortSignal }> | Readonly<{ contract?: undefined; signal?: never }>);
 type Holders = Section<DebtHolderProjection>;
 type Dispatches = Section<readonly Dispatch[]>;
 type AssociationSources = Readonly<{
@@ -208,19 +214,33 @@ async function selectedContract(
   id: ContractId,
   links: AssociationSources,
 ): Promise<KanshiContractReport> {
-  try {
-    const selected = await readContractObservation(observation, id);
-    if (selected.kind === "missing") return { kind: "contract-missing", id };
-    const warnings = [
-      ...(selected.warnings ?? []),
-      ...warning("holder association", links.holders),
-      ...warning("akuma association", links.dispatches),
-      ...warning("aliases", links.aliases),
-    ];
-    return { ...selected, ...contractAssociations(id, links), ...(warnings.length === 0 ? {} : { warnings }) };
-  } catch (error) {
-    return { kind: "contract-failed", id, diagnostic: diagnostic(error) };
+  const [selected, reverse] = await Promise.allSettled([
+    readContractObservation(observation, id),
+    readDirectActiveDependents(observation, id),
+  ]);
+  if (selected.status === "rejected") throw selected.reason;
+  observation.repository.signal?.throwIfAborted();
+  if (selected.value.kind === "missing") return { kind: "contract-missing", id };
+  const warnings = [
+    ...(selected.value.warnings ?? []),
+    ...warning("holder association", links.holders),
+    ...warning("akuma association", links.dispatches),
+    ...warning("aliases", links.aliases),
+  ];
+  let requiredBy: readonly ContractId[] | undefined;
+  if (reverse.status === "rejected") {
+    warnings.push(`Required by unavailable: ${diagnostic(reverse.reason)}`);
+  } else {
+    const { ids, skipped } = reverse.value;
+    if (skipped > 0) warnings.push(`Required by partial: ${skipped} journal${skipped === 1 ? "" : "s"} skipped`);
+    if (skipped === 0 || ids.length > 0) requiredBy = ids;
   }
+  return {
+    ...selected.value,
+    ...contractAssociations(id, links),
+    ...(requiredBy === undefined ? {} : { requiredBy }),
+    ...(warnings.length === 0 ? {} : { warnings }),
+  };
 }
 export async function readKanshiRegion(
   repo: Repo | undefined,
@@ -258,7 +278,7 @@ export async function observeKanshi(
   input: KanshiInput,
   options: KanshiBoardOptions = {},
 ): Promise<KanshiReport | KanshiContractReport> {
-  const { world, repo, contract } = input;
+  const { world, repo, contract, signal } = input;
   const board = record(options, "board options");
   exactKeys(board, ["akumaLimit"], "board options");
   const akumaLimit = board.akumaLimit === undefined ? ROSTER_VISIBLE_ROWS : boundedListLimit(board.akumaLimit);
@@ -294,10 +314,12 @@ export async function observeKanshi(
   };
   if (repo === undefined)
     return contract === undefined ? worldReport(absent, absent, absent) : { kind: "contract-absent", id: contract };
+  const scope = scopeForRepo(repo);
+  const repository = signal === undefined ? scope : { ...scope, signal };
   let observed: KanshiReport | KanshiContractReport | undefined;
   try {
-    return await withGitDecodeChannel(scopeForRepo(repo), (channel) =>
-      withGitReadObservation(scopeForRepo(repo), channel, async (observation) => {
+    return await withGitDecodeChannel(repository, (channel) =>
+      withGitReadObservation(repository, channel, async (observation) => {
         const [holders, dispatches] = await Promise.all([holdersAt(observation), dispatchesAt(observation)]);
         const links = { holders, dispatches, aliases };
         observed =
@@ -308,6 +330,7 @@ export async function observeKanshi(
       }),
     );
   } catch (error) {
+    if (contract !== undefined && repository.signal?.aborted) throw error;
     const failed = failure(error);
     if (observed !== undefined && "contracts" in observed) return { ...observed, contracts: boardFailure(error) };
     return contract === undefined

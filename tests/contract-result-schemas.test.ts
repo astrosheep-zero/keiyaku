@@ -302,3 +302,20 @@ test("Contract status and catalogue flatten their wire leaves without losing val
     assertPublishedOutput("status", wire);
   }
 });
+
+test("addressed model status preserves full reverse links and distinguishes empty coverage from unavailable", () => {
+  const status = { kind: "contract", id: "kei/example", phase: "bound", worktreeState: "clean" };
+  const model = (value: Record<string, unknown>) => {
+    assertPublishedOutput("status", value);
+    const projected = modelOutputSchemas.status.parse(projectModelOutput("status", value));
+    assert.equal(projected.kind, "contract");
+    return projected;
+  };
+  const links = ["kei/dependent-one-1234", "kei/dependent-two-5678"];
+  assert.deepEqual(model({ ...status, requiredBy: links }).requiredBy, links);
+  assert.deepEqual(model({ ...status, requiredBy: [] }).requiredBy, []);
+  const unavailable = "Required by unavailable: reverse read failed";
+  const failed = model({ ...status, warnings: [unavailable] });
+  assert.equal(failed.requiredBy, undefined);
+  assert.ok(failed.detail?.includes(unavailable));
+});

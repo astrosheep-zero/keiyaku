@@ -81,6 +81,7 @@ const contractStatus = z
     conflicts: strings,
     gates: gateMap,
     blockedBy: strings,
+    requiredBy: contractShape.shape.requiredBy,
     debt: contractShape.shape.debt,
     akumas: strings,
     detail,
@@ -253,6 +254,7 @@ function formatContractStatus(input: ContractStatus) {
     ...(input.blockedBy === undefined
       ? {}
       : { blockedBy: input.blockedBy.map((item) => `${item.contractId}: ${item.state}`) }),
+    ...(input.requiredBy === undefined ? {} : { requiredBy: input.requiredBy }),
     ...(input.debt === undefined ? {} : { debt: input.debt }),
     ...(input.akumas === undefined
       ? {}

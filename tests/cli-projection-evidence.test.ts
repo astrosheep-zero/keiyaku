@@ -135,7 +135,7 @@ test("selected Contract status preserves every supplied requirement and workspac
     "verification #2 · current · unsatisfied",
     "verification #3 · missing",
     "verification #4 · stale · snapshot changed ccccccc -> ddddddd",
-    "blocked by  kei/prerequisite · abandoned",
+    "Requires      kei/prerequisite · abandoned",
     `worktree  ${path}`,
     "workspace  unavailable",
     "akuma  aku/worker/11112222",

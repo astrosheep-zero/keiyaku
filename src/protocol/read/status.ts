@@ -275,6 +275,19 @@ function targetSnapshotFacts(
   };
 }
 
+/** Read current reverse prerequisite edges from active journals, without physical observations. */
+export async function readDirectActiveDependents(
+  observation: GitReadObservation,
+  id: ContractId,
+): Promise<Readonly<{ ids: readonly ContractId[]; skipped: number }>> {
+  const { journals, skipped } = await observeReadableContractJournals(observation, "active");
+  const ids: ContractId[] = [];
+  for (const [dependent, { state }] of journals) {
+    if (state?.terms.after.includes(id)) ids.push(dependent);
+  }
+  return { ids, skipped };
+}
+
 /** Observe one Contract and its target from one fresh ref epoch. */
 export async function readContractObservation(
   observation: GitReadObservation,

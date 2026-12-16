@@ -1,6 +1,5 @@
 import type { KanshiContractReport, KanshiReport, ContractKanshiDetail, BoardSection } from "../../kanshi/report.js";
 import {
-  afterWording,
   displayGitId,
   gateRequirementFacts,
   lifecycleWord,
@@ -18,6 +17,10 @@ function payload(label: string, text: string): readonly string[] {
   return [`  ${label}`, ...previewLines(text, "    ")];
 }
 
+function dependencyLines(label: string, entries: readonly string[]): readonly string[] {
+  return entries.map((entry, index) => `${(index === 0 ? label : "").padEnd(14)}${entry}`);
+}
+
 function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[] {
   const abbreviations = receiptAbbreviations(row);
   const facts = [
@@ -25,7 +28,13 @@ function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[]
     ...(row.delivered === undefined ? [] : [`candidate  ${displayGitId(row.delivered, abbreviations)}`]),
     ...(row.integration === undefined ? [] : [`integration result  ${displayGitId(row.integration, abbreviations)}`]),
     ...(row.gateDetails ?? []).flatMap(gateRequirementFacts),
-    ...(row.blockedBy ?? []).map(afterWording),
+    ...dependencyLines(
+      "Requires",
+      (row.blockedBy ?? []).map(({ contractId, state }) =>
+        state === "active" ? contractId : `${contractId} · ${state}`,
+      ),
+    ),
+    ...dependencyLines("Required by", row.requiredBy ?? []),
     ...(row.worktree === undefined ? [] : [`worktree  ${row.worktree}`]),
     `workspace  ${row.worktreeState}`,
     ...targetFacts(row, abbreviations),
