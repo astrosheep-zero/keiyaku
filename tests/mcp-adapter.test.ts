@@ -17,7 +17,6 @@ import { z } from "zod";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { classifyVerb, type VerbName } from "../src/library/keiyaku-verbs.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
-import { SERVER_DESCRIPTION } from "../src/mcp/description.js";
 import { MCP_HELP } from "../src/mcp/help.js";
 import { modelCoordinates, modelInputSchema as mcpInputSchema, modelJsonSchema, modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { Keiyaku } from "../src/library/keiyaku.js";
@@ -229,9 +228,9 @@ test("MCP publishes the one verb table and carries native text and structured an
 test("real MCP discovery and admission share canonical fields and coordinate rules", async (t) => {
   const cwd = temporaryDirectory(t, "mcp-surface-");
   const { client, tools } = await mcpFixture(t, { cwd, environment: { HOME: cwd, KEIYAKU_HOME: cwd }, version: "test" });
-  assert.equal(client.getInstructions(), SERVER_DESCRIPTION);
-  assert.match(SERVER_DESCRIPTION, /surveillance/u);
-  assert.match(SERVER_DESCRIPTION, /\bcwd\b.*\brepo\b/u);
+  assert.match(client.getInstructions()!, /Keiyaku test.*surveillance.*\bcwd\b.*\brepo\b/u);
+  const surveil = tools.find(tool => tool.name === "surveil");
+  assert.match(surveil?.description ?? "", /off.*unsurveil.*unsubscribe/u);
   const statusCoords = tools.find((entry) => entry.name === "status")?.inputSchema.properties as Record<string, unknown>;
   assert.deepEqual(statusCoords.cwd, { type: "string" });
   assert.deepEqual(statusCoords.repo, { type: "string" });

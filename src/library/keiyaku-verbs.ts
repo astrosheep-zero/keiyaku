@@ -350,12 +350,11 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   surveil: {
-    description:
-      "Subscribe to any born Akuma's notifications across turns. Spawn, fork and tell subscribe you automatically.",
+    description: "Subscribe to any born Akuma across turns, or set off to true to unsurveil (unsubscribe).",
     input: z
       .strictObject({
         selector: z.union([akumaIdSchema, akumaAliasSchema]).describe(oneAkumaDescription),
-        off: optBool.describe("Unsubscribe until your next tell or surveil."),
+        off: optBool.describe("Stop notifications until your next tell or surveil."),
       })
       .readonly(),
     effect: "write",

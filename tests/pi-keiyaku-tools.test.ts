@@ -167,6 +167,8 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     const catalogue = (await client.listTools()).tools;
     const tools = native.session.getAllTools().filter((tool) => tool.namespace?.name === "keiyaku");
     assert.deepEqual(tools.map((tool) => tool.name), catalogue.map((tool) => `keiyaku_${tool.name}`));
+    const { version } = JSON.parse(readFileSync(new URL("package.json", rootUrl), "utf8"));
+    assert.ok(tools[0]?.namespace?.description?.includes(`Keiyaku ${version}.`));
     assert.ok(tools.every((tool) => tool.exposure === "codemode"));
     const piValidator = (name: string) => {
       const schema = native.session.getToolDefinition(`keiyaku_${name}`)?.parameters;

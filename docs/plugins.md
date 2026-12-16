@@ -9,7 +9,9 @@ Pi registers native tools reached through codemode, not a Keiyaku MCP server.
 The MCP-owned descriptive text, model tool catalogue, and compact result
 projection are shared with Pi rather than copied. Both edges invoke the same
 invocation facet and preserve its classification and rendering; neither owns
-another execution layer. Pi retains its status presentation and command.
+another execution layer. Discovery identifies the package version loaded by
+the host, independently of the caller's working directory. Pi retains its
+status presentation and command.
 
 Registration alone does not expose these tools directly to the model. Pi
 activates a registered codemode capability at session start; when none is

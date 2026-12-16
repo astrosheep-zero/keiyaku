@@ -10,7 +10,7 @@ import {
 import type { VerbName } from "../library/keiyaku-verbs.js";
 import { describeModelTools } from "../library/model-tools.js";
 import { callModelTool } from "./call.js";
-import { SERVER_DESCRIPTION } from "./description.js";
+import { serverDescription } from "./description.js";
 
 type McpAdapterInput = Readonly<{
   cwd: string;
@@ -19,9 +19,10 @@ type McpAdapterInput = Readonly<{
 }>;
 
 function createMcpServer(version: string): Server {
+  const description = serverDescription(version);
   return new Server(
-    { name: "keiyaku", version, description: SERVER_DESCRIPTION },
-    { capabilities: { tools: {} }, instructions: SERVER_DESCRIPTION },
+    { name: "keiyaku", version, description },
+    { capabilities: { tools: {} }, instructions: description },
   );
 }
 

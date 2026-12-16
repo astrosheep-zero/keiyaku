@@ -4,7 +4,10 @@ import { registerKeiyakuStatus } from "./status.js";
 import { buildKeiyakuToolDetails, renderKeiyakuCall, renderKeiyakuResult } from "./presentation.js";
 import { describeModelTools } from "../library/model-tools.js";
 import { callModelTool } from "../mcp/call.js";
-import { SERVER_DESCRIPTION } from "../mcp/description.js";
+import { installedPackageVersion } from "../cli/version.js";
+import { serverDescription } from "../mcp/description.js";
+
+const namespace = { name: "keiyaku", description: serverDescription(await installedPackageVersion()) };
 
 function invocationContext(ctx: ExtensionContext) {
   const environment = Object.freeze({ ...process.env });
@@ -25,7 +28,6 @@ export function registerKeiyakuExtension(pi: ExtensionAPI): void {
 
 /** Register the native codemode integration; execution remains on the invocation facet. */
 export function registerKeiyakuTools(pi: ExtensionAPI): void {
-  const namespace = { name: "keiyaku", description: SERVER_DESCRIPTION };
   for (const entry of describeModelTools()) {
     const name = entry.verb;
     pi.registerTool({
