@@ -15,11 +15,12 @@ description: >-
 - **Delegate fleet coordination** when even routine handoffs compete for your attention. Give one `Akuma`
   the active lanes, their holders, pending decisions, and what to escalate. Tell holders who now coordinates
   them and confirm the handoff. Each `kei` still has one holder.
-
-Connect Akumas whose decisions affect each other, even across disjoint files. A shared fact,
-open question, or behavior is a reason to introduce them; a shared project alone is not.
-Let them compare evidence directly. If a new dependency surfaces, connect the relevant Akumas
-rather than relaying every exchange or asking everyone to follow the whole team.
+- **Connect related lanes.** Who produces a fact another lane consumes? Whose decisions can
+  invalidate another's assumptions, even across disjoint files? Introduce those peers before
+  dispatch or as soon as the dependency emerges. Leave unrelated lanes out.
+  When Square is available, use the `square` skill to find a shared square or build one if none
+  fits. Give both sides the same absolute path, their Square names, and a concrete question
+  to settle directly rather than relaying every exchange through the lead.
 
 ## 2. Match Capacity to the Bottleneck
 

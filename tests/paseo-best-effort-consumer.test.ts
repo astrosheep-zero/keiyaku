@@ -161,17 +161,27 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
   let manager!: AgentManager;
   const removeHandoff = hooks && handoff ? registerRegistrationHooks(hooks, handoff) : undefined;
   const pluginLifecycle = hooks && paseo ? {
-      before<Name extends keyof PluginBeforeRequests>(name: Name, request: PluginBeforeRequests[Name]) {
-      return hooks.invoke("keiyaku-paseo", "before", name, request, paseo);
+    before<Name extends keyof PluginBeforeRequests>(name: Name, request: PluginBeforeRequests[Name]) {
+      return hooks.invoke("keiyaku-paseo", name, request, paseo);
     },
     emit<Name extends keyof PluginLifecycleEvents>(name: Name, event: PluginLifecycleEvents[Name]) {
-      void hooks.invoke("keiyaku-paseo", "event", name, event, paseo);
+      void hooks.invoke("keiyaku-paseo", name, event, paseo);
     },
+  } : undefined;
+  const pluginSessions = hooks && paseo ? {
+    async openSession(request: PluginBeforeRequests["agent.session_open"]) {
+      const result = await hooks.invoke("keiyaku-paseo", "agent.open.before", request, paseo) as Record<string, unknown>;
+      return { ...result, mcpServerOwners: new Map() };
+    },
+    sessionTools: () => [],
+    sessionLaunched() {},
+    sessionLaunchFailed() {},
+    closeSession() {},
   } : undefined;
   const storage: PaseoDaemon["agentStorage"] | undefined = withResidency ? new AgentStorage(join(root, "agents"), logger) : undefined;
   await storage?.initialize();
   manager = new AgentManager({ logger, clients: registry.clients(), providerDefinitions: { keiyaku: { enabled: true } },
-    ...(storage ? { registry: storage } : {}), ...(pluginLifecycle ? { pluginLifecycle } : {}) });
+    ...(storage ? { registry: storage } : {}), ...(pluginLifecycle ? { pluginLifecycle } : {}), ...(pluginSessions ? { pluginSessions } : {}) });
   const stateWaiters = new Map<string, Array<() => void>>();
   manager.subscribe(event => {
     if (event.type !== "agent_state") return;

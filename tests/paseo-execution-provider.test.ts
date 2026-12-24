@@ -1220,7 +1220,7 @@ function socketListeners(socket: WebSocket) {
   );
 }
 
-function actualSocketProvider(url: string, connectTimeoutMs = 10_000, credential?: () => Promise<string | undefined>) {
+function actualSocketProvider(url: string, connectTimeoutMs = 10_000) {
   const logicalClosed = deferred<void>();
   let connectSettled = false;
   let prompts = 0;
@@ -1231,7 +1231,6 @@ function actualSocketProvider(url: string, connectTimeoutMs = 10_000, credential
         const client = new DaemonClient({
           ...config,
           connectTimeoutMs,
-          ...(credential === undefined ? {} : { localCredential: credential }),
         });
         const connect = client.connect.bind(client);
         client.connect = () => {
@@ -1329,7 +1328,7 @@ test(
 );
 
 test(
-  "pinned native invalid timeout-close error survives independent saved-socket retirement",
+  "pinned native timeout-close cleanly retires the saved socket without leaked listeners",
   { timeout: 10_000 },
   async (context) => {
     const observed = observeSockets(context);
@@ -1337,34 +1336,10 @@ test(
     const real = actualSocketProvider(endpoint.url, 100);
     const attempt = fresh(real.adapter);
     await assert.rejects(attempt.result, /Connection timed out/u);
-    assert.ok(observed.closeErrors[0] instanceof DOMException);
-    assert.equal(observed.closeErrors[0].name, "InvalidAccessError");
-    await assert.rejects(attempt.closed, (error: unknown) => error === observed.closeErrors[0]);
-    assert.ok(observed.closeCodes.includes(1001));
-    assert.ok(observed.closeCodes.includes(1000), "owner must close socket that native timeout forgot");
+    await attempt.closed;
+    assert.deepEqual(observed.closeErrors, []);
+    assert.ok(observed.closeCodes.includes(1000));
     assert.equal(real.prompts(), 0);
     assert.deepEqual(socketListeners(observed.sockets[0]!), { open: 0, close: 0, error: 0, message: 0 });
-  },
-);
-
-test(
-  "pinned late async authentication cannot create an escaped socket after cancellation",
-  { timeout: 10_000 },
-  async (context) => {
-    const observed = observeSockets(context);
-    const credential = deferred<string | undefined>();
-    const endpoint = await socketEndpoint(context, false);
-    const real = actualSocketProvider(endpoint.url, 10_000, () => credential.promise);
-    const attempt = fresh(real.adapter);
-    const rejected = assert.rejects(attempt.result, /provider attempt retired/u);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await attempt.abort();
-    await rejected;
-    await attempt.closed;
-    credential.resolve("fixture-only-token");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(observed.sockets.length, 0);
-    assert.equal(real.prompts(), 0);
-    assert.equal(real.connectSettled(), true, "closing the client settles auth-pending connect without opening a socket");
   },
 );

@@ -54,19 +54,23 @@ async function harness(t: TestContext, pages: Parent[][], refreshed: Parent | nu
 }
 
 const conversation = "8626cb66-f010-4d82-90b9-50e40452f8fd";
-function antigravityParent(id: string, conversationId = conversation) {
-  const pluginProviderPersistence = { version: 1, data: { conversationId } };
+function antigravityParent(id: string, conversationId = conversation, field = "conversationId") {
+  const pluginProviderPersistence = { version: 1, data: { [field]: conversationId } };
   return parent(id, "antigravity", `plugin:${JSON.stringify(pluginProviderPersistence)}`, { pluginProviderPersistence });
 }
 
 test("Antigravity attaches by persisted conversation, ignoring opaque handles and unrelated providers", async t => {
-  const selected = antigravityParent("parent");
-  const decoy = parent("handle", "antigravity", conversation);
-  const other = parent("other", "other", conversation, selected.persistence.metadata);
-  const h = await harness(t, [[decoy, other], [selected]], selected);
-  assert.deepEqual(await h.run("antigravity", conversation), { attached: true });
-  assert.deepEqual(h.fetched, ["parent"]);
-  assert.equal(h.create.mock.calls[0]?.arguments[0]?.parent, "parent");
+  for (const [format, field] of [["legacy", "conversationId"], ["ACP", "sessionId"]] as const) {
+    await t.test(format, async t => {
+      const selected = antigravityParent("parent", conversation, field);
+      const decoy = parent("handle", "antigravity", selected.persistence.sessionId);
+      const other = parent("other", "other", conversation, selected.persistence.metadata);
+      const h = await harness(t, [[decoy, other], [selected]], selected);
+      assert.deepEqual(await h.run("antigravity", conversation), { attached: true });
+      assert.deepEqual(h.fetched, ["parent"]);
+      assert.equal(h.create.mock.calls[0]?.arguments[0]?.parent, "parent");
+    });
+  }
 });
 
 test("Antigravity requires one freshly confirmed, unarchived conversation", async t => {
@@ -75,12 +79,15 @@ test("Antigravity requires one freshly confirmed, unarchived conversation", asyn
   const archived = { ...selected, archivedAt: "2026-11-01T00:00:00Z" };
   const invalid = parent("wrong-version", "antigravity", conversation,
     { pluginProviderPersistence: { version: 2, data: { conversationId: conversation } } });
+  const conflicting = parent("conflicting", "antigravity", "opaque",
+    { pluginProviderPersistence: { version: 1, data: { conversationId: conversation, sessionId: "other" } } });
   for (const [name, pages, refreshed] of [
     ["duplicate through custom provider", [[selected], [custom]], selected],
     ["changed on refresh", [[selected]], antigravityParent("parent", "other")],
     ["lost on refresh", [[selected]], parent("parent", "antigravity", conversation)],
     ["archived", [[archived]], archived],
     ["unknown persistence version", [[invalid]], invalid],
+    ["conflicting IDs in persistence", [[conflicting]], conflicting],
   ] as const) await t.test(name, async t => {
     const h = await harness(t, pages.map(page => [...page]), refreshed);
     t.mock.method(console, "warn", () => {});

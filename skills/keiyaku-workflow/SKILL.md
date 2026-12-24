@@ -53,8 +53,10 @@ directory, and state the `Contract` ID, worktree path, and current `Arc` in the 
 
 - **`@holder-<name>`:** the full `kei`, current `Arc`, appointed worktree, and holder loop; the return is the
   terminal `accepted` or `abandoned` receipt.
-- **`@deliverer`:** objective/current `Arc`, appointed worktree, and whether to run `verify` and `deliver`; the
-  return is `verify` and `deliver` receipts.
+- **`@deliverer`:** objective/current `Arc`, appointed worktree, and whether to run `verify` and `deliver`.
+  For related work, include the peer's name, what to check together, and where to reach them directly.
+  With Square, give the shared absolute path and the names to join under (see `keiyaku-babysit`).
+  If the connection emerges later, introduce both sides via `tell`. Return `verify` and `deliver` receipts.
 - **`@reviewer`:** `Contract` ID, appointed worktree, and instruction to inspect and record `review`; the return is
   a `review` receipt. Reuse the same `@reviewer` via `tell` across rework rounds; if shared across `kei`s, spawn it
   at the repo root (not a worktree that will retire) and pass each `kei` ID and worktree path per turn.

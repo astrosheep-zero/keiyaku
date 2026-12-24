@@ -34,7 +34,7 @@ export function registerKeiyakuTools(pi: ExtensionAPI): void {
       name: `keiyaku_${entry.name}`,
       label: `Keiyaku ${entry.name}`,
       description: entry.description,
-      exposure: "codemode",
+      exposure: "deferred",
       namespace,
       annotations: entry.annotations,
       parameters: entry.inputSchema,

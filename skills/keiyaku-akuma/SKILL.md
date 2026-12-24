@@ -29,12 +29,14 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 - **A `kei/...` association records a `Dispatch` only:** it neither sets the working directory nor injects terms.
   Point the working directory at the appointed worktree and put the `Contract` ID, worktree path, current `Arc`,
   and expected return in the prompt.
-- **Related work:** give each Akuma the shared goal, relevant names, why they matter, and where to talk.
-  Use actual Square names and a location reachable from each worktree when Square is available. For example:
+- **Related work:** state the shared goal and introduce the peers to each other. A Keiyaku alias does
+  not join a Square. Give each peer a name to join under and a reason to contact the other. For example:
 
-  > @denji, your job is to kill the Chewing Gum Devil. It can glue people in place.
-  > @power is getting the civilians out. Check with her in `/repo/.square/gum.square`
-  > so you know when everyone is clear.
+  > Join `/repo/.square/gum.square` as @denji. The Chewing Gum Devil can glue people in place.
+  > Check with @power about which exits are still clear before choosing a route.
+
+  > Join `/repo/.square/gum.square` as @power. You're getting civilians out. Tell @denji
+  > directly if an exit is blocked so he can change routes.
 
 - **`report` on long tasks:** an Akuma can record mid-turn progress without stopping and wake any waiting
   caller (including `wait --all`) with `report/<n>`; read full text in `history`.

@@ -77,8 +77,9 @@ async function exercise(reason: PluginSessionOpenRequest["reason"], rows: Row[])
   const connection = await mirror.provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime"] });
   const events: ProviderEvent[] = [];
   connection.onEvent(event => events.push(event));
-  const request: PluginSessionOpenRequest = { agentId: hostId, workspaceId: null, provider: "keiyaku", cwd: world,
-    reason, purpose: "interactive", title: null, labels: {}, tools: [], env: {}, mcpServers: {} };
+  const request = { agentId: hostId, workspaceId: null, provider: "keiyaku", cwd: world,
+    reason, purpose: "interactive", title: null, labels: {}, tools: [], env: {}, mcpServers: {},
+    background: false, metadata: {}, capabilities: [] } as unknown as PluginSessionOpenRequest;
   const hook = before!({ request }, { paseo, signal: controller.signal });
   await hook;
   assert.ok(directoryObserver, "the hook establishes an owned directory listener before returning");
@@ -140,8 +141,9 @@ async function pendingHook(fail = false) {
     if (fail) throw new Error("directory unavailable");
     return { ...snapshot, subscription };
   } } } as unknown as PluginHookContext["paseo"];
-  const request: PluginSessionOpenRequest = { agentId: "host-agent", workspaceId: null, provider: "keiyaku", cwd: "/tmp",
-    reason: "resume", purpose: "interactive", title: null, labels: {}, tools: [], env: {}, mcpServers: {} };
+  const request = { agentId: "host-agent", workspaceId: null, provider: "keiyaku", cwd: "/tmp",
+    reason: "resume", purpose: "interactive", title: null, labels: {}, tools: [], env: {}, mcpServers: {},
+    background: false, metadata: {}, capabilities: [] } as unknown as PluginSessionOpenRequest;
   return { handoff, controller, listCalls: () => listCalls, releases: () => releases, subscriptions: () => subscriptions,
     open: () => handoff.beforeOpen(request, { paseo, signal: controller.signal }) };
 }

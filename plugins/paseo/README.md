@@ -53,9 +53,10 @@ cyclic or deep ancestry refuses without blocking independent runtime refresh.
 
 External parents match `persistence.metadata.provider` (or `persistence.provider`
 when absent) plus the native session. Codex, Pi and Claude use
-`persistence.sessionId`. Antigravity uses the version 1 conversation ID at
-`persistence.metadata.pluginProviderPersistence.data.conversationId`. Its opaque resume
-handle cannot substitute for a missing conversation. A custom provider must
+`persistence.sessionId`. Antigravity uses the native conversation ID in version 1
+`persistence.metadata.pluginProviderPersistence.data`: `sessionId` for ACP or
+`conversationId` for legacy Stream JSON. Conflicting IDs do not match, and the
+opaque resume handle cannot substitute for a missing conversation. A custom provider must
 retain the underlying provider identity. All matches require one fresh,
 unarchived parent. Generic `paseo` attribution never selects a parent.
 
@@ -84,9 +85,9 @@ cd /Users/astrosheep/Developer/keiyaku-v4
 node plugins/paseo/forwarder/backfill-titles.mjs /Users/astrosheep/Developer/keiyaku-v4
 ```
 
-The script uses the existing local connection setup: `PASEO_HOME` (or Paseo's
-local default), daemon readiness, and the stored local credential. It prints only
-the rename count or an error, never the credential. No daemon restart, plugin
+The script uses the same connection as the forwarder: the local owner socket
+published by the ready daemon in `PASEO_HOME` (or Paseo's local default). It
+prints only the rename count or an error. No daemon restart, plugin
 reload, or agent creation is performed. It owns and closes its connection and
 bounds the operation to 30 seconds. Append one full AkuId to limit the backfill:
 
@@ -289,7 +290,9 @@ plugin unload remain observation-only and never initiate kill.
 
 Opening observes once. Turn-start, turn-outcome and Body-end signals send refresh
 hints over one lazy authenticated local Paseo client. Body-end releases that
-client. Only TCP daemon listeners are supported. A failed hop is a single host
+client. The forwarder requires a Paseo daemon that publishes a local owner
+socket (use Paseo 0.22 or newer). It neither falls back to the daemon's external
+listener nor reads a connection credential. A failed hop is a single host
 plugin diagnostic, not a Keiyaku failure or a retry queue.
 
 A session owns one live observation for its whole life, idle included: the

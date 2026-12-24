@@ -466,9 +466,13 @@ test("native execution attach, SDK creation and identity retries share the regis
   process.env.PATH = previousPath ? `${bin}${delimiter}${previousPath}` : bin;
   const cleanup = contribute({
     registerProvider(provider) { providerId = provider.id; },
-    handle(contract, handler) { handlers.set(contract.name, (input) => handler(contract.input.parse(input), { paseo })); },
+    handle(contract, handler) { handlers.set(contract.name, (input) => (handler as (arg: unknown, ctx: { paseo: typeof paseo }) => unknown)(contract.input.parse(input), { paseo })); },
     registerSettings() { throw new Error("unused"); },
     registerUsageSource() { throw new Error("unused"); },
+    registerWorktreeManager() { throw new Error("unused"); },
+    registerTunnelProvider() { throw new Error("unused"); },
+    notifications: { notify() { throw new Error("unused"); } } as unknown as PluginServerContext["notifications"],
+    addHook() { return () => {}; },
     on() { return () => {}; }, before,
   });
   t.after(async () => { await cleanup(); });

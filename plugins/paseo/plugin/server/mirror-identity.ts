@@ -4,7 +4,10 @@ import { z } from "zod";
 
 const antigravityPersistence = z.object({
   version: z.literal(1),
-  data: z.object({ conversationId: z.string().min(1) }),
+  data: z.object({
+    conversationId: z.string().min(1).optional(),
+    sessionId: z.string().min(1).optional(),
+  }),
 });
 
 export function persistedNativeIdentity(agent: PaseoAgent) {
@@ -15,7 +18,12 @@ export function persistedNativeIdentity(agent: PaseoAgent) {
   if (provider === "antigravity") {
     // Paseo's sessionId is an opaque plugin resume handle for this provider.
     const parsed = antigravityPersistence.safeParse(persistence.metadata?.pluginProviderPersistence);
-    return parsed.success ? { provider, sessionId: parsed.data.data.conversationId } : undefined;
+    if (!parsed.success) return undefined;
+    const { conversationId, sessionId } = parsed.data.data;
+    // Legacy Stream JSON and ACP persist the same native identity under different keys.
+    if (conversationId !== undefined && sessionId !== undefined && conversationId !== sessionId) return undefined;
+    const nativeId = sessionId ?? conversationId;
+    return nativeId === undefined ? undefined : { provider, sessionId: nativeId };
   }
   return persistence.sessionId ? { provider, sessionId: persistence.sessionId } : undefined;
 }

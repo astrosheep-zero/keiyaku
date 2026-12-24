@@ -1,23 +1,10 @@
 import { realpath } from "node:fs/promises";
-import { resolvePaseoHome, waitForDaemonReady, readLocalCredentialForTarget } from "@getpaseo/server/daemon-control";
-import { buildDaemonWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { defineRpc } from "@getpaseo/plugin";
+import { createLeanHostClient, parseHostTarget } from "@getpaseo/client/node/lean";
+import { resolvePaseoHome, waitForDaemonReady } from "@getpaseo/server/daemon-files";
 import { z } from "zod";
-import WebSocket from "ws";
 import { Akumas, World } from "@astrosheep/keiyaku";
-const refreshRpc = defineRpc({ name: "refresh",
-    input: z.object({ world: z.string(), akuId: z.string() }),
-    output: z.object({ woken: z.number().int().nonnegative() }),
-});
-const attachRpc = defineRpc({ name: "attach",
-    input: z.object({ world: z.string(), akuId: z.string(), caller: z.union([
-            z.object({ kind: z.literal("akuma"), world: z.string(), akuId: z.string() }),
-            z.object({ kind: z.literal("external"), integration: z.string(), id: z.string() }),
-            z.object({ kind: z.literal("unknown") }),
-        ]).optional() }),
-    output: z.object({ attached: z.boolean() }),
-});
+const refreshRpc = { name: "refresh", output: z.object({ woken: z.number().int().nonnegative() }) };
+const attachRpc = { name: "attach", output: z.object({ attached: z.boolean() }) };
 const mirrorPersistence = z.object({ version: z.literal(1),
     data: z.object({ world: z.string(), akuId: z.string() }) });
 // Rename only: this is also the one-shot backfill path for existing mirrors.
@@ -75,15 +62,15 @@ export async function syncMirrorTitles(client, path, akuId, signal) {
 }
 async function connect(signal) {
     const home = resolvePaseoHome({ PASEO_HOME: process.env.PASEO_HOME });
-    const { listen } = await waitForDaemonReady(home, { timeoutMs: 1000, signal });
-    if (/^(unix|pipe):\/\//u.test(listen))
-        throw new Error("Paseo hints require a TCP listen address");
-    const token = readLocalCredentialForTarget(home, listen);
+    const { ownerEndpoint } = await waitForDaemonReady(home, { timeoutMs: 1000, signal });
     signal.throwIfAborted();
-    const client = new DaemonClient({ url: buildDaemonWebSocketUrl(listen, { useTls: false }),
-        clientId: "keiyaku-paseo-bridge", clientType: "cli", localCredential: () => token ?? undefined,
+    if (!ownerEndpoint || parseHostTarget(ownerEndpoint).kind !== "socket") {
+        throw new Error("Paseo mirror forwarding requires a local owner socket; upgrade Paseo");
+    }
+    const client = createLeanHostClient(ownerEndpoint, {
+        clientId: "keiyaku-paseo-bridge", clientType: "cli",
         connectTimeoutMs: 1000, reconnect: { enabled: false },
-        webSocketFactory: (url, cfg) => new WebSocket(url, cfg?.protocols, { headers: cfg?.headers }) });
+    });
     const abort = () => { void client.close(); };
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -132,7 +119,7 @@ export function createForwarder(openClient = connect) {
                         (async () => {
                             const connected = await pending;
                             signal.throwIfAborted();
-                            return rpc.output.parse(await connected.invokePluginRpc("keiyaku-paseo", rpc.name, rpc.input.parse(input)));
+                            return rpc.output.parse(await connected.invokePluginRpc("keiyaku-paseo", rpc.name, input));
                         })(),
                         new Promise((_, reject) => {
                             abort = () => reject(signal.reason);

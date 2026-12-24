@@ -143,8 +143,10 @@ Square cards retain one consistent event-time name snapshot after alias moves;
 unaddressed notices need no name observation. Alias failure is diagnostic-only
 and cannot prevent an addressed notice from using complete identity.
 
-Paseo attachment is attempted at Turn start, Turn outcome, and Body end through
-one ensure-and-refresh operation. Birth and public reads do not attach mirrors.
+Paseo mirror forwarding uses the host's authenticated local owner connection.
+Unavailability is diagnostic and never falls back to an external connection.
+Attachment is attempted at Turn start, Turn outcome, and Body end through one
+ensure-and-refresh operation. Birth and public reads do not attach mirrors.
 Attachment follows only the exact Akuma's immutable birth caller, never the
 current environment, Turn initiator, alias, execution directory, or fork lineage.
 Missing Akuma parent mirrors may first be repaired from their own retained callers.

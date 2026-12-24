@@ -46,11 +46,10 @@ async function installedModelResolver(): Promise<(input: SelectionInput) => Sele
     record: unknown, output: Record<string, unknown>, dependencies: number[]) => void;
   runInNewContext(line, {
     __d(factory: Factory, _id: number, dependencies: number[]) {
-      const require = (id: number): unknown => id === 3247
-        ? { i18n: { t: (key: string) => key } }
-        : id === 4688
-          ? { formatThinkingOptionLabel: (option: { id: string; label?: string }) => option.label ?? option.id }
-          : id === 4720 ? {} : {};
+      const require = (): unknown => ({
+        i18n: { t: (key: string) => key },
+        formatThinkingOptionLabel: (option: { id: string; label?: string }) => option.label ?? option.id,
+      });
       factory({}, require, {}, {}, {}, exports, dependencies);
     },
   });
@@ -99,10 +98,10 @@ async function harness() {
   const removeCorrection = registerModelCorrection(hooks, transport.status);
   const lifecycle = {
     before<Name extends keyof PluginBeforeRequests>(name: Name, request: PluginBeforeRequests[Name]) {
-      return hooks.invoke("model-resolution-test", "before", name, request, {} as never);
+      return hooks.invoke("model-resolution-test", name, request, {} as never);
     },
     emit<Name extends keyof PluginLifecycleEvents>(name: Name, event: PluginLifecycleEvents[Name]) {
-      void hooks.invoke("model-resolution-test", "event", name, event, {} as never);
+      void hooks.invoke("model-resolution-test", name, event, {} as never);
     },
   };
   const storage: PaseoDaemon["agentStorage"] = new AgentStorage(join(directory, "agents"), logger);
@@ -138,7 +137,7 @@ test("new mirrors persist the observed model and the installed Paseo resolver di
   assert.equal(resolver({ models: [], runtimeModelId: actual, configuredModelId: "mirror" }).displayModel, "mirror",
     "the rejected empty-catalog-only approach still leaves the placeholder visible");
   const input = { config: h.config("aku/test/known"), env: { RETAINED: "yes" } };
-  const transformed = await h.hooks.invoke("model-resolution-test", "before", "agent.create", input, {} as never) as typeof input;
+  const transformed = await h.hooks.invoke("model-resolution-test", "agent.create.before", input, {} as never) as typeof input;
   assert.deepEqual(transformed.config, { ...input.config, model: actual },
     "the hook keeps native provider identity and preserves the other creation configuration");
   const agent = await h.create("aku/test/known");
@@ -162,19 +161,19 @@ test("unknown and failed observations remove mirror without fallback, and foreig
   const warning = t.mock.method(console, "warn", () => {});
   const h = await harness();
   t.after(h.close);
-  const unknown = await h.hooks.invoke("model-resolution-test", "before", "agent.create",
+  const unknown = await h.hooks.invoke("model-resolution-test", "agent.create.before",
     { config: h.config("aku/test/unknown"), env: {} }, {} as never) as { config: Record<string, unknown> };
   assert.equal(Object.hasOwn(unknown.config, "model"), false);
   const unknownAgent = await h.create("aku/test/unknown");
   assert.equal(unknownAgent.config.model == null, true);
   assert.equal((await unknownAgent.session!.getRuntimeInfo()).model == null, true);
-  const failed = await h.hooks.invoke("model-resolution-test", "before", "agent.create", { config: h.config("aku/test/failed"), env: {} }, {} as never) as { config: Record<string, unknown> };
+  const failed = await h.hooks.invoke("model-resolution-test", "agent.create.before", { config: h.config("aku/test/failed"), env: {} }, {} as never) as { config: Record<string, unknown> };
   assert.equal(Object.hasOwn(failed.config, "model"), false);
   const failedAgent = await h.create("aku/test/failed");
   assert.equal(failedAgent.config.model == null, true);
   const before = h.reads.length;
   const foreign = { config: { provider: "pi", cwd: h.world, model: "native" }, env: {} };
-  assert.deepEqual(await h.hooks.invoke("model-resolution-test", "before", "agent.create", foreign, {} as never), foreign);
+  assert.deepEqual(await h.hooks.invoke("model-resolution-test", "agent.create.before", foreign, {} as never), foreign);
   assert.equal(h.reads.length, before);
   assert.ok(warning.mock.calls.some(({ arguments: args }) => String(args[0]).includes("status offline")));
 });
