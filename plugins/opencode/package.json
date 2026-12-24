@@ -1,6 +1,6 @@
 {
   "name": "keiyaku-harness",
-  "version": "4.6.43",
+  "version": "4.6.44",
   "type": "module",
   "main": "./index.js"
 }
