@@ -150,6 +150,27 @@ test("published package installs one keiyaku CLI and runs against a real reposit
   assert.equal(claudeMarketplace.plugins[0].source, "./claude");
   const codexMarketplace = JSON.parse(readFileSync(join(installedBuild, "plugins", ".agents", "plugins", "marketplace.json"), "utf8"));
   assert.equal(codexMarketplace.plugins[0].source.path, "./codex");
+  const opencodeLoaded = JSON.parse(
+    command(
+      "node",
+      [
+        "--input-type=module",
+        "--eval",
+        [
+          "const { default: plugin } = await import(process.argv.at(-1));",
+          "const registered = new Map();",
+          "await plugin.setup({ skill: { async transform(cb) { cb({ get: (id) => registered.get(id), add: (s) => registered.set(s.id, s) }); } } });",
+          "process.stdout.write(JSON.stringify({ id: plugin.id, skills: [...registered.keys()].sort() }));",
+        ].join("\n"),
+        pathToFileURL(join(installedBuild, "plugins", "opencode", "index.js")).href,
+      ],
+      installed,
+    ),
+  ) as { id: string; skills: string[] };
+  assert.deepEqual(opencodeLoaded, {
+    id: "keiyaku",
+    skills: ["keiyaku", "keiyaku-akuma", "keiyaku-babysit", "keiyaku-bind", "keiyaku-debt", "keiyaku-workflow"],
+  });
 
   const target = join(installedBuild, "src", "cli", "index.js");
   assert.equal(readFileSync(target, "utf8").split("\n", 1)[0], "#!/usr/bin/env node");

@@ -2,5 +2,8 @@
   "name": "keiyaku-harness",
   "version": "4.6.44",
   "type": "module",
-  "main": "./index.js"
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  }
 }

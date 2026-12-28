@@ -1,5 +1,7 @@
 import type { CliOutcome } from "../streams.js";
-import { dirname, resolve } from "node:path";
+import { lstat, mkdir, readlink, stat, symlink, unlink } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ProcessInput, ProcessOutcome } from "../../runtime/proc/run.js";
 import { CliUsageError, commandGuide, usageLine } from "../usage.js";
@@ -78,7 +80,7 @@ const PI_PACKAGE_SOURCE = resolve(
   MODULE_URL.endsWith("/src/cli/commands/install.ts") ? "../../.." : "../../../..",
 );
 
-function recipes(harness: HarnessName): readonly (readonly string[])[] {
+function recipes(harness: Exclude<HarnessName, "opencode">): readonly (readonly string[])[] {
   switch (harness) {
     case "codex":
       return [
@@ -91,13 +93,72 @@ function recipes(harness: HarnessName): readonly (readonly string[])[] {
         ["claude", "plugin", "install", "keiyaku@keiyaku", "--scope", "user"],
         ["claude", "plugin", "update", "keiyaku@keiyaku", "--scope", "user"],
       ];
-    case "opencode":
-      return [["opencode", "plugin", OPENCODE_PLUGIN_ROOT, "--global", "--force"]];
     case "antigravity":
       return [["agy", "plugin", "install", resolve(ASSET_ROOT, "antigravity")]];
     case "pi":
       return [["pi", "install", PI_PACKAGE_SOURCE]];
   }
+}
+
+function parseOpenCodeMajor(output: string): number | undefined {
+  const match = /^(?:opencode[ \t]+)?v?(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?(?:\s|$)/iu.exec(output.trim());
+  return match ? Number(match[1]) : undefined;
+}
+
+function openCodePluginsDir(environment: NodeJS.ProcessEnv): string {
+  const xdg = environment.XDG_CONFIG_HOME?.trim();
+  if (xdg) return resolve(xdg, "opencode", "plugins");
+  const home = environment.HOME?.trim() || environment.USERPROFILE?.trim() || homedir();
+  return resolve(home, ".config", "opencode", "plugins");
+}
+
+async function lstatOrMissing(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function linkOpenCodePlugin(environment: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const pluginsDir = openCodePluginsDir(environment);
+  const linkPath = join(pluginsDir, "keiyaku");
+  try {
+    const source = await stat(OPENCODE_PLUGIN_ROOT);
+    if (!source.isDirectory()) return `bundled opencode plugin is not a directory: ${OPENCODE_PLUGIN_ROOT}`;
+    await mkdir(pluginsDir, { recursive: true });
+    const existing = await lstatOrMissing(linkPath);
+    if (existing !== undefined) {
+      if (!existing.isSymbolicLink()) return `refusing to overwrite non-symlink at ${linkPath}`;
+      if ((await readlink(linkPath)) === OPENCODE_PLUGIN_ROOT) return undefined;
+      await unlink(linkPath);
+    }
+    await symlink(OPENCODE_PLUGIN_ROOT, linkPath, process.platform === "win32" ? "junction" : "dir");
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function installOpenCode(environment: NodeJS.ProcessEnv, run: InstallRunner): Promise<string | undefined> {
+  const versionArgv = ["opencode", "--version"] as const;
+  const versionOutcome = await run({ argv: versionArgv, env: environment, timeoutMs: INSTALL_TIMEOUT_MS });
+  const versionError = diagnostic(versionArgv, versionOutcome);
+  if (versionError.length > 0) return versionError;
+  const versionText =
+    versionOutcome.kind === "terminal" ? versionOutcome.stdout.trim() || versionOutcome.stderr.trim() : "";
+  const major = parseOpenCodeMajor(versionText);
+  if (major === undefined) return `opencode returned an unrecognized version: ${JSON.stringify(versionText)}`;
+  if (major < 2) return `opencode ${versionText} is unsupported; upgrade to OpenCode 2.x`;
+
+  const removeArgv = ["opencode", "plugin", "remove", OPENCODE_PLUGIN_ROOT] as const;
+  const removeError = diagnostic(
+    removeArgv,
+    await run({ argv: removeArgv, env: environment, timeoutMs: INSTALL_TIMEOUT_MS }),
+  );
+  if (removeError.length > 0) return removeError;
+  return linkOpenCodePlugin(environment);
 }
 
 function diagnostic(argv: readonly string[], outcome: ProcessOutcome): string {
@@ -119,11 +180,15 @@ export async function installHarnesses(
   const results: HarnessInstallResult[] = [];
   for (const harness of harnesses) {
     let failure: string | undefined;
-    for (const argv of recipes(harness)) {
-      const detail = diagnostic(argv, await run({ argv, env: environment, timeoutMs: INSTALL_TIMEOUT_MS }));
-      if (detail.length > 0) {
-        failure = detail;
-        break;
+    if (harness === "opencode") {
+      failure = await installOpenCode(environment, run);
+    } else {
+      for (const argv of recipes(harness)) {
+        const detail = diagnostic(argv, await run({ argv, env: environment, timeoutMs: INSTALL_TIMEOUT_MS }));
+        if (detail.length > 0) {
+          failure = detail;
+          break;
+        }
       }
     }
     results.push({
