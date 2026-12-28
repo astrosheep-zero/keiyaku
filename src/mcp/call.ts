@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { formatZodError } from "../errors.js";
 import { deliveryOwner } from "../library/keiyaku-attribution.js";
 import { usageError } from "../library/keiyaku-coordinates.js";
 import { Keiyaku, type KeiyakuFor } from "../library/keiyaku.js";
@@ -30,7 +31,7 @@ export async function callModelTool(
       ...(cwd === undefined ? {} : { cwd }),
       ...(repo === undefined ? {} : { repo }),
     });
-    if (!parsed.success) throw usageError(parsed.error.message);
+    if (!parsed.success) throw usageError(formatZodError(parsed.error));
     const coordinates = { ...parsed.data, cwd: resolve(invocation.cwd, parsed.data.cwd ?? ".") };
     recoveryCoordinates = coordinates;
     const value = await Keiyaku.for({ ...invocation, ...coordinates }).run(

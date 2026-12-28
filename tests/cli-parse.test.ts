@@ -566,6 +566,11 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
     input: { debt: "debt/a", priority: 1 },
     output: "text",
   });
+  for (const bad of ["abc", "1.5", "4", "-1"]) {
+    assert.throws(() => parseArgv(["debt", "add", "Title", "--priority", bad]), /--priority requires 0, 1, 2, or 3/u);
+    assert.throws(() => parseArgv(["debt", "update", "debt/a", "--priority", bad]), /--priority requires 0, 1, 2, or 3/u);
+  }
+  assert.throws(() => parseArgv(["wait"]), /wait requires at least one Contract or Akuma selector/u);
 });
 
 test("history accepts shared pages, exact records and Akuma answers", () => {

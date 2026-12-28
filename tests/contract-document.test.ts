@@ -149,6 +149,16 @@ test("malformed and unclosed executor fences are refused", () => {
     firstFailure(missingTimeout, { requireTimeout: true }),
     "Verification declarations must specify timeout=<duration>",
   );
+  assert.equal(
+    firstFailure(malformed, { requireTimeout: true }),
+    "Verification fences must be closed and use bash, zsh, or pwsh with timeout=<duration>",
+  );
+  for (const header of ["bash  timeout=5m", "bash\ttimeout=30s"]) {
+    const decoded = decodeContractDocument(withSections("done", `\`\`\`${header}\ntrue\n\`\`\``), {
+      requireTimeout: true,
+    });
+    assert.equal(decoded.verification.length, 1);
+  }
 });
 
 test("Intent and Verification amendments revalidate through the same document decoder", () => {

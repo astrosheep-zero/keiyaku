@@ -65,6 +65,40 @@ test("Antigravity MCP cards unwrap only Keiyaku calls and preserve the native to
   assert.equal(region?.verb, "region");
   assert.equal(region?.target, "kei/ui/1234");
   assert.equal(region?.copyId, "kei/ui/1234");
+  const regionShared = buildKeiyakuToolCard({
+    type: "tool_call", callId: "step-2b", name: "keiyaku_region", status: "completed", error: null,
+    detail: { type: "unknown", input: { shared: true }, output: "region  none" },
+  }, "complete");
+  assert.equal(regionShared?.target, null);
+  assert.equal(regionShared?.subtitle, "--shared");
+  const historyCard = buildKeiyakuToolCard({
+    type: "tool_call", callId: "step-2c", name: "keiyaku_history", status: "completed", error: null,
+    detail: { type: "unknown", input: { selector: "@worker", item: "answer" }, output: "final answer" },
+  }, "complete");
+  assert.equal(historyCard?.target, "@worker");
+  assert.equal(historyCard?.subtitle, "answer");
+  const forkCard = buildKeiyakuToolCard({
+    type: "tool_call", callId: "step-2d", name: "keiyaku_fork", status: "completed", error: null,
+    detail: {
+      type: "unknown",
+      input: { selector: "@src", alias: "@branch", prompt: "Try B" },
+      output: {
+        content: [{ type: "text", text: "✓ forked aku/worker/2222bbbb (@branch)" }],
+        structuredContent: {
+          kind: "forked",
+          childAkumaId: "aku/worker/2222bbbb",
+          parentAkumaId: "aku/worker/1111aaaa",
+          alias: "@branch",
+          turn: "turn/1",
+        },
+      },
+    },
+  }, "complete");
+  assert.equal(forkCard?.target, "@branch");
+  assert.equal(forkCard?.copyId, "aku/worker/2222bbbb");
+  assert.equal(forkCard?.subtitle, "aku/worker/2222bbbb · from aku/worker/1111aaaa");
+  assert.ok(forkCard?.badges.some((b) => b.label === "turn/1"));
+  assert.ok(forkCard?.badges.some((b) => b.label === "forked" && b.tone === "success"));
   const receipt = "spawned aku/worker/1234abcd";
   const spawn = card("keiyaku_tools", "spawn", { akumaName: "worker", prompt: "Check the patch" }, receipt);
   assert.equal(spawn?.prompt, "Check the patch");

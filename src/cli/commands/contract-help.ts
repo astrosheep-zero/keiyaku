@@ -60,7 +60,7 @@ export const CONTRACT_COMMAND_SPECS = {
       "Region lists the narrowest writes this approach needs, not every file involved;",
       "avoid broad directories and redundant parent/child patterns. Put one repository-relative",
       "pattern per nonblank line: bare lines, list items, or fences (no info string, or",
-      "txt) are combined. A trailing '/' means 'path/**'.",
+      "txt) are combined. Globs support *, ?, whole-segment **, and trailing '/' (meaning 'path/**'); {}, [], and ! are refused.",
       "",
       "Only explicit verify runs Verification; gate selection controls recording and placement.",
       "Executable checks use closed bash, zsh, or pwsh fences, each with a required",
@@ -313,7 +313,7 @@ export const CONTRACT_COMMAND_SPECS = {
     purpose:
       "Show declared Contract write patterns — all, one Contract's, those overlapping given paths, or patterns shared across active Contracts.",
     details:
-      "Check overlap before starting parallel work. --shared groups patterns declared by multiple Contracts and intersecting patterns declared across Contracts; it cannot combine with a contract or --path.",
+      "Check overlap before starting parallel work. Path patterns support *, ?, whole-segment **, and trailing '/' (no {}, [], or !). --shared groups patterns declared by multiple Contracts and intersecting patterns declared across Contracts; it cannot combine with a contract or --path.",
   },
 } as const satisfies Readonly<Record<string, ContractCommandSpec>>;
 

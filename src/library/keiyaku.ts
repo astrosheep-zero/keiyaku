@@ -1,6 +1,6 @@
 /** @architectureCompositionRoot */
 import { arcDocumentError, invocationCoordinates, repoUse, usageError, type RepoUse } from "./keiyaku-coordinates.js";
-import { isKeiyakuError, errorCategory } from "../errors.js";
+import { isKeiyakuError, errorCategory, formatZodError } from "../errors.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
 import { parseDuration } from "../duration.js";
@@ -114,7 +114,7 @@ export class Keiyaku {
     try {
       parsed = verbs[name].input.parse(input === undefined ? {} : input) as ParsedInput<K>;
     } catch (error) {
-      if (error instanceof ZodError) throw usageError(error.message);
+      if (error instanceof ZodError) throw usageError(formatZodError(error));
       throw error;
     }
     if (this.#input.repo !== undefined && repoUse(name, parsed) === "none")

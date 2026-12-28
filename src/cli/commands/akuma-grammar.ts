@@ -380,7 +380,7 @@ export function parseAkumaCommand(argv: readonly string[]): CliRequest {
     if (positionals.length === 0)
       fail(
         spec.arity === "one-or-more"
-          ? `${action} requires at least one Akuma selector`
+          ? `${action} requires at least one Contract or Akuma selector`
           : `${action} requires an Akuma selector`,
       );
     else

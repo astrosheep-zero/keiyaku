@@ -168,4 +168,21 @@ test("verb runner preserves native bind, show and review results", async (t) => 
   const history = await bound.kei.history();
   assert.ok(history.kind === "contract");
   assert.ok(history.events.some((event) => event.kind === "attestation"));
+
+  await assert.rejects(facet.run("show", { selector: "not-a-selector" }), (error: unknown) => {
+    assert.ok(isKeiyakuError(error, "usage"));
+    assert.equal(error.message, "selector: show requires one Contract ID or one Debt ID");
+    return true;
+  });
+  await assert.rejects(facet.run("ls", { selector: "bad/x" }), (error: unknown) => {
+    assert.ok(isKeiyakuError(error, "usage"));
+    assert.equal(error.message, "selector: invalid catalogue selector");
+    return true;
+  });
+  await assert.rejects(facet.run("region", { paths: [] as never }), (error: unknown) => {
+    assert.ok(isKeiyakuError(error, "usage"));
+    assert.doesNotMatch(error.message, /^\s*\[/u);
+    assert.match(error.message, /^paths: /u);
+    return true;
+  });
 });

@@ -95,6 +95,7 @@ test("Region text preserves exact and containment pairs in the same peer", async
   const text = renderRegionText(result);
   assert.match(text, /src\/\*\* ~ src\/\*\* \(exact match\)/u);
   assert.match(text, /src\/file.ts ~ src\/\*\* \(mine-within-theirs\)/u);
+  assert.equal(renderRegionText({ kind: "region-overlaps" }), "overlap  none");
 });
 
 test("selectRegion shared groups canonical patterns once in ranked distinct-participant order", () => {

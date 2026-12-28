@@ -170,10 +170,11 @@ function validateDebtScan(action: DebtAction, scanned: ScannedDebt, fail: (messa
   }
 }
 
-function debtCommonFields(flags: ScannedDebt["flags"]) {
+function debtCommonFields(flags: ScannedDebt["flags"], fail: (message: string) => never) {
   const value = (name: string): string | undefined =>
     typeof flags[name] === "string" ? (flags[name] as string) : undefined;
   const priority = value("priority");
+  if (priority !== undefined && !/^[0-3]$/u.test(priority)) fail("--priority requires 0, 1, 2, or 3");
   const needs = value("needs");
   return {
     value,
@@ -186,9 +187,9 @@ function debtCommonFields(flags: ScannedDebt["flags"]) {
   };
 }
 
-function parseDebtUpdate(scanned: ScannedDebt, output: "json" | "text"): CliRequest {
+function parseDebtUpdate(scanned: ScannedDebt, output: "json" | "text", fail: (message: string) => never): CliRequest {
   const { flags, positionals, stdin } = scanned;
-  const { value, fields } = debtCommonFields(flags);
+  const { value, fields } = debtCommonFields(flags, fail);
   const title = value("title"),
     body = value("body"),
     note = value("note"),
@@ -227,9 +228,9 @@ export function parseDebtCommand(argv: readonly string[]): CliRequest {
   const { flags, positionals, stdin } = scanned;
   const output = flags.json === true ? "json" : "text";
   if (action === "doctor") return { name: "debt.doctor", input: {}, output };
-  if (action === "update") return parseDebtUpdate(scanned, output);
+  if (action === "update") return parseDebtUpdate(scanned, output, fail);
   if (stdin === "document") return { name: "debt.addDocument", input: {}, acquire: { markdown: true }, output };
-  const { value, fields } = debtCommonFields(flags);
+  const { value, fields } = debtCommonFields(flags, fail);
   const body = value("body");
   const base = { title: positionals[0]!, ...fields };
   return stdin === "body"

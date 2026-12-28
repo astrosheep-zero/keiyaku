@@ -204,6 +204,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "mcp/call.ts",
       allow: [
+        errorBase,
         any("library/keiyaku.ts"),
         any("library/keiyaku-coordinates.ts", ["usageError"]),
         runtime("library/keiyaku-attribution.ts", ["deliveryOwner"]),

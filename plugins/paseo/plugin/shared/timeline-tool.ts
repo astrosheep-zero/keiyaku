@@ -221,13 +221,15 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
   } else if (verb === "bind") {
     target = asString(input.forkOf) ? `fork ${asString(input.forkOf)}` : asString(input.terms) ? firstLine(asString(input.terms)!) : undefined;
   } else if (verb === "region") {
-    const paths = asStrings(input.paths);
-    target =
-      paths.length > 0
-        ? paths.length <= 2
-          ? paths.join(", ")
-          : `${paths[0]} +${paths.length - 1}`
-        : (asString(input.selector) ?? asString(input.contract));
+    if (input.shared !== true) {
+      const paths = asStrings(input.paths);
+      target =
+        paths.length > 0
+          ? paths.length <= 2
+            ? paths.join(", ")
+            : `${paths[0]} +${paths.length - 1}`
+          : (asString(input.selector) ?? asString(input.contract));
+    }
   } else if (verb === "arc") {
     target = asString(input.selector) ?? asString(input.contract) ?? (asString(input.body) ? firstLine(asString(input.body)!) : undefined);
   } else if (verb === "report") {
@@ -247,11 +249,30 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     if (asString(input.at)) subParts.push(`at ${asString(input.at)}`);
     if (asString(input.alias)) subParts.push(asString(input.alias)!);
     if (input.bare === true) subParts.push("bare");
+  } else if (verb === "bind") {
+    if (input.target === null) subParts.push("→ targetless");
+    else if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
+    if (Array.isArray(input.gates)) {
+      const gates = asStrings(input.gates);
+      subParts.push(gates.length === 0 ? "gates: none" : `gates: ${gates.join(", ")}`);
+    }
   } else if (verb === "amend") {
     if (Array.isArray(input.edits) && input.edits.length > 0)
       subParts.push(`${input.edits.length} edit${input.edits.length === 1 ? "" : "s"}`);
     if (input.target === null) subParts.push("→ targetless");
     else if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
+    if (Array.isArray(input.gates)) {
+      const gates = asStrings(input.gates);
+      subParts.push(gates.length === 0 ? "gates: none" : `gates: ${gates.join(", ")}`);
+    }
+    if (Array.isArray(input.after)) {
+      const after = asStrings(input.after);
+      subParts.push(after.length === 0 ? "after: none" : after.length <= 2 ? `after ${after.join(", ")}` : `after ${after[0]} +${after.length - 1}`);
+    }
+  } else if (verb === "history") {
+    if (asString(input.item)) subParts.push(asString(input.item)!);
+  } else if (verb === "region") {
+    if (input.shared === true) subParts.push("--shared");
   } else if (verb === "verify") {
     if (typeof input.index === "number") subParts.push(`check #${input.index}`);
     if (input.includeDirty === true) subParts.push("include dirty");
@@ -433,8 +454,13 @@ function extractStructuredFields(
   if (verb === "fork") {
     const child = asString(s.childAkumaId);
     const parent = asString(s.parentAkumaId);
+    const alias = shortAlias(asString(s.alias) ?? asString(input?.alias));
+    if (asString(s.turn)) badges.push({ label: asString(s.turn)!, tone: "muted" });
     if (s.kind === "forked") badges.push({ label: "forked", tone: "success" });
-    return { ...(child ? { target: child, copyId: child } : {}), ...(parent ? { subtitle: `from ${parent}` } : {}), badges, rows };
+    else if (s.kind === "failed") badges.push({ label: "failed", tone: "danger" });
+    const target = alias ?? child;
+    const subtitle = [alias ? child : undefined, parent ? `from ${parent}` : undefined].filter(Boolean).join(" · ") || undefined;
+    return { ...(target ? { target } : {}), ...(child ? { copyId: child } : {}), ...(subtitle ? { subtitle } : {}), badges, rows };
   }
 
   if (verb === "debt.add") {
@@ -544,12 +570,12 @@ export function buildKeiyakuToolCard(
   const structured = extractStructuredFields(verb, envelope.structured, input);
   const inputFields = extractInputFields(verb, input);
   const archetype = families[verb];
-  const failedSpawn = verb === "spawn" && envelope.structured?.kind === "failed";
-  const effectiveStatus: KeiyakuStatus = item.status === "completed" && (envelope.isError || failedSpawn) ? "failed" : item.status;
+  const failedCreation = (verb === "spawn" || verb === "fork") && envelope.structured?.kind === "failed";
+  const effectiveStatus: KeiyakuStatus = item.status === "completed" && (envelope.isError || failedCreation) ? "failed" : item.status;
 
   const errorInfo = extractError(item.error);
   const errorDisposition = errorInfo.disposition ?? envelope.details.disposition;
-  const errorText = errorInfo.text ?? (failedSpawn ? asStrings(envelope.structured?.errors)[0] : undefined) ??
+  const errorText = errorInfo.text ?? (failedCreation ? asStrings(envelope.structured?.errors)[0] : undefined) ??
     (effectiveStatus === "failed" && rawText ? extractError(rawText).text : undefined);
 
   const target = structured.target ?? inputFields.target ?? envelope.details.target;

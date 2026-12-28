@@ -281,13 +281,25 @@ test("targeted spawn freezes the scoped personality and admits options once per 
   });
   assert.equal(admit.mock.callCount(), 1);
 
+  // Whitespace-only trailing lines after frontmatter do not inject a blank system prompt or wipe the base's prompt.
   writeFileSync(worker, "---\r\nbase: bridge\r\n---\r\n \t\r\n");
   assert.deepEqual((await spawn())?.options, {
     model: "home-model",
-    systemPrompt: " \t\n",
-    systemPromptMode: "append",
+    systemPrompt: "Home personality.\n",
+    systemPromptMode: "replace",
   });
   assert.equal(admit.mock.callCount(), 2);
+
+  writeFileSync(worker, "---\r\nbase: bridge\r\n---\r\nWorker override.\r\n");
+  assert.deepEqual((await spawn())?.options, {
+    model: "home-model",
+    systemPrompt: "Worker override.\n",
+    systemPromptMode: "append",
+  });
+  assert.equal(admit.mock.callCount(), 3);
+
+  writeFileSync(worker, "---\nprovider: claude\nsystemPromptMode: append\n---\n   \n");
+  await assert.rejects(api.spawn({ akumaName: "worker", home }), /systemPromptMode requires a nonempty Markdown body/u);
 });
 
 test("invalid configured provider recipes refuse before allocating a child, including builtin overrides", async (context) => {

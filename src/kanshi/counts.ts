@@ -1,4 +1,4 @@
-import { isKeiyakuError, KeiyakuError } from "../errors.js";
+import { formatZodError, isKeiyakuError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
 import { countCallerRunningAkuma, countRunningAkuma } from "../akuma/akuma.js";
 import { akumaCallerSchema } from "../akuma/caller.js";
@@ -80,7 +80,7 @@ export async function kanshiCounts(
 ): Promise<KanshiCountsReport> {
   const parsed = countsOptionsSchema.safeParse(options);
   if (!parsed.success)
-    throw new KeiyakuError("invalid-input", `Invalid Kanshi counts options: ${parsed.error.message}`);
+    throw new KeiyakuError("invalid-input", `Invalid Kanshi counts options: ${formatZodError(parsed.error)}`);
   const { akumaCaller } = parsed.data;
   const world = input.world === null ? null : await World.prove(input.world);
   const observedAt = new Date().toISOString();

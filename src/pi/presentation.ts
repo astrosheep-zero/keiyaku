@@ -69,6 +69,22 @@ function targetQualifier(value: unknown): string | undefined {
   return target === undefined ? undefined : `-> ${target}`;
 }
 
+function gatesQualifier(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const names = asStrings(value);
+  return names.length === 0 ? "gates: none" : `gates: ${names.join(", ")}`;
+}
+
+function afterQualifier(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids = asStrings(value);
+  return ids.length === 0
+    ? "after: none"
+    : ids.length <= 2
+      ? `after ${ids.join(", ")}`
+      : `after ${ids[0]}, +${ids.length - 1}`;
+}
+
 function quotedQualifier(value: unknown): string | undefined {
   const text = asString(value);
   return text === undefined ? undefined : `"${truncateToWidth(singleLine(text), 56)}"`;
@@ -90,7 +106,15 @@ const CALL_QUALIFIERS: Readonly<Record<string, (args: Record<string, unknown>) =
       args.bare === true ? "bare" : undefined,
       quotedQualifier(args.prompt),
     ]),
-  amend: (args) => joinParts([editsQualifier(args.edits), targetQualifier(args.target)]),
+  bind: (args) => joinParts([targetQualifier(args.target), gatesQualifier(args.gates), afterQualifier(args.after)]),
+  amend: (args) =>
+    joinParts([
+      editsQualifier(args.edits),
+      targetQualifier(args.target),
+      gatesQualifier(args.gates),
+      afterQualifier(args.after),
+    ]),
+  history: (args) => asString(args.item),
   review: (args) =>
     joinParts([
       asString(args.verdict),

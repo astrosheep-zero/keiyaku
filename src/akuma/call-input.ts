@@ -1,4 +1,4 @@
-import { KeiyakuError } from "../errors.js";
+import { formatZodError, KeiyakuError } from "../errors.js";
 import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
@@ -23,7 +23,7 @@ export function validateTellObservation(input: Readonly<{ wait?: unknown; timeou
 /** Native input errors stay caller errors; invocation translates its own schema errors to usage. */
 export function validateAkumaInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const parsed = schema.safeParse(input);
-  if (!parsed.success) throw new KeiyakuError("invalid-input", parsed.error.message);
+  if (!parsed.success) throw new KeiyakuError("invalid-input", formatZodError(parsed.error));
   return parsed.data;
 }
 

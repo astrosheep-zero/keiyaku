@@ -79,3 +79,55 @@ export function errorCategory(error: unknown, signal?: AbortSignal): KeiyakuErro
   if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) return "aborted";
   return "internal";
 }
+
+export type ZodIssueLike = Readonly<{
+  code: string;
+  path: readonly PropertyKey[];
+  message: string;
+  errors?: readonly (readonly ZodIssueLike[])[];
+}>;
+
+function issuePath(issue: ZodIssueLike): string {
+  return issue.path.map(String).join(".");
+}
+
+function selectIssues(issues: readonly ZodIssueLike[]): readonly ZodIssueLike[] {
+  const byPath = new Map<string, ZodIssueLike[]>();
+  for (const issue of issues) {
+    const key = issuePath(issue);
+    const group = byPath.get(key);
+    if (group === undefined) byPath.set(key, [issue]);
+    else group.push(issue);
+  }
+  const selected: ZodIssueLike[] = [];
+  for (const group of byPath.values()) {
+    const specific = group.filter((issue) => issue.message !== "Invalid input");
+    const candidates = specific.length > 0 ? specific : group;
+    const custom = candidates.filter((issue) => issue.code === "custom");
+    selected.push(...(custom.length > 0 ? custom : candidates));
+  }
+  return selected;
+}
+
+function formatZodIssue(issue: ZodIssueLike): string {
+  const path = issuePath(issue);
+  if (issue.code === "invalid_union" && issue.errors !== undefined && issue.errors.length > 0) {
+    const branches = [
+      ...new Set(
+        issue.errors
+          .map((branch) => selectIssues(branch).map(formatZodIssue).join("; "))
+          .filter((text) => text.length > 0),
+      ),
+    ];
+    if (branches.length > 0) {
+      const joined = branches.join(" or ");
+      return path.length === 0 ? joined : `${path}: ${joined}`;
+    }
+  }
+  return path.length === 0 ? issue.message : `${path}: ${issue.message}`;
+}
+
+export function formatZodError(error: Readonly<{ issues: readonly ZodIssueLike[] }>): string {
+  if (error.issues.length === 0) return "invalid input";
+  return [...new Set(selectIssues(error.issues).map(formatZodIssue))].join("; ");
+}

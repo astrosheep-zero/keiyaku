@@ -1,5 +1,6 @@
 /** @architectureCompositionRoot */
 import { renderContractGuidance } from "../contract-guidance.js";
+import { formatZodError } from "../errors.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
 import { observeDispatchesAt, type Dispatch } from "../dispatch/index.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
@@ -211,7 +212,8 @@ export class Kei {
   private amendInput(input: AmendInput) {
     return validated(() => {
       const parsed = amendInputSchema.safeParse(input);
-      if (!parsed.success) throw new KeiyakuError("invalid-input", parsed.error.message, { cause: parsed.error });
+      if (!parsed.success)
+        throw new KeiyakuError("invalid-input", formatZodError(parsed.error), { cause: parsed.error });
       const values = parsed.data;
       const derived = values.gates === undefined ? undefined : derivedGates(this.composition, gateNames(values.gates));
       return {
@@ -587,7 +589,7 @@ function historyRequest(input: ContractHistoryInput | undefined) {
   const parsed = contractHistoryInputSchema.safeParse(
     input === undefined ? {} : requireInput(input, "Contract history input"),
   );
-  if (!parsed.success) throw new KeiyakuError("invalid-input", parsed.error.message, { cause: parsed.error });
+  if (!parsed.success) throw new KeiyakuError("invalid-input", formatZodError(parsed.error), { cause: parsed.error });
   return parsed.data;
 }
 

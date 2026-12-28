@@ -139,15 +139,15 @@ function decodeDefinition(markdown: string) {
     Object.fromEntries(mapping),
   );
   const body = lines.slice(closing + 1).join("\n");
-  if (body.length === 0 && systemPromptMode !== undefined)
+  const hasBody = body.trim().length > 0;
+  if (!hasBody && systemPromptMode !== undefined)
     throw new Error("Akuma systemPromptMode requires a nonempty Markdown body");
   return {
     base,
     provider,
     description,
     hidden,
-    options:
-      body.length === 0 ? options : { ...options, systemPrompt: body, systemPromptMode: systemPromptMode ?? "append" },
+    options: !hasBody ? options : { ...options, systemPrompt: body, systemPromptMode: systemPromptMode ?? "append" },
   };
 }
 

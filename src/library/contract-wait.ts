@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { contractJournalPaths } from "../git/identity.js";
 import { type ContractId, type ContractState } from "../core/facts/types.js";
-import { KeiyakuError } from "../errors.js";
+import { formatZodError, KeiyakuError } from "../errors.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
 import { withGitDecodeChannel, withGitTargetedReadObservation } from "../git/read-observation.js";
 import type { RepositoryScope } from "../protocol/operations.js";
@@ -80,7 +80,7 @@ function validateContractWaitValues(values: Record<string, unknown>, scope: Repo
   if (completion !== "any" && completion !== "all")
     throw new KeiyakuError("invalid-input", "completion must be any or all");
   const parsedTimeout = contractWaitDurationSchema.optional().safeParse(values.timeoutMs);
-  if (!parsedTimeout.success) throw new KeiyakuError("invalid-input", parsedTimeout.error.message);
+  if (!parsedTimeout.success) throw new KeiyakuError("invalid-input", formatZodError(parsedTimeout.error));
   const timeoutMs = parsedTimeout.data;
   const signal = optionalSignal(values.signal);
   return {

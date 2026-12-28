@@ -498,7 +498,9 @@ export const verbs = Object.freeze({
           .readonly()
           .refine((paths): paths is readonly [string, ...string[]] => paths.length > 0)
           .exactOptional()
-          .describe("Repo-relative globs; exclusive with selector and shared: true."),
+          .describe(
+            "Repo-relative paths/globs (*, ?, trailing / or /** segment; no {}, [], !); exclusive with selector and shared: true.",
+          ),
         shared: z
           .boolean()
           .exactOptional()

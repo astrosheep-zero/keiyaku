@@ -45,10 +45,12 @@ function decodeExecutor(
   lines: readonly string[],
   options: Readonly<{ requireTimeout?: boolean }>,
 ): VerificationDeclaration {
-  const match = /^(bash|zsh|pwsh)(?: timeout=([^ ]+))?$/.exec(info);
+  const match = /^(bash|zsh|pwsh)(?:[ \t]+timeout=([^\s]+))?$/.exec(info);
   if (match === null) {
     throw new VerificationDocumentError(
-      "Verification fences must be closed and use bash, zsh, or pwsh with optional timeout=<duration>",
+      options.requireTimeout === true
+        ? "Verification fences must be closed and use bash, zsh, or pwsh with timeout=<duration>"
+        : "Verification fences must be closed and use bash, zsh, or pwsh with optional timeout=<duration>",
     );
   }
   const script = lines.slice(1, -1).join("\n");

@@ -1,4 +1,4 @@
-import { KeiyakuError } from "../errors.js";
+import { formatZodError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
 import { debtPrioritySchema, debtStateSchema } from "./document.js";
 import { canonicalDebtId, debtIdSchema, type DebtId } from "./identity.js";
@@ -89,7 +89,7 @@ const signalSchema = z.instanceof(AbortSignal).exactOptional();
 
 function parseDebtInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   const result = schema.safeParse(input);
-  if (!result.success) throw new KeiyakuError("invalid-input", result.error.message);
+  if (!result.success) throw new KeiyakuError("invalid-input", formatZodError(result.error));
   return result.data;
 }
 

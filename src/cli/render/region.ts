@@ -49,7 +49,7 @@ export function renderRegionText(result: RegionObservation): string {
   }
   if (result.kind === "region-overlaps") {
     const overlaps = result.overlaps;
-    return (overlaps === undefined ? ["region  none"] : overlapBlocks(overlaps)).join("\n");
+    return (overlaps === undefined ? ["overlap  none"] : overlapBlocks(overlaps)).join("\n");
   }
   if (result.kind === "region-shared") {
     const groups = result.groups;

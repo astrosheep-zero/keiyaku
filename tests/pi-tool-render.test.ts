@@ -97,6 +97,23 @@ test("call previews separate requested mode from the subject", () => {
 
   const region = renderKeiyakuCall("region", { selector: "kei/feat/1234" }, plainTheme).render(100);
   assert.match(region[0] ?? "", /kei\/feat\/1234/u);
+
+  const historyAnswer = renderKeiyakuCall("history", { selector: "@worker", item: "answer" }, plainTheme).render(100);
+  assert.match(historyAnswer[0] ?? "", /@worker · answer/u);
+
+  const bindPreview = renderKeiyakuCall(
+    "bind",
+    { terms: "# My contract\n## Intent\nok", target: "main", gates: ["reviewed", "verified"] },
+    plainTheme,
+  ).render(100);
+  assert.match(bindPreview[0] ?? "", /My contract · -> main · gates: reviewed, verified/u);
+
+  const amendGates = renderKeiyakuCall(
+    "amend",
+    { selector: "kei/feat/1234", gates: [], after: ["kei/base/0001"] },
+    plainTheme,
+  ).render(100);
+  assert.match(amendGates[0] ?? "", /gates: none · after kei\/base\/0001/u);
 });
 
 test("direct renders share the native wait receipt without upgrading a changed or abandoned Contract to done", () => {
