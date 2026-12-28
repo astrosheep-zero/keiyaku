@@ -14,10 +14,8 @@ function refusal(message: string): never {
 
 function sectionValue(document: DecodedContractDocument, section: string): string | undefined {
   switch (section) {
-    case "context":
-    case "objective":
+    case "intent":
     case "design":
-    case "criteria":
       return document[section].trim();
     case "region":
       return JSON.stringify(document.region);
@@ -33,7 +31,9 @@ function sectionValue(document: DecodedContractDocument, section: string): strin
 function changedDocumentParts(current: DecodedContractDocument, amended: DecodedContractDocument): readonly string[] {
   const changes: string[] = [];
   if (current.title !== amended.title) changes.push("title");
-  for (const section of ["context", "objective", "design", "region", "criteria", "verification"] as const) {
+  const bothLegacy = current.legacySections === true && amended.legacySections === true;
+  for (const section of ["intent", "design", "region", "verification"] as const) {
+    if (section === "intent" && bothLegacy) continue;
     if (sectionValue(current, section) !== sectionValue(amended, section)) changes.push(section);
   }
   const extensions = new Set([
@@ -69,10 +69,11 @@ export function prepareAmendDocument(edits: readonly DocumentEdit[]): (current: 
       bytes = `${bytes.slice(0, match)}${edit.new}${bytes.slice(match + edit.old.length)}`;
     }
     if (bytes === current.document.bytes) refusal("amend edits produced no change");
-    const decoded = decodeContractDocument(bytes);
+    const decodeOptions = current.legacySections === true ? { allowLegacySections: true } : {};
+    const decoded = decodeContractDocument(bytes, decodeOptions);
     const amended =
       sectionValue(current, "verification") !== sectionValue(decoded, "verification")
-        ? decodeContractDocument(bytes, { requireTimeout: true })
+        ? decodeContractDocument(bytes, { ...decodeOptions, requireTimeout: true })
         : decoded;
     const changed = changedDocumentParts(current, amended);
     return {

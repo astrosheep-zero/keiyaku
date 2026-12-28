@@ -309,7 +309,10 @@ export async function readKanshiRegion(
           if (phase !== "bound") return { kind: "contract-terminal", id: selection.contract };
         }
         const declarations = (await readDocuments(observation))
-          .map((item) => ({ id: item.contract, patterns: decodeContractDocument(item.documentBytes).region }))
+          .map((item) => ({
+            id: item.contract,
+            patterns: decodeContractDocument(item.documentBytes, { allowLegacySections: true }).region,
+          }))
           .sort((a, b) => a.id.localeCompare(b.id));
         return selectRegion({ declarations, selection });
       }),

@@ -15,11 +15,9 @@ function repositoryWithHead(): TestGitRepository {
 
 function document(title: string, region: readonly string[]): string {
   return contractMarkdown(title, {
-    Context: "Observe the current Region.",
-    Objective: "Expose non-authoritative overlap witnesses.",
+    Intent: "Observe the current Region and expose non-authoritative overlap witnesses.",
     Design: "Read all live documents from one snapshot.",
     Region: ["~~~", ...region, "~~~"].join("\n"),
-    Criteria: "### C1\nThe operation keeps its admission result.\n",
   });
 }
 

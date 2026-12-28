@@ -132,7 +132,7 @@ export async function admitForkBind(
   source = currentSource;
   let sourceDocument: ReturnType<typeof decodeContractDocument>;
   try {
-    sourceDocument = decodeContractDocument(source.terms.document.bytes);
+    sourceDocument = decodeContractDocument(source.terms.document.bytes, { allowLegacySections: true });
   } catch (error) {
     if (isKeiyakuError(error, "authority-corruption")) throw error;
     throw new KeiyakuError("authority-corruption", `fork source ${input.sourceId} has an undecodable document`, {
@@ -143,7 +143,10 @@ export async function admitForkBind(
     /^\s*#\s*[^\r\n]*(?:\r?\n|$)/u,
     `# Fork · ${sourceDocument.title}${sourceDocument.document.bytes.includes("\r\n") ? "\r\n" : "\n"}`,
   );
-  const document = decodeContractDocument(markdown, { requireTimeout: true });
+  const document = decodeContractDocument(markdown, {
+    requireTimeout: true,
+    ...(sourceDocument.legacySections === true ? { allowLegacySections: true } : {}),
+  });
   const terms = contractTerms(document, source.terms.gates, source.terms.after);
   const admission = await attemptCandidates({
     scope: input.scope,

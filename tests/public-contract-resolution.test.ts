@@ -8,11 +8,9 @@ import { accepted } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 
 const markdown = contractMarkdown("Resolve Contract", {
-  Context: "public selection",
-  Objective: "resolve",
+  Intent: "Resolve public selection so Contract identity remains owner-resolved.",
   Design: "one complete board",
   Region: "src/**",
-  Criteria: "### Selection\nContract identity remains owner-resolved.",
 });
 
 test("public resolution uses explicit Repo context and exact canonical managed-worktree coordinates", async () => {

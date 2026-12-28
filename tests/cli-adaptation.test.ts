@@ -24,11 +24,9 @@ test("show reads native bytes once for explicit Contract selection and refuses o
       target: "main",
       gates: ["reviewed"],
       terms: contractMarkdown("Guidance read", {
-        Context: "Native guidance",
-        Objective: "Read guidance",
+        Intent: "Read native guidance and return admitted terms.",
         Design: "One owner",
         Region: "src/**",
-        Criteria: "### Read\nReturn admitted terms.",
       }),
     }),
   );

@@ -13,11 +13,9 @@ import { projectSettings } from "../src/settings.js";
 
 function contractBody(title: string): string {
   return contractMarkdown(title, {
-    Context: "Exercise managed worktree hooks.",
-    Objective: "Keep hook effects serialized and recoverable.",
+    Intent: "Keep managed worktree hook effects serialized and recoverable.",
     Design: "Use the Git-owned worktree effect marker.",
     Region: "```\nsrc/**\n```",
-    Criteria: "### Hook result\nEach effect is visible exactly as specified.\n",
   });
 }
 

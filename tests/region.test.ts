@@ -17,11 +17,9 @@ function region(patterns: readonly string[], info = ""): readonly string[] {
 
 function contract(pattern: string, regionInfo = ""): string {
   return contractMarkdown("Region", {
-    Context: "context",
-    Objective: "objective",
+    Intent: "Validate region pattern parsing.",
     Design: "design",
     Region: [`~~~${regionInfo}`, pattern, "~~~"].join("\n"),
-    Criteria: "### Criterion\ncriterion",
   });
 }
 

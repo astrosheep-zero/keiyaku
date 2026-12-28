@@ -436,11 +436,9 @@ test("settings CLI retains scoped failures and available opaque observations", a
 
 function contractDocument(title = "Settings derivation", verification?: string): string {
   return contractMarkdown(title, {
-    Context: "Exercise captured Settings derivation.",
-    Objective: "Derive gates, hooks, and freshness lazily at their consuming operation.",
+    Intent: "Derive captured Settings gates, hooks, and freshness lazily at their consuming operation.",
     Design: "One captured Settings value and one operation-local namespace lookup.",
     Region: "```\nsrc/**\n```",
-    Criteria: "### Derivation\nThe selected obligations are retained exactly.\n",
     ...(verification === undefined ? {} : { Verification: `~~~bash timeout=1m\n${verification}\n~~~` }),
   });
 }

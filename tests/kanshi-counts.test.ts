@@ -64,7 +64,7 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     // Keep the shared Contract target's workspace unchanged for the exact lag witness.
     const target = i < 8 ? "main" : active[2]!.contractId;
     active.push(accepted(await Keis.of(repo).bind({ target, terms: contractMarkdown(`Count ${i}`, {
-      Context: "counts", Objective: "observe", Design: "owner", Region: "src/**", Criteria: "### Count\nCorrect.",
+      Intent: "Observe counts accurately.", Design: "owner", Region: "src/**",
     }), gates: ["reviewed"] })));
   }
   const waiting = active[0]!;
@@ -72,7 +72,7 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
   commitCandidate(repository, waiting.worktreePath);
   accepted(await waiting.kei.deliver());
   const terminal = accepted(await Keis.of(repo).bind({ target: "main", terms: contractMarkdown("Terminal", {
-    Context: "counts", Objective: "observe", Design: "owner", Region: "src/**", Criteria: "### Count\nCorrect.",
+    Intent: "Observe counts accurately.", Design: "owner", Region: "src/**",
   }), gates: [] }));
   await terminal.kei.abandon();
   for (let i = 1; i <= 11; i++) {

@@ -76,10 +76,8 @@ export function document(verification?: string): string {
   return [
     "# Library verbs",
     "",
-    "## Context",
+    "## Intent",
     "Exercise the public domain objects.",
-    "",
-    "## Objective",
     "Keep the CLI from owning a second lifecycle.",
     "",
     "## Design",
@@ -89,10 +87,6 @@ export function document(verification?: string): string {
     "~~~",
     "src/**",
     "~~~",
-    "",
-    "## Criteria",
-    "### Public path",
-    "The public path preserves fact payloads.",
     ...(verification === undefined ? [] : ["", "## Verification", "~~~bash timeout=5m", verification, "~~~"]),
     "",
   ].join("\n");
@@ -126,11 +120,9 @@ export const TARGET_PLACEMENT_FILES = {
 
 export function targetPlacementDocument(title = "Target checkout placement"): string {
   return contractMarkdown(title, {
-    Context: "A target branch may already be checked out.",
-    Objective: "Keep the checked-out target coherent with placement.",
+    Intent: "Keep a checked-out target branch coherent with placement while preserving bytes.",
     Design: "Fence publication and Git-native follow.",
     Region: "~~~\ndelivered.txt\n~~~",
-    Criteria: "### Preserve bytes\nThe journal admits and the checkout follows or stays behind.\n",
   });
 }
 

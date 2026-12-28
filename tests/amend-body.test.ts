@@ -11,11 +11,9 @@ import { contractMarkdown } from "./support/markdown.js";
 
 function sampleDocument(overrides: Readonly<{ title?: string; verification?: string }> = {}): string {
   return contractMarkdown(overrides.title ?? "Current", {
-    Context: "current\n",
-    Objective: "objective\n",
+    Intent: "current\n\n### Keep\n\nbefore\n\n### Drop\n\nremove\n",
     Design: "design\n",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: "### Keep\n\nbefore\n\n### Drop\n\nremove\n",
     ...(overrides.verification === undefined
       ? { Verification: "```bash timeout=5m\ntrue\n```" }
       : overrides.verification === ""
@@ -41,9 +39,8 @@ test("amend applies ordered old/new replacements across title, core sections, Ve
   ]);
   const amended = result.document;
   assert.equal(amended.title, "Renamed Contract");
-  assert.equal(amended.context.trim(), "current\n\nmore");
+  assert.equal(amended.intent.trim(), "current\n\nmore\n\n### Keep\n\nbefore\n\n### Added\n\nadded");
   assert.deepEqual(amended.region, ["lib/**"]);
-  assert.equal(amended.criteria.trim(), "### Keep\n\nbefore\n\n### Added\n\nadded");
   assert.deepEqual(amended.verification, [{ executor: "zsh", script: "print ok", timeoutMs: 300_000 }]);
   assert.deepEqual(
     amended.extensions.map(({ title, content }) => ({ title, content: content.trim() })),
@@ -52,7 +49,7 @@ test("amend applies ordered old/new replacements across title, core sections, Ve
       { title: "Extra", content: "extra" },
     ],
   );
-  assert.deepEqual([...result.changedSections], ["title", "context", "region", "criteria", "verification", "notes", "extra"]);
+  assert.deepEqual([...result.changedSections], ["title", "intent", "region", "verification", "notes", "extra"]);
 });
 
 test("amend can remove optional Verification and extensions while refusing removal of required sections or blank title", () => {
@@ -84,8 +81,8 @@ test("amend can remove optional Verification and extensions while refusing remov
 
 test("amend requires timeout for edited Verification while tolerating untouched legacy Verification", () => {
   const legacy = sampleDocument({ verification: "```bash\ntrue\n```" });
-  const unrelated = applyEdits([{ old: "objective\n", new: "updated objective\n" }], legacy);
-  assert.equal(unrelated.document.objective.trim(), "updated objective");
+  const unrelated = applyEdits([{ old: "design\n", new: "updated design\n" }], legacy);
+  assert.equal(unrelated.document.design.trim(), "updated design");
   assert.throws(
     () => applyEdits([{ old: "```bash\ntrue\n```", new: "~~~bash\necho ok\n~~~" }], legacy),
     /must specify timeout=<duration>/u,
@@ -97,17 +94,33 @@ test("amend requires timeout for edited Verification while tolerating untouched 
   );
 });
 
+test("amend keeps persisted legacy 5-section Contracts editable without requiring migration", () => {
+  const legacy = decodeContractDocument(
+    contractMarkdown("Legacy", {
+      Context: "before",
+      Objective: "ship",
+      Design: "old design",
+      Region: "src/**",
+      Criteria: "done",
+    }),
+    { allowLegacySections: true },
+  );
+  const edited = prepareAmendDocument([{ old: "ship", new: "ship cleanly" }])(legacy);
+  assert.deepEqual([...edited.changedSections], ["objective"]);
+  assert.equal(edited.document.intent.trim(), "ship cleanly");
+});
+
 test("amend refuses missing, ambiguous, empty, identical, and cancelling edits and preserves untouched bytes", () => {
   const current = decodeContractDocument(sampleDocument().replace("current\n", "current  \r\n"));
   assert.match(current.document.bytes, /current  \r\n/u);
-  const prepared = prepareAmendDocument([{ old: "remove", new: "updated" }]);
+  const prepared = prepareAmendDocument([{ old: "design", new: "updated design" }]);
   const amended = prepared(current);
-  assert.deepEqual([...amended.changedSections], ["criteria"]);
-  const start = current.document.bytes.indexOf("## Criteria");
-  const end = current.document.bytes.indexOf("## Verification");
+  assert.deepEqual([...amended.changedSections], ["design"]);
+  const start = current.document.bytes.indexOf("## Design");
+  const end = current.document.bytes.indexOf("## Region");
   assert.equal(amended.document.document.bytes.slice(0, start), current.document.bytes.slice(0, start));
   assert.equal(
-    amended.document.document.bytes.slice(amended.document.document.bytes.indexOf("## Verification")),
+    amended.document.document.bytes.slice(amended.document.document.bytes.indexOf("## Region")),
     current.document.bytes.slice(end),
   );
 
@@ -119,8 +132,8 @@ test("amend refuses missing, ambiguous, empty, identical, and cancelling edits a
   assert.throws(
     () =>
       prepareAmendDocument([
-        { old: "objective", new: "temp" },
-        { old: "temp", new: "objective" },
+        { old: "design", new: "temp" },
+        { old: "temp", new: "design" },
       ])(current),
     /produced no change/u,
   );
@@ -175,18 +188,18 @@ test("CLI amend accepts paired --old/--new flags and JSON edits array on stdin",
       ...runtime,
       readStdin: async () =>
         JSON.stringify([
-          { old: "objective\n", new: "piped objective\n" },
+          { old: "design\n", new: "piped design\n" },
           { old: "\n\n## Notes\nfirst\n", new: "" },
         ]),
     },
   );
   assert.equal(piped.exit, 0, piped.stderr);
-  assert.match(piped.stdout, /changed objective, notes/u);
+  assert.match(piped.stdout, /changed design, notes/u);
 
   const state = await Keis.of(await Repo.at(repository.path)).kei(id).state();
   assert.ok(state !== null);
   assert.match(state.terms.document.bytes, /^# Flagged Title\n/u);
-  assert.match(state.terms.document.bytes, /piped objective/u);
+  assert.match(state.terms.document.bytes, /piped design/u);
   assert.doesNotMatch(state.terms.document.bytes, /## Notes/u);
 
   const badJson = await runCli(["amend", id, "-"], { ...runtime, readStdin: async () => "not json" });

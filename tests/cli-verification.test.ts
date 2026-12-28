@@ -11,11 +11,9 @@ import { contractMarkdown } from "./support/markdown.js";
 
 function markdown(scripts: readonly string[]): string {
   return contractMarkdown("CLI verification", {
-    Context: "A CLI result exposes independent verification owner facts.",
-    Objective: "Execute explicit checks and retain each requirement's evidence.",
+    Intent: "Execute explicit checks on request and retain each requirement's independent evidence.",
     Design: "Invoke the public Contract operation once.",
     Region: "src/**",
-    Criteria: "### Check\nThe verification runs only when requested.",
     Verification: scripts.map((script) => `~~~bash timeout=5m\n${script}\n~~~`).join("\n\n"),
   });
 }

@@ -171,5 +171,5 @@ test("same-Contract cross-process amends refuse the retired source after a fresh
   assert.equal(outcomes.filter((outcome) => outcome.includes("accepted")).length, 1);
   assert.equal(outcomes.filter((outcome) => outcome.includes("failed:terms-moved")).length, 1);
   const body = decodeContractDocument(present(await contract.state()).terms.document.bytes);
-  assert.ok(body.context.trim() === "first source terms" || body.objective.trim() === "second source terms");
+  assert.ok(body.intent.includes("first source terms") || body.intent.includes("second source terms"));
 });

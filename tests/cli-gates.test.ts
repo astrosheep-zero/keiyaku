@@ -30,11 +30,9 @@ test("CLI binds mixed gate selections and amends to an explicit empty selection"
         environment: {},
         readStdin: async () =>
           contractMarkdown("Gate selection", {
-            Context: "Exercise gate selection through the CLI.",
-            Objective: "Persist the selected gates without implicit additions.",
+            Intent: "Exercise gate selection through the CLI and persist the selected gates without implicit additions.",
             Design: "Resolve the selection before binding or amending.",
             Region: "~~~\nsrc/**\n~~~",
-            Criteria: "### Gates\nThe selected obligations are retained.",
             Verification: "~~~bash timeout=5m\nexit 0\n~~~",
           }),
       },
@@ -61,11 +59,9 @@ test("CLI bind rejects unknown gate names without changing Contract authority", 
   raw.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   const markdown = async () =>
     contractMarkdown("Gate selection", {
-      Context: "Exercise unknown gate rejection.",
-      Objective: "Reject unknown names before admission.",
+      Intent: "Reject unknown gate names before admission without changing authority.",
       Design: "Validate gate selections at the public boundary.",
       Region: "src/**",
-      Criteria: "### Gates\nUnknown names do not change authority.",
     });
   const environment = { KEIYAKU_HOME: resolve(raw.path, "empty-home") };
   const refs = () => raw.run(["for-each-ref", "--format=%(refname) %(objectname)"]);

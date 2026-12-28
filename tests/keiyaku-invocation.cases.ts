@@ -11,11 +11,9 @@ import { contractMarkdown } from "./support/markdown.js";
 import { temporaryDirectory } from "./support/process.js";
 
 const markdown = contractMarkdown("Invocation fixture", {
-  Context: "Exercise explicit invocation coordinates.",
-  Objective: "Delegate to the native Contract owner.",
+  Intent: "Exercise explicit invocation coordinates and delegate to the native Contract owner.",
   Design: "Capture invocation input, then resolve on each call.",
   Region: "src/**",
-  Criteria: "### Read\nReturn the native result.",
 });
 
 test("construction captures explicit inputs synchronously without observing cwd", async (t) => {

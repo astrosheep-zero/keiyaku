@@ -111,11 +111,9 @@ test("malformed journals and folds refuse without inventing status", () => {
 function currentAmendmentDocument() {
   return decodeContractDocument(
     contractMarkdown("Heading cycle", {
-      Context: "before",
-      Objective: "objective",
+      Intent: "intent",
       Design: "design",
       Region: "src/**",
-      Criteria: "kept",
       Verification: "```bash timeout=5m\ntrue\n```",
     }),
   );
@@ -123,7 +121,7 @@ function currentAmendmentDocument() {
 
 test("an amendment still refuses structural document violations after replacement", () => {
   const refusals: ReadonlyArray<readonly [{ old: string; new: string }, string]> = [
-    [{ old: "## Objective\nobjective", new: "## Objective\nchanged\n\n# Late heading" }, "contract document requires exactly one H1 title"],
+    [{ old: "## Intent\nintent", new: "## Intent\nchanged\n\n# Late heading" }, "contract document requires exactly one H1 title"],
     [{ old: "# Heading cycle", new: "# One\n\n# Two" }, "contract document requires exactly one H1 title"],
     [{ old: "# Heading cycle", new: "stray prose\n# Heading cycle" }, "contract document contains content outside an H1 or H2 section"],
     [{ old: "# Heading cycle", new: "# Heading cycle\nstray prose" }, "contract title may not contain content before the first H2 section"],
@@ -141,7 +139,7 @@ test("an amendment still refuses structural document violations after replacemen
 
 test("a bind document still requires exactly one H1 title", () => {
   assert.throws(
-    () => decodeContractDocument("## Context\nfacts\n"),
+    () => decodeContractDocument("## Intent\nfacts\n"),
     (error: unknown) =>
       error instanceof KeiyakuError &&
       error.category === "invalid-input" &&

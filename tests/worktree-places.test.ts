@@ -20,11 +20,9 @@ import { repositoryAt } from "../src/git/repository.js";
 
 function contractBody(title: string): string {
   return contractMarkdown(title, {
-    Context: "Place worktree.",
-    Objective: "Keep Place appointments.",
+    Intent: "Keep and reuse appointed worktree Place paths.",
     Design: "Use the appointed Place path.",
     Region: "```\nsrc/**\n```",
-    Criteria: "### Result\nThe appointed Place is reused.\n",
   });
 }
 

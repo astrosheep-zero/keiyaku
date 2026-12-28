@@ -162,7 +162,7 @@ export function readContractMembershipAt(
 
 function documentFor(state: ContractState): ReturnType<typeof decodeContractDocument> | undefined {
   try {
-    return decodeContractDocument(state.terms.document.bytes);
+    return decodeContractDocument(state.terms.document.bytes, { allowLegacySections: true });
   } catch (error) {
     if (errorCategory(error) === "invalid-input") return undefined;
     throw error;

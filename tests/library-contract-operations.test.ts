@@ -23,7 +23,7 @@ type ContractHandle = Pick<Kei, "state">;
 test("bind persists authored bytes verbatim, and old/new amend updates title and sections cleanly", async () => {
   const repository = repositoryWithMain();
   const repo = await cachedRepoAt(repository.path);
-  const raw = document().replace(/\n## Objective/u, "\n\n\n## Objective");
+  const raw = document().replace(/\n## Design/u, "\n\n\n## Design");
   const bound = accepted(await Keis.of(repo).bind({ terms: raw }));
   const before = present(await bound.kei.state()).terms.document.bytes;
   assert.equal(before, raw);
@@ -31,16 +31,14 @@ test("bind persists authored bytes verbatim, and old/new amend updates title and
     await bound.kei.amend({
       edits: [
         { old: "# Library verbs", new: "# Renamed library verbs" },
-        { old: "Keep the CLI from owning a second lifecycle.", new: "A sharpened objective." },
+        { old: "Keep the CLI from owning a second lifecycle.", new: "A sharpened intent." },
       ],
     }),
   );
-  assert.deepEqual(amended.changes!, ["title", "objective"]);
+  assert.deepEqual(amended.changes!, ["title", "intent"]);
   const after = present(await bound.kei.state()).terms.document.bytes;
   assert.match(after, /^# Renamed library verbs\n/u);
-  const start = before.indexOf("## Objective");
   const end = before.indexOf("## Design");
-  assert.equal(after.slice(after.indexOf("## Context"), after.indexOf("## Objective")), before.slice(before.indexOf("## Context"), start));
   assert.equal(after.slice(after.indexOf("## Design")), before.slice(end));
   const detail = await bound.kei.observe();
   assert.ok(detail.kind === "contract");

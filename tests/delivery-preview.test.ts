@@ -13,16 +13,10 @@ import { repositoryWithMain } from "./support/library-verbs.js";
 
 function verificationBody(script: string | null = "exit 1"): string {
   return contractMarkdown("Audit", {
-    Context: "Exercise the audit reader.",
-    Objective: "Keep reports derived and compact.",
+    Intent: "Exercise the audit reader and keep reports derived, compact, and faithful to the journal.",
     Design: "Run the stored Verification.",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: [
-      "### Audit",
-      "The report follows the journal.",
-      ...(script === null ? [] : ["", "## Verification", "~~~bash timeout=5m", script, "~~~"]),
-      "",
-    ].join("\n"),
+    ...(script === null ? {} : { Verification: ["~~~bash timeout=5m", script, "~~~", ""].join("\n") }),
   });
 }
 

@@ -87,11 +87,9 @@ function repositoryWithHead(): TestGitRepository {
 
 function contractBody(): string {
   return contractMarkdown("Targeted observation", {
-    Context: "Test one-contract observation.",
-    Objective: "Avoid decoding unrelated journals.",
+    Intent: "Observe one contract without decoding unrelated malformed journals.",
     Design: "Use the requested contract primitive.",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: "### C1\nThe local operation ignores unrelated malformed journals.",
   });
 }
 

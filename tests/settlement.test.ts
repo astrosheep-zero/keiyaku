@@ -35,11 +35,9 @@ function repository() {
 
 function document(title: string): string {
   return contractMarkdown(title, {
-    Context: "Exercise Contract-to-Debt settlement.",
-    Objective: "Keep Contract and Debt authority independent.",
+    Intent: "Keep Contract and Debt authority independent while projecting accepted settlement.",
     Design: "Project accepted facts through settlement.",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: "### Settlement\nThe expected Debt state is visible.",
   });
 }
 

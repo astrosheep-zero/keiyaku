@@ -35,11 +35,9 @@ import { assertWireRoundTrip } from "./support/schema-parity.js";
 function terms(title: string, after: readonly ContractId[] = []) {
   const document = decodeContractDocument(
     contractMarkdown(title, {
-      Context: "Exercise the repository-level protocol reads.",
-      Objective: "Expose one pinned scope and snapshot-backed status.",
+      Intent: "Expose one pinned scope and snapshot-backed status as plain data.",
       Design: "The protocol owns git observation and effects.",
       Region: "```\nsrc/**\n```",
-      Criteria: "### Protocol result\nThe operation returns only plain data.\n",
     }),
   );
   return { document: document.document, segments: document.segments, gates: [], requirements: {}, after };

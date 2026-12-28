@@ -470,8 +470,8 @@ test("CLI bind receipt keeps native hook diagnostics through their recovery text
   const receipt = await runCli(["-C", repo.path, "bind", "-"], {
     cwd: repo.path, environment: { HOME: home, USERPROFILE: home, KEIYAKU_HOME: home },
     readStdin: async () => contractMarkdown("Hook recovery receipt", {
-      Context: "A local managed hook failed.", Objective: "Expose its supplied diagnostic.",
-      Design: "Reconcile one appointment.", Region: "file.txt", Criteria: "### Recovery\nKeep the hook evidence.",
+      Intent: "Expose a failed local managed hook's supplied diagnostic and keep the hook evidence.",
+      Design: "Reconcile one appointment.", Region: "file.txt",
     }),
   });
   assert.equal(receipt.exit, 3, receipt.stderr || receipt.stdout);

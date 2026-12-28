@@ -8,12 +8,11 @@ description: >-
 
 # Before Binding A Keiyaku
 
-`bind` records a `Contract` whose objective, design, and acceptance boundary are
-closed. Never `bind` a wish list ("support X", "clean up Y") that leaves the
-mechanism for the `Deliverer` to invent: if the design is still open, inspect the
-codebase yourself or send an `Akuma` to settle the approach first (or record a
-`Debt` if deferring the work). Associating an open `Debt` at `bind` holds it;
-acceptance settles it `done`.
+`bind` records a `Contract` whose intent and design approach are settled. Never `bind` a
+wish list ("support X", "clean up Y") that leaves the mechanism for the `Deliverer` to
+invent: if the design is still open, inspect the codebase yourself or send an `Akuma` to
+settle the approach first (or record a `Debt` if deferring the work). Associating an open
+`Debt` at `bind` holds it; acceptance settles it `done`.
 
 ## 1. Planning The Work
 
@@ -31,9 +30,9 @@ without each making the decision.
   Shared Akumas, checks, or files alone do not call for a parent.
 - **A combined outcome:** if each part stands on its own but the whole has a
   promise neither part can prove, bind that outcome first. Target the parts
-  at this active parent with `--target kei/...`. Plan the integration edits in
-  its Design and Region, state the shared rule in Criteria, and select both
-  `verified` and `reviewed` for the combined change.
+  at this active parent with `--target kei/...`. State the combined outcome and
+  boundaries in Intent, plan the integration edits in Design and Region, and
+  select both `verified` and `reviewed` for the combined change.
 - **Only the whole makes sense:** use one `kei` with separately commissioned
   `Arcs`, not separate acceptance boundaries.
 
@@ -73,22 +72,18 @@ an existing Contract's terms and target as a fresh starting point.
 ~~~~markdown
 # <Delivery title>
 
-## Context
-<Motivation, authority, baseline, and out-of-scope boundaries.>
-
-## Objective
-<One observable, independently acceptable outcome.>
+## Intent
+<Supreme authority: the problem and baseline, the observable outcome that defines
+success (including key refusal/failure behavior), and explicit boundaries/non-goals —
+independent of implementation mechanics.>
 
 ## Design
-<Concrete mechanism, seam contracts, data/control flow, invariants, and failure handling.
-For a constraint that limits the design, name its source and what would break
-without it. Distinguish the required outcome from the chosen approach.>
+<Settled approach, seam contracts, data/control flow, and grounded invariants.
+Every rigid constraint states who relies on it and what breaks without it;
+details serve Intent and are amended if code reality exposes a better path.>
 
 ## Region
 <Narrowest repository-relative write paths/globs this approach actually edits; trailing / means /**.>
-
-## Criteria
-<Observable pass and refusal conditions.>
 
 ## Verification
 ```bash timeout=5m
@@ -96,15 +91,22 @@ without it. Distinguish the required outcome from the chosen approach.>
 ```
 ~~~~
 
-- **Depth bar:** `## Design` settles the concrete mechanism, seam contracts,
+- **`## Intent` is supreme authority:** write it so a `Deliverer` who discovers
+  a flaw in a `## Design` detail still knows what you actually care about, and a
+  `Reviewer` can judge whether the world genuinely improved as intended. Avoid
+  both vague slogans ("clean up X") and internal implementation checklists
+  ("add helper Y", "match exact message Z") — those belong in `## Design` (with
+  a reason) or `## Verification` (as runnable checks).
+- **Depth bar for `## Design`:** settle the concrete mechanism, seam contracts,
   data/control flow, invariants, and failure handling clearly enough that two
   independent `Deliverers` would not invent incompatible designs.
 - **Explain consequential constraints:** name the caller, promise, or failure
-  that justifies the restriction. Instead of "keep the receipt unchanged,"
-  say which fields a client reads and what can change. If the aim is only to
-  avoid unrelated edits, say so in the commission. Leave private choices open
-  unless the outcome depends on them. A rationale explains a binding term;
-  it does not authorize an Akuma to waive it.
+  that justifies any rigid restriction. Instead of "keep the receipt unchanged,"
+  say which fields a client reads and what can change. If you cannot name who
+  relies on a rule, do not freeze it as a hard constraint — `Intent` outranks
+  every pre-code guess, and a `Deliverer` should challenge and `amend` a flawed
+  detail rather than warp code to satisfy it. Leave private choices open unless
+  the outcome depends on them.
 - **Structure scales with the change:** a small change needs one tight paragraph
   naming the exact files and functions, their inputs and outputs, and the edge
   cases. A cross-module, stateful, or algorithmic change adds only the

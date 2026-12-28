@@ -15,11 +15,9 @@ import { World } from "../src/world.js";
 
 function document(title: string, patterns: readonly string[]): string {
   return contractMarkdown(title, {
-    Context: "Current declarations.",
-    Objective: "Read Region declarations.",
+    Intent: "Read current Region declarations as typed values.",
     Design: "Use the Region owner.",
     Region: ["~~~", ...patterns, "~~~"].join("\n"),
-    Criteria: "### Reads declarations\nThe read is typed.\n",
   });
 }
 

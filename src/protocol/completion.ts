@@ -159,7 +159,7 @@ type PlacementAttempt = PlacementProtocolResult | ReintegrationResult;
 
 function refusedVerificationPositions(document: string) {
   try {
-    return verificationPositions(decodeContractDocument(document).verification);
+    return verificationPositions(decodeContractDocument(document, { allowLegacySections: true }).verification);
   } catch (error) {
     if (errorCategory(error) === "invalid-input") return undefined;
     throw error;

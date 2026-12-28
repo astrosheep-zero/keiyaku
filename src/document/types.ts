@@ -8,11 +8,9 @@ export type ContractExtension = Readonly<{
 
 export type ContractBody = Readonly<{
   readonly title: string;
-  readonly context: string;
-  readonly objective: string;
+  readonly intent: string;
   readonly design: string;
   readonly region: readonly string[];
-  readonly criteria: string;
   readonly verification: readonly VerificationDeclaration[];
   readonly verificationBody?: string;
   readonly extensions: readonly ContractExtension[];
@@ -23,4 +21,5 @@ export type DecodedContractDocument = ContractBody &
     readonly document: Readonly<{ readonly bytes: string; readonly key: DocumentKey }>;
     readonly segments: readonly DocumentSegmentKey[];
     readonly verificationSegment: DocumentSegmentKey | null;
+    readonly legacySections?: true;
   }>;

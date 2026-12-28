@@ -12,11 +12,9 @@ import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
 
 function contractBody(): string {
   return contractMarkdown("Delivery patch identity", {
-    Context: "Exercise Git-backed delivery preparation.",
-    Objective: "Keep patch-content identity independent of commit identity.",
+    Intent: "Keep patch-content identity independent of commit identity so equal patch bytes share one ChangeId.",
     Design: "Prepare a targetless delivery from the current worktree.",
     Region: "~~~\nsrc/git/**\n~~~",
-    Criteria: "### Patch identity\nEqual patch bytes have one ChangeId.",
   });
 }
 

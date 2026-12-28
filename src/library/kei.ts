@@ -779,7 +779,7 @@ function changedAmendTerms(before: ContractState["terms"], after: ContractState[
 
 function persistedDocument(bytes: string): ReturnType<typeof decodeContractDocument> {
   try {
-    return decodeContractDocument(bytes);
+    return decodeContractDocument(bytes, { allowLegacySections: true });
   } catch (cause) {
     throw new KeiyakuError("authority-corruption", "undecodable persisted Contract document", { cause });
   }

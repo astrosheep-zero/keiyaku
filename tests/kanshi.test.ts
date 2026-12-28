@@ -60,11 +60,9 @@ import { contractMarkdown } from "./support/markdown.js";
 
 function document(title = "Kanshi contract"): string {
   return contractMarkdown(title, {
-    Context: "status",
-    Objective: "render",
+    Intent: "render",
     Design: "project public values",
     Region: "```\nsrc/**\n```",
-    Criteria: "### Visible\nThe status row is visible.\n",
   });
 }
 
@@ -765,7 +763,7 @@ test("World delivered ages follow the current recorded delivery across reuse, ev
   const reviewed = accepted(await subject.kei.review({ verdict: "satisfied", summary: "Reviewed delivery age" }));
   assert.ok(reviewed.placement?.placed === false);
   assert.equal(present(await subject.kei.state()).delivery?.at, firstDeliveryAt);
-  accepted(await subject.kei.amend({ edits: [{ old: "## Objective\nrender", new: "## Objective\nRevised objective." }] }));
+  accepted(await subject.kei.amend({ edits: [{ old: "## Intent\nrender", new: "## Intent\nRevised intent." }] }));
   assert.equal(present(await subject.kei.state()).delivery?.at, firstDeliveryAt);
   assert.equal((await observe()).row?.deliveredAt, firstDeliveryAt);
 

@@ -124,11 +124,9 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
   const bound = accepted(
     await Keis.of(repo).bind({
       terms: contractMarkdown("Whoami fixture", {
-        Context: "read-only identity",
-        Objective: "show caller",
+        Intent: "Report read-only caller identity.",
         Design: "observe facts",
         Region: "src/**",
-        Criteria: "### Facts\nReport the caller.",
       }),
       gates: ["reviewed"],
     }),

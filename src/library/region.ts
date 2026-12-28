@@ -42,7 +42,13 @@ export async function observeRegion(
     for (const peer of await documentsOperationAt(scope, channel)) {
       if (peer.contract === self) continue;
       try {
-        overlaps.push(...regionOverlap(peer.contract, mine, decodeContractDocument(peer.documentBytes).region));
+        overlaps.push(
+          ...regionOverlap(
+            peer.contract,
+            mine,
+            decodeContractDocument(peer.documentBytes, { allowLegacySections: true }).region,
+          ),
+        );
       } catch (error) {
         return { overlapError: `${peer.contract}: ${diagnostic(error)}` };
       }

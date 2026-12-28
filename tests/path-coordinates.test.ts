@@ -83,11 +83,9 @@ test("registered worktrees retain a prunable record below a regular-file parent"
 
 function contractDocument(title: string): string {
   return contractMarkdown(title, {
-    Context: "Path input reaches the native CLI boundary.",
-    Objective: "Create one managed worktree.",
+    Intent: "Pass path input to the native CLI boundary and create one managed worktree.",
     Design: "Keep filesystem coordinates native.",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: "### Coordinate accepted\nThe contract binds through the CLI.\n",
   });
 }
 

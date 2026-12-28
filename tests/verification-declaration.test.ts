@@ -29,11 +29,9 @@ function markdown(
   const verification =
     overrides.verificationBody ?? (checks.length === 0 ? undefined : checks.map(fence).join("\n\n"));
   return `${contractMarkdown(overrides.title ?? "Independent checks", {
-    Context: "Run independent checks.",
-    Objective: "Retain separate evidence.",
+    Intent: "Run independent checks and retain separate evidence.",
     Design: "Derive identities at the document boundary.",
     Region: "src/**",
-    Criteria: "### Independent\n\nChecks retain their own evidence.",
     ...(verification === undefined ? {} : { Verification: verification }),
   })}\n`;
 }
@@ -90,7 +88,7 @@ test("an unrelated amendment preserves Verification bytes, segment and requireme
     markdown().replace("## Verification\n", "## Verification\r\n\r\n\r\n"),
   );
   const result = prepareAmendDocument([
-    { old: "Retain separate evidence.", new: "Retain separate evidence.\n\nKeep earlier evidence." },
+    { old: "Run independent checks and retain separate evidence.", new: "Run independent checks and retain separate evidence.\n\nKeep earlier evidence." },
   ])(current);
   const amended = result.document;
   const verificationStart = current.document.bytes.indexOf("## Verification");
@@ -103,7 +101,7 @@ test("an unrelated amendment preserves Verification bytes, segment and requireme
   assert.deepEqual(amended.verification, current.verification);
   assert.deepEqual(
     amended.segments.filter((segment) => current.segments.includes(segment)),
-    current.segments.filter((_, index) => index !== 1),
+    current.segments.filter((_, index) => index !== 0),
   );
   assert.deepEqual(
     contractTerms(amended, [gate("verified")], []).requirements,

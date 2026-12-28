@@ -18,11 +18,9 @@ const repositoryBuild = resolve(repositoryRoot, "build");
 const repositoryModules = realpathSync(dirname(dirname(createRequire(import.meta.url).resolve("zod/package.json"))));
 
 const CONTRACT_MARKDOWN = contractMarkdown("Self retirement receipt", {
-  Context: "The CLI executes from inside the managed worktree its own review retires.",
-  Objective: "The accepted result survives retirement of its own executable tree.",
+  Intent: "Ensure the accepted result survives retirement of the managed worktree the CLI runs inside.",
   Design: "The invocation acquires its projection abilities before mutable product work.",
   Region: "src/**",
-  Criteria: "### Receipt survives\nThe accepted receipt is emitted once.",
 });
 
 function runGit(cwd: string, args: readonly string[]): void {

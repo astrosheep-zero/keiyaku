@@ -7,17 +7,25 @@ their identities, never a decoded body, section tree, or Markdown grammar.
 
 ## Contract Terms
 
-A Contract document communicates its context, objective, design, intended
-write Region, acceptance criteria, and optional Verification declarations.
-Those required terms must be structurally valid and nonempty where meaningful;
-invalid documents are rejected before a lifecycle attempt. Refusal is
-deterministic and reports one failure: independent structural problems are not
-aggregated in a single attempt, and repairing the reported failure exposes the
-next one. A document still needs full validation by its section owners before
-it reaches admission, so no partially valid document is admitted. Extensions
-may carry additional author terms without becoming core vocabulary. Binding
-persists the author's validated document bytes without reformatting them, so
-subsequent amendments match the authored text directly.
+A Contract document communicates its Intent, settled Design, intended write
+Region, and optional Verification declarations. Intent is the supreme authority
+of the Contract: it states the problem and baseline, the observable outcome
+that defines success, and explicit boundaries or non-goals, independent of
+implementation mechanics. Design records the settled approach, seams, and
+grounded invariants — constraints that name who relies on them and what breaks
+without them; Design details serve Intent and are amended when code reality
+exposes a conflict rather than warping implementation to satisfy a flawed
+detail. Those required terms must be structurally valid and nonempty where
+meaningful; invalid documents are rejected before a lifecycle attempt. Refusal
+is deterministic and reports one failure: independent structural problems are
+not aggregated in a single attempt, and repairing the reported failure exposes
+the next one. A document still needs full validation by its section owners
+before it reaches admission, so no partially valid document is admitted.
+Extensions may carry additional author terms without becoming core vocabulary.
+Binding persists the author's validated document bytes without reformatting
+them, so subsequent amendments match the authored text directly. Persisted
+documents admitted under earlier section layouts remain readable in place
+without migrating historical journals.
 
 `Region` is planning evidence. It lets callers see likely interaction among
 active Contracts, but grants no filesystem authority, predicts no eventual

@@ -105,11 +105,9 @@ test("Kanshi observations cover live Contract, Debt, Akuma, Alias, region and ab
     target: "main",
     gates: ["reviewed"],
     terms: contractMarkdown("Wire contract", {
-      Context: "context",
-      Objective: "observe",
+      Intent: "Observe the wire contract.",
       Design: "wire",
       Region: "src/**",
-      Criteria: "### Visible\nVisible.",
     }),
   });
   assert.equal(bound.kind, "accepted");

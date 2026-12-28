@@ -30,10 +30,17 @@ function mintDocumentSegmentKey(source: string, span: SourceSpan): DocumentSegme
   return documentSegmentKey(`segment:sha256:${digest(source.slice(span.start, span.end))}`);
 }
 
-function requireSections(sections: ReadonlyMap<string, SectionNode>): void {
+function isLegacyContract(sections: ReadonlyMap<string, SectionNode>): boolean {
+  return !sections.has("intent") && sections.has("context") && sections.has("objective") && sections.has("criteria");
+}
+
+function requireSections(sections: ReadonlyMap<string, SectionNode>, allowLegacy: boolean): boolean {
+  const legacy = allowLegacy && isLegacyContract(sections);
   for (const [name, spec] of Object.entries(CONTRACT_SECTIONS)) {
+    if (name === "intent" && legacy) continue;
     if (spec.required && !sections.has(name)) refusal(`contract document is missing ## ${spec.title}`);
   }
+  return legacy;
 }
 
 function requiredSection(sections: ReadonlyMap<string, SectionNode>, name: RequiredSectionName): SectionNode {
@@ -58,7 +65,7 @@ function verification(document: DocumentNode, section: SectionNode, options: Rea
 
 export function decodeContractDocument(
   source: string,
-  options: Readonly<{ requireTimeout?: boolean }> = {},
+  options: Readonly<{ requireTimeout?: boolean; allowLegacySections?: boolean }> = {},
 ): DecodedContractDocument {
   let envelope: ReturnType<typeof decodeDocumentEnvelope>;
   try {
@@ -67,7 +74,7 @@ export function decodeContractDocument(
     refusal(error instanceof Error ? error.message : String(error));
   }
   const { document, title, sections, sectionNodes } = envelope;
-  requireSections(sections);
+  const legacy = requireSections(sections, options.allowLegacySections === true);
   // sections keeps authored order, so the first reserved heading in the source is refused first.
   for (const name of sections.keys()) {
     if (RESERVED_SECTIONS.has(name)) refusal(`${name} is not a contract Markdown section`);
@@ -77,11 +84,9 @@ export function decodeContractDocument(
     verificationSection === undefined ? undefined : verification(document, verificationSection, options);
   const body: ContractBody = {
     title: title.title,
-    context: prose(document, requiredSection(sections, "context")),
-    objective: prose(document, requiredSection(sections, "objective")),
+    intent: prose(document, legacy ? sections.get("objective")! : requiredSection(sections, "intent")),
     design: prose(document, requiredSection(sections, "design")),
     region: decodeRegionOrRefusal(document, requiredSection(sections, "region")),
-    criteria: prose(document, requiredSection(sections, "criteria")),
     verification: decodedVerification?.declarations ?? [],
     ...(decodedVerification === undefined ? {} : { verificationBody: decodedVerification.body }),
     extensions: [...sections.entries()]
@@ -99,6 +104,7 @@ export function decodeContractDocument(
     segments,
     verificationSegment:
       verificationSection === undefined ? null : mintDocumentSegmentKey(document.source, verificationSection.span),
+    ...(legacy ? { legacySections: true } : {}),
   };
 }
 

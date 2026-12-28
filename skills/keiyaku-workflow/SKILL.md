@@ -68,10 +68,13 @@ Then:
 - **As soon as related implementations take shape**, trace one case through them together, even across
   different files. If one side reconstructs a fact the other discarded, or both decide the same rule,
   find out why. Agree on who owns the fact and what can be removed before more code depends on it.
-- **Revisit your own terms.** When evidence challenges a constraint, check what it protects. Use `tell`
-  for changes within the terms. Where the design must change, have each affected holder `amend` active
-  terms now, including the parent's if needed. Don't wait for rejection or weaken a check to get a pass.
-  If the objective or acceptance boundary changes, `abandon` and `bind` a new `kei`.
+- **Revisit your own terms (`Intent` > `Design` detail).** When code reality or
+  evidence shows a written `Design` detail harms `Intent` or forces worse code,
+  never pressure the Deliverer into blind compliance. Use `tell` for changes
+  within the terms; where the written terms must change, `amend` active terms
+  immediately with targeted `old`/`new` edits (including the parent's if needed).
+  If `Intent` itself changes fundamentally, `abandon` and `bind` a new `kei` (or
+  explicitly `amend` `## Intent`).
 - **For a combined delivery**, keep the parent active until the intended children land. Hold off on
   parent delivery: nothing waits for children automatically. Landing changes the destination worktree,
   not the parent's terms, candidate, or testimony. Inspect the full change from the parent's starting

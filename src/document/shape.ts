@@ -1,9 +1,7 @@
 export const CONTRACT_SECTIONS = {
-  context: { title: "Context", required: true },
-  objective: { title: "Objective", required: true },
+  intent: { title: "Intent", required: true },
   design: { title: "Design", required: true },
   region: { title: "Region", required: true },
-  criteria: { title: "Criteria", required: true },
   verification: { title: "Verification", required: false },
 } as const;
 

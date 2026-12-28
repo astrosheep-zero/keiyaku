@@ -5,18 +5,19 @@ import { prepareAmendDocument } from "../src/document/amend.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { KeiyakuError } from "../src/errors.js";
 
-function withSections(criteria: string, verification?: string): string {
+function withSections(intent: string, verification?: string): string {
   return contractMarkdown("Day One", {
-    Context: "facts.",
-    Objective: "ship.",
+    Intent: intent,
     Design: "adapter.",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: criteria,
     ...(verification === undefined ? {} : { Verification: verification }),
   });
 }
 
-function firstFailure(markdown: string, options?: Readonly<{ requireTimeout?: boolean }>): string {
+function firstFailure(
+  markdown: string,
+  options?: Readonly<{ requireTimeout?: boolean; allowLegacySections?: boolean }>,
+): string {
   try {
     decodeContractDocument(markdown, options);
   } catch (error) {
@@ -31,20 +32,14 @@ test("contract Markdown still reports the first structural failure and admits pr
   const source = [
     "# Broken",
     "",
-    "## Context",
-    "facts.",
-    "",
-    "## Objective",
-    "ship.",
+    "## Intent",
+    "ship the adapter cleanly.",
     "",
     "## Region",
     "~~~",
     "src/**",
     "~~~",
     "### Region heading",
-    "",
-    "## Criteria",
-    "- flat criterion",
     "",
     "## Verification",
     "prose instead of a fence",
@@ -61,24 +56,39 @@ test("contract Markdown still reports the first structural failure and admits pr
   assert.equal(firstFailure(withoutReserved), "Region may not contain a heading block");
   const repaired = decodeContractDocument(withoutRegionHeading);
   assert.deepEqual(repaired.region, ["src/**"]);
-  assert.equal(repaired.criteria.trim(), "- flat criterion");
+  assert.equal(repaired.intent.trim(), "ship the adapter cleanly.");
   assert.deepEqual(repaired.verification, []);
   assert.equal(repaired.verificationBody?.trim(), "prose instead of a fence");
 });
 
-test("Criteria accepts prose, bullets, and H3 headings and preserves authored bytes verbatim", () => {
+test("Intent accepts prose, bullets, and H3 headings and preserves authored bytes verbatim", () => {
   const source = withSections(
     "Lead prose.\n\n- bullet one\n- bullet two\n\n### Detail\nkept\r\n> quoted ## header\r\n#### Nested\r\n",
   );
   const body = decodeContractDocument(source);
   assert.equal(body.document.bytes, source);
-  assert.ok(body.criteria.startsWith("Lead prose."));
-  assert.match(body.criteria, /Lead prose\.\n\n- bullet one\n- bullet two\n\n### Detail\nkept\r\n/u);
+  assert.ok(body.intent.startsWith("Lead prose."));
+  assert.match(body.intent, /Lead prose\.\n\n- bullet one\n- bullet two\n\n### Detail\nkept\r\n/u);
   assert.throws(() => decodeContractDocument(withSections("  \r\n")), {
     name: "KeiyakuError",
     category: "invalid-input",
-    message: "contract section 'Criteria' is empty",
+    message: "contract section 'Intent' is empty",
   });
+});
+
+test("new admission requires ## Intent while persisted reads remain compatible with legacy 5-section documents", () => {
+  const legacy = contractMarkdown("Legacy", {
+    Context: "facts.",
+    Objective: "ship cleanly.",
+    Design: "adapter.",
+    Region: "src/**",
+    Criteria: "done.",
+  });
+  assert.equal(firstFailure(legacy), "contract document is missing ## Intent");
+  const decoded = decodeContractDocument(legacy, { allowLegacySections: true });
+  assert.equal(decoded.legacySections, true);
+  assert.equal(decoded.intent.trim(), "ship cleanly.");
+  assert.deepEqual(decoded.region, ["src/**"]);
 });
 
 test("Verification preserves reference prose and non-executor fences while decoding executor declarations", () => {
@@ -141,16 +151,16 @@ test("malformed and unclosed executor fences are refused", () => {
   );
 });
 
-test("Criteria and Verification amendments revalidate through the same document decoder", () => {
+test("Intent and Verification amendments revalidate through the same document decoder", () => {
   const current = decodeContractDocument(withSections("### Old\nold"));
   const replaced = prepareAmendDocument([
     { old: "### Old\nold", new: "- replaced\n- prose\n\n- appended" },
   ])(current).document;
-  assert.equal(replaced.criteria.trim(), "- replaced\n- prose\n\n- appended");
+  assert.equal(replaced.intent.trim(), "- replaced\n- prose\n\n- appended");
   assert.throws(() => prepareAmendDocument([{ old: "### Old\nold", new: "  \n" }])(current), {
     name: "KeiyakuError",
     category: "invalid-input",
-    message: "contract section 'Criteria' is empty",
+    message: "contract section 'Intent' is empty",
   });
   assert.throws(
     () => prepareAmendDocument([{ old: "### Old\nold", new: "### Old\nold\n\n## Verification\n  \n" }])(current),

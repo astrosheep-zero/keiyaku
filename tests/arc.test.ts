@@ -52,11 +52,9 @@ const legacyArcBytes =
 
 function contractDocument(title: string): string {
   return contractMarkdown(title, {
-    Context: "Current facts.",
-    Objective: "Ship the Arc path.",
+    Intent: "Ship the Arc path while keeping one narrative-only lifecycle.",
     Design: "Use the admitted fact path.",
     Region: "~~~\nsrc/**\n~~~",
-    Criteria: "### Keeps one lifecycle\nArc remains narrative only.\n",
   });
 }
 
