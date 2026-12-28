@@ -2,204 +2,135 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { prepareAmendDocument } from "../src/document/amend.js";
+import { prepareAmendDocument, type DocumentEdit } from "../src/document/amend.js";
 import { decodeContractDocument } from "../src/document/decode.js";
-import { renderContractBody } from "../src/document/render.js";
-import type { ContractBody as ContractBodyValue } from "../src/document/types.js";
 import { Keis, KeiyakuError, Repo } from "../src/index.js";
+import { runCli } from "./support/cli-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
+import { contractMarkdown } from "./support/markdown.js";
 
-const body: ContractBodyValue = {
-  title: "Current",
-  context: "current\n",
-  objective: "objective\n",
-  design: "design\n",
-  region: ["src/**"],
-  criteria: "### Keep\n\nbefore\n\n### Drop\n\nremove\n",
-  verification: [{ executor: "bash", script: "true" }],
-  extensions: [{ title: "Notes", content: "first\n" }],
-};
-
-function applyAmendOperations(source: string, current: ContractBodyValue) {
-  const document = decodeContractDocument(renderContractBody(current));
-  return decodeContractDocument(prepareAmendDocument(source)(document).document);
+function sampleDocument(overrides: Readonly<{ title?: string; verification?: string }> = {}): string {
+  return contractMarkdown(overrides.title ?? "Current", {
+    Context: "current\n",
+    Objective: "objective\n",
+    Design: "design\n",
+    Region: "~~~\nsrc/**\n~~~",
+    Criteria: "### Keep\n\nbefore\n\n### Drop\n\nremove\n",
+    ...(overrides.verification === undefined
+      ? { Verification: "```bash timeout=5m\ntrue\n```" }
+      : overrides.verification === ""
+        ? {}
+        : { Verification: overrides.verification }),
+    Notes: "first\n",
+  });
 }
 
-test("amend H2 operations form one complete body replacement", () => {
-  const amended = applyAmendOperations(
-    [
-      "## Append: Context",
-      "more",
-      "",
-      "## Replace: Region",
-      "~~~",
-      "lib/**",
-      "~~~",
-      "",
-      "## Replace: Criteria",
-      "### Keep",
-      "before",
-      "",
-      "### Added",
-      "added",
-      "",
-      "## Append: Notes",
-      "second",
-      "",
-      "## Replace: Verification",
-      "```zsh timeout=5m",
-      "print ok",
-      "```",
-      "",
-    ].join("\n"),
-    body,
-  );
+function applyEdits(edits: readonly DocumentEdit[], source = sampleDocument()) {
+  const current = decodeContractDocument(source);
+  return prepareAmendDocument(edits)(current);
+}
 
+test("amend applies ordered old/new replacements across title, core sections, Verification, and extensions", () => {
+  const result = applyEdits([
+    { old: "# Current", new: "# Renamed Contract" },
+    { old: "current\n", new: "current\n\nmore\n" },
+    { old: "src/**", new: "lib/**" },
+    { old: "### Drop\n\nremove\n", new: "### Added\n\nadded\n" },
+    { old: "```bash timeout=5m\ntrue\n```", new: "```zsh timeout=5m\nprint ok\n```" },
+    { old: "## Notes\nfirst\n", new: "## Notes\nfirst\n\nsecond\n\n## Extra\nextra\n" },
+  ]);
+  const amended = result.document;
+  assert.equal(amended.title, "Renamed Contract");
   assert.equal(amended.context.trim(), "current\n\nmore");
   assert.deepEqual(amended.region, ["lib/**"]);
-  assert.equal(amended.criteria.trim(), "### Keep\nbefore\n\n### Added\nadded");
+  assert.equal(amended.criteria.trim(), "### Keep\n\nbefore\n\n### Added\n\nadded");
   assert.deepEqual(amended.verification, [{ executor: "zsh", script: "print ok", timeoutMs: 300_000 }]);
   assert.deepEqual(
     amended.extensions.map(({ title, content }) => ({ title, content: content.trim() })),
-    [{ title: "Notes", content: "first\n\nsecond" }],
-  );
-});
-
-test("Region amendments extend canonical patterns in order or replace them", () => {
-  const existing = { ...body, region: ["src/**", "dir/**", "src/**"] };
-  const appended = applyAmendOperations("## Append: Region\n- dir/\n- lib/\n- lib/**\n", existing);
-  assert.deepEqual(appended.region, ["src/**", "dir/**", "lib/**"]);
-  const added = applyAmendOperations("## Add: Region\n~~~\nlib/\nnew/\nnew/**\n~~~\n", appended);
-  assert.deepEqual(added.region, ["src/**", "dir/**", "lib/**", "new/**"]);
-  for (const heading of ["Replace: Region", "Region"]) {
-    assert.deepEqual(applyAmendOperations(`## ${heading}\nnew/\n`, added).region, ["new/**"]);
-  }
-  for (const kind of ["Append", "Add"]) {
-    assert.throws(() => prepareAmendDocument(`## ${kind}: Region\na\n## ${kind}: Region\nb\n`), {
-      message: `duplicate amend operation '${kind}:Region'`,
-    });
-    assert.throws(() => applyAmendOperations(`## ${kind}: Region\n`, body), KeiyakuError);
-  }
-});
-
-test("unsupported built-in operations and unknown extensions report their own refusal", () => {
-  for (const target of ["Context", "Objective", "Design", "Region", "Criteria", "Verification"]) {
-    for (const kind of ["Update", "Remove"]) {
-      assert.throws(() => applyAmendOperations(`## ${kind}: ${target}\n`, body), {
-        message: `${kind} does not support ${target}`,
-      });
-    }
-    assert.throws(() => applyAmendOperations(`## Update: ${target}\ncontent\n`, body), {
-      message: `Update does not support ${target}`,
-    });
-  }
-  for (const kind of ["Update", "Remove"]) {
-    assert.throws(() => applyAmendOperations(`## ${kind}: Missing\n`, body), {
-      message: "unknown extension 'Missing'",
-    });
-  }
-});
-
-test("amend requires a timeout for new Verification declarations", () => {
-  const current = decodeContractDocument(renderContractBody(body));
-  assert.throws(
-    () => prepareAmendDocument("## Replace: Verification\n~~~bash\ntrue\n~~~\n")(current),
-    /must specify timeout=<duration>/,
-  );
-});
-
-test("amend keeps criteria and extension collections coherent across ordered mutations", () => {
-  const collectionBody: ContractBodyValue = {
-    ...body,
-    extensions: [...body.extensions, { title: "Archive", content: "archive\n" }],
-  };
-  const amended = applyAmendOperations(
     [
-      "## Replace: Criteria",
-      "### Replaced",
-      "replacement",
-      "",
-      "## Append: Criteria",
-      "### Appended",
-      "appended",
-      "",
-      "## Remove: Notes",
-      "",
-      "## Update: Archive",
-      "updated archive",
-      "",
-      "## Add: Extra",
-      "first extra",
-      "",
-      "## Append: Extra",
-      "second extra",
-      "",
-      "## Update: Extra",
-      "updated extra",
-      "",
-      "## Replace: Extra",
-      "replaced extra",
-      "",
-      "## Remove: Extra",
-      "",
-    ].join("\n"),
-    collectionBody,
+      { title: "Notes", content: "first\n\nsecond" },
+      { title: "Extra", content: "extra" },
+    ],
   );
-
-  assert.match(amended.criteria, /### Replaced\nreplacement/u);
-  assert.match(amended.criteria, /### Appended\nappended/u);
-  assert.throws(() => applyAmendOperations("## Add: Criteria\n### Added\nadded\n", collectionBody), {
-    message: "Add does not support Criteria",
-  });
-  assert.deepEqual(
-    amended.extensions.map(({ title, content }) => ({ title, content: content.trim() })),
-    [{ title: "Archive", content: "updated archive" }],
-  );
+  assert.deepEqual([...result.changedSections], ["title", "context", "region", "criteria", "verification", "notes", "extra"]);
 });
 
-test("Criteria amendments accept prose and nested Markdown while blank bodies are refused", () => {
-  const current = decodeContractDocument(renderContractBody(body));
-  const source =
-    "## Replace: Criteria\n### Nested bytes\nline\r\n> quote\r\n#### detail\r\n~~~\r\nfenced\r\n~~~\r\ntail\n\n### Last\nlast\n";
-  const result = decodeContractDocument(prepareAmendDocument(source)(current).document);
-  assert.match(result.criteria, /### Nested bytes\nline\r\n> quote\r\n#### detail\r\n~~~\r\nfenced\r\n~~~\r\ntail/u);
-  assert.match(result.criteria, /### Last\nlast/u);
-  const prose = decodeContractDocument(prepareAmendDocument("## Criteria\nflat prose\n")(current).document);
-  assert.equal(prose.criteria.trim(), "flat prose");
-  assert.throws(() => prepareAmendDocument("## Criteria\n  \n")(current), {
+test("amend can remove optional Verification and extensions while refusing removal of required sections or blank title", () => {
+  const removed = applyEdits([
+    { old: "\n\n## Verification\n```bash timeout=5m\ntrue\n```", new: "" },
+    { old: "\n\n## Notes\nfirst\n", new: "" },
+  ]);
+  assert.deepEqual(removed.document.verification, []);
+  assert.equal(removed.document.verificationBody, undefined);
+  assert.deepEqual(removed.document.extensions, []);
+  assert.deepEqual([...removed.changedSections], ["verification", "notes"]);
+
+  assert.throws(() => applyEdits([{ old: "\n\n## Design\ndesign\n", new: "" }]), {
     name: "KeiyakuError",
     category: "invalid-input",
-    message: "Criteria operation body must be nonblank",
+    message: "contract document is missing ## Design",
+  });
+  assert.throws(() => applyEdits([{ old: "# Current", new: "#   " }]), {
+    name: "KeiyakuError",
+    category: "invalid-input",
+    message: "contract document requires exactly one H1 title",
+  });
+  assert.throws(() => applyEdits([{ old: "## Notes\nfirst\n", new: "## Gates\nforbidden\n" }]), {
+    name: "KeiyakuError",
+    category: "invalid-input",
+    message: "gates is not a contract Markdown section",
   });
 });
 
-test("prepared amendments refuse duplicates before application and preserve untouched bytes", () => {
-  assert.throws(() => prepareAmendDocument("## Append: Context\nfirst\n## Append: Context\nsecond\n"), {
-    name: "KeiyakuError",
-    category: "invalid-input",
-    message: "duplicate amend operation 'Append:Context'",
-  });
-  assert.doesNotThrow(() =>
-    prepareAmendDocument("# Optional amendment title\n\n## Append: Context\nfirst\n\n## Append: context\nsecond\n"),
+test("amend requires timeout for edited Verification while tolerating untouched legacy Verification", () => {
+  const legacy = sampleDocument({ verification: "```bash\ntrue\n```" });
+  const unrelated = applyEdits([{ old: "objective\n", new: "updated objective\n" }], legacy);
+  assert.equal(unrelated.document.objective.trim(), "updated objective");
+  assert.throws(
+    () => applyEdits([{ old: "```bash\ntrue\n```", new: "~~~bash\necho ok\n~~~" }], legacy),
+    /must specify timeout=<duration>/u,
   );
-  const current = decodeContractDocument(renderContractBody(body).replace("current\n", "current  \r\n"));
+  const withoutVerification = sampleDocument({ verification: "" });
+  assert.throws(
+    () => applyEdits([{ old: "## Notes", new: "## Verification\n```bash\ntrue\n```\n\n## Notes" }], withoutVerification),
+    /must specify timeout=<duration>/u,
+  );
+});
+
+test("amend refuses missing, ambiguous, empty, identical, and cancelling edits and preserves untouched bytes", () => {
+  const current = decodeContractDocument(sampleDocument().replace("current\n", "current  \r\n"));
   assert.match(current.document.bytes, /current  \r\n/u);
-  const prepared = prepareAmendDocument("## Append: Criteria\n### Added\nadded\n");
+  const prepared = prepareAmendDocument([{ old: "remove", new: "updated" }]);
   const amended = prepared(current);
   assert.deepEqual([...amended.changedSections], ["criteria"]);
   const start = current.document.bytes.indexOf("## Criteria");
   const end = current.document.bytes.indexOf("## Verification");
-  assert.equal(amended.document.slice(0, start), current.document.bytes.slice(0, start));
-  assert.equal(amended.document.slice(amended.document.indexOf("## Verification")), current.document.bytes.slice(end));
-  assert.deepEqual(prepared(current), amended);
+  assert.equal(amended.document.document.bytes.slice(0, start), current.document.bytes.slice(0, start));
+  assert.equal(
+    amended.document.document.bytes.slice(amended.document.document.bytes.indexOf("## Verification")),
+    current.document.bytes.slice(end),
+  );
+
+  assert.throws(() => prepareAmendDocument([]), /at least one edit/u);
+  assert.throws(() => prepareAmendDocument([{ old: "", new: "x" }]), /old string must be nonempty/u);
+  assert.throws(() => prepareAmendDocument([{ old: "design", new: "design" }]), /identical/u);
+  assert.throws(() => prepareAmendDocument([{ old: "not present", new: "x" }])(current), /did not match/u);
+  assert.throws(() => prepareAmendDocument([{ old: "\n", new: " " }])(current), /matched multiple times/u);
+  assert.throws(
+    () =>
+      prepareAmendDocument([
+        { old: "objective", new: "temp" },
+        { old: "temp", new: "objective" },
+      ])(current),
+    /produced no change/u,
+  );
 });
 
-test("duplicate amendments declare invalid input before Git observation", async () => {
+test("malformed amend edits declare invalid input before Git observation", async () => {
   const repository = makeGitRepository();
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   const log = join(repository.path, "git-observations");
   const previousTrace = process.env.GIT_TRACE;
-  // Git's own trace works with the native executable on every platform, unlike a POSIX shell shim.
   process.env.GIT_TRACE = log;
   try {
     const repo = await Repo.at(repository.path);
@@ -207,11 +138,11 @@ test("duplicate amendments declare invalid input before Git observation", async 
     assert.match(before, /worktree list/u, "repository discovery proves Git observation tracing is active");
     const contract = Keis.of(repo).kei("kei/missing" as never);
     await assert.rejects(
-      () => contract.amend({ edits: "## Append: Context\nfirst\n## Append: Context\nsecond\n" }),
+      () => contract.amend({ edits: [{ old: "same", new: "same" }] }),
       (error: unknown) => {
         assert.ok(error instanceof KeiyakuError);
         assert.equal(error.category, "invalid-input");
-        assert.equal(error.message, "duplicate amend operation 'Append:Context'");
+        assert.match(error.message, /identical/u);
         return true;
       },
     );
@@ -220,4 +151,50 @@ test("duplicate amendments declare invalid input before Git observation", async 
     if (previousTrace === undefined) delete process.env.GIT_TRACE;
     else process.env.GIT_TRACE = previousTrace;
   }
+});
+
+test("CLI amend accepts paired --old/--new flags and JSON edits array on stdin", async () => {
+  const repository = makeGitRepository();
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const repo = await Repo.at(repository.path);
+  const bound = await Keis.of(repo).bind({ terms: sampleDocument(), target: null, gates: [] });
+  assert.equal(bound.kind, "accepted");
+  const id = bound.contractId;
+  const runtime = { cwd: repository.path, environment: process.env };
+
+  const flagged = await runCli(
+    ["amend", id, "--old", "# Current", "--new", "# Flagged Title", "--old", "src/**", "--new", "app/**"],
+    runtime,
+  );
+  assert.equal(flagged.exit, 0, flagged.stderr);
+  assert.match(flagged.stdout, /changed title, region/u);
+
+  const piped = await runCli(
+    ["amend", id, "-"],
+    {
+      ...runtime,
+      readStdin: async () =>
+        JSON.stringify([
+          { old: "objective\n", new: "piped objective\n" },
+          { old: "\n\n## Notes\nfirst\n", new: "" },
+        ]),
+    },
+  );
+  assert.equal(piped.exit, 0, piped.stderr);
+  assert.match(piped.stdout, /changed objective, notes/u);
+
+  const state = await Keis.of(await Repo.at(repository.path)).kei(id).state();
+  assert.ok(state !== null);
+  assert.match(state.terms.document.bytes, /^# Flagged Title\n/u);
+  assert.match(state.terms.document.bytes, /piped objective/u);
+  assert.doesNotMatch(state.terms.document.bytes, /## Notes/u);
+
+  const badJson = await runCli(["amend", id, "-"], { ...runtime, readStdin: async () => "not json" });
+  assert.equal(badJson.exit, 64);
+  const emptyArray = await runCli(["amend", id, "-"], { ...runtime, readStdin: async () => "[]" });
+  assert.equal(emptyArray.exit, 64);
+
+  const reformatOnly = await runCli(["amend", id, "--old", "~~~\napp/**\n~~~", "--new", "- app/**"], runtime);
+  assert.equal(reformatOnly.exit, 0, reformatOnly.stderr);
+  assert.match(reformatOnly.stdout, /changed document/u);
 });

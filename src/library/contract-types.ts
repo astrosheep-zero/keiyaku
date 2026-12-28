@@ -111,10 +111,15 @@ export type KeisOptions = Readonly<{
   settings?: Settings;
 }>;
 
+export type AmendEdit = Readonly<{
+  old: string;
+  new: string;
+}>;
+
 export type AmendInput = Readonly<{
   /** Explicit existing branch or active Contract; omission retains the target. */
   target?: string;
-  edits?: string;
+  edits?: readonly AmendEdit[];
   after?: readonly ContractId[];
   gates?: readonly string[];
 }>;

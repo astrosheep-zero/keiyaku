@@ -69,6 +69,14 @@ test("call previews separate requested mode from the subject", () => {
   const debt = renderKeiyakuCall("debt.add", { title: "Fix flaky cleanup" }, plainTheme).render(100);
   assert.match(debt[0] ?? "", /keiyaku debt\.add/u);
   assert.match(debt[0] ?? "", /Fix flaky cleanup/u);
+
+  const amend = renderKeiyakuCall(
+    "amend",
+    { selector: "kei/feat/1234", edits: [{ old: "a", new: "b" }, { old: "c", new: "d" }], target: "main" },
+    plainTheme,
+  ).render(100);
+  assert.match(amend[0] ?? "", /keiyaku amend/u);
+  assert.match(amend[0] ?? "", /2 edits · -> main/u);
 });
 
 test("direct renders share the native wait receipt without upgrading a changed or abandoned Contract to done", () => {

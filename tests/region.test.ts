@@ -112,8 +112,8 @@ test("Region refuses foreign block kinds by name", () => {
 test("contract decoding and amendment share Region validation", () => {
   const current = decodeContractDocument(contract("src/**"));
   assert.deepEqual(decodeContractDocument(contract("src/**", "txt")).region, ["src/**"]);
-  const amendment = prepareAmendDocument("## Replace: Region\n~~~txt\ntests/**\n~~~")(current);
-  assert.deepEqual(decodeContractDocument(amendment.document).region, ["tests/**"]);
+  const amendment = prepareAmendDocument([{ old: "src/**", new: "tests/**" }])(current);
+  assert.deepEqual(amendment.document.region, ["tests/**"]);
   assert.deepEqual([...amendment.changedSections], ["region"]);
   assert.throws(
     () => decodeContractDocument(contract("src/**file")),
@@ -123,7 +123,7 @@ test("contract decoding and amendment share Region validation", () => {
       error.message.includes("Region pattern 'src/**file' may use ** only as a complete segment"),
   );
   assert.throws(
-    () => prepareAmendDocument("## Replace: Region\n~~~\nsrc/**file\n~~~")(current),
+    () => prepareAmendDocument([{ old: "src/**", new: "src/**file" }])(current),
     (error: unknown) =>
       error instanceof KeiyakuError &&
       error.category === "invalid-input" &&

@@ -241,6 +241,10 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
   } else if (verb === "fork") {
     if (asString(input.at)) subParts.push(`at ${asString(input.at)}`);
     if (input.bare === true) subParts.push("bare");
+  } else if (verb === "amend") {
+    if (Array.isArray(input.edits) && input.edits.length > 0)
+      subParts.push(`${input.edits.length} edit${input.edits.length === 1 ? "" : "s"}`);
+    if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
   } else if (verb === "verify") {
     if (typeof input.index === "number") subParts.push(`check #${input.index}`);
     if (input.includeDirty === true) subParts.push("include dirty");
@@ -258,10 +262,23 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     if (input.mine === true) subParts.push("mine");
   }
 
+  const amendPreview = verb === "amend" && Array.isArray(input.edits)
+    ? input.edits
+        .map((entry) => {
+          const item = asRecord(entry);
+          return typeof item?.old === "string" && typeof item?.new === "string"
+            ? `- ${item.old}\n+ ${item.new}`
+            : undefined;
+        })
+        .filter((line): line is string => line !== undefined)
+        .join("\n\n") || undefined
+    : undefined;
   const prompt =
     verb === "spawn" || verb === "tell"
       ? asString(input.prompt)
-      : verb === "report"
+      : verb === "amend"
+        ? amendPreview
+        : verb === "report"
         ? asString(input.text)
         : verb === "review"
           ? asString(input.summary)

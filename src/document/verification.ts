@@ -22,7 +22,7 @@ function* nestedBlocks(nodes: readonly MarkdownBlockNode[]): Generator<MarkdownB
   }
 }
 
-export function renderVerificationFence(declaration: VerificationDeclaration): string {
+function renderVerificationFence(declaration: VerificationDeclaration): string {
   const marker = (["`", "~"] as const)
     .map((delimiter) => ({
       delimiter,

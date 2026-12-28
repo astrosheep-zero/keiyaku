@@ -8,13 +8,22 @@ import { canonicalDebtId, type DebtId } from "../debt/identity.js";
 import type { DocumentDerivation } from "../protocol/operations.js";
 import { gateRequirements, prepareVerificationDeclaration } from "../verification/declaration.js";
 
+export const amendEditSchema = z
+  .strictObject({
+    old: z.string().min(1, "edit old string must be nonempty"),
+    new: z.string(),
+  })
+  .readonly();
+
+export const amendEditsSchema = z.array(amendEditSchema).min(1, "edits must contain at least one edit").readonly();
+
 /** Every amendment field is optional; naming none requests an unchanged, fact-free amendment. */
 export const amendInputSchema = z.strictObject({
   target: z
     .string()
     .refine((value) => value.trim() !== "", "target must be nonblank")
     .exactOptional(),
-  edits: z.string().exactOptional(),
+  edits: amendEditsSchema.exactOptional(),
   after: z.array(z.string()).readonly().exactOptional(),
   gates: z.array(z.string()).readonly().exactOptional(),
 });

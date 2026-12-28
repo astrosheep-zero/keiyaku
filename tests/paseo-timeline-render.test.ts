@@ -207,6 +207,26 @@ test("keiyakuToolTimelineTransformer projects structuredContent, streaming calls
   assert.ok(bindCard.badges.some((b) => b.label === "→ main"));
   assert.match(bindCard.prompt ?? "", /^# Clarify Model Tool Descriptions/u);
   assert.equal(bindCard.body, "✓ bound kei/sample-d386 -> main");
+
+  const amendCard = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "call-4b",
+      name: "keiyaku_amend",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "kei/sample-d386", edits: [{ old: "old line", new: "new line" }], target: "refs/heads/main" },
+        output: "✓ amended  kei/sample-d386 · changed objective",
+      },
+    },
+    "complete",
+  );
+  assert.ok(amendCard);
+  assert.equal(amendCard.target, "kei/sample-d386");
+  assert.equal(amendCard.subtitle, "1 edit · → main");
+  assert.equal(amendCard.prompt, "- old line\n+ new line");
 });
 
 test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text, and extracts errors", () => {

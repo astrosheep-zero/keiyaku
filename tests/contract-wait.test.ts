@@ -26,8 +26,8 @@ async function fixture() {
 let shared: Promise<Awaited<ReturnType<typeof fixture>>> | undefined;
 const sharedFixture = () => (shared ??= fixture());
 
-async function amend(handle: Kei, objective: string) {
-  accepted(await handle.amend({ edits: `## Replace: Objective\n\n${objective}\n` }));
+async function amend(handle: Kei, old: string, objective: string) {
+  accepted(await handle.amend({ edits: [{ old, new: objective }] }));
 }
 
 const changed = (result: ContractWaitResult): boolean[] => result.contracts.map((member) => member.changed === true);
@@ -43,10 +43,10 @@ test("Contract waits witness their own journal changes and preserve plural progr
       timeoutMs: 10_000,
     });
     await barrier.reads();
-    await amend(first.handle, "First observed change.");
+    await amend(first.handle, "Keep the CLI from owning a second lifecycle.", "First observed change.");
     barrier.reset();
     await barrier.reads(2);
-    await amend(second.handle, "Second observed change.");
+    await amend(second.handle, "Keep the CLI from owning a second lifecycle.", "Second observed change.");
     const result = await pending;
     assert.equal(result.kind, "contract");
     assert.equal(result.reason, "changed");
@@ -78,7 +78,7 @@ test("Contract waits witness their own journal changes and preserve plural progr
       );
       try {
         await observed(baseline, pending);
-        await amend(first.handle, "Another observed change.");
+        await amend(first.handle, "First observed change.", "Another observed change.");
         await observed(epoch(), pending);
         clock.expire();
         return await pending;

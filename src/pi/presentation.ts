@@ -79,6 +79,13 @@ function callQualifier(verb: string, args: Record<string, unknown> | undefined):
         asString(args.at) ? `@${asString(args.at)}` : undefined,
         args.bare === true ? "bare" : undefined,
       ]);
+    case "amend":
+      return joinParts([
+        Array.isArray(args.edits) && args.edits.length > 0
+          ? `${args.edits.length} edit${args.edits.length === 1 ? "" : "s"}`
+          : undefined,
+        asString(args.target) ? `-> ${asString(args.target)}` : undefined,
+      ]);
     case "review":
       return joinParts([
         asString(args.verdict),

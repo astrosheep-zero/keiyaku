@@ -37,7 +37,12 @@ async function fixture(t: TestContext) {
     assert.equal((await finishBodyIfIdle(worker.allocated.paths, { sequence: worker.body.sequence, at: AT })).kind, "finished");
     worker.holder.release();
   };
-  const amend = async () => accepted(await bound.kei.amend({ edits: "## Replace: Objective\n\nWitness this journal change.\n" }));
+  const amend = async () =>
+    accepted(
+      await bound.kei.amend({
+        edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Witness this journal change." }],
+      }),
+    );
   return { repository, world, repo, environment, bound, worker, facet, finish, amend };
 }
 

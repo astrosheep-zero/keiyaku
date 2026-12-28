@@ -1,7 +1,6 @@
 /** @architectureCompositionRoot */
 import { renderContractGuidance } from "../contract-guidance.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
-import { normalizeTitle } from "../markdown/query.js";
 import { observeDispatchesAt, type Dispatch } from "../dispatch/index.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
 import {
@@ -243,16 +242,8 @@ export class Kei {
               deriveAmendment: (source: ContractTerms) => {
                 const current = persistedDocument(source.document.bytes);
                 const amendment = amendmentPlan === undefined ? undefined : validated(() => amendmentPlan(current));
-                const amended =
-                  amendment === undefined ? current : validated(() => decodeContractDocument(amendment.document));
-                changedSections =
-                  amendment === undefined
-                    ? undefined
-                    : new Set(
-                        [...amendment.changedSections].filter(
-                          (section) => sectionValue(current, section) !== sectionValue(amended, section),
-                        ),
-                      );
+                const amended = amendment === undefined ? current : amendment.document;
+                changedSections = amendment?.changedSections;
                 amendedRegion = changedSections?.has("region") ? amended.region : undefined;
                 const terms = contractTerms(amended, gates ?? source.gates, prerequisites ?? source.after);
                 return { terms, verification: documentDerivation(amended).verification };
@@ -784,21 +775,6 @@ function changedAmendTerms(before: ContractState["terms"], after: ContractState[
       ? []
       : ["after"]),
   ];
-}
-
-function sectionValue(document: ReturnType<typeof decodeContractDocument>, section: string): string | undefined {
-  switch (section) {
-    case "context":
-    case "objective":
-    case "design":
-    case "region":
-    case "criteria":
-      return JSON.stringify(document[section]);
-    case "verification":
-      return JSON.stringify([document.verificationBody ?? null, document.verification]);
-    default:
-      return JSON.stringify(document.extensions.find((extension) => normalizeTitle(extension.title) === section));
-  }
 }
 
 function persistedDocument(bytes: string): ReturnType<typeof decodeContractDocument> {

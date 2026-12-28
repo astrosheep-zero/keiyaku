@@ -201,10 +201,12 @@ export const verbs = Object.freeze({
   },
   amend: {
     description:
-      "Edit Contract terms, target, prerequisites or gates; retargeting stales verify while unchanged diff keeps review.",
+      "Edit Contract terms via exact old/new string replacements, or change target, prerequisites, or gates; retargeting stales verify while unchanged diff keeps review.",
     input: amendInputSchema
       .extend({
-        edits: amendInputSchema.shape.edits.describe("Section edits (e.g. ## Replace: Objective)."),
+        edits: amendInputSchema.shape.edits.describe(
+          "Exact substring replacements [{ old, new }] against persisted Contract document bytes (inspect current text with show).",
+        ),
         after: contractIds
           .exactOptional()
           .describe("Replace prerequisites; [] clears. Ready dependents auto-land when prerequisites accept."),

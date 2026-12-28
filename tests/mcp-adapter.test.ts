@@ -336,7 +336,7 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     ["deliver", { showDiff: false }],
     ["deliver", { dryRun: false, showDiff: true }],
     ["deliver", { dryRun: true, extra: true }],
-    ["amend", { edits: "## Context\nChanged\n", actor: "operator" }],
+    ["amend", { edits: [{ old: "old", new: "new" }], actor: "operator" }],
     ["arc", { body: "# Chapter", actor: "operator" }],
     ["review", { verdict: "satisfied", summary: "ok", actor: "operator" }],
     ["abandon", { actor: "operator" }],
@@ -574,7 +574,7 @@ test("MCP carries a terminal-negative verification and a retryable publication",
 
       const amended = await client.callTool({
         name: "amend",
-        arguments: { selector: bound.contractId, edits: document("exit 0") },
+        arguments: { selector: bound.contractId, edits: [{ old: "exit 7", new: "exit 0" }] },
       });
       assert.equal(amended._meta?.["keiyaku/disposition"], "retryable");
       assert.equal(amended.isError, true);

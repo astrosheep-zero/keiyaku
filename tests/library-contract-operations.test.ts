@@ -4,8 +4,6 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { describe } from "node:test";
-import { decodeContractDocument } from "../src/document/decode.js";
-import { renderContractBody } from "../src/document/render.js";
 import { contractId, snapshotId, type ContractId } from "../src/core/facts/types.js";
 import { contractPhysicalName } from "../src/git/identity.js";
 import { GIT_REF, HANDOFF_RECEIPT_REF_NAMESPACE, readBlob, readRef } from "../src/git/repository.js";
@@ -22,27 +20,40 @@ import { document, repositoryWithMain } from "./support/library-verbs.js";
 
 type ContractHandle = Pick<Kei, "state">;
 
-test("bind persists the canonical rendering, so amending one section leaves other bytes untouched", async () => {
+test("bind persists authored bytes verbatim, and old/new amend updates title and sections cleanly", async () => {
   const repository = repositoryWithMain();
   const repo = await cachedRepoAt(repository.path);
   const raw = document().replace(/\n## Objective/u, "\n\n\n## Objective");
   const bound = accepted(await Keis.of(repo).bind({ terms: raw }));
   const before = present(await bound.kei.state()).terms.document.bytes;
-  assert.equal(before, renderContractBody(decodeContractDocument(document())));
-  const amended = accepted(await bound.kei.amend({ edits: "## Replace: Objective\n\nA sharpened objective.\n" }));
-  assert.deepEqual(amended.changes!, ["objective"]);
+  assert.equal(before, raw);
+  const amended = accepted(
+    await bound.kei.amend({
+      edits: [
+        { old: "# Library verbs", new: "# Renamed library verbs" },
+        { old: "Keep the CLI from owning a second lifecycle.", new: "A sharpened objective." },
+      ],
+    }),
+  );
+  assert.deepEqual(amended.changes!, ["title", "objective"]);
   const after = present(await bound.kei.state()).terms.document.bytes;
+  assert.match(after, /^# Renamed library verbs\n/u);
   const start = before.indexOf("## Objective");
   const end = before.indexOf("## Design");
-  assert.equal(after.slice(0, start), before.slice(0, start));
+  assert.equal(after.slice(after.indexOf("## Context"), after.indexOf("## Objective")), before.slice(before.indexOf("## Context"), start));
   assert.equal(after.slice(after.indexOf("## Design")), before.slice(end));
+  const detail = await bound.kei.observe();
+  assert.ok(detail.kind === "contract");
+  assert.equal(detail.title, "Renamed library verbs");
 });
 
 test("amending Verification prose reports a verification change", async () => {
   const repository = repositoryWithMain();
   const terms = `${document().trimEnd()}\n\n## Verification\n\nReference notes only.\n`;
   const bound = accepted(await Keis.of(await cachedRepoAt(repository.path)).bind({ terms, target: null, gates: [] }));
-  const amended = accepted(await bound.kei.amend({ edits: "## Replace: Verification\nChanged reference notes.\n" }));
+  const amended = accepted(
+    await bound.kei.amend({ edits: [{ old: "Reference notes only.", new: "Changed reference notes." }] }),
+  );
   assert.deepEqual(amended.changes, ["verification"]);
   const documentBytes = present(await bound.kei.state()).terms.document.bytes;
   assert.match(documentBytes, /Changed reference notes\./u);

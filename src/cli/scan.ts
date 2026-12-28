@@ -1,7 +1,7 @@
 import { isBlankInput } from "./usage.js";
 
 /** One surface's option table, named the way its refusal text names the surface. */
-export type ScanFlagKind = "boolean" | "value" | "raw-value" | "repeat";
+export type ScanFlagKind = "boolean" | "value" | "raw-value" | "repeat" | "raw-repeat";
 
 export type ScanSpec<Reader extends string = string> = Readonly<{
   /** Names this surface in refusal text: `bind`, `spawn`, `debt add`. */
@@ -48,6 +48,10 @@ function optionValue(
   spec: ScanSpec,
   fail: (message: string) => never,
 ): string {
+  if (kind === "raw-repeat") {
+    if (value === undefined) fail(`${token} requires a value`);
+    return value;
+  }
   if (value === undefined || value.startsWith("--") || refusedValue(kind, value, spec))
     fail(`${token} requires a value`);
   if (kind !== "raw-value" && isBlankInput(value)) fail(`${token} requires a nonblank value`);
@@ -62,13 +66,14 @@ function assignOption(
   fail: (message: string) => never,
 ): number {
   const { token, name, kind, value } = option;
-  if (flags[name] !== undefined && kind !== "repeat") fail(`duplicate option: ${token}`);
+  const repeatable = kind === "repeat" || kind === "raw-repeat";
+  if (flags[name] !== undefined && !repeatable) fail(`duplicate option: ${token}`);
   if (kind === "boolean") {
     flags[name] = true;
     return 0;
   }
   const admitted = optionValue(token, value, kind, spec, fail);
-  flags[name] = kind === "repeat" ? [...(Array.isArray(flags[name]) ? flags[name] : []), admitted] : admitted;
+  flags[name] = repeatable ? [...(Array.isArray(flags[name]) ? flags[name] : []), admitted] : admitted;
   return 1;
 }
 

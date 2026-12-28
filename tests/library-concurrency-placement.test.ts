@@ -12,7 +12,7 @@ function crossProcessAmend(
   input: Readonly<{
     repository: string;
     contractId: string;
-    markdown: string;
+    edits: readonly { old: string; new: string }[];
     source?: unknown;
     waitForRelease?: boolean;
   }>,
@@ -33,8 +33,8 @@ function crossProcessAmend(
     "const contractId = process.env.KEIYAKU_CONTRACT;",
     "const sourceTerms = process.env.KEIYAKU_SOURCE === undefined ? undefined : JSON.parse(process.env.KEIYAKU_SOURCE);",
     "const intent = sourceTerms === undefined ? undefined : (() => {",
-    "  const amended = prepareAmendDocument(process.env.KEIYAKU_MARKDOWN)(decodeContractDocument(sourceTerms.document.bytes));",
-    "  const document = decodeContractDocument(amended.document);",
+    "  const amended = prepareAmendDocument(JSON.parse(process.env.KEIYAKU_EDITS))(decodeContractDocument(sourceTerms.document.bytes));",
+    "  const document = amended.document;",
     "  const terms = contractTerms(document, sourceTerms.gates, sourceTerms.after);",
     "  return { source: sourceTerms, deriveAmendment: () => ({ terms, verification: documentDerivation(document).verification }) };",
     "})();",
@@ -43,7 +43,7 @@ function crossProcessAmend(
     "try {",
     "  if (intent === undefined) {",
     "    const contract = await Keis.of(await Repo.at(process.env.KEIYAKU_REPOSITORY)).kei(contractId);",
-    "    await contract.amend({ edits: process.env.KEIYAKU_MARKDOWN });",
+    "    await contract.amend({ edits: JSON.parse(process.env.KEIYAKU_EDITS) });",
     "    process.stdout.write('accepted\\n');",
     "  } else {",
     "    const outcome = await withGitDecodeChannel(capability, (channel) => amendOperation({ scope: capability, channel, contractId, ...intent }));",
@@ -68,7 +68,7 @@ function crossProcessAmend(
         KEIYAKU_INPUT_MODULE: new URL("../src/library/input.js", import.meta.url).href,
         KEIYAKU_REPOSITORY: input.repository,
         KEIYAKU_CONTRACT: input.contractId,
-        KEIYAKU_MARKDOWN: input.markdown,
+        KEIYAKU_EDITS: JSON.stringify(input.edits),
         KEIYAKU_WAIT_FOR_RELEASE: input.waitForRelease === true ? "1" : "0",
         ...(input.source === undefined ? {} : { KEIYAKU_SOURCE: JSON.stringify(input.source) }),
       },
@@ -146,13 +146,13 @@ test("same-Contract cross-process amends refuse the retired source after a fresh
     crossProcessAmend({
       repository: repository.path,
       contractId: present(await contract.state()).id,
-      markdown: "## Replace: Context\nfirst source terms\n",
+      edits: [{ old: "Exercise the public domain objects.", new: "first source terms" }],
       source,
     }),
     crossProcessAmend({
       repository: repository.path,
       contractId: present(await contract.state()).id,
-      markdown: "## Replace: Objective\nsecond source terms\n",
+      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "second source terms" }],
       source,
     }),
   ];

@@ -216,10 +216,29 @@ test("bind and amend retain complete after snapshots and mixed gate selectors", 
     command: {
       name: "amend",
       input: { selector: "kei/example", after: [] },
-      acquire: { markdown: true },
+      acquire: { edits: true },
       output: "text",
     },
   });
+  assert.deepEqual(
+    parseArgv(["amend", "kei/example", "--old", "--old-text", "--new", "", "--old", "before", "--new", "-"]),
+    {
+      command: {
+        name: "amend",
+        input: {
+          selector: "kei/example",
+          edits: [
+            { old: "--old-text", new: "" },
+            { old: "before", new: "-" },
+          ],
+        },
+        output: "text",
+      },
+    },
+  );
+  assert.throws(() => parseArgv(["amend", "kei/example", "--old", "a"]), /must be paired/u);
+  assert.throws(() => parseArgv(["amend", "kei/example", "--old", "", "--new", "b"]), /nonempty/u);
+  assert.throws(() => parseArgv(["amend", "kei/example", "--old", "a", "--new", "b", "-"]), /cannot be combined/u);
   assert.deepEqual(parseArgv(["amend", "kei/example", "--after", "kei/one"]), {
     command: { name: "amend", input: { selector: "kei/example", after: ["kei/one"] }, output: "text" },
   });

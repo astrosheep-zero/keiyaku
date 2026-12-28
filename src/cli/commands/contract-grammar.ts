@@ -73,24 +73,36 @@ function parseBind(parts: ContractTokens): VerbRequest<"bind"> | Extract<Pending
   };
 }
 
+function repeatedFlag(flags: ContractTokens["flags"], name: string): readonly string[] {
+  const value = flags[name];
+  if (value === undefined || value === true) return [];
+  return typeof value === "string" ? [value] : value;
+}
+
 function parseAmend(parts: ContractTokens): CliRequest {
   const selector = parts.positionals[0];
-  const after =
-    parts.flags.after === undefined ? [] : Array.isArray(parts.flags.after) ? parts.flags.after : [parts.flags.after];
+  const olds = repeatedFlag(parts.flags, "old");
+  const news = repeatedFlag(parts.flags, "new");
+  if (parts.stdin && (olds.length > 0 || news.length > 0))
+    refuse("amend", "stdin '-' cannot be combined with --old or --new");
+  if (olds.length !== news.length) refuse("amend", "--old and --new must be paired");
+  if (olds.some((item) => item.length === 0)) refuse("amend", "--old requires a nonempty value");
+  const edits = olds.length === 0 ? undefined : olds.map((old, index) => ({ old, new: news[index]! }));
+  const after = repeatedFlag(parts.flags, "after");
   if (parts.flags["clear-after"] === true && after.length > 0)
     refuse("amend", "--clear-after and --after are mutually exclusive");
   const gates = parseGateNames(parts, "amend");
   const target = optionalFlag(parts.flags, "target");
   // Omitted fields stay omitted: only an explicit empty selection clears anything.
-  const input = {
+  const base = {
     ...(selector === undefined ? {} : { selector }),
     ...(parts.flags["clear-after"] === true ? { after: [] } : parts.flags.after === undefined ? {} : { after }),
     ...(gates === undefined ? {} : { gates }),
     ...(target === undefined ? {} : { target }),
   };
   return parts.stdin
-    ? { name: "amend", input, acquire: { markdown: true }, output: parts.output }
-    : { name: "amend", input, output: parts.output };
+    ? { name: "amend", input: base, acquire: { edits: true }, output: parts.output }
+    : { name: "amend", input: { ...base, ...(edits === undefined ? {} : { edits }) }, output: parts.output };
 }
 
 function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {

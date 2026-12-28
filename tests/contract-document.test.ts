@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareAmendDocument } from "../src/document/amend.js";
 import { decodeContractDocument } from "../src/document/decode.js";
-import { decodeCanonicalContractDocument, renderContractBody } from "../src/document/render.js";
 import { KeiyakuError } from "../src/errors.js";
 
 function withSections(criteria: string, verification?: string): string {
@@ -67,16 +66,14 @@ test("contract Markdown still reports the first structural failure and admits pr
   assert.equal(repaired.verificationBody?.trim(), "prose instead of a fence");
 });
 
-test("Criteria accepts prose, bullets, and H3 headings and preserves authored bytes", () => {
+test("Criteria accepts prose, bullets, and H3 headings and preserves authored bytes verbatim", () => {
   const source = withSections(
     "Lead prose.\n\n- bullet one\n- bullet two\n\n### Detail\nkept\r\n> quoted ## header\r\n#### Nested\r\n",
   );
   const body = decodeContractDocument(source);
+  assert.equal(body.document.bytes, source);
   assert.ok(body.criteria.startsWith("Lead prose."));
   assert.match(body.criteria, /Lead prose\.\n\n- bullet one\n- bullet two\n\n### Detail\nkept\r\n/u);
-  const rendered = renderContractBody(body);
-  assert.match(rendered, /## Criteria\n\nLead prose\.\n\n- bullet one\n- bullet two\n\n### Detail\nkept\r\n/u);
-  assert.equal(decodeCanonicalContractDocument(rendered).document.bytes, rendered);
   assert.throws(() => decodeContractDocument(withSections("  \r\n")), {
     name: "KeiyakuError",
     category: "invalid-input",
@@ -84,7 +81,7 @@ test("Criteria accepts prose, bullets, and H3 headings and preserves authored by
   });
 });
 
-test("Verification preserves reference prose and non-executor fences while canonicalizing executor fences", () => {
+test("Verification preserves reference prose and non-executor fences while decoding executor declarations", () => {
   const source = withSections(
     "### Done\nshipped",
     [
@@ -102,16 +99,12 @@ test("Verification preserves reference prose and non-executor fences while canon
     ].join("\n"),
   );
   const body = decodeContractDocument(source);
+  assert.equal(body.document.bytes, source);
   assert.deepEqual(body.verification, [{ executor: "bash", script: "echo ok", timeoutMs: 300_000 }]);
   assert.match(body.verificationBody ?? "", /Run only on request\./u);
   assert.match(body.verificationBody ?? "", /~~~json\n\{"note":true\}\n~~~/u);
   assert.match(body.verificationBody ?? "", /```bash timeout=5m\necho ok\n```/u);
   assert.match(body.verificationBody ?? "", /Trailing note\./u);
-
-  const rendered = renderContractBody(body);
-  const canonical = decodeCanonicalContractDocument(rendered);
-  assert.equal(canonical.document.bytes, rendered);
-  assert.equal(decodeCanonicalContractDocument(canonical.document.bytes).document.bytes, rendered);
 });
 
 test("reference-only Verification decodes without declarations and blank Verification is refused", () => {
@@ -148,37 +141,31 @@ test("malformed and unclosed executor fences are refused", () => {
   );
 });
 
-test("Criteria amendments use the prose path while Verification amendments stay fenced and timed", () => {
-  const current = decodeContractDocument(renderContractBody(decodeContractDocument(withSections("### Old\nold"))));
-  const replaced = decodeContractDocument(
-    prepareAmendDocument("## Replace: Criteria\n- replaced\n- prose\n\n## Append: Criteria\n- appended\n")(current)
-      .document,
-  );
+test("Criteria and Verification amendments revalidate through the same document decoder", () => {
+  const current = decodeContractDocument(withSections("### Old\nold"));
+  const replaced = prepareAmendDocument([
+    { old: "### Old\nold", new: "- replaced\n- prose\n\n- appended" },
+  ])(current).document;
   assert.equal(replaced.criteria.trim(), "- replaced\n- prose\n\n- appended");
-  assert.throws(() => prepareAmendDocument("## Add: Criteria\n### Extra\nextra\n")(current), {
+  assert.throws(() => prepareAmendDocument([{ old: "### Old\nold", new: "  \n" }])(current), {
     name: "KeiyakuError",
     category: "invalid-input",
-    message: "Add does not support Criteria",
+    message: "contract section 'Criteria' is empty",
   });
-  assert.throws(() => prepareAmendDocument("## Replace: Criteria\n  \n")(current), {
-    name: "KeiyakuError",
-    category: "invalid-input",
-    message: "Criteria operation body must be nonblank",
-  });
-  assert.throws(() => prepareAmendDocument("## Replace: Verification\n  \n")(current), {
-    name: "KeiyakuError",
-    category: "invalid-input",
-    message: "Verification operation body must be nonblank",
-  });
-  const verdict = decodeContractDocument(
-    prepareAmendDocument(
-      "## Replace: Verification\nNotes beside checks.\n\n```bash timeout=5m\ntrue\n```\n\nClosing note.\n",
-    )(current).document,
+  assert.throws(
+    () => prepareAmendDocument([{ old: "### Old\nold", new: "### Old\nold\n\n## Verification\n  \n" }])(current),
+    {
+      name: "KeiyakuError",
+      category: "invalid-input",
+      message: "contract section 'Verification' is empty",
+    },
   );
+  const verdict = prepareAmendDocument([
+    {
+      old: "### Old\nold",
+      new: "### Old\nold\n\n## Verification\nNotes beside checks.\n\n```bash timeout=5m\ntrue\n```\n\nClosing note.",
+    },
+  ])(current).document;
   assert.deepEqual(verdict.verification, [{ executor: "bash", script: "true", timeoutMs: 300_000 }]);
   assert.match(verdict.verificationBody ?? "", /Notes beside checks\./u);
-  assert.equal(
-    decodeCanonicalContractDocument(renderContractBody(verdict)).document.bytes,
-    renderContractBody(verdict),
-  );
 });

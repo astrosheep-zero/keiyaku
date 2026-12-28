@@ -1,5 +1,5 @@
 /** @architectureCompositionRoot */
-import { decodeCanonicalContractDocument } from "../document/render.js";
+import { decodeContractDocument } from "../document/decode.js";
 import type { DecodedContractDocument } from "../document/types.js";
 import { targetName, type ContractId } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
@@ -163,5 +163,5 @@ async function markdownBind(
 
 /** Decode caller Markdown once at the library edge, before any Repo observation. */
 export function prepareContractTerms(markdown: string): DecodedContractDocument {
-  return decodeCanonicalContractDocument(markdown, { requireTimeout: true });
+  return decodeContractDocument(markdown, { requireTimeout: true });
 }

@@ -121,7 +121,7 @@ export type VerbRequest<K extends VerbName = VerbName> = {
 type DocumentBind = Extract<VerbInput<"bind">, { terms: string }>;
 type Acquisitions = {
   bind: { input: Omit<DocumentBind, "terms">; acquire: { markdown: true } };
-  amend: { input: Omit<VerbInput<"amend">, "edits">; acquire: { markdown: true } };
+  amend: { input: Omit<VerbInput<"amend">, "edits">; acquire: { edits: true } };
   arc: { input: Omit<VerbInput<"arc">, "body">; acquire: { markdown: true } };
   review: { input: Omit<VerbInput<"review">, "summary">; acquire: { summary: true } };
   spawn: {

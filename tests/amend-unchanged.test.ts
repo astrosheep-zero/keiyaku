@@ -33,7 +33,11 @@ test("empty amendments admit no fact; only explicit empties clear prerequisites 
   assert.deepEqual(after.terms.after, [prerequisite.contractId]);
   assert.deepEqual(after.terms.gates, ["reviewed"]);
 
-  accepted(await bound.kei.amend({ edits: "## Replace: Objective\n\nA sharpened objective.\n" }));
+  accepted(
+    await bound.kei.amend({
+      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "A sharpened objective." }],
+    }),
+  );
   const documented = await stateOf(repository, bound.contractId);
   assert.deepEqual(documented.terms.after, [prerequisite.contractId]);
   assert.deepEqual(documented.terms.gates, ["reviewed"]);

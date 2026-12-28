@@ -1,7 +1,6 @@
 import { isKeiyakuError } from "../errors.js";
 import { randomBytes } from "node:crypto";
 import { decodeContractDocument } from "../document/decode.js";
-import { decodeCanonicalContractDocument } from "../document/render.js";
 import { contractIdFromSegment, type ContractId } from "../core/facts/types.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { mintIdentitySegment } from "../identity/mint.js";
@@ -144,7 +143,7 @@ export async function admitForkBind(
     /^\s*#\s*[^\r\n]*(?:\r?\n|$)/u,
     `# Fork · ${sourceDocument.title}${sourceDocument.document.bytes.includes("\r\n") ? "\r\n" : "\n"}`,
   );
-  const document = decodeCanonicalContractDocument(markdown, { requireTimeout: true });
+  const document = decodeContractDocument(markdown, { requireTimeout: true });
   const terms = contractTerms(document, source.terms.gates, source.terms.after);
   const admission = await attemptCandidates({
     scope: input.scope,

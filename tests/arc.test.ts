@@ -1,14 +1,12 @@
 import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderContractBody } from "../src/document/render.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { renderContractGuidance } from "../src/contract-guidance.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
 import { foldJournal } from "../src/core/facts/fold.js";
 import { contractId, entryUlid, snapshotId, type ContractId, type JournalEntry } from "../src/core/facts/types.js";
-import type { ContractBody } from "../src/document/types.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { decideArc } from "../src/core/verbs/arc.js";
 import { cliJson } from "./support/cli-fixtures.js";
@@ -17,16 +15,6 @@ import { repositoryWithMain } from "./support/library-verbs.js";
 
 const id = contractId("kei/arc-test");
 const initial = snapshotId("a".repeat(40));
-const body: ContractBody = {
-  title: "Arc Test",
-  context: "context",
-  objective: "objective",
-  design: "design",
-  region: ["src/**"],
-  criteria: "criterion",
-  verification: [],
-  extensions: [],
-};
 
 function entry<K extends JournalEntry["kind"]>(
   kind: K,
@@ -44,7 +32,7 @@ function entry<K extends JournalEntry["kind"]>(
 }
 
 function bind(suffix = "AA") {
-  const document = decodeContractDocument(contractDocument(body.title));
+  const document = decodeContractDocument(contractDocument("Arc Test"));
   return entry(
     "bind",
     {
@@ -173,13 +161,11 @@ test("stored old-shape arc bytes normalize at decode and render as one chapter b
   if (legacy?.kind !== "arc") throw new Error("missing legacy arc");
   const current = foldJournal(id, [bind(), legacy]);
   const guidance = renderContractGuidance(current);
-  const rendered = renderContractBody(body, current.currentArc?.data);
   const history = renderContractHistory(
     { kind: "contract-exact", contractId: id, event: { kind: "arc", id: "2", at: legacy.at, chapter: legacy.data.seq, title: legacy.data.title, body: legacy.data.body } },
   );
   for (const text of [
     guidance.slice(guidance.indexOf("## Arc")),
-    rendered.slice(rendered.indexOf("## Arc")),
     history,
   ]) {
     assert.match(text, /Objective 1[\s\S]*Brief 1/);

@@ -49,7 +49,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   const original = present(await bound.kei.state()).terms.document.bytes;
   accepted(
     await bound.kei.amend({
-      edits: "## Replace: Objective\n\nThe amended objective.\n",
+      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "The amended objective." }],
       after: [parent.contractId],
       target: parent.contractId,
     }),
@@ -139,7 +139,11 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   const raw = repositoryWithMain();
   const contracts = Keis.of(await Repo.at(raw.path));
   const bound = accepted(await contracts.bind({ terms: document(), target: null }));
-  accepted(await bound.kei.amend({ edits: "## Replace: Objective\n\nRetained amended objective.\n" }));
+  accepted(
+    await bound.kei.amend({
+      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Retained amended objective." }],
+    }),
+  );
   accepted(await bound.kei.arc({ body: "# Retained chapter\n\nExact journal narrative.\n" }));
   const git = await repositoryAt(raw.path);
   const member = parseAkumaId("aku/worker/00000001").id;

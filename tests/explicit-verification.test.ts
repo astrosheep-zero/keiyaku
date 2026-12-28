@@ -116,7 +116,11 @@ test("distinct admitted snapshots survive GC and repair through exact delivery a
   for (const snapshot of expected) assert.equal(repository.run(["cat-file", "-t", snapshot]).trim(), "commit");
 
   repository.run(["-C", worktree, "reset", "--hard", head]);
-  accepted(await contract.amend({ edits: "## Replace: Objective\n\nSame candidate with revised author intent.\n" }));
+  accepted(
+    await contract.amend({
+      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Same candidate with revised author intent." }],
+    }),
+  );
   const delivered = accepted(await contract.deliver());
   assert.equal(delivered.integration, first.snapshot);
   assert.ok((delivered.placement?.placed === false && delivered.placement.reason === "gates-unsatisfied"));
@@ -609,7 +613,7 @@ test("changed failure testimony admits a new attestation while identical testimo
   writeFileSync(output, "first failure");
   accepted(
     await contract.amend({
-      edits: `## Replace: Verification\n\n\`\`\`bash timeout=1m\ncat '${output}'; exit 1\n\`\`\`\n`,
+      edits: [{ old: "```bash timeout=1m\ntrue\n```", new: `\`\`\`bash timeout=1m\ncat '${output}'; exit 1\n\`\`\`` }],
     }),
   );
   accepted(await contract.deliver());
@@ -652,8 +656,12 @@ test("addressed status keeps native Verification evidence as declarations reorde
   const checked = { gate: "verified", current: "unsatisfied" };
   const passedRequirement = { gate: "verified", requirement: pass.requirement, current: passed };
   const failedRequirement = { gate: "verified", requirement: fail.requirement, current: failed };
-  const amend = async (...scripts: string[]) =>
-    accepted(await contract.amend({ edits: `## Replace: Verification\n\n${verificationFences(scripts)}` }));
+  let currentVerification = verificationFences([passing, failing]);
+  const amend = async (...scripts: string[]) => {
+    const nextVerification = verificationFences(scripts);
+    accepted(await contract.amend({ edits: [{ old: currentVerification, new: nextVerification }] }));
+    currentVerification = nextVerification;
+  };
   const readDetail = async (checkWire = false) => {
     const detail = await contracts.kei(contract.id).observe();
     if (checkWire) assert.deepEqual(JSON.parse(JSON.stringify(detail)), detail);

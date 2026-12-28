@@ -765,7 +765,7 @@ test("World delivered ages follow the current recorded delivery across reuse, ev
   const reviewed = accepted(await subject.kei.review({ verdict: "satisfied", summary: "Reviewed delivery age" }));
   assert.ok(reviewed.placement?.placed === false);
   assert.equal(present(await subject.kei.state()).delivery?.at, firstDeliveryAt);
-  accepted(await subject.kei.amend({ edits: "## Replace: Objective\n\nRevised objective.\n" }));
+  accepted(await subject.kei.amend({ edits: [{ old: "## Objective\nrender", new: "## Objective\nRevised objective." }] }));
   assert.equal(present(await subject.kei.state()).delivery?.at, firstDeliveryAt);
   assert.equal((await observe()).row?.deliveredAt, firstDeliveryAt);
 

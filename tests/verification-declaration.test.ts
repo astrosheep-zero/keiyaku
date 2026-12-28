@@ -2,29 +2,50 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareAmendDocument } from "../src/document/amend.js";
 import { decodeContractDocument } from "../src/document/decode.js";
-import { renderContractBody } from "../src/document/render.js";
-import type { ContractBody } from "../src/document/types.js";
+import { formatDuration } from "../src/duration.js";
 import { gate } from "../src/core/facts/types.js";
 import { contractTerms, documentDerivation } from "../src/library/input.js";
 import { Keis, Repo } from "../src/index.js";
-import { singletonRequirement, verificationRequirement } from "../src/verification/declaration.js";
+import { singletonRequirement, verificationRequirement, type VerificationDeclaration } from "../src/verification/declaration.js";
 import { accepted, repositoryWithMain } from "./support/library-verbs.js";
+import { contractMarkdown } from "./support/markdown.js";
 
 const first = { executor: "bash", script: "npm run build && npm test", timeoutMs: 600_000 } as const;
 const second = { executor: "bash", script: "npm run test:typecheck", timeoutMs: 300_000 } as const;
-const body: ContractBody = {
-  title: "Independent checks",
-  context: "Run independent checks.",
-  objective: "Retain separate evidence.",
-  design: "Derive identities at the document boundary.",
-  region: ["src/**"],
-  criteria: "### Independent\n\nChecks retain their own evidence.\n",
-  verification: [first, second],
-  extensions: [],
-};
 
-function document(overrides: Partial<ContractBody> = {}) {
-  return decodeContractDocument(renderContractBody({ ...body, ...overrides }));
+function fence(declaration: VerificationDeclaration): string {
+  const timeout = declaration.timeoutMs === undefined ? "" : ` timeout=${formatDuration(declaration.timeoutMs)}`;
+  return `\`\`\`${declaration.executor}${timeout}\n${declaration.script}\n\`\`\``;
+}
+
+function markdown(
+  overrides: Readonly<{
+    title?: string;
+    verification?: readonly VerificationDeclaration[];
+    verificationBody?: string;
+  }> = {},
+): string {
+  const checks = overrides.verification ?? [first, second];
+  const verification =
+    overrides.verificationBody ?? (checks.length === 0 ? undefined : checks.map(fence).join("\n\n"));
+  return `${contractMarkdown(overrides.title ?? "Independent checks", {
+    Context: "Run independent checks.",
+    Objective: "Retain separate evidence.",
+    Design: "Derive identities at the document boundary.",
+    Region: "src/**",
+    Criteria: "### Independent\n\nChecks retain their own evidence.",
+    ...(verification === undefined ? {} : { Verification: verification }),
+  })}\n`;
+}
+
+function document(
+  overrides: Readonly<{
+    title?: string;
+    verification?: readonly VerificationDeclaration[];
+    verificationBody?: string;
+  }> = {},
+) {
+  return decodeContractDocument(markdown(overrides));
 }
 
 test("declaration identity includes only canonical executor, script, and declared deadline", () => {
@@ -53,10 +74,10 @@ test("document requirements preserve independent declarations through reorder, a
     contractTerms(document({ title: "Fork of independent checks" }), selected, []).requirements,
     original.requirements,
   );
-  const amended = prepareAmendDocument(
-    "## Replace: Verification\n```bash timeout=10m\nnpm run build && npm test\n```\n```bash timeout=5m\nnpm run lint\n```\n",
-  )(document());
-  const changed = contractTerms(decodeContractDocument(amended.document), selected, []).requirements.verified!;
+  const amended = prepareAmendDocument([
+    { old: "npm run test:typecheck", new: "npm run lint" },
+  ])(document());
+  const changed = contractTerms(amended.document, selected, []).requirements.verified!;
   assert.equal(changed[0], original.requirements.verified![0]);
   assert.notEqual(changed[1], original.requirements.verified![1]);
   assert.deepEqual(contractTerms(document({ verification: [second] }), selected, []).requirements.verified, [
@@ -66,13 +87,15 @@ test("document requirements preserve independent declarations through reorder, a
 
 test("an unrelated amendment preserves Verification bytes, segment and requirement identities", () => {
   const current = decodeContractDocument(
-    renderContractBody(body).replace("## Verification\n\n", "## Verification\r\n\r\n\r\n"),
+    markdown().replace("## Verification\n", "## Verification\r\n\r\n\r\n"),
   );
-  const result = prepareAmendDocument("## Append: Objective\nKeep earlier evidence.\n")(current);
-  const amended = decodeContractDocument(result.document);
+  const result = prepareAmendDocument([
+    { old: "Retain separate evidence.", new: "Retain separate evidence.\n\nKeep earlier evidence." },
+  ])(current);
+  const amended = result.document;
   const verificationStart = current.document.bytes.indexOf("## Verification");
   assert.equal(
-    result.document.slice(result.document.indexOf("## Verification")),
+    amended.document.bytes.slice(amended.document.bytes.indexOf("## Verification")),
     current.document.bytes.slice(verificationStart),
   );
   assert.notEqual(amended.document.key, current.document.key);
@@ -109,7 +132,7 @@ test("reference-only Verification decodes but prepares no executable declaration
 test("reference-only Verification binds ungated yet refuses the verified gate and explicit verify", async () => {
   const repository = repositoryWithMain();
   const keis = Keis.of(await Repo.at(repository.path));
-  const referenceOnly = renderContractBody({ ...body, verification: [], verificationBody: "Reference notes only.\n" });
+  const referenceOnly = markdown({ verification: [], verificationBody: "Reference notes only.\n" });
   const bound = accepted(await keis.bind({ terms: referenceOnly, target: null, gates: [] }));
   const gated = await keis.bind({ terms: referenceOnly, target: null, gates: ["verified"] });
   assert.ok(gated.kind === "refused");

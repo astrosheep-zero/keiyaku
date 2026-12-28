@@ -101,6 +101,7 @@ export type {
 } from "./library/contract-outcomes.js";
 export type {
   AbandonInput,
+  AmendEdit,
   AmendInput,
   ArcInput,
   BindInput,

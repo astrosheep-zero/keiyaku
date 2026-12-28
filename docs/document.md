@@ -16,9 +16,8 @@ aggregated in a single attempt, and repairing the reported failure exposes the
 next one. A document still needs full validation by its section owners before
 it reaches admission, so no partially valid document is admitted. Extensions
 may carry additional author terms without becoming core vocabulary. Binding
-persists the canonical rendering of the decoded terms rather than the caller's
-literal byte stream: layout-only authorship is normalized at admission and
-never reappears as phantom changes in later amendment diffs.
+persists the author's validated document bytes without reformatting them, so
+subsequent amendments match the authored text directly.
 
 `Region` is planning evidence. It lets callers see likely interaction among
 active Contracts, but grants no filesystem authority, predicts no eventual
@@ -26,13 +25,9 @@ diff, and never rejects concurrent work. A real dependency or an irreconcilable
 interaction is instead an `after` relation owned by [lifecycle.md](lifecycle.md).
 A Region section is mandatory and accepts path patterns written as fenced
 lines, list items, or bare lines; the forms union, blank lines never count, and
-a genuinely foreign block kind is refused as a structural failure.
-Region amendments may replace the intended patterns or incrementally extend them;
-extension preserves first-seen order and removes identical canonical patterns.
-Where Keiyaku writes Region content back, it writes one bare pattern
-per line whatever form the author used. Exact document, Region-pattern, and
-fence grammar belong to leaf help and executable specifications, not this owner
-law.
+a genuinely foreign block kind is refused as a structural failure. Exact
+document, Region-pattern, and fence grammar belong to leaf help and executable
+specifications, not this owner law.
 
 The document boundary reserves machine and guidance sections from author
 extensions. Reserved names cannot silently become structured Contract terms.
@@ -60,16 +55,18 @@ neither parses declarations nor knows their positions.
 
 ## Amendments And Arcs
 
-An amendment is an explicit operation over whole Contract sections. It may
-replace, append to, add, update, or remove the section forms that support that
-meaning; ambiguous or invalid operations are refused. Unlike a bind document,
-whose H1 fixes the Contract's name, an amendment may open with one optional
-title heading that carries no operation meaning; any other content outside its
-operation sections is refused. Untouched source terms retain their identity. An
-amendment never silently retargets its supplied terms to a later document:
-document currency is judged by the lifecycle decision. Explicit destination
-selection is an amendment intent, not a Markdown section operation, and requires
-no document edit; its eligibility belongs to [lifecycle.md](lifecycle.md).
+An amendment edits the current Contract document by applying one or more exact
+substring replacements (`old` to `new`) to the persisted document bytes, then
+revalidating the resulting complete document through the same structural and
+section-owner rules as binding. Each `old` string must be nonempty and match
+uniquely; missing, ambiguous, empty, or no-op replacements are refused. The H1
+title, core sections, optional Verification, and author extensions may all be
+amended through this single mechanism, while reserved headings and broken
+structure remain refused. Untouched sections retain their exact bytes and
+segment identities. An amendment never silently retargets its supplied terms to
+a later document: document currency is judged by the lifecycle decision.
+Explicit destination selection is an amendment intent, not a document edit, and
+requires no document edit; its eligibility belongs to [lifecycle.md](lifecycle.md).
 
 An arc names the current narrative chapter of one active Contract and carries
 an optional freeform body. Earlier admitted chapters remain readable in that

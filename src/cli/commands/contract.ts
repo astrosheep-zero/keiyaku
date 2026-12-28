@@ -1,5 +1,7 @@
 import { isKeiyakuError } from "../../errors.js";
 import { deliveryOwner } from "../../library/keiyaku-attribution.js";
+import { amendEditsSchema } from "../../library/input.js";
+import type { AmendEdit } from "../../library/contract-types.js";
 import { classifyVerb } from "../../library/keiyaku-verbs.js";
 import { renderVerb } from "../render/verbs.js";
 import { resolveInvocationCwd } from "../coordinates.js";
@@ -23,6 +25,22 @@ async function bindDraftReceipt(world: () => Promise<string>, markdown: string) 
   }
 }
 
+function parseAmendEditsJson(bytes: string): readonly AmendEdit[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(bytes);
+  } catch (cause) {
+    throw new CliUsageError(
+      `amend stdin must be a JSON array of {"old":"...","new":"..."} edits: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  }
+  const parsed = amendEditsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new CliUsageError('amend stdin must be a nonempty JSON array of {"old":"...","new":"..."} edits');
+  }
+  return parsed.data;
+}
+
 export async function acquireContractRequest(
   request: Exclude<PendingRequest, { name: "spawn" | "tell" | "report" }>,
   runtime: CliRuntime,
@@ -32,14 +50,18 @@ export async function acquireContractRequest(
     if (isBlankInput(bytes)) throw new CliUsageError("review requires a nonblank summary");
     return { name: request.name, input: { ...request.input, summary: bytes }, output: request.output };
   }
-  if (request.name === "amend" && isBlankInput(bytes))
-    throw new CliUsageError("amend requires a nonblank stdin document");
+  if (request.name === "amend") {
+    if (isBlankInput(bytes)) throw new CliUsageError("amend requires a nonblank JSON edits array on stdin");
+    return {
+      name: request.name,
+      input: { ...request.input, edits: parseAmendEditsJson(bytes) },
+      output: request.output,
+    };
+  }
   if (request.name === "bind") {
     if (isBlankInput(bytes)) throw new CliUsageError("bind requires a nonblank stdin document");
     return { name: request.name, input: { ...request.input, terms: bytes }, output: request.output };
   }
-  if (request.name === "amend")
-    return { name: request.name, input: { ...request.input, edits: bytes }, output: request.output };
   return { name: request.name, input: { ...request.input, body: bytes }, output: request.output };
 }
 

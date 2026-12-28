@@ -16,9 +16,8 @@ import { singletonRequirement } from "../src/verification/declaration.js";
 import { uniqueEntryUlid } from "./support/journal.js";
 import { prepareAmendDocument } from "../src/document/amend.js";
 import { decodeContractDocument } from "../src/document/decode.js";
-import { renderContractBody } from "../src/document/render.js";
 import { KeiyakuError } from "../src/errors.js";
-import type { ContractBody } from "../src/document/types.js";
+import { contractMarkdown } from "./support/markdown.js";
 
 const id = contractId("kei/lifecycle-cycle");
 
@@ -109,36 +108,33 @@ test("malformed journals and folds refuse without inventing status", () => {
   );
 });
 
-const amendmentBody: ContractBody = {
-  title: "Heading cycle",
-  context: "before\n",
-  objective: "objective\n",
-  design: "design\n",
-  region: ["src/**"],
-  criteria: "kept\n",
-  verification: [{ executor: "bash", script: "true" }],
-  extensions: [],
-};
-
 function currentAmendmentDocument() {
-  return decodeContractDocument(renderContractBody(amendmentBody));
+  return decodeContractDocument(
+    contractMarkdown("Heading cycle", {
+      Context: "before",
+      Objective: "objective",
+      Design: "design",
+      Region: "src/**",
+      Criteria: "kept",
+      Verification: "```bash timeout=5m\ntrue\n```",
+    }),
+  );
 }
 
-test("an amendment still refuses every byte outside its H2 operations", () => {
-  const replacement = "## Replace: Objective\nchanged\n";
-  const refusals: ReadonlyArray<readonly [string, string]> = [
-    [`${replacement}\n# Late heading\n`, "amend operations may contain H2 sections only"],
-    [`# One\n\n# Two\n\n${replacement}`, "amend operations may contain H2 sections only"],
-    [`stray prose\n${replacement}`, "amend operations contain bytes outside H2 sections"],
-    [`# Title\nstray prose\n${replacement}`, "amend operations contain bytes outside H2 sections"],
+test("an amendment still refuses structural document violations after replacement", () => {
+  const refusals: ReadonlyArray<readonly [{ old: string; new: string }, string]> = [
+    [{ old: "## Objective\nobjective", new: "## Objective\nchanged\n\n# Late heading" }, "contract document requires exactly one H1 title"],
+    [{ old: "# Heading cycle", new: "# One\n\n# Two" }, "contract document requires exactly one H1 title"],
+    [{ old: "# Heading cycle", new: "stray prose\n# Heading cycle" }, "contract document contains content outside an H1 or H2 section"],
+    [{ old: "# Heading cycle", new: "# Heading cycle\nstray prose" }, "contract title may not contain content before the first H2 section"],
   ];
 
-  for (const [source, diagnostic] of refusals) {
+  for (const [edit, diagnostic] of refusals) {
     assert.throws(
-      () => prepareAmendDocument(source)(currentAmendmentDocument()),
+      () => prepareAmendDocument([edit])(currentAmendmentDocument()),
       (error: unknown) =>
         error instanceof KeiyakuError && error.category === "invalid-input" && error.message === diagnostic,
-      source,
+      edit.new,
     );
   }
 });
