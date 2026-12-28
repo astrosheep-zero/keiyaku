@@ -55,6 +55,23 @@ test("a small World overlay can reach the last wrapped row and return to the fir
   assert.ok(closed);
 });
 
+test("World overlay keeps hanging indent on wrapped rows and separates header and footer", () => {
+  const tui = { terminal: { rows: 20 }, requestRender() {} } as unknown as TUI;
+  const theme = { fg: (_color: string, text: string) => text } as Theme;
+  const lines = [
+    "CONTRACTS  1",
+    "Delivered  1",
+    "  ✗  Browser playthrough · 30m ago",
+    "     kei/browser-d912 · review rejected · awaiting verification #1 · verification #2 failed · needs hud-b711",
+  ];
+  const rendered = boardOverlay(lines, tui, theme, () => {}).render(48);
+  assert.equal(rendered[1], "");
+  assert.equal(rendered.at(-2), "");
+  const idRow = rendered.findIndex((line) => line.includes("kei/browser-d912"));
+  assert.ok(idRow >= 0 && idRow + 1 < rendered.length);
+  assert.ok(rendered[idRow + 1]!.startsWith("      "), "overlay wraps continuation lines with pad + 5-space hanging indent");
+});
+
 test("only TUI starts asynchronous observations; scope and section availability stay honest", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const calls: unknown[] = [];

@@ -153,6 +153,71 @@ function DrawerRow({ row, p, ruled }: { row: KeiyakuRow; p: Palette; ruled: bool
   );
 }
 
+function boardMarkColor(mark: string, p: Palette): string {
+  if (mark === "●" || mark === "✓") return p.success;
+  if (mark === "⧗" || mark === "‖" || mark === "?") return p.warning;
+  if (mark === "✗" || mark === "!") return p.vermilion;
+  return p.faint;
+}
+
+function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
+  const lines = text.replaceAll("\r\n", "\n").split("\n");
+  return (
+    <View style={{ gap: 1 }}>
+      {lines.map((line, index) => {
+        if (line.trim() === "") return <View key={index} style={{ height: 7 }} />;
+        const section = /^(CONTRACTS|AKUMA|DEBTS)(.*)$/u.exec(line);
+        if (section) {
+          const tail = section[2]!;
+          const unavailable = tail.includes("// unavailable");
+          const absent = tail.includes("// absent");
+          return (
+            <Text key={index} selectable style={{ ...p.monoSmall, fontWeight: fontWeights.semibold, color: unavailable ? p.vermilion : absent ? p.faint : p.ink }}>
+              {section[1]}
+              {tail ? <Text style={{ fontWeight: fontWeights.regular, color: unavailable ? p.vermilion : p.muted }}>{tail}</Text> : null}
+            </Text>
+          );
+        }
+        if (/^(?:Delivered|Undelivered)\s+\d+$/u.test(line)) {
+          return (
+            <Text key={index} selectable style={{ ...p.monoSmall, fontWeight: fontWeights.medium, color: p.muted, marginTop: index > 0 && lines[index - 1]?.startsWith("CONTRACTS") ? 2 : 5 }}>
+              {line}
+            </Text>
+          );
+        }
+        if (line === "…" || line === "○ world empty") {
+          return <Text key={index} selectable style={{ ...p.monoSmall, color: p.faint, paddingTop: 2 }}>{line}</Text>;
+        }
+        const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line) ?? /^([●○⧗‖✗×✓?]) (.*)$/u.exec(line);
+        if (row) {
+          const mark = row[1]!;
+          return (
+            <View key={index} style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingLeft: 4, paddingTop: 2.5 }}>
+              <Text style={{ ...p.monoSmall, color: boardMarkColor(mark, p), width: 11, textAlign: "center" }}>{mark}</Text>
+              <Text selectable style={{ ...p.monoSmall, color: p.ink, flex: 1, minWidth: 0 }}>{row[2]}</Text>
+            </View>
+          );
+        }
+        const cont = /^(?: {5}| {2})(.*)$/u.exec(line);
+        if (cont) {
+          const content = cont[1]!;
+          const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
+          const alert = content.trimStart().startsWith("! ");
+          return (
+            <Text key={index} selectable style={{ ...p.monoSmall, color: alert ? p.vermilion : p.muted, paddingLeft: 21 + extra * 5 }}>
+              {content.slice(extra)}
+            </Text>
+          );
+        }
+        if (line.startsWith("! ")) {
+          return <Text key={index} selectable style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 2 }}>{line}</Text>;
+        }
+        return <Text key={index} selectable style={{ ...p.monoSmall, color: p.muted }}>{line}</Text>;
+      })}
+    </View>
+  );
+}
+
 export function KeiyakuToolCard({
   item,
   theme,
@@ -262,17 +327,23 @@ export function KeiyakuToolCard({
         ) : null}
         {hasBody && data.body ? (
           <View style={{ gap: 4 }}>
-            <Text style={{ ...p.monoSmall, color: p.faint }}>Receipt</Text>
+            {data.verb !== "kanshi" ? <Text style={{ ...p.monoSmall, color: p.faint }}>Receipt</Text> : null}
             <InsetScrollBox
-              maxHeight={layout.compact ? 200 : 280}
+              maxHeight={data.verb === "kanshi" ? (layout.compact ? 300 : 440) : (layout.compact ? 200 : 280)}
               backgroundColor={p.insetBg}
               borderColor={p.divider}
               borderRadius={2}
               paddingHorizontal={8}
               paddingVertical={6}
-              horizontal={!useMarkdown}
+              horizontal={!useMarkdown && data.verb !== "kanshi"}
             >
-              {useMarkdown ? <Markdown>{data.body}</Markdown> : <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>}
+              {useMarkdown ? (
+                <Markdown>{data.body}</Markdown>
+              ) : data.verb === "kanshi" ? (
+                <KanshiBoardBody text={data.body} p={p} />
+              ) : (
+                <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>
+              )}
             </InsetScrollBox>
           </View>
         ) : null}

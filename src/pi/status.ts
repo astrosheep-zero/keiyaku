@@ -1,4 +1,4 @@
-import { matchesKey, ScrollView, Text, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
+import { matchesKey, ScrollView, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { callModelTool } from "../mcp/call.js";
 import { isKeiyakuError } from "../errors.js";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
@@ -7,6 +7,7 @@ import { Repo } from "../library/repo.js";
 import { World } from "../world.js";
 import { akumaCallerFromEnvironment } from "../library/keiyaku-identity.js";
 import type { KeiyakuFor } from "../library/keiyaku.js";
+import { formatKanshiLines } from "./presentation.js";
 
 export function boardOverlay(
   lines: readonly string[],
@@ -14,8 +15,21 @@ export function boardOverlay(
   theme: Theme,
   done: () => void,
 ) {
-  const text = lines.join("\n").replaceAll(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/gu, " ");
-  const content = new Text(text, 0, 0);
+  let cachedWidth = -1;
+  let cachedBody: string[] = [];
+  const content = {
+    invalidate() {
+      cachedWidth = -1;
+    },
+    render(width: number): string[] {
+      if (width === cachedWidth) return cachedBody;
+      const pad = width >= 20 ? 1 : 0;
+      const formatted = formatKanshiLines(lines, Math.max(1, width - pad * 2), theme);
+      cachedBody = pad === 0 ? formatted : formatted.map((line) => (line === "" ? "" : ` ${line}`));
+      cachedWidth = width;
+      return cachedBody;
+    },
+  };
   const view = new ScrollView(content, { scrollbar: "hidden" });
   return {
     invalidate: () => content.invalidate(),
@@ -30,16 +44,20 @@ export function boardOverlay(
     },
     render(width: number): string[] {
       const body = content.render(width);
-      const height = Math.max(1, tui.terminal.rows - 4);
+      const height = Math.max(1, tui.terminal.rows - 6);
       view.updateLayout(body.length, height, () => tui.requestRender());
       const start = view.scrollTop;
       const visible = body.slice(start, start + height);
       const position = body.length > height ? `  ${start + 1}-${start + visible.length}/${body.length}` : "";
       const hint = position ? "q close · up/down · pgup/pgdn · home/end" : "q close";
+      const pad = width >= 20 ? " " : "";
+      const inner = Math.max(1, width - pad.length * 2);
       return [
-        theme.fg("accent", truncateToWidth(`Keiyaku · World${position}`, width)),
+        `${pad}${theme.fg("accent", truncateToWidth(`Keiyaku · World${position}`, inner))}`,
+        "",
         ...visible,
-        theme.fg("muted", truncateToWidth(hint, width)),
+        "",
+        `${pad}${theme.fg("muted", truncateToWidth(hint, inner))}`,
       ];
     },
   };

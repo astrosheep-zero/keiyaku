@@ -19,7 +19,15 @@ import {
   targetFacts,
   unmetRequirementPhrase,
 } from "./contract-observation.js";
-import { ageText, DEFAULT_CLI_COLUMNS, previewLines, safeText, type TextRenderContext } from "./terminal.js";
+import {
+  agoText,
+  BOARD_ROW_INDENT,
+  boardRowPrefix,
+  DEFAULT_CLI_COLUMNS,
+  previewLines,
+  safeText,
+  type TextRenderContext,
+} from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
 import { contractBoardMark } from "./marks.js";
 import { debtRowLines } from "./debt.js";
@@ -84,7 +92,7 @@ function unavailableBoardBlock(label: string, section: Unavailable, warnings: re
   if (section.kind === "absent") return [`${label} // absent`, ...warnings];
   const diagnostic =
     section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
-  return [`${label} // unavailable`, "", `! ${safeText(diagnostic)}`, ...warnings];
+  return [`${label} // unavailable`, `! ${safeText(diagnostic)}`, ...warnings];
 }
 
 function boardBlock<Row>(
@@ -99,7 +107,7 @@ function boardBlock<Row>(
     section.skipped === undefined ? [] : [`! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
   return rows.length === 0 && section.more === undefined && skipped.length === 0 && warnings.length === 0
     ? []
-    : [label, "", ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
+    : [label, ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
 }
 
 type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
@@ -139,12 +147,11 @@ function contractBoardRowLines(
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const age = row.delivered && row.deliveredAt !== undefined ? ageText(row.deliveredAt, observedAt) : undefined;
-  const ageSuffix = age === undefined ? "" : age === "now" ? " · now" : ` · ${age} ago`;
-  const prefix = `  ${contractBoardMark(row, dispatchIncomplete)}  `;
+  const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
+  const ageSuffix = age === undefined ? "" : ` · ${age}`;
   return [
-    `${prefix}${safeText(row.title ?? "title unavailable")}${ageSuffix}`,
-    `${" ".repeat(prefix.length)}${facts.map(safeText).join(" · ")}`,
+    `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete))}${safeText(row.title ?? "title unavailable")}${ageSuffix}`,
+    `${BOARD_ROW_INDENT}${facts.map(safeText).join(" · ")}`,
   ];
 }
 
@@ -167,7 +174,6 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
       count === 0
         ? []
         : [
-            "",
             `${label}  ${count}`,
             ...rows.flatMap((row) =>
               contractBoardRowLines(row, partial || section.dispatchUnavailable === true, observedAt),

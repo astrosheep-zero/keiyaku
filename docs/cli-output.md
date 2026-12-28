@@ -136,8 +136,9 @@ caller-scoped Akuma catalogue names a descendant row's immediate calling
 Akuma when the resolved selected caller is available to the renderer; a direct
 child of that caller needs no such label. When the selected caller is unavailable,
 the label is omitted without another observation or a new result envelope.
-Akuma status, catalogue and World rows show standing audience size and,
-when the delivery Owner is known, whether it belongs. A repeated surveillance
+Akuma status and standalone catalogue rows show standing audience size and,
+when the delivery Owner is known, whether it belongs; World board rows show
+that standing audience only when nonempty. A repeated surveillance
 request states the unchanged membership rather than implying a new change.
 
 Kanshi owns what a composite report means; this chapter owns its terminal
@@ -158,11 +159,14 @@ Debt associations remain in the typed result and addressed presentation, not
 the Contract board text.
 
 The standalone Contract catalogue keeps its own thin projection. World Akuma
-and Debt retain native row order and catalogue aperture. The World Akuma board
-foregrounds the primary alias or complete identity and Turn timing when current
-work is available, followed by observed work and remaining identity and context.
-The supplied Contract association stays visible even for links outside the
-active Contract section. Standalone Akuma roster presentation is unchanged.
+and Debt retain native row order and catalogue aperture, sharing one
+scan-first hierarchy with World Contracts. Each World Akuma row foregrounds its
+primary alias or complete identity alongside Turn timing or lifecycle age and
+settled outcome, followed by observed work or diagnostics and remaining
+identity, association, nonempty audience, and parent context in one consistent
+order without cross-row column padding. The supplied Contract association stays
+visible even for links outside the active Contract section. Standalone Akuma
+roster presentation is unchanged.
 Availability and bounded omissions remain visible independently. Alias failure is stated once
 for the section, not for each member; addressed status retains local Alias
 evidence. A present empty section omits its header unless it carries a

@@ -97,7 +97,7 @@ export function currentWorkLines(work: CurrentWork): readonly string[] {
 }
 
 /** Keep fact boundaries and copyable coordinates intact in narrow observations. */
-export function akumaFactLines(head: string, facts: readonly string[], columns: number): string[] {
+function akumaFactLines(head: string, facts: readonly string[], columns: number): string[] {
   const lines: string[] = [];
   let line = head;
   for (const fact of facts) {
@@ -121,7 +121,7 @@ function ago(age: string): string {
   return age === "now" ? age : `${age} ago`;
 }
 
-function turnClocks(timing: AkumaObservation["turnTiming"], now: string): string[] {
+export function turnClocks(timing: AkumaObservation["turnTiming"], now: string): string[] {
   const elapsed = workerAge(timing?.startedAt, now);
   const activity = workerAge(timing?.lastActivityAt ?? undefined, now);
   return [
@@ -134,7 +134,7 @@ function turnClocks(timing: AkumaObservation["turnTiming"], now: string): string
   ];
 }
 
-export function turnScanLines(
+function turnScanLines(
   input: Readonly<{
     mark: string;
     name: string;

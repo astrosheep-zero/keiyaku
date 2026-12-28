@@ -1,4 +1,4 @@
-import type { Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
+import type { Theme, ThemeColor, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import type { describeModelTools } from "../library/model-tools.js";
 
@@ -121,6 +121,100 @@ export function renderKeiyakuCall(
   };
 }
 
+function boardMarkColor(mark: string): ThemeColor {
+  if (mark === "●" || mark === "✓") return "success";
+  if (mark === "⧗" || mark === "‖" || mark === "?") return "warning";
+  if (mark === "✗" || mark === "!") return "error";
+  return "muted";
+}
+
+function wrapBoardSegment(
+  body: string,
+  width: number,
+  prefix: Readonly<{ first: string; rest: string; columns: number }>,
+  paint?: (text: string) => string,
+): string[] {
+  const styled = paint ? paint(body) : body;
+  if (width <= prefix.columns + 6) return wrapTextWithAnsi(`${prefix.first}${styled}`, Math.max(1, width));
+  return wrapTextWithAnsi(body, width - prefix.columns).map(
+    (segment, index) => `${index === 0 ? prefix.first : prefix.rest}${paint ? paint(segment) : segment}`,
+  );
+}
+
+function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
+  const line = clean(raw);
+  if (line === "") return [""];
+  const section = /^(CONTRACTS|AKUMA|DEBTS)(.*)$/u.exec(line);
+  if (section !== null) {
+    const tail = section[2]!;
+    if (tail.includes("// unavailable"))
+      return wrapTextWithAnsi(line, Math.max(1, width)).map((row) => theme.fg("error", row));
+    if (tail.includes("// absent"))
+      return wrapTextWithAnsi(line, Math.max(1, width)).map((row) => theme.fg("muted", row));
+    const head = tail
+      ? `${theme.fg("accent", section[1]!)}${theme.fg("muted", tail)}`
+      : theme.fg("accent", section[1]!);
+    return wrapTextWithAnsi(head, Math.max(1, width));
+  }
+  if (/^(?:Delivered|Undelivered)\s+\d+$/u.test(line))
+    return wrapTextWithAnsi(line, Math.max(1, width)).map((row) => theme.fg("muted", row));
+  const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line);
+  if (row !== null) {
+    return wrapBoardSegment(row[2]!, width, {
+      first: `  ${theme.fg(boardMarkColor(row[1]!), row[1]!)}  `,
+      rest: "     ",
+      columns: 5,
+    });
+  }
+  const cont = /^ {5}(.*)$/u.exec(line);
+  if (cont !== null) {
+    const content = cont[1]!;
+    const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
+    const indent = " ".repeat(5 + extra);
+    const tone: ThemeColor = content.trimStart().startsWith("! ") ? "error" : "muted";
+    return wrapBoardSegment(
+      content.slice(extra),
+      width,
+      { first: indent, rest: indent, columns: 5 + extra },
+      (segment) => theme.fg(tone, segment),
+    );
+  }
+  if (line.startsWith("! "))
+    return wrapBoardSegment(
+      line.slice(2),
+      width,
+      { first: theme.fg("error", "! "), rest: "  ", columns: 2 },
+      (segment) => theme.fg("error", segment),
+    );
+  if (line === "…" || line === "○ world empty") return [theme.fg("muted", truncateToWidth(line, width))];
+  return wrapTextWithAnsi(line, Math.max(1, width));
+}
+
+export function formatKanshiLines(lines: readonly string[], width: number, theme: Theme): string[] {
+  return lines.flatMap((line) => formatBoardLine(line, width, theme));
+}
+
+function kanshiCollapsedRows(lines: readonly string[], width: number, theme: Theme): string[] {
+  const content = lines.filter((line) => line.trim());
+  const issue = content.findIndex((line) => /^\s*!\s+/u.test(line) || /\/\/ unavailable$/u.test(line));
+  let preview = content.slice(0, 4);
+  if (issue >= 4) {
+    const owner = content
+      .slice(0, issue + 1)
+      .reverse()
+      .find((line) => /^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line));
+    const head = content[0]!;
+    const detail = content[issue + 1]?.startsWith("     ") ? [content[issue + 1]!] : [];
+    preview = [head, ...(owner !== undefined && owner !== head ? [owner] : []), content[issue]!, ...detail].slice(0, 4);
+  }
+  const rows = preview.map((line) =>
+    truncateToWidth(formatBoardLine(line, width + line.length + 16, theme)[0] ?? "", width),
+  );
+  if (content.length > preview.length)
+    rows.push(theme.fg("muted", truncateToWidth("... expand for full receipt", width)));
+  return rows;
+}
+
 // Direct tool hosts get the same receipt as MCP. Codemode owns its own nested rows.
 export function renderKeiyakuResult(
   verb: ModelToolVerb,
@@ -137,6 +231,8 @@ export function renderKeiyakuResult(
     invalidate() {},
     render(width) {
       if (options.isPartial) return [theme.fg("muted", truncateToWidth(`${verb} running...`, width))];
+      if (verb === "kanshi" && !result.isError)
+        return options.expanded ? formatKanshiLines(lines, width, theme) : kanshiCollapsedRows(lines, width, theme);
       if (options.expanded)
         return lines.flatMap((line) => wrapTextWithAnsi(line, width).map((row) => theme.fg(tone, row)));
       const content = lines.filter((line) => line.trim());

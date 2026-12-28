@@ -1,9 +1,18 @@
 import type { AkumaKanshiRow, KanshiReport } from "../../kanshi/report.js";
 import type { AkumaList } from "../../index.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
-import { akumaFactLines, currentWorkLines, turnScanLines, warningLines } from "./akuma-activity.js";
+import { currentWorkLines, turnClocks, warningLines } from "./akuma-activity.js";
 import { akumaMark } from "./marks.js";
-import { ageText, emptyCatalogue, identityLine, safeText, type TextRenderContext } from "./terminal.js";
+import {
+  ageText,
+  agoText,
+  BOARD_ROW_INDENT,
+  boardRowPrefix,
+  emptyCatalogue,
+  identityLine,
+  safeText,
+  type TextRenderContext,
+} from "./terminal.js";
 
 export function akumaLabel({ aliases }: Pick<AkumaKanshiRow, "aliases">): string {
   return aliases === undefined ? "" : `(${aliases.join(" ")})`;
@@ -21,34 +30,60 @@ function openWork(row: AkumaKanshiRow) {
   return work?.kind === "open" && work.turn !== undefined ? { ...work, turn: work.turn } : undefined;
 }
 
-function runningRowLines(
+function worldSurveillance(owners: readonly string[] | undefined, owner?: string): string | undefined {
+  if (owners === undefined || owners.length === 0) return undefined;
+  return surveillanceSummary(owners, owner);
+}
+
+function worldAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
+  const life = agoText(lifeAt, observedAt);
+  const activity = agoText(lastActivityAt, observedAt);
+  return [
+    ...(life === undefined ? [] : [life]),
+    ...(activity === undefined || activity === life ? [] : [`last activity ${activity}`]),
+  ];
+}
+
+function worldWorkLines(row: AkumaKanshiRow, open: ReturnType<typeof openWork>): readonly string[] {
+  if (open !== undefined) return currentWorkLines(open);
+  const work = row.work;
+  if (work === undefined) return row.pending === undefined ? [] : [`pending input ${row.pending}`];
+  if (work.kind === "unavailable") return [`! work unavailable · ${safeText(work.diagnostic)}`];
+  const { outcome: _outcome, ...active } = work;
+  const lines = currentWorkLines(active);
+  return row.pending !== undefined && work.pending === undefined ? [...lines, `pending input ${row.pending}`] : lines;
+}
+
+function worldAkumaRowLines(
   row: AkumaKanshiRow,
-  work: NonNullable<ReturnType<typeof openWork>>,
   observedAt: string,
-  { columns, owner }: TextRenderContext,
-  aliasWidth: number,
+  { owner }: Pick<TextRenderContext, "owner">,
 ): readonly string[] {
   const [alias, ...others] = row.aliases ?? [];
-  const surveillance = surveillanceSummary(row.surveillants, owner);
-  const [first, ...rest] = [
+  const open = openWork(row);
+  const idleOutcome = open === undefined && row.work?.kind === "idle" ? row.work.outcome : undefined;
+  const head =
+    open !== undefined
+      ? [alias ?? row.id, `turn/${open.turn.sequence}`, ...turnClocks(open.turnTiming, observedAt)]
+      : [
+          alias ?? row.id,
+          row.life,
+          ...(row.life === "running" ? [] : worldAges(row, observedAt)),
+          ...(idleOutcome === undefined ? [] : [`${idleOutcome.verdict} ${idleOutcome.historyId}`]),
+        ];
+  const surveillance = worldSurveillance(row.surveillants, owner);
+  const meta = [
     ...(alias === undefined ? [] : [row.id]),
     ...others.filter((name) => name !== alias),
     ...(row.contract === undefined ? [] : [row.contract]),
     ...(surveillance === undefined ? [] : [surveillance]),
     ...(row.parentAkumaId === undefined ? [] : [`by ${row.parentAkumaId}`]),
   ];
+  const body = [...worldWorkLines(row, open), ...warningLines(row.warnings)];
   return [
-    ...turnScanLines({
-      mark: akumaMark("running"),
-      name: alias ?? row.id,
-      turn: `turn/${work.turn.sequence}`,
-      timing: work.turnTiming,
-      aliasWidth: alias === undefined ? 0 : aliasWidth,
-      observedAt,
-      columns,
-    }),
-    ...[...currentWorkLines(work), ...warningLines(row.warnings)].map((line) => `  ${line}`),
-    ...(first === undefined ? [] : akumaFactLines(`  ${first}`, rest, columns)),
+    `${boardRowPrefix(akumaMark(row.life))}${head.map(safeText).join(" · ")}`,
+    ...body.map((line) => `${BOARD_ROW_INDENT}${line}`),
+    ...(meta.length === 0 ? [] : [`${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`]),
   ];
 }
 
@@ -61,34 +96,25 @@ function rosterAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: stri
   ];
 }
 
-function akumaRowLines(
+function standaloneAkumaRowLines(
   row: AkumaKanshiRow,
   observedAt: string,
   { caller, owner }: Pick<TextRenderContext, "owner"> & { caller?: string },
-  standalone: boolean,
 ): readonly string[] {
-  const work = row.work;
-  const pending = work?.kind === "unavailable" ? undefined : work?.pending;
   const surveillance = surveillanceSummary(row.surveillants, owner);
   const facts = [
     row.life,
-    ...(standalone || row.life !== "running" ? rosterAges(row, observedAt) : []),
-    ...(row.pending === undefined || pending !== undefined ? [] : [`pending input ${row.pending}`]),
+    ...rosterAges(row, observedAt),
+    ...(row.pending === undefined ? [] : [`pending input ${row.pending}`]),
     ...(surveillance === undefined ? [] : [surveillance]),
     ...(row.contract === undefined ? [] : [row.contract]),
     ...(caller !== undefined && row.parentAkumaId !== undefined && row.parentAkumaId !== caller
       ? [`by ${row.parentAkumaId}`]
       : []),
   ];
-  const preview =
-    work === undefined
-      ? []
-      : work.kind === "unavailable"
-        ? [`! work unavailable · ${safeText(work.diagnostic)}`]
-        : currentWorkLines(work);
   return [
     identityLine(akumaMark(row.life), row.id, `${akumaLabel(row)} · ${facts.join(" · ")}`.trim()),
-    ...[...preview, ...warningLines(row.warnings)].map((line) => `  ${line}`),
+    ...warningLines(row.warnings).map((line) => `  ${line}`),
   ];
 }
 
@@ -104,24 +130,20 @@ export function renderAkumaBoard(
   if ("kind" in section && section.kind === "failed") {
     const diagnostic =
       section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
-    return ["AKUMA // unavailable", "", `! ${safeText(diagnostic)}`, ...diagnostics];
+    return standalone
+      ? ["AKUMA // unavailable", "", `! ${safeText(diagnostic)}`, ...diagnostics]
+      : ["AKUMA // unavailable", `! ${safeText(diagnostic)}`, ...diagnostics];
   }
   const rows = section.rows ?? [];
   const skipped = "skipped" in section ? section.skipped : undefined;
   if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
-  const aliasWidth = standalone
-    ? 0
-    : Math.max(0, ...rows.map((row) => (openWork(row) === undefined ? 0 : (row.aliases?.[0]?.length ?? 0))));
   return [
     "AKUMA",
-    "",
-    ...rows.flatMap((row) => {
-      const work = standalone ? undefined : openWork(row);
-      return work === undefined
-        ? akumaRowLines(row, observedAt, context, standalone)
-        : runningRowLines(row, work, observedAt, context, aliasWidth);
-    }),
+    ...(standalone ? [""] : []),
+    ...rows.flatMap((row) =>
+      standalone ? standaloneAkumaRowLines(row, observedAt, context) : worldAkumaRowLines(row, observedAt, context),
+    ),
     ...diagnostics,
     ...(skipped === undefined ? [] : [`! ${skipped} skipped`]),
     ...(section.more === true ? ["…"] : []),

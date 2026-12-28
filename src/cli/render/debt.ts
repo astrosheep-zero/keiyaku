@@ -15,7 +15,7 @@ import type {
 import type { DebtKanshiRow } from "../../kanshi/report.js";
 import { debtMark } from "./marks.js";
 import { renderStructuredRefusal } from "./refusal.js";
-import { emptyCatalogue, exactIndentedLines, safeText } from "./terminal.js";
+import { BOARD_ROW_INDENT, boardRowPrefix, emptyCatalogue, exactIndentedLines, safeText } from "./terminal.js";
 
 export { debtMark } from "./marks.js";
 
@@ -52,22 +52,23 @@ function edge(label: string, ref: DebtRef): string {
 }
 
 export function debtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly string[] {
-  const facts = [
+  const meta = [
     row.id,
     dispositionText(row.disposition),
-    `P${row.priority}`,
-    row.title,
     ...(row.contract === undefined
       ? []
       : [row.contract.kind === "unavailable" ? "contract association unavailable" : row.contract.contractId]),
   ];
-  return [`${debtMark(row.disposition)} ${safeText(facts.join(" · "))}`];
+  return [
+    `${boardRowPrefix(debtMark(row.disposition))}P${row.priority} · ${safeText(row.title)}`,
+    `${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`,
+  ];
 }
 
 export function renderDebtList(result: DebtCatalogue): string {
   if ("absent" in result) return "debt world absent";
   if (result.rows.length === 0) return emptyCatalogue("debts");
-  return ["DEBTS", "", ...result.rows.flatMap(debtRowLines), ...(result.more === true ? ["…"] : [])].join("\n");
+  return ["DEBTS", ...result.rows.flatMap(debtRowLines), ...(result.more === true ? ["…"] : [])].join("\n");
 }
 
 function textTimestamp(timestamp: string): string {

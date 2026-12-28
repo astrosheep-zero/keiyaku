@@ -334,7 +334,7 @@ test("Debt listings retain empty and absent observations", () => {
   assert.equal(renderDebtList({ kind: "debt-catalogue", absent: true }), "debt world absent");
   const text = renderDebtList(debtPage([debtSummary({ id: "debt/one-row", title: "One row" })], true));
   assert.match(text, /^DEBTS$/mu);
-  assert.match(text, /^○ debt\/one-row · ready · P2 · One row$/mu);
+  assert.match(text, /^  ○  P2 · One row\n {5}debt\/one-row · ready$/mu);
   assert.ok(text.endsWith("\n…"));
 });
 
@@ -857,7 +857,7 @@ test("status and World keep the complete native summary and retained activity ID
   for (const columns of [12, 120]) {
     const context = { columns, color: false };
     assert.equal(snapshotText(view, context).split("\n").filter((row) => row.trimStart() === line).length, 1);
-    assert.equal(renderKanshiText(report, context).split("\n").filter((row) => row === `  ${line}`).length, 1);
+    assert.equal(renderKanshiText(report, context).split("\n").filter((row) => row === `     ${line}`).length, 1);
   }
 });
 
@@ -927,9 +927,9 @@ test("failed sections preserve each owner diagnostic", () => {
     },
     { columns: 120, color: false },
   );
-  assert.match(text, /CONTRACTS \/\/ unavailable\n\n! contract read failed/u);
-  assert.match(text, /DEBTS \/\/ unavailable\n\n! \/work\/debts · debt read failed/u);
-  assert.match(text, /AKUMA \/\/ unavailable\n\n! akuma read failed/u);
+  assert.match(text, /CONTRACTS \/\/ unavailable\n! contract read failed/u);
+  assert.match(text, /DEBTS \/\/ unavailable\n! \/work\/debts · debt read failed/u);
+  assert.match(text, /AKUMA \/\/ unavailable\n! akuma read failed/u);
 });
 
 test("a selected Contract renders its explicit held Debt and unavailable association", () => {

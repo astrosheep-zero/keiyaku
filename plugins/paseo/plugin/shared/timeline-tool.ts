@@ -435,6 +435,37 @@ function bounded(value: string, limit: number): string {
   return `${prefix}\n… truncated`;
 }
 
+function kanshiSummary(lines: readonly string[], head?: string): { line?: string | undefined; alert?: string | undefined } {
+  const issue = lines.find(line => /^\s*!\s+/u.test(line)) ?? lines.find(line => /\/\/ unavailable$/u.test(line));
+  const contracts = lines.find(line => /^CONTRACTS\s+\d+/u.test(line));
+  if (issue) {
+    const trimmed = issue.trim();
+    return { line: contracts ? `${singleLine(contracts)} · ${trimmed}` : trimmed };
+  }
+  const parts: string[] = [];
+  if (contracts) {
+    const delivered = lines.find(line => /^Delivered\s+\d+$/u.test(line));
+    const undelivered = lines.find(line => /^Undelivered\s+\d+$/u.test(line));
+    const groups = [delivered, undelivered].filter((v): v is string => Boolean(v)).map(singleLine);
+    parts.push(groups.length ? `${singleLine(contracts)} (${groups.join(" · ")})` : singleLine(contracts));
+  }
+  let section: string | undefined;
+  let running = 0;
+  let debts = 0;
+  let moreDebts = false;
+  for (const line of lines) {
+    if (/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line)) { section = line.split(/\s+/u)[0]; continue; }
+    if (section === "AKUMA" && /^(?: {2}● {2}|● )/u.test(line)) running += 1;
+    if (section === "DEBTS" && /^(?: {2}[○‖✓×] {2}|[○‖✓×] )/u.test(line)) debts += 1;
+    if (section === "DEBTS" && line === "…") moreDebts = true;
+  }
+  if (running > 0) parts.push(`${running} running`);
+  if (debts > 0) parts.push(`${debts}${moreDebts ? "+" : ""} debt${debts === 1 && !moreDebts ? "" : "s"}`);
+  if (parts.length > 0) return { line: parts.join(" · ") };
+  const first = lines.find(line => !/^[A-Z ]+$/u.test(line));
+  return { line: first?.trim() ?? head };
+}
+
 // Quote the receipt, never turn a piece of prose into a verdict or copyable identity.
 function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Record<string, unknown>) {
   const raw = text?.trimStart().startsWith("{") ? [] : text?.split(/\r?\n/u) ?? [];
@@ -451,9 +482,10 @@ function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Reco
   const selector = asString(input?.selector);
   if (verb === "surveil" && selector && head?.endsWith(` ${selector}`))
     return { line: head.slice(0, -selector.length).trimEnd() };
-  if (verb === "kanshi" || verb === "ls") {
-    const first = lines.find(line => line.startsWith("! ")) ?? lines.find(line => !/^[A-Z ]+$/u.test(line));
-    return { line: first ?? head };
+  if (verb === "kanshi") return kanshiSummary(lines, head);
+  if (verb === "ls") {
+    const first = lines.find(line => /^\s*!\s+/u.test(line)) ?? lines.find(line => !/^[A-Z ]+$/u.test(line));
+    return { line: first?.trim() ?? head };
   }
   if (families[verb] === "gate" || verb === "status") {
     const dependent = lines.findIndex(line => line.startsWith("  dependent  "));

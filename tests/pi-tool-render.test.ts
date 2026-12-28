@@ -90,3 +90,30 @@ test("compact receipts keep the diagnostic and expansion reaches the entire wrap
   assert.match(view(false), /placed -> main[^]*checkout retained/u);
   assert.match(view(true), /last-file/u);
 });
+
+test("kanshi previews keep section ownership for faults and wrap expanded rows with hanging indent", () => {
+  const board = [
+    "CONTRACTS  2",
+    "Delivered  2",
+    "  ⧗  First contract · 3m ago",
+    "     kei/first-1111 · awaiting review",
+    "  ⧗  Second contract · 5m ago",
+    "     kei/second-2222 · awaiting review · awaiting verification #1 · verification #2 failed · needs hud-b711",
+    "",
+    "AKUMA",
+    "  !  @deliverer · stranded · 28d ago · failed turn/489",
+    "     aku/elite/56476b82 · kei/remove-a7e4",
+  ].join("\n");
+  const collapsed = renderKeiyakuResult("kanshi", { content: [{ type: "text", text: board }] },
+    { expanded: false, isPartial: false }, plainTheme).render(80);
+  assert.ok(collapsed.some((line) => line.includes("CONTRACTS  2")));
+  assert.ok(collapsed.some((line) => line === "AKUMA"));
+  assert.ok(collapsed.some((line) => line.includes("stranded")));
+  assert.ok(!collapsed.some((line) => line.includes("Delivered")), "fault from AKUMA is not nested under Delivered");
+
+  const expanded = renderKeiyakuResult("kanshi", { content: [{ type: "text", text: board }] },
+    { expanded: true, isPartial: false }, plainTheme).render(50);
+  const continuation = expanded.findIndex((line) => line.includes("kei/second-2222"));
+  assert.ok(continuation >= 0 && continuation + 1 < expanded.length);
+  assert.ok(expanded[continuation + 1]!.startsWith("     "), "wrapped continuation keeps hanging indent");
+});

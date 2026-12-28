@@ -386,8 +386,8 @@ test("Pi board uses the current session for surveillance and skips non-UI calls"
   await command("", ctx);
   await command("", { ...ctx, hasUI: false });
   assert.equal(displays.length, 2);
-  assert.match(displays[0]!, /running.* · watching \(1\)/u);
-  assert.match(displays[1]!, /running.* · not watching \(1\)/u);
+  assert.match(displays[0]!, /running\n\s+watching \(1\)/u);
+  assert.match(displays[1]!, /running\n\s+not watching \(1\)/u);
 });
 
 test("Pi provider supplies built-in codemode so native Pi Akumas activate Keiyaku tools", async (t) => {

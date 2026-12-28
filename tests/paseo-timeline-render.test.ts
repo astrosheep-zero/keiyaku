@@ -252,7 +252,7 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.equal(fromDetails.rows[0]!.id, "aku/review/50a5c25b");
 
   // Plain-text-only verbs (kanshi, whoami, deliver, show) keep plain text body with no synthetic badges
-  const kanshiText = "AKUMA\n\n! aku/elite/56476b82 (@deliverer) · stranded · 11h · kei/sample-a7e4";
+  const kanshiText = "AKUMA\n  !  @deliverer · stranded · 11h ago\n     aku/elite/56476b82 · kei/sample-a7e4";
   const kanshi = buildKeiyakuToolCard(
     {
       type: "tool_call",
@@ -273,6 +273,43 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.deepEqual(kanshi.rows, []);
   assert.equal(kanshi.body, kanshiText);
   assert.match(kanshi.summary ?? "", /stranded/u);
+
+  const healthyBoard = [
+    "CONTRACTS  3",
+    "Delivered  2",
+    "  ⧗  First · 3m ago",
+    "     kei/first · awaiting review",
+    "Undelivered  1",
+    "  ●  Third",
+    "     kei/third · @worker",
+    "",
+    "AKUMA",
+    "  ●  @worker · turn/1 · 2m elapsed · last activity 5s ago",
+    "     aku/worker/1234abcd · kei/third",
+    "",
+    "DEBTS",
+    "  ○  P1 · Fix parser",
+    "     debt/fix-parser · ready",
+  ].join("\n");
+  const healthyKanshi = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-1b",
+      name: "keiyaku_kanshi",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: {},
+        output: { content: [{ type: "text", text: healthyBoard }], details: { disposition: "accepted" }, isError: false },
+      },
+    },
+    "complete",
+  );
+  assert.ok(healthyKanshi);
+  assert.deepEqual(healthyKanshi.badges, []);
+  assert.deepEqual(healthyKanshi.rows, []);
+  assert.equal(healthyKanshi.summary, "CONTRACTS 3 (Delivered 2 · Undelivered 1) · 1 running · 1 debt");
 
   const deliverText = "✓ delivered  kei/sample-d386 (8df4a75 -> 85f7dea)\n  note\n  Ship fixes";
   const deliver = buildKeiyakuToolCard(
@@ -378,7 +415,12 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
       };
     }
     if (name === "react/jsx-runtime") {
-      const jsx = (_type: unknown, props: { children?: unknown; header?: unknown }) => props.header ?? props.children;
+      const jsx = (type: unknown, props: { children?: unknown; header?: unknown; expanded?: boolean }) =>
+        typeof type === "function" && type.name === "KanshiBoardBody"
+          ? (type as (value: unknown) => unknown)(props)
+          : props.expanded === true && props.header !== undefined
+            ? [props.header, props.children]
+            : (props.header ?? props.children);
       return { jsx, jsxs: jsx, Fragment: Symbol("Fragment") };
     }
     if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable" };
@@ -412,6 +454,13 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   const header = renderer.Component({ item: { data }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: true } });
   assert.match(JSON.stringify(header), /accepted.*checkout retained: edits/u);
+  const boardData = buildKeiyakuToolCard({
+    type: "tool_call", callId: "board", name: "keiyaku_kanshi", status: "completed", error: null,
+    detail: { type: "unknown", input: {}, output: "CONTRACTS  1\nDelivered  1\n  ⧗  Demo · 2m ago\n     kei/demo · awaiting review\n\nDEBTS\n  ○  P1 · Fix\n     debt/fix · ready" },
+  }, "complete");
+  const expandedBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: false }, defaultExpanded: true });
+  assert.match(JSON.stringify(expandedBoard), /Demo · 2m ago.*kei\/demo · awaiting review.*Fix/u);
   cleanup();
   assert.equal(removed, 2);
 });

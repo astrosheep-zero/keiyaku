@@ -5,6 +5,12 @@ export { exactIndentedLines, opaqueCoordinate, previewLines, quotedText, safeTex
 
 export const DEFAULT_CLI_COLUMNS = 100;
 
+export const BOARD_ROW_INDENT = "     ";
+
+export function boardRowPrefix(mark: string): string {
+  return `  ${mark}  `;
+}
+
 export function emptyCatalogue(surface: string): string {
   return `${surface}  none`;
 }
@@ -105,6 +111,12 @@ export function ageText(source: string, observedAt: string, future: "now" | "fut
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+export function agoText(source: string | undefined, observedAt: string): string | undefined {
+  if (source === undefined || !Number.isFinite(Date.parse(source))) return undefined;
+  const age = ageText(source, observedAt);
+  return age === "0s" || age === "now" ? "now" : `${age} ago`;
 }
 
 /** One machine kind as words; every receipt vocabulary spells kinds through this one rule. */

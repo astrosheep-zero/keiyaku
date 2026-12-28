@@ -81,9 +81,9 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(text.indexOf(free.id) < text.indexOf(outside.id));
   assert.ok(text.indexOf(outside.id) < text.indexOf(unknown.id));
   assert.ok(text.indexOf(unknown.id) < text.indexOf("DEBTS"));
-  assert.match(text, /aku\/worker\/00000002 · unborn · kei\/second/u);
-  assert.match(text, /^● @delivery +turn\/1/mu);
-  assert.match(text, /^ +aku\/worker\/00000001 · kei\/first/mu);
+  assert.match(text, /^  ○  aku\/worker\/00000002 · unborn\n {5}kei\/second$/mu);
+  assert.match(text, /^  ●  @delivery · turn\/1/mu);
+  assert.match(text, /^ {5}aku\/worker\/00000001 · kei\/first$/mu);
   assert.ok(text.includes("npm test"));
   assert.ok(text.includes("kei/outside-page"));
   assert.ok(text.includes("contract association unavailable"));
@@ -122,12 +122,12 @@ test("empty Alias failure and unavailable current work stay beside readable peer
     contracts: { counts: emptyCounts },
     akumas: { warnings: ["aliases unavailable: Alias read failed"] },
   });
-  assert.equal(empty, "AKUMA\n\n! aliases unavailable: Alias read failed");
+  assert.equal(empty, "AKUMA\n! aliases unavailable: Alias read failed");
   const peer = worker("00000001");
   const unavailable = { ...worker("00000002"), work: { kind: "unavailable", diagnostic: "Heart read failed" } } as const;
   const text = renderKanshiText(report([peer, unavailable]));
-  assert.match(text, /aku\/worker\/00000001 · unborn/u);
-  assert.match(text, /aku\/worker\/00000002 · unborn\n  ! work unavailable · Heart read failed/u);
+  assert.match(text, /^  ○  aku\/worker\/00000001 · unborn$/mu);
+  assert.match(text, /^  ○  aku\/worker\/00000002 · unborn\n {5}! work unavailable · Heart read failed$/mu);
 });
 
 test("a denied review and an unknown endpoint do not imply the same delivery condition", () => {
@@ -276,18 +276,37 @@ test("board scans running names before clocks and keeps independent roster conte
     ...sample, work, aliases: [parseAkumaAlias("@solver"), parseAkumaAlias("@geometry")],
     contract: first.id, surveillants: ["lead"], parentAkumaId: worker("00000008").id,
   };
-  const noAlias = { ...sample, id: worker("00000007").id, work };
+  const noAlias = { ...sample, id: worker("00000007").id, work, surveillants: [] };
+  const stranded: AkumaKanshiRow = {
+    id: worker("00000006").id,
+    aliases: [parseAkumaAlias("@deliverer")],
+    life: "stranded",
+    lifeAt: "2026-01-01T09:50:05.000Z",
+    contract: second.id,
+    surveillants: ["other"],
+    work: { kind: "idle", outcome: { verdict: "failed", historyId: "turn/4" } },
+  };
+  const quiet: AkumaKanshiRow = {
+    id: worker("00000005").id,
+    life: "asleep",
+    lifeAt: "2026-01-01T09:58:05.000Z",
+    surveillants: [],
+    work: { kind: "idle", outcome: { verdict: "answered", historyId: "turn/2" } },
+  };
   const context = { columns: 100, color: false, owner: "lead" };
-  const text = renderKanshiText(report([solver, noAlias]), context);
-  assert.match(text, /^● @solver +turn\/1[^\n]*elapsed[^\n]*last activity/mu);
-  assert.match(text, /^● aku\/worker\/00000007 +turn\/1/mu);
-  assert.match(text, /^ +91 .*src\/simulation\/solver\.ts/mu);
-  assert.match(text, /^ +aku\/worker\/00000009[^\n]*@geometry[^\n]*kei\/first[^\n]*watching[^\n]*by aku\/worker\/00000008/mu);
+  const text = renderKanshiText(report([solver, noAlias, stranded, quiet]), context);
+  assert.match(text, /^  ●  @solver · turn\/1[^\n]*elapsed[^\n]*last activity/mu);
+  assert.match(text, /^  ●  aku\/worker\/00000007 · turn\/1/mu);
+  assert.match(text, /^ {5}91 .*src\/simulation\/solver\.ts/mu);
+  assert.match(text, /^ {5}aku\/worker\/00000009 · @geometry · kei\/first · watching \(1\) · by aku\/worker\/00000008$/mu);
+  assert.match(text, /^  !  @deliverer · stranded · 10m ago · failed turn\/4\n {5}aku\/worker\/00000006 · kei\/second · not watching \(1\)$/mu);
+  assert.match(text, /^  ○  aku\/worker\/00000005 · asleep · 2m ago · answered turn\/2$/mu);
+  assert.doesNotMatch(text, /not watching \(0\)|0 watchers/u);
   once(text, noAlias.id);
-  assert.equal(renderKanshiText(report([{ ...solver, lifeAt: at, lastActivityAt: at }, noAlias]), context), text,
+  once(text, stranded.id);
+  assert.equal(renderKanshiText(report([{ ...solver, lifeAt: at, lastActivityAt: at }, noAlias, stranded, quiet]), context), text,
     "stale roster timestamps are not Turn clocks");
   const narrow = renderKanshiText(report([solver]), { ...context, columns: 25 });
-  assert.match(narrow, /^● @solver +turn\/1/mu);
-  assert.match(narrow, /^ +last activity/mu);
+  assert.equal(narrow, renderKanshiText(report([solver]), context), "World board leaves wrapping to the terminal");
   once(narrow, solver.id);
 });
