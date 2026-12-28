@@ -39,10 +39,14 @@ test("three execution events share ensure-and-refresh; Body end retires the runt
   assert.equal(connects, 4);
   assert.equal(closes, connects, "title clients and the shared runtime client all retire");
   const world = await realpath(ctx.world);
-  assert.deepEqual(calls, Array.from({ length: 3 }, () => [
+  assert.deepEqual(calls, [
+    ["keiyaku-paseo", "attach", { world, akuId: started.akumaId }],
+    ["keiyaku-paseo", "refresh", { world, akuId: started.akumaId, unarchive: true }],
     ["keiyaku-paseo", "attach", { world, akuId: started.akumaId }],
     ["keiyaku-paseo", "refresh", { world, akuId: started.akumaId }],
-  ]).flat());
+    ["keiyaku-paseo", "attach", { world, akuId: started.akumaId }],
+    ["keiyaku-paseo", "refresh", { world, akuId: started.akumaId }],
+  ]);
 });
 
 test("caller cancellation bounds attach and releases the runtime client", async t => {

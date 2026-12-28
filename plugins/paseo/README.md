@@ -139,17 +139,16 @@ complete directory index, matching only the versioned
 provider persistence data's canonical World and AkuId. An archived duplicate still
 makes the mapping ambiguous. It does not infer identity from title or opaque
 session ID. The unique candidate
-is refreshed and rechecked for the same provider identity and non-archived state
-before `timeline.refetch({ limit: 0 })` asks Paseo to load the existing agent for
-read-only history. The response's error and fresh agent identity are checked as
-well. No agent is created, unarchived, sent input, interrupted, or resumed via an
-execution operation. Concurrent recovery of one exact agent is coalesced, and
-`woken` counts only matching open or successfully recovered mirrors. Paseo does
-not make archive checking and this history read transactional: a concurrent
-archive can race between the final pre-read check and the host read. Paseo's
-history load preserves archive state and performs no execution, but the bridge
-cannot promise that the host will not briefly load an archived record in that
-race. Incomplete pagination or a missing, archived, or changed mapping is not
+is refreshed and rechecked for the same provider identity; terminal outcome and
+body-end refreshes skip archived mirrors, while `akuma.turn-started` allows
+unarchiving an archived mirror when the Akuma resumes active work. After a final
+local-session check, `agent.reload()` asks Paseo to unarchive (when needed) and
+reopen the persisted provider session, because Paseo's read-only timeline fetch
+serves stored history without resuming a closed provider. The reloaded snapshot's
+non-closed status, unarchived state, and canonical identity are verified before
+counting `woken`. Concurrent recovery of one exact agent is coalesced, and
+`woken` counts only matching open or successfully recovered mirrors. Incomplete
+pagination or a missing, disallowed-archived, or changed mapping is not
 reopened. Changed exact-ID evidence permits one rediscovery within the deadline;
 retired generations cannot authorize late effects.
 

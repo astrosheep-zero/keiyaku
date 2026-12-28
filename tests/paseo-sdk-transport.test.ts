@@ -299,7 +299,7 @@ test("SDK isolates bad records within trusted windows and continues to a real ou
   const next = await stream.next();
   assert.ok(!next.done);
   mirror.publish(next.value);
-  assert.ok(events.some((event) => event.type === "session.turn" && event.turnId === "turn/1" && event.state === "completed"));
+  assert.ok(events.some((event) => event.type === "session.turn" && event.turnId === "isolation:turn/1" && event.state === "completed"));
   assert.equal(events.filter((event) => event.type === "timeline.item" && event.item.type === "notification").length, 2);
   await stream.return?.();
 

@@ -20,7 +20,11 @@ export function createMirror(sessionId: string, emit: Emit) {
   let submissions = 0;
   let deferred: History | undefined;
   let deferredReannounce = false;
+  let deferredActiveTurnSequence: number | undefined;
   const displayedTells = new Map<string, number | undefined>();
+  // Scope Paseo's transient turnId to this provider session so a reopened mirror
+  // never collides with a prior connection's turn_failed/turn_canceled closedTurnId.
+  const turnId = (sequence: number) => `${sessionId}:turn/${sequence}`;
   const item = (value: ProviderTimelineItem, timestamp?: string) => emit({
     type: "timeline.item", sessionId, item: value, ...(timestamp === undefined ? {} : { timestamp }),
   });
@@ -32,7 +36,7 @@ export function createMirror(sessionId: string, emit: Emit) {
     if (!target || target.closed) return;
     target.closed = true;
     openTurns.delete(target.sequence);
-    emit({ type: "session.turn", sessionId, turnId: `turn/${target.sequence}`, state,
+    emit({ type: "session.turn", sessionId, turnId: turnId(target.sequence), state,
       ...(message === undefined ? {} : { error: { message } }) });
   };
   const failLost = (history: History) => {
@@ -54,7 +58,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       ...(clientMessageId === undefined ? {} : { clientMessageId }) }, row.at);
   };
   const mirror = {
-    seed(history: History) {
+    seed(history: History, activeTurnSequence?: number) {
       const { rows } = history;
       covered = { high: history.highest ?? 0,
         signatures: new Map(rows.map((row) => [row.sequence, JSON.stringify(row)])) };
@@ -63,12 +67,16 @@ export function createMirror(sessionId: string, emit: Emit) {
         else if (row.kind === "adapter-diagnostic") observationWarning(row);
       }
       const latest = rows.filter((row) => row.kind === "turn").sort((a, b) => a.sequence - b.sequence).at(-1);
-      if (latest?.kind === "turn") {
-        turn = { sequence: latest.sequence,
-          closed: ended(history, latest.sequence) };
+      const fallbackActive = activeTurnSequence !== undefined && !ended(history, activeTurnSequence)
+        ? activeTurnSequence : undefined;
+      const sequence = latest?.kind === "turn"
+        ? (fallbackActive !== undefined && fallbackActive > latest.sequence ? fallbackActive : latest.sequence)
+        : fallbackActive;
+      if (sequence !== undefined) {
+        turn = { sequence, closed: ended(history, sequence) };
         if (!turn.closed) {
           openTurns.set(turn.sequence, turn);
-          emit({ type: "session.turn", sessionId, turnId: `turn/${turn.sequence}`, state: "started" });
+          emit({ type: "session.turn", sessionId, turnId: turnId(turn.sequence), state: "started" });
         }
       }
     },
@@ -79,13 +87,15 @@ export function createMirror(sessionId: string, emit: Emit) {
         if (submissions === 0) {
           const rows = deferred;
           const reannounce = deferredReannounce;
+          const active = deferredActiveTurnSequence;
           deferred = undefined;
           deferredReannounce = false;
-          if (rows && publish) mirror.publish(rows, reannounce);
+          deferredActiveTurnSequence = undefined;
+          if (rows && publish) mirror.publish(rows, reannounce, active);
         }
       };
     },
-    currentTurnId: () => turn && !turn.closed ? `turn/${turn.sequence}` : undefined,
+    currentTurnId: () => turn && !turn.closed ? turnId(turn.sequence) : undefined,
     refreshedTurnId(tellId: string) {
       const rows = deferred?.rows;
       const tell = rows?.find((row) => row.kind === "tell" && row.tellId === tellId);
@@ -93,7 +103,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       if (delivered === undefined || !rows?.some((row) => row.kind === "turn" && row.sequence === delivered)) return undefined;
       if (deferred && ended(deferred, delivered)) return undefined;
       if (turn?.sequence === delivered && turn.closed) return undefined;
-      return `turn/${delivered}`;
+      return turnId(delivered);
     },
     admit(row: AdmittedMessage, clientMessageId: string) {
       userMessage(row, clientMessageId);
@@ -111,15 +121,34 @@ export function createMirror(sessionId: string, emit: Emit) {
     },
     unreadable() {
       deferredReannounce = false;
+      deferredActiveTurnSequence = undefined;
       if (!unhealthy) item({ type: "notification", level: "warning",
         id: `keiyaku:unreadable/${covered ? Math.min(...covered.signatures.keys()) : 0}`,
         message: "Keiyaku read surface unavailable; retaining the previous mirror." });
       unhealthy = true;
     },
-    publish(input: History, reannounce = false) {
+    publish(input: History, reannounce = false, activeTurnSequence?: number) {
       // Hold racing reads until native Tell identity can replace the optimistic item.
-      if (submissions > 0) { deferred = input; deferredReannounce ||= reannounce; return; }
+      if (submissions > 0) {
+        deferred = input;
+        deferredReannounce ||= reannounce;
+        if (activeTurnSequence !== undefined) deferredActiveTurnSequence = activeTurnSequence;
+        return;
+      }
       const rows = [...input.rows].sort((a, b) => a.sequence - b.sequence);
+      // A long-running Turn's start row can scroll past the bounded recent window;
+      // open it from the authoritative running status before emitting its rows.
+      if (
+        activeTurnSequence !== undefined &&
+        (!turn || activeTurnSequence > turn.sequence) &&
+        !ended(input, activeTurnSequence) &&
+        !rows.some((row) => row.kind === "turn" && row.sequence >= activeTurnSequence)
+      ) {
+        failLost(input);
+        turn = { sequence: activeTurnSequence, closed: false };
+        openTurns.set(turn.sequence, turn);
+        emit({ type: "session.turn", sessionId, turnId: turnId(turn.sequence), state: "started" });
+      }
       const lowest = rows[0]?.sequence;
       // Public history metadata, not projected sequence holes, owns coverage.
       // Neither missing retention nor a bounded read is an execution outcome.
@@ -146,7 +175,7 @@ export function createMirror(sessionId: string, emit: Emit) {
             failLost(input);
             turn = { sequence: row.sequence, closed: false };
             openTurns.set(turn.sequence, turn);
-            emit({ type: "session.turn", sessionId, turnId: `turn/${turn.sequence}`, state: "started" });
+            emit({ type: "session.turn", sessionId, turnId: turnId(turn.sequence), state: "started" });
           }
         } else if (row.kind === "tool") {
           const toolIdentity = `${row.turnSequence}/${row.toolId}`;
@@ -213,8 +242,12 @@ export function createMirror(sessionId: string, emit: Emit) {
       }
       unhealthy = false;
       const current = turn;
-      if (reannounce && current && !current.closed && rows.some((row) => row.kind === "turn" && row.sequence === current.sequence))
-        emit({ type: "session.turn", sessionId, turnId: `turn/${current.sequence}`, state: "started" });
+      const present = current !== undefined && (
+        rows.some((row) => row.kind === "turn" && row.sequence === current.sequence) ||
+        (activeTurnSequence === current.sequence && !ended(input, current.sequence))
+      );
+      if (reannounce && current && !current.closed && present)
+        emit({ type: "session.turn", sessionId, turnId: turnId(current.sequence), state: "started" });
     },
   };
   return mirror;

@@ -92,10 +92,12 @@ session; this restores presentation, never execution. Closing or archiving the
 host session, or deactivating the plugin, releases only the observer's own
 subscription and does not stop the underlying execution. Recovery requires a
 complete directory view and a fresh match of persistent identity and world; an
-incomplete view or stale, archived, or changed mapping does nothing. Host archive
-and read-only recovery are not one atomic operation, so a concurrent archive
-race cannot be ruled out by a plugin; recovery must preserve archive state and
-must never submit input or invoke execution controls.
+incomplete view or stale or changed mapping does nothing. When an Akuma starts
+new active work, recovery unarchives its existing archived mirror and reloads
+its closed session so live observation resumes; terminal outcome and body-end
+refreshes still skip already-archived mirrors. Recovery checks for an existing
+local live session before reloading and never submits input or creates a
+duplicate.
 
 The shipped Square observer posts finished notification cards directly to the
 host delivery ledger. It owns no Square participant, notification artifact,
@@ -169,7 +171,8 @@ parent and recognizes only supported native host identities. Generic external
 attribution remains valid even when the mirror does not support that integration.
 
 Existing mirrors, including detached and archived entries, prevent recreation;
-repair never reparents, unarchives, or executes them. Creation retains its stable
+attachment never reparents or executes them, and only active-work recovery
+unarchives an existing mirror. Creation retains its stable
 World and Akuma identity and immutable title fingerprint. Attachment and title
 failure cannot prevent an independent runtime refresh. All attempts stay bounded,
 non-authoritative, and opportunity-driven, without a repair store or retry daemon.

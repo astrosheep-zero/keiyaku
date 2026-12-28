@@ -193,10 +193,13 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
     const value = await request(world, akuId, signal, (akuma) => akuma.status());
     const fields = record(value);
     const retained = birth.safeParse(fields?.birth);
+    const activeTurn = fields?.life === "running" && typeof fields.turn === "string"
+      ? /^turn\/([1-9][0-9]*)$/u.exec(fields.turn) : null;
     return {
       ...(retained.success ? { caller: retained.data.caller } : {}),
       ...(typeof fields?.provider === "string" ? { provider: fields.provider } : {}),
       ...(typeof fields?.model === "string" ? { model: fields.model } : {}),
+      ...(activeTurn ? { activeTurnSequence: Number(activeTurn[1]) } : {}),
     };
   };
 

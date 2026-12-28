@@ -94,7 +94,7 @@ test("Tell correlation requires its own delivery and an open start in the held f
   mirror.publish(window([turn(1), { ...delivered, tellId: "other" }, turn(3)]));
   assert.equal(mirror.refreshedTurnId("exact"), undefined, "another Tell's delivery proves nothing");
   mirror.publish(window([turn(1), delivered, turn(3), turn(4)]));
-  assert.equal(mirror.refreshedTurnId("exact"), "turn/3", "exact delivery wins over the latest open Turn");
+  assert.equal(mirror.refreshedTurnId("exact"), "session:turn/3", "exact delivery wins over the latest open Turn");
   mirror.publish(window([delivered]));
   assert.equal(mirror.refreshedTurnId("exact"), undefined, "delivery without an observed start cannot claim execution");
   mirror.publish(window([turn(1), delivered, turn(3), failed(4, 3), turn(5)]));
@@ -249,4 +249,35 @@ test("a producer's own truncation marker stays in the displayed text, not only i
     { type: "edit", filePath: "src/a.ts", unifiedDiff: `${patch}…[truncated]` },
   ], "the marker travels with the text it truncates");
   assert.deepEqual(callsOf(events).map((call) => call.metadata?.truncated), [true, true]);
+});
+
+test("distinct mirror sessions scope turnIds separately and recover active Turns scrolled out of the bounded window", () => {
+  const firstEvents: ProviderEvent[] = [];
+  const secondEvents: ProviderEvent[] = [];
+  const first = createMirror("sess-1", (event) => { ProviderEventSchema.parse(event); firstEvents.push(event); });
+  const second = createMirror("sess-2", (event) => { ProviderEventSchema.parse(event); secondEvents.push(event); });
+
+  const scrolled = window([tool(38471, "started", "a", 11085)]);
+  first.publish(scrolled, false, 11085);
+  first.publish(scrolled, true, 11085);
+  first.cancel("Provider connection closed");
+
+  second.publish(scrolled, false, 11085);
+  second.publish(scrolled, true, 11085);
+  second.publish(window([tool(38471, "completed", "a", 11085, { status: "ok", output: "ok" }),
+    { kind: "outcome", sequence: 38472, turnSequence: 11085, at, outcome: { kind: "answered", answer: "done" } }]), false, 11085);
+
+  const turnEvents = (list: ProviderEvent[]) => list.flatMap((event) =>
+    event.type === "session.turn" ? [[event.turnId, event.state]] : []);
+  assert.deepEqual(turnEvents(firstEvents), [
+    ["sess-1:turn/11085", "started"],
+    ["sess-1:turn/11085", "started"],
+    ["sess-1:turn/11085", "canceled"],
+  ]);
+  assert.deepEqual(turnEvents(secondEvents), [
+    ["sess-2:turn/11085", "started"],
+    ["sess-2:turn/11085", "started"],
+    ["sess-2:turn/11085", "completed"],
+  ]);
+  assert.equal(second.currentTurnId(), undefined, "the completed scrolled-out Turn stays closed on later frames");
 });

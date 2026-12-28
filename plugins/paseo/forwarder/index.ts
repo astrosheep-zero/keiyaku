@@ -108,7 +108,11 @@ export function createForwarder(openClient: (signal: AbortSignal) => Promise<Cli
     async activate(context) {
       const world = await realpath(context.world);
       let client: Promise<Client> | undefined;
-      const hint = async (rpc: typeof refreshRpc | typeof attachRpc, input: { world: string; akuId: string }, cancellation?: AbortSignal) => {
+      const hint = async (
+        rpc: typeof refreshRpc | typeof attachRpc,
+        input: { world: string; akuId: string; unarchive?: boolean },
+        cancellation?: AbortSignal,
+      ) => {
         const signal = AbortSignal.any([AbortSignal.timeout(1500), ...(cancellation ? [cancellation] : [])]);
         signal.throwIfAborted();
         const pending = client ??= openClient(signal);
@@ -137,16 +141,18 @@ export function createForwarder(openClient: (signal: AbortSignal) => Promise<Cli
         try { await backfillMirrorTitles(world, akumaId, signal, openClient); }
         catch (error) { console.warn(`Keiyaku mirror title synchronization failed: ${error instanceof Error ? error.message : String(error)}`); }
       };
-      const refresh = async (event: { akumaId: string }, cancellation?: AbortSignal) => {
+      const refresh = async (event: { akumaId: string }, unarchive: boolean, cancellation?: AbortSignal) => {
         try { await hint(attachRpc, { world, akuId: event.akumaId }, cancellation); }
         finally {
-          try { await hint(refreshRpc, { world, akuId: event.akumaId }, cancellation); }
+          try { await hint(refreshRpc, { world, akuId: event.akumaId, ...(unarchive ? { unarchive: true } : {}) }, cancellation); }
           finally { await syncTitles(event.akumaId, cancellation); }
         }
       };
-      return { signals: { "akuma.turn-started": refresh, "akuma.turn-outcome": refresh,
+      return { signals: {
+        "akuma.turn-started": (event, cancellation) => refresh(event, true, cancellation),
+        "akuma.turn-outcome": (event, cancellation) => refresh(event, false, cancellation),
         async "akuma.body-ended"(event, cancellation) {
-          try { await refresh(event, cancellation); }
+          try { await refresh(event, false, cancellation); }
           finally {
             const previous = client; client = undefined;
             await previous?.then((connected) => connected.close()).catch(() => {});

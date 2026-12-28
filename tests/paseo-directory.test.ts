@@ -29,7 +29,7 @@ function deferred<T>() {
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "native")]) {
   const agents = new Map(initial.map((value) => [value.id, value]));
-  const lists: PaseoAgentListOptions[] = [], fetched: string[] = [], created: string[] = [], refetched: string[] = [];
+  const lists: PaseoAgentListOptions[] = [], fetched: string[] = [], created: string[] = [], reloaded: string[] = [];
   let onList: ((options: PaseoAgentListOptions) => void | Promise<void>) | undefined;
   let onFetch: ((id: string) => void | Promise<void>) | undefined;
   let onCreate: ((value: PaseoAgent) => void | Promise<void>) | undefined;
@@ -67,15 +67,16 @@ function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "nativ
       await onCreate?.(value);
       return value;
     },
-    async fetchAgentTimeline(agentId: string) {
-      refetched.push(agentId);
-      return { requestId: "timeline", agentId, agent: agents.get(agentId) ?? null, entries: [], error: null, pageInfo };
+    async refreshAgent(agentId: string) {
+      reloaded.push(agentId);
+      const current = agents.get(agentId);
+      if (current) agents.set(agentId, { ...current, status: "idle", archivedAt: null });
     },
   };
   const paseo = createPaseoApi(client as unknown as DaemonClient);
   t.after(async () => { await directory.close(); await paseo.dispose(); });
   const input = { world, akuId: "aku/test/1", caller: { kind: "external" as const, integration: "pi", id: "native" } };
-  return { agents, lists, fetched, created, refetched, directory, stream, paseo, input, client,
+  return { agents, lists, fetched, created, reloaded, directory, stream, paseo, input, client,
     attach: (target = input) => attach(target, { paseo }, directory),
     refresh: () => refresh(paseo, input, async () => ({ woken: 0 })),
     onList: (hook: typeof onList) => { onList = hook; }, onFetch: (hook: typeof onFetch) => { onFetch = hook; },
@@ -93,7 +94,7 @@ test("one complete status-partitioned seed serves concurrent and warm attachment
   assert.deepEqual(await h.refresh(), { woken: 1 });
   assert.equal(h.lists.length, 19, "attachment and recovery share the warm activation index");
   assert.ok(h.fetched.includes("created-aku/test/1"), "warm mirrors get fresh exact-ID reads");
-  assert.deepEqual(h.refetched, ["created-aku/test/1"]);
+  assert.deepEqual(h.reloaded, ["created-aku/test/1"]);
 });
 
 test("cold bootstrap buffers status transitions outside both queried partitions and refuses partial membership", async t => {

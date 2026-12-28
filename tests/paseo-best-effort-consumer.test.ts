@@ -236,13 +236,19 @@ const page = (rows: Row[], metadata: Partial<Omit<History, "rows">> = {}): Histo
   hasLater: false, historyLost: false, lowestRetained: rows[0]?.sequence ?? null,
   highest: Math.max(0, ...rows.map((row) => row.sequence)), ...metadata });
 
+const sessionTurn = (h: { providerEvents: readonly ProviderEvent[] }, sequence: number): string => {
+  const opened = h.providerEvents.findLast((event) => event.type === "session.opened");
+  assert.ok(opened && opened.type === "session.opened", "mirror session must have opened");
+  return `${opened.sessionId}:turn/${sequence}`;
+};
+
 test("bad records keep observation incomplete until a genuine outcome", async (t) => {
   const h = await harness(t);
   const rows = historySchema.shape.rows.parse([turn(2),
     { kind: "future", sequence: 3, at, payload: "secret" },
     { kind: "outcome", sequence: 4, turnSequence: 2, at, outcome: { kind: "answered", answer: 7 } }]);
   h.push(rows); await h.drain();
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/2");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 2));
   const notices = () => h.events.filter((event) => event.type === "timeline" && event.item.type === "notification"
     && event.item.message.startsWith("Observation incomplete:"));
   assert.equal(notices().length, 2);
@@ -251,7 +257,7 @@ test("bad records keep observation incomplete until a genuine outcome", async (t
   assert.equal(notices().length, 2);
   h.push([...rows, answer(2, 5)]); await h.drain();
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
-  assert.ok(h.events.some((event) => event.type === "turn_completed" && event.turnId === "turn/2"));
+  assert.ok(h.events.some((event) => event.type === "turn_completed" && event.turnId === sessionTurn(h, 2)));
 });
 
 for (const failed of [false, true]) test(`recorded steer succeeds with ${failed ? "failed wake" : "no live receipt"}, one Tell and no interrupt`, async (t) => {
@@ -279,8 +285,8 @@ test("installed AgentManager registration automatically recovers the missed open
   const h = await harness(t, {}, snapshot, true);
   await h.waitForLifecycle("running");
   await h.drain();
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/13");
-  const starts = h.providerEvents.filter(event => event.type === "session.turn" && event.turnId === "turn/13" && event.state === "started");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 13));
+  const starts = h.providerEvents.filter(event => event.type === "session.turn" && event.turnId === sessionTurn(h, 13) && event.state === "started");
   assert.equal(starts.length, 2, "open history and the one post-registration handoff name the same active Turn");
   const timelineItems = h.providerEvents.filter(event => event.type === "timeline.item");
   assert.equal(new Set(timelineItems.map(event => event.type === "timeline.item" ? event.item.id : "")).size, timelineItems.length,
@@ -333,7 +339,7 @@ test("installed AgentManager refresh keeps an idle mirror through actual GC and 
     h.push([turn(2)]);
     await h.waitForLifecycle("running");
     await expectBodySettles(started, "snapshot did not start");
-    assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/2");
+    assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 2));
     assert.deepEqual(h.calls, [], "idle cleanup, refresh and later external execution never interrupt the Akuma");
     closing = h.close().then(() => { closed = true; });
     await tick();
@@ -351,7 +357,7 @@ test("installed AgentManager refresh keeps an idle mirror through actual GC and 
 test("one refresh preserves completed and short Turn output before their terminals and the next open Turn", async (t) => {
   const h = await harness(t);
   h.setRows([turn(2)]); await h.refresh();
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/2");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 2));
   const snapshot = [turn(2), answer(2, 3, "old answer"), turn(4), answer(4, 5, "short answer"), turn(6)];
   h.setRows(snapshot); await h.refresh();
   assert.deepEqual(h.events.flatMap((event) => {
@@ -361,9 +367,9 @@ test("one refresh preserves completed and short Turn output before their termina
       return [[event.type, event.turnId]];
     return [];
   }), [
-    ["turn_started", "turn/2"], ["answer", "turn/2"], ["turn_completed", "turn/2"],
-    ["turn_started", "turn/4"], ["answer", "turn/4"], ["turn_completed", "turn/4"],
-    ["turn_started", "turn/6"],
+    ["turn_started", sessionTurn(h, 2)], ["answer", sessionTurn(h, 2)], ["turn_completed", sessionTurn(h, 2)],
+    ["turn_started", sessionTurn(h, 4)], ["answer", sessionTurn(h, 4)], ["turn_completed", sessionTurn(h, 4)],
+    ["turn_started", sessionTurn(h, 6)],
   ]);
   const history = async () => {
     const events: AgentStreamEvent[] = [];
@@ -372,9 +378,9 @@ test("one refresh preserves completed and short Turn output before their termina
   };
   const retained = await history();
   assert.deepEqual(retained.flatMap((event) => event.type === "timeline" && event.item.type === "assistant_message"
-    ? [[event.item.text, event.turnId]] : []), [["old answer", "turn/2"], ["short answer", "turn/4"]]);
+    ? [[event.item.text, event.turnId]] : []), [["old answer", sessionTurn(h, 2)], ["short answer", sessionTurn(h, 4)]]);
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "running");
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/6");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 6));
   const count = h.events.length;
   await h.refresh();
   assert.equal(h.events.length, count, "an identical snapshot publishes no duplicate frames");
@@ -397,7 +403,7 @@ test("a transition before plugin receipt can still make the host reject the ackn
   });
   await assert.rejects(h.send("accepted during transport", "raced"), /Active turn changed/u);
   assert.deepEqual(h.calls.map((call) => call.op), ["tell", "tell"]);
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/4");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 4));
   h.setRows([turn(2), answer(2, 3), turn(4), answer(4, 5)]); await h.refresh();
 });
 
@@ -413,13 +419,13 @@ test("pending recovery Tell completes only its host command before a later real 
   const running = [turn(303), deliveredTell(438, 439, pending.tellId, pending.text), turn(439)];
   h.push(running); await h.drain();
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "running");
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/439");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 439));
   h.push([...running, answer(439, 446)]); await h.drain();
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
   assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, null);
   assert.ok(h.events.some((event) => event.type === "timeline" && event.item.type === "assistant_message" && event.item.text === "done"));
-  assert.equal(h.events.filter((event) => event.type === "turn_completed" && event.turnId === "turn/439").length, 1);
-  assert.equal(h.events.some((event) => (event.type === "turn_completed" || event.type === "turn_canceled") && event.turnId === "turn/303"), false);
+  assert.equal(h.events.filter((event) => event.type === "turn_completed" && event.turnId === sessionTurn(h, 439)).length, 1);
+  assert.equal(h.events.some((event) => (event.type === "turn_completed" || event.type === "turn_canceled") && event.turnId === sessionTurn(h, 303)), false);
   assert.deepEqual(h.calls.map((call) => call.op), ["tell"], "no retry or Stop to repair presentation");
 });
 
@@ -440,8 +446,8 @@ test("combined best-effort Steer, explicit Stop, and later Tell preserve the sam
   assert.deepEqual(await h.manager.cancelAgentRun(h.agent.id), { status: "settled" });
   await h.send("after stop", "after-stop"); await h.manager.waitForAgentRunStart(h.agent.id);
   assert.deepEqual(h.calls.map((call) => [call.op, call.akuId]), [["tell", AKUMA_ID], ["tell", AKUMA_ID], ["stop", AKUMA_ID], ["tell", AKUMA_ID]]);
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, "turn/4");
-  assert.equal(h.events.filter((event) => event.type === "turn_canceled" && event.turnId === "turn/2").length, 1);
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 4));
+  assert.equal(h.events.filter((event) => event.type === "turn_canceled" && event.turnId === sessionTurn(h, 2)).length, 1);
   h.setRows([turn(2), turn(4), answer(4, 5)]); await h.refresh();
 });
 

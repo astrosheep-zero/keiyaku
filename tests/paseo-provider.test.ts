@@ -142,7 +142,7 @@ test("lost execution fails once, before a successor, even when the start left th
   h.push(next);
   await tick();
   assert.deepEqual(turns(h.events).map(e => [e.turnId, e.state]), [
-    ["turn/2", "started"], ["turn/2", "failed"], ["turn/8", "started"],
+    ["session:turn/2", "started"], ["session:turn/2", "failed"], ["session:turn/8", "started"],
   ]);
   assert.match(turns(h.events)[1]?.error?.message ?? "", /untidy/u);
   const retained = page([turn(2)], { lostTurns: [lost] });
@@ -175,7 +175,7 @@ test("durable cancellation from external control finishes only its Turn and reop
   h.push(rows);
   await tick();
   assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
-    ["turn/1", "started"], ["turn/1", "canceled"], ["turn/4", "started"],
+    ["session:turn/1", "started"], ["session:turn/1", "canceled"], ["session:turn/4", "started"],
   ]);
   assert.equal(items(h.events).some((event) => event.item.type === "error"), false);
   h.push(rows);
@@ -199,7 +199,7 @@ test("open, lifecycle-owned refresh, reply mapping, and persisted replay through
   await h.open();
   assert.equal(reads, 1);
   assert.deepEqual(h.connection.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime"]);
-  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["turn/2", "started"]]);
+  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"]]);
   t.mock.timers.tick(60_000); await tick();
   assert.equal(reads, 1, "an open Turn is observed by its stream, never by a timer");
   assert.deepEqual(turns(h.events).map((e) => e.state), ["started"], "an idle observation never reannounces cached running state");
@@ -224,7 +224,7 @@ test("open, lifecycle-owned refresh, reply mapping, and persisted replay through
   h.events.length = 0;
   await h.open({ persistence: opened.persistence, config: { ...h.config, providerOptions: {} } });
   assert.deepEqual(items(h.events).map((e) => e.item.id), ["keiyaku:tell/tell/1", "keiyaku:turn/2"], "resume replays in sequence order");
-  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["turn/2", "started"], ["turn/2", "completed"]],
+  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "completed"]],
     "retained short turns publish their real start and terminal on replay");
 });
 
@@ -247,7 +247,7 @@ test("changed told rows, gaps, read failure recovery, Stop control and observati
   await h.refresh(); await tick(); await h.refresh(); await tick();
   assert.equal(items(h.events).filter((e) => e.item.id === "keiyaku:window/9").length, 1);
   assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [
-    ["turn/2", "started"], ["turn/2", "completed"], ["turn/11", "started"],
+    ["session:turn/2", "started"], ["session:turn/2", "completed"], ["session:turn/11", "started"],
   ]);
   broken = true;
   await h.refresh(); await tick();
@@ -264,7 +264,7 @@ test("changed told rows, gaps, read failure recovery, Stop control and observati
   assert.match(turns(h.events).at(-1)?.error?.message ?? "", /stopped from Paseo/u);
   assert.deepEqual(h.calls.map((call) => call.op), ["stop"]);
   await h.refresh(); await tick();
-  assert.equal(turns(h.events).filter((e) => e.turnId === "turn/13").length, 2, "sealed turn never restarts");
+  assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/13").length, 2, "sealed turn never restarts");
   await h.connection.send({ type: "session.archive", requestId: "archive", persistence: { version: 1, data: {} } });
   await assert.rejects(h.connection.send({ type: "session.prompt", sessionId: "session", prompt: {
     clientMessageId: "prompt", delivery: "auto", input: { type: "message", content: [{ type: "text", text: " " }] },
@@ -274,7 +274,7 @@ test("changed told rows, gaps, read failure recovery, Stop control and observati
   assert.deepEqual(await h.refresh(), { woken: 0 });
   assert.equal(reads, before);
   assert.equal(h.calls.length, 1, "observation close never stops anything");
-  assert.equal(turns(h.events).filter((e) => e.turnId === "turn/13").length, 2);
+  assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/13").length, 2);
   assert.deepEqual(await import("node:fs/promises").then((fs) => fs.readdir(h.root)), [], "no World writes");
   broken = true;
   await h.open();
@@ -344,7 +344,7 @@ test("a natural outcome held by Tell correlation is not overwritten by concurren
   } finally {
     release(); await submitting;
   }
-  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["turn/2", "started"], ["turn/2", "completed"]]);
+  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "completed"]]);
   assert.deepEqual(h.calls.map((call) => call.op), ["tell", "stop"]);
 });
 
@@ -355,9 +355,9 @@ test("a proven Stop settles the turn it captured even after a newer Turn replace
   await h.open();
   await h.connection.send({ type: "session.interrupt", requestId: "stop", sessionId: "session" });
   assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]),
-    [["turn/2", "started"], ["turn/4", "started"], ["turn/2", "canceled"]],
+    [["session:turn/2", "started"], ["session:turn/4", "started"], ["session:turn/2", "canceled"]],
     "the captured turn settles once instead of being dropped");
-  assert.equal(turns(h.events).filter((e) => e.turnId === "turn/4" && e.state === "canceled").length, 0,
+  assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/4" && e.state === "canceled").length, 0,
     "a newer Turn is never closed by an older Stop");
   assert.equal(h.events.filter((e) => e.type === "request.completed").length, 1);
 });
@@ -541,7 +541,7 @@ test("live steering correlates the optimistic message before racing history and 
   assert.equal(items(h.events).length, 0, "a racing snapshot waits for exact Tell identity");
   release(); await submission;
   assert.deepEqual(calls, [{ world: await realpath(h.root), akuId: "aku/test/1", text: "change direction" }]);
-  assert.deepEqual(promptResults(h.events).map((event) => event.result), [{ type: "steer", turnId: "turn/1" }]);
+  assert.deepEqual(promptResults(h.events).map((event) => event.result), [{ type: "steer", turnId: "session:turn/1" }]);
   const user = items(h.events).filter((event) => event.item.type === "user_message");
   assert.deepEqual(user.map((event) => event.item), [{ type: "user_message", id: "keiyaku:tell/new-tell", text: "change direction", clientMessageId: "client-1" }]);
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started", "completed"]);
@@ -586,7 +586,7 @@ test("auto prompts correlate only their exact delivery and acknowledge already-c
   rows = [turn(303), delivered(438, receipt.tellId, 439), turn(439), delivered(440, "other-tell", 441), turn(441)];
   const request = promptInput("launch", "work"); request.prompt.delivery = "auto";
   await h.connection.send(request);
-  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "turn", turnId: "turn/439" },
+  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "turn", turnId: "session:turn/439" },
     "another Tell's newer Turn is not this submission's execution");
   receipt = tellReceipt("fast-tell");
   rows = [...rows, delivered(442, receipt.tellId, 443), turn(443), answer(446, 443)];
@@ -595,7 +595,7 @@ test("auto prompts correlate only their exact delivery and acknowledge already-c
   assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "completed" },
     "a terminal delivery cannot leave the host waiting for another completion");
   assert.deepEqual(turns(h.events).slice(-2).map((event) => [event.turnId, event.state]), [
-    ["turn/443", "started"], ["turn/443", "completed"],
+    ["session:turn/443", "started"], ["session:turn/443", "completed"],
   ]);
 });
 
@@ -679,4 +679,32 @@ test("the live observation publishes intermediate activity, keeps its display th
   await h.refresh(); await tick();
   assert.equal(reads, before + 2, "a real new Turn is observed by the same explicit refresh");
   assert.equal(turns(h.events).filter((event) => event.state === "started").length, 2, "only real Turn identities start");
+});
+
+test("an active Turn scrolled out of the bounded window seeds from status, reannounces on sync, and uses a fresh session turnId on reopen", async (t) => {
+  let rows: Row[] = [
+    { kind: "tool", sequence: 38471, turnSequence: 11085, toolId: "run-1", at, name: "bash", call: { kind: "run", command: "work" }, phase: "started" },
+  ];
+  const h = await harness(t, {
+    window: async () => rows,
+    status: async () => ({ provider: "pi", model: "gpt", activeTurnSequence: 11085 }),
+  });
+  await h.open({ sessionId: "session-a" });
+  await h.sync();
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
+    ["session-a:turn/11085", "started"],
+    ["session-a:turn/11085", "started"],
+  ]);
+  await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session-a" });
+  h.events.length = 0;
+  await h.open({ sessionId: "session-b" });
+  await h.sync();
+  rows = [...rows, answer(38472, 11085)];
+  h.push(rows);
+  await tick();
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
+    ["session-b:turn/11085", "started"],
+    ["session-b:turn/11085", "started"],
+    ["session-b:turn/11085", "completed"],
+  ]);
 });

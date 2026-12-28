@@ -147,23 +147,25 @@ export function createForwarder(openClient = connect) {
                     console.warn(`Keiyaku mirror title synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
                 }
             };
-            const refresh = async (event, cancellation) => {
+            const refresh = async (event, unarchive, cancellation) => {
                 try {
                     await hint(attachRpc, { world, akuId: event.akumaId }, cancellation);
                 }
                 finally {
                     try {
-                        await hint(refreshRpc, { world, akuId: event.akumaId }, cancellation);
+                        await hint(refreshRpc, { world, akuId: event.akumaId, ...(unarchive ? { unarchive: true } : {}) }, cancellation);
                     }
                     finally {
                         await syncTitles(event.akumaId, cancellation);
                     }
                 }
             };
-            return { signals: { "akuma.turn-started": refresh, "akuma.turn-outcome": refresh,
+            return { signals: {
+                    "akuma.turn-started": (event, cancellation) => refresh(event, true, cancellation),
+                    "akuma.turn-outcome": (event, cancellation) => refresh(event, false, cancellation),
                     async "akuma.body-ended"(event, cancellation) {
                         try {
-                            await refresh(event, cancellation);
+                            await refresh(event, false, cancellation);
                         }
                         finally {
                             const previous = client;
