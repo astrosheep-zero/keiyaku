@@ -7,30 +7,32 @@ import { HeldAkumaLeash, initializeHeart } from "../../src/akuma/heart/index.js"
 import { allocateAkumaDirectory } from "../../src/akuma/identity.js";
 import {
   createProviderAttempt,
+  type DriveInput,
   type ProviderAdapter,
 } from "../../src/akuma/provider.js";
 import { World, type WorldRoot } from "../../src/world.js";
 import { noBodyLaunch } from "./akuma-fixtures.js";
 
 export function answering(answer: string): ProviderAdapter {
+  const drive = (input: DriveInput) =>
+    createProviderAttempt(input.signal, async (custody) => {
+      custody.own({ closed: Promise.resolve(), forceDispose: async () => {} });
+      return {
+        admission: { fence: "tell-answer" },
+        events: {
+          async *[Symbol.asyncIterator]() {
+            yield { type: "session" as const, coordinate: { sessionId: "tell-session" } };
+          },
+        },
+        completion: Promise.resolve({ kind: "answered" as const, answer, historyId: "tell-history" }),
+      };
+    });
   return {
     admitOptions(options) {
       return { kind: "admitted", options };
     },
-    start(input) {
-      return createProviderAttempt(input.signal, async (custody) => {
-        custody.own({ closed: Promise.resolve(), forceDispose: async () => {} });
-        return {
-          admission: { fence: "tell-answer" },
-          events: {
-            async *[Symbol.asyncIterator]() {
-              yield { type: "session" as const, coordinate: { sessionId: "tell-session" } };
-            },
-          },
-          completion: Promise.resolve({ kind: "answered" as const, answer, historyId: "tell-history" }),
-        };
-      });
-    },
+    start: drive,
+    resume: drive,
   };
 }
 

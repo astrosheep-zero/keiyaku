@@ -106,9 +106,11 @@ coordinates, Contract selection, and an optional host Owner supplied once as
 invocation identity. The identity is host context, never model business input.
 Construction validates and snapshots it synchronously, without reading product
 state or altering the captured environment. Invalid or blank identity refuses
-rather than falling back. These declarations are not authentication. Akuma
-execution directories remain independent of Contract association. Product
-surfaces neither depend on the facet nor require it to operate.
+rather than falling back. These declarations are not authentication. When spawn
+associates a Contract without an explicit execution directory, it defaults to
+that Contract's appointed live managed worktree; an explicit execution directory
+always takes precedence. Product surfaces neither depend on the facet nor
+require it to operate.
 
 A complete environment actor declaration takes precedence over host identity;
 otherwise the supplied Owner takes precedence over native environment

@@ -75,9 +75,10 @@ export function decideAmend<Failure>({
   }
   if (edit.preparation.kind === "refused") return { kind: "refused", refusal: edit.preparation.refusal };
   const { data } = edit.preparation;
-  const targetRefusal = targetContractRefusal(observation, data.target);
+  const target = data.target === null ? undefined : data.target;
+  const targetRefusal = targetContractRefusal(observation, target);
   if (targetRefusal !== undefined) return { kind: "refused", refusal: targetRefusal };
-  if (targetCycles(id, data.target, observation)) return { kind: "refused", refusal: { kind: "cyclic-target" } };
+  if (targetCycles(id, target, observation)) return { kind: "refused", refusal: { kind: "cyclic-target" } };
   const prerequisites = prerequisiteStatus(data.after, observation);
   if (prerequisites === "unknown") {
     return { kind: "refused", refusal: { kind: "unknown-prerequisite" } };

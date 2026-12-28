@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Keis, Repo } from "../src/index.js";
+import { Debts, Keis, Repo, World } from "../src/index.js";
 import { document, repositoryWithMain, present, accepted } from "./support/library-verbs.js";
 
-test("fork bind preserves the source target and start", async () => {
+test("fork bind preserves source defaults and accepts target, gates, after, and debt overrides", async () => {
   const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);
+  const world = await World.at(repository.path);
   repository.run(["branch", "release"]);
+  const prerequisite = accepted(await Keis.of(repo).bind({ terms: document(), target: null, gates: [] }));
   const source = accepted(await Keis.of(repo).bind({
     terms: document().replace("# Library verbs", "# Targeted source"),
     target: "release",
@@ -20,16 +22,52 @@ test("fork bind preserves the source target and start", async () => {
   const forkState = present(await fork.kei.state());
   assert.equal(forkState.coordinates.target, "refs/heads/release");
   assert.equal(forkState.coordinates.start, sourceState.coordinates.start);
+
+  const debt = await Debts.of(world).add({ title: "Fork debt" });
+  assert.equal(debt.kind, "accepted");
+  const customized = accepted(
+    await Keis.of(repo).bind({
+      forkOf: sourceState.id,
+      target: null,
+      gates: ["reviewed"],
+      after: [prerequisite.contractId],
+      debt: debt.id,
+    }),
+  );
+  const customState = present(await customized.kei.state());
+  assert.equal(customState.coordinates.target, undefined);
+  assert.deepEqual(customState.terms.gates, ["reviewed"]);
+  assert.deepEqual(customState.terms.after, [prerequisite.contractId]);
 });
 
-test("fork bind refuses missing sources and incompatible term inputs", async () => {
+test("amend can clear an active Contract target to targetless", async () => {
+  const repository = repositoryWithMain();
+  const repo = await Repo.at(repository.path);
+  const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: "main", gates: [] }));
+  assert.equal(present(await bound.kei.state()).coordinates.target, "refs/heads/main");
+
+  const cleared = accepted(await bound.kei.amend({ target: null }));
+  assert.equal(cleared.target, null);
+  assert.equal(present(await bound.kei.state()).coordinates.target, undefined);
+
+  const repeated = accepted(await bound.kei.amend({ target: null }));
+  assert.equal(repeated.target, undefined);
+
+  const history = await bound.kei.history();
+  assert.equal(history.kind, "contract");
+  const amendEvent = history.events.find((event) => event.kind === "amend");
+  assert.ok(amendEvent && amendEvent.kind === "amend");
+  assert.equal(amendEvent.target, null);
+});
+
+test("fork bind refuses missing sources and contradictory terms", async () => {
   const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);
   const missing = await Keis.of(repo).bind({ forkOf: "kei/missing" as never });
   assert.equal(missing.kind, "refused");
   if (missing.kind === "refused") assert.deepEqual(missing.reason, { kind: "fork-source-missing" });
   await assert.rejects(
-    () => Keis.of(repo).bind({ forkOf: "kei/source" as never, gates: [] } as never),
-    /Keis.bind input has unknown field: gates/u,
+    () => Keis.of(repo).bind({ forkOf: "kei/source" as never, terms: document() } as never),
+    /Keis.bind input has unknown field: terms/u,
   );
 });

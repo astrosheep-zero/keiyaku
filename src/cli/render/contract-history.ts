@@ -34,8 +34,8 @@ function subjectFact(subject: string): string {
   return parts.join(" · ");
 }
 
-function targetName(target: Extract<ContractHistoryEvent, { kind: "bind" }>["target"]): string {
-  if (target === undefined) return "targetless";
+function targetName(target: Extract<ContractHistoryEvent, { kind: "amend" }>["target"]): string {
+  if (target === undefined || target === null) return "targetless";
   return typeof target === "string" ? target.replace(/^refs\/heads\//u, "") : target.contractId;
 }
 
@@ -60,7 +60,11 @@ function eventLine(event: ContractHistoryEvent): string {
       return `bound to ${targetName(event.target)} @ ${shortGitId(event.start)}${gateFact}`;
     }
     case "amend":
-      return event.target === undefined ? "amended" : `amended · target ${targetName(event.target)}`;
+      return event.target === undefined
+        ? "amended"
+        : event.target === null
+          ? "amended · targetless"
+          : `amended · target ${targetName(event.target)}`;
     case "deliver":
       return `delivered ${shortGitId(event.candidate)}`;
     case "reintegrated":

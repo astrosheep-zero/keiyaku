@@ -240,11 +240,13 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     if (asString(input.wait)) subParts.push(`wait ${asString(input.wait)}`);
   } else if (verb === "fork") {
     if (asString(input.at)) subParts.push(`at ${asString(input.at)}`);
+    if (asString(input.alias)) subParts.push(asString(input.alias)!);
     if (input.bare === true) subParts.push("bare");
   } else if (verb === "amend") {
     if (Array.isArray(input.edits) && input.edits.length > 0)
       subParts.push(`${input.edits.length} edit${input.edits.length === 1 ? "" : "s"}`);
-    if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
+    if (input.target === null) subParts.push("→ targetless");
+    else if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
   } else if (verb === "verify") {
     if (typeof input.index === "number") subParts.push(`check #${input.index}`);
     if (input.includeDirty === true) subParts.push("include dirty");
@@ -257,12 +259,14 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
   } else if (verb === "debt.update") {
     if (asString(input.state)) subParts.push(asString(input.state)!);
     if (typeof input.priority === "number") subParts.push(`P${input.priority}`);
+    if (Array.isArray(input.edits) && input.edits.length > 0)
+      subParts.push(`${input.edits.length} edit${input.edits.length === 1 ? "" : "s"}`);
   } else if (verb === "ls") {
     if (asString(input.lifecycle)) subParts.push(asString(input.lifecycle)!);
     if (input.mine === true) subParts.push("mine");
   }
 
-  const amendPreview = verb === "amend" && Array.isArray(input.edits)
+  const editsPreview = (verb === "amend" || verb === "debt.update") && Array.isArray(input.edits)
     ? input.edits
         .map((entry) => {
           const item = asRecord(entry);
@@ -274,10 +278,10 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
         .join("\n\n") || undefined
     : undefined;
   const prompt =
-    verb === "spawn" || verb === "tell"
+    verb === "spawn" || verb === "tell" || verb === "fork"
       ? asString(input.prompt)
-      : verb === "amend"
-        ? amendPreview
+      : verb === "amend" || verb === "debt.update"
+        ? editsPreview
         : verb === "report"
         ? asString(input.text)
         : verb === "review"

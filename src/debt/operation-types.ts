@@ -47,9 +47,14 @@ export type AddDebtDocumentInput = Readonly<{
   markdown: string;
   signal?: AbortSignal;
 }>;
+export type DebtBodyEdit = Readonly<{
+  old: string;
+  new: string;
+}>;
 export type UpdateDebtInput = Readonly<{
   title?: string;
   body?: string;
+  edits?: readonly DebtBodyEdit[];
   note?: string;
   state?: DebtState;
   priority?: DebtPriority;

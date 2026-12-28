@@ -271,7 +271,9 @@ export class Kei {
         kind: "accepted",
         contractId: this.id,
         ...(changes.length === 0 ? {} : { changes }),
-        ...(admission.value.target === undefined ? {} : { target: targetName(admission.value.target) }),
+        ...(admission.value.target === undefined
+          ? {}
+          : { target: admission.value.target === null ? null : targetName(admission.value.target) }),
         ...region,
       };
     });
@@ -613,7 +615,7 @@ function journalRecord(
       return {
         ...common,
         kind: "amend",
-        ...historyTarget(entry.data.target),
+        ...(entry.data.target === null ? { target: null } : historyTarget(entry.data.target)),
         document: entry.data.document.bytes,
         gates: entry.data.gates,
         requirements: entry.data.requirements,

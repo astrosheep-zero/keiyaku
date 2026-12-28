@@ -41,8 +41,16 @@ export function renderForkText(receipt: ForkResult, input: Readonly<{ selector: 
     mark: receipt.kind === "forked" ? "✓" : "!",
     verb: receipt.kind === "forked" ? "forked" : "fork failed",
     id: receipt.childAkumaId ?? parent,
+    ...(receipt.alias === undefined ? {} : { alias: receipt.alias }),
     evidence: [
       ...(receipt.childAkumaId === undefined ? [] : [`from ${parent}`]),
+      ...(receipt.previousAkumaId === undefined ? [] : [`alias moved · previous ${receipt.previousAkumaId}`]),
+      ...(receipt.tellId === undefined
+        ? []
+        : [
+            `input ${receipt.tellId}${receipt.kind === "failed" && receipt.undelivered === true ? " undelivered" : ""}`,
+          ]),
+      ...(receipt.turn === undefined ? [] : [receipt.turn]),
       ...warningLines(receipt.warnings),
       ...(receipt.kind === "failed"
         ? [

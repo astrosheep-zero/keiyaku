@@ -33,7 +33,10 @@ function bindTargetSelection(target: string | null | undefined): BindTargetSelec
 
 function bindInput(input: BindInput, composition: LocalContractCompositionCapture, prepared?: DecodedContractDocument) {
   const values = validated(() => requireInput(input, "Keis.bind input"));
-  const allowed = values.forkOf === undefined ? ["terms", "debt", "target", "after", "gates"] : ["forkOf", "target"];
+  const allowed =
+    values.forkOf === undefined
+      ? ["terms", "debt", "target", "after", "gates"]
+      : ["forkOf", "debt", "target", "after", "gates"];
   requireInput(values, "Keis.bind input", allowed);
   return validated(() => {
     const forkOf = values.forkOf;
@@ -43,14 +46,20 @@ function bindInput(input: BindInput, composition: LocalContractCompositionCaptur
       forkOf === undefined ? (prepared ?? prepareContractTerms(requireMarkdown(values.terms, "terms"))) : undefined;
     if (forkOf !== undefined && typeof forkOf !== "string")
       throw new KeiyakuError("invalid-input", "forkOf must be a ContractId");
-    const derived = forkOf === undefined ? derivedGates(composition, gateNames(values.gates)) : undefined;
+    const derived =
+      forkOf === undefined || values.gates !== undefined
+        ? derivedGates(composition, gateNames(values.gates))
+        : undefined;
     return {
       forkOf: forkOf === undefined ? undefined : callerContractId(forkOf),
       document,
       target: values.target,
-      debt: forkOf === undefined ? debtOption(values.debt) : undefined,
+      debt: debtOption(values.debt),
       gates: derived,
-      after: forkOf === undefined ? normalizedList(values.after, "after", callerContractId) : undefined,
+      after:
+        forkOf === undefined || values.after !== undefined
+          ? normalizedList(values.after, "after", callerContractId)
+          : undefined,
     };
   });
 }
@@ -83,6 +92,14 @@ export async function bindKei(
       progress: accumulator,
       sourceId: forkOf,
       ...(target === undefined ? {} : { target }),
+      ...(prepared.gates === undefined ? {} : { gates: prepared.gates }),
+      ...(prepared.after === undefined ? {} : { after: prepared.after }),
+      ...(prepared.debt === undefined ? {} : { debt: prepared.debt }),
+      onReleaseFailure: (diagnostic) => {
+        const fact = accumulator.firstFact("bind");
+        if (fact === undefined) throw new Error("confirmed bind has no admitted fact");
+        accumulator.recordWarning(fact.contract, diagnostic);
+      },
     });
     if (fork.kind === "refused") return { kind: "refused", reason: fork.refusal };
     return await bindAnswer(context, fork.admission, fork.document.region);

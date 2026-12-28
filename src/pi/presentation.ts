@@ -59,56 +59,62 @@ function targetFromArgs(verb: string, args: Record<string, unknown> | undefined)
   }
 }
 
+function editsQualifier(value: unknown): string | undefined {
+  return Array.isArray(value) && value.length > 0 ? `${value.length} edit${value.length === 1 ? "" : "s"}` : undefined;
+}
+
+function targetQualifier(value: unknown): string | undefined {
+  if (value === null) return "-> targetless";
+  const target = asString(value);
+  return target === undefined ? undefined : `-> ${target}`;
+}
+
+function quotedQualifier(value: unknown): string | undefined {
+  const text = asString(value);
+  return text === undefined ? undefined : `"${truncateToWidth(singleLine(text), 56)}"`;
+}
+
+const CALL_QUALIFIERS: Readonly<Record<string, (args: Record<string, unknown>) => string | undefined>> = {
+  spawn: (args) =>
+    joinParts([asString(args.contract), args.bare === true ? "bare" : undefined, quotedQualifier(args.prompt)]),
+  tell: (args) =>
+    joinParts([
+      args.interrupt === true ? "interrupt" : undefined,
+      asString(args.wait) ? `wait ${asString(args.wait)}` : undefined,
+      quotedQualifier(args.prompt),
+    ]),
+  fork: (args) =>
+    joinParts([
+      asString(args.at) ? `@${asString(args.at)}` : undefined,
+      asString(args.alias),
+      args.bare === true ? "bare" : undefined,
+      quotedQualifier(args.prompt),
+    ]),
+  amend: (args) => joinParts([editsQualifier(args.edits), targetQualifier(args.target)]),
+  review: (args) =>
+    joinParts([
+      asString(args.verdict),
+      asString(args.summary) ? truncateToWidth(singleLine(asString(args.summary)!), 48) : undefined,
+    ]),
+  verify: (args) =>
+    joinParts([
+      typeof args.index === "number" ? `#${args.index}` : undefined,
+      args.includeDirty === true ? "dirty" : undefined,
+    ]),
+  deliver: (args) => joinParts([args.includeDirty === true ? "dirty" : undefined]),
+  wait: (args) => joinParts([asString(args.completion), asString(args.duration)]),
+  "debt.update": (args) =>
+    joinParts([
+      asString(args.state),
+      typeof args.priority === "number" ? `p${args.priority}` : undefined,
+      editsQualifier(args.edits),
+    ]),
+  ls: (args) => joinParts([asString(args.lifecycle), args.mine === true ? "mine" : undefined]),
+  region: (args) => (args.shared === true ? "--shared" : undefined),
+};
+
 function callQualifier(verb: string, args: Record<string, unknown> | undefined): string | undefined {
-  if (args === undefined) return undefined;
-  const quote = (v: unknown) => {
-    const text = asString(v);
-    return text === undefined ? undefined : `"${truncateToWidth(singleLine(text), 56)}"`;
-  };
-  switch (verb) {
-    case "spawn":
-      return joinParts([asString(args.contract), args.bare === true ? "bare" : undefined, quote(args.prompt)]);
-    case "tell":
-      return joinParts([
-        args.interrupt === true ? "interrupt" : undefined,
-        asString(args.wait) ? `wait ${asString(args.wait)}` : undefined,
-        quote(args.prompt),
-      ]);
-    case "fork":
-      return joinParts([
-        asString(args.at) ? `@${asString(args.at)}` : undefined,
-        args.bare === true ? "bare" : undefined,
-      ]);
-    case "amend":
-      return joinParts([
-        Array.isArray(args.edits) && args.edits.length > 0
-          ? `${args.edits.length} edit${args.edits.length === 1 ? "" : "s"}`
-          : undefined,
-        asString(args.target) ? `-> ${asString(args.target)}` : undefined,
-      ]);
-    case "review":
-      return joinParts([
-        asString(args.verdict),
-        asString(args.summary) ? truncateToWidth(singleLine(asString(args.summary)!), 48) : undefined,
-      ]);
-    case "verify":
-      return joinParts([
-        typeof args.index === "number" ? `#${args.index}` : undefined,
-        args.includeDirty === true ? "dirty" : undefined,
-      ]);
-    case "deliver":
-      return joinParts([args.includeDirty === true ? "dirty" : undefined]);
-    case "wait":
-      return joinParts([asString(args.completion), asString(args.duration)]);
-    case "debt.update":
-      return joinParts([asString(args.state), typeof args.priority === "number" ? `p${args.priority}` : undefined]);
-    case "ls":
-      return joinParts([asString(args.lifecycle), args.mine === true ? "mine" : undefined]);
-    case "region":
-      return args.shared === true ? "--shared" : undefined;
-    default:
-      return undefined;
-  }
+  return args === undefined ? undefined : CALL_QUALIFIERS[verb]?.(args);
 }
 
 export function renderKeiyakuCall(

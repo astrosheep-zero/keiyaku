@@ -201,7 +201,7 @@ export class Keiyaku {
       return await selected.contract.abandon(input);
     },
     show: async ({ selector }) => {
-      if (selector.startsWith("debt/")) return debt.debtShow(this.#input, selector);
+      if (selector?.startsWith("debt/")) return debt.debtShow(this.#input, selector);
       return await (await this.#selected(selector)).contract.guidance();
     },
     reconcile: async ({ selector, ...input }) => {
@@ -214,9 +214,11 @@ export class Keiyaku {
       const at = await this.#coordinates(repoUse("spawn", { contract }));
       const selected = contract === undefined ? undefined : Keis.of(at.repo!).kei(contract);
       const cwd =
-        workdir === undefined
-          ? at.cwd
-          : await canonicalBirthCwd(resolve(at.cwd, workdir), `workdir is not an existing directory: ${workdir}`);
+        workdir !== undefined
+          ? await canonicalBirthCwd(resolve(at.cwd, workdir), `workdir is not an existing directory: ${workdir}`)
+          : selected === undefined
+            ? at.cwd
+            : undefined;
       const caller = await this.#caller();
       const initiator = deliveryOwner(this.#input.environment, this.#input.identity?.owner);
       const world = await at.establishWorld();
@@ -233,7 +235,7 @@ export class Keiyaku {
           ...(caller === undefined ? {} : { caller }),
           ...(initiator === undefined ? {} : { initiator }),
         },
-        { path: world, cwd },
+        { path: world, ...(cwd === undefined ? {} : { cwd }) },
       );
     },
     fork: async ({ selector, ...input }, controls) => {
@@ -335,12 +337,11 @@ export class Keiyaku {
     },
     status: async ({ selector }, controls) => {
       const at = await this.#coordinates(repoUse("status", { selector }));
-      if (selector.startsWith("kei/")) {
+      if (selector === undefined || selector.startsWith("kei/")) {
         if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
-        const report = await Kanshi.of({ world: at.world, repo: at.repo }).contract(
-          contractId(selector),
-          executionSignal(controls),
-        );
+        const id =
+          selector === undefined ? await this.#resolve(Keis.of(at.repo), undefined, at.cwd) : contractId(selector);
+        const report = await Kanshi.of({ world: at.world, repo: at.repo }).contract(id, executionSignal(controls));
         if (report.kind === "contract-absent") throw new Error("Contract observation with a Repo cannot be absent");
         return report;
       }
@@ -416,7 +417,7 @@ export class Keiyaku {
   verify = this.#verb("verify", {});
   review = this.#verb("review");
   abandon = this.#verb("abandon", {});
-  show = this.#verb("show");
+  show = this.#verb("show", {});
   reconcile = this.#verb("reconcile", {});
   spawn = this.#verb("spawn");
   fork = this.#verb("fork");
@@ -432,7 +433,7 @@ export class Keiyaku {
   debtUpdate = this.#verb("debt.update");
   debtDoctor = this.#verb("debt.doctor", {});
   kanshi = this.#verb("kanshi", {});
-  status = this.#verb("status");
+  status = this.#verb("status", {});
   region = this.#verb("region", {});
   whoami = this.#verb("whoami", {});
   settings = this.#verb("settings", {});

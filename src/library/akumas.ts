@@ -138,7 +138,7 @@ class AkumasHandle {
   }
 
   fork(input: ForkInput): Promise<ForkResult> {
-    const pending = forkAkumas(this.withWorld(input, "Akumas.fork input"), this.#spawn);
+    const pending = forkAkumas(this.withWorld(input, "Akumas.fork input"), this.#spawn, this.#reportDiagnostic);
     return pending.then(async (result) => {
       if ("childAkumaId" in result) await this.maintain();
       return result;

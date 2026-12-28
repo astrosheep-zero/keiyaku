@@ -269,3 +269,59 @@ test("shared frozen Tell failures keep native cause and each invocation's admiss
     }
   }
 });
+
+test("contract-associated spawn defaults cwd to the appointed worktree and fork accepts alias and prompt", async (t) => {
+  const repository = repositoryWithMain();
+  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
+  const world = await World.at(repository.path);
+  const repo = await Repo.at(world);
+  const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: null, gates: [] }));
+  assert.ok(bound.worktreePath);
+  const home = temporaryDirectory(t, "spawn-worktree-home-");
+  mkdirSync(join(home, "akumas"));
+  writeFileSync(join(home, "akumas", "worker.md"), "---\nprovider: claude\n---\nWork.\n");
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
+  const bodies: Promise<unknown>[] = [];
+  t.after(() => settleFixtureBodies(bodies));
+  const api = akumasWithLauncher(world, (launch) =>
+    fixtureLauncher(
+      bodies,
+      new Map([[launch.paths.directory, { adapter: answering("done"), now: "2026-11-11T00:00:00.000Z" }]]),
+    )(launch),
+  );
+
+  const spawned = await api.spawn({
+    akumaName: "worker",
+    home,
+    prompt: "work in tree",
+    mode: "wait",
+    contract: bound.kei,
+  });
+  assert.equal(spawned.kind, "spawned");
+  assert.equal(spawned.cwd, bound.worktreePath);
+
+  await assert.rejects(
+    () => api.spawn({ akumaName: "worker", home, contract: Keis.of(repo).kei("kei/missing" as never) }),
+    /no appointed worktree/u,
+  );
+
+  const originalFork = claudeProvider.fork;
+  Reflect.set(claudeProvider, "fork", () =>
+    createProviderAttempt(undefined, async () => ({ session: { sessionId: "forked-session" } })),
+  );
+  t.after(() => Reflect.set(claudeProvider, "fork", originalFork));
+  const latest = await api.history({ akuma: spawned.akumaId, last: true });
+  assert.ok(latest.kind === "akuma-answer");
+  const forked = await api.fork({
+    akuma: spawned.akumaId,
+    at: latest.turn,
+    alias: "@branch",
+    prompt: "branch follow-up",
+    repo,
+  });
+  assert.equal(forked.kind, "forked", JSON.stringify(forked));
+  assert.equal(forked.alias, "@branch");
+  assert.ok(forked.tellId);
+  assert.deepEqual(await readAliases(world), [{ alias: parseAkumaAlias("@branch"), akumaId: forked.childAkumaId }]);
+  assert.equal((await readTell(pathsForAkumaId(world, forked.childAkumaId), forked.tellId))?.body, "branch follow-up");
+});

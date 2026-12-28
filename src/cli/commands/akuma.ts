@@ -8,7 +8,7 @@ import type { CliRuntime } from "../runtime.js";
 import { renderVerb } from "../render/verbs.js";
 
 async function promptBody(
-  action: "spawn" | "tell" | "report",
+  action: "spawn" | "tell" | "report" | "fork",
   prompt: AkumaPromptSource,
   runtime: CliRuntime,
 ): Promise<string> {
@@ -19,14 +19,20 @@ async function promptBody(
 }
 
 export async function acquireAkumaRequest(
-  request: Extract<PendingRequest, { name: "spawn" | "tell" | "report" }>,
+  request: Extract<PendingRequest, { name: "spawn" | "tell" | "report" | "fork" }>,
   runtime: CliRuntime,
-): Promise<VerbRequest<"spawn" | "tell" | "report">> {
+): Promise<VerbRequest<"spawn" | "tell" | "report" | "fork">> {
   const prompt =
     request.acquire.prompt === undefined ? undefined : await promptBody(request.name, request.acquire.prompt, runtime);
   if (request.name === "report") return { name: "report", input: { text: prompt! }, output: request.output };
   if (request.name === "tell")
     return { name: "tell", input: { ...request.input, prompt: prompt! }, output: request.output };
+  if (request.name === "fork")
+    return {
+      name: "fork",
+      input: { ...request.input, ...(prompt === undefined ? {} : { prompt }) },
+      output: request.output,
+    };
   const parsed = {
     ...request.input,
     ...(prompt === undefined ? {} : { prompt }),

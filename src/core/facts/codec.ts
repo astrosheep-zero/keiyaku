@@ -221,7 +221,9 @@ function validateData(kind: JournalEntry["kind"], value: unknown): unknown {
       const object = requireRecord(value, path);
       return {
         ...termsValue(object, path),
-        ...(object.target === undefined ? {} : { target: targetValue(object.target, `${path}.target`) }),
+        ...(object.target === undefined
+          ? {}
+          : { target: object.target === null ? null : targetValue(object.target, `${path}.target`) }),
       } satisfies AmendData;
     }
     case "deliver": {

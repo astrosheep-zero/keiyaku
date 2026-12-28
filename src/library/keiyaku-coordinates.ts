@@ -32,7 +32,7 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   kanshi: "optional",
   whoami: "optional",
   fork: "optional",
-  status: ({ selector }) => (selector?.startsWith("kei/") ? "required" : "optional"),
+  status: ({ selector }) => (selector === undefined || selector.startsWith("kei/") ? "required" : "optional"),
   show: ({ selector }) => (selector?.startsWith("debt/") ? "none" : "required"),
   ls: ({ selector }) =>
     selector === "kei/" ? "required" : selector === "debt/" || selector === "aku/" ? "none" : "optional",

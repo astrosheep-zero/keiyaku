@@ -42,7 +42,7 @@ function parseAmendEditsJson(bytes: string): readonly AmendEdit[] {
 }
 
 export async function acquireContractRequest(
-  request: Exclude<PendingRequest, { name: "spawn" | "tell" | "report" }>,
+  request: Exclude<PendingRequest, { name: "spawn" | "tell" | "report" | "fork" }>,
   runtime: CliRuntime,
 ): Promise<VerbRequest> {
   const bytes = await runtime.readStdin();

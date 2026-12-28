@@ -18,7 +18,7 @@ import {
 import { discardPreparedCall } from "../akuma/publication.js";
 import { AkumaOwner } from "../akuma/akuma-owner.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
-import { observeAdmittedTellAkuma, type TellObserver } from "../akuma/akuma-selection-execution.js";
+import { executeTellAkuma, observeAdmittedTellAkuma, type TellObserver } from "../akuma/akuma-selection-execution.js";
 import type { AkumaStatus } from "../akuma/akuma.js";
 import { bareOption, canonicalBirthCwd, durationSchema, validateAkumaInput } from "../akuma/call-input.js";
 import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "../akuma/identity.js";
@@ -35,6 +35,8 @@ import type { Kei } from "./kei.js";
 import { seatForKei } from "./kei.js";
 import { scopeForRepo, type Repo } from "./repo.js";
 import { withSpawnFailureReceipt } from "./outcome.js";
+import { worktreePath } from "../git/workspace.js";
+import { readPlaceRegister } from "../workspace-place.js";
 
 const warnings = z.array(z.string()).nonempty().readonly().exactOptional();
 const spawnFacts = {
@@ -68,6 +70,10 @@ export const forkNormalResultSchema = z
     kind: z.literal("forked"),
     childAkumaId: akumaIdSchema,
     parentAkumaId: akumaIdSchema.exactOptional(),
+    alias: akumaAliasSchema.exactOptional(),
+    previousAkumaId: akumaIdSchema.exactOptional(),
+    tellId: z.string().exactOptional(),
+    turn: turnHistoryIdSchema.exactOptional(),
     warnings,
   })
   .readonly();
@@ -77,6 +83,11 @@ export type ForkResult =
       kind: "failed";
       childAkumaId?: AkumaId;
       parentAkumaId?: AkumaId;
+      alias?: AkumaAlias;
+      previousAkumaId?: AkumaId;
+      tellId?: string;
+      turn?: z.output<typeof turnHistoryIdSchema>;
+      undelivered?: true;
       session?: PublicSessionCoordinate;
       errors: readonly [string, ...string[]];
       warnings?: readonly string[];
@@ -118,6 +129,8 @@ export type SpawnInput = Readonly<{
 export type ForkInput = Readonly<{
   akuma: string;
   at: string;
+  alias?: string;
+  prompt?: string;
   bare?: boolean;
   repo?: Repo;
   caller?: AkumaCaller;
@@ -150,6 +163,21 @@ function contractSeat(contract: unknown) {
   const seat = seatForKei(contract);
   if (seat === null) throw new KeiyakuError("invalid-input", "contract must be a Kei");
   return seat;
+}
+
+async function contractWorktreeCwd(seat: NonNullable<ReturnType<typeof contractSeat>>): Promise<string> {
+  const place = (await readPlaceRegister(seat.scope)).get(seat.id);
+  if (place === undefined) {
+    throw new KeiyakuError(
+      "invalid-input",
+      `contract ${seat.id} has no appointed worktree; reconcile it or pass an explicit workdir`,
+    );
+  }
+  const target = worktreePath(seat.scope, place);
+  return await canonicalBirthCwd(
+    target,
+    `contract ${seat.id} worktree does not exist (${target}); reconcile it or pass an explicit workdir`,
+  );
 }
 
 function callDiagnosticSink(
@@ -237,7 +265,8 @@ const CALL_INPUT_KEYS = [
   "observe",
 ] as const;
 
-export type SpawnCoordinates = Readonly<{ path: WorldRoot; cwd: string }>;
+export type SpawnCoordinates = Readonly<{ path: WorldRoot; cwd?: string }>;
+type ResolvedSpawnCoordinates = Readonly<{ path: WorldRoot; cwd: string }>;
 
 type ParsedCallInput = Omit<SpawnInput, "alias" | "prompt" | "contract" | "cwd" | "mode" | "timeoutMs"> &
   Readonly<{
@@ -247,7 +276,7 @@ type ParsedCallInput = Omit<SpawnInput, "alias" | "prompt" | "contract" | "cwd" 
     seat: ReturnType<typeof contractSeat>;
     initialTell?: InitialCallTell;
   }> &
-  SpawnCoordinates;
+  ResolvedSpawnCoordinates;
 
 function initialCallTell(body: string | undefined, initiator: string | undefined): InitialCallTell | undefined {
   if (body === undefined) return undefined;
@@ -258,7 +287,7 @@ function initialCallTell(body: string | undefined, initiator: string | undefined
   };
 }
 
-function parseCallInput(input: SpawnInput, coordinates: SpawnCoordinates): ParsedCallInput {
+function parseCallInput(input: SpawnInput, coordinates: ResolvedSpawnCoordinates): ParsedCallInput {
   const options = validateAkumaInput(spawnModeSchema, {
     ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
     ...(input.mode === undefined ? {} : { mode: input.mode }),
@@ -438,11 +467,15 @@ export async function spawnAkumas(
   const values = requireInput(input, "Akumas.spawn input", CALL_INPUT_KEYS);
   const path = proved?.path ?? (await World.prove(nonblank(values.path, "path")));
   const selected = optionalNonblank(values.cwd, "cwd");
-  const parsed = parseCallInput(input, {
-    path,
-    cwd: proved?.cwd ?? (selected === undefined ? path : await canonicalBirthCwd(selected)),
-  });
-  const seat = parsed.seat;
+  const seat = contractSeat(values.contract);
+  const cwd =
+    proved?.cwd ??
+    (selected !== undefined
+      ? await canonicalBirthCwd(selected)
+      : seat !== undefined
+        ? await contractWorktreeCwd(seat)
+        : path);
+  const parsed = parseCallInput(input, { path, cwd });
   const prepared = await prepareAkumaCall(
     parsed.path,
     parsed,
@@ -496,14 +529,13 @@ export async function spawnAkumas(
   }
 }
 
-export async function forkAkumas(
-  input: ForkInput & Readonly<{ path: WorldRoot }>,
-  spawn: BodyLauncher,
-): Promise<ForkResult> {
+function parseForkInput(input: ForkInput & Readonly<{ path: WorldRoot }>) {
   const values = requireInput(input, "Akumas.fork input", [
     "path",
     "akuma",
     "at",
+    "alias",
+    "prompt",
     "bare",
     "repo",
     "caller",
@@ -512,41 +544,125 @@ export async function forkAkumas(
   ]);
   const signal = optionalSignal(values.signal);
   signal?.throwIfAborted();
-  const bare = bareOption(values.bare);
-  const caller = decodeAkumaCaller(values.caller);
-  const initiator = values.initiator === undefined ? undefined : text(values.initiator, "initiator");
-  const at = nonblank(values.at, "at");
-  const selector = nonblank(values.akuma, "akuma");
-  const { path, id: akuma } = await addressAkuma({ path: values.path, akuma: selector });
-  const parent = selector === akuma ? {} : { parentAkumaId: akuma };
-  const repository = values.repo === undefined ? undefined : scopeForRepo(values.repo);
-  signal?.throwIfAborted();
+  return {
+    path: values.path,
+    selector: nonblank(values.akuma, "akuma"),
+    at: nonblank(values.at, "at"),
+    alias: parseSpawnAlias(values.alias),
+    prompt: optionalNonblank(values.prompt, "prompt"),
+    bare: bareOption(values.bare),
+    repository: values.repo === undefined ? undefined : scopeForRepo(values.repo),
+    caller: decodeAkumaCaller(values.caller),
+    initiator: values.initiator === undefined ? undefined : text(values.initiator, "initiator"),
+    signal,
+  };
+}
+
+async function tellForkedChild(
+  input: Readonly<{
+    spawn: BodyLauncher;
+    path: WorldRoot;
+    childAkumaId: AkumaId;
+    prompt: string;
+    initiator: string | undefined;
+    signal: AbortSignal | undefined;
+    reportDiagnostic?: (message: string) => void;
+  }>,
+): Promise<Readonly<{ tell?: AkumaTellResult; error?: string }>> {
+  try {
+    const tell = await executeTellAkuma({
+      spawn: input.spawn,
+      path: input.path,
+      id: input.childAkumaId,
+      body: input.prompt,
+      outcomeObserved: outcomePluginObserver({
+        world: input.path,
+        reportDiagnostic: input.reportDiagnostic ?? stderrPluginDiagnostic,
+      }),
+      ...(input.initiator === undefined ? {} : { initiator: input.initiator }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
+    return { tell };
+  } catch (error) {
+    return { error: `tell failed: ${diagnostic(error)}` };
+  }
+}
+
+function buildForkResult(
+  childAkumaId: AkumaId,
+  parent: Readonly<{ parentAkumaId?: AkumaId }>,
+  dispatch: DispatchAnswer,
+  moved: Awaited<ReturnType<typeof callAlias>>,
+  told: Readonly<{ tell?: AkumaTellResult; error?: string }>,
+): ForkResult {
+  const errors = [dispatch.error, moved.error, told.error].filter((error): error is string => error !== undefined);
+  const warnings = [...(dispatch.warnings ?? []), ...(moved.warnings ?? [])];
+  if (told.tell?.warnings !== undefined) warnings.push(...told.tell.warnings);
+  if (told.tell?.kind === "failed") errors.push(...told.tell.errors);
+  const facts = {
+    childAkumaId,
+    ...parent,
+    ...(moved.alias === undefined ? {} : { alias: moved.alias }),
+    ...(moved.previousAkumaId === undefined ? {} : { previousAkumaId: moved.previousAkumaId }),
+    ...(told.tell?.tellId === undefined ? {} : { tellId: told.tell.tellId }),
+    ...(told.tell?.turn === undefined ? {} : { turn: told.tell.turn }),
+    ...(warnings.length === 0 ? {} : { warnings: warnings as [string, ...string[]] }),
+  };
+  if (errors.length === 0) return { kind: "forked", ...facts };
+  const undelivered = told.tell?.kind === "failed" && told.tell.undelivered === true;
+  return {
+    kind: "failed",
+    ...facts,
+    ...(undelivered ? { undelivered: true as const } : {}),
+    errors: errors as [string, ...string[]],
+  };
+}
+
+export async function forkAkumas(
+  input: ForkInput & Readonly<{ path: WorldRoot }>,
+  spawn: BodyLauncher,
+  reportDiagnostic?: (message: string) => void,
+): Promise<ForkResult> {
+  const parsed = parseForkInput(input);
+  const { path, id: akuma } = await addressAkuma({ path: parsed.path, akuma: parsed.selector });
+  const parent = parsed.selector === akuma ? {} : { parentAkumaId: akuma };
+  parsed.signal?.throwIfAborted();
 
   const receipt = await new AkumaOwner(akuma, path).fork(
     {
-      at,
-      ...(bare === undefined ? {} : { bare }),
-      ...(caller === undefined ? {} : { caller }),
-      ...(initiator === undefined ? {} : { initiator }),
+      at: parsed.at,
+      ...(parsed.bare === undefined ? {} : { bare: parsed.bare }),
+      ...(parsed.caller === undefined ? {} : { caller: parsed.caller }),
+      ...(parsed.initiator === undefined ? {} : { initiator: parsed.initiator }),
+      ...(parsed.prompt === undefined ? {} : { awaitAsleep: true }),
+      ...(parsed.signal === undefined ? {} : { signal: parsed.signal }),
     },
     spawn,
   );
   if (receipt.kind === "provider-cannot-fork" || receipt.kind === "unknown-history") return { ...receipt, ...parent };
-  if (receipt.kind !== "forked")
+  if (receipt.kind !== "forked") {
     return {
       kind: "failed",
       ...parent,
       errors: [receipt.diagnostic],
       ...(receipt.kind === "provider-forked-local-birth-failed" ? { session: receipt.session } : {}),
     };
+  }
   const dispatch: DispatchAnswer =
-    repository === undefined ? {} : await forkDispatch(repository, akuma, receipt.childAkumaId);
-  const facts = {
-    childAkumaId: receipt.childAkumaId,
-    ...parent,
-    ...(dispatch.warnings === undefined ? {} : { warnings: dispatch.warnings }),
-  };
-  return dispatch.error === undefined
-    ? { kind: "forked", ...facts }
-    : { kind: "failed", ...facts, errors: [dispatch.error] };
+    parsed.repository === undefined ? {} : await forkDispatch(parsed.repository, akuma, receipt.childAkumaId);
+  const moved =
+    dispatch.error === undefined ? await callAlias(path, parsed.alias, receipt.childAkumaId, parsed.signal) : {};
+  const canTell = parsed.prompt !== undefined && dispatch.error === undefined && moved.error === undefined;
+  const told = canTell
+    ? await tellForkedChild({
+        spawn,
+        path,
+        childAkumaId: receipt.childAkumaId,
+        prompt: parsed.prompt!,
+        initiator: parsed.initiator,
+        signal: parsed.signal,
+        ...(reportDiagnostic === undefined ? {} : { reportDiagnostic }),
+      })
+    : {};
+  return buildForkResult(receipt.childAkumaId, parent, dispatch, moved, told);
 }

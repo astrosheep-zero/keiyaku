@@ -160,12 +160,13 @@ export async function publishAkuma(
     worldPath: string;
     akumaName: string;
     signal?: AbortSignal;
+    awaitAsleep?: boolean;
     launch: Launch;
   }>,
 ): Promise<ConfirmedBirth> {
   input.signal?.throwIfAborted();
   const child = await allocateAkumaDirectory({ worldRoot: input.worldPath, akumaName: input.akumaName });
-  return await publishAllocated(child, input.launch, input.signal);
+  return await publishAllocated(child, input.launch, input.signal, input.awaitAsleep);
 }
 
 /** The caller's prepared recipe; provider admission happens before allocation. */

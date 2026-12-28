@@ -326,9 +326,6 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
   const invalid: readonly (readonly [VerbName, Record<string, unknown>])[] = [
     ["bind", { terms: "terms", forkOf: "kei/source" }],
     ["bind", {}],
-    ["bind", { forkOf: "kei/source", after: [] }],
-    ["bind", { forkOf: "kei/source", gates: [] }],
-    ["bind", { forkOf: "kei/source", debt: "debt/example-12345678" }],
     ["bind", { terms: "terms", actor: "operator" }],
     ["deliver", { dryRun: true, message: "unused" }],
     ["deliver", { dryRun: true, materializeConflict: false }],
@@ -349,7 +346,6 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     ["tell", { selector: "@worker", prompt: "work", wait: "invalid" }],
     ["tell", { selector: "@worker", prompt: "work", wait: false }],
     ["tell", { selector: "@worker", prompt: "work", timeout: "0ms" }],
-    ["show", {}],
     ["show", { id: "debt/example" }],
     ["show", { ids: ["debt/example"] }],
     ["kill", { akuma: ["@worker"] }],

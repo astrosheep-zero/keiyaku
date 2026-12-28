@@ -39,7 +39,7 @@ import { timestamp, type MutationOperationInput } from "./operations.js";
 type AmendOperationInput = MutationOperationInput &
   Readonly<{
     source?: ContractTerms;
-    target?: string;
+    target?: string | null;
     deriveAmendment?: (source: ContractTerms) => Readonly<{
       terms: ContractTerms;
       verification: VerificationDeclarationPreparation;
@@ -51,7 +51,7 @@ function requestsEdit(input: AmendOperationInput): boolean {
   return input.target !== undefined || input.deriveAmendment !== undefined;
 }
 
-type Amendment = Readonly<{ source: ContractTerms; target?: ContractTarget }> &
+type Amendment = Readonly<{ source: ContractTerms; target?: ContractTarget | null }> &
   ReturnType<NonNullable<AmendOperationInput["deriveAmendment"]>>;
 type TargetInputRefusal = Readonly<{ kind: "invalid-target" | "target-missing" }> | TargetWorkspaceRefusal;
 type AmendmentRefusal = AmendRefusal | VerificationDeclarationRefusal | TargetInputRefusal;
@@ -76,16 +76,20 @@ async function unchangedAmend(input: AmendOperationInput): Promise<AmendAdmissio
   return decision.kind === "offer" ? { kind: "unchanged" } : decision;
 }
 
+type AmendTargetSelection = Extract<BindTargetSelection, { kind: "explicit" | "contract" | "targetless" }>;
+
 async function prepareAmendmentAt(
   input: AmendOperationInput,
-  selection: Extract<BindTargetSelection, { kind: "explicit" | "contract" }> | undefined,
+  selection: AmendTargetSelection | undefined,
   amendment: Amendment,
   currentTarget: ContractTarget | undefined,
 ) {
-  let target: ContractTarget | undefined;
+  let target: ContractTarget | null | undefined;
   let expectedRef: ObservedRef | undefined;
   let refusal: TargetInputRefusal | VerificationDeclarationRefusal | undefined;
-  if (selection?.kind === "contract") {
+  if (selection?.kind === "targetless") {
+    target = null;
+  } else if (selection?.kind === "contract") {
     const resolved = await resolveContractTarget(input.scope, selection.contractId);
     if (resolved.kind === "refused") refusal = resolved.refusal;
     else {
@@ -100,7 +104,14 @@ async function prepareAmendmentAt(
   if (amendment.verification.kind === "refused" && amendment.terms.gates.includes(VERIFIED)) {
     refusal ??= amendment.verification.refusal;
   }
-  const replacement = sameTarget(currentTarget, target) ? undefined : target;
+  const replacement: ContractTarget | null | undefined =
+    target === null
+      ? currentTarget === undefined
+        ? undefined
+        : null
+      : sameTarget(currentTarget, target)
+        ? undefined
+        : target;
   const preparation: AmendEdit<AmendmentRefusal>["preparation"] =
     refusal !== undefined
       ? { kind: "refused", refusal }
@@ -138,7 +149,7 @@ async function extendPrerequisiteClosure(collect: CollectContracts, seeds: reado
 
 async function prepareAmendAttempt(
   input: AmendOperationInput,
-  selection: Extract<BindTargetSelection, { kind: "explicit" | "contract" }> | undefined,
+  selection: AmendTargetSelection | undefined,
   contractId: ContractId,
 ): Promise<PreparedAmendment> {
   const before = await observeContractsAt(input.scope, input.channel, [contractId]);
@@ -161,7 +172,12 @@ async function prepareAmendAttempt(
 
 export async function amendOperation(input: AmendOperationInput): Promise<AmendAdmission> {
   if (!requestsEdit(input)) return await unchangedAmend(input);
-  const selection = input.target === undefined ? undefined : await selectExplicitTarget(input.scope, input.target);
+  const selection: AmendTargetSelection | null | undefined =
+    input.target === undefined
+      ? undefined
+      : input.target === null
+        ? { kind: "targetless" }
+        : await selectExplicitTarget(input.scope, input.target);
   if (selection === null) return { kind: "refused", refusal: { kind: "invalid-target" } };
   const { scope, channel, contractId } = input;
   const targetContract = selection?.kind === "contract" ? selection.contractId : undefined;
@@ -203,7 +219,7 @@ export async function amendOperation(input: AmendOperationInput): Promise<AmendA
           if (amendment === undefined || prepared === undefined)
             throw new Error("offered amendment lacks prepared terms");
           const { expectedRef } = prepared;
-          if (prepared.target !== undefined && typeof prepared.target !== "string") {
+          if (prepared.target !== undefined && prepared.target !== null && typeof prepared.target !== "string") {
             const resolved = await resolveContractTarget(scope, prepared.target.contractId, prepared.target);
             if (resolved.kind === "refused") return resolved;
           }

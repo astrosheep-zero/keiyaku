@@ -7,6 +7,7 @@ import test from "node:test";
 import { Debts, type DebtId } from "../src/debt/index.js";
 import { parseDebtDocument, type DebtDocument } from "../src/debt/document.js";
 import { debtAuthorityFile } from "./support/debt.js";
+import { runCli } from "./support/cli-fixtures.js";
 import { World, type WorldRoot } from "../src/world.js";
 
 async function world(): Promise<{ root: WorldRoot; debts: ReturnType<typeof Debts.of> }> {
@@ -99,4 +100,58 @@ test("fields and every lifecycle transition publish together once while same sta
     mock.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+test("Debt update applies exact old/new body edits and CLI supports H1 stdin add and edit flags/JSON", async (t) => {
+  const { root, debts } = await world();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const created = await debts.add({ title: "Editable debt", body: "line one\nline two\n" });
+  assert.equal(created.kind, "accepted");
+
+  assert.deepEqual(
+    await debts.debt(created.id).update({ edits: [{ old: "line two", new: "line two updated" }] }),
+    { kind: "accepted", changes: ["body"] },
+  );
+  assert.equal((await readDetail(debts, created.id)).body, "line one\nline two updated\n");
+
+  await assert.rejects(
+    () => debts.debt(created.id).update({ edits: [{ old: "missing", new: "x" }] }),
+    /did not match/u,
+  );
+  assert.throws(
+    () => debts.debt(created.id).update({ body: "whole", edits: [{ old: "one", new: "1" }] }),
+    /mutually exclusive/u,
+  );
+
+  const runtime = { cwd: root, environment: process.env };
+  const addedH1 = await runCli(["debt", "add", "-"], {
+    ...runtime,
+    readStdin: async () => "# From Heading\n\nAlpha\nBeta\n",
+  });
+  assert.equal(addedH1.exit, 0, addedH1.stderr);
+  const headingId = /debt\/[a-z0-9-]+/u.exec(addedH1.stdout)?.[0] as DebtId | undefined;
+  assert.ok(headingId);
+
+  const editedFlags = await runCli(
+    ["debt", "update", headingId, "--old", "Alpha", "--new", "Alpha updated"],
+    runtime,
+  );
+  assert.equal(editedFlags.exit, 0, editedFlags.stderr);
+  const editedJson = await runCli(["debt", "update", headingId, "-"], {
+    ...runtime,
+    readStdin: async () => JSON.stringify([{ old: "Beta", new: "Beta updated" }]),
+  });
+  assert.equal(editedJson.exit, 0, editedJson.stderr);
+  assert.equal((await readDetail(debts, headingId)).body, "Alpha updated\nBeta updated\n");
+
+  const addedBodyStdin = await runCli(["debt", "add", "Piped body", "--priority", "1", "--body", "-"], {
+    ...runtime,
+    readStdin: async () => "piped body text\n",
+  });
+  assert.equal(addedBodyStdin.exit, 0, addedBodyStdin.stderr);
+  const pipedId = /debt\/[a-z0-9-]+/u.exec(addedBodyStdin.stdout)?.[0] as DebtId | undefined;
+  assert.ok(pipedId);
+  const pipedDetail = await readDetail(debts, pipedId);
+  assert.equal(pipedDetail.priority, 1);
+  assert.equal(pipedDetail.body, "piped body text\n");
 });

@@ -49,8 +49,8 @@ const AKUMA_COMMAND_SPECS = {
       "--bare omits Keiyaku's runtime instruction section for this birth and its later execution; personality, tools, permissions, and report remain unchanged.",
       "Generic ACP needs --bare: it has no verified native runtime-instruction channel. Existing sessions without the section are not retrofitted; ordinary resume retains existing native instructions.",
       "Returns clean birth and, with a prompt, confirmed submission to its exact Turn. Does not wait for an answer.",
-      "--contract records an association, not the work or execution directory; include the Contract and worktree context in the prompt as needed. --repo requires --contract.",
-      "--workdir selects where the Akuma works; relative paths resolve from the invocation directory selected by -C/--cwd, or the process cwd when omitted. Without --workdir, the invocation directory is used.",
+      "--contract records an association and defaults --workdir to that Contract's appointed worktree (pass --workdir explicitly to override). --repo requires --contract.",
+      "--workdir selects where the Akuma works; relative paths resolve from the invocation directory selected by -C/--cwd, or the process cwd when omitted. Without --workdir, a --contract spawn uses the Contract's worktree and a contract-free spawn uses the invocation directory.",
       "--alias <name> gives the new Akuma the selector @name instead of aku/<id>; an existing @name is reassigned to this Akuma.",
     ].join("\n"),
   },
@@ -106,12 +106,13 @@ const AKUMA_COMMAND_SPECS = {
   },
   fork: {
     arity: 1,
-    stdin: false,
-    flags: { at: "value", bare: "boolean", json: "boolean" },
-    usage: "fork <aku/...|@name> --at <historyId> [--bare] [--repo <path>]",
+    stdin: true,
+    flags: { at: "value", alias: "value", bare: "boolean", json: "boolean" },
+    usage: "fork <aku/...|@name> --at <historyId> [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",
     purpose: "Create a new Akuma from an answered turn and subscribe to it.",
     details: [
       "--at takes a retained answered turn id (turn/<n>); find it in paged keiyaku history <aku/...|@name>. Fork also requires a retained provider fork point.",
+      "--alias <name> gives the forked Akuma the selector @name (an existing @name is reassigned). Omit the prompt to fork idle, or give <prompt> / - to submit an initial Tell.",
       "A fork inherits bare; --bare additionally omits only the child's Keiyaku runtime instructions.",
     ].join("\n"),
   },
@@ -235,7 +236,7 @@ function parseHistory(
 }
 
 function parseAddressed(
-  action: Exclude<AkumaAction, "spawn" | "tell" | "report">,
+  action: Exclude<AkumaAction, "spawn" | "tell" | "report" | "fork">,
   rawSelectors: readonly string[],
   flags: Readonly<Record<string, FlagValue>>,
   output: "text" | "json",
@@ -248,15 +249,11 @@ function parseAddressed(
     return parseHistory(selector, flags, output, fail);
   }
   const selector = rawSelectors[0]!;
-  if (action === "surveil" || action === "unsurveil") {
-    return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
-  }
-  const at = stringFlag(flags.at, "fork requires --at <historyId>", fail);
-  return { name: action, input: { selector, at, ...(flags.bare === true ? { bare: true } : {}) }, output };
+  return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
 }
 
 function parsePrompted(
-  action: "spawn" | "tell",
+  action: "spawn" | "tell" | "fork",
   positionals: readonly string[],
   stdin: boolean,
   fail: (message: string) => never,
@@ -267,7 +264,7 @@ function parsePrompted(
     fail(`${action} accepts at most ${action === "spawn" ? "a name" : "a selector"} and one prompt`);
   const argument = positionals[1];
   if (stdin && argument !== undefined) fail(`${action} accepts either a prompt argument or stdin, not both`);
-  if (action !== "spawn" && !stdin && argument === undefined) fail(`${action} requires a prompt argument or stdin`);
+  if (action === "tell" && !stdin && argument === undefined) fail(`${action} requires a prompt argument or stdin`);
   return {
     subject: positionals[0]!,
     ...(stdin
@@ -276,6 +273,25 @@ function parsePrompted(
         ? {}
         : { prompt: { kind: "argument" as const, value: argument } }),
   };
+}
+
+function parseFork(
+  flags: Readonly<Record<string, FlagValue>>,
+  selector: string,
+  prompt: AkumaPromptSource | undefined,
+  output: "text" | "json",
+  fail: (message: string) => never,
+): VerbRequest<"fork"> | Extract<PendingRequest, { name: "fork" }> {
+  const at = stringFlag(flags.at, "fork requires --at <historyId>", fail);
+  const name = flags.alias === undefined ? undefined : stringFlag(flags.alias, "--alias requires a name", fail);
+  const alias = name === undefined ? undefined : name.startsWith("@") ? name : `@${name}`;
+  const input = {
+    selector,
+    at,
+    ...(alias === undefined ? {} : { alias }),
+    ...(flags.bare === true ? { bare: true } : {}),
+  };
+  return prompt === undefined ? { name: "fork", input, output } : { name: "fork", input, acquire: { prompt }, output };
 }
 
 function parseTell(
@@ -344,11 +360,11 @@ export function parseAkumaCommand(argv: readonly string[]): CliRequest {
   const { flags, positionals, stdin } = scanArgs(argv, scanSpec(action, spec), fail);
   const output = flags.json === true ? ("json" as const) : ("text" as const);
   if (action === "report") return parseReport(positionals, stdin !== undefined, output, fail);
-  if (action === "spawn" || action === "tell") {
+  if (action === "spawn" || action === "tell" || action === "fork") {
     const parsed = parsePrompted(action, positionals, stdin !== undefined, fail);
-    return action === "spawn"
-      ? parseSpawn(flags, parsed.subject, parsed.prompt, output, fail)
-      : parseTell(flags, parsed.subject, parsed.prompt!, output);
+    if (action === "spawn") return parseSpawn(flags, parsed.subject, parsed.prompt, output, fail);
+    if (action === "fork") return parseFork(flags, parsed.subject, parsed.prompt, output, fail);
+    return parseTell(flags, parsed.subject, parsed.prompt!, output);
   }
   if (spec.arity === "one-or-more" ? positionals.length === 0 : positionals.length !== spec.arity) {
     if (positionals.length === 0)

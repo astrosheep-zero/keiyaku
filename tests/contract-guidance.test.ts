@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chmodSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { renderContractGuidance } from "../src/contract-guidance.js";
+import { CONTRACT_ONBOARDING_SKILL, renderContractGuidance } from "../src/contract-guidance.js";
 import { projectContractWorktree } from "../src/contract-worktree.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { worktreePath } from "../src/git/workspace.js";
@@ -40,6 +40,8 @@ function state(currentArc: ContractState["currentArc"]): ContractState {
 }
 
 test("guidance inserts the current Arc before Fulfillment", () => {
+  assert.ok(CONTRACT_ONBOARDING_SKILL.startsWith("---\nname: keiyaku-onboarding\n"));
+  assert.doesNotMatch(CONTRACT_ONBOARDING_SKILL, /\\n/u);
   const guidance = renderContractGuidance(
     state({
       v: 1,

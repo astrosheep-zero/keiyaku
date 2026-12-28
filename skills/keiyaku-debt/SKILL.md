@@ -26,8 +26,10 @@ prerequisite is `done` or `drop`. Two `Debts` sharing a `Region`, or merely rela
 
 `keiyaku show <debt/...>` takes an explicit selector and displays current prerequisites with their availability;
 native readiness and blocked views interpret unresolved `needs`. Creation starts `open` (use `debt add -` or
-`debt.addDocument` to import YAML frontmatter plus Markdown body in one step); updates replace supplied
-values completely, preserve omitted ones, and set disposition or its current explanation. Every state can be
+`debt.addDocument` to import either YAML frontmatter plus body or plain `# <Title>` Markdown in one step, or
+`debt add <TITLE> --body -` to pipe body text); updates replace supplied values completely (or apply exact
+unique `--old`/`--new` or `-` JSON `edits` to the body, mutually exclusive with whole-body replacement),
+preserve omitted ones, and set disposition or its current explanation. Every state can be
 reopened or changed, and reopening a prerequisite blocks open dependents again. The explanation is current
 context, not history. Run `debt doctor` to check the ledger for broken prerequisites or authority inconsistencies
 without mutating anything.

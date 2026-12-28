@@ -87,10 +87,10 @@ test("generic empty inputs and execution controls match typed calls", async (t) 
   assert.deepEqual(await facet.run("whoami"), await facet.whoami());
   const reason = new Error("stop before observation");
   const signal = AbortSignal.abort(reason);
-  for (const verb of ["amend", "deliver", "verify", "abandon", "reconcile", "debt.doctor", "kanshi", "region", "whoami", "settings", "nuke"] as const) {
+  for (const verb of ["amend", "deliver", "verify", "abandon", "show", "status", "reconcile", "debt.doctor", "kanshi", "region", "whoami", "settings", "nuke"] as const) {
     await assert.rejects(facet.run(verb, undefined, { signal }), (error) => error === reason);
   }
-  await assert.rejects(facet.run("show", undefined as never), (error: unknown) => isKeiyakuError(error, "usage"));
+  await assert.rejects(facet.run("review", undefined as never), (error: unknown) => isKeiyakuError(error, "usage"));
 });
 
 test("explicit repo applicability is admitted before coordinate discovery", async () => {

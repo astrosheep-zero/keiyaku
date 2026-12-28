@@ -45,7 +45,7 @@ type RegionFields = Readonly<{ overlaps?: readonly RegionOverlap[] }>;
 type BindFields = RegionFields & Readonly<{ worktreePath?: string; target?: string }>;
 type AmendFields = RegionFields &
   Readonly<{
-    target?: string;
+    target?: string | null;
     changes?: readonly string[];
   }>;
 

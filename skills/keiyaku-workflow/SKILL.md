@@ -48,8 +48,9 @@ seat skills (`keiyaku-onboarding`, `keiyaku-deliver`, `keiyaku-review`), so Akum
 not need the full `Contract` pasted into their prompt; a shared `@reviewer` at the repo root cannot see worktree
 seat skills and reads terms via `show` or the worktree path.
 
-Assign a role `@alias` when spawning an `Akuma` (`keiyaku-akuma`), pass the appointed worktree as its working
-directory, and state the `Contract` ID, worktree path, and current `Arc` in the prompt:
+Assign a role `@alias` when spawning an `Akuma` (`keiyaku-akuma`); passing `--contract <kei/...>` defaults
+its working directory to the appointed worktree (pass `--workdir` explicitly for a shared `@reviewer` at the
+repo root), and state the `Contract` ID, current `Arc`, and expected return in the prompt:
 
 - **`@holder-<name>`:** the full `kei`, current `Arc`, appointed worktree, and holder loop; the return is the
   terminal `accepted` or `abandoned` receipt.

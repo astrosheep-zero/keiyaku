@@ -131,11 +131,14 @@ test("verb runner preserves native bind, show and review results", async (t) => 
 
   const contextual = Keiyaku.for({ cwd: bound.worktreePath, environment: {}, home });
   assert.deepEqual(await contextual.show(showInput), guidance);
-  await assert.rejects(contextual.show({} as never), (error: unknown) => isKeiyakuError(error, "usage"));
-  await assert.rejects(contextual.run("show", {} as never), (error: unknown) => isKeiyakuError(error, "usage"));
-  await assert.rejects((contextual.show as () => Promise<unknown>)(), (error: unknown) =>
-    isKeiyakuError(error, "usage"),
-  );
+  assert.deepEqual(await contextual.show({}), guidance);
+  assert.deepEqual(await contextual.run("show", {}), guidance);
+  assert.deepEqual(await contextual.show(), guidance);
+  const contextualStatus = await contextual.status();
+  assert.ok(contextualStatus.kind === "contract" && contextualStatus.id === bound.contractId);
+  assert.deepEqual(await contextual.status({}), contextualStatus);
+  await assert.rejects(facet.show(), (error: unknown) => isKeiyakuError(error, "usage"));
+  await assert.rejects(facet.status(), (error: unknown) => isKeiyakuError(error, "usage"));
 
   const reviewInput = {
     selector: bound.contractId,

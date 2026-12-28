@@ -15,7 +15,12 @@ const installModule = fileURLToPath(
     import.meta.url,
   ),
 );
-const assetsRoot = resolve(dirname(realpathSync(installModule)), "../../../plugins");
+const realInstallModule = realpathSync(installModule);
+const assetsRoot = resolve(dirname(realInstallModule), "../../../plugins");
+const packageRoot = resolve(
+  dirname(realInstallModule),
+  realInstallModule.endsWith("/src/cli/commands/install.ts") ? "../../.." : "../../../..",
+);
 
 const terminal = (code = 0, stderr = ""): ProcessOutcome => ({
   kind: "terminal",
@@ -74,7 +79,7 @@ test("--all records failure and continues in fixed harness order", async () => {
     ["codex", "codex", "claude", "opencode", "pi", "agy"],
   );
   assert.deepEqual(calls[3], ["opencode", "plugin", join(assetsRoot, "opencode"), "--global", "--force"]);
-  assert.deepEqual(calls[4], ["pi", "install", "npm:@astrosheep/keiyaku"]);
+  assert.deepEqual(calls[4], ["pi", "install", packageRoot]);
   assert.deepEqual(calls[5], ["agy", "plugin", "install", join(assetsRoot, "antigravity")]);
   assert.equal(installOutcome(result), "failed");
   assert.match(renderInstallText(result), /claude failed: claude exited 7: not configured/);

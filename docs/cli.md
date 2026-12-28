@@ -79,8 +79,8 @@ owner's judgment, and returns the owner result or an edge-level usage refusal.
 | bind, amend, arc | Present Contract material for the Contract owner's admission judgment; refuse an impossible or contradictory invocation. | Return the Contract admission result. |
 | deliver, review, verify, abandon, reconcile | Request lifecycle, evidence production, or repair judgment, or delivery preview; refuse an absent or ambiguous Contract selector. | Return the owning operation result unchanged. |
 | kanshi | Read the selector-free composite World report. | Render independent section availability without changing classification for section failure. |
-| status, ls | Read one addressed Contract or Akuma, or list one owner's catalogue. | Render the owner observation without manufacturing facts. |
-| show | Read one explicitly selected Debt or Contract's guidance; refuse absent or plural selection before reading. | Return the selected owner's native value without an envelope. |
+| status, ls | Read one addressed Contract or Akuma (omitted status resolves an appointed Contract worktree), or list one owner's catalogue. | Render the owner observation without manufacturing facts. |
+| show | Read one selected Debt or Contract's guidance (omitted show resolves an appointed Contract worktree); refuse ambiguous or plural selection before reading. | Return the selected owner's native value without an envelope. |
 | region | Read declared Contract file patterns — all, one Contract's, selected paths, or patterns shared across active Contracts. | Return the owner region observation or an edge refusal. |
 | settings | Read the shared Settings resource for the invocation World. | Return its read-only observation, including scoped failure or absence. |
 | report | Record the invoking Akuma's explicit progress on its current execution; refused when not executing; no recipient selection or inferred caller fallback. | Return native report admission; recorded never claims notification receipt. |

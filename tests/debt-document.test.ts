@@ -116,3 +116,16 @@ test("stored debt timestamps are canonical and modification never precedes creat
     /must not precede/u,
   );
 });
+
+test("Debt creation Markdown accepts a plain H1 heading without YAML front matter", () => {
+  const created = parseDebtCreationDocument("# Plain Debt Title\n\nFirst line.\nSecond line.\n");
+  assert.deepEqual(created, {
+    title: "Plain Debt Title",
+    state: "open",
+    priority: 2,
+    needs: [],
+    note: "",
+    body: "First line.\nSecond line.\n",
+  });
+  assert.throws(() => parseDebtCreationDocument("no heading here"), /YAML front matter or an H1/u);
+});

@@ -35,7 +35,7 @@ export type ContractJournalRow =
   | (HistoryCommon &
       Readonly<{
         kind: "amend";
-        target?: HistoryTarget;
+        target?: HistoryTarget | null;
         targetIncarnation?: HistoryIncarnation;
       }> &
       HistoryTerms)
@@ -102,8 +102,11 @@ type MarkdownBindInput = Readonly<{
 }>;
 type ForkBindInput = Readonly<{
   forkOf: ContractId;
+  debt?: DebtId;
   /** A literal target branch; `null` clears the source target; omitted inherits it. */
   target?: string | null;
+  after?: readonly ContractId[];
+  gates?: readonly string[];
 }>;
 export type BindInput = MarkdownBindInput | ForkBindInput;
 /** Contract-local composition: one captured Settings selection. */
@@ -117,8 +120,8 @@ export type AmendEdit = Readonly<{
 }>;
 
 export type AmendInput = Readonly<{
-  /** Explicit existing branch or active Contract; omission retains the target. */
-  target?: string;
+  /** Explicit existing branch, active Contract, or `null` to clear; omission retains the target. */
+  target?: string | null;
   edits?: readonly AmendEdit[];
   after?: readonly ContractId[];
   gates?: readonly string[];

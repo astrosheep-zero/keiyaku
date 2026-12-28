@@ -286,15 +286,12 @@ const api = Keiyaku.for({ cwd: "/explicit/cwd", environment: {} });
 const run: KeiyakuRunOptions = { signal: AbortSignal.abort() };
 const bind: Promise<BindOutcome> = api.bind({ terms: "terms" }, run);
 bind.then(answer => { if (answer.kind === "accepted") { const handle: Kei = answer.kei; void handle.id; } });
-api.deliver(); api.verify(); api.abandon(); api.show({ selector: "kei/example" }); api.reconcile(); api.whoami();
-// @ts-expect-error show requires explicit business input
-api.show();
-// @ts-expect-error show requires explicit selection
-api.show({});
-// @ts-expect-error generic show also requires explicit selection
-api.run("show", {});
-// @ts-expect-error generic show also requires an input argument
-api.run("show");
+api.deliver(); api.verify(); api.abandon(); api.show(); api.show({}); api.show({ selector: "kei/example" }); api.status(); api.status({}); api.reconcile(); api.whoami();
+api.run("show"); api.run("show", {}); api.run("status"); api.run("status", {});
+// @ts-expect-error review requires explicit business input
+api.review();
+// @ts-expect-error generic review also requires an input argument
+api.run("review");
 api.run("amend"); api.run("deliver", undefined, run); api.run("verify"); api.run("abandon");
 api.run("reconcile"); api.run("debt.doctor"); api.run("kanshi"); api.run("region");
 api.run("whoami"); api.run("settings"); api.run("nuke");

@@ -1,3 +1,4 @@
+import { KeiyakuError } from "../errors.js";
 import { SqliteTransactionLockError } from "../coordination/sqlite-transaction-lock.js";
 import {
   projectDebtDetail,
@@ -21,6 +22,7 @@ import { advanceDebtTimestamp } from "./view.js";
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
+  DebtBodyEdit,
   DebtMutationResult,
   DebtRefusal,
   DebtRetry,
@@ -32,6 +34,7 @@ import { nonEmptyDebtValues } from "./operation-types.js";
 import type {
   AddDebtDocumentInput,
   AddDebtInput,
+  DebtBodyEdit,
   DebtChange,
   DebtMutationResult,
   DebtRetry,
@@ -114,11 +117,35 @@ export async function addDebtDocument(world: WorldRoot, input: AddDebtDocumentIn
   return create(world, parseDebtCreationDocument(input.markdown), input.signal);
 }
 
+function applyBodyEdits(current: string, edits: readonly DebtBodyEdit[]): string {
+  let body = current;
+  for (const [index, edit] of edits.entries()) {
+    const label = edits.length === 1 ? "debt edit" : `debt edit #${index + 1}`;
+    if (edit.old.length === 0) throw new KeiyakuError("invalid-input", `${label} old string must be nonempty`);
+    if (edit.old === edit.new) throw new KeiyakuError("invalid-input", `${label} old and new strings are identical`);
+    const match = body.indexOf(edit.old);
+    if (match === -1)
+      throw new KeiyakuError(
+        "invalid-input",
+        `${label} old string did not match the current Debt body (use show to inspect current text)`,
+      );
+    if (body.indexOf(edit.old, match + 1) !== -1)
+      throw new KeiyakuError(
+        "invalid-input",
+        `${label} old string matched multiple times; include more surrounding context`,
+      );
+    body = `${body.slice(0, match)}${edit.new}${body.slice(match + edit.old.length)}`;
+  }
+  if (body === current) throw new KeiyakuError("invalid-input", "debt edits produced no change");
+  return body;
+}
+
 function updateDocument(current: DebtDocument, input: UpdateDebtInput): DebtDocument {
+  const body = input.edits === undefined ? input.body : applyBodyEdits(current.body, input.edits);
   return {
     ...current,
     ...(input.title === undefined ? {} : { title: input.title }),
-    ...(input.body === undefined ? {} : { body: input.body }),
+    ...(body === undefined ? {} : { body }),
     ...(input.note === undefined ? {} : { note: input.note }),
     ...(input.state === undefined ? {} : { state: input.state }),
     ...(input.priority === undefined ? {} : { priority: input.priority }),

@@ -91,6 +91,26 @@ type ForkBindAdmission = Readonly<{
   admission: Awaited<ReturnType<typeof bindOperation>>;
 }>;
 
+function forkDocument(sourceId: ContractId, bytes: string): ReturnType<typeof decodeContractDocument> {
+  let sourceDocument: ReturnType<typeof decodeContractDocument>;
+  try {
+    sourceDocument = decodeContractDocument(bytes, { allowLegacySections: true });
+  } catch (error) {
+    if (isKeiyakuError(error, "authority-corruption")) throw error;
+    throw new KeiyakuError("authority-corruption", `fork source ${sourceId} has an undecodable document`, {
+      cause: error,
+    });
+  }
+  const markdown = sourceDocument.document.bytes.replace(
+    /^\s*#\s*[^\r\n]*(?:\r?\n|$)/u,
+    `# Fork · ${sourceDocument.title}${sourceDocument.document.bytes.includes("\r\n") ? "\r\n" : "\n"}`,
+  );
+  return decodeContractDocument(markdown, {
+    requireTimeout: true,
+    ...(sourceDocument.legacySections === true ? { allowLegacySections: true } : {}),
+  });
+}
+
 /**
  * A legally non-forkable source is an expected refusal; corrupt persisted authority for a source that
  * does exist is exceptional and names that source Contract.
@@ -101,15 +121,15 @@ export async function admitForkBind(
     channel: GitDecodeChannel;
     sourceId: ContractId;
     target?: string | null;
+    gates?: readonly import("../core/facts/types.js").Gate[];
+    after?: readonly ContractId[];
+    debt?: DebtId;
+    onReleaseFailure: (diagnostic: string) => void;
     progress?: ProtocolProgress;
   }>,
 ): Promise<Readonly<{ kind: "refused"; refusal: ForkSourceRefusal }> | ForkBindAdmission> {
-  const missing = (): Readonly<{ kind: "refused"; refusal: ForkSourceRefusal }> => ({
-    kind: "refused",
-    refusal: { kind: "fork-source-missing" },
-  });
   let source = await stateOperation({ scope: input.scope, channel: input.channel, contractId: input.sourceId });
-  if (source === null) return missing();
+  if (source === null) return { kind: "refused", refusal: { kind: "fork-source-missing" } };
   const sourceOid = gitObjectIdForSnapshot(source.coordinates.start);
   const sourceObject = (await input.channel.readObjects([sourceOid])).get(sourceOid);
   if (sourceObject === undefined) throw new Error(`missing fork source object observation: ${input.sourceId}`);
@@ -130,40 +150,30 @@ export async function admitForkBind(
     return { kind: "refused", refusal: { kind: "fork-source-moved" } };
   }
   source = currentSource;
-  let sourceDocument: ReturnType<typeof decodeContractDocument>;
-  try {
-    sourceDocument = decodeContractDocument(source.terms.document.bytes, { allowLegacySections: true });
-  } catch (error) {
-    if (isKeiyakuError(error, "authority-corruption")) throw error;
-    throw new KeiyakuError("authority-corruption", `fork source ${input.sourceId} has an undecodable document`, {
-      cause: error,
+  const document = forkDocument(input.sourceId, source.terms.document.bytes);
+  const terms = contractTerms(document, input.gates ?? source.terms.gates, input.after ?? source.terms.after);
+  const admitCandidate = () =>
+    attemptCandidates({
+      scope: input.scope,
+      channel: input.channel,
+      title: document.title,
+      terms,
+      verification: documentDerivation(document).verification,
+      targetSelection: forkTargetSelection(input.target, source.coordinates.target),
+      coordinates: { start: source.coordinates.start },
+      source: {
+        contractId: input.sourceId,
+        head: source.head,
+        start: source.coordinates.start,
+        document: source.terms.document.key,
+      },
+      ...(input.debt === undefined ? {} : { debt: input.debt }),
+      ...(input.progress === undefined ? {} : { progress: input.progress }),
     });
-  }
-  const markdown = sourceDocument.document.bytes.replace(
-    /^\s*#\s*[^\r\n]*(?:\r?\n|$)/u,
-    `# Fork · ${sourceDocument.title}${sourceDocument.document.bytes.includes("\r\n") ? "\r\n" : "\n"}`,
-  );
-  const document = decodeContractDocument(markdown, {
-    requireTimeout: true,
-    ...(sourceDocument.legacySections === true ? { allowLegacySections: true } : {}),
-  });
-  const terms = contractTerms(document, source.terms.gates, source.terms.after);
-  const admission = await attemptCandidates({
-    scope: input.scope,
-    channel: input.channel,
-    title: document.title,
-    terms,
-    verification: documentDerivation(document).verification,
-    targetSelection: forkTargetSelection(input.target, source.coordinates.target),
-    coordinates: { start: source.coordinates.start },
-    source: {
-      contractId: input.sourceId,
-      head: source.head,
-      start: source.coordinates.start,
-      document: source.terms.document.key,
-    },
-    ...(input.progress === undefined ? {} : { progress: input.progress }),
-  });
+  const admission =
+    input.debt === undefined
+      ? await admitCandidate()
+      : await admitWithDebtHolderFence(input.scope, input.debt, admitCandidate, input.onReleaseFailure);
   return { kind: "document", admission, document };
 }
 

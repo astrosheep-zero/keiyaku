@@ -52,11 +52,25 @@ export const addDebtInputSchema = z.strictObject({
   priority: debtPrioritySchema.exactOptional().describe("0 highest; default 2."),
   needs: idsSchema.describe("Prerequisite debt/... IDs."),
 });
-const UPDATE_FIELDS = ["title", "body", "note", "state", "priority", "needs"] as const;
+export const debtBodyEditSchema = z
+  .strictObject({
+    old: z.string().min(1, "edit old string must be nonempty"),
+    new: z.string(),
+  })
+  .readonly();
+export const debtBodyEditsSchema = z
+  .array(debtBodyEditSchema)
+  .min(1, "edits must contain at least one edit")
+  .readonly();
+
+const UPDATE_FIELDS = ["title", "body", "edits", "note", "state", "priority", "needs"] as const;
 export const updateDebtInputSchema = z
   .strictObject({
     title: titleSchema.exactOptional(),
     body: optionalText,
+    edits: debtBodyEditsSchema
+      .exactOptional()
+      .describe("Exact substring replacements [{ old, new }] on body; exclusive with body."),
     note: optionalText,
     state: debtStateSchema.exactOptional(),
     priority: debtPrioritySchema.exactOptional().describe("0 highest."),
@@ -64,6 +78,12 @@ export const updateDebtInputSchema = z
   })
   .refine((value) => UPDATE_FIELDS.some((field) => value[field] !== undefined), {
     message: "update requires at least one field",
+  })
+  .refine((value) => value.body === undefined || value.edits === undefined, {
+    message: "body and edits are mutually exclusive",
+  })
+  .refine((value) => value.edits === undefined || value.edits.every((edit) => edit.old !== edit.new), {
+    message: "debt edit old and new strings must differ",
   });
 const signalSchema = z.instanceof(AbortSignal).exactOptional();
 

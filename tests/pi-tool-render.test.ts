@@ -77,6 +77,23 @@ test("call previews separate requested mode from the subject", () => {
   ).render(100);
   assert.match(amend[0] ?? "", /keiyaku amend/u);
   assert.match(amend[0] ?? "", /2 edits · -> main/u);
+
+  const amendTargetless = renderKeiyakuCall("amend", { selector: "kei/feat/1234", target: null }, plainTheme).render(100);
+  assert.match(amendTargetless[0] ?? "", /-> targetless/u);
+
+  const fork = renderKeiyakuCall(
+    "fork",
+    { selector: "@parent", at: "turn/2", alias: "@branch", prompt: "Try option B" },
+    plainTheme,
+  ).render(100);
+  assert.match(fork[0] ?? "", /@turn\/2 · @branch · "Try option B"/u);
+
+  const debtEdit = renderKeiyakuCall(
+    "debt.update",
+    { debt: "debt/fix-1", edits: [{ old: "a", new: "b" }] },
+    plainTheme,
+  ).render(100);
+  assert.match(debtEdit[0] ?? "", /1 edit/u);
 });
 
 test("direct renders share the native wait receipt without upgrading a changed or abandoned Contract to done", () => {

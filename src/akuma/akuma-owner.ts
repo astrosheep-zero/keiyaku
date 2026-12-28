@@ -589,9 +589,17 @@ export class AkumaOwner {
   }
 
   async fork(
-    input: Readonly<{ at: string; bare?: boolean; caller?: AkumaCaller; initiator?: string }>,
+    input: Readonly<{
+      at: string;
+      bare?: boolean;
+      caller?: AkumaCaller;
+      initiator?: string;
+      awaitAsleep?: boolean;
+      signal?: AbortSignal;
+    }>,
     spawn: BodyLauncher,
   ): Promise<ForkReceipt> {
+    input.signal?.throwIfAborted();
     const bare = bareOption(input.bare);
     const caller = decodeAkumaCaller(input.caller);
     const source = await readSoul(this.paths);
@@ -626,6 +634,8 @@ export class AkumaOwner {
       birth = await publishAkuma({
         worldPath: this.worldPath,
         akumaName: source.akumaName,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+        ...(input.awaitAsleep === undefined ? {} : { awaitAsleep: input.awaitAsleep }),
         launch: async (allocated) =>
           await spawn({
             paths: allocated.paths,

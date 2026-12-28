@@ -137,7 +137,7 @@ export type BindData = Readonly<{
   terms: ContractTerms;
 }>;
 
-export type AmendData = ContractTerms & Readonly<{ target?: ContractTarget }>;
+export type AmendData = ContractTerms & Readonly<{ target?: ContractTarget | null }>;
 
 export type DeliverData = Readonly<{
   note?: string;

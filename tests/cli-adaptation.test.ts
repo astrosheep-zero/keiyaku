@@ -38,10 +38,15 @@ test("show reads native bytes once for explicit Contract selection and refuses o
   assert.equal(text.exit, 0, text.stderr);
   assert.equal(text.stdout, expected.guidance.endsWith("\n") ? expected.guidance : `${expected.guidance}\n`);
   assert.equal(read.mock.callCount(), 1);
-  const omitted = await captureOutput(() => main(["-C", bound.worktreePath!, "show"]));
-  assert.equal(omitted.exit, 64);
-  assert.match(omitted.stderr, /show requires one explicit selector/u);
-  assert.equal(read.mock.callCount(), 1);
+  const omitted = await runCli(["-C", bound.worktreePath!, "show"], { environment: {} });
+  assert.equal(omitted.exit, 0, omitted.stderr);
+  assert.equal(omitted.stdout, expected.guidance.endsWith("\n") ? expected.guidance : `${expected.guidance}\n`);
+  assert.equal(read.mock.callCount(), 2);
+  const statusOmitted = await runCli(["-C", bound.worktreePath!, "status"], { environment: {} });
+  assert.equal(statusOmitted.exit, 0, statusOmitted.stderr);
+  assert.match(statusOmitted.stdout, new RegExp(bound.contractId, "u"));
+  const outside = await captureOutput(() => main(["-C", repository.path, "show"]));
+  assert.equal(outside.exit, 64);
 });
 
 test("wait uses the shared failed exit and input errors retain JSON receipts", async (t) => {

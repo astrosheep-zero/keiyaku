@@ -30,47 +30,31 @@ function parseGateNames(parts: ContractTokens, command: "bind" | "amend"): reado
   return names;
 }
 
-function parseBindTarget(parts: ContractTokens): string | null | undefined {
+function parseTargetOption(parts: ContractTokens, command: "bind" | "amend"): string | null | undefined {
   const target = optionalFlag(parts.flags, "target");
   const noTarget = parts.flags["no-target"] === true;
-  if (target !== undefined && noTarget) refuse("bind", "--target and --no-target are mutually exclusive");
+  if (target !== undefined && noTarget) refuse(command, "--target and --no-target are mutually exclusive");
   return noTarget ? null : target;
 }
 
 function parseBind(parts: ContractTokens): VerbRequest<"bind"> | Extract<PendingRequest, { name: "bind" }> {
   const forkOf = optionalFlag(parts.flags, "fork-of");
+  const debt = optionalFlag(parts.flags, "debt");
+  const target = parseTargetOption(parts, "bind");
+  const after = repeatedFlag(parts.flags, "after");
+  const gates = parseGateNames(parts, "bind");
+  const common = {
+    ...(debt === undefined ? {} : { debt }),
+    ...(target === undefined ? {} : { target }),
+    ...(parts.flags.after === undefined ? {} : { after }),
+    ...(gates === undefined ? {} : { gates }),
+  };
   if (forkOf !== undefined) {
     if (parts.stdin) refuse("bind", "fork bind reads no stdin");
-    for (const option of ["debt", "after", "gates"]) {
-      if (parts.flags[option] !== undefined) refuse("bind", `--${option} is not valid with --fork-of`);
-    }
-    const target = parseBindTarget(parts);
-    return {
-      name: "bind",
-      input: {
-        forkOf,
-        ...(target === undefined ? {} : { target }),
-      },
-      output: parts.output,
-    };
+    return { name: "bind", input: { forkOf, ...common }, output: parts.output };
   }
   if (!parts.stdin) refuse("bind", "bind requires stdin");
-  const debt = optionalFlag(parts.flags, "debt");
-  const target = parseBindTarget(parts);
-  const after =
-    parts.flags.after === undefined ? [] : Array.isArray(parts.flags.after) ? parts.flags.after : [parts.flags.after];
-  const gates = parseGateNames(parts, "bind");
-  return {
-    name: "bind",
-    input: {
-      ...(debt === undefined ? {} : { debt }),
-      ...(target === undefined ? {} : { target }),
-      ...(parts.flags.after === undefined ? {} : { after }),
-      ...(gates === undefined ? {} : { gates }),
-    },
-    acquire: { markdown: true },
-    output: parts.output,
-  };
+  return { name: "bind", input: common, acquire: { markdown: true }, output: parts.output };
 }
 
 function repeatedFlag(flags: ContractTokens["flags"], name: string): readonly string[] {
@@ -92,7 +76,7 @@ function parseAmend(parts: ContractTokens): CliRequest {
   if (parts.flags["clear-after"] === true && after.length > 0)
     refuse("amend", "--clear-after and --after are mutually exclusive");
   const gates = parseGateNames(parts, "amend");
-  const target = optionalFlag(parts.flags, "target");
+  const target = parseTargetOption(parts, "amend");
   // Omitted fields stay omitted: only an explicit empty selection clears anything.
   const base = {
     ...(selector === undefined ? {} : { selector }),
@@ -166,19 +150,15 @@ function parseReview(parts: ContractTokens): CliRequest {
     : { name: "review", input: { ...input, summary }, output: parts.output };
 }
 
-function showSelector(parts: ContractTokens): string {
+function showSelector(parts: ContractTokens): string | undefined {
   if (parts.positionals.length > 1) refuse("show", "show accepts at most one selector");
-  const selected = parts.positionals[0];
-  if (selected === undefined) refuse("show", "show requires one explicit selector");
-  return selected;
+  return parts.positionals[0];
 }
 
 function parseStatus(parts: ContractTokens): VerbRequest<"status"> {
   if (parts.positionals.length > 1) refuse("status", "status accepts at most one complete identity or Akuma @alias");
   const selector = parts.positionals[0];
-  if (selector === undefined)
-    refuse("status", "status requires one complete Contract or Akuma identity or Akuma @alias");
-  return { name: "status", input: { selector }, output: parts.output };
+  return { name: "status", input: selector === undefined ? {} : { selector }, output: parts.output };
 }
 
 function parseRegion(parts: ContractTokens): VerbRequest<"region"> {
@@ -260,7 +240,7 @@ export function parseContractCommand(parts: ContractTokens): CliRequest {
     }
     case "show": {
       const selector = showSelector(parts);
-      return { name: "show", input: { selector }, output };
+      return { name: "show", input: selector === undefined ? {} : { selector }, output };
     }
     case "kanshi":
       return { name: "kanshi", input: {}, output };

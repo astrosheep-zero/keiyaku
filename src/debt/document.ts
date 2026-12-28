@@ -135,10 +135,20 @@ export function parseDebtDocument(bytes: Uint8Array, coordinate: DebtId): DebtDo
   };
 }
 
+function headingCreationDocument(markdown: string, fail: (message: string) => never): DebtCreationDocument {
+  const match = /^\s*#[ \t]+([^\r\n]+)(?:\r?\n|$)/u.exec(markdown);
+  if (match === null) fail("debt document must begin with YAML front matter or an H1 '# <title>' heading");
+  const heading = match[1]!.trim();
+  if (heading.length === 0) fail("debt title must be a nonblank string");
+  const body = markdown.slice(match[0].length).replace(/^(?:\r?\n)+/u, "");
+  return { state: "open", title: heading, priority: 2, needs: [], note: "", body };
+}
+
 export function parseDebtCreationDocument(markdown: string): DebtCreationDocument {
   const fail = (message: string): never => {
     throw new KeiyakuError("invalid-input", message);
   };
+  if (!markdown.startsWith("---\n")) return headingCreationDocument(markdown, fail);
   const { value, body } = frontMatter(markdown, fail);
   for (const key of Object.keys(value)) if (!CREATION_KEYS.includes(key)) fail(`unknown debt front matter key: ${key}`);
   requireKeys(value, ["title"], fail);

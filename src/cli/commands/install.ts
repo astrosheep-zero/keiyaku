@@ -69,9 +69,14 @@ export function renderInstallHelp(): string {
 }
 
 const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
-const ASSET_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../plugins");
+const MODULE_URL = import.meta.url;
+const INSTALL_DIR = dirname(fileURLToPath(MODULE_URL));
+const ASSET_ROOT = resolve(INSTALL_DIR, "../../../plugins");
 const OPENCODE_PLUGIN_ROOT = resolve(ASSET_ROOT, "opencode");
-const PI_PACKAGE_SOURCE = "npm:@astrosheep/keiyaku";
+const PI_PACKAGE_SOURCE = resolve(
+  INSTALL_DIR,
+  MODULE_URL.endsWith("/src/cli/commands/install.ts") ? "../../.." : "../../../..",
+);
 
 function recipes(harness: HarnessName): readonly (readonly string[])[] {
   switch (harness) {

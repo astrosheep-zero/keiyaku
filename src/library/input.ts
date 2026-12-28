@@ -22,6 +22,7 @@ export const amendInputSchema = z.strictObject({
   target: z
     .string()
     .refine((value) => value.trim() !== "", "target must be nonblank")
+    .nullable()
     .exactOptional(),
   edits: amendEditsSchema.exactOptional(),
   after: z.array(z.string()).readonly().exactOptional(),

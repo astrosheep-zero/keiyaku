@@ -57,14 +57,24 @@ function foldEntry(state: ContractState, entry: JournalEntry, attestations: Atte
   switch (entry.kind) {
     case "bind":
       foldError("bind may appear only once");
-    case "amend":
+    case "amend": {
+      const nextTarget = entry.data.target;
+      if (nextTarget === null) {
+        const { target: previous, ...rest } = state.coordinates;
+        return {
+          ...state,
+          terms: cloneTerms(entry.data),
+          ...(previous === undefined ? {} : { coordinates: rest, targetRevision: entry.entry }),
+        };
+      }
       return {
         ...state,
         terms: cloneTerms(entry.data),
-        ...(entry.data.target === undefined || sameTarget(state.coordinates.target, entry.data.target)
+        ...(nextTarget === undefined || sameTarget(state.coordinates.target, nextTarget)
           ? {}
-          : { coordinates: { ...state.coordinates, target: entry.data.target }, targetRevision: entry.entry }),
+          : { coordinates: { ...state.coordinates, target: nextTarget }, targetRevision: entry.entry }),
       };
+    }
     case "deliver":
       return { ...state, delivery: entry, currentIntegration: { ...entry.data.integration } };
     case "reintegrated":

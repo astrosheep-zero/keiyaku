@@ -1,6 +1,8 @@
 import { errorCategory, isKeiyakuError } from "../errors.js";
 import { resolve } from "node:path";
 import { Keiyaku } from "../index.js";
+import { debtBodyEditsSchema } from "../debt/input.js";
+import type { DebtBodyEdit } from "../debt/index.js";
 import { failureReceipt, KeiyakuError } from "../library/outcome.js";
 import { classifyVerb, type VerbInput, type VerbName } from "../library/keiyaku-verbs.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
@@ -138,11 +140,38 @@ function writeFailure(error: unknown, command: ParsedCommand, recoveryCoordinate
   return shared.outcome;
 }
 
+function parseDebtEditsJson(bytes: string): readonly DebtBodyEdit[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(bytes);
+  } catch (cause) {
+    throw new CliUsageError(
+      `debt update stdin must be a JSON array of {"old":"...","new":"..."} edits: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  }
+  const parsed = debtBodyEditsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new CliUsageError('debt update stdin must be a nonempty JSON array of {"old":"...","new":"..."} edits');
+  }
+  return parsed.data;
+}
+
 async function acquireDebtRequest(request: DebtPendingRequest, runtime: CliRuntime): Promise<VerbRequest> {
   const bytes = await runtime.readStdin();
   if (request.name === "debt.addDocument") {
     if (isBlankInput(bytes)) throw new CliUsageError("debt add requires a nonblank stdin document");
     return { name: request.name, input: { markdown: bytes }, output: request.output };
+  }
+  if (request.name === "debt.add") {
+    return { name: request.name, input: { ...request.input, body: bytes }, output: request.output };
+  }
+  if ("edits" in request.acquire) {
+    if (isBlankInput(bytes)) throw new CliUsageError("debt update requires a nonblank JSON edits array on stdin");
+    return {
+      name: request.name,
+      input: { ...request.input, edits: parseDebtEditsJson(bytes) },
+      output: request.output,
+    };
   }
   return { name: request.name, input: { ...request.input, body: bytes }, output: request.output };
 }
@@ -166,6 +195,18 @@ function invocationCoordinates(
     },
     environment,
   );
+}
+
+async function acquireCommandRequest(
+  command: Extract<ParsedCommand, { name: string }>,
+  runtime: CliRuntime,
+): Promise<VerbRequest> {
+  if (!("acquire" in command)) return command;
+  if (command.name === "debt.add" || command.name === "debt.addDocument" || command.name === "debt.update")
+    return await acquireDebtRequest(command, runtime);
+  if (command.name === "spawn" || command.name === "tell" || command.name === "report" || command.name === "fork")
+    return await acquireAkumaRequest(command, runtime);
+  return await acquireContractRequest(command, runtime);
 }
 
 async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntimeInput): Promise<CliOutcome | number> {
@@ -193,14 +234,7 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       const result = await installHarnesses(command.harnesses, environment);
       return emit(command.output, result, () => renderInstallText(result), installOutcome(result));
     }
-    const request: VerbRequest =
-      "acquire" in command
-        ? command.name === "debt.addDocument" || command.name === "debt.update"
-          ? await acquireDebtRequest(command, runtime)
-          : command.name === "spawn" || command.name === "tell" || command.name === "report"
-            ? await acquireAkumaRequest(command, runtime)
-            : await acquireContractRequest(command, runtime)
-        : command;
+    const request = await acquireCommandRequest(command, runtime);
     if (request.name === "history" && !request.input.selector.startsWith("kei/"))
       return await runAkumaHistory(request, runtime);
     return await runContractRequest(request, runtime);

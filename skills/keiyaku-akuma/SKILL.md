@@ -26,9 +26,9 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 
 ## 2. Commissioning Context
 
-- **A `kei/...` association records a `Dispatch` only:** it neither sets the working directory nor injects terms.
-  Point the working directory at the appointed worktree and put the `Contract` ID, worktree path, current `Arc`,
-  and expected return in the prompt.
+- **A `kei/...` association defaults `workdir` to that Contract's appointed worktree** (pass `--workdir`
+  explicitly to override, e.g. repo root for a shared reviewer). It does not paste the Contract into your
+  prompt, so still state the `Contract` ID, current `Arc`, and expected return in the prompt.
 - **Related work:** state the shared goal and introduce the peers to each other. A Keiyaku alias does
   not join a Square. Give each peer a name to join under and a reason to contact the other. For example:
 
@@ -57,8 +57,8 @@ An investigator can continue into implementation via `tell`, branch into competi
 - **Notifications:** `spawn`, `fork`, `tell` and `surveil` subscribe you across turns. Check `status` or `kanshi`;
   `unsurveil` stops notifications until you `tell` or `surveil` again.
 - **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*/*` or
-  `aku/<name>/*`, with `--mine` for your call tree) or `kei/`; `fork --at turn/N` branches a new `Akuma` from a
-  retained answered turn found in `history` (requires a provider fork point); `kill` stops work or closes lost local
-  execution while keeping history.
+  `aku/<name>/*`, with `--mine` for your call tree) or `kei/`; `fork --at turn/N [--alias @name] [<prompt> | -]`
+  branches a new `Akuma` from a retained answered turn found in `history` (requires a provider fork point); `kill`
+  stops work or closes lost local execution while keeping history.
 - **JavaScript orchestration:** read [Automation With The `Akuma` API](references/automation.md) for tournaments,
   adversarial checks, or custom concurrency.

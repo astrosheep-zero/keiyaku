@@ -128,6 +128,10 @@ type Acquisitions = {
     input: Omit<VerbInput<"spawn">, "prompt">;
     acquire: { prompt?: AkumaPromptSource };
   };
+  fork: {
+    input: Omit<VerbInput<"fork">, "prompt">;
+    acquire: { prompt?: AkumaPromptSource };
+  };
   tell: { input: Omit<VerbInput<"tell">, "prompt">; acquire: { prompt: AkumaPromptSource } };
   report: { input: {}; acquire: { prompt: AkumaPromptSource } };
 };
@@ -137,7 +141,11 @@ export type PendingRequest = {
 export type DebtPendingRequest =
   | (RequestOutput & Readonly<{ name: "debt.addDocument"; input: {}; acquire: { markdown: true } }>)
   | (RequestOutput &
-      Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "body">; acquire: { body: true } }>);
+      Readonly<{ name: "debt.add"; input: Omit<VerbInput<"debt.add">, "body">; acquire: { body: true } }>)
+  | (RequestOutput &
+      Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "body">; acquire: { body: true } }>)
+  | (RequestOutput &
+      Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "edits">; acquire: { edits: true } }>);
 export type CliRequest = VerbRequest | PendingRequest | DebtPendingRequest;
 
 export type ParsedCommand = CliRequest | ParsedInstallCommand;

@@ -162,8 +162,8 @@ const lsInputSchema = z
   .readonly();
 const spawnFields = {
   akumaName: text.refine(valid(validateAkumaName), "invalid akumaName").describe('From ls {"selector":"aku/"}.'),
-  contract: completeContract.exactOptional().describe("kei/... to associate."),
-  workdir: nonblank.exactOptional().describe("Working dir (default: cwd; ignores contract)."),
+  contract: completeContract.exactOptional().describe("kei/... to associate (defaults workdir to its worktree)."),
+  workdir: nonblank.exactOptional().describe("Working dir (default: contract worktree if contract is set, else cwd)."),
   alias: text
     .refine(valid(parseSpawnAlias), "invalid spawn alias")
     .exactOptional()
@@ -178,7 +178,9 @@ export const verbs = Object.freeze({
         terms: optText.describe(
           "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Verification). Exclusive with forkOf.",
         ),
-        forkOf: completeContract.exactOptional().describe("Copy Contract; excludes terms/debt/after/gates."),
+        forkOf: completeContract
+          .exactOptional()
+          .describe("Copy Contract terms (and default target/gates/after); exclusive with terms."),
         debt: debtIdSchema.exactOptional().describe("Hold an open Debt under this Contract."),
         ...commonBind,
         after: contractIds
@@ -189,11 +191,6 @@ export const verbs = Object.freeze({
       .refine(
         ({ terms, forkOf }) => (terms !== undefined) !== (forkOf !== undefined),
         "exactly one of terms or forkOf is required",
-      )
-      .refine(
-        ({ forkOf, debt, after, gates }) =>
-          forkOf === undefined || (debt === undefined && after === undefined && gates === undefined),
-        "forkOf cannot be combined with debt, after, or gates",
       )
       .readonly(),
     normal: bindNormalOutcomeSchema,
@@ -212,7 +209,7 @@ export const verbs = Object.freeze({
           .describe("Replace prerequisites; [] clears. Ready dependents auto-land when prerequisites accept."),
         gates: gates.exactOptional().describe("Replace gates; [] clears."),
         target: amendInputSchema.shape.target.describe(
-          "Branch or active kei/... (stacks onto its worktree); omit keeps current.",
+          "Branch, active kei/... (stacks onto its worktree), or null (clear to targetless); omit keeps current.",
         ),
       })
       .extend(workingContract)
@@ -297,7 +294,8 @@ export const verbs = Object.freeze({
               message: "show requires one Contract ID or one Debt ID",
             });
           })
-          .describe("kei/... or debt/...."),
+          .exactOptional()
+          .describe("kei/... or debt/...; omit inside an appointed Contract worktree."),
       })
       .readonly(),
     effect: "read",
@@ -332,6 +330,8 @@ export const verbs = Object.freeze({
         at: text
           .refine((value) => parsePublicHistoryId(value) !== null, "expected turn/<positive safe integer>")
           .describe("Answered turn (turn/<n>), not failed/canceled."),
+        alias: spawnFields.alias,
+        prompt: nonblank.exactOptional().describe("Optional first prompt for the forked Akuma."),
         bare: optBool.describe("Omit instructions; bare stays bare."),
       })
       .readonly(),
@@ -449,7 +449,10 @@ export const verbs = Object.freeze({
     description: "Show one Contract or Akuma status and full ID.",
     input: z
       .strictObject({
-        selector: z.union([completeContract, akumaIdSchema, akumaAliasSchema]).describe("kei/..., aku/..., or @alias."),
+        selector: z
+          .union([completeContract, akumaIdSchema, akumaAliasSchema])
+          .exactOptional()
+          .describe("kei/..., aku/..., or @alias; omit inside an appointed Contract worktree."),
       })
       .readonly(),
     normal: z.union([contractNormalStatusSchema, akumaObservationSchema]),
@@ -507,7 +510,8 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   "debt.update": {
-    description: "Update a Debt; omitted fields stay unchanged, empty string clears.",
+    description:
+      "Update a Debt's fields, apply exact old/new body edits, or change state; omitted fields stay unchanged, empty string clears.",
     input: updateDebtInputSchema.safeExtend({ debt: debtIdSchema }).readonly(),
     effect: "write",
   },

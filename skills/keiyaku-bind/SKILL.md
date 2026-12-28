@@ -65,7 +65,8 @@ without each making the decision.
 
 Omitting the target selects the current branch, or no target on a detached HEAD.
 `--no-target` binds without a landing target. `bind --fork-of <kei/...>` copies
-an existing Contract's terms and target as a fresh starting point.
+an existing Contract's terms and target as a fresh starting point (and may
+override `--gates`, `--after`, `--target`/`--no-target`, or associate `--debt`).
 
 ## 2. Authoring The `Contract` Document
 

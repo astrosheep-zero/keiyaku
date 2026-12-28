@@ -33,6 +33,7 @@ import {
   updateDebt,
   type AddDebtDocumentInput,
   type AddDebtInput,
+  type DebtBodyEdit,
   type UpdateDebtInput,
 } from "./operations.js";
 import { readBoard } from "./store.js";
@@ -68,6 +69,7 @@ export { debtMutationNormalResultSchema, debtSummarySchema, debtDispositionSchem
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
+  DebtBodyEdit,
   DebtChange,
   DebtDetail,
   DebtDoctorIssue,

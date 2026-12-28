@@ -39,9 +39,10 @@ post-birth association waits share the existing acquisition rule: only the
 caller's stop bounds either wait, and stopping a wait cannot claim the effect.
 A writer's operational retirement failure does not reverse a confirmed move;
 its diagnostic stays visible as lag. A contract-free birth is complete and writes no Dispatch. Fork may carry an
-existing Dispatch relation to its child but never inherits an Alias or invents a
-provider fork capability. A fork confirms its child at durable birth without
-waiting for the Body to sleep. A later launch stop preserves that confirmed
+existing Dispatch relation to its child, optionally bind a new Alias, and
+optionally submit an initial prompt after birth and association, while never
+inheriting the source's Alias or inventing a provider fork capability. A fork
+confirms its child at durable birth without waiting for the Body to sleep. A later launch stop preserves that confirmed
 identity and cause instead of reporting an unborn fork. The submitting process
 writes spawn wiring after the birth and first-Tell attempt, before optional
 answer observation. Dispatch and Alias remain independent cross-product
@@ -59,12 +60,13 @@ Dispatch or Alias publication for it. There is no public caller-selected
 identity or alternate admission path.
 
 Caller-selected World, Contract, and execution directory are validated before
-birth. World proof happens once at the outer boundary. Cwd selection is explicit
-and rejects an invalid selected source rather than silently falling through;
-Contract association never supplies or displaces an execution directory, so
-only an explicit selection or the effective invocation directory determines
-it. Exact public inputs, result fields,
-and timeout defaults belong to declarations and help.
+birth. World proof happens once at the outer boundary. An explicit execution
+directory always takes precedence and rejects an invalid selected source rather
+than silently falling through; when a caller associates a Contract without an
+explicit execution directory, spawn defaults to that Contract's appointed live
+managed worktree (refusing if the Contract has no live worktree), and a
+contract-free birth uses the effective invocation directory. Exact public
+inputs, result fields, and timeout defaults belong to declarations and help.
 
 Filesystem policy belongs to the selected provider's native configuration.
 Birth and spawn expose no shared filesystem-grant operation; execution directory

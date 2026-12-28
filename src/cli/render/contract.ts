@@ -73,8 +73,10 @@ const SUFFIXES: Partial<Record<ContractResultName, Suffix>> = {
   amend: (value) => {
     const changed: string[] = [];
     if ("changes" in value) changed.push(...(value.changes ?? []));
-    if ("target" in value && typeof value.target === "string")
-      changed.push(`target -> ${shortBranchRef(value.target)}`);
+    if ("target" in value) {
+      if (value.target === null) changed.push("target -> targetless");
+      else if (typeof value.target === "string") changed.push(`target -> ${shortBranchRef(value.target)}`);
+    }
     return ` · ${changed.length === 0 ? "unchanged" : `changed ${changed.join(", ")}`}`;
   },
   arc: (value) => ("chapter" in value ? ` · chapter ${value.chapter}` : ""),
@@ -308,7 +310,9 @@ function contractLines(receipt: HeadInput & { value: ContractEvidence }, context
     ...evidence.lines,
     ...overlapLines(value),
     ...diffLines(value),
-    ...("target" in value && typeof value.target === "object" ? previewTargetLines(value.target, ids) : []),
+    ...("target" in value && typeof value.target === "object" && value.target !== null
+      ? previewTargetLines(value.target, ids)
+      : []),
     ...conclusionLines(value, ids),
     ...("warnings" in value || "errors" in value
       ? diagnosticReceipts(

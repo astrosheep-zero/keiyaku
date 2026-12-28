@@ -208,7 +208,7 @@ function renderKill(input: VerbInput<"kill">, value: VerbOutput<"kill">): string
 }
 
 function spawnPresentation(input: VerbInput<"spawn">) {
-  return { showCwd: input.workdir !== undefined };
+  return { showCwd: input.workdir !== undefined || input.contract !== undefined };
 }
 
 function renderReport(result: VerbOutput<"report">, context: TextRenderContext): string {

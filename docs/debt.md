@@ -50,14 +50,17 @@ corrupt authority, named in the failure rather than silently remapped.
 Terminal Debts release their dependents. Readiness means an open Debt has no
 unfinished prerequisites; blocked work waits on at least one unfinished prerequisite.
 
-Creation records open work with an empty current explanation. An addressed update
-owns ordinary facts and explicit disposition as one indivisible Debt mutation.
-Every explicit transition among open, done, and dropped is legal, including
-reopening and changing between terminal dispositions. Omission preserves a fact;
-replacement supplies its complete current value, and an empty body, explanation,
-or prerequisite selection clears it. Repeating current facts leaves authority
-and its timestamp unchanged. Invalid requested facts leave the entire mutation
-unwritten. Explanations describe the current situation rather than a history.
+Creation records open work with an empty current explanation, accepting either
+structured fields or Markdown (YAML front matter or an H1 title with body). An
+addressed update owns ordinary facts and explicit disposition as one indivisible
+Debt mutation. Every explicit transition among open, done, and dropped is legal,
+including reopening and changing between terminal dispositions. Omission
+preserves a fact; replacement supplies its complete current value (or exact
+unique `old`/`new` substring edits to the body, mutually exclusive with whole-body
+replacement), and an empty body, explanation, or prerequisite selection clears
+it. Repeating current facts leaves authority and its timestamp unchanged. Invalid
+requested facts leave the entire mutation unwritten. Explanations describe the
+current situation rather than a history.
 Settlement retains its internal idempotent completion judgment; there is no
 public terminal batch operation.
 

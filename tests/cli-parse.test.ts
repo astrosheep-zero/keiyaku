@@ -168,8 +168,9 @@ test("delivery dry-run parses preview options and rejects unused mutation option
   assert.throws(() => parseArgv(["deliver-preview"]), CliUsageError);
 });
 
-test("show parses a standalone Contract guidance read with root coordinates", () => {
-  assert.throws(() => parseArgv(["show"]), /show requires one explicit selector/u);
+test("show and status accept contextual omission and explicit root coordinates", () => {
+  assert.deepEqual(parseArgv(["show"]), { command: { name: "show", input: {}, output: "text" } });
+  assert.deepEqual(parseArgv(["status"]), { command: { name: "status", input: {}, output: "text" } });
   assert.deepEqual(parseArgv(["-C", "/invocation", "--repo", "/repository", "show", "kei/example", "--json"]), {
     cwd: "/invocation",
     repo: "/repository",
@@ -251,6 +252,64 @@ test("bind and amend retain complete after snapshots and mixed gate selectors", 
   assert.deepEqual(parseArgv(["amend", "kei/example", "--target", "main"]), {
     command: { name: "amend", input: { selector: "kei/example", target: "main" }, output: "text" },
   });
+  assert.deepEqual(parseArgv(["amend", "kei/example", "--no-target"]), {
+    command: { name: "amend", input: { selector: "kei/example", target: null }, output: "text" },
+  });
+  assert.throws(() => parseArgv(["amend", "kei/example", "--target", "main", "--no-target"]), /mutually exclusive/u);
+  assert.deepEqual(
+    parseArgv([
+      "bind",
+      "--fork-of",
+      "kei/source",
+      "--debt",
+      "debt/item-12345678",
+      "--after",
+      "kei/pre",
+      "--gates",
+      "reviewed",
+      "--no-target",
+    ]),
+    {
+      command: {
+        name: "bind",
+        input: {
+          forkOf: "kei/source",
+          debt: "debt/item-12345678",
+          after: ["kei/pre"],
+          gates: ["reviewed"],
+          target: null,
+        },
+        output: "text",
+      },
+    },
+  );
+  assert.deepEqual(parseArgv(["fork", "@worker", "--at", "turn/2", "--alias", "scout", "check this"]), {
+    command: {
+      name: "fork",
+      input: { selector: "@worker", at: "turn/2", alias: "@scout" },
+      acquire: { prompt: { kind: "argument", value: "check this" } },
+      output: "text",
+    },
+  });
+  assert.deepEqual(parseArgv(["debt", "update", "debt/item-12345678", "--old", "a", "--new", "b"]), {
+    command: {
+      name: "debt.update",
+      input: { debt: "debt/item-12345678", edits: [{ old: "a", new: "b" }] },
+      output: "text",
+    },
+  });
+  assert.deepEqual(parseArgv(["debt", "update", "debt/item-12345678", "-"]), {
+    command: {
+      name: "debt.update",
+      input: { debt: "debt/item-12345678" },
+      acquire: { edits: true },
+      output: "text",
+    },
+  });
+  assert.throws(
+    () => parseArgv(["debt", "update", "debt/item-12345678", "--body", "x", "--old", "a", "--new", "b"]),
+    /cannot be combined/u,
+  );
   assert.deepEqual(parseArgv(["bind", "--gates", "", "-"]), {
     command: { name: "bind", input: { gates: [] }, acquire: { markdown: true }, output: "text" },
   });

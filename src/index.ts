@@ -131,6 +131,7 @@ export type {
   AddDebtInput,
   Debt,
   DebtBatchResult,
+  DebtBodyEdit,
   DebtCatalogue,
   DebtDoctorReport,
   DebtId,

@@ -301,7 +301,7 @@ test("Contract catalogue and addressed status publish the native gate judgment",
   assert.deepEqual(native.gates, [{ gate: "reviewed", current: "missing" }]);
   assert.deepEqual(native.gateDetails, observation.gateDetails);
   assertPublishedOutput("status", native);
-  assert.equal(Keiyaku.verbs.status.input.safeParse({}).success, false);
+  assert.equal(Keiyaku.verbs.status.input.safeParse({}).success, true);
 });
 
 test("Contract status and catalogue flatten their wire leaves without losing valid values", () => {

@@ -15,7 +15,7 @@ Contracts are settled. Active means still in play, while settled means at rest;
 this classification neither changes phase nor reopens terminal authority.
 Binding fixes the start and workspace coordinates and initial terms. Amendment
 may replace active terms, including declared dependencies and gates, and may
-explicitly select a different target. An amendment names only what it replaces;
+explicitly select a different target or clear the target to targetless. An amendment names only what it replaces;
 an omitted field is not a replacement, so no declared dependency or gate is
 cleared without an explicit empty selection. One that names no replacement at
 all is an ordinary no-op: an active Contract answers unchanged, admits no fact,
@@ -23,8 +23,8 @@ and starts no post-admission work, while a missing or terminal Contract refuses
 it as it refuses any other amendment. It cannot change the start or workspace
 coordinates or reopen a terminal Contract. Target amendment never follows a
 former destination automatically: an active child may explicitly leave either an
-accepted or abandoned destination for an existing branch or an active Contract.
-Self-targeting and cycles through Contract destinations are refused.
+accepted or abandoned destination for an existing branch, an active Contract, or
+targetless. Self-targeting and cycles through Contract destinations are refused.
 
 `after` is an explicit, acyclic relation for work that must build on another
 Contract's settled outcome or needs deliberate sequencing. It is not a Region
