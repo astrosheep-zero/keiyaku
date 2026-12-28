@@ -235,7 +235,11 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       return emit(command.output, result, () => renderInstallText(result), installOutcome(result));
     }
     const request = await acquireCommandRequest(command, runtime);
-    if (request.name === "history" && !request.input.selector.startsWith("kei/"))
+    if (
+      request.name === "history" &&
+      request.input.selector !== undefined &&
+      !request.input.selector.startsWith("kei/")
+    )
       return await runAkumaHistory(request, runtime);
     return await runContractRequest(request, runtime);
   } catch (error) {

@@ -38,10 +38,11 @@ prevents the requested Alias move; an Alias failure preserves Dispatch. Spawn's
 post-birth association waits share the existing acquisition rule: only the
 caller's stop bounds either wait, and stopping a wait cannot claim the effect.
 A writer's operational retirement failure does not reverse a confirmed move;
-its diagnostic stays visible as lag. A contract-free birth is complete and writes no Dispatch. Fork may carry an
-existing Dispatch relation to its child, optionally bind a new Alias, and
-optionally submit an initial prompt after birth and association, while never
-inheriting the source's Alias or inventing a provider fork capability. A fork
+its diagnostic stays visible as lag. A contract-free birth is complete and writes no Dispatch. Fork branches from an
+explicit answered turn or, when omitted, the source's latest retained answered
+turn; it may carry an existing Dispatch relation to its child, optionally bind a
+new Alias, and optionally submit an initial prompt after birth and association,
+while never inheriting the source's Alias or inventing a provider fork capability. A fork
 confirms its child at durable birth without waiting for the Body to sleep. A later launch stop preserves that confirmed
 identity and cause instead of reporting an unborn fork. The submitting process
 writes spawn wiring after the birth and first-Tell attempt, before optional

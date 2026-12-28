@@ -161,7 +161,7 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
 }
 
 function renderHistory(query: VerbInput<"history">, result: VerbOutput<"history">): string {
-  if (query.selector.startsWith("kei/")) {
+  if (query.selector === undefined || query.selector.startsWith("kei/")) {
     if (result.kind === "contract-missing") return missing("history", result.contractId);
     if (result.kind === "contract-unknown-history")
       return `${result.contractId} has no matching history at ${"item" in query ? query.item : ""}`;

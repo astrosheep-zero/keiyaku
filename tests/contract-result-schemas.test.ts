@@ -39,7 +39,9 @@ test("discovery is bounded and runtime admission remains strict", () => {
   for (const input of [{ showDiff: true }, { dryRun: true, showDiff: true }, { extra: true }]) {
     assert.equal(Keiyaku.verbs.deliver.input.safeParse(input).success, false);
   }
-  assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector: "kei" }).success, false);
+  assert.deepEqual(Keiyaku.verbs.ls.input.parse({ selector: "kei" }), { selector: "kei/" });
+  assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector: "kei/example" }).success, false);
+  assert.equal(Keiyaku.verbs.ls.input.safeParse({}).success, false);
   assert.equal(Keiyaku.verbs.history.input.safeParse({ selector: "@worker", item: "turn/0" }).success, false);
   assert.equal(Keiyaku.verbs["debt.add"].input.safeParse({ title: " " }).success, false);
 });

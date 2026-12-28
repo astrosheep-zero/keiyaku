@@ -75,6 +75,10 @@ export function isDebtAction(value: string | undefined): value is DebtAction {
   return value !== undefined && Object.hasOwn(DEBT_COMMAND_SPECS, value);
 }
 
+export function debtFlags(action: DebtAction): Readonly<Record<string, ScanFlagKind>> {
+  return DEBT_COMMAND_SPECS[action].flags;
+}
+
 export function renderDebtHelp(action?: DebtAction): string {
   if (action !== undefined) {
     const spec = DEBT_COMMAND_SPECS[action];
@@ -175,7 +179,9 @@ function debtCommonFields(flags: ScannedDebt["flags"]) {
     value,
     fields: {
       ...(priority === undefined ? {} : { priority: Number(priority) as DebtPriority }),
-      ...(needs === undefined ? {} : { needs: needs === "" ? [] : (needs.split(",") as DebtId[]) }),
+      ...(needs === undefined
+        ? {}
+        : { needs: needs === "" ? [] : (needs.split(",").map((item) => item.trim()) as DebtId[]) }),
     },
   };
 }

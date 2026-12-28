@@ -90,7 +90,7 @@ owner's judgment, and returns the owner result or an edge-level usage refusal.
 | nuke | Call the named root `nuke` operation for the invocation World. | A missing or mismatched confirmation is refused before deletion; success is the World-owned receipt. |
 | debt | Delegate to the separate Debt command surface. | Debt owns Debt judgment and result semantics. |
 | wait | Adapt caller-selected Contracts and Akumas to the invocation-owned wait composition, with group-wide completion and an optional observation bound. | Preserve ordered native member states and any witnessed progress report without judging completion at the edge. |
-| spawn, fork, tell, history, kill | Delegate selection and plural operations to `Akumas`; a resolved single-Akuma lifecycle handle remains `Akuma`. | Akuma owns identity, life, answers, and recovery. |
+| spawn, fork, tell, history, kill | Delegate Akuma selection and plural operations to `Akumas`; `history` also reads an addressed Contract or the current appointed Contract worktree when omitted. | Akuma owns identity, life, answers, and recovery; Contract owns journal history. |
 
 Bind target selection, including the omitted-target default and fork
 inheritance, is owned by [public-api.md](public-api.md); the edge only adapts
@@ -131,14 +131,16 @@ Its Dispatch association is independent of the contextual Contract. Independent
 facts remain visible when another is absent, invalid, ambiguous, or unavailable;
 the Akuma profile is descriptive, not live execution status.
 
-`show` reads one explicitly addressed Debt through its owner or one explicitly
-selected Contract's guidance. Omitted selection refuses before coordinate
-discovery or product reads, even inside a Contract worktree. Plural selection,
+`show` reads one addressed Debt through its owner or one selected Contract's
+guidance (omitting the selector inside an appointed Contract worktree resolves
+that Contract, while omission outside a managed worktree refuses). Plural,
 Akuma, category, and glob selection refuse before reading. The returned text and
-JSON are the selected owner's own value. Status requires one Contract or Akuma
-selector and reads that subject without guidance. The Kanshi board is a separate
-unselected read. Invalid, plural, and category status requests refuse before authority
-observation. The edge forwards
+JSON are the selected owner's own value. `status` reads one Contract or Akuma
+without guidance (likewise resolving the current appointed Contract worktree when
+omitted). `history` reads an addressed Contract or Akuma's history and likewise
+resolves the current appointed Contract worktree when omitted. The Kanshi board
+is a separate unselected read. Invalid, plural, and category status requests
+refuse before authority observation. The edge forwards
 status selection to the shared invocation owner, which resolves an Akuma alias
 once through the existing Alias authority before exact observation. Text may
 retain the supplied alias beside the canonical result identity without another

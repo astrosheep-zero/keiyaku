@@ -164,8 +164,9 @@ availability in complete detail; listing defaults to open work.
 Each catalogue and addressed status operation selects one producing owner before
 observation. Repo and World retain independent invocation scope; the actual
 invoking Git worktree supplies appointment context, not the worktree named by a
-Repo override. Status requires one complete Contract or Akuma identity or one
-Akuma alias; Kanshi is the separate unselected composite observation. Alias
+Repo override. Status reads one complete Contract or Akuma identity or one
+Akuma alias, or resolves the current appointed Contract worktree when omitted;
+Kanshi is the separate unselected composite observation. Alias
 selection resolves once through the World-local Alias authority, freezing the
 resolved Akuma identity before exact observation so later alias movement cannot
 retarget that read. Contracts have no aliases or short selectors. Exact
@@ -185,11 +186,11 @@ ambiguous identity is usage. The native Akumas composition independently retains
 explicit caller selection. There is no
 cross-family catalogue, category status, or plural status result.
 
-Guidance and detail require an explicit selection of one Contract or Debt.
-Omission refuses before coordinate discovery or product reads, including inside
-a Contract worktree; invocation guidance never infers contextual selection.
-Invalid or plural selection likewise refuses before product reads; native Debt
-batch reads remain independently owned by Debt.
+Guidance and detail read one Contract or Debt (omitting the selector resolves
+the current appointed Contract worktree and refuses outside a managed worktree).
+History likewise reads an addressed Contract or Akuma, or resolves the current
+appointed Contract worktree when omitted. Invalid or plural selection refuses
+before product reads; native Debt batch reads remain independently owned by Debt.
 Kill accepts one selector that may expand to a frozen set of Akumas, preserving
 each member's native stop evidence. Named status acquisition belongs to this
 shared invocation boundary rather than an adapter-specific route; adapters

@@ -86,6 +86,15 @@ test("Region decodes fences, list items, and bare lines to the same patterns and
   assert.deepEqual(decode("## Region\n~~~\nsrc/a\n~~~\n\n- src/b\n"), ["src/a", "src/b"]);
   assert.deepEqual(decode("## Region\n~~~\nsrc/a\n~~~\nextra\n"), ["src/a", "extra"]);
   assert.deepEqual(decode("## Region\n\n\nsrc/a\n\n"), ["src/a"]);
+  assert.deepEqual(decode("## Region\n- `src/cli/parse.ts`\n- `src/cli/`\n- ./src/foo.ts\n-   ./src/bar/  \n"), [
+    "src/cli/parse.ts",
+    "src/cli/**",
+    "src/foo.ts",
+    "src/bar/**",
+  ]);
+  for (const invalid of ["## Region\n- ``\n", "## Region\n- ./\n", "## Region\n- ./../escape\n"]) {
+    assert.throws(() => decode(invalid), RegionDocumentError, invalid);
+  }
 });
 
 test("Region refuses foreign block kinds by name", () => {

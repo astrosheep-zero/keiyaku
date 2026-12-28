@@ -94,6 +94,9 @@ test("call previews separate requested mode from the subject", () => {
     plainTheme,
   ).render(100);
   assert.match(debtEdit[0] ?? "", /1 edit/u);
+
+  const region = renderKeiyakuCall("region", { selector: "kei/feat/1234" }, plainTheme).render(100);
+  assert.match(region[0] ?? "", /kei\/feat\/1234/u);
 });
 
 test("direct renders share the native wait receipt without upgrading a changed or abandoned Contract to done", () => {

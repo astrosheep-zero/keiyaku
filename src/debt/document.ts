@@ -48,17 +48,19 @@ function frontMatter(
   markdown: string,
   fail: (message: string, cause?: unknown) => never,
 ): Readonly<{ value: Record<string, unknown>; body: string }> {
-  if (!markdown.startsWith("---\n")) fail("debt document must begin with YAML front matter");
-  const end = markdown.indexOf("\n---\n", 4);
-  if (end < 0) fail("debt document front matter is not closed");
-  const source = markdown.slice(4, end);
+  const open = /^---\r?\n/u.exec(markdown);
+  if (open === null) fail("debt document must begin with YAML front matter");
+  const rest = markdown.slice(open[0].length);
+  const close = /(?:^|\r?\n)---(?:\r?\n|$)/u.exec(rest);
+  if (close === null) fail("debt document front matter is not closed");
+  const source = rest.slice(0, close.index);
   const parsed = parseDocument(source, { merge: false, prettyErrors: false, strict: true, uniqueKeys: true });
   if (parsed.errors.length > 0 || parsed.warnings.length > 0 || !isMap(parsed.contents)) {
     fail("debt front matter must be one strict YAML mapping", parsed.errors[0]);
   }
   const value = parsed.toJS({ maxAliasCount: 0 }) as unknown;
   if (typeof value !== "object" || value === null || Array.isArray(value)) fail("debt front matter must be a mapping");
-  return { value: value as Record<string, unknown>, body: markdown.slice(end + 5) };
+  return { value: value as Record<string, unknown>, body: rest.slice(close.index + close[0].length) };
 }
 
 function requireKeys(
@@ -148,7 +150,7 @@ export function parseDebtCreationDocument(markdown: string): DebtCreationDocumen
   const fail = (message: string): never => {
     throw new KeiyakuError("invalid-input", message);
   };
-  if (!markdown.startsWith("---\n")) return headingCreationDocument(markdown, fail);
+  if (!/^---\r?\n/u.test(markdown)) return headingCreationDocument(markdown, fail);
   const { value, body } = frontMatter(markdown, fail);
   for (const key of Object.keys(value)) if (!CREATION_KEYS.includes(key)) fail(`unknown debt front matter key: ${key}`);
   requireKeys(value, ["title"], fail);

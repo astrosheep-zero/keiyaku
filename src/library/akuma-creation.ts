@@ -128,7 +128,7 @@ export type SpawnInput = Readonly<{
 
 export type ForkInput = Readonly<{
   akuma: string;
-  at: string;
+  at?: string;
   alias?: string;
   prompt?: string;
   bare?: boolean;
@@ -547,7 +547,7 @@ function parseForkInput(input: ForkInput & Readonly<{ path: WorldRoot }>) {
   return {
     path: values.path,
     selector: nonblank(values.akuma, "akuma"),
-    at: nonblank(values.at, "at"),
+    at: optionalNonblank(values.at, "at"),
     alias: parseSpawnAlias(values.alias),
     prompt: optionalNonblank(values.prompt, "prompt"),
     bare: bareOption(values.bare),
@@ -630,7 +630,7 @@ export async function forkAkumas(
 
   const receipt = await new AkumaOwner(akuma, path).fork(
     {
-      at: parsed.at,
+      ...(parsed.at === undefined ? {} : { at: parsed.at }),
       ...(parsed.bare === undefined ? {} : { bare: parsed.bare }),
       ...(parsed.caller === undefined ? {} : { caller: parsed.caller }),
       ...(parsed.initiator === undefined ? {} : { initiator: parsed.initiator }),

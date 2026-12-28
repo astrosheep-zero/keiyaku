@@ -411,8 +411,8 @@ test("packaged plural waits return each target's status snapshot", { timeout: 12
       });
       assert.equal(observed.code, 75, observed.stderr);
       assert.equal(observed.stderr, "", "snapshot wait writes no live progress");
-      assert.match(observed.stdout, /^⧗ aku\/worker\/[0-9a-f]{8} +running\b/mu);
-      assert.match(observed.stdout, /^✓ aku\/finisher\/[0-9a-f]{8} +done turn\/\d+$/mu);
+      assert.match(observed.stdout, /^⧗ aku\/worker\/[0-9a-f]{8} \(@notes\) +running\b/mu);
+      assert.match(observed.stdout, /^✓ aku\/finisher\/[0-9a-f]{8} \(@done\) +done turn\/\d+$/mu);
       assert.match(
         observed.stdout,
         new RegExp(`^resume: .*aku/worker/[a-f0-9]{8} --${mode} --duration ${duration}$`, "mu"),

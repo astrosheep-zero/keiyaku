@@ -213,6 +213,7 @@ test("mixed all waits for both members, freezing aliases/globs and first-seen or
     const result = await pending;
     assert.deepEqual(subjects(result), [f.worker.allocated.id, f.bound.contractId]);
     assert.deepEqual(result.members.map(({ state }) => state), ["idle", "changed"]);
+    assert.equal("akuma" in result.members[0]! ? result.members[0].alias : undefined, "@worker");
     assertWireConformance(Keiyaku.verbs.wait.normal, result);
   });
 });

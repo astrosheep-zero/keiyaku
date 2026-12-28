@@ -127,5 +127,21 @@ test("Debt creation Markdown accepts a plain H1 heading without YAML front matte
     note: "",
     body: "First line.\nSecond line.\n",
   });
+  assert.deepEqual(parseDebtCreationDocument("---\r\ntitle: Windows\r\npriority: 1\r\n---\r\nline 1\r\n"), {
+    title: "Windows",
+    state: "open",
+    priority: 1,
+    needs: [],
+    note: "",
+    body: "line 1\r\n",
+  });
+  assert.deepEqual(parseDebtCreationDocument("---\ntitle: Header Only\n---"), {
+    title: "Header Only",
+    state: "open",
+    priority: 2,
+    needs: [],
+    note: "",
+    body: "",
+  });
   assert.throws(() => parseDebtCreationDocument("no heading here"), /YAML front matter or an H1/u);
 });

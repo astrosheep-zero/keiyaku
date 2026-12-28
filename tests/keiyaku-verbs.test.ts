@@ -36,10 +36,8 @@ export type RequiredBusinessInputsStayRequired = Assert<
         | "fork"
         | "tell"
         | "kill"
-        | "history"
-        | "ls"
         | "debt.update"]: {} extends VerbInput<K> ? K : never;
-    }["arc" | "spawn" | "fork" | "tell" | "kill" | "history" | "ls" | "debt.update"],
+    }["arc" | "spawn" | "fork" | "tell" | "kill" | "debt.update"],
     never
   >
 >;
@@ -54,10 +52,27 @@ export type DebtCancellationIsExecution = Assert<
 >;
 
 test("discovery admits canonical selections and pure owner input", async () => {
-  for (const selector of ["kei/", "debt/", "aku/", "aku/*/*", "aku/worker/*", "aku/猫/*"]) {
-    assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, true, selector);
+  for (const [selector, canonical] of [
+    ["kei/", "kei/"],
+    ["kei", "kei/"],
+    ["kei/*", "kei/"],
+    ["debt/", "debt/"],
+    ["debt", "debt/"],
+    ["aku/", "aku/"],
+    ["aku", "aku/"],
+    ["aku/*", "aku/*/*"],
+    ["aku/*/*", "aku/*/*"],
+    ["aku/worker", "aku/worker/*"],
+    ["aku/worker/*", "aku/worker/*"],
+    ["aku/猫/*", "aku/猫/*"],
+  ] as const) {
+    const parsed = Keiyaku.verbs.ls.input.safeParse({ selector });
+    assert.equal(parsed.success, true, selector);
+    if (parsed.success) assert.equal(parsed.data.selector, canonical);
   }
-  for (const selector of ["kei", "kei/*", "debt", "aku", "aku/*", "aku/worker", "aku/Bad Name/*"]) {
+  assert.equal(Keiyaku.verbs.ls.input.safeParse({ mine: true }).success, true);
+  assert.equal(Keiyaku.verbs.ls.input.safeParse({}).success, false);
+  for (const selector of ["aku/Bad Name/*", "bad", "kei/foo/bar"]) {
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
   }
   assert.equal(Keiyaku.verbs.tell.input.safeParse({ selector: "@worker", prompt: "hello", wait: true }).success, false);
@@ -137,8 +152,11 @@ test("verb runner preserves native bind, show and review results", async (t) => 
   const contextualStatus = await contextual.status();
   assert.ok(contextualStatus.kind === "contract" && contextualStatus.id === bound.contractId);
   assert.deepEqual(await contextual.status({}), contextualStatus);
+  const contextualHistory = await contextual.history();
+  assert.ok(contextualHistory.kind === "contract" && contextualHistory.contractId === bound.contractId);
   await assert.rejects(facet.show(), (error: unknown) => isKeiyakuError(error, "usage"));
   await assert.rejects(facet.status(), (error: unknown) => isKeiyakuError(error, "usage"));
+  await assert.rejects(facet.history(), (error: unknown) => isKeiyakuError(error, "usage"));
 
   const reviewInput = {
     selector: bound.contractId,

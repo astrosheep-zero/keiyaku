@@ -138,6 +138,19 @@ async function awaitInterruptCompletion(
   }
 }
 
+async function resolveForkTarget(paths: AkumaPaths, explicit?: string) {
+  let at: string;
+  if (explicit !== undefined) {
+    at = explicit;
+  } else {
+    const turn = await readLastAnsweredTurn(paths);
+    if (turn === null) return null;
+    at = `turn/${turn.sequence}`;
+  }
+  const point = await readForkPoint(paths, at);
+  return point === null ? null : { at, point };
+}
+
 function diagnostic(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -590,7 +603,7 @@ export class AkumaOwner {
 
   async fork(
     input: Readonly<{
-      at: string;
+      at?: string;
       bare?: boolean;
       caller?: AkumaCaller;
       initiator?: string;
@@ -607,10 +620,10 @@ export class AkumaOwner {
     if (source.id !== this.id) throw new Error("Akuma soul does not match its coordinate");
     const adapter = (await resolveProviderExecution(source.provider)).adapter;
     if (adapter.fork === undefined) return { kind: "provider-cannot-fork" };
-    const point = await readForkPoint(this.paths, input.at);
-    if (point === null) return { kind: "unknown-history" };
-    if (point.provider !== source.provider.name)
-      throw new Error(`Akuma fork point ${input.at} has a mismatched provider`);
+    const resolved = await resolveForkTarget(this.paths, input.at);
+    if (resolved === null) return { kind: "unknown-history" };
+    const { at, point } = resolved;
+    if (point.provider !== source.provider.name) throw new Error(`Akuma fork point ${at} has a mismatched provider`);
 
     let childSession: ResumeCoordinate;
     try {
@@ -647,7 +660,7 @@ export class AkumaOwner {
               options: source.options,
               bare: source.bare === true || bare === true,
               cwd: source.cwd,
-              origin: { kind: "fork", parent: this.id, at: input.at },
+              origin: { kind: "fork", parent: this.id, at },
               ...(caller === undefined ? {} : { caller }),
             },
             birthSession,

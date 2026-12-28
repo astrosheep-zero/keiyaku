@@ -8,7 +8,7 @@ export type AkumaPromptSource = Readonly<{ kind: "argument"; value: string }> | 
 export type AkumaAction = keyof typeof AKUMA_COMMAND_SPECS;
 type FlagValue = string | true | readonly string[];
 type AkumaCommandSpec = Readonly<{
-  arity: number | "one-or-more";
+  arity: number | "optional" | "one-or-more";
   stdin: boolean;
   flags: Readonly<Record<string, ScanFlagKind>>;
   usage: string;
@@ -82,7 +82,7 @@ const AKUMA_COMMAND_SPECS = {
     ].join("\n"),
   },
   history: {
-    arity: 1,
+    arity: "optional",
     stdin: false,
     flags: {
       id: "value",
@@ -93,9 +93,10 @@ const AKUMA_COMMAND_SPECS = {
       json: "boolean",
     },
     usage:
-      "history <kei/...|aku/...|@name> [--before <index> | --since <index>] [--limit <count>]\nhistory <kei/...|aku/...|@name> --id <historyId>\nhistory <aku/...|@name> --answer",
+      "history [<kei/...|aku/...|@name>] [--before <index> | --since <index>] [--limit <count>]\nhistory [<kei/...|aku/...|@name>] --id <historyId>\nhistory <aku/...|@name> --answer",
     purpose: "Read an Akuma's answers and activity, or a Contract's history of changes and assigned work.",
     details: [
+      "Omitting the selector resolves the current appointed Contract worktree.",
       "--id opens one complete Contract record by its decimal address, or retained Akuma activity by a decimal address, turn/<number>, or report/<number>.",
       "--before <index> pages older entries before that sequence; --since <index> pages newer entries after it.",
       "--limit bounds page size (1..5000, default 12); without --since, the latest entries are shown.",
@@ -108,10 +109,10 @@ const AKUMA_COMMAND_SPECS = {
     arity: 1,
     stdin: true,
     flags: { at: "value", alias: "value", bare: "boolean", json: "boolean" },
-    usage: "fork <aku/...|@name> --at <historyId> [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",
+    usage: "fork <aku/...|@name> [--at <historyId>] [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",
     purpose: "Create a new Akuma from an answered turn and subscribe to it.",
     details: [
-      "--at takes a retained answered turn id (turn/<n>); find it in paged keiyaku history <aku/...|@name>. Fork also requires a retained provider fork point.",
+      "--at takes a retained answered turn id (turn/<n>); omit to fork from the latest retained answered turn. Fork also requires a retained provider fork point.",
       "--alias <name> gives the forked Akuma the selector @name (an existing @name is reassigned). Omit the prompt to fork idle, or give <prompt> / - to submit an initial Tell.",
       "A fork inherits bare; --bare additionally omits only the child's Keiyaku runtime instructions.",
     ].join("\n"),
@@ -145,6 +146,10 @@ const AKUMA_COMMAND_SPECS = {
 
 export function isAkumaAction(value: string | undefined): value is AkumaAction {
   return value !== undefined && Object.hasOwn(AKUMA_COMMAND_SPECS, value);
+}
+
+export function akumaFlags(action: AkumaAction): Readonly<Record<string, ScanFlagKind>> {
+  return AKUMA_COMMAND_SPECS[action].flags;
 }
 
 export function renderAkumaRootRows(): readonly string[] {
@@ -205,7 +210,7 @@ function parseWait(
 }
 
 function parseHistory(
-  selector: string,
+  selector: string | undefined,
   flags: Readonly<Record<string, FlagValue>>,
   output: "text" | "json",
   fail: (message: string) => never,
@@ -216,7 +221,8 @@ function parseHistory(
   if (flags.id !== undefined && (flags.answer === true || bounded))
     fail("history --id cannot be combined with --answer, --before, --since, or --limit");
   if (flags.answer === true && bounded) fail("history --answer cannot be combined with --before, --since, or --limit");
-  if (selector.startsWith("kei/") && flags.answer === true) fail("history --answer requires an Akuma");
+  if ((selector === undefined || selector.startsWith("kei/")) && flags.answer === true)
+    fail("history --answer requires an Akuma");
   const page: { before?: number; since?: number; limit?: number } = {};
   for (const key of ["before", "since", "limit"] as const) {
     if (flags[key] !== undefined) page[key] = positiveIndex(flags[key], `--${key}`, fail);
@@ -227,7 +233,7 @@ function parseHistory(
   return {
     name: "history",
     input: {
-      selector,
+      ...(selector === undefined ? {} : { selector }),
       ...(id === undefined ? (flags.answer === true ? { item: "answer" } : {}) : { item: id }),
       ...page,
     },
@@ -244,10 +250,7 @@ function parseAddressed(
 ): CliRequest {
   if (action === "kill") return { name: action, input: { selector: rawSelectors[0]! }, output };
   if (action === "wait") return parseWait(rawSelectors, flags, output, fail);
-  if (action === "history") {
-    const selector = rawSelectors[0]!;
-    return parseHistory(selector, flags, output, fail);
-  }
+  if (action === "history") return parseHistory(rawSelectors[0], flags, output, fail);
   const selector = rawSelectors[0]!;
   return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
 }
@@ -282,12 +285,12 @@ function parseFork(
   output: "text" | "json",
   fail: (message: string) => never,
 ): VerbRequest<"fork"> | Extract<PendingRequest, { name: "fork" }> {
-  const at = stringFlag(flags.at, "fork requires --at <historyId>", fail);
+  const at = flags.at === undefined ? undefined : stringFlag(flags.at, "--at requires a historyId", fail);
   const name = flags.alias === undefined ? undefined : stringFlag(flags.alias, "--alias requires a name", fail);
   const alias = name === undefined ? undefined : name.startsWith("@") ? name : `@${name}`;
   const input = {
     selector,
-    at,
+    ...(at === undefined ? {} : { at }),
     ...(alias === undefined ? {} : { alias }),
     ...(flags.bare === true ? { bare: true } : {}),
   };
@@ -366,7 +369,14 @@ export function parseAkumaCommand(argv: readonly string[]): CliRequest {
     if (action === "fork") return parseFork(flags, parsed.subject, parsed.prompt, output, fail);
     return parseTell(flags, parsed.subject, parsed.prompt!, output);
   }
-  if (spec.arity === "one-or-more" ? positionals.length === 0 : positionals.length !== spec.arity) {
+  if (
+    spec.arity === "optional"
+      ? positionals.length > 1
+      : spec.arity === "one-or-more"
+        ? positionals.length === 0
+        : positionals.length !== spec.arity
+  ) {
+    if (spec.arity === "optional") fail(`${action} accepts at most one Contract or Akuma selector`);
     if (positionals.length === 0)
       fail(
         spec.arity === "one-or-more"

@@ -1,3 +1,4 @@
+import { normalizeCatalogueSelector } from "../../identity/selector.js";
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
 import { CliUsageError, commandGuide } from "../usage.js";
 import { CONTRACT_COMMAND_SPECS, type ContractCommand } from "./contract-help.js";
@@ -23,7 +24,7 @@ function parseGateNames(parts: ContractTokens, command: "bind" | "amend"): reado
   const value = optionalFlag(parts.flags, "gates");
   if (value === undefined) return undefined;
   if (value === "") return [];
-  const names = value.split(",");
+  const names = value.split(",").map((name) => name.trim());
   if (names.some((name) => name.length === 0)) {
     refuse(command, '--gates requires comma-separated names or "" to clear gates');
   }
@@ -183,14 +184,6 @@ function listLimit(parts: ContractTokens): number | undefined {
   return limit === undefined ? undefined : Number(limit);
 }
 
-function canonicalCatalogue(selector: string): string {
-  if (selector === "kei" || selector === "kei/*") return "kei/";
-  if (selector === "debt" || selector === "debt/*") return "debt/";
-  if (selector === "aku") return "aku/";
-  if (/^aku\/[^/]+\/?$/u.test(selector)) return `${selector.replace(/\/$/u, "")}/*`;
-  return selector;
-}
-
 function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
   const selector = parts.positionals[0] ?? (parts.flags.mine === true ? "aku/*/*" : undefined);
   if (selector === undefined) refuse("ls", "ls requires a selector");
@@ -208,7 +201,7 @@ function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
   return {
     name: "ls",
     input: {
-      selector: canonicalCatalogue(selector),
+      selector: normalizeCatalogueSelector(selector),
       ...bound,
       ...(mine ? { mine: true } : {}),
       ...(all ? { lifecycle: "all" } : settled ? { lifecycle: "settled" } : {}),

@@ -9,7 +9,6 @@ import type { VerbName } from "./keiyaku-verbs.js";
 export type RepoUse = "none" | "optional" | "required";
 type Selection = Readonly<{ selector?: string; selectors?: readonly string[]; contract?: string }>;
 type RepoPolicy = RepoUse | ((input: Selection) => RepoUse);
-const contractSelection = ({ selector }: Selection) => (selector?.startsWith("kei/") ? "required" : "none");
 const repoPolicies: Record<VerbName, RepoPolicy> = {
   bind: "required",
   amend: "required",
@@ -36,7 +35,7 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   show: ({ selector }) => (selector?.startsWith("debt/") ? "none" : "required"),
   ls: ({ selector }) =>
     selector === "kei/" ? "required" : selector === "debt/" || selector === "aku/" ? "none" : "optional",
-  history: contractSelection,
+  history: ({ selector }) => (selector === undefined || selector.startsWith("kei/") ? "required" : "none"),
   kill: "none",
   wait: ({ selectors }) => (selectors?.some((selector) => selector.startsWith("kei/")) ? "required" : "none"),
   spawn: ({ contract }) => (contract === undefined ? "none" : "required"),

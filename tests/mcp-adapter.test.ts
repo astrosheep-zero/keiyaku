@@ -240,7 +240,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     assert.equal(result._meta?.["keiyaku/disposition"], "usage");
     assert.match(JSON.stringify(result.content), /nonblank/u);
   }
-  assert.match(MCP_HELP, /Status requires a complete Contract or Akuma identity or an Akuma @alias/u);
+  assert.match(MCP_HELP, /Status reads one Contract or Akuma, or the current appointed Contract worktree when omitted/u);
   assert.match(MCP_HELP, /World-only\s+operations accept cwd but not repo/u);
   assert.match(MCP_HELP, /composite operations accept repo only when\s+the selected branch uses a Contract repository/u);
   assert.match(MCP_HELP, /Errors return text led by their\s+classification/u);
@@ -257,7 +257,22 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     const result = await client.callTool({ name: "ls", arguments: { cwd: missing, selector } });
     assert.match(JSON.stringify(result.content), /invocation cwd is not an existing directory/u, selector);
   }
-  for (const selector of ["kei", "kei/*", "debt", "debt/*", "aku", "aku/*", "aku/worker", "aku/worker/"]) {
+  for (const [selector, canonical] of [
+    ["kei", "kei/"],
+    ["kei/*", "kei/"],
+    ["debt", "debt/"],
+    ["debt/*", "debt/"],
+    ["aku", "aku/"],
+    ["aku/*", "aku/*/*"],
+    ["aku/worker", "aku/worker/*"],
+    ["aku/worker/", "aku/worker/*"],
+  ] as const) {
+    assert.equal(ls({ selector }).valid, true, selector);
+    assert.deepEqual(Keiyaku.verbs.ls.input.parse({ selector }), { selector: canonical }, selector);
+  }
+  assert.equal(ls({ mine: true }).valid, true);
+  assert.equal(Keiyaku.verbs.ls.input.safeParse({ mine: true }).success, true);
+  for (const selector of ["kei/example", "debt/example-12345678", "aku/worker/12345678", "foo/"]) {
     assert.equal(ls({ selector }).valid, true, selector);
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
   }
@@ -279,7 +294,8 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
     ["show", { selector: "@example" }],
     ["amend", { contract: "kei/example" }],
     ["debt_update", { id: "debt/example-12345678" }],
-    ["ls", { selector: "aku/*" }],
+    ["ls", { selector: "kei/example" }],
+    ["ls", {}],
   ] as const) {
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing } });
     assert.equal(result._meta?.["keiyaku/disposition"], "usage", name);

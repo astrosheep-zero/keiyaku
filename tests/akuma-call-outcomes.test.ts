@@ -314,7 +314,6 @@ test("contract-associated spawn defaults cwd to the appointed worktree and fork 
   assert.ok(latest.kind === "akuma-answer");
   const forked = await api.fork({
     akuma: spawned.akumaId,
-    at: latest.turn,
     alias: "@branch",
     prompt: "branch follow-up",
     repo,
@@ -324,4 +323,9 @@ test("contract-associated spawn defaults cwd to the appointed worktree and fork 
   assert.ok(forked.tellId);
   assert.deepEqual(await readAliases(world), [{ alias: parseAkumaAlias("@branch"), akumaId: forked.childAkumaId }]);
   assert.equal((await readTell(pathsForAkumaId(world, forked.childAkumaId), forked.tellId))?.body, "branch follow-up");
+  assert.deepEqual((await readSoul(pathsForAkumaId(world, forked.childAkumaId)))?.origin, {
+    kind: "fork",
+    parent: spawned.akumaId,
+    at: latest.turn,
+  });
 });

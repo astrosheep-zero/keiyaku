@@ -34,9 +34,18 @@ function compileSegment(segment: string, pattern: string): RegionSegment {
   return { kind: "segment", characters: Array.from(segment) };
 }
 
-function compileRegionPattern(pattern: string): CompiledRegionPattern {
+function normalizeRegionPattern(raw: string): string {
+  if (/[\r\n]/.test(raw)) refusal(`Region pattern '${raw}' must occupy one line`);
+  let pattern = raw.trim();
+  const fenced = /^(`+)([^`]*)\1$/u.exec(pattern);
+  if (fenced !== null) pattern = fenced[2]!.trim();
+  while (pattern.startsWith("./")) pattern = pattern.slice(2);
+  return pattern;
+}
+
+function compileRegionPattern(raw: string): CompiledRegionPattern {
+  const pattern = normalizeRegionPattern(raw);
   if (pattern.length === 0) refusal("Region path patterns must be nonblank");
-  if (/[\r\n]/.test(pattern)) refusal(`Region pattern '${pattern}' must occupy one line`);
   if (/[!\[\]{}]/.test(pattern)) refusal(`Region pattern '${pattern}' contains a forbidden glob form`);
   if (pattern.startsWith("/")) refusal(`Region pattern '${pattern}' must be repository-relative`);
   if (pattern.includes("..")) refusal(`Region pattern '${pattern}' may not contain ..`);

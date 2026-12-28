@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Debts, Keis, Repo, World } from "../src/index.js";
+import { Debts, Keis, Keiyaku, Repo, World } from "../src/index.js";
 import { document, repositoryWithMain, present, accepted } from "./support/library-verbs.js";
 
 test("fork bind preserves source defaults and accepts target, gates, after, and debt overrides", async () => {
@@ -38,6 +38,26 @@ test("fork bind preserves source defaults and accepts target, gates, after, and 
   assert.equal(customState.coordinates.target, undefined);
   assert.deepEqual(customState.terms.gates, ["reviewed"]);
   assert.deepEqual(customState.terms.after, [prerequisite.contractId]);
+
+  const facetDebt = await Debts.of(world).add({ title: "Facet fork debt" });
+  assert.equal(facetDebt.kind, "accepted");
+  const facet = Keiyaku.for({ cwd: repository.path, environment: {} });
+  const viaFacet = accepted(
+    await facet.bind({
+      forkOf: sourceState.id,
+      target: null,
+      gates: ["reviewed"],
+      after: [prerequisite.contractId],
+      debt: facetDebt.id,
+    }),
+  );
+  const viaFacetState = present(await viaFacet.kei.state());
+  assert.equal(viaFacetState.coordinates.target, undefined);
+  assert.deepEqual(viaFacetState.terms.gates, ["reviewed"]);
+  assert.deepEqual(viaFacetState.terms.after, [prerequisite.contractId]);
+  const facetStatus = await facet.status({ selector: viaFacet.contractId });
+  assert.ok(facetStatus.kind === "contract");
+  assert.equal(facetStatus.debt, facetDebt.id);
 });
 
 test("amend can clear an active Contract target to targetless", async () => {

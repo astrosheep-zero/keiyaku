@@ -61,6 +61,10 @@ test("Antigravity MCP cards unwrap only Keiyaku calls and preserve the native to
   assert.equal(status?.verb, "status");
   assert.equal(status?.copyId, "aku/worker/1234abcd");
   assert.equal(status?.body, "worker status");
+  const region = card("keiyaku_tools", "region", { selector: "kei/ui/1234" }, "region  kei/ui/1234  src/**");
+  assert.equal(region?.verb, "region");
+  assert.equal(region?.target, "kei/ui/1234");
+  assert.equal(region?.copyId, "kei/ui/1234");
   const receipt = "spawned aku/worker/1234abcd";
   const spawn = card("keiyaku_tools", "spawn", { akumaName: "worker", prompt: "Check the patch" }, receipt);
   assert.equal(spawn?.prompt, "Check the patch");

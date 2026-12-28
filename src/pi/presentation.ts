@@ -52,7 +52,7 @@ function targetFromArgs(verb: string, args: Record<string, unknown> | undefined)
         ? paths.length <= 2
           ? paths.join(", ")
           : `${paths[0]}, +${paths.length - 1}`
-        : asString(args.contract);
+        : (asString(args.selector) ?? asString(args.contract));
     }
     default:
       return asString(args.selector) ?? asString(args.debt) ?? asString(args.contract) ?? asString(args.akuma);

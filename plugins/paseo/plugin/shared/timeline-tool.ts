@@ -222,7 +222,12 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     target = asString(input.forkOf) ? `fork ${asString(input.forkOf)}` : asString(input.terms) ? firstLine(asString(input.terms)!) : undefined;
   } else if (verb === "region") {
     const paths = asStrings(input.paths);
-    target = paths.length > 0 ? (paths.length <= 2 ? paths.join(", ") : `${paths[0]} +${paths.length - 1}`) : asString(input.contract);
+    target =
+      paths.length > 0
+        ? paths.length <= 2
+          ? paths.join(", ")
+          : `${paths[0]} +${paths.length - 1}`
+        : (asString(input.selector) ?? asString(input.contract));
   } else if (verb === "arc") {
     target = asString(input.selector) ?? asString(input.contract) ?? (asString(input.body) ? firstLine(asString(input.body)!) : undefined);
   } else if (verb === "report") {

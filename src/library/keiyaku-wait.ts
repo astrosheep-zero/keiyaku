@@ -206,7 +206,7 @@ async function observeSubjects(
     const members: InvocationWaitMember[] = subjects.map((subject) => {
       if (subject.kind === "contract") return contracts.get(subject.id)!;
       const member = akumas!.resultItem(subject.id, expired);
-      const alias = member.state === "running" && member.turnTiming !== undefined ? aliases.get(subject.id) : undefined;
+      const alias = aliases.get(subject.id);
       return {
         ...member,
         ...(alias === undefined ? {} : { alias }),

@@ -28,12 +28,14 @@ export function renderCallText(result: SpawnResult, input: SpawnPresentation = {
   }).join("\n");
 }
 
-export function renderForkText(receipt: ForkResult, input: Readonly<{ selector: string; at: string }>): string {
+export function renderForkText(receipt: ForkResult, input: Readonly<{ selector: string; at?: string }>): string {
   const parent = receipt.parentAkumaId ?? input.selector;
   if (receipt.kind === "unknown-history" || receipt.kind === "provider-cannot-fork") {
     const reason =
       receipt.kind === "unknown-history"
-        ? `${input.at} has no matching retained answered turn`
+        ? input.at === undefined
+          ? "no retained answered turn available to fork"
+          : `${input.at} has no matching retained answered turn`
         : "provider cannot fork";
     return actionReceipt({ mark: "!", verb: "fork", id: parent, evidence: [reason] }).join("\n");
   }

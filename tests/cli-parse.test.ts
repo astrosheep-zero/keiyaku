@@ -291,6 +291,67 @@ test("bind and amend retain complete after snapshots and mixed gate selectors", 
       output: "text",
     },
   });
+  assert.deepEqual(parseArgv(["fork", "@worker", "--alias=scout", "check this"]), {
+    command: {
+      name: "fork",
+      input: { selector: "@worker", alias: "@scout" },
+      acquire: { prompt: { kind: "argument", value: "check this" } },
+      output: "text",
+    },
+  });
+  assert.deepEqual(
+    parseArgv(["--cwd=/repo/caller", "--repo=/delivery", "bind", "--target=main", "--gates=reviewed, strict", "-"]),
+    {
+      cwd: "/repo/caller",
+      repo: "/delivery",
+      command: {
+        name: "bind",
+        input: { target: "main", gates: ["reviewed", "strict"] },
+        acquire: { markdown: true },
+        output: "text",
+      },
+    },
+  );
+  assert.deepEqual(parseArgv(["amend", "kei/example", "--old", "--repo", "--new", "--cwd", "--old", "-h", "--new", "--help"]), {
+    command: {
+      name: "amend",
+      input: {
+        selector: "kei/example",
+        edits: [
+          { old: "--repo", new: "--cwd" },
+          { old: "-h", new: "--help" },
+        ],
+      },
+      output: "text",
+    },
+  });
+  assert.deepEqual(parseArgv(["debt", "add", "Title", "--body", "-C", "--needs", "debt/a, debt/b"]), {
+    command: {
+      name: "debt.add",
+      input: { title: "Title", body: "-C", needs: ["debt/a", "debt/b"] },
+      output: "text",
+    },
+  });
+  assert.deepEqual(parseArgv(["debt", "add", "Title", "--body=-"]), {
+    command: {
+      name: "debt.add",
+      input: { title: "Title" },
+      acquire: { body: true },
+      output: "text",
+    },
+  });
+  assert.deepEqual(parseArgv(["review", "--unsatisfied", "--summary", "--no-target breaks"]), {
+    command: {
+      name: "review",
+      input: { verdict: "unsatisfied", summary: "--no-target breaks" },
+      output: "text",
+    },
+  });
+  assert.deepEqual(parseArgv(["-h"]), { help: { kind: "root" } });
+  assert.deepEqual(parseArgv(["spawn", "-h"]), { help: { kind: "akuma", action: "spawn" } });
+  assert.deepEqual(parseArgv(["debt", "add", "-h"]), { help: { kind: "debt", action: "add" } });
+  assert.throws(() => parseArgv(["bind", "--no-target=true", "-"]), /does not take a value/u);
+  assert.throws(() => parseArgv(["deliver", "--message", "--overwrite"]), /--message requires a value/u);
   assert.deepEqual(parseArgv(["debt", "update", "debt/item-12345678", "--old", "a", "--new", "b"]), {
     command: {
       name: "debt.update",
@@ -509,6 +570,9 @@ test("exact-one source selection and nonblank argv fail at parse", () => {
 
 test("history accepts shared pages, exact records and Akuma answers", () => {
   for (const args of [
+    ["history"],
+    ["history", "--limit", "5"],
+    ["history", "--id", "2"],
     ["history", "@worker", "--since", "2", "--limit", "4"],
     ["history", "@worker", "--id", "turn/3"],
     ["history", "@worker", "--id", "3"],
@@ -523,6 +587,8 @@ test("history accepts shared pages, exact records and Akuma answers", () => {
     assert.throws(() => parseArgv(["history", selector, "--answer", "--limit", "4"]), /cannot be combined/u);
   }
   assert.throws(() => parseArgv(["history", "kei/example", "--answer"]), /requires an Akuma/u);
+  assert.throws(() => parseArgv(["history", "--answer"]), /requires an Akuma/u);
+  assert.throws(() => parseArgv(["history", "kei/one", "kei/two"]), /Contract or Akuma selector/u);
 });
 
 test("history keeps the id conflict ahead of an invalid limit and id", () => {

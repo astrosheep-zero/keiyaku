@@ -138,21 +138,14 @@ export class Keiyaku {
     bind: async ({ terms, forkOf, debt, target, after, gates }) => {
       const document = forkOf === undefined ? prepareContractTerms(terms!) : undefined;
       const { library, scope, composition } = await this.#keis();
-      const destination = target === undefined ? {} : { target };
-      if (forkOf !== undefined) return await library.bind({ forkOf, ...destination });
-      return await bindKei(
-        scope,
-        {
-          terms: terms!,
-          ...destination,
-          ...(debt === undefined ? {} : { debt }),
-          ...(after === undefined ? {} : { after }),
-          ...(gates === undefined ? {} : { gates }),
-        },
-        createKeiHandle,
-        composition,
-        document,
-      );
+      const common = {
+        ...(target === undefined ? {} : { target }),
+        ...(debt === undefined ? {} : { debt }),
+        ...(after === undefined ? {} : { after }),
+        ...(gates === undefined ? {} : { gates }),
+      };
+      if (forkOf !== undefined) return await library.bind({ forkOf, ...common });
+      return await bindKei(scope, { terms: terms!, ...common }, createKeiHandle, composition, document);
     },
     amend: async ({ selector, ...input }) => {
       const { cwd, library } = await this.#keis();
@@ -290,11 +283,12 @@ export class Keiyaku {
         ...(since === undefined ? {} : { since }),
         ...(limit === undefined ? {} : { limit }),
       };
-      if (selector.startsWith("kei/")) {
+      if (selector === undefined || selector.startsWith("kei/")) {
         const at = await this.#coordinates("required");
         if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
         const library = Keis.of(at.repo);
-        return await library.kei(contractId(selector)).history(item === undefined ? page : { item });
+        const id = selector === undefined ? await this.#resolve(library, undefined, at.cwd) : contractId(selector);
+        return await library.kei(id).history(item === undefined ? page : { item });
       }
       const { akumas } = await this.#akumas("none");
       return await akumas.history({
@@ -369,18 +363,19 @@ export class Keiyaku {
       return result;
     },
     ls: async (input) => {
+      const selector = input.selector ?? "aku/*/*";
       const bound = input.limit === undefined ? {} : { limit: input.limit };
       const lifecycle = input.lifecycle === undefined ? {} : { selection: input.lifecycle };
-      if (input.selector === "kei/") {
+      if (selector === "kei/") {
         const at = await this.#coordinates("required");
         return Keis.of(at.repo!).list({ ...bound, ...lifecycle });
       }
-      if (input.selector === "debt/")
+      if (selector === "debt/")
         return debt.debtLs(this.#input, {
           ...bound,
           ...lifecycle,
         });
-      if (input.selector === "aku/") {
+      if (selector === "aku/") {
         const at = await this.#coordinates("none");
         return Akumas.akumaNames({
           ...bound,
@@ -388,7 +383,7 @@ export class Keiyaku {
           ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
         });
       }
-      const name = input.selector.split("/")[1]!;
+      const name = selector.split("/")[1]!;
       const akumaName = name === "*" ? undefined : name;
       const { at, akumas } = await this.#akumas();
       const caller = await this.#resolveLsCaller(input.mine);
@@ -425,9 +420,9 @@ export class Keiyaku {
   surveil = this.#verb("surveil");
   kill = this.#verb("kill");
   wait = this.#verb("wait");
-  history = this.#verb("history");
+  history = this.#verb("history", {});
   report = this.#verb("report");
-  ls = this.#verb("ls");
+  ls = this.#verb("ls", {});
   debtAdd = this.#verb("debt.add");
   debtAddDocument = this.#verb("debt.addDocument");
   debtUpdate = this.#verb("debt.update");

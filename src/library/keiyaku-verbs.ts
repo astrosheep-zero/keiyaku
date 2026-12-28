@@ -51,7 +51,13 @@ import type { ContractHistory } from "./contract-types.js";
 import { canonicalDecimalSchema, historyPageSchemas } from "../history.js";
 import { invocationWaitNormalResultSchema } from "./keiyaku-wait.js";
 import type { InvocationWaitResult } from "./keiyaku-wait.js";
-import { akumaAliasSchema, parseAkumaGlob, parseReadableAkumaAlias, parseSpawnAlias } from "../identity/selector.js";
+import {
+  akumaAliasSchema,
+  normalizeCatalogueSelector,
+  parseAkumaGlob,
+  parseReadableAkumaAlias,
+  parseSpawnAlias,
+} from "../identity/selector.js";
 import type { ReconcileCompletion, RepoReconcileReport } from "./reconcile.js";
 import type { AkumaHistoryResult } from "./selection.js";
 import { historyInputSchemas } from "../akuma/akuma-owner.js";
@@ -131,32 +137,41 @@ const commonBind = {
       "Branch, active kei/... (stacks onto its worktree), or null (none); defaults to current branch (or source's target on forkOf).",
     ),
 };
-const historySelectorDescription = "kei/..., aku/..., or @alias.";
+const historySelectorDescription = "kei/..., aku/..., or @alias; omit inside an appointed Contract worktree.";
 const historyItemDescription = 'Seq, turn/<n>, report/<n>, or "answer" (Akuma); excludes paging.';
 const catalogueSelection = lifecycleSelectionSchema
   .exactOptional()
   .describe('Default active plus unresolved Akuma faults; not for "aku/".');
-const catalogueSelector = '"kei/", "debt/", "aku/" (available names), "aku/*/*", or "aku/<name>/*".';
+const catalogueSelector =
+  '"kei/", "debt/", "aku/" (available names), "aku/*/*", or "aku/<name>/*"; omit with mine: true.';
+
 const lsInputSchema = z
   .strictObject({
     selector: text
-      .regex(/^(?:kei\/|debt\/|aku\/|aku\/[^/]+\/\*)$/u)
+      .transform(normalizeCatalogueSelector)
+      .refine((value) => /^(?:kei\/|debt\/|aku\/|aku\/[^/]+\/\*)$/u.test(value), "invalid catalogue selector")
       .refine(
         (value) => !value.endsWith("/*") || value === "aku/*/*" || valid(validateAkumaName)(value.slice(4, -2)),
         "invalid akumaName",
       )
+      .exactOptional()
       .describe(catalogueSelector),
     limit: boundedListLimitSchema.exactOptional(),
     lifecycle: catalogueSelection,
-    mine: optBool.describe("Your Akumas and descendants; instances only."),
+    mine: optBool.describe("Your Akumas and descendants; instances only (defaults selector to aku/*/*)."),
   })
   .superRefine(({ selector, lifecycle, mine }, context) => {
-    if (lifecycle !== undefined && selector === "aku/")
+    const resolved = selector ?? (mine === true ? "aku/*/*" : undefined);
+    if (resolved === undefined) {
+      context.addIssue({ code: "custom", message: "ls requires a selector (or mine: true)" });
+      return;
+    }
+    if (lifecycle !== undefined && resolved === "aku/")
       context.addIssue({
         code: "custom",
         message: "lifecycle is valid only with a Contract, Debt, or Akuma-instance catalogue",
       });
-    if (mine !== undefined && (!selector.startsWith("aku/") || selector === "aku/"))
+    if (mine !== undefined && (!resolved.startsWith("aku/") || resolved === "aku/"))
       context.addIssue({ code: "custom", message: "mine is valid only with an Akuma-instance catalogue" });
   })
   .readonly();
@@ -323,13 +338,15 @@ export const verbs = Object.freeze({
     effect: "write",
   },
   fork: {
-    description: "Fork an idle Akuma from an answered turn, if supported, and subscribe to the new Akuma.",
+    description:
+      "Fork an idle Akuma from an answered turn (default latest), if supported, and subscribe to the new Akuma.",
     input: z
       .strictObject({
         selector: akumaSelector.describe("Source aku/... or @alias (single, no globs)."),
         at: text
           .refine((value) => parsePublicHistoryId(value) !== null, "expected turn/<positive safe integer>")
-          .describe("Answered turn (turn/<n>), not failed/canceled."),
+          .exactOptional()
+          .describe("Answered turn (turn/<n>); omit to fork from the latest answered turn."),
         alias: spawnFields.alias,
         prompt: nonblank.exactOptional().describe("Optional first prompt for the forked Akuma."),
         bare: optBool.describe("Omit instructions; bare stays bare."),
@@ -390,7 +407,7 @@ export const verbs = Object.freeze({
     description: "Read recent Contract or Akuma history, or one full entry by ID.",
     input: z
       .strictObject({
-        selector: historySelector.describe(historySelectorDescription),
+        selector: historySelector.exactOptional().describe(historySelectorDescription),
         item: z
           .union([historyInputSchemas[0].shape.id, z.literal("answer")])
           .exactOptional()
@@ -410,7 +427,9 @@ export const verbs = Object.freeze({
       )
       .refine(
         ({ selector, item }) =>
-          item === undefined || !selector.startsWith("kei/") || canonicalDecimalSchema.safeParse(item).success,
+          item === undefined ||
+          (selector !== undefined && !selector.startsWith("kei/")) ||
+          canonicalDecimalSchema.safeParse(item).success,
         "Contract item requires a canonical positive safe decimal address",
       )
       .readonly(),

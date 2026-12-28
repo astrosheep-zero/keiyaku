@@ -1,6 +1,7 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
 import { repoUse } from "../library/keiyaku-coordinates.js";
 import {
+  debtFlags,
   isDebtAction,
   parseDebtCommand,
   renderDebtHelp,
@@ -8,6 +9,7 @@ import {
   type DebtAction,
 } from "./commands/debt-grammar.js";
 import {
+  akumaFlags,
   akumaUsageGuide,
   isAkumaAction,
   parseAkumaCommand,
@@ -30,7 +32,7 @@ import {
   type ContractCommand as Command,
   type ContractCommandSpec as CommandSpec,
 } from "./commands/contract-help.js";
-import { scanArgs, type ScanSpec } from "./scan.js";
+import { scanArgs, type ScanFlagKind, type ScanSpec } from "./scan.js";
 import {
   CliUsageError,
   commandGuide,
@@ -225,6 +227,33 @@ function scanArgv(argv: readonly string[]): ContractTokens {
   };
 }
 
+function commandFlags(words: readonly string[]): Readonly<Record<string, ScanFlagKind>> | undefined {
+  const root = words[0];
+  if (root === undefined) return undefined;
+  if (root === "debt") return isDebtAction(words[1]) ? debtFlags(words[1]) : undefined;
+  if (isAkumaAction(root)) return akumaFlags(root);
+  if (Object.hasOwn(CONTRACT_COMMAND_SPECS, root)) return CONTRACT_COMMAND_SPECS[root as Command].flags;
+  return undefined;
+}
+
+function takesSeparateValue(token: string, flags: Readonly<Record<string, ScanFlagKind>> | undefined): boolean {
+  if (flags === undefined || !token.startsWith("--") || token.includes("=")) return false;
+  const kind = flags[token.slice(2)];
+  return kind !== undefined && kind !== "boolean";
+}
+
+function matchGlobalPathOption(
+  token: string,
+  next: string | undefined,
+): Readonly<{ kind: "cwd" | "repo"; flag: string; value: string | undefined; consumed: number }> | undefined {
+  if (INVOCATION_PATH_OPTIONS.has(token)) {
+    return { kind: token === "--repo" ? "repo" : "cwd", flag: token, value: next, consumed: 1 };
+  }
+  if (token.startsWith("--cwd=")) return { kind: "cwd", flag: "--cwd", value: token.slice(6), consumed: 0 };
+  if (token.startsWith("--repo=")) return { kind: "repo", flag: "--repo", value: token.slice(7), consumed: 0 };
+  return undefined;
+}
+
 function invocationOptions(
   argv: readonly string[],
 ): Readonly<{ cwd?: string; repo?: string; commandArgv: readonly string[] }> {
@@ -239,21 +268,25 @@ function invocationOptions(
       commandArgv.push(token);
       continue;
     }
-    if (!positionalOnly && INVOCATION_PATH_OPTIONS.has(token)) {
-      if (token === "--repo" && repo !== undefined) {
-        throw new CliUsageError("--repo may appear only once", ROOT_USAGE_GUIDE);
+    if (!positionalOnly) {
+      const globalOption = matchGlobalPathOption(token, argv[index + 1]);
+      if (globalOption !== undefined) {
+        if (globalOption.kind === "repo" && repo !== undefined)
+          throw new CliUsageError("--repo may appear only once", ROOT_USAGE_GUIDE);
+        if (globalOption.kind === "cwd" && cwd !== undefined)
+          throw new CliUsageError("-C/--cwd may appear only once", ROOT_USAGE_GUIDE);
+        if (invalidInvocationPath(globalOption.value))
+          throw new CliUsageError(`${globalOption.flag} requires a path`, ROOT_USAGE_GUIDE);
+        if (globalOption.kind === "repo") repo = globalOption.value;
+        else cwd = globalOption.value;
+        index += globalOption.consumed;
+        continue;
       }
-      if ((token === "-C" || token === "--cwd") && cwd !== undefined) {
-        throw new CliUsageError("-C/--cwd may appear only once", ROOT_USAGE_GUIDE);
+      if (takesSeparateValue(token, commandFlags(commandArgv)) && index + 1 < argv.length) {
+        commandArgv.push(token, argv[index + 1]!);
+        index += 1;
+        continue;
       }
-      const value = argv[index + 1];
-      if (invalidInvocationPath(value)) {
-        throw new CliUsageError(`${token} requires a path`, ROOT_USAGE_GUIDE);
-      }
-      if (token === "--repo") repo = value;
-      else cwd = value;
-      index += 1;
-      continue;
     }
     commandArgv.push(token);
   }
@@ -271,7 +304,16 @@ function invalidInvocationPath(value: string | undefined): boolean {
 function helpCoordinate(argv: readonly string[]): CliHelpCoordinate | null {
   const endOptions = argv.indexOf("--");
   const optionEnd = endOptions < 0 ? argv.length : endOptions;
-  const help = argv.slice(0, optionEnd).indexOf("--help");
+  const flags = commandFlags(argv);
+  let help = -1;
+  for (let index = 0; index < optionEnd; index += 1) {
+    const token = argv[index]!;
+    if (token === "--help" || token === "-h") {
+      help = index;
+      break;
+    }
+    if (takesSeparateValue(token, flags)) index += 1;
+  }
   if (help < 0) return null;
   const words = argv.slice(0, help);
   const root = words[0];
