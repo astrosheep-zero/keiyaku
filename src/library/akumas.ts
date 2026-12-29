@@ -7,8 +7,8 @@ import {
 } from "../akuma/akuma-instance.js";
 import { listAkumaNameDefinitions, type AkumaNameCatalog, type AkumaNameCatalogInput } from "../akuma/archetype.js";
 import type { AkumaCaller } from "../akuma/caller.js";
-import type { AkumaRosterInput } from "../akuma/akuma.js";
-import { observeAkumaRoster, readAkumaWork, rosterInput } from "../akuma/akuma.js";
+import type { AkumaBoardActivity, AkumaRosterInput, AkumaRosterRow } from "../akuma/akuma.js";
+import { observeAkumaBoard, observeAkumaRoster, readAkumaWork, rosterInput } from "../akuma/akuma.js";
 import { boundedListLimit, type LifecycleSelection } from "../bounded-list.js";
 import { boundedMap } from "../akuma/read-pool.js";
 import { observeDispatchesAt, type DispatchProjection } from "../dispatch/index.js";
@@ -21,7 +21,7 @@ import type { akumaCatalogueSchema } from "../akuma/selection-observation.js";
 import { captureAkumaHost } from "../body-host.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
 import { readAliases, type AliasBinding } from "../alias/index.js";
-import { parseAkumaId } from "../akuma/identity.js";
+import { parseAkumaId, type AkumaId } from "../akuma/identity.js";
 import type { DispatchAssociation } from "../akuma/dispatch-association.js";
 import { World, type WorldRoot } from "../world.js";
 import { sweepInactiveAkumas } from "./akuma-retention.js";
@@ -235,6 +235,15 @@ export function dispatchWarnings(dispatches: DispatchSection): readonly string[]
     `akuma association partial: ${count} bad Dispatch slot${count === 1 ? "" : "s"}; unmatched links unknown · ${diagnostic}`,
   ];
 }
+function projectRosterRow(row: AkumaRosterRow): AkumaKanshiRow {
+  if (row.kind === "unborn") {
+    const { kind: _kind, diagnostic, ...summary } = row;
+    return { ...summary, ...(diagnostic === undefined ? {} : { warnings: [diagnostic] }) };
+  }
+  const { kind: _kind, caller, ...facts } = row;
+  return { ...facts, ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}) };
+}
+
 async function thinAkumaRowsAt(
   world: WorldRoot,
   limit: number,
@@ -243,36 +252,45 @@ async function thinAkumaRowsAt(
   selection?: LifecycleSelection,
 ): Promise<AkumaList> {
   const { rows: source, ...extent } = await observeAkumaRoster(world, limit, name, caller, selection);
-  const rows = (source ?? []).map((row) => {
-    if (row.kind === "unborn") {
-      const { kind: _kind, diagnostic, ...summary } = row;
-      return { ...summary, ...(diagnostic === undefined ? {} : { warnings: [diagnostic] }) };
-    }
-    const { kind: _kind, caller, ...facts } = row;
-    return { ...facts, ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}) };
-  });
+  const rows = (source ?? []).map(projectRosterRow);
   return { ...extent, kind: "akuma-catalogue", ...(rows.length === 0 ? {} : { rows }) };
 }
 
-/** Kanshi bounds separate work snapshots by original roster position. */
+/** Kanshi observes bounded active rows with full visible work snapshots, exact total, and active/faulted index. */
 export async function akumaRowsAt(
   world: WorldRoot,
   limit: number,
-  name?: string,
-  caller?: AkumaCaller,
-  options: Readonly<{ snapshotRows?: number }> = {},
-): Promise<AkumaList & AkumaKanshiWorld> {
-  const catalogue = await thinAkumaRowsAt(world, limit, name, caller);
-  if (catalogue.rows === undefined || !options.snapshotRows) return catalogue;
-  const rows = await boundedMap([...catalogue.rows.entries()], async ([index, row]): Promise<AkumaKanshiRow> => {
-    if (index >= options.snapshotRows! || row.life === "unborn" || row.life === "stillborn") return row;
+): Promise<Readonly<{ board: AkumaKanshiWorld; active: ReadonlyMap<AkumaId, AkumaBoardActivity> }>> {
+  const { observedAt: _observedAt, rows: source, total, skipped, more, active } = await observeAkumaBoard(world, limit);
+  const visible = (source ?? []).map(projectRosterRow);
+  const activeIndex = new Map(active);
+  const rows = await boundedMap(visible, async (row): Promise<AkumaKanshiRow> => {
+    if (row.life === "unborn" || row.life === "stillborn") return row;
     try {
-      return { ...row, work: await readAkumaWork(world, row.id) };
+      const work = await readAkumaWork(world, row.id);
+      if (row.life === "running" && work.kind === "open" && work.turnTiming?.lastActivityAt) {
+        const current = activeIndex.get(row.id);
+        const candidate = work.turnTiming.lastActivityAt;
+        if (
+          current !== undefined &&
+          (current.activityAt === undefined || Date.parse(candidate) > Date.parse(current.activityAt))
+        )
+          activeIndex.set(row.id, { ...current, activityAt: candidate });
+      }
+      return { ...row, work };
     } catch (error) {
       return { ...row, work: { kind: "unavailable", diagnostic: diagnostic(error) } };
     }
   });
-  return { ...catalogue, rows };
+  return {
+    board: {
+      ...(rows.length === 0 ? {} : { rows }),
+      ...(total === undefined ? {} : { total }),
+      ...(skipped === undefined ? {} : { skipped }),
+      ...(more === true ? { more: true } : {}),
+    },
+    active: activeIndex,
+  };
 }
 export function joinedAkumas<T extends AkumaKanshiWorld>(
   product: T,

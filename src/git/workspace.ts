@@ -1,11 +1,19 @@
 import { authorityCorruptionError } from "../core/facts/errors.js";
 import { randomUUID } from "node:crypto";
-import { access, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { ContractId, SnapshotId } from "../core/facts/types.js";
-import { contractPhysicalName, gitObjectId, mintSnapshotId, type GitObjectId } from "./identity.js";
+import {
+  contractPhysicalName,
+  gitObjectId,
+  gitObjectIdForSnapshot,
+  mintSnapshotId,
+  type GitObjectId,
+} from "./identity.js";
 import { executeGit, GitPlumbingError, withPrivateGitIndex, type GitRepository } from "./process.js";
 import {
+  decodeGitNameOnly,
+  decodeGitNumstat,
   HANDOFF_RECEIPT_REF_NAMESPACE,
   readBlob,
   readRef,
@@ -582,4 +590,187 @@ export async function consumeConflictHandoff(
     kind: "consume",
     update: { ref: captured.ref, newOid: captured.consumedOid, expectedOid: captured.oid },
   };
+}
+
+export type ContractDiffStat = Readonly<{
+  insertions: number;
+  deletions: number;
+}>;
+
+export type BoardWorkspaceInput = Readonly<{
+  workspace?: string;
+  start: SnapshotId;
+  targetRef?: string;
+  delivered?: SnapshotId;
+}>;
+
+export type BoardWorkspaceObservation = Readonly<{
+  diffStat?: ContractDiffStat;
+  activityAt?: string;
+}>;
+
+const MAX_UNTRACKED_BOARD_FILES = 500;
+const MAX_UNTRACKED_TEXT_BYTES = 1_048_576;
+const READ_ONLY_GIT_ENV = { GIT_OPTIONAL_LOCKS: "0" } as const;
+
+function countTextLines(bytes: Buffer): number {
+  if (bytes.length === 0 || bytes.includes(0)) return 0;
+  let lines = 0;
+  for (const byte of bytes) if (byte === 0x0a) lines += 1;
+  return bytes[bytes.length - 1] === 0x0a ? lines : lines + 1;
+}
+
+function latestIso(first: string | undefined, second: string | undefined): string | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  const firstMs = Date.parse(first);
+  const secondMs = Date.parse(second);
+  if (!Number.isFinite(firstMs)) return second;
+  if (!Number.isFinite(secondMs)) return first;
+  return secondMs > firstMs ? second : first;
+}
+
+async function resolveBoardDiffBase(
+  repository: GitRepository,
+  workspace: string,
+  startOid: string,
+  headOid: string,
+  targetRef: string | undefined,
+): Promise<string> {
+  if (targetRef === undefined || headOid === startOid) return startOid;
+  try {
+    const mergeBase = (
+      await executeGit(repository, ["-C", workspace, "merge-base", targetRef, "HEAD"], undefined, READ_ONLY_GIT_ENV)
+    )
+      .toString("utf8")
+      .trim();
+    if (mergeBase.length === 0 || mergeBase === startOid) return startOid;
+    await executeGit(
+      repository,
+      ["-C", workspace, "merge-base", "--is-ancestor", startOid, mergeBase],
+      undefined,
+      READ_ONLY_GIT_ENV,
+    );
+    return mergeBase;
+  } catch {
+    return startOid;
+  }
+}
+
+async function observeUntrackedAndDirty(
+  workspace: string,
+  dirtyPaths: readonly string[],
+  untrackedPaths: readonly string[],
+): Promise<Readonly<{ untrackedInsertions: number; mtimeAt?: string }>> {
+  let maxMtimeMs = -1;
+  let untrackedInsertions = 0;
+  const recordMtime = (ms: number): void => {
+    if (Number.isFinite(ms) && ms > maxMtimeMs) maxMtimeMs = ms;
+  };
+  await Promise.all(
+    dirtyPaths.slice(0, MAX_UNTRACKED_BOARD_FILES).map(async (relative) => {
+      try {
+        const info = await lstat(join(workspace, relative));
+        recordMtime(info.mtimeMs);
+      } catch {
+        // Deleted or transient path has no readable mtime.
+      }
+    }),
+  );
+  await Promise.all(
+    untrackedPaths.slice(0, MAX_UNTRACKED_BOARD_FILES).map(async (relative) => {
+      const full = join(workspace, relative);
+      try {
+        const info = await lstat(full);
+        recordMtime(info.mtimeMs);
+        if (info.isFile() && info.size > 0 && info.size <= MAX_UNTRACKED_TEXT_BYTES) {
+          untrackedInsertions += countTextLines(await readFile(full));
+        }
+      } catch {
+        // Unreadable or transient untracked file is skipped without failing the board.
+      }
+    }),
+  );
+  return {
+    untrackedInsertions,
+    ...(maxMtimeMs > 0 ? { mtimeAt: new Date(maxMtimeMs).toISOString() } : {}),
+  };
+}
+
+/**
+ * Best-effort read-only observation of a Contract's live workspace diffstat and latest activity
+ * for the World board. Missing or unreadable workspaces never fail the surrounding board read.
+ */
+export async function observeBoardWorkspace(
+  repository: GitRepository,
+  input: BoardWorkspaceInput,
+): Promise<BoardWorkspaceObservation> {
+  const startOid = gitObjectIdForSnapshot(input.start);
+  if (input.workspace !== undefined) {
+    try {
+      const headRaw = (
+        await executeGit(
+          repository,
+          ["-C", input.workspace, "log", "-1", "--format=%H%n%cI", "HEAD"],
+          undefined,
+          READ_ONLY_GIT_ENV,
+        )
+      )
+        .toString("utf8")
+        .trim();
+      const [headOid, commitIsoRaw] = headRaw.split("\n");
+      if (headOid !== undefined && headOid.length > 0) {
+        const commitAt =
+          headOid !== startOid && commitIsoRaw !== undefined && Number.isFinite(Date.parse(commitIsoRaw))
+            ? new Date(commitIsoRaw).toISOString()
+            : undefined;
+        const base = await resolveBoardDiffBase(repository, input.workspace, startOid, headOid, input.targetRef);
+        const [numstatRaw, dirtyRaw, untrackedRaw] = await Promise.all([
+          executeGit(
+            repository,
+            ["-C", input.workspace, "diff", "--numstat", "-z", base],
+            undefined,
+            READ_ONLY_GIT_ENV,
+          ),
+          executeGit(
+            repository,
+            ["-C", input.workspace, "diff", "--name-only", "-z", "HEAD"],
+            undefined,
+            READ_ONLY_GIT_ENV,
+          ),
+          executeGit(
+            repository,
+            ["-C", input.workspace, "ls-files", "--others", "--exclude-standard", "-z"],
+            undefined,
+            READ_ONLY_GIT_ENV,
+          ),
+        ]);
+        const tracked = decodeGitNumstat(numstatRaw);
+        const dirty = decodeGitNameOnly(dirtyRaw);
+        const untracked = decodeGitNameOnly(untrackedRaw);
+        const { untrackedInsertions, mtimeAt } = await observeUntrackedAndDirty(input.workspace, dirty, untracked);
+        const activityAt = latestIso(commitAt, mtimeAt);
+        return {
+          diffStat: { insertions: tracked.insertions + untrackedInsertions, deletions: tracked.deletions },
+          ...(activityAt === undefined ? {} : { activityAt }),
+        };
+      }
+    } catch {
+      // Fall through to delivered-snapshot fallback when workspace is absent or unreadable.
+    }
+  }
+  if (input.delivered === undefined) return {};
+  try {
+    const stat = decodeGitNumstat(
+      await executeGit(
+        repository,
+        ["diff", "--numstat", "-z", startOid, gitObjectIdForSnapshot(input.delivered)],
+        undefined,
+        READ_ONLY_GIT_ENV,
+      ),
+    );
+    return { diffStat: { insertions: stat.insertions, deletions: stat.deletions } };
+  } catch {
+    return {};
+  }
 }

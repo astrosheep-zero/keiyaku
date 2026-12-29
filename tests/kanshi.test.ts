@@ -332,7 +332,7 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
   assert.deepEqual(selected.akumas, [{ id: akumaId, aliases: ["@watch"] }]);
   const boardRow = contracts.rows?.find((row) => row.id === contract.id);
   assert.equal(boardRow?.debt, selected.debt);
-  assert.deepEqual(boardRow?.akumas, selected.akumas);
+  assert.deepEqual(boardRow?.akumas, [{ id: akumaId, aliases: ["@watch"], life: "untidy" }]);
   assert.match(renderKanshiText(selected, { columns: 100, color: false }), new RegExp(`holder  ${debtId}`, "u"));
   assert.match(renderKanshiText(selected, { columns: 60, color: false }), new RegExp(debtId, "u"));
 
@@ -484,11 +484,13 @@ test("thin catalogue reads no current frontiers while World keeps its original a
   assert.ok(!("kind" in report.akumas), JSON.stringify(report));
   const rows = report.akumas.rows!;
   assert.deepEqual(rows.map(row => row.id), catalogue.rows!.map(row => row.id));
-  assert.deepEqual(rows.flatMap(row => row.work === undefined ? [] : [row.id]), rows.slice(0, 3).map(row => row.id));
-  assert.ok(rows.slice(0, 3).every(row => row.work?.kind === "idle" && row.work.outcome?.verdict === "answered"));
+  assert.equal(report.akumas.total, 11);
+  assert.deepEqual(rows.flatMap(row => row.work === undefined ? [] : [row.id]), rows.map(row => row.id));
+  assert.ok(rows.every(row => row.work?.kind === "idle" && row.work.outcome?.verdict === "answered"));
   const bounded = await view.board({ akumaLimit: 2 });
   assert.ok(!("kind" in bounded.akumas));
   assert.deepEqual(bounded.akumas.rows, rows.slice(0, 2));
+  assert.equal(bounded.akumas.total, 11);
   assert.equal(bounded.akumas.more, true);
   assert.equal(report.akumas.more, true);
   assert.equal(status.mock.callCount(), 0);
@@ -611,10 +613,17 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   });
   const blocked = await bind("Waiting on foundation work", { after: [old.contractId] });
   const linked = await bind("Linked but not started", { after: [old.contractId] });
-  const child = await bornAkuma(world, "fab10001", "2026-08-09T00:00:00.000Z", true);
+  const asleepChild = await bornLineageAkuma({ root: world, akumaName: "watcher", draw: "fab10000", createdAt: "2026-08-09T00:00:00.000Z" });
+  const faultedChild = await bornAkuma(world, "fab10001", "2026-08-09T00:00:00.000Z", true);
+  const liveChild = await bornBody(world, "fab10002", "2026-08-09T00:00:01.000Z");
+  t.after(() => liveChild.holder.release());
   const git = await repositoryAt(world);
-  assert.equal((await publishDispatch({ repository: git, akumaId: child, contractId: linked.contractId })).kind, "dispatched");
-  await moveAlias({ world, alias: "@assigned" as AkumaAlias, akumaId: child });
+  assert.equal((await publishDispatch({ repository: git, akumaId: asleepChild.id, contractId: linked.contractId })).kind, "dispatched");
+  assert.equal((await publishDispatch({ repository: git, akumaId: faultedChild, contractId: linked.contractId })).kind, "dispatched");
+  assert.equal((await publishDispatch({ repository: git, akumaId: liveChild.allocated.id, contractId: linked.contractId })).kind, "dispatched");
+  await moveAlias({ world, alias: "@retired" as AkumaAlias, akumaId: asleepChild.id });
+  await moveAlias({ world, alias: "@broken" as AkumaAlias, akumaId: faultedChild });
+  await moveAlias({ world, alias: "@assigned" as AkumaAlias, akumaId: liveChild.allocated.id });
   accepted(await abandoned.kei.abandon());
 
   commit(blocked.worktreePath!, "blocked.txt", "blocked patch");
@@ -661,15 +670,25 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
     [4, "stale"],
   ]);
   assert.equal(new Set(verified?.unmet?.map(({ requirement }) => requirement)).size, 4);
-  assert.deepEqual(rows?.find(({ id }) => id === linked.contractId)?.akumas, [{ id: child, aliases: ["@assigned"] }]);
+  const linkedAkumas = [...(rows?.find(({ id }) => id === linked.contractId)?.akumas ?? [])].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+  assert.deepEqual(linkedAkumas, [
+    { id: liveChild.allocated.id, aliases: ["@assigned"] },
+    { id: faultedChild, aliases: ["@broken"], life: "stranded" },
+  ]);
+  assert.equal(typeof observed?.lastActivityAt, "string");
+  assert.deepEqual(observed?.diffStat, { insertions: 1, deletions: 0 });
 
   const runtime = { cwd: repository.path, environment: process.env };
   const cli = await runCli(["kanshi"], runtime);
   assert.equal(cli.exit, 0);
   const lead = await callModelTool("kanshi", {}, runtime);
-  const normalizeDeliverAges = (text: string) =>
-    text.replaceAll(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu, "[x] deliver (<age>)");
-  assert.equal(normalizeDeliverAges(lead.content[0]?.text ?? ""), normalizeDeliverAges(cli.stdout.trimEnd()));
+  const normalizeAges = (text: string) =>
+    text
+      .replaceAll(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu, "[x] deliver (<age>)")
+      .replaceAll(/ · (?:\d+[smhd] ago|now)$/gmu, " · <age>");
+  assert.equal(normalizeAges(lead.content[0]?.text ?? ""), normalizeAges(cli.stdout.trimEnd()));
   assert.equal((cli.stdout.match(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu) ?? []).length, 3);
   assert.equal(((lead.content[0]?.text ?? "").match(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu) ?? []).length, 3);
   assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
@@ -678,11 +697,14 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   assert.match(text, /^! 1 journal skipped$/mu);
   assert.ok(!text.includes("Delivered"));
   assert.ok(!text.includes("Undelivered"));
+  const contractsBlock = text.split("\n\nAKUMA")[0] ?? text;
+  assert.ok(!contractsBlock.includes("@retired"), "settled Akumas are omitted from the World Contract board");
+  assert.ok(contractsBlock.includes("@broken (stranded)"), "faulted Akumas stay visible with fault state");
   assert.ok(text.indexOf(fan.contractId) < text.indexOf(blocked.contractId));
   assert.ok(text.indexOf(blocked.contractId) < text.indexOf(old.contractId));
   assert.match(
     text,
-    /\[x\] deliver \((?:\d+[smhd] ago|now)\) {2}\[ \] review {2}\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) {2}\[ \] qa/u,
+    /\[x\] deliver \((?:\d+[smhd] ago|now)\) {2}\[ \] review {2}\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) {2}\[ \] qa · \+1 -0 · (?:\d+[smhd] ago|now)/u,
   );
   const lines = text.split("\n");
   const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
@@ -691,8 +713,11 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*\[x\] deliver \((?:\d+[smhd] ago|now)\)/u);
   assert.match(lines[rowLine(blocked.contractId) - 2] ?? "", /^\s*‖/u);
   assert.match(lines[rowLine(old.contractId) - 2] ?? "", /^\s*⧗/u);
-  assert.match(lines[rowLine(linked.contractId) - 2] ?? "", /^\s*‖/u);
-  assert.ok(lines[rowLine(linked.contractId)]?.includes(`@assigned · needs ${old.contractId.slice(4)}`));
+  assert.match(lines[rowLine(linked.contractId) - 2] ?? "", /^\s*●/u);
+  const linkedLine = lines[rowLine(linked.contractId)] ?? "";
+  assert.ok(linkedLine.includes("@assigned"));
+  assert.ok(linkedLine.includes("@broken (stranded)"));
+  assert.ok(linkedLine.includes(`needs ${old.contractId.slice(4)}`));
   assert.match(text, /^\s*○\s+New unassigned work/mu);
 
   const debts = Debts.of(world);

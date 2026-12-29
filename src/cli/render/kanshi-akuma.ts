@@ -7,6 +7,7 @@ import {
   ageText,
   agoText,
   BOARD_ROW_INDENT,
+  boardMoreLine,
   boardRowPrefix,
   boardSectionHeader,
   emptyCatalogue,
@@ -118,6 +119,19 @@ function standaloneAkumaRowLines(
   ];
 }
 
+function akumaBoardTail(
+  rowsCount: number,
+  more: true | undefined,
+  skipped: number | undefined,
+  total: number | undefined,
+  standalone: boolean,
+): readonly string[] {
+  return [
+    ...(skipped === undefined ? [] : [`! ${skipped} skipped`]),
+    ...(more === true ? [standalone ? "…" : boardMoreLine(rowsCount, total)] : []),
+  ];
+}
+
 /** World omits empty sections; standalone catalogues name their surface. */
 export function renderAkumaBoard(
   section: KanshiReport["akumas"] | AkumaList,
@@ -136,16 +150,16 @@ export function renderAkumaBoard(
   }
   const rows = section.rows ?? [];
   const skipped = "skipped" in section ? section.skipped : undefined;
+  const total = "total" in section ? section.total : undefined;
   if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
   return [
-    standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped),
+    standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped, total),
     ...(standalone ? [""] : []),
     ...rows.flatMap((row) =>
       standalone ? standaloneAkumaRowLines(row, observedAt, context) : worldAkumaRowLines(row, observedAt, context),
     ),
     ...diagnostics,
-    ...(skipped === undefined ? [] : [`! ${skipped} skipped`]),
-    ...(section.more === true ? ["…"] : []),
+    ...akumaBoardTail(rows.length, section.more, skipped, total, standalone),
   ];
 }

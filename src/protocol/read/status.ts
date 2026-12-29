@@ -19,7 +19,13 @@ import {
   withContractReadObservationAt,
 } from "../../git/observe.js";
 import { decodeContractDocument } from "../../document/decode.js";
-import { observeTargetLag, observeWorkspace, worktreePath } from "../../git/workspace.js";
+import {
+  observeBoardWorkspace,
+  observeTargetLag,
+  observeWorkspace,
+  worktreePath,
+  type ContractDiffStat,
+} from "../../git/workspace.js";
 import { readPlaceRegister, type PlaceRegister } from "../../workspace-place.js";
 import type { ContractWorkspaceObservation, HandoffReceiptCoordinate } from "../../git/workspace.js";
 import type { GitRepository } from "../../git/process.js";
@@ -388,7 +394,39 @@ type BoardGate = Readonly<{
 
 type BoardPrerequisite = Readonly<{ contractId: ContractId; state: ContractAfterEdge["state"] | "unknown" }>;
 export type ContractBoardRow = ContractSummary &
-  Readonly<{ deliveredAt?: string; gates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
+  Readonly<{
+    deliveredAt?: string;
+    lastActivityAt?: string;
+    diffStat?: ContractDiffStat;
+    gates?: readonly BoardGate[];
+    prerequisites?: readonly BoardPrerequisite[];
+  }>;
+
+function latestTimestamp(first: string, second: string | undefined): string {
+  if (second === undefined) return first;
+  const firstMs = Date.parse(first);
+  const secondMs = Date.parse(second);
+  return Number.isFinite(secondMs) && (!Number.isFinite(firstMs) || secondMs > firstMs) ? second : first;
+}
+
+async function mapBounded<Item, Value>(
+  items: readonly Item[],
+  concurrency: number,
+  run: (item: Item) => Promise<Value>,
+): Promise<Value[]> {
+  const results = new Array<Value>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next;
+        next += 1;
+        results[index] = await run(items[index]!);
+      }
+    }),
+  );
+  return results;
+}
 
 function boardGates(state: ContractState, document: ReturnType<typeof documentFor>): readonly BoardGate[] {
   const positions = verificationPositions(document?.verification);
@@ -404,27 +442,39 @@ function boardGates(state: ContractState, document: ReturnType<typeof documentFo
 
 /** Complete readable active membership and compact evidence from one journal observation. */
 export async function readContractBoard(observation: GitReadObservation) {
-  const { journals, endpoints, skipped, prerequisiteFailure } = await observeReadableActiveContracts(observation);
+  const [{ journals, endpoints, skipped, prerequisiteFailure }, register] = await Promise.all([
+    observeReadableActiveContracts(observation),
+    readPlaceRegister(observation.repository).catch(() => new Map() as PlaceRegister),
+  ]);
   const unresolved = new Map(
     unmetPrerequisites([...endpoints.keys()], endpoints).map((edge) => [edge.contractId, edge]),
   );
-  const rows = selectedContractStates(journals)
-    .sort(compareRecentContracts)
-    .map(({ state }): ContractBoardRow => {
-      const document = documentFor(state);
-      const gates = boardGates(state, document);
-      const prerequisites = state.terms.after.flatMap((contractId): readonly BoardPrerequisite[] => {
-        if (!endpoints.has(contractId)) return [{ contractId, state: "unknown" }];
-        const edge = unresolved.get(contractId);
-        return edge === undefined ? [] : [edge];
-      });
-      return {
-        ...summaryFor(state, document),
-        ...(state.delivery === null ? {} : { deliveredAt: state.delivery.at }),
-        ...(gates.length === 0 ? {} : { gates }),
-        ...(prerequisites.length === 0 ? {} : { prerequisites }),
-      };
+  const ordered = selectedContractStates(journals).sort(compareRecentContracts);
+  const rows = await mapBounded(ordered, 6, async ({ state, lastJournalAt }): Promise<ContractBoardRow> => {
+    const document = documentFor(state);
+    const gates = boardGates(state, document);
+    const prerequisites = state.terms.after.flatMap((contractId): readonly BoardPrerequisite[] => {
+      if (!endpoints.has(contractId)) return [{ contractId, state: "unknown" }];
+      const edge = unresolved.get(contractId);
+      return edge === undefined ? [] : [edge];
     });
+    const appointed = appointedWorkspace(observation.repository, register, state);
+    const targetRef = typeof state.coordinates.target === "string" ? state.coordinates.target : undefined;
+    const workspace = await observeBoardWorkspace(observation.repository, {
+      ...(appointed === undefined ? {} : { workspace: appointed.workspace }),
+      start: state.coordinates.start,
+      ...(targetRef === undefined ? {} : { targetRef }),
+      ...(state.delivery === null ? {} : { delivered: state.delivery.data.tenderSnapshot }),
+    });
+    return {
+      ...summaryFor(state, document),
+      ...(state.delivery === null ? {} : { deliveredAt: state.delivery.at }),
+      lastActivityAt: latestTimestamp(lastJournalAt, workspace.activityAt),
+      ...(workspace.diffStat === undefined ? {} : { diffStat: workspace.diffStat }),
+      ...(gates.length === 0 ? {} : { gates }),
+      ...(prerequisites.length === 0 ? {} : { prerequisites }),
+    };
+  });
   return { rows, skipped, prerequisiteFailure };
 }
 

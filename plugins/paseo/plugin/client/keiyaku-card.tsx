@@ -185,7 +185,7 @@ function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
             </Text>
           );
         }
-        if (line === "…" || line === "○ world empty") {
+        if (/^…(?: \d+ more)?$/u.test(line) || line === "○ world empty") {
           return <Text key={index} selectable style={{ ...p.monoSmall, color: p.faint, paddingTop: 2 }}>{line}</Text>;
         }
         const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line) ?? /^([●○⧗‖✗×✓?]) (.*)$/u.exec(line);
@@ -205,15 +205,41 @@ function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
           const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
           const trimmed = content.slice(extra);
           if (extra === 0 && /^\[[ x!~?]\] /u.test(trimmed)) {
-            const items = trimmed.split("  ");
+            const parts = trimmed.split(" · ");
             return (
               <Text key={index} selectable style={{ ...p.monoSmall, paddingLeft: 21 }}>
-                {items.map((item, itemIndex) => (
-                  <Text key={itemIndex} style={{ color: checklistItemColor(item, p) }}>
-                    {itemIndex > 0 ? "  " : ""}
-                    {item}
-                  </Text>
-                ))}
+                {parts.map((part, partIndex) => {
+                  const sep = partIndex > 0 ? <Text style={{ color: p.faint }}> · </Text> : null;
+                  if (partIndex === 0) {
+                    return (
+                      <Text key={partIndex}>
+                        {part.split("  ").map((item, itemIndex) => (
+                          <Text key={itemIndex} style={{ color: checklistItemColor(item, p) }}>
+                            {itemIndex > 0 ? "  " : ""}
+                            {item}
+                          </Text>
+                        ))}
+                      </Text>
+                    );
+                  }
+                  const diff = /^(\+\d+) (-\d+)$/u.exec(part);
+                  if (diff) {
+                    return (
+                      <Text key={partIndex}>
+                        {sep}
+                        <Text style={{ color: p.success }}>{diff[1]}</Text>
+                        {" "}
+                        <Text style={{ color: p.vermilion }}>{diff[2]}</Text>
+                      </Text>
+                    );
+                  }
+                  return (
+                    <Text key={partIndex} style={{ color: p.faint }}>
+                      {sep}
+                      {part}
+                    </Text>
+                  );
+                })}
               </Text>
             );
           }

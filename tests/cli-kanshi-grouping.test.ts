@@ -57,6 +57,8 @@ test("World keeps independent owner-ordered sections with complete links and nat
       rows: [
         {
           ...first,
+          diffStat: { insertions: 42, deletions: 7 },
+          lastActivityAt: "2026-01-01T09:59:55.000Z",
           akumas: [
             { id: child.id, aliases: [parseAkumaAlias("@delivery")] },
             { id: parseAkumaId("aku/worker/99999999").id },
@@ -67,8 +69,8 @@ test("World keeps independent owner-ordered sections with complete links and nat
       ],
       counts: { ...emptyCounts, undelivered: 2 },
     },
-    akumas: { rows: [peer, child, free, outside, unknown], more: true },
-    debts: { rows: [{ id: "debt/free", title: "Independent", priority: 2, disposition: "ready" }], more: true },
+    akumas: { rows: [peer, child, free, outside, unknown], total: 12, more: true },
+    debts: { rows: [{ id: "debt/free", title: "Independent", priority: 2, disposition: "ready" }], total: 14, more: true },
   };
   const text = renderKanshiText(input, { columns: 120, color: false });
   for (const row of [child, peer, free, outside, unknown]) once(text, row.id);
@@ -81,8 +83,8 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(text.indexOf(free.id) < text.indexOf(outside.id));
   assert.ok(text.indexOf(outside.id) < text.indexOf(unknown.id));
   assert.ok(text.indexOf(unknown.id) < text.indexOf("DEBTS"));
-  assert.match(text, /^AKUMA  5\+$/mu);
-  assert.match(text, /^DEBTS  1\+$/mu);
+  assert.match(text, /^AKUMA  12$/mu);
+  assert.match(text, /^DEBTS  14$/mu);
   assert.match(text, /^  ●  First$/mu);
   assert.match(text, /^  ○  Second$/mu);
   assert.match(text, /^  ○  aku\/worker\/00000002 · unborn\n {5}kei\/second$/mu);
@@ -94,15 +96,13 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(!text.includes("debt/held"));
   assert.ok(!text.includes("Undelivered"));
   assert.ok(!text.includes("Delivered"));
-  assert.match(text, /^ {5}\[ \] deliver\n {5}kei\/first · @delivery, aku\/worker\/99999999$/mu);
+  assert.match(text, /^ {5}\[ \] deliver · \+42 -7 · 10s ago\n {5}kei\/first · @delivery, aku\/worker\/99999999$/mu);
   assert.ok(text.includes("debt/free"));
-  assert.equal(
-    text.split("\n").filter((line) => line === "…").length,
-    2,
-    "each bounded owner page keeps its omission; Contracts are not bounded",
-  );
+  assert.ok(text.includes("… 7 more"));
+  assert.ok(text.includes("… 13 more"));
   const sections = text.split(/\n\n(?=AKUMA|DEBTS)/u);
-  assert.ok(sections.slice(1).every((section) => section.endsWith("…")));
+  assert.ok(sections[1]!.endsWith("… 7 more"));
+  assert.ok(sections[2]!.endsWith("… 13 more"));
 });
 
 test("unavailable Contract authority leaves every selected Akuma visible and preserves failure evidence", () => {
@@ -289,22 +289,30 @@ test("World renders delivery age on deliver item, flat native order, honest unde
 
   const asleepId = parseAkumaId("aku/worker/00000002").id;
   const hungId = parseAkumaId("aku/worker/00000003").id;
+  const strandedId = parseAkumaId("aku/worker/00000004").id;
   const idleBoard = renderKanshiText({
     kind: "world",
     observedAt,
     contracts: {
-      counts: { ...emptyCounts, undelivered: 3, blockedOnPrerequisites: 1 },
+      counts: { ...emptyCounts, undelivered: 4, blockedOnPrerequisites: 1 },
       rows: [
         { ...contractSummary({ id: contractId("kei/asleep"), title: "Asleep worker" }), akumas: [{ id: asleepId, aliases: [parseAkumaAlias("@idle")] }] },
         { ...contractSummary({ id: contractId("kei/hung"), title: "Hung worker" }), akumas: [{ id: hungId, aliases: [parseAkumaAlias("@stuck")] }] },
+        { ...contractSummary({ id: contractId("kei/stranded"), title: "Stranded worker" }), akumas: [{ id: strandedId, aliases: [parseAkumaAlias("@crashed")] }] },
         { ...contractSummary({ id: contractId("kei/blocked"), title: "Blocked idle" }), prerequisites: [{ contractId: contractId("kei/pre"), state: "active" }] },
       ],
     },
-    akumas: { rows: [{ ...worker("00000003", contractId("kei/hung")), life: "hung", aliases: [parseAkumaAlias("@stuck")] }] },
+    akumas: {
+      rows: [
+        { ...worker("00000003", contractId("kei/hung")), life: "hung", aliases: [parseAkumaAlias("@stuck")] },
+        { ...worker("00000004", contractId("kei/stranded")), life: "stranded", aliases: [parseAkumaAlias("@crashed")] },
+      ],
+    },
     debts: {},
   });
-  assert.match(idleBoard, /^  ○  Asleep worker\n {5}\[ \] deliver\n {5}kei\/asleep · @idle$/mu);
-  assert.match(idleBoard, /^  ○  Hung worker\n {5}\[ \] deliver\n {5}kei\/hung · @stuck$/mu);
+  assert.match(idleBoard, /^  ○  Asleep worker\n {5}\[ \] deliver\n {5}kei\/asleep$/mu);
+  assert.match(idleBoard, /^  \?  Hung worker\n {5}\[ \] deliver\n {5}kei\/hung · @stuck \(hung\)$/mu);
+  assert.match(idleBoard, /^  !  Stranded worker\n {5}\[ \] deliver\n {5}kei\/stranded · @crashed \(stranded\)$/mu);
   assert.match(idleBoard, /^  ‖  Blocked idle\n {5}\[ \] deliver\n {5}kei\/blocked · needs pre$/mu);
 
   const boundedBoard = renderKanshiText({
@@ -321,7 +329,7 @@ test("World renders delivery age on deliver item, flat native order, honest unde
     debts: {},
   });
   assert.match(boundedBoard, /^  \?  Unobserved worker$/mu);
-  assert.match(boundedBoard, /^  ○  Observed hung$/mu);
+  assert.match(boundedBoard, /^  \?  Observed hung$/mu);
 });
 
 test("board scans running names before clocks and keeps independent roster context", () => {

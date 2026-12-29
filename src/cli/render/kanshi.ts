@@ -20,6 +20,7 @@ import {
 import {
   agoText,
   BOARD_ROW_INDENT,
+  boardMoreLine,
   boardRowPrefix,
   boardSectionHeader,
   DEFAULT_CLI_COLUMNS,
@@ -107,11 +108,11 @@ function boardBlock<Row>(
   return rows.length === 0 && section.more === undefined && skipped.length === 0 && warnings.length === 0
     ? []
     : [
-        boardSectionHeader(label, rows.length, section.more, section.skipped),
+        boardSectionHeader(label, rows.length, section.more, section.skipped, section.total),
         ...rows.flatMap(rowLines),
         ...skipped,
         ...warnings,
-        ...(section.more ? ["…"] : []),
+        ...(section.more ? [boardMoreLine(rows.length, section.total)] : []),
       ];
 }
 
@@ -202,6 +203,29 @@ function contractChecklist(row: ContractKanshiRow, observedAt: string): string {
   return [deliver, ...(row.gates ?? []).map(contractChecklistItem)].join("  ");
 }
 
+function contractDiffText(diffStat: ContractKanshiRow["diffStat"]): string | undefined {
+  if (diffStat === undefined) return undefined;
+  return `+${diffStat.insertions} -${diffStat.deletions}`;
+}
+
+function visibleContractAkumas(row: ContractKanshiRow, akumas: BoardAkumaLiveness): readonly string[] {
+  const attached = row.akumas ?? [];
+  if (attached.length === 0) return [];
+  const items: string[] = [];
+  for (const link of attached) {
+    const life = link.life ?? akumas.lifeById.get(link.id);
+    const keep =
+      akumas.unavailable ||
+      akumas.pagedComplete ||
+      (life !== undefined && life !== "asleep" && life !== "killed" && life !== "stillborn");
+    if (!keep) continue;
+    const names = link.aliases ?? [link.id];
+    const suffix = life !== undefined && life !== "running" ? ` (${life})` : "";
+    for (const name of names) items.push(`${name}${suffix}`);
+  }
+  return items;
+}
+
 function contractBoardRowLines(
   row: ContractKanshiRow,
   dispatchIncomplete: boolean,
@@ -209,27 +233,38 @@ function contractBoardRowLines(
   akumas: BoardAkumaLiveness,
 ): readonly string[] {
   const facts: string[] = [row.id];
-  const links = (row.akumas ?? []).flatMap<string>(({ id, aliases }) => aliases ?? [id]);
+  const links = visibleContractAkumas(row, akumas);
   if (links.length > 0) facts.push(links.join(", "));
   const needs = row.prerequisites?.map(({ contractId, state }) => {
     const id = contractId.slice("kei/".length);
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
+  const statusLine = [
+    contractChecklist(row, observedAt),
+    contractDiffText(row.diffStat),
+    agoText(row.lastActivityAt, observedAt),
+  ]
+    .filter((part): part is string => part !== undefined)
+    .join(" · ");
   return [
     `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete, akumas))}${safeText(row.title ?? "title unavailable")}`,
-    `${BOARD_ROW_INDENT}${safeText(contractChecklist(row, observedAt))}`,
+    `${BOARD_ROW_INDENT}${safeText(statusLine)}`,
     `${BOARD_ROW_INDENT}${facts.map(safeText).join(" · ")}`,
   ];
 }
 
 function boardAkumaLiveness(section: KanshiReport["akumas"]): BoardAkumaLiveness {
-  if ("kind" in section) return { running: new Set(), observed: new Set(), incomplete: true };
+  if ("kind" in section) {
+    return { lifeById: new Map(), unavailable: true, incomplete: true, pagedComplete: false };
+  }
   const rows = section.rows ?? [];
+  const pagedComplete = section.more === true && section.total !== undefined && section.skipped === undefined;
   return {
-    running: new Set(rows.filter((row) => row.life === "running").map((row) => row.id)),
-    observed: new Set(rows.map((row) => row.id)),
-    incomplete: section.more === true || section.skipped !== undefined,
+    lifeById: new Map(rows.map((row) => [row.id, row.life])),
+    unavailable: false,
+    incomplete: section.skipped !== undefined || (section.more === true && section.total === undefined),
+    pagedComplete,
   };
 }
 

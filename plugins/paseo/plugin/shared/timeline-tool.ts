@@ -498,18 +498,30 @@ function kanshiSummary(lines: readonly string[], head?: string): { line?: string
   let delivered = 0;
   let running = 0;
   let debts = 0;
+  let debtsHeaderCount: number | undefined;
   let moreDebts = false;
   for (const line of lines) {
-    if (/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line)) { section = line.split(/\s+/u)[0]; continue; }
+    if (/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line)) {
+      section = line.split(/\s+/u)[0];
+      if (section === "DEBTS") {
+        const match = /^DEBTS\s+(\d+)(\+)?\b/u.exec(line);
+        if (match) {
+          debtsHeaderCount = Number.parseInt(match[1]!, 10);
+          if (match[2] === "+") moreDebts = true;
+        }
+      }
+      continue;
+    }
     if (section === "CONTRACTS" && /^ {5}\[x\] deliver\b/u.test(line)) delivered += 1;
     if (section === "AKUMA" && /^(?: {2}● {2}|● )/u.test(line)) running += 1;
     if (section === "DEBTS" && /^(?: {2}[○‖✓×] {2}|[○‖✓×] )/u.test(line)) debts += 1;
     if (section === "DEBTS" && line === "…") moreDebts = true;
   }
+  const debtTotal = debtsHeaderCount ?? debts;
   const parts: string[] = [];
   if (contracts) parts.push(delivered > 0 ? `${singleLine(contracts)} (${delivered} delivered)` : singleLine(contracts));
   if (running > 0) parts.push(`${running} running`);
-  if (debts > 0) parts.push(`${debts}${moreDebts ? "+" : ""} debt${debts === 1 && !moreDebts ? "" : "s"}`);
+  if (debtTotal > 0) parts.push(`${debtTotal}${moreDebts ? "+" : ""} debt${debtTotal === 1 && !moreDebts ? "" : "s"}`);
   if (parts.length > 0) return { line: parts.join(" · ") };
   const first = lines.find(line => line.trim() !== "" && !/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line));
   return { line: first?.trim() ?? head };

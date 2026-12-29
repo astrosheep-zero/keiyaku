@@ -130,7 +130,11 @@ test("readable Contract catalogue skips one malformed journal while exact author
   });
   const { contracts: section } = await Kanshi.of({ world: null, repo }).board();
   assert.ok(!("kind" in section));
-  assert.deepEqual(section.rows, twinned.rows);
+  assert.deepEqual(
+    section.rows?.map(({ lastActivityAt: _, ...summary }) => summary),
+    twinned.rows,
+  );
+  assert.equal(typeof section.rows?.[0]?.lastActivityAt, "string");
   assert.equal(section.skipped, 2);
   const region = await Kanshi.of({ world: null, repo }).region();
   assert.equal(region.kind, "failed");

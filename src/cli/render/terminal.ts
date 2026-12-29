@@ -11,9 +11,21 @@ export function boardRowPrefix(mark: string): string {
   return `  ${mark}  `;
 }
 
-export function boardSectionHeader(label: string, count: number, more?: boolean, skipped?: number): string {
-  if (count === 0) return label;
-  return `${label}  ${count}${more === true ? "+" : ""}${skipped === undefined ? "" : " readable"}`;
+export function boardSectionHeader(
+  label: string,
+  count: number,
+  more?: boolean,
+  skipped?: number,
+  total?: number,
+): string {
+  const shown = total ?? count;
+  if (shown === 0) return label;
+  const suffix = total === undefined && more === true ? "+" : "";
+  return `${label}  ${shown}${suffix}${skipped === undefined ? "" : " readable"}`;
+}
+
+export function boardMoreLine(shown: number, total?: number): string {
+  return total !== undefined && total > shown ? `… ${total - shown} more` : "…";
 }
 
 export function emptyCatalogue(surface: string): string {

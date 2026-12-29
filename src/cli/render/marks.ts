@@ -36,10 +36,21 @@ export function akumaMark(life: AkumaLife | "unborn" | "stillborn"): string {
 }
 
 export type BoardAkumaLiveness = Readonly<{
-  running: ReadonlySet<string>;
-  observed: ReadonlySet<string>;
+  lifeById: ReadonlyMap<string, AkumaLife | "unborn" | "stillborn">;
+  unavailable: boolean;
   incomplete: boolean;
+  pagedComplete: boolean;
 }>;
+
+function effectiveLinkLife(
+  link: NonNullable<ContractKanshiRow["akumas"]>[number],
+  akumas: BoardAkumaLiveness,
+): AkumaLife | "unborn" | "stillborn" | undefined {
+  if (link.life !== undefined) return link.life;
+  const observed = akumas.lifeById.get(link.id);
+  if (observed !== undefined) return observed;
+  return akumas.pagedComplete ? "running" : undefined;
+}
 
 /** Marks summarize supplied board evidence; they do not decide status or placement. */
 export function contractBoardMark(
@@ -49,10 +60,18 @@ export function contractBoardMark(
 ): string {
   if (!row.delivered) {
     const links = row.akumas;
-    if (links !== undefined && links.some(({ id }) => akumas.running.has(id))) return "●";
+    if (links !== undefined && links.length > 0) {
+      const lives = links.map((link) => effectiveLinkLife(link, akumas));
+      if (lives.some((life) => life === "running")) return "●";
+      if (lives.some((life) => life === "stranded" || life === "untidy" || life === "stillborn")) return "!";
+      if (lives.some((life) => life === "hung")) return "?";
+    }
     const livenessUnknown =
       dispatchIncomplete ||
-      (links !== undefined && akumas.incomplete && links.some(({ id }) => !akumas.observed.has(id)));
+      (links !== undefined &&
+        links.length > 0 &&
+        (akumas.unavailable ||
+          (akumas.incomplete && links.some((link) => effectiveLinkLife(link, akumas) === undefined))));
     if (livenessUnknown) return "?";
     return hasKnownContractBlocker(row) ? "‖" : "○";
   }

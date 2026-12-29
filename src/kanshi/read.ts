@@ -23,7 +23,7 @@ import {
   readDirectActiveDependents,
 } from "../protocol/read/status.js";
 import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settlement/holder.js";
-import { Debts } from "../debt/index.js";
+import { observeDebtBoard } from "../debt/operations.js";
 import type { WorldRoot } from "../world.js";
 import {
   hasKnownContractBlocker,
@@ -44,7 +44,7 @@ import {
 import { selectRegion } from "./select.js";
 
 const ROSTER_VISIBLE_ROWS = 10;
-const ROSTER_SNAPSHOT_ROWS = 3;
+const DEBT_VISIBLE_ROWS = 10;
 
 export type KanshiScopeInput = Readonly<{ world?: WorldRoot | null; repo?: Repo | null }>;
 export type KanshiBoardOptions = Readonly<{ akumaLimit?: number }>;
@@ -154,13 +154,14 @@ async function holdersAt(observation: GitReadObservation): Promise<Holders> {
 async function debtRowsAt(world: WorldRoot | null): Promise<BoardSection<DebtKanshiRow>> {
   if (world === null) return absent;
   try {
-    const listed = await Debts.of(world).list({ selection: "active", limit: 10 });
-    const rows = listed.rows.flatMap((row): readonly DebtKanshiRow[] =>
+    const active = (await observeDebtBoard(world)).flatMap((row): readonly DebtKanshiRow[] =>
       row.disposition === "ready" || row.disposition === "blocked" ? [{ ...row, disposition: row.disposition }] : [],
     );
+    const rows = active.slice(0, DEBT_VISIBLE_ROWS);
     return {
       ...(rows.length === 0 ? {} : { rows }),
-      ...(listed.more === true ? { more: true } : {}),
+      ...(active.length === 0 ? {} : { total: active.length }),
+      ...(active.length > rows.length ? { more: true } : {}),
     };
   } catch (error) {
     return boardFailure(error);
@@ -242,11 +243,50 @@ function countContractBoard(rows: readonly ContractKanshiRow[]): ContractBoardCo
   };
 }
 
-async function contractsAt(observation: GitReadObservation, links: AssociationSources): Promise<ContractBoardSection> {
+function latestActivity(first: string | undefined, second: string | undefined): string | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  const firstMs = Date.parse(first);
+  const secondMs = Date.parse(second);
+  if (!Number.isFinite(firstMs)) return second;
+  if (!Number.isFinite(secondMs)) return first;
+  return secondMs > firstMs ? second : first;
+}
+
+type ActiveAkumaIndex = ReadonlyMap<
+  AkumaKanshiRow["id"],
+  Readonly<{ life: AkumaKanshiRow["life"]; activityAt?: string }>
+>;
+
+async function contractsAt(
+  observation: GitReadObservation,
+  links: AssociationSources,
+  activeAkumas?: ActiveAkumaIndex,
+): Promise<ContractBoardSection> {
   try {
     const board = await readContractBoard(observation);
     const associations = contractAssociations(links);
-    const rows = board.rows.map((row) => ({ ...row, ...associations(row.id) }));
+    const rows = board.rows.map((row): ContractKanshiRow => {
+      const associated = associations(row.id);
+      const akumas =
+        activeAkumas === undefined
+          ? associated.akumas
+          : associated.akumas?.flatMap((link) => {
+              const observed = activeAkumas.get(link.id);
+              if (observed === undefined) return [];
+              return observed.life === "running" ? [link] : [{ ...link, life: observed.life }];
+            });
+      let lastActivityAt = row.lastActivityAt;
+      if (activeAkumas !== undefined && akumas !== undefined) {
+        for (const { id } of akumas) lastActivityAt = latestActivity(lastActivityAt, activeAkumas.get(id)?.activityAt);
+      }
+      return {
+        ...row,
+        ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
+        ...(associated.debt === undefined ? {} : { debt: associated.debt }),
+        ...(akumas === undefined || akumas.length === 0 ? {} : { akumas }),
+      };
+    });
     return {
       ...(rows.length === 0 ? {} : { rows }),
       counts: countContractBoard(rows),
@@ -341,15 +381,19 @@ export async function observeKanshi(
   exactKeys(board, ["akumaLimit"], "board options");
   const akumaLimit = board.akumaLimit === undefined ? ROSTER_VISIBLE_ROWS : boundedListLimit(board.akumaLimit);
   const observedAt = new Date().toISOString();
-  const [aliases, akumaProduct, debts] = await Promise.all([
+  const [aliases, akumaObservation, debts] = await Promise.all([
     aliasesAt(world),
     contract === undefined && world !== null
-      ? akumaRowsAt(world, akumaLimit, undefined, undefined, {
-          snapshotRows: ROSTER_SNAPSHOT_ROWS,
-        }).then(({ kind: _kind, observedAt: _observedAt, ...rows }): BoardSection<AkumaKanshiRow> => rows, boardFailure)
-      : Promise.resolve(absent),
+      ? akumaRowsAt(world, akumaLimit).then(
+          ({ board, active }) => ({ kind: "present" as const, board, active }),
+          (error) => ({ kind: "unavailable" as const, section: boardFailure(error) }),
+        )
+      : Promise.resolve({ kind: "unavailable" as const, section: absent }),
     contract === undefined ? debtRowsAt(world) : Promise.resolve(absent),
   ]);
+  const akumaProduct: BoardSection<AkumaKanshiRow> =
+    akumaObservation.kind === "present" ? akumaObservation.board : akumaObservation.section;
+  const activeAkumas = akumaObservation.kind === "present" ? akumaObservation.active : undefined;
   const worldReport = (
     contracts: ContractBoardSection,
     holders: Holders,
@@ -380,7 +424,7 @@ export async function observeKanshi(
         observed =
           contract !== undefined
             ? await selectedContract(observation, contract, links)
-            : worldReport(await contractsAt(observation, links), holders, dispatches);
+            : worldReport(await contractsAt(observation, links, activeAkumas), holders, dispatches);
         return observed;
       }),
     );

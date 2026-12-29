@@ -179,6 +179,8 @@ function wrapBoardSegment(
 }
 
 const CHECKLIST_LINE = /^\[[ x!~?]\] /u;
+const DIFFSTAT_PART = /^(\+\d+) (-\d+)$/u;
+const OMISSION_LINE = /^…(?: \d+ more)?$/u;
 
 function checklistColor(item: string): ThemeColor {
   if (item.startsWith("[x] ")) return "success";
@@ -188,10 +190,21 @@ function checklistColor(item: string): ThemeColor {
 }
 
 function styleChecklist(content: string, theme: Theme): string {
+  const separator = theme.fg("muted", " · ");
   return content
-    .split("  ")
-    .map((item) => theme.fg(checklistColor(item), item))
-    .join("  ");
+    .split(" · ")
+    .map((part, index) => {
+      if (index === 0 && CHECKLIST_LINE.test(part)) {
+        return part
+          .split("  ")
+          .map((item) => theme.fg(checklistColor(item), item))
+          .join("  ");
+      }
+      const diff = DIFFSTAT_PART.exec(part);
+      if (diff !== null) return `${theme.fg("success", diff[1]!)} ${theme.fg("error", diff[2]!)}`;
+      return theme.fg("muted", part);
+    })
+    .join(separator);
 }
 
 function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
@@ -244,7 +257,7 @@ function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
       { first: theme.fg("error", "! "), rest: "  ", columns: 2 },
       (segment) => theme.fg("error", segment),
     );
-  if (line === "…" || line === "○ world empty") return [theme.fg("muted", truncateToWidth(line, width))];
+  if (OMISSION_LINE.test(line) || line === "○ world empty") return [theme.fg("muted", truncateToWidth(line, width))];
   return wrapTextWithAnsi(line, Math.max(1, width));
 }
 

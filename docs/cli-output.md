@@ -151,14 +151,16 @@ the current recorded delivery against the report observation time, future
 sources read as now, and no age before delivery) followed by every declared
 gate in declared order as one checklist distinguishing satisfied, missing,
 unsatisfied, stale, and pending-applicability evidence without repeating
-lifecycle labels, and keeps the copyable identity, Akuma links, and direct
-prerequisites below. Partial coverage is explicit.
+lifecycle labels, appends compact observed diff line counts and elapsed last
+activity age when supplied, and keeps the copyable identity, non-settled
+(live running and faulted, with fault state named beside the alias) Akuma links,
+and direct prerequisites below. Partial coverage is explicit.
 Its marks distinguish current negative evidence, known prerequisite blockers,
 and waiting for gate evidence in that order without claiming placement. Before
 delivery the mark instead distinguishes a proved running attached Akuma,
-unknown liveness or association, known prerequisite blockers, and proved idle
-absence in that order, using the same report's Akuma observation without
-claiming liveness from Dispatch alone. A proved running link keeps its mark
+a faulted attached Akuma, a hung attached Akuma or unknown liveness or
+association, known prerequisite blockers, and proved idle absence in that order,
+using the same report's Akuma observation without claiming liveness from Dispatch alone. A proved running link keeps its mark
 under partial coverage; partial and unavailable coverage remain distinguishable
 beside the rows. Aliases supplement full identities in typed results and may
 stand in for them beside both delivered and undelivered rows in this compact
@@ -168,8 +170,9 @@ the Contract board text.
 
 The standalone Contract catalogue keeps its own thin projection. World Akuma
 and Debt retain native row order and catalogue aperture, sharing one
-scan-first hierarchy and observed section-row counts with World Contracts
-without claiming complete totals when bounded or partial. Each World Akuma row
+scan-first hierarchy and exact observed readable section totals with World
+Contracts (naming remaining hidden rows in the omission tail when bounded, and
+keeping partial readability explicit when entries were skipped). Each World Akuma row
 foregrounds its primary alias or complete identity alongside open Turn timing
 or lifecycle age and settled outcome, followed by open-Turn observed work,
 pending input, or diagnostics without repeating an earlier Turn's settled

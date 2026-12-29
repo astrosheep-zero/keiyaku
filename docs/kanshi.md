@@ -44,7 +44,8 @@ when no Akuma row is attached. Shared authority failure belongs to the section
 once rather than being repeated for every related Contract.
 
 The World Debt section is a bounded active catalogue, using the Debt owner's
-selection before its display limit. It attaches only relationships already
+selection before its display limit while retaining the exact readable active
+total observed before bounding. It attaches only relationships already
 observed for those rows. A selected Contract retains its
 explicit DebtHolder observation; it does not discover a collection of owned
 Debts. Holder failure leaves that association unavailable while independently
@@ -87,28 +88,35 @@ liveness. No priority, responsibility, or need for intervention is inferred
 from age or lack of motion.
 
 The standalone Contract catalogue is strictly journal-only and retains bounded
-omissions and unreadable records independently. The World Contract board also
-never observes targets or appointed workspaces and does not call addressed
-status for its rows. Selected Contract status retains its exact owner observation
+omissions and unreadable records independently. The World Contract board does
+not call addressed status or judge checkout conflict or target lag for its
+rows; it may perform best-effort read-only workspace diffstat and activity
+observations (falling back to recorded delivery diff when unappointed) and fold
+in live attached Akuma activity so each active Contract carries compact change
+volume and last activity without failing the board when a workspace is missing
+or unreadable. World Contract rows keep only non-settled (live running and
+faulted) Akuma associations when Akuma observation is available, whereas
+addressed Contract status retains complete historical Dispatch links. Selected Contract status retains its exact owner observation
 across every phase; terminal lifecycle does not erase evidence or establish
 placement from gate testimony. Addressed evidence retains each requirement's
 stable identity and full native judgment. Current Verification positions
 supplement those identities for display. Kanshi does not manufacture aggregate
-testimony, recompute currentness, or infer a producer run. Physical evidence
-belongs to addressed status, which requires selection of a
-single Contract or Akuma rather than standing in for the board or counts.
+testimony, recompute currentness, or infer a producer run. Full physical
+workspace and target diagnostics belong to addressed status, which requires
+selection of a single Contract or Akuma rather than standing in for the board or counts.
 Unmerged index evidence remains visible even without a live merge operation;
 an unavailable index never proves a conflict-free workspace.
 Contract wait observes the journal without enriching it with physical evidence.
 Akuma rows preserve the roster's standing surveillance or its diagnostic.
-Membership never selects or orders the board. A bounded separate current-work
+Membership never selects or orders the board. A separate current-work
 observation adds the native semantic frontier and concrete current-action summary
-from the same read. Optional recent detail never controls approval or pending-input
+for every visible born World Akuma row from the same read. Optional recent detail never controls approval or pending-input
 evidence. No terminal-chat timeline or answer preview belongs in the World report.
 Unborn allocations have no frontier, and failed frontier observation remains
-explicit without changing roster membership. The bounded report retains owner
-order and whether more rows exist without claiming totals or supplying a complete
-selector set.
+explicit without changing roster membership. The bounded World report retains
+owner order, exact readable totals observed before bounding, skipped counts when
+unreadable members exist, and whether more rows remain without supplying a
+complete selector set.
 
 The separate running-count observation observes the complete owner-classified running Akumas and
 open Debts, and counts active Contract journal membership in the observed Git

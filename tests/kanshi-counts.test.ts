@@ -91,16 +91,22 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
   const report = await Kanshi.of({ world, repo }).counts();
   assert.deepEqual([report.akuma, report.contracts, report.debts], [11, 11, 12]);
 
-  await context.test("Board and catalogue read journals without physical Git reads", async () => {
+  await context.test("Catalogue avoids physical Git reads and Board observes diff stats without addressed status", async () => {
     const view = Kanshi.of({ world, repo });
     const tracePath = join(repository.path, ".git", "status-trace.jsonl");
     const observed = await traceGit(tracePath, () => view.board());
     const board = observed.value.contracts;
     assert.ok(!("kind" in board), JSON.stringify(board));
     assert.deepEqual(new Set(board.rows?.map((row) => row.id)), new Set(active.map((bound) => bound.contractId)));
-    assert.equal(board.rows?.find((row) => row.id === waiting.contractId)?.delivered, true);
-    const physical = (commands: string[][]) => commands.filter(args => args.includes("--porcelain=v2") || args.includes("rev-list") || args[0] === "-C");
-    assert.deepEqual(physical(observed.commands), []);
+    const waitingRow = board.rows?.find((row) => row.id === waiting.contractId);
+    assert.equal(waitingRow?.delivered, true);
+    assert.deepEqual(waitingRow?.diffStat, { insertions: 1, deletions: 0 });
+    assert.ok(board.rows?.every((row) => typeof row.lastActivityAt === "string"));
+    const addressedOnly = (commands: string[][]) =>
+      commands.filter((args) => args.includes("--porcelain=v2") || args.includes("rev-list"));
+    const physical = (commands: string[][]) =>
+      commands.filter((args) => args.includes("--porcelain=v2") || args.includes("rev-list") || args[0] === "-C");
+    assert.deepEqual(addressedOnly(observed.commands), []);
     const catalogue = await traceGit(tracePath, () => Keis.of(repo).list({ limit: 10 }));
     assert.deepEqual(physical(catalogue.commands), []);
     assert.equal(catalogue.value.more, true);
@@ -122,6 +128,12 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
 
     renameSync(path, `${path}-missing`);
     try {
+      const missingBoard = (await view.board()).contracts;
+      assert.ok(!("kind" in missingBoard));
+      assert.equal(missingBoard.rows?.length, 11);
+      const missingBoardRow = missingBoard.rows?.find((row) => row.id === selected.contractId);
+      assert.equal(missingBoardRow?.diffStat, undefined);
+      assert.equal(typeof missingBoardRow?.lastActivityAt, "string");
       const missing = await view.contract(selected.contractId);
       assert.ok(missing.kind === "contract" && missing.worktreeState === "unavailable");
       assert.equal(missing.worktree, path);

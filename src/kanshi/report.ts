@@ -24,7 +24,7 @@ export type Unavailable =
   | Readonly<{ kind: "absent" }>
   | Readonly<{ kind: "failed"; diagnostic: string; coordinate?: string }>;
 export type BoardSection<Row> = Readonly<{ warnings?: readonly string[] }> &
-  (Readonly<{ rows?: readonly Row[]; more?: true; skipped?: number }> | Unavailable);
+  (Readonly<{ rows?: readonly Row[]; total?: number; more?: true; skipped?: number }> | Unavailable);
 export type Association = Readonly<{ kind: "associated"; contractId: ContractId }> | Readonly<{ kind: "unavailable" }>;
 const contractLinksSchema = z.strictObject({
   debt: debtIdSchema.exactOptional(),
@@ -52,7 +52,10 @@ export type ContractStatus =
   | Readonly<{ kind: "contract-missing"; id: ContractId }>;
 // Standalone Kanshi can be constructed without a Repo; the invocation Contract read requires one.
 export type KanshiContractReport = ContractStatus | Readonly<{ kind: "contract-absent"; id: ContractId }>;
-export type ContractKanshiRow = ContractBoardRow & z.output<typeof contractLinksSchema>;
+export type ContractBoardAkumaLink = NonNullable<ContractKanshiDetail["akumas"]>[number] &
+  Readonly<{ life?: AkumaKanshiRow["life"] }>;
+export type ContractKanshiRow = ContractBoardRow &
+  Readonly<{ debt?: ContractKanshiDetail["debt"]; akumas?: readonly ContractBoardAkumaLink[] }>;
 
 export function hasNegativeContractEvidence(row: ContractKanshiRow): boolean {
   return row.gates?.some(({ unmet }) => unmet?.some(({ state }) => state === "unsatisfied")) === true;
@@ -91,7 +94,7 @@ export type AkumaKanshiRow = z.output<typeof akumaCatalogueRowSchema> &
     work?: z.output<typeof currentWorkSchema> | Readonly<{ kind: "unavailable"; diagnostic: string }>;
   }>;
 export type AkumaKanshiWorld = Omit<z.output<typeof akumaCatalogueSchema>, "kind" | "observedAt" | "rows"> &
-  Readonly<{ rows?: readonly AkumaKanshiRow[] }>;
+  Readonly<{ rows?: readonly AkumaKanshiRow[]; total?: number; skipped?: number }>;
 export type KanshiReport = Readonly<{
   kind: "world";
   observedAt: string;

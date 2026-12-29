@@ -48,6 +48,16 @@ export type AkumaRosterPage = Readonly<{
   rows?: readonly AkumaRosterRow[];
   more?: true;
 }>;
+export type AkumaBoardActivity = Readonly<{
+  life: AkumaRosterRow["life"];
+  activityAt?: string;
+}>;
+export type AkumaBoardPage = AkumaRosterPage &
+  Readonly<{
+    total?: number;
+    skipped?: number;
+    active: ReadonlyMap<AkumaId, AkumaBoardActivity>;
+  }>;
 /** The advanced complete roster: every recognized member and known completeness. */
 export type AkumaCompleteList = Readonly<{
   kind: "akumas";
@@ -369,6 +379,25 @@ export async function observeAkumaRoster(
   const observed = await observeRows(known.rows, selection);
   const bounded = projectBoundedList(observed.rows, limit);
   return rosterResult(observedAt, bounded.rows, bounded.hasMore);
+}
+
+/** World board observation: bounded active rows plus exact readable total and full active/faulted index. */
+export async function observeAkumaBoard(path: WorldRoot, limit: number): Promise<AkumaBoardPage> {
+  const observedAt = new Date().toISOString();
+  const known = await knownAkuma(path);
+  const observed = await observeRows(known.rows, undefined);
+  const bounded = projectBoundedList(observed.rows, limit);
+  const active = new Map<AkumaId, AkumaBoardActivity>();
+  for (const row of observed.rows) {
+    const at = activityAt(row) ?? undefined;
+    active.set(row.id, { life: row.life, ...(at === undefined ? {} : { activityAt: at }) });
+  }
+  return {
+    ...rosterResult(observedAt, bounded.rows, bounded.hasMore),
+    ...(observed.rows.length === 0 ? {} : { total: observed.rows.length }),
+    ...(observed.skipped === 0 ? {} : { skipped: observed.skipped }),
+    active,
+  };
 }
 
 /** The complete native roster for callers whose semantics require a frozen set. */
