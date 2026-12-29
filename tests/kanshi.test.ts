@@ -653,51 +653,45 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
     { contractId: missing.contractId, state: "missing" },
     { contractId: unknown.contractId, state: "unknown" },
   ]);
-  const verified = observed?.unmetGates?.find(({ gate }) => gate === "verified");
-  assert.deepEqual(verified?.unmet.map(({ index, state }) => [index, state]), [
+  const verified = observed?.gates?.find(({ gate }) => gate === "verified");
+  assert.deepEqual(verified?.unmet?.map(({ index, state }) => [index, state]), [
     [1, "missing"],
     [2, "unsatisfied"],
     [3, "missing"],
     [4, "stale"],
   ]);
-  assert.equal(new Set(verified?.unmet.map(({ requirement }) => requirement)).size, 4);
+  assert.equal(new Set(verified?.unmet?.map(({ requirement }) => requirement)).size, 4);
   assert.deepEqual(rows?.find(({ id }) => id === linked.contractId)?.akumas, [{ id: child, aliases: ["@assigned"] }]);
 
   const runtime = { cwd: repository.path, environment: process.env };
   const cli = await runCli(["kanshi"], runtime);
   assert.equal(cli.exit, 0);
   const lead = await callModelTool("kanshi", {}, runtime);
-  const deliveredTitles = ["Old waiting delivery", "Waiting on foundation work", title];
-  const normalizeTitleAges = (text: string) =>
-    text
-      .split("\n")
-      .map((line) =>
-        deliveredTitles.some((deliveredTitle) => line.includes(`${deliveredTitle} · `))
-          ? line.replace(/ · (?:\d+[smhd] ago|now)$/u, " · <age>")
-          : line,
-      )
-      .join("\n");
-  assert.equal(normalizeTitleAges(lead.content[0]?.text ?? ""), normalizeTitleAges(cli.stdout.trimEnd()));
-  for (const deliveredTitle of deliveredTitles) {
-    const ageSuffix = new RegExp(`${deliveredTitle} · (?:\\d+[smhd] ago|now)$`, "mu");
-    assert.match(cli.stdout, ageSuffix);
-    assert.match(lead.content[0]?.text ?? "", ageSuffix);
-  }
+  const normalizeDeliverAges = (text: string) =>
+    text.replaceAll(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu, "[x] deliver (<age>)");
+  assert.equal(normalizeDeliverAges(lead.content[0]?.text ?? ""), normalizeDeliverAges(cli.stdout.trimEnd()));
+  assert.equal((cli.stdout.match(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu) ?? []).length, 3);
+  assert.equal(((lead.content[0]?.text ?? "").match(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu) ?? []).length, 3);
   assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
   const text = cli.stdout;
   assert.match(text, /^CONTRACTS\s+14 readable$/mu);
   assert.match(text, /^! 1 journal skipped$/mu);
-  assert.ok(text.indexOf("Delivered") < text.indexOf("Undelivered"));
+  assert.ok(!text.includes("Delivered"));
+  assert.ok(!text.includes("Undelivered"));
   assert.ok(text.indexOf(fan.contractId) < text.indexOf(blocked.contractId));
   assert.ok(text.indexOf(blocked.contractId) < text.indexOf(old.contractId));
-  assert.ok(text.includes(`awaiting review · awaiting verification #1, #3 · verification #2 failed · verification #4 stale (candidate changed) · awaiting qa`));
+  assert.match(
+    text,
+    /\[x\] deliver \((?:\d+[smhd] ago|now)\) {2}\[ \] review {2}\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) {2}\[ \] qa/u,
+  );
   const lines = text.split("\n");
   const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
-  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*✗/u);
-  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", new RegExp(`${title} · (?:\\d+[smhd] ago|now)$`, "u"));
-  assert.match(lines[rowLine(blocked.contractId) - 1] ?? "", /^\s*‖/u);
-  assert.match(lines[rowLine(old.contractId) - 1] ?? "", /^\s*⧗/u);
-  assert.match(lines[rowLine(linked.contractId) - 1] ?? "", /^\s*‖/u);
+  assert.match(lines[rowLine(fan.contractId) - 2] ?? "", /^\s*✗/u);
+  assert.ok((lines[rowLine(fan.contractId) - 2] ?? "").includes(title));
+  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*\[x\] deliver \((?:\d+[smhd] ago|now)\)/u);
+  assert.match(lines[rowLine(blocked.contractId) - 2] ?? "", /^\s*‖/u);
+  assert.match(lines[rowLine(old.contractId) - 2] ?? "", /^\s*⧗/u);
+  assert.match(lines[rowLine(linked.contractId) - 2] ?? "", /^\s*‖/u);
   assert.ok(lines[rowLine(linked.contractId)]?.includes(`@assigned · needs ${old.contractId.slice(4)}`));
   assert.match(text, /^\s*○\s+New unassigned work/mu);
 

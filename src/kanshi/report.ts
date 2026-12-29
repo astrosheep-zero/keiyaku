@@ -55,7 +55,11 @@ export type KanshiContractReport = ContractStatus | Readonly<{ kind: "contract-a
 export type ContractKanshiRow = ContractBoardRow & z.output<typeof contractLinksSchema>;
 
 export function hasNegativeContractEvidence(row: ContractKanshiRow): boolean {
-  return row.unmetGates?.some(({ unmet }) => unmet.some(({ state }) => state === "unsatisfied")) === true;
+  return row.gates?.some(({ unmet }) => unmet?.some(({ state }) => state === "unsatisfied")) === true;
+}
+
+export function hasUnmetContractGate(row: ContractKanshiRow): boolean {
+  return row.gates?.some(({ unmet }) => unmet !== undefined && unmet.length > 0) === true;
 }
 
 export function hasKnownContractBlocker(row: ContractKanshiRow): boolean {

@@ -334,11 +334,14 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
 
   const healthyBoard = [
     "CONTRACTS  3",
-    "Delivered  2",
-    "  ⧗  First · 3m ago",
-    "     kei/first · awaiting review",
-    "Undelivered  1",
+    "  ⧗  First",
+    "     [x] deliver (3m ago)  [ ] review",
+    "     kei/first",
+    "  ✗  Second",
+    "     [x] deliver (5m ago)  [!] review (rejected)",
+    "     kei/second",
     "  ●  Third",
+    "     [ ] deliver  [ ] review",
     "     kei/third · @worker",
     "",
     "AKUMA  1",
@@ -367,7 +370,7 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.ok(healthyKanshi);
   assert.deepEqual(healthyKanshi.badges, []);
   assert.deepEqual(healthyKanshi.rows, []);
-  assert.equal(healthyKanshi.summary, "CONTRACTS 3 (Delivered 2 · Undelivered 1) · 1 running · 1 debt");
+  assert.equal(healthyKanshi.summary, "CONTRACTS 3 (2 delivered) · 1 running · 1 debt");
 
   const hungOnly = buildKeiyakuToolCard(
     {
@@ -535,11 +538,11 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   assert.match(JSON.stringify(header), /accepted.*checkout retained: edits/u);
   const boardData = buildKeiyakuToolCard({
     type: "tool_call", callId: "board", name: "keiyaku_kanshi", status: "completed", error: null,
-    detail: { type: "unknown", input: {}, output: "CONTRACTS  1\nDelivered  1\n  ⧗  Demo · 2m ago\n     kei/demo · awaiting review\n\nDEBTS\n  ○  P1 · Fix\n     debt/fix · ready" },
+    detail: { type: "unknown", input: {}, output: "CONTRACTS  1\n  ⧗  Demo\n     [x] deliver (2m ago)  [ ] review\n     kei/demo\n\nDEBTS  1\n  ○  P1 · Fix\n     debt/fix · ready" },
   }, "complete");
   const expandedBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: false }, defaultExpanded: true });
-  assert.match(JSON.stringify(expandedBoard), /Demo · 2m ago.*kei\/demo · awaiting review.*Fix/u);
+  assert.match(JSON.stringify(expandedBoard), /Demo.*\[x\] deliver \(2m ago\).*\[ \] review.*kei\/demo.*Fix/u);
   cleanup();
   assert.equal(removed, 2);
 });

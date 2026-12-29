@@ -1,7 +1,12 @@
 import type { AkumaLife } from "../../akuma/heart/index.js";
 import type { DebtDisposition } from "../../debt/board.js";
 import type { DebtState } from "../../debt/document.js";
-import { hasKnownContractBlocker, hasNegativeContractEvidence, type ContractKanshiRow } from "../../kanshi/report.js";
+import {
+  hasKnownContractBlocker,
+  hasNegativeContractEvidence,
+  hasUnmetContractGate,
+  type ContractKanshiRow,
+} from "../../kanshi/report.js";
 
 export type DebtMarkWord = DebtDisposition | DebtState | "missing";
 
@@ -53,7 +58,7 @@ export function contractBoardMark(
   }
   if (hasNegativeContractEvidence(row)) return "✗";
   if (hasKnownContractBlocker(row)) return "‖";
-  return row.unmetGates === undefined ? "○" : "⧗";
+  return hasUnmetContractGate(row) ? "⧗" : "○";
 }
 
 /** The board's derived dispositions have their own exhaustive source lock. */

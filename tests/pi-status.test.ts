@@ -60,9 +60,9 @@ test("World overlay keeps hanging indent on wrapped rows and separates header an
   const theme = { fg: (_color: string, text: string) => text } as Theme;
   const lines = [
     "CONTRACTS  1",
-    "Delivered  1",
-    "  ✗  Browser playthrough · 30m ago",
-    "     kei/browser-d912 · review rejected · awaiting verification #1 · verification #2 failed · needs hud-b711",
+    "  ✗  Browser playthrough",
+    "     [x] deliver (30m ago)  [!] review (rejected)  [!] verify (#2 failed; #1 missing)",
+    "     kei/browser-d912 · @deliverer · needs hud-b711, engine-a102, physics-b203",
   ];
   const rendered = boardOverlay(lines, tui, theme, () => {}).render(48);
   assert.equal(rendered[1], "");

@@ -9,7 +9,6 @@ import type {
 } from "../../kanshi/report.js";
 import {
   displayGitId,
-  gateDisplayName,
   gateRequirementFacts,
   lifecycleWord,
   mergeSummary,
@@ -17,7 +16,6 @@ import {
   shortRequirementId,
   receiptAbbreviations,
   targetFacts,
-  unmetRequirementPhrase,
 } from "./contract-observation.js";
 import {
   agoText,
@@ -117,12 +115,62 @@ function boardBlock<Row>(
       ];
 }
 
-type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
-type BoardUnmet = BoardGate["unmet"][number];
-function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readonly string[] {
-  const name = gateDisplayName(gate);
+type BoardGate = NonNullable<ContractKanshiRow["gates"]>[number];
+type BoardUnmet = NonNullable<BoardGate["unmet"]>[number];
+
+const BOARD_STALE_REASON: Readonly<Record<string, string>> = {
+  "snapshot-changed": "snapshot changed",
+  "candidate-content-changed": "candidate changed",
+};
+
+const UNMET_PRIORITY: Readonly<Record<BoardUnmet["state"], number>> = {
+  unsatisfied: 0,
+  stale: 1,
+  "applicability-pending": 2,
+  missing: 3,
+};
+
+function boardGateName(gate: string): string {
+  if (gate === "reviewed") return "review";
+  if (gate === "verified") return "verify";
+  return gate;
+}
+
+function gateStateDetail(gate: string, problem: BoardUnmet, positions: readonly string[]): string {
+  const prefix = positions.length === 0 ? "" : `${positions.join(", ")} `;
+  switch (problem.state) {
+    case "missing":
+      return `${prefix}missing`;
+    case "unsatisfied":
+      return `${prefix}${gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied"}`;
+    case "applicability-pending":
+      return `${prefix}pending: ${problem.priorVerdict}`;
+    case "stale": {
+      const reason = problem.staleReason === undefined ? undefined : BOARD_STALE_REASON[problem.staleReason];
+      return `${prefix}stale${reason === undefined ? "" : `: ${reason}`}`;
+    }
+  }
+}
+
+function boardGateBox(unmet: readonly BoardUnmet[]): string {
+  if (unmet.some(({ state }) => state === "unsatisfied")) return "!";
+  if (unmet.some(({ state }) => state === "stale")) return "~";
+  if (unmet.some(({ state }) => state === "applicability-pending")) return "?";
+  return " ";
+}
+
+function boardGateDetail(gate: string, requirementCount: number, unmet: readonly BoardUnmet[]): string | undefined {
+  if (requirementCount <= 1 && unmet.length === 1) {
+    const only = unmet[0]!;
+    const position = requirementPosition(gate, only, requirementCount);
+    if (only.state === "missing") return position;
+    return gateStateDetail(gate, only, position === undefined ? [] : [position]);
+  }
+  const passed = requirementCount - unmet.length;
+  if (passed === 0 && unmet.every(({ state }) => state === "missing")) return `0/${requirementCount}`;
   const groups = new Map<string, { problem: BoardUnmet; positions: string[] }>();
-  for (const problem of unmet) {
+  const ordered = [...unmet].sort((left, right) => UNMET_PRIORITY[left.state] - UNMET_PRIORITY[right.state]);
+  for (const problem of ordered) {
     const key =
       problem.state === "stale"
         ? `stale:${problem.staleReason ?? ""}`
@@ -134,9 +182,24 @@ function contractGateFacts({ gate, requirementCount, unmet }: BoardGate): readon
     if (group === undefined) groups.set(key, { problem, positions: position === undefined ? [] : [position] });
     else if (position !== undefined) group.positions.push(position);
   }
-  return [...groups.values()].map(({ problem, positions }) =>
-    unmetRequirementPhrase(gate, problem, positions.length === 0 ? name : `${name} ${positions.join(", ")}`),
-  );
+  const parts = [
+    ...(passed > 0 ? [`${passed}/${requirementCount}`] : []),
+    ...[...groups.values()].map(({ problem, positions }) => gateStateDetail(gate, problem, positions)),
+  ];
+  return parts.join("; ");
+}
+
+function contractChecklistItem({ gate, requirementCount, unmet }: BoardGate): string {
+  const name = boardGateName(gate);
+  if (unmet === undefined || unmet.length === 0) return `[x] ${name}`;
+  const detail = boardGateDetail(gate, requirementCount, unmet);
+  return `[${boardGateBox(unmet)}] ${name}${detail === undefined ? "" : ` (${detail})`}`;
+}
+
+function contractChecklist(row: ContractKanshiRow, observedAt: string): string {
+  const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
+  const deliver = row.delivered ? `[x] deliver${age === undefined ? "" : ` (${age})`}` : "[ ] deliver";
+  return [deliver, ...(row.gates ?? []).map(contractChecklistItem)].join("  ");
 }
 
 function contractBoardRowLines(
@@ -145,7 +208,7 @@ function contractBoardRowLines(
   observedAt: string,
   akumas: BoardAkumaLiveness,
 ): readonly string[] {
-  const facts = [row.id, ...(row.unmetGates ?? []).flatMap(contractGateFacts)];
+  const facts: string[] = [row.id];
   const links = (row.akumas ?? []).flatMap<string>(({ id, aliases }) => aliases ?? [id]);
   if (links.length > 0) facts.push(links.join(", "));
   const needs = row.prerequisites?.map(({ contractId, state }) => {
@@ -153,10 +216,9 @@ function contractBoardRowLines(
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
-  const ageSuffix = age === undefined ? "" : ` · ${age}`;
   return [
-    `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete, akumas))}${safeText(row.title ?? "title unavailable")}${ageSuffix}`,
+    `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete, akumas))}${safeText(row.title ?? "title unavailable")}`,
+    `${BOARD_ROW_INDENT}${safeText(contractChecklist(row, observedAt))}`,
     `${BOARD_ROW_INDENT}${facts.map(safeText).join(" · ")}`,
   ];
 }
@@ -184,22 +246,10 @@ function contractBoardBlock(
   const partial = section.dispatchPartial !== undefined;
   if (total === 0 && skipped === undefined && !partial && warnings.length === 0) return [];
   const rows = section.rows ?? [];
-  const groups = [
-    { label: "Delivered", count: delivered, rows: rows.filter((row) => row.delivered) },
-    { label: "Undelivered", count: undelivered, rows: rows.filter((row) => !row.delivered) },
-  ];
+  const dispatchIncomplete = partial || section.dispatchUnavailable === true;
   return [
-    `CONTRACTS  ${total}${skipped === undefined ? "" : " readable"}${partial ? " · Dispatch partial" : ""}`,
-    ...groups.flatMap(({ label, count, rows }) =>
-      count === 0
-        ? []
-        : [
-            `${label}  ${count}`,
-            ...rows.flatMap((row) =>
-              contractBoardRowLines(row, partial || section.dispatchUnavailable === true, observedAt, akumas),
-            ),
-          ],
-    ),
+    `${boardSectionHeader("CONTRACTS", total, undefined, skipped)}${partial ? " · Dispatch partial" : ""}`,
+    ...rows.flatMap((row) => contractBoardRowLines(row, dispatchIncomplete, observedAt, akumas)),
     ...(skipped === undefined ? [] : [`! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
     ...warnings,
   ];

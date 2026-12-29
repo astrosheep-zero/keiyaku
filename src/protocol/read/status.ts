@@ -383,18 +383,22 @@ export async function readContractCatalogue(
 type BoardGate = Readonly<{
   gate: GateReport["gate"];
   requirementCount: number;
-  unmet: readonly CompactUnmetRequirement[];
+  unmet?: readonly CompactUnmetRequirement[];
 }>;
 
 type BoardPrerequisite = Readonly<{ contractId: ContractId; state: ContractAfterEdge["state"] | "unknown" }>;
 export type ContractBoardRow = ContractSummary &
-  Readonly<{ deliveredAt?: string; unmetGates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
+  Readonly<{ deliveredAt?: string; gates?: readonly BoardGate[]; prerequisites?: readonly BoardPrerequisite[] }>;
 
-function unmetBoardGates(state: ContractState, document: ReturnType<typeof documentFor>): readonly BoardGate[] {
+function boardGates(state: ContractState, document: ReturnType<typeof documentFor>): readonly BoardGate[] {
   const positions = verificationPositions(document?.verification);
-  return gateReports(state).reports.flatMap((report) => {
+  return gateReports(state).reports.map((report): BoardGate => {
     const unmet = compactUnmetRequirements(report, positions);
-    return unmet.length === 0 ? [] : [{ gate: report.gate, requirementCount: report.requirements.length, unmet }];
+    return {
+      gate: report.gate,
+      requirementCount: report.requirements.length,
+      ...(unmet.length === 0 ? {} : { unmet }),
+    };
   });
 }
 
@@ -408,7 +412,7 @@ export async function readContractBoard(observation: GitReadObservation) {
     .sort(compareRecentContracts)
     .map(({ state }): ContractBoardRow => {
       const document = documentFor(state);
-      const unmetGates = state.delivery === null ? [] : unmetBoardGates(state, document);
+      const gates = boardGates(state, document);
       const prerequisites = state.terms.after.flatMap((contractId): readonly BoardPrerequisite[] => {
         if (!endpoints.has(contractId)) return [{ contractId, state: "unknown" }];
         const edge = unresolved.get(contractId);
@@ -417,7 +421,7 @@ export async function readContractBoard(observation: GitReadObservation) {
       return {
         ...summaryFor(state, document),
         ...(state.delivery === null ? {} : { deliveredAt: state.delivery.at }),
-        ...(unmetGates.length === 0 ? {} : { unmetGates }),
+        ...(gates.length === 0 ? {} : { gates }),
         ...(prerequisites.length === 0 ? {} : { prerequisites }),
       };
     });

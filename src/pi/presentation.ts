@@ -178,6 +178,22 @@ function wrapBoardSegment(
   );
 }
 
+const CHECKLIST_LINE = /^\[[ x!~?]\] /u;
+
+function checklistColor(item: string): ThemeColor {
+  if (item.startsWith("[x] ")) return "success";
+  if (item.startsWith("[!] ")) return "error";
+  if (item.startsWith("[~] ") || item.startsWith("[?] ")) return "warning";
+  return "muted";
+}
+
+function styleChecklist(content: string, theme: Theme): string {
+  return content
+    .split("  ")
+    .map((item) => theme.fg(checklistColor(item), item))
+    .join("  ");
+}
+
 function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
   const line = clean(raw);
   if (line === "") return [""];
@@ -193,8 +209,6 @@ function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
       : theme.fg("accent", section[1]!);
     return wrapTextWithAnsi(head, Math.max(1, width));
   }
-  if (/^(?:Delivered|Undelivered)\s+\d+$/u.test(line))
-    return wrapTextWithAnsi(line, Math.max(1, width)).map((row) => theme.fg("muted", row));
   const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line);
   if (row !== null) {
     return wrapBoardSegment(row[2]!, width, {
@@ -208,13 +222,20 @@ function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
     const content = cont[1]!;
     const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
     const indent = " ".repeat(5 + extra);
-    const tone: ThemeColor = content.trimStart().startsWith("! ") ? "error" : "muted";
-    return wrapBoardSegment(
-      content.slice(extra),
-      width,
-      { first: indent, rest: indent, columns: 5 + extra },
-      (segment) => theme.fg(tone, segment),
-    );
+    const trimmed = content.slice(extra);
+    if (extra === 0 && CHECKLIST_LINE.test(trimmed)) {
+      return wrapBoardSegment(styleChecklist(trimmed, theme), width, {
+        first: indent,
+        rest: indent,
+        columns: 5,
+      });
+    }
+    const paint = trimmed.startsWith("! ")
+      ? (segment: string) => theme.fg("error", segment)
+      : /^(?:(?:kei|aku|debt)\/|(?:not )?watching \(\d+\)|\d+ watchers?\b|by aku\/)/u.test(trimmed)
+        ? (segment: string) => theme.fg("muted", segment)
+        : undefined;
+    return wrapBoardSegment(trimmed, width, { first: indent, rest: indent, columns: 5 + extra }, paint);
   }
   if (line.startsWith("! "))
     return wrapBoardSegment(

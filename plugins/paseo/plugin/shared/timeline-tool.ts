@@ -494,23 +494,20 @@ function kanshiSummary(lines: readonly string[], head?: string): { line?: string
     const trimmed = issue.trim();
     return { line: contracts ? `${singleLine(contracts)} · ${trimmed}` : trimmed };
   }
-  const parts: string[] = [];
-  if (contracts) {
-    const delivered = lines.find(line => /^Delivered\s+\d+$/u.test(line));
-    const undelivered = lines.find(line => /^Undelivered\s+\d+$/u.test(line));
-    const groups = [delivered, undelivered].filter((v): v is string => Boolean(v)).map(singleLine);
-    parts.push(groups.length ? `${singleLine(contracts)} (${groups.join(" · ")})` : singleLine(contracts));
-  }
   let section: string | undefined;
+  let delivered = 0;
   let running = 0;
   let debts = 0;
   let moreDebts = false;
   for (const line of lines) {
     if (/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line)) { section = line.split(/\s+/u)[0]; continue; }
+    if (section === "CONTRACTS" && /^ {5}\[x\] deliver\b/u.test(line)) delivered += 1;
     if (section === "AKUMA" && /^(?: {2}● {2}|● )/u.test(line)) running += 1;
     if (section === "DEBTS" && /^(?: {2}[○‖✓×] {2}|[○‖✓×] )/u.test(line)) debts += 1;
     if (section === "DEBTS" && line === "…") moreDebts = true;
   }
+  const parts: string[] = [];
+  if (contracts) parts.push(delivered > 0 ? `${singleLine(contracts)} (${delivered} delivered)` : singleLine(contracts));
   if (running > 0) parts.push(`${running} running`);
   if (debts > 0) parts.push(`${debts}${moreDebts ? "+" : ""} debt${debts === 1 && !moreDebts ? "" : "s"}`);
   if (parts.length > 0) return { line: parts.join(" · ") };

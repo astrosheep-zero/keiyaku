@@ -60,9 +60,9 @@ const STALE_CAUSE: Readonly<Record<string, string>> = {
   "candidate-content-changed": " (candidate changed)",
 };
 
-/** One unmet-state vocabulary shared by boards, placement lines and unblocked rows. */
-export function unmetRequirementPhrase(gate: string, problem: UnmetRequirement, subject?: string): string {
-  const name = subject ?? shortRequirementId(gate, problem);
+/** One unmet-state vocabulary shared by placement lines and unblocked rows. */
+export function unmetRequirementPhrase(gate: string, problem: UnmetRequirement): string {
+  const name = shortRequirementId(gate, problem);
   if (problem.state === "missing") return `awaiting ${name}`;
   if (problem.state === "stale")
     return `${name} stale${problem.staleReason === undefined ? "" : (STALE_CAUSE[problem.staleReason] ?? "")}`;

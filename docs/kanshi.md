@@ -51,27 +51,30 @@ Debts. Holder failure leaves that association unavailable while independently
 readable World Debt rows remain visible.
 
 The World Contract section retains every readable active Contract in native
-recent-journal order, independent of the standalone catalogue's aperture.
-Delivery divides that membership without making delivery a lifecycle phase.
-The board exposes compact unmet gate evidence for delivered Contracts and direct
-prerequisite evidence throughout, using the lifecycle owner's judgment rather
-than judging placement. A pending applicability decision is not missing, stale,
-or denied testimony. A known unresolved prerequisite affects placement, not
-permission to start work. No reverse or transitive dependency discovery belongs
-on this board. Referenced endpoints share the same journal snapshot; only
-distinct required journals beyond the active set are read. An unproved endpoint
-is unknown, not missing, and does not establish a blocker. Delivered rows retain
-the current recorded delivery fact's observation instant from the same journal
-observation as their displayed candidate. Reusing that recorded delivery, or
-later verification, review, reintegration, or amendment without replacing it,
-keeps the same instant; a replacement delivery records a new one. Undelivered
-rows carry no delivered-candidate instant. Any presented age reads against the
-report observation time, not a per-row clock or a new persisted fact.
+recent-journal order, independent of the standalone catalogue's aperture,
+without splitting membership into delivery sub-groups.
+The board exposes every declared gate in declared order (with compact unmet
+requirement evidence when unsatisfied, missing, stale, or pending applicability)
+and direct prerequisite evidence throughout, using the lifecycle owner's
+judgment rather than judging placement. A pending applicability decision is not
+missing, stale, or denied testimony. A known unresolved prerequisite affects
+placement, not permission to start work. No reverse or transitive dependency
+discovery belongs on this board. Referenced endpoints share the same journal
+snapshot; only distinct required journals beyond the active set are read. An
+unproved endpoint is unknown, not missing, and does not establish a blocker.
+Delivered rows retain the current recorded delivery fact's observation instant
+from the same journal observation as their displayed candidate. Reusing that
+recorded delivery, or later verification, review, reintegration, or amendment
+without replacing it, keeps the same instant; a replacement delivery records a
+new one. Undelivered rows carry no delivered-candidate instant. Any presented
+age reads against the report observation time, not a per-row clock or a new
+persisted fact.
 
-Board counts describe the observed Contracts, not requirements. Delivery groups
-partition membership; different kinds of outstanding evidence can count the
-same delivery. Skipped journals make membership and its counts explicitly
-partial, never a known zero or a claim of complete totals.
+Board counts describe the observed Contracts, not requirements. Delivered and
+undelivered counts partition membership without making delivery a lifecycle
+phase; different kinds of outstanding evidence can count the same delivery.
+Skipped journals make membership and its counts explicitly partial, never a
+known zero or a claim of complete totals.
 
 The selector-free World report identifies its composite family. Each product
 owns its default membership and order; Akuma and Debt keep their existing

@@ -113,7 +113,8 @@ shared renderer: it distinguishes presence, temporal waiting, structural
 waiting on a dependency, affirmed and denied verdicts, attention, and the
 unknown — waiting is not absence, and an unsatisfied gate is not generic
 attention. Facts are labeled human facts, joined with one separator; key-value
-notation, banners, and bracket state alphabets are not text vocabulary. Git identities use one shared collision-aware short display in text and remain
+notation and decorative banners are not text vocabulary, while World Contract
+rows present delivery and declared gates as one compact checklist. Git identities use one shared collision-aware short display in text and remain
 full in JSON; a selected ref renders as its branch name. Paths stay absolute and
 copyable where they are the answer, and stay out of board and catalogue rows
 where they are not. An empty standalone catalogue names its surface once.
@@ -143,10 +144,15 @@ request states the unchanged membership rather than implying a new change.
 
 Kanshi owns what a composite report means; this chapter owns its terminal
 projection. World presents independent Contract, Akuma, and Debt sections in
-that order. The World Contract section groups by delivery and preserves native
-order within each group. It keeps full titles and copyable identities together,
-foregrounds overlapping outstanding conditions rather than repeating lifecycle
-labels, and counts observed membership in place. Partial coverage is explicit.
+that order. The World Contract section lists active Contracts in one flat
+native-order list rather than splitting them into delivery sub-groups. Each row
+keeps the full title on its head line, presents delivery (with elapsed age of
+the current recorded delivery against the report observation time, future
+sources read as now, and no age before delivery) followed by every declared
+gate in declared order as one checklist distinguishing satisfied, missing,
+unsatisfied, stale, and pending-applicability evidence without repeating
+lifecycle labels, and keeps the copyable identity, Akuma links, and direct
+prerequisites below. Partial coverage is explicit.
 Its marks distinguish current negative evidence, known prerequisite blockers,
 and waiting for gate evidence in that order without claiming placement. Before
 delivery the mark instead distinguishes a proved running attached Akuma,
@@ -154,11 +160,9 @@ unknown liveness or association, known prerequisite blockers, and proved idle
 absence in that order, using the same report's Akuma observation without
 claiming liveness from Dispatch alone. A proved running link keeps its mark
 under partial coverage; partial and unavailable coverage remain distinguishable
-beside the rows. Delivered candidates present the elapsed age of their
-current recorded delivery against the report observation time, with future
-sources read as now; undelivered rows present no age. Aliases supplement full
-identities in typed results and may stand in for them beside both delivered
-and undelivered rows in this compact view.
+beside the rows. Aliases supplement full identities in typed results and may
+stand in for them beside both delivered and undelivered rows in this compact
+view.
 Debt associations remain in the typed result and addressed presentation, not
 the Contract board text.
 
@@ -205,11 +209,11 @@ Status and catalogue rows state gate evidence in words beside the gate and
 requirement identity. Contract receipts and previews
 retain the native requirement evidence described above; JSON retains native
 values. Current declarations may be labeled by current one-based position while
-removed historical requirements retain stable identity. Contract-board,
-primary placement and unblocked dependent evidence share one unmet-state
-vocabulary: a supplied current position travels with the gate and state,
-short requirement identity appears only when no position is supplied, and
-native board grouping keeps its compact singleton wording. A raw
+removed historical requirements retain stable identity. Primary placement and
+unblocked dependent evidence share one unmet-state vocabulary, while the World
+Contract board projects that same unmet-state and position evidence into each
+declared gate's checklist item, showing short requirement identity only when no
+position is supplied and keeping singleton gates compact. A raw
 caller answer remains raw when that operation promises answer bytes and has no
 meaningful failure, control, or recovery evidence. Otherwise the shared receipt
 presents the answer together with confirmed admission, association, wake,

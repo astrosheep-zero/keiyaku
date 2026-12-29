@@ -160,12 +160,19 @@ function boardMarkColor(mark: string, p: Palette): string {
   return p.faint;
 }
 
+function checklistItemColor(item: string, p: Palette): string {
+  if (item.startsWith("[x] ")) return p.success;
+  if (item.startsWith("[!] ")) return p.vermilion;
+  if (item.startsWith("[~] ") || item.startsWith("[?] ")) return p.warning;
+  return p.muted;
+}
+
 function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
   const lines = text.replaceAll("\r\n", "\n").split("\n");
   return (
     <View style={{ gap: 1 }}>
       {lines.map((line, index) => {
-        if (line.trim() === "") return <View key={index} style={{ height: 7 }} />;
+        if (line.trim() === "") return <View key={index} style={{ height: 8 }} />;
         const section = /^(CONTRACTS|AKUMA|DEBTS)(.*)$/u.exec(line);
         if (section) {
           const tail = section[2]!;
@@ -178,21 +185,15 @@ function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
             </Text>
           );
         }
-        if (/^(?:Delivered|Undelivered)\s+\d+$/u.test(line)) {
-          return (
-            <Text key={index} selectable style={{ ...p.monoSmall, fontWeight: fontWeights.medium, color: p.muted, marginTop: index > 0 && lines[index - 1]?.startsWith("CONTRACTS") ? 2 : 5 }}>
-              {line}
-            </Text>
-          );
-        }
         if (line === "…" || line === "○ world empty") {
           return <Text key={index} selectable style={{ ...p.monoSmall, color: p.faint, paddingTop: 2 }}>{line}</Text>;
         }
         const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line) ?? /^([●○⧗‖✗×✓?]) (.*)$/u.exec(line);
         if (row) {
           const mark = row[1]!;
+          const afterHeader = index > 0 && /^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(lines[index - 1] ?? "");
           return (
-            <View key={index} style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingLeft: 4, paddingTop: 2.5 }}>
+            <View key={index} style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingLeft: 4, paddingTop: afterHeader ? 3 : 6 }}>
               <Text style={{ ...p.monoSmall, color: boardMarkColor(mark, p), width: 11, textAlign: "center" }}>{mark}</Text>
               <Text selectable style={{ ...p.monoSmall, color: p.ink, flex: 1, minWidth: 0 }}>{row[2]}</Text>
             </View>
@@ -202,10 +203,25 @@ function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
         if (cont) {
           const content = cont[1]!;
           const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
-          const alert = content.trimStart().startsWith("! ");
+          const trimmed = content.slice(extra);
+          if (extra === 0 && /^\[[ x!~?]\] /u.test(trimmed)) {
+            const items = trimmed.split("  ");
+            return (
+              <Text key={index} selectable style={{ ...p.monoSmall, paddingLeft: 21 }}>
+                {items.map((item, itemIndex) => (
+                  <Text key={itemIndex} style={{ color: checklistItemColor(item, p) }}>
+                    {itemIndex > 0 ? "  " : ""}
+                    {item}
+                  </Text>
+                ))}
+              </Text>
+            );
+          }
+          const alert = trimmed.startsWith("! ");
+          const meta = /^(?:(?:kei|aku|debt)\/|(?:not )?watching \(\d+\)|\d+ watchers?\b|by aku\/)/u.test(trimmed);
           return (
-            <Text key={index} selectable style={{ ...p.monoSmall, color: alert ? p.vermilion : p.muted, paddingLeft: 21 + extra * 5 }}>
-              {content.slice(extra)}
+            <Text key={index} selectable style={{ ...p.monoSmall, color: alert ? p.vermilion : meta ? p.faint : p.subject, paddingLeft: 21 + extra * 5 }}>
+              {trimmed}
             </Text>
           );
         }

@@ -92,8 +92,9 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(text.includes("kei/outside-page"));
   assert.ok(text.includes("contract association unavailable"));
   assert.ok(!text.includes("debt/held"));
-  assert.match(text, /^Undelivered\s+2$/mu);
-  assert.ok(text.includes("kei/first · @delivery, aku/worker/99999999"));
+  assert.ok(!text.includes("Undelivered"));
+  assert.ok(!text.includes("Delivered"));
+  assert.match(text, /^ {5}\[ \] deliver\n {5}kei\/first · @delivery, aku\/worker\/99999999$/mu);
   assert.ok(text.includes("debt/free"));
   assert.equal(
     text.split("\n").filter((line) => line === "…").length,
@@ -143,7 +144,7 @@ test("a denied review and an unknown endpoint do not imply the same delivery con
         {
           ...first,
           delivered: true,
-          unmetGates: [{ gate: gate("reviewed"), requirementCount: 1, unmet: [
+          gates: [{ gate: gate("reviewed"), requirementCount: 1, unmet: [
             { requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
           ] }],
         },
@@ -155,36 +156,39 @@ test("a denied review and an unknown endpoint do not imply the same delivery con
       ],
     },
   });
-  assert.match(text, /^\s*✗\s+First\n\s+kei\/first · review rejected$/mu);
-  assert.match(text, /^\s*○\s+Second\n\s+kei\/second · needs unknown \(unknown\)$/mu);
+  assert.match(text, /^  ✗  First\n {5}\[x\] deliver  \[!\] review \(rejected\)\n {5}kei\/first$/mu);
+  assert.match(text, /^  ○  Second\n {5}\[x\] deliver\n {5}kei\/second · needs unknown \(unknown\)$/mu);
+  assert.ok(!text.includes("Delivered"));
   assert.ok(!text.includes("Undelivered"));
 });
 
-test("World board shares unmet vocabulary, grouping and compact singleton wording", () => {
+test("World board renders deliver, review, verify and custom gates as one checklist across states", () => {
   const digest = requirementId(`verification:sha256:${"a".repeat(64)}`);
   const third = contractSummary({ id: contractId("kei/third"), title: "Singleton" });
   const fourth = contractSummary({ id: contractId("kei/fourth"), title: "Fallback" });
+  const fifth = contractSummary({ id: contractId("kei/fifth"), title: "Undelivered pipeline" });
   const text = renderKanshiText({
     ...report([]),
     contracts: {
-      counts: { ...emptyCounts, delivered: 4, negativeEvidence: 2 },
+      counts: { ...emptyCounts, delivered: 4, undelivered: 1, negativeEvidence: 2 },
       rows: [
         {
           ...first,
           delivered: true,
-          unmetGates: [
+          gates: [
             { gate: gate("verified"), requirementCount: 2, unmet: [
               { requirement: requirementId("check-two"), index: 2, state: "missing" },
             ] },
             { gate: gate("reviewed"), requirementCount: 1, unmet: [
               { requirement: requirementId("gate:reviewed"), state: "unsatisfied" },
             ] },
+            { gate: gate("qa"), requirementCount: 1 },
           ],
         },
         {
           ...second,
           delivered: true,
-          unmetGates: [
+          gates: [
             { gate: gate("verified"), requirementCount: 2, unmet: [
               { requirement: requirementId("check-one"), index: 1, state: "stale", staleReason: "snapshot-changed", priorVerdict: "satisfied" },
               { requirement: requirementId("check-two"), index: 2, state: "unsatisfied" },
@@ -197,30 +201,42 @@ test("World board shares unmet vocabulary, grouping and compact singleton wordin
         {
           ...third,
           delivered: true,
-          unmetGates: [{ gate: gate("verified"), requirementCount: 1, unmet: [
+          gates: [{ gate: gate("verified"), requirementCount: 1, unmet: [
             { requirement: digest, index: 1, state: "missing" },
           ] }],
         },
         {
           ...fourth,
           delivered: true,
-          unmetGates: [{ gate: gate("verified"), requirementCount: 1, unmet: [
+          gates: [{ gate: gate("verified"), requirementCount: 1, unmet: [
             { requirement: digest, state: "missing" },
           ] }],
+        },
+        {
+          ...fifth,
+          gates: [
+            { gate: gate("reviewed"), requirementCount: 1, unmet: [{ requirement: requirementId("gate:reviewed"), state: "missing" }] },
+            { gate: gate("verified"), requirementCount: 3, unmet: [
+              { requirement: requirementId("c1"), index: 1, state: "missing" },
+              { requirement: requirementId("c2"), index: 2, state: "missing" },
+              { requirement: requirementId("c3"), index: 3, state: "missing" },
+            ] },
+            { gate: gate("security"), requirementCount: 1, unmet: [{ requirement: requirementId("gate:security"), state: "missing" }] },
+          ],
         },
       ],
     },
   });
-  assert.ok(text.includes("kei/first · awaiting verification #2 · review rejected"));
+  assert.ok(text.includes("[x] deliver  [ ] verify (1/2; #2 missing)  [!] review (rejected)  [x] qa"));
   assert.ok(text.includes(
-    "kei/second · verification #1 stale (snapshot changed) · verification #2 failed · audit applicability pending (recorded satisfied)",
+    "[x] deliver  [!] verify (#2 failed; #1 stale: snapshot changed)  [?] audit (pending: satisfied)",
   ));
-  assert.ok(text.includes("kei/third · awaiting verification"));
-  assert.equal(text.includes("kei/third · awaiting verification #1"), false);
-  assert.ok(text.includes("kei/fourth · awaiting verification sha256:aaaaaaa"));
+  assert.match(text, /^  ⧗  Singleton\n {5}\[x\] deliver  \[ \] verify\n {5}kei\/third$/mu);
+  assert.match(text, /^  ⧗  Fallback\n {5}\[x\] deliver  \[ \] verify \(sha256:aaaaaaa\)\n {5}kei\/fourth$/mu);
+  assert.match(text, /^  ○  Undelivered pipeline\n {5}\[ \] deliver  \[ \] review  \[ \] verify \(0\/3\)  \[ \] security\n {5}kei\/fifth$/mu);
 });
 
-test("World renders delivery age, honest undelivered liveness marks, and delivered Akuma links", () => {
+test("World renders delivery age on deliver item, flat native order, honest undelivered marks, and Akuma links", () => {
   const observedAt = "2026-01-01T12:00:00.000Z";
   const delivered = (slug: string, title: string, deliveredAt: string) => ({
     ...contractSummary({ id: contractId(`kei/${slug}`), title, delivered: true }),
@@ -237,40 +253,39 @@ test("World renders delivery age, honest undelivered liveness marks, and deliver
       rows: [
         { ...delivered("minutes", "Minutes elapsed", "2026-01-01T11:32:00.000Z"),
           akumas: [{ id: activeId, aliases: [parseAkumaAlias("@rm-perch")] }] },
-        delivered("wide", "Wide age", "2022-01-01T12:00:00.000Z"),
-        delivered("future", "Future source", "2026-01-01T12:00:30.000Z"),
         { ...contractSummary({ id: contractId("kei/undelivered"), title: "Awaiting delivery" }),
           akumas: [{ id: activeId, aliases: [parseAkumaAlias("@rm-perch")] }] },
+        delivered("wide", "Wide age", "2022-01-01T12:00:00.000Z"),
+        delivered("future", "Future source", "2026-01-01T12:00:30.000Z"),
         contractSummary({ id: contractId("kei/unknown"), title: "Unknown association" }),
       ],
     },
   };
   const text = renderKanshiText(input, { columns: 120, color: false });
-  assert.match(text, /^Delivered\s+3$/mu);
-  assert.match(text, /^Undelivered\s+2$/mu);
+  assert.ok(!text.includes("Delivered"));
+  assert.ok(!text.includes("Undelivered"));
   assert.ok(text.includes("CONTRACTS  5 · Dispatch partial"));
-  assert.match(text, /^\s*○\s+Minutes elapsed · 28m ago$/mu);
-  assert.match(text, /^\s*kei\/minutes · @rm-perch$/mu);
-  assert.match(text, /^\s*○\s+Wide age · 1461d ago$/mu);
-  assert.match(text, /^\s*○\s+Future source · now$/mu);
+  assert.ok(text.indexOf("kei/minutes") < text.indexOf("kei/undelivered"));
+  assert.ok(text.indexOf("kei/undelivered") < text.indexOf("kei/wide"), "flat list preserves native order");
+  assert.match(text, /^  ○  Minutes elapsed\n {5}\[x\] deliver \(28m ago\)\n {5}kei\/minutes · @rm-perch$/mu);
+  assert.match(text, /^  ○  Wide age\n {5}\[x\] deliver \(1461d ago\)$/mu);
+  assert.match(text, /^  ○  Future source\n {5}\[x\] deliver \(now\)$/mu);
   assert.ok(!text.includes("now ago"));
-  assert.match(text, /^\s*●\s+Awaiting delivery$/mu);
-  assert.match(text, /^\s*kei\/undelivered · @rm-perch$/mu);
-  assert.match(text, /^\s*\?\s+Unknown association$/mu);
-  assert.ok(text.includes("kei/unknown"));
+  assert.match(text, /^  ●  Awaiting delivery\n {5}\[ \] deliver\n {5}kei\/undelivered · @rm-perch$/mu);
+  assert.match(text, /^  \?  Unknown association\n {5}\[ \] deliver\n {5}kei\/unknown$/mu);
   assert.ok(text.includes("! Dispatch partial: 1 damaged leaf"));
   const lines = text.split("\n");
   for (const [title, id] of [["Minutes elapsed", "kei/minutes"], ["Awaiting delivery", "kei/undelivered"]] as const) {
     const titleLine = lines.find((line) => line.includes(title));
     assert.ok(titleLine, `title line for ${title}`);
-    const idLine = lines[lines.indexOf(titleLine) + 1];
-    assert.ok(idLine, `line below ${title}`);
-    assert.ok(idLine.includes(id), `full id below ${title}`);
+    const checkLine = lines[lines.indexOf(titleLine) + 1];
+    const idLine = lines[lines.indexOf(titleLine) + 2];
+    assert.ok(checkLine && idLine, `checklist and id below ${title}`);
+    assert.equal(checkLine.indexOf("["), titleLine.indexOf(title), "checklist aligns under title");
     assert.equal(idLine.indexOf(id), titleLine.indexOf(title), "full id aligns under title");
   }
-  const undelivered = lines.find((line) => line.includes("Awaiting delivery"));
-  assert.ok(undelivered);
-  assert.doesNotMatch(undelivered, /\b(?:\d+[smhd]|now)\b/u);
+  const undeliveredCheck = lines[lines.findIndex((line) => line.includes("Awaiting delivery")) + 1];
+  assert.equal(undeliveredCheck, "     [ ] deliver");
 
   const asleepId = parseAkumaId("aku/worker/00000002").id;
   const hungId = parseAkumaId("aku/worker/00000003").id;
@@ -288,9 +303,9 @@ test("World renders delivery age, honest undelivered liveness marks, and deliver
     akumas: { rows: [{ ...worker("00000003", contractId("kei/hung")), life: "hung", aliases: [parseAkumaAlias("@stuck")] }] },
     debts: {},
   });
-  assert.match(idleBoard, /^  ○  Asleep worker\n {5}kei\/asleep · @idle$/mu);
-  assert.match(idleBoard, /^  ○  Hung worker\n {5}kei\/hung · @stuck$/mu);
-  assert.match(idleBoard, /^  ‖  Blocked idle\n {5}kei\/blocked · needs pre$/mu);
+  assert.match(idleBoard, /^  ○  Asleep worker\n {5}\[ \] deliver\n {5}kei\/asleep · @idle$/mu);
+  assert.match(idleBoard, /^  ○  Hung worker\n {5}\[ \] deliver\n {5}kei\/hung · @stuck$/mu);
+  assert.match(idleBoard, /^  ‖  Blocked idle\n {5}\[ \] deliver\n {5}kei\/blocked · needs pre$/mu);
 
   const boundedBoard = renderKanshiText({
     kind: "world",

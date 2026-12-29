@@ -225,8 +225,8 @@ function countContractBoard(rows: readonly ContractKanshiRow[]): ContractBoardCo
     if (hasKnownContractBlocker(row)) blockedOnPrerequisites++;
     if (!row.delivered) continue;
     delivered++;
-    for (const { gate, unmet } of row.unmetGates ?? []) {
-      if (!unmet.some(({ state }) => state === "missing")) continue;
+    for (const { gate, unmet } of row.gates ?? []) {
+      if (!unmet?.some(({ state }) => state === "missing")) continue;
       if (gate === "reviewed") awaitingReview++;
       if (gate === "verified") awaitingVerification++;
     }
