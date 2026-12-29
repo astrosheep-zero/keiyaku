@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, resolve } from "node:path";
 import test from "node:test";
@@ -131,13 +131,36 @@ test("packaged stdio fixture cannot reach the launching caller's actor World", a
   const fixture = await bornLineageAkuma({ root: world, akumaName: "fixture", draw: "5678abcd", createdAt });
   const before = snapshotFiles(poisonedWorld);
   const ambientLedger = join(poisonedWorld, "inherited-ledger.sqlite");
-  const environment = isolatedTestEnvironment({
+  const squarePkg = join(root, "square-pkg");
+  const squareBin = join(root, "bin");
+  mkdirSync(join(squarePkg, "dist", "plugins", "keiyaku"), { recursive: true });
+  mkdirSync(squareBin, { recursive: true });
+  writeFileSync(join(squarePkg, "dist", "square.js"), "#!/usr/bin/env node\n");
+  writeFileSync(
+    join(squarePkg, "package.json"),
+    JSON.stringify({ name: "@astrosheep/square", version: "0.7.5", type: "module", exports: { "./keiyaku": "./dist/plugins/keiyaku/index.js" } }),
+  );
+  writeFileSync(
+    join(squarePkg, "dist", "plugins", "keiyaku", "index.js"),
+    `import { DeliveryLedger, deliveryLedgerLocation } from ${JSON.stringify(import.meta.resolve("@astrosheep/square"))};
+export default {
+  manifest: { id: "square", apiVersion: 1 },
+  activate() {
+    const location = deliveryLedgerLocation(process.env);
+    return { async waitDeferral() { const ledger = await DeliveryLedger.open({ location }); return { close: () => ledger.close() }; } };
+  },
+};
+`,
+  );
+  symlinkSync(join(squarePkg, "dist", "square.js"), join(squareBin, "square"));
+  const baseEnv = isolatedTestEnvironment({
     ...process.env,
     KEIYAKU_ACTOR_ID: poisoned.id,
     KEIYAKU_ACTOR_WORLD: poisonedWorld,
     PI_SESSION_ID: "inherited-session",
     SQUARE_DELIVERY: ambientLedger,
   }, world);
+  const environment = { ...baseEnv, PATH: [squareBin, baseEnv.PATH].filter(Boolean).join(delimiter) };
 
   for (const explicit of [false, true]) {
     const client = new Client({ name: "test", version: "1" });

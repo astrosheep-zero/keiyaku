@@ -1,5 +1,4 @@
 import type { KeiyakuPlugin, PluginContext, PluginHooks, PluginSignal, PluginWaitDeferralInput } from "@astrosheep/keiyaku/plugin";
-import squarePlugin from "@astrosheep/keiyaku-plugin-square";
 const hooks: PluginHooks = {
   "akuma.outcome-observed": (observed) => {
     observed.akumaId.toUpperCase();
@@ -36,5 +35,3 @@ const observingPlugin: KeiyakuPlugin = {
   },
 };
 void observingPlugin;
-const installedPlugin: KeiyakuPlugin = squarePlugin;
-void installedPlugin;

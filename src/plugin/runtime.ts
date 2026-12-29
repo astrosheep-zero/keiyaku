@@ -1,6 +1,6 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { isAbsolute, join, posix, relative, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { boundedDiagnostic, Settings, type SettingsEntry } from "../settings.js";
@@ -18,9 +18,11 @@ import type {
 
 const PLUGIN_ATTEMPT_TIMEOUT_MS = 5_000;
 const PLUGIN_NAMESPACE = "plugins";
-const SQUARE_PLUGIN_PACKAGE = "@astrosheep/keiyaku-plugin-square";
+const SQUARE_PACKAGE = "@astrosheep/square";
+const SQUARE_PLUGIN_EXPORT = "./keiyaku";
+const SQUARE_PLUGIN_PACKAGE = `${SQUARE_PACKAGE}/keiyaku`;
 const BUILTIN_PLUGINS: readonly SelectedPlugin[] = Object.freeze([
-  Object.freeze({ id: "square", package: SQUARE_PLUGIN_PACKAGE, config: undefined }),
+  Object.freeze({ id: "square", package: SQUARE_PLUGIN_PACKAGE, config: undefined, implicit: true }),
 ]);
 const PROCESS_RUNTIMES = new Map<WorldRoot, Promise<PluginRuntime>>();
 
@@ -46,6 +48,7 @@ type SelectedPlugin = Readonly<{
   id: string;
   package: string;
   config: unknown;
+  implicit?: boolean;
 }>;
 
 type Attempt<T> =
@@ -308,10 +311,70 @@ function sourceUrl(world: WorldRoot, packageName: string): string | null {
   return null;
 }
 
-async function importFromWorld(world: WorldRoot, packageName: string): Promise<Record<string, unknown>> {
-  if (packageName === SQUARE_PLUGIN_PACKAGE) return (await import(packageName)) as Record<string, unknown>;
-  const direct = sourceUrl(world, packageName);
-  if (direct !== null) return (await import(direct)) as Record<string, unknown>;
+type PackageRoot = Readonly<{ root: string; manifest: Record<string, unknown> }>;
+
+async function realFile(candidate: string): Promise<string | undefined> {
+  try {
+    const resolved = await realpath(candidate);
+    const info = await lstat(resolved);
+    return info.isFile() ? resolved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function findPackageOnPath(executable: string, packageName: string): Promise<PackageRoot | undefined> {
+  const extensions = process.platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
+  for (const directory of (process.env.PATH ?? "").split(delimiter)) {
+    if (directory === "") continue;
+    for (const extension of extensions) {
+      const binary = await realFile(join(directory, executable + extension));
+      if (binary === undefined) continue;
+      const pkg = await findPackageRoot(binary, packageName);
+      if (pkg !== undefined) return pkg;
+    }
+  }
+  return undefined;
+}
+
+async function readNamedPackage(directory: string, name: string): Promise<PackageRoot | undefined> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+    if (object(parsed) && parsed.name === name) return { root: directory, manifest: parsed };
+  } catch {
+    // Keep walking toward the package root.
+  }
+  return undefined;
+}
+
+async function findPackageRoot(binary: string, name: string): Promise<PackageRoot | undefined> {
+  let directory = dirname(binary);
+  for (;;) {
+    const found = await readNamedPackage(directory, name);
+    if (found !== undefined) return found;
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(binary)) {
+    const parts = name.split("/");
+    return await readNamedPackage(join(dirname(binary), "node_modules", ...parts), name);
+  }
+  return undefined;
+}
+
+function declaredExport(pkg: PackageRoot, subpath: string): string | undefined {
+  const exportsField = pkg.manifest.exports;
+  if (!object(exportsField)) return undefined;
+  const entry = exportsField[subpath];
+  if (typeof entry === "string") return join(pkg.root, entry);
+  if (!object(entry)) return undefined;
+  const target =
+    typeof entry.import === "string" ? entry.import : typeof entry.default === "string" ? entry.default : undefined;
+  return target === undefined ? undefined : join(pkg.root, target);
+}
+
+async function importWorldPackage(world: WorldRoot, packageName: string): Promise<Record<string, unknown>> {
   const parentURL = pathToFileURL(join(world, "package.json")).href;
   const request = `keiyaku-plugin:${encodeURIComponent(world)}:${encodeURIComponent(packageName)}`;
   const hooks = registerHooks({
@@ -328,13 +391,42 @@ async function importFromWorld(world: WorldRoot, packageName: string): Promise<R
   }
 }
 
+async function importSquarePlugin(world: WorldRoot, implicit: boolean): Promise<Record<string, unknown> | undefined> {
+  const pkg = await findPackageOnPath("square", SQUARE_PACKAGE);
+  if (pkg !== undefined) {
+    const entry = declaredExport(pkg, SQUARE_PLUGIN_EXPORT);
+    if (entry === undefined) {
+      const version = typeof pkg.manifest.version === "string" ? pkg.manifest.version : "unknown";
+      throw new Error(`Installed ${SQUARE_PACKAGE} ${version} does not export ${SQUARE_PLUGIN_EXPORT}`);
+    }
+    return (await import(pathToFileURL(entry).href)) as Record<string, unknown>;
+  }
+  try {
+    return await importWorldPackage(world, SQUARE_PLUGIN_PACKAGE);
+  } catch (error) {
+    if (implicit && (error as NodeJS.ErrnoException | undefined)?.code === "ERR_MODULE_NOT_FOUND") return undefined;
+    throw error;
+  }
+}
+
+async function importFromWorld(
+  world: WorldRoot,
+  selected: SelectedPlugin,
+): Promise<Record<string, unknown> | undefined> {
+  if (selected.package === SQUARE_PLUGIN_PACKAGE) return await importSquarePlugin(world, selected.implicit === true);
+  const direct = sourceUrl(world, selected.package);
+  if (direct !== null) return (await import(direct)) as Record<string, unknown>;
+  return await importWorldPackage(world, selected.package);
+}
+
 async function activate(
   selected: SelectedPlugin,
   world: WorldRoot,
   cancellation: AbortSignal,
 ): Promise<z.infer<typeof instanceSchema>> {
-  const module = await importFromWorld(world, selected.package);
+  const module = await importFromWorld(world, selected);
   cancellation.throwIfAborted();
+  if (module === undefined) return {};
   pluginSchema.parse(module.default);
   const candidate = module.default as z.infer<typeof pluginSchema>;
   if (candidate.manifest.id !== selected.id) {

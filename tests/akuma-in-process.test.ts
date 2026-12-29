@@ -76,7 +76,7 @@ async function nativeWorld(t: TestContext, path = temporaryDirectory(t, "keiyaku
     join(world, ".keiyaku", "settings.json"),
     JSON.stringify({
       plugins: {
-        square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+        square: { package: "@astrosheep/square/keiyaku", enabled: false },
         paseo: { package: "@astrosheep/keiyaku-plugin-paseo", enabled: false },
       },
     }),

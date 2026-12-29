@@ -70,7 +70,7 @@ export async function bornWorld(root: string, suffix: string, spawn: BodyLaunche
   mkdirSync(join(root, ".keiyaku"), { recursive: true });
   writeFileSync(
     join(root, ".keiyaku", "settings.json"),
-    JSON.stringify({ plugins: { square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false } } }),
+    JSON.stringify({ plugins: { square: { package: "@astrosheep/square/keiyaku", enabled: false } } }),
   );
   const allocated = await allocateAkumaDirectory({ worldRoot: world, akumaName: "claude", draw: () => suffix });
   await initializeHeart(allocated.paths);

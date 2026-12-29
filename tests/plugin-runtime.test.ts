@@ -35,7 +35,7 @@ test("frozen child identities and independent native resources surround nested a
       ].join("\n"),
     );
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const world = await World.at(value.root);
@@ -84,7 +84,7 @@ test("timed-out acquisition closes a scope that arrives later", async (context) 
       '} };',
     ].join("\n"));
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const world = await World.at(value.root);
@@ -127,7 +127,7 @@ test("pre-aborted wait acquires nothing; rejected cleanup preserves both result 
       ].join("\n"),
     );
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const world = await World.at(value.root);
@@ -176,7 +176,7 @@ test("cancellation cleans immediate and late scopes without diagnosing cooperati
       } };
     `);
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
       beta: { package: "./plugins/beta.mjs", config: { trace: output } },
       gamma: { package: "./plugins/gamma.mjs", config: { trace: output } },
@@ -224,7 +224,7 @@ test("wait cleanup has a fresh bound and cannot replace the original error", asy
       } };
     `);
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const diagnostics: string[] = [];
@@ -265,7 +265,7 @@ test("one outcome observation batch bounds concurrent attempts rather than multi
       '} };',
     ].join("\n"));
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const world = await World.at(value.root);
@@ -309,20 +309,25 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), "keiyaku-plugin-runtime-"));
   const home = join(root, "home");
   const ambientHome = join(root, "ambient-home");
+  const bin = join(root, "bin");
   const plugins = join(root, "plugins");
   const restoreSquareSessionEnvironment = isolateSquareSessionEnvironment();
-  const previousAmbientHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const previousAmbientHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PATH: process.env.PATH };
   mkdirSync(home, { recursive: true });
   mkdirSync(ambientHome, { recursive: true });
+  mkdirSync(bin, { recursive: true });
   mkdirSync(plugins, { recursive: true });
   // A runtime without explicit Settings reads the process home, which Node
   // resolves from HOME on POSIX and USERPROFILE on Windows. Point both inside
   // the fixture so the developer's real user settings never select plugins here.
+  // Also isolate PATH so an ambient installed square binary never leaks in.
   process.env.HOME = ambientHome;
   process.env.USERPROFILE = ambientHome;
+  process.env.PATH = bin;
   return {
     root,
     home,
+    bin,
     plugins,
     close: () => {
       restoreEnvironmentValues(previousAmbientHome);
@@ -550,7 +555,7 @@ test("original plugin, instance, signals and resource receivers survive validati
       export default plugin;
     `);
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const diagnostics: string[] = [];
@@ -751,7 +756,7 @@ test("a stalled import leaves healthy delivery independent and cannot activate a
       ].join("\n"),
     );
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       blocked: { package: "./plugins/blocked.mjs", config: { trace: output } },
       ready: { package: "./plugins/ready.mjs", config: { trace: output } },
     });
@@ -805,7 +810,7 @@ test("eligibility and handler delivery spend one shared emission lifetime", asyn
       } };
     `);
     writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+      square: { package: "@astrosheep/square/keiyaku", enabled: false },
       alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
     });
     const advance = deadlineClock(context);
@@ -1009,7 +1014,7 @@ test("completed plugin emissions leave no timeout keeping their process alive", 
     ].join("\n"),
   );
   writeProjectPlugins(value.root, {
-    square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+    square: { package: "@astrosheep/square/keiyaku", enabled: false },
     completed: { package: "./plugins/completed.mjs", config: { trace: outputPath } },
   });
   const source = `
@@ -1027,4 +1032,158 @@ test("completed plugin emissions leave no timeout keeping their process alive", 
   );
   assert.deepEqual(JSON.parse(output), []);
   assert.deepEqual(trace(outputPath), ["called", "body-ended"]);
+});
+
+function installFixtureSquare(
+  root: string,
+  options: Readonly<{ binDir?: string; worldModules?: boolean; version: string; exportKeiyaku?: boolean; tag?: string }>,
+): { packageDir: string; entryFile: string } {
+  const packageDir = options.worldModules
+    ? join(root, "node_modules", "@astrosheep", "square")
+    : join(root, "installed-square", "lib", "node_modules", "@astrosheep", "square");
+  const distDir = join(packageDir, "dist", "plugins", "keiyaku");
+  mkdirSync(distDir, { recursive: true });
+  const binEntry = join(packageDir, "dist", "square.js");
+  writeFileSync(binEntry, "#!/usr/bin/env node\n");
+  const entryFile = join(distDir, "index.js");
+  const manifestExports: Record<string, unknown> = { ".": { default: "./dist/square.js" } };
+  if (options.exportKeiyaku !== false) {
+    manifestExports["./keiyaku"] = { default: "./dist/plugins/keiyaku/index.js" };
+    writeFileSync(
+      entryFile,
+      [
+        'import { appendFileSync } from "node:fs";',
+        "export default {",
+        '  manifest: { id: "square", apiVersion: 1 },',
+        "  activate() {",
+        '    return { signals: { "akuma.turn-started": (signal) => {',
+        `      if (process.env.SQUARE_TRACE_FILE) appendFileSync(process.env.SQUARE_TRACE_FILE, ${JSON.stringify(`${options.tag ?? options.version}:`)} + signal.akumaId + "\\n");`,
+        "    } } };",
+        "  },",
+        "};",
+      ].join("\n"),
+    );
+  }
+  writeFileSync(
+    join(packageDir, "package.json"),
+    JSON.stringify({ name: "@astrosheep/square", version: options.version, type: "module", exports: manifestExports }),
+  );
+  if (options.binDir !== undefined) {
+    symlinkSync(binEntry, join(options.binDir, "square"));
+  }
+  return { packageDir, entryFile };
+}
+
+test("default Square observer resolves from installed square on PATH and tracks upgrades across processes", async (context) => {
+  const value = fixture();
+  context.after(value.close);
+  const output = join(value.root, "square-trace.txt");
+  const previousTrace = process.env.SQUARE_TRACE_FILE;
+  process.env.SQUARE_TRACE_FILE = output;
+  context.after(() => restoreEnvironmentValues({ SQUARE_TRACE_FILE: previousTrace }));
+  const installed = installFixtureSquare(value.root, { binDir: value.bin, version: "0.7.5", tag: "v1" });
+  const runChild = (akumaId: string) => {
+    const script = `
+      import { pluginRuntime } from ${JSON.stringify(new URL("../src/plugin/runtime.js", import.meta.url).href)};
+      import { World } from ${JSON.stringify(new URL("../src/world.js", import.meta.url).href)};
+      const diagnostics = [];
+      const runtime = await pluginRuntime({ world: await World.at(${JSON.stringify(value.root)}), reportDiagnostic: (m) => diagnostics.push(m) });
+      await runtime.emit({ kind: "akuma.turn-started", akumaId: ${JSON.stringify(akumaId)}, turnSequence: 1 });
+      console.log(JSON.stringify(diagnostics));
+    `;
+    return JSON.parse(
+      execFileSync(
+        process.execPath,
+        [...(import.meta.url.endsWith(".js") ? [] : ["--import", import.meta.resolve("tsx")]), "--input-type=module", "--eval", script],
+        { encoding: "utf8", timeout: 10_000 },
+      ),
+    ) as string[];
+  };
+  assert.deepEqual(runChild("aku/first"), []);
+  writeFileSync(
+    installed.entryFile,
+    [
+      'import { appendFileSync } from "node:fs";',
+      "export default {",
+      '  manifest: { id: "square", apiVersion: 1 },',
+      "  activate() {",
+      '    return { signals: { "akuma.turn-started": (signal) => {',
+      '      if (process.env.SQUARE_TRACE_FILE) appendFileSync(process.env.SQUARE_TRACE_FILE, "v2:" + signal.akumaId + "\\n");',
+      "    } } };",
+      "  },",
+      "};",
+    ].join("\n"),
+  );
+  assert.deepEqual(runChild("aku/second"), []);
+  assert.deepEqual(trace(output), ["v1:aku/first", "v2:aku/second"]);
+});
+
+test("outdated installed square on PATH lacking ./keiyaku reports one diagnostic without blocking other observers", async (context) => {
+  const value = fixture();
+  context.after(value.close);
+  const output = join(value.root, "trace.txt");
+  installFixtureSquare(value.root, { binDir: value.bin, version: "0.7.4", exportKeiyaku: false });
+  writeOutcomePlugin(value.root);
+  writeProjectPlugins(value.root, { alpha: { package: "./plugins/alpha.mjs", config: { trace: output } } });
+  const diagnostics: string[] = [];
+  const runtime = await pluginRuntime({
+    world: await World.at(value.root),
+    settings: await Settings.load({ cwd: value.root, home: value.home }),
+    reportDiagnostic: (message) => {
+      diagnostics.push(message);
+    },
+  });
+  await runtime.emit({ kind: "akuma.turn-started", akumaId: "aku/test", turnSequence: 1 });
+  assert.equal(diagnostics.length, 1);
+  assert.match(diagnostics[0] ?? "", /plugin square activation:.*@astrosheep\/square 0\.7\.4 does not export \.\/keiyaku/u);
+  assert.deepEqual(trace(output), ["activate", "signal:aku/test"]);
+});
+
+test("absent Square stays silent by default, diagnoses when explicitly selected, and resolves from World when off PATH", async (context) => {
+  const implicitCase = fixture();
+  context.after(implicitCase.close);
+  const implicitDiagnostics: string[] = [];
+  const implicitRuntime = await pluginRuntime({
+    world: await World.at(implicitCase.root),
+    settings: await Settings.load({ cwd: implicitCase.root, home: implicitCase.home }),
+    reportDiagnostic: (message) => {
+      implicitDiagnostics.push(message);
+    },
+  });
+  await implicitRuntime.emit({ kind: "akuma.turn-started", akumaId: "aku/silent", turnSequence: 1 });
+  assert.deepEqual(implicitDiagnostics, []);
+
+  const explicitCase = fixture();
+  context.after(explicitCase.close);
+  writeProjectPlugins(explicitCase.root, { square: { package: "@astrosheep/square/keiyaku" } });
+  const explicitDiagnostics: string[] = [];
+  const explicitRuntime = await pluginRuntime({
+    world: await World.at(explicitCase.root),
+    settings: await Settings.load({ cwd: explicitCase.root, home: explicitCase.home }),
+    reportDiagnostic: (message) => {
+      explicitDiagnostics.push(message);
+    },
+  });
+  await explicitRuntime.emit({ kind: "akuma.turn-started", akumaId: "aku/explicit", turnSequence: 1 });
+  assert.equal(explicitDiagnostics.length, 1);
+  assert.match(explicitDiagnostics[0] ?? "", /plugin square activation:.*@astrosheep\/square/u);
+
+  const worldCase = fixture();
+  context.after(worldCase.close);
+  const output = join(worldCase.root, "world-square.txt");
+  const previousTrace = process.env.SQUARE_TRACE_FILE;
+  process.env.SQUARE_TRACE_FILE = output;
+  context.after(() => restoreEnvironmentValues({ SQUARE_TRACE_FILE: previousTrace }));
+  installFixtureSquare(worldCase.root, { worldModules: true, version: "0.7.5", tag: "world" });
+  const worldDiagnostics: string[] = [];
+  const worldRuntime = await pluginRuntime({
+    world: await World.at(worldCase.root),
+    settings: await Settings.load({ cwd: worldCase.root, home: worldCase.home }),
+    reportDiagnostic: (message) => {
+      worldDiagnostics.push(message);
+    },
+  });
+  await worldRuntime.emit({ kind: "akuma.turn-started", akumaId: "aku/from-world", turnSequence: 1 });
+  assert.deepEqual(worldDiagnostics, []);
+  assert.deepEqual(trace(output), ["world:aku/from-world"]);
 });

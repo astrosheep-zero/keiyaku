@@ -203,6 +203,7 @@ export const capabilityPolicy = {
         "cli/**",
         "mcp/index.ts",
         "pi/index.ts",
+        "plugin/runtime.ts",
         "git/**",
         "runtime/proc/**",
         "scripts/**",

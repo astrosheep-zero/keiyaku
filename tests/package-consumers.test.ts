@@ -21,17 +21,11 @@ function externalConsumer(context: TestContext): string {
 test("built package supports native products, plugin and Pi registration consumers", (context) => {
   const directory = externalConsumer(context);
   mkdirSync(join(directory, "node_modules", "@types"), { recursive: true });
-  symlinkSync(
-    join(root, "plugins", "square"),
-    join(directory, "node_modules", "@astrosheep", "keiyaku-plugin-square"),
-    "dir",
-  );
   symlinkSync(dirname(nodeRequire.resolve("@types/node/package.json")), join(directory, "node_modules", "@types", "node"), "dir");
   symlinkSync(dirname(nodeRequire.resolve("undici-types/package.json")), join(directory, "node_modules", "undici-types"), "dir");
   const installedModules = dirname(dirname(nodeRequire.resolve("zod/package.json")));
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
-    if (name === "@astrosheep/keiyaku-plugin-square") continue;
     const slot = join(directory, "node_modules", name);
     mkdirSync(dirname(slot), { recursive: true });
     symlinkSync(join(installedModules, name), slot, "dir");
@@ -135,7 +129,6 @@ void [word, arbitraryGate, category];
         'const missingWait = await Keis.of(repo).wait({ contracts: ["kei/missing"], timeoutMs: 0 });',
         'assert.equal(missingWait.kind, "contract");',
         'assert.equal(missingWait.reason, "missing");',
-        'import plugin from "@astrosheep/keiyaku-plugin-square";',
         "assert.throws(() => Reflect.construct(Kei, []), TypeError);",
         'assert.equal(typeof Kei.prototype.previewDelivery, "function");',
         'assert.equal("audit" in Kei.prototype, false);',
@@ -167,8 +160,6 @@ void [word, arbitraryGate, category];
         'assert.equal((await Settings.load()).scopes.project.kind, "absent");',
         'assert.equal(typeof nuke, "function");',
         'assert.equal("Delivery" in root, false);',
-        'assert.equal(plugin.manifest.id, "square");',
-        'assert.equal(typeof plugin.activate, "function");',
         'const pi = await import("@astrosheep/keiyaku/pi");',
         'assert.deepEqual(Object.keys(pi), ["registerKeiyakuExtension", "registerKeiyakuTools"]);',
         'assert.equal("registerKeiyakuTools" in root, false);',
@@ -182,7 +173,6 @@ void [word, arbitraryGate, category];
         'for (const name of ["gatesFrom", "requireBranchesToBeUpToDateFrom", "worktreeHooksFrom", "composeContractLibrary", "captureLocalContractComposition", "createKeiHandle", "classifyVerb", "renderVerb", "describeModelTools"]) {',
         "  assert.equal(name in root, false, name);",
         "}",
-        'assert.ok(require.resolve("@astrosheep/keiyaku-plugin-square").endsWith("index.js"));',
       ].join("\n"),
     ],
     { cwd: directory, encoding: "utf8" },
@@ -190,10 +180,12 @@ void [word, arbitraryGate, category];
   assert.equal(loaded.status, 0, loaded.stderr);
 });
 
-test("core installation does not require the separately installed Paseo observer", () => {
+test("core installation does not require the separately installed Paseo or Square observers", () => {
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const locked = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")).packages[""];
   for (const entry of [manifest, locked]) {
+    assert.equal(entry.dependencies["@astrosheep/keiyaku-plugin-square"], undefined);
+    assert.equal(entry.optionalDependencies?.["@astrosheep/keiyaku-plugin-square"], undefined);
     assert.equal(entry.dependencies["@astrosheep/keiyaku-plugin-paseo"], undefined);
     assert.equal(entry.optionalDependencies?.["@astrosheep/keiyaku-plugin-paseo"], undefined);
     assert.equal(entry.dependencies["@getpaseo/server"], undefined);

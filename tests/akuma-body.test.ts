@@ -56,7 +56,7 @@ function bodyTestDirectory(prefix: string): string {
   mkdirSync(join(root, ".keiyaku"), { recursive: true });
   writeFileSync(
     join(root, ".keiyaku", "settings.json"),
-    JSON.stringify({ plugins: { square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false } } }),
+    JSON.stringify({ plugins: { square: { package: "@astrosheep/square/keiyaku", enabled: false } } }),
   );
   return root;
 }
@@ -106,7 +106,7 @@ function configureTurnOutcomePlugins(root: string): void {
     join(root, ".keiyaku", "settings.json"),
     JSON.stringify({
       plugins: {
-        square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+        square: { package: "@astrosheep/square/keiyaku", enabled: false },
         broken: { package: "./plugins/broken.mjs" },
         observer: { package: "./plugins/observer.mjs" },
       },
@@ -143,7 +143,7 @@ function configureBodyEndPlugins(root: string): void {
     join(root, ".keiyaku", "settings.json"),
     JSON.stringify({
       plugins: {
-        square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+        square: { package: "@astrosheep/square/keiyaku", enabled: false },
         "body-observer": { package: "./plugins/body-observer.mjs" },
       },
     }),

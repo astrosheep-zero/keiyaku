@@ -22,7 +22,7 @@ test("native permission waits reach public status, clear on reply, and end with 
   const root = temporaryDirectory(t, "keiyaku-permission-status-");
   mkdirSync(join(root, ".keiyaku"), { recursive: true });
   writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({
-    plugins: { square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false } },
+    plugins: { square: { package: "@astrosheep/square/keiyaku", enabled: false } },
   }));
   const world = await World.at(root);
   const allocated = await allocatedHeart(root, "opencode", "99840001");

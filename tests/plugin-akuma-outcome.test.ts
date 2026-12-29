@@ -3,8 +3,9 @@ import { akumasWithLauncher } from "../src/library/akumas.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { DeliveryLedger, deliveryKeyPrefix, harnessOwner } from "@astrosheep/square";
-import squarePlugin from "../plugins/square/index.js";
+import type { KeiyakuPlugin } from "../src/plugin/public.js";
 import test, { type TestContext } from "node:test";
 import { Akumas, World, type AkumaTellResult, type WorldRoot } from "../src/index.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
@@ -49,7 +50,10 @@ function recordingPlugin(world: WorldRoot, fail = false) {
   writeFileSync(
     join(world, ".keiyaku", "settings.json"),
     JSON.stringify({
-      plugins: { record: { package: "./plugins/record.mjs", config: { output } } },
+      plugins: {
+        square: { package: "@astrosheep/square/keiyaku", enabled: false },
+        record: { package: "./plugins/record.mjs", config: { output } },
+      },
     }),
   );
   return {
@@ -471,15 +475,66 @@ async function squareObserver(t: TestContext, world: WorldRoot, additional: read
     await ledger.close();
   });
   mkdirSync(join(world, "plugins"), { recursive: true });
+  const squareModule = import.meta.resolve("@astrosheep/square");
+  const observerFile = join(world, "plugins", "square.mjs");
   writeFileSync(
-    join(world, "plugins", "square.mjs"),
-    `export { default } from ${JSON.stringify(new URL("../plugins/square/index.js", import.meta.url).href)};`,
+    observerFile,
+    `
+    import { DeliveryLedger, deliveryLedgerLocation, harnessOwner, requireOwner } from ${JSON.stringify(squareModule)};
+    const localOwner = (env) => env.KEIYAKU_INITIATOR?.trim() ? requireOwner(env.KEIYAKU_INITIATOR.trim())
+      : env.PI_SESSION_ID?.trim() ? harnessOwner({ channel: "pi", session: env.PI_SESSION_ID.trim() }) : undefined;
+    export default {
+      manifest: { id: "square", apiVersion: 1 },
+      activate() {
+        const env = { ...process.env };
+        const location = deliveryLedgerLocation(env);
+        const post = async (akumaId, kind, seq, text, audience) => {
+          if (!audience?.length) return;
+          const ledger = await DeliveryLedger.open({ location });
+          try {
+            for (const recipient of audience) {
+              await ledger.post({ owner: requireOwner(recipient), key: ["keiyaku", akumaId, kind, String(seq)], text: \`\${text}\\n\${kind}/\${seq}\` });
+            }
+          } finally { await ledger.close(); }
+        };
+        return {
+          async waitDeferral(input) {
+            const owner = localOwner(env);
+            if (!owner || input.akumaIds.length === 0) return undefined;
+            const ledger = await DeliveryLedger.open({ location });
+            const ids = [];
+            for (const id of [...new Set(input.akumaIds)]) {
+              ids.push((await ledger.suppress({ owner, key: ["keiyaku", id, "turn"], scope: "prefix", expiresAt: Date.now() + 60_000 })).id);
+            }
+            return { async close() {
+              try { for (const id of ids) await ledger.releaseSuppression({ owner, id }); }
+              finally { await ledger.close(); }
+            } };
+          },
+          signals: {
+            "akuma.reported": (s) => post(s.akumaId, "report", s.reportSequence, s.text, s.audience),
+            "akuma.turn-outcome": (s) => post(s.akumaId, "turn", s.turnSequence, s.outcome.kind === "answered" ? s.outcome.text : s.outcome.kind, s.audience),
+            "akuma.body-ended": (s) => (s.end === "exited" || s.end === "put-down") ? undefined : post(s.akumaId, "body", s.bodySequence, \`interrupted\\n\${s.end}\`, s.audience),
+            "akuma.outcome-observed": async (s) => {
+              if (!/^turn\\/[1-9]\\d*$/u.test(s.historyId)) return;
+              const owner = s.observer === undefined ? localOwner(env) : requireOwner(s.observer);
+              if (!owner) return;
+              const ledger = await DeliveryLedger.open({ location });
+              try { await ledger.suppress({ owner, key: ["keiyaku", s.akumaId, "turn", s.historyId.slice(5)], scope: "exact" }); }
+              finally { await ledger.close(); }
+            },
+          },
+        };
+      },
+    };
+  `,
   );
   writeFileSync(
     join(world, ".keiyaku", "settings.json"),
     JSON.stringify({ plugins: { square: { package: "./plugins/square.mjs" } } }),
   );
-  const plugin = await squarePlugin.activate({ world, config: undefined, writablePath: () => join(world, ".square") });
+  const loaded = (await import(pathToFileURL(observerFile).href)) as { default: KeiyakuPlugin };
+  const plugin = await loaded.default.activate({ world, config: undefined, writablePath: () => join(world, ".square") });
   return {
     owner,
     plugin,

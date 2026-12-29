@@ -49,19 +49,23 @@ another process produced it, and it supplies neither a continuation channel nor
 cross-process instance identity.
 
 Settings remains the sole owner of configuration scope, shadowing, provenance,
-and read failure. When the `plugins` namespace is absent, the shipped Square
-observer is selected by default. A present namespace is an explicit plugin set;
-its named Square entry may enable, replace, or disable that observer. Settings
-never loads code. A producing process observes its World Settings once after
-dependency-light help selection and keeps that selection and its activated
-instances for the rest of the process. A later process may
-ordinarily observe a different configuration or installed package byte. Runtime
-loading neither acquires packages nor discovers optional plugins by scanning
-dependencies or process directories. Apart from the shipped default Square
-observer, observers are installed independently of the core package and resolve
-from the caller's World. An optional observer is not a core installation
-prerequisite; an explicitly selected but missing package is an activation
-diagnostic, not a product failure.
+and read failure. When the `plugins` namespace is absent, the default Square
+observer is selected automatically. A present namespace is an explicit plugin
+set; its named Square entry may enable, replace, or disable that observer.
+Settings never loads code. A producing process observes its World Settings once
+after dependency-light help selection and keeps that selection and its activated
+instances for the rest of the process. A later process may ordinarily observe a
+different configuration or installed package byte. Runtime loading neither
+acquires packages nor discovers arbitrary plugins by scanning dependencies or
+process directories. Observers are installed independently of the core package.
+The default Square observer is owned by the installed Square package rather than
+bundled inside core: Keiyaku resolves it from the host's installed Square
+package before falling back to the caller's World, so upgrading Square updates
+the observer atomically on the next process without a Keiyaku release. An
+optional observer is not a core installation prerequisite: an absent default
+Square installation stays silent, whereas an explicitly selected missing package
+or an installed Square lacking the observer entry is an activation diagnostic,
+not a product failure.
 
 Plugin identity is declared by the activated package and must equal the exact
 selected name, which is unique within a process's World selection. Selected
@@ -99,7 +103,7 @@ refreshes still skip already-archived mirrors. Recovery checks for an existing
 local live session before reloading and never submits input or creates a
 duplicate.
 
-The shipped Square observer posts finished notification cards directly to the
+The Square observer posts finished notification cards directly to the
 host delivery ledger. It owns no Square participant, notification artifact,
 session attachment, or route for these notices. Existing World artifacts are
 unrelated custody and are never read, migrated, rewritten, or deleted by this

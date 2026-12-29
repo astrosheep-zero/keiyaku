@@ -18,8 +18,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { waitForFixtureFile as waitForFile } from "./support/process.js";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import type { AkumaCaller } from "../src/akuma/caller.js";
@@ -71,12 +70,10 @@ function configureDeferredBodyEndPlugin(root: string): DeferredBodyEnd {
   const turnStarted = join(root, "turn-outcome-started");
   const turnRelease = join(root, "turn-outcome-release");
   const turnSettled = join(root, "turn-outcome-settled");
-  const ledger = join(root, "square-ledger", "delivery.sqlite");
   mkdirSync(plugins, { recursive: true });
   writeFileSync(
     join(plugins, "square-wrapper.mjs"),
     [
-      `import square from ${JSON.stringify(pathToFileURL(resolve(process.cwd(), "plugins/square/index.js")).href)};`,
       'import { appendFileSync, existsSync } from "node:fs";',
       "async function waitForRelease(path) {",
       "  if (existsSync(path)) return;",
@@ -87,17 +84,9 @@ function configureDeferredBodyEndPlugin(root: string): DeferredBodyEnd {
       "  }",
       "}",
       "export default {",
-      '  manifest: { id: "square", apiVersion: 1, writablePaths: [{ name: "square", path: ".square" }] },',
-      "  async activate(context) {",
-      "    const previous = process.env.SQUARE_DELIVERY;",
-      "    process.env.SQUARE_DELIVERY = context.config.ledger;",
-      "    let actual;",
-      "    try { actual = await square.activate(context); } finally {",
-      "      if (previous === undefined) delete process.env.SQUARE_DELIVERY; else process.env.SQUARE_DELIVERY = previous;",
-      "    }",
-      '    const handler = actual.signals?.["akuma.turn-outcome"];',
-      '    if (handler === undefined) throw new Error("Square plugin has no turn-outcome handler");',
-      '    return { signals: { ...(actual.signals ?? {}), "akuma.turn-outcome": async (signal) => { appendFileSync(context.config.turnStarted, "turn-outcome\\n"); await waitForRelease(context.config.turnRelease); try { await handler(signal); } finally { appendFileSync(context.config.turnSettled, "turn-outcome\\n"); } } } };',
+      '  manifest: { id: "square", apiVersion: 1 },',
+      "  activate(context) {",
+      '    return { signals: { "akuma.turn-outcome": async () => { appendFileSync(context.config.turnStarted, "turn-outcome\\n"); await waitForRelease(context.config.turnRelease); appendFileSync(context.config.turnSettled, "turn-outcome\\n"); } } };',
       "  },",
       "};",
     ].join("\n"),
@@ -131,7 +120,6 @@ function configureDeferredBodyEndPlugin(root: string): DeferredBodyEnd {
             turnStarted,
             turnRelease,
             turnSettled,
-            ledger,
           },
         },
         deferred: { package: "./plugins/deferred.mjs", config: { started, release, settled } },

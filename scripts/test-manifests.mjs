@@ -145,7 +145,6 @@ export const INTEGRATION_TEST_FILES = [
   "tests/pi-virtual-model.test.ts",
   "tests/plugin-akuma-outcome.test.ts",
   "tests/plugin-runtime.test.ts",
-  "tests/plugin-square.test.ts",
   "tests/private-state-seat.test.ts",
   "tests/protocol-attempt-classification.test.ts",
   "tests/protocol-bind-observe.test.ts",

@@ -310,6 +310,10 @@ test("plain Tell preserves its admission while caller cancellation releases the 
   const reason = new Error("cancel pending wake");
   let polls = 0;
   let released = false;
+  let markPolling!: () => void;
+  const polling = new Promise<void>((resolve) => {
+    markPolling = resolve;
+  });
   const runtime: TellWakeRuntime = {
     async spawn() {
       return {
@@ -322,6 +326,7 @@ test("plain Tell preserves its admission while caller cancellation releases the 
     },
     async schedule(milliseconds, signal) {
       polls += 1;
+      markPolling();
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(resolve, milliseconds);
         signal.addEventListener(
@@ -343,7 +348,10 @@ test("plain Tell preserves its admission while caller cancellation releases the 
       runtime,
       { signal: controller.signal },
     );
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    await Promise.race([
+      polling,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("wake polling did not start")), 2_000)),
+    ]);
     assert.ok(polls > 0, "wake polling must have started before cancellation");
     controller.abort(reason);
     await assert.rejects(pending, (error: unknown) => error === reason);

@@ -191,7 +191,7 @@ test(
       join(world, ".keiyaku", "settings.json"),
       JSON.stringify({
         plugins: {
-          square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+          square: { package: "@astrosheep/square/keiyaku", enabled: false },
           tell: { package: "./plugins/tell.mjs" },
         },
       }),
@@ -248,7 +248,7 @@ for (const route of ["wait", "idle"] as const) {
       join(world, ".keiyaku", "settings.json"),
       JSON.stringify({
         plugins: {
-          square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+          square: { package: "@astrosheep/square/keiyaku", enabled: false },
           wait: { package: "./plugins/wait.mjs" },
         },
       }),

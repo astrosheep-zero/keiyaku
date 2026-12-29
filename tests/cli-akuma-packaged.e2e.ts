@@ -116,7 +116,7 @@ function observingWorld(): Readonly<{ root: string; world: string; env: NodeJS.P
     join(world, ".keiyaku", "settings.json"),
     `${JSON.stringify(
       {
-        plugins: { square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false } },
+        plugins: { square: { package: "@astrosheep/square/keiyaku", enabled: false } },
         providers: {
           "fake-notes": acpRecipe(agent, "notes"),
           "fake-holding": acpRecipe(agent, "holding"),

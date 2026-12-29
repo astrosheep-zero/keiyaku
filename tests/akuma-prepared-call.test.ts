@@ -136,27 +136,45 @@ test(
         .filter(Boolean)
         .map((line) => JSON.parse(line));
     mkdirSync(join(world, "plugins"), { recursive: true });
+    const squareModule = import.meta.resolve("@astrosheep/square");
     writeFileSync(
       join(world, "plugins", "call.mjs"),
       `
       import { appendFileSync } from "node:fs";
-      import squarePlugin from ${JSON.stringify(new URL("../plugins/square/index.js", import.meta.url).href)};
-      export default { manifest: { ...squarePlugin.manifest, id: "call" }, async activate(context) {
-        const actual = await squarePlugin.activate(context);
+      import { DeliveryLedger, deliveryLedgerLocation, harnessOwner, requireOwner } from ${JSON.stringify(squareModule)};
+      export default { manifest: { id: "call", apiVersion: 1 }, activate() {
+        const location = deliveryLedgerLocation(process.env);
+        const owner = harnessOwner({ channel: "pi", session: process.env.PI_SESSION_ID });
         const record = value => appendFileSync(${JSON.stringify(output)}, JSON.stringify(value) + "\\n");
         return {
-          async waitDeferral(input, signal) {
-            const resource = await actual.waitDeferral(input, signal);
+          async waitDeferral(input) {
+            const ledger = await DeliveryLedger.open({ location });
+            const ids = [];
+            for (const id of input.akumaIds) {
+              ids.push((await ledger.suppress({ owner, key: ["keiyaku", id, "turn"], scope: "prefix", expiresAt: Date.now() + 60_000 })).id);
+            }
             record(["acquire", input]);
-            return { async close(signal) { await resource?.close(signal); record(["close"]); } };
+            return { async close() {
+              try { for (const id of ids) await ledger.releaseSuppression({ owner, id }); }
+              finally { await ledger.close(); record(["close"]); }
+            } };
           },
           signals: {
             "akuma.turn-outcome": async signal => {
-              await actual.signals["akuma.turn-outcome"](signal);
+              const ledger = await DeliveryLedger.open({ location });
+              try {
+                for (const recipient of signal.audience ?? []) {
+                  await ledger.post({ owner: requireOwner(recipient), key: ["keiyaku", signal.akumaId, "turn", String(signal.turnSequence)], text: signal.outcome.kind === "answered" ? signal.outcome.text : signal.outcome.kind });
+                }
+              } finally { await ledger.close(); }
               record(["produced", signal.akumaId, signal.turnSequence]);
             },
             "akuma.outcome-observed": async signal => {
-              await actual.signals["akuma.outcome-observed"](signal);
+              if (!/^turn\\/[1-9]\\d*$/u.test(signal.historyId)) return;
+              const ledger = await DeliveryLedger.open({ location });
+              try {
+                await ledger.suppress({ owner: signal.observer ? requireOwner(signal.observer) : owner, key: ["keiyaku", signal.akumaId, "turn", signal.historyId.slice(5)], scope: "exact" });
+              } finally { await ledger.close(); }
               record(["observe", signal.akumaId, signal.historyId]);
             }
           }
@@ -171,7 +189,7 @@ test(
       JSON.stringify({
         providers: { fixture: { kind: "claude-agent-sdk" } },
         plugins: {
-          square: { package: "@astrosheep/keiyaku-plugin-square", enabled: false },
+          square: { package: "@astrosheep/square/keiyaku", enabled: false },
           call: { package: "./plugins/call.mjs" },
         },
       }),
