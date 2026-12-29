@@ -2501,6 +2501,92 @@ test("Codex MCP argument previews come from the invocation, not the result", asy
   ]);
 });
 
+test("Codex hook diagnostics keep the observed cause and coalesce identical repeats per turn", async () => {
+  const events = new AgentEventChannel();
+  const state: CodexTurnState = { settled: false, tools: new ToolObservations((event) => events.emit(event)) };
+  const hook = (run: Record<string, unknown>) =>
+    codexNotificationResult({ method: "hook/completed", params: { threadId: "t1", turnId: "u1", run } }, state, events);
+  const squareSource = "/plugins/square/hooks.json";
+  const notesoupSource = "/plugins/notesoup/hooks.json";
+
+  hook({
+    eventName: "sessionStart",
+    sourcePath: notesoupSource,
+    status: "failed",
+    statusMessage: "notesoup: reading notes",
+    entries: [{ kind: "error", text: "plugin contents changed; hook approval required" }],
+  });
+  for (const eventName of ["sessionStart", "userPromptSubmit", "postToolUse", "postToolUse"]) {
+    hook({
+      eventName,
+      sourcePath: squareSource,
+      status: "failed",
+      statusMessage: "Square",
+      entries: [{ kind: "error", text: "plugin contents changed; hook approval required" }],
+    });
+  }
+  hook({
+    eventName: "postToolUse",
+    sourcePath: squareSource,
+    status: "failed",
+    statusMessage: "Square",
+    entries: [{ kind: "warning", text: "slow" }, { kind: "error", text: "timed out" }],
+  });
+  hook({
+    eventName: "userPromptSubmit",
+    sourcePath: "/plugins/policy/hooks.json",
+    status: "blocked",
+    statusMessage: "Policy",
+    entries: [{ kind: "feedback", text: "ticket required" }],
+  });
+  hook({
+    eventName: "postToolUse",
+    sourcePath: "/plugins/bare/hooks.json",
+    status: "failed",
+    statusMessage: "Bare",
+    entries: [],
+  });
+  hook({
+    eventName: "postToolUse",
+    sourcePath: "/plugins/same/hooks.json",
+    status: "failed",
+    statusMessage: "hook rejected",
+    entries: [{ kind: "error", text: "hook rejected" }],
+  });
+  hook({
+    eventName: "postToolUse",
+    sourcePath: "/plugins/prefixed/hooks.json",
+    status: "failed",
+    statusMessage: "Square",
+    entries: [{ kind: "error", text: "Square: already prefixed" }],
+  });
+  hook({
+    eventName: "postToolUse",
+    sourcePath: "/plugins/warn/hooks.json",
+    status: "completed",
+    statusMessage: "Lint",
+    entries: [{ kind: "warning", text: "deprecated option" }],
+  });
+  hook({
+    eventName: "postToolUse",
+    sourcePath: "/plugins/ok/hooks.json",
+    status: "completed",
+    statusMessage: "Square",
+    entries: [{ kind: "context", text: "ok" }, { kind: "feedback", text: "info" }, { kind: "warning", text: "   " }],
+  });
+
+  assert.deepEqual(await drainChannel(events), [
+    { type: "note", text: "notesoup: reading notes: plugin contents changed; hook approval required" },
+    { type: "note", text: "Square: plugin contents changed; hook approval required" },
+    { type: "note", text: "Square: timed out" },
+    { type: "note", text: "Policy: ticket required" },
+    { type: "note", text: "Bare: postToolUse hook failed" },
+    { type: "note", text: "hook rejected" },
+    { type: "note", text: "Square: already prefixed" },
+    { type: "note", text: "Lint: deprecated option" },
+  ]);
+});
+
 test("OpenCode v2 records only producer-verified completed file patches", () => {
   const state = createEventState("session-1");
   const events: AgentEvent[] = [];

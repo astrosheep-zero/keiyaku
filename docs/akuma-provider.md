@@ -187,10 +187,13 @@ native dialect adaptation and capability meaning.
 Narration preserves complete assistant messages, supported bounded thought
 observations, observed tool execution and results, compaction, and actual
 execution, extension, and hook diagnostics. Completed compaction has one concise
-note; failures retain the observed cause. A retryable diagnostic does not itself
-fail a Turn. Raw payloads, token deltas, usage telemetry, administrative notices,
-plan prose, task status, retry progress prose, and unsupported kinds or content
-are silent. Silence neither leaks unsupported payloads nor infers an outcome.
+note; failures retain the observed cause rather than replacing it with a hook
+title, and repeated identical hook diagnostics from the same source within a
+Turn are coalesced so per-tool hook failures do not flood narration. A retryable
+diagnostic does not itself fail a Turn. Raw payloads, token deltas, usage
+telemetry, administrative notices, plan prose, task status, retry progress
+prose, and unsupported kinds or content are silent. Silence neither leaks
+unsupported payloads nor infers an outcome.
 Ignored traffic does not split contiguous buffered narration; native answer
 boundaries remain authoritative independently of which observations are narrated.
 

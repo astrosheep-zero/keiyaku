@@ -19,6 +19,7 @@ export type CodexTurnState = {
   error?: string;
   settled: boolean;
   tools: ToolObservations;
+  hookDiagnostics?: Set<string>;
 };
 
 function turnError(value: unknown): string | undefined {
@@ -137,18 +138,49 @@ function emitItem(
   else state.tools.start(id, observation);
 }
 
+function hookIssueText(entries: unknown, includeFeedback: boolean): string | undefined {
+  if (!Array.isArray(entries)) return undefined;
+  const items = entries.map(object);
+  const pick = (kinds: readonly string[]): string | undefined => {
+    for (const entry of items) {
+      const kind = nonblank(entry?.kind);
+      const text = nonblank(entry?.text);
+      if (kind !== undefined && text !== undefined && kinds.includes(kind)) return text;
+    }
+    return undefined;
+  };
+  return pick(["error", "stop"]) ?? pick(["warning"]) ?? (includeFeedback ? pick(["feedback"]) : undefined);
+}
+
 function hookDiagnostic(params: Readonly<Record<string, unknown>>): string | undefined {
   const run = object(params.run);
   const status = nonblank(run?.status);
-  const issue = Array.isArray(run?.entries)
-    ? run.entries.map(object).find((entry) => {
-        const kind = nonblank(entry?.kind);
-        return kind === "warning" || kind === "error" || kind === "stop";
-      })
-    : undefined;
-  const issueKind = nonblank(issue?.kind);
-  if (status !== "failed" && status !== "blocked" && status !== "stopped" && issueKind === undefined) return undefined;
-  return nonblank(run?.statusMessage) ?? nonblank(issue?.text);
+  const failed = status === "failed" || status === "blocked" || status === "stopped";
+  const cause = hookIssueText(run?.entries, failed);
+  if (!failed && cause === undefined) return undefined;
+  const label = nonblank(run?.statusMessage);
+  if (cause !== undefined) {
+    return label === undefined || label === cause || cause.startsWith(`${label}:`) ? cause : `${label}: ${cause}`;
+  }
+  const event = nonblank(run?.eventName);
+  const summary = event === undefined ? `hook ${status}` : `${event} hook ${status}`;
+  return label === undefined ? summary : `${label}: ${summary}`;
+}
+
+function emitHookDiagnostic(
+  params: Readonly<Record<string, unknown>>,
+  state: CodexTurnState,
+  events: AgentEventChannel,
+): void {
+  const diagnostic = hookDiagnostic(params);
+  if (diagnostic === undefined) return;
+  const note = noteEvent(diagnostic);
+  const source = nonblank(object(params.run)?.sourcePath) ?? "";
+  const key = `${source}\0${note.text}`;
+  const seen = (state.hookDiagnostics ??= new Set());
+  if (seen.has(key)) return;
+  seen.add(key);
+  events.emit(note);
 }
 
 function observeError(
@@ -188,11 +220,9 @@ export function codexNotificationResult(
     case "model/rerouted":
       events.emit(modelEvent(nonblank(params.toModel)));
       return undefined;
-    case "hook/completed": {
-      const diagnostic = hookDiagnostic(params);
-      if (diagnostic !== undefined) events.emit(noteEvent(diagnostic));
+    case "hook/completed":
+      emitHookDiagnostic(params, state, events);
       return undefined;
-    }
     case "thread/compacted":
       events.emit(noteEvent("Context compacted"));
       return undefined;
