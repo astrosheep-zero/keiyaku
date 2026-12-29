@@ -88,11 +88,10 @@ function workPreviewLines(awaiting: CurrentWork["awaiting"], text?: string, id?:
 }
 
 export function currentWorkLines(work: CurrentWork): readonly string[] {
-  const { awaiting, summary, outcome } = work;
+  const { awaiting, summary } = work;
   return [
     ...workPreviewLines(awaiting, summary?.text, summary?.id),
     ...(work.pending === undefined ? [] : [`pending input ${work.pending.map((item) => item.id).join(" ")}`]),
-    ...(outcome === undefined ? [] : [`${outcome.verdict} ${outcome.historyId}`]),
   ];
 }
 

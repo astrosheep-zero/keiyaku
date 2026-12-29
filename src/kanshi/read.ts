@@ -23,7 +23,7 @@ import {
   readDirectActiveDependents,
 } from "../protocol/read/status.js";
 import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settlement/holder.js";
-import { observeRecentDebtStatus } from "../debt/index.js";
+import { Debts } from "../debt/index.js";
 import type { WorldRoot } from "../world.js";
 import {
   hasKnownContractBlocker,
@@ -154,10 +154,13 @@ async function holdersAt(observation: GitReadObservation): Promise<Holders> {
 async function debtRowsAt(world: WorldRoot | null): Promise<BoardSection<DebtKanshiRow>> {
   if (world === null) return absent;
   try {
-    const recent = await observeRecentDebtStatus(world, { limit: 10 });
+    const listed = await Debts.of(world).list({ selection: "active", limit: 10 });
+    const rows = listed.rows.flatMap((row): readonly DebtKanshiRow[] =>
+      row.disposition === "ready" || row.disposition === "blocked" ? [{ ...row, disposition: row.disposition }] : [],
+    );
     return {
-      ...(recent.rows.length === 0 ? {} : { rows: recent.rows }),
-      ...(recent.hasMore ? { more: true } : {}),
+      ...(rows.length === 0 ? {} : { rows }),
+      ...(listed.more === true ? { more: true } : {}),
     };
   } catch (error) {
     return boardFailure(error);

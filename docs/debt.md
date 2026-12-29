@@ -99,9 +99,9 @@ board and diagnostic views are read-only interpretations of current Debt authori
 are bounded observations: they retain the selected rows and whether the same
 observation establishes another matching row, without becoming a traversal or
 counting interface. A successfully observed empty listing still reports its
-empty selection, without claiming any remainder. Recent package catalogue order
-remains canonical Debt activity and reads its selected Debt authority before
-projection; filesystem metadata never becomes Debt authority or a returned fact.
+empty selection, without claiming any remainder. Catalogue reads inspect Debt
+authority directly before projection; filesystem metadata never becomes Debt
+authority or a returned fact.
 A missing World, an empty board, a corrupt document, and an unavailable
 observation remain distinct outcomes. Diagnosis
 explains graph or authority problems but never repairs them merely by observing

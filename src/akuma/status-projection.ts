@@ -14,6 +14,7 @@ import {
 } from "./projection.js";
 import {
   clipActionText,
+  COMPACT_ACTION_PREVIEW_LIMIT,
   compactTimelineItem,
   oneLine,
   permissionText,
@@ -88,7 +89,8 @@ function currentAction(row: ActivityRow): CurrentWork["summary"] {
   const partial =
     ("truncated" in row && row.truncated === true) ||
     (row.kind === "tool" && row.call.kind === "other" && row.call.input?.truncated === true);
-  return { id: row.sequence, ...clipActionText(text, partial) };
+  const pathTool = row.kind === "tool" && (row.call.kind === "read" || row.call.kind === "fileChange");
+  return { id: row.sequence, ...clipActionText(text, partial, pathTool ? undefined : COMPACT_ACTION_PREVIEW_LIMIT) };
 }
 
 function belongsToTurn(row: ActivityRow, sequence: number | undefined): boolean {

@@ -127,7 +127,7 @@ caller, context, and Dispatch remain distinct; text does not repeat context
 when it matches Dispatch, or show birth time or direct origin.
 JSON retains the complete typed facts, including those omitted from text.
 
-A bounded catalogue signals its one public fact — that more rows exist —
+A standalone bounded catalogue signals its one public fact — that more rows exist —
 without adding counts, an exhaustive-mode claim, or a continuation
 instruction; the omission marker renders bounded observation, not a recovery
 route. A complete catalogue has no omission tail. Multi-line payloads sit
@@ -149,22 +149,29 @@ foregrounds overlapping outstanding conditions rather than repeating lifecycle
 labels, and counts observed membership in place. Partial coverage is explicit.
 Its marks distinguish current negative evidence, known prerequisite blockers,
 and waiting for gate evidence in that order without claiming placement. Before
-delivery the mark instead distinguishes a proved Dispatch link, proved absence,
-and unknown association. A proved link keeps its mark under partial coverage;
-partial and unavailable coverage remain distinguishable beside the rows. Delivered candidates present the elapsed age of their
+delivery the mark instead distinguishes a proved running attached Akuma,
+unknown liveness or association, known prerequisite blockers, and proved idle
+absence in that order, using the same report's Akuma observation without
+claiming liveness from Dispatch alone. A proved running link keeps its mark
+under partial coverage; partial and unavailable coverage remain distinguishable
+beside the rows. Delivered candidates present the elapsed age of their
 current recorded delivery against the report observation time, with future
 sources read as now; undelivered rows present no age. Aliases supplement full
-identities in typed results and may stand in for them in this compact view.
+identities in typed results and may stand in for them beside both delivered
+and undelivered rows in this compact view.
 Debt associations remain in the typed result and addressed presentation, not
 the Contract board text.
 
 The standalone Contract catalogue keeps its own thin projection. World Akuma
 and Debt retain native row order and catalogue aperture, sharing one
-scan-first hierarchy with World Contracts. Each World Akuma row foregrounds its
-primary alias or complete identity alongside Turn timing or lifecycle age and
-settled outcome, followed by observed work or diagnostics and remaining
-identity, association, nonempty audience, and parent context in one consistent
-order without cross-row column padding. The supplied Contract association stays
+scan-first hierarchy and observed section-row counts with World Contracts
+without claiming complete totals when bounded or partial. Each World Akuma row
+foregrounds its primary alias or complete identity alongside open Turn timing
+or lifecycle age and settled outcome, followed by open-Turn observed work,
+pending input, or diagnostics without repeating an earlier Turn's settled
+outcome or stale speech under a non-open row, and remaining identity,
+association, nonempty audience, and parent context in one consistent order
+without cross-row column padding. The supplied Contract association stays
 visible even for links outside the active Contract section. Standalone Akuma
 roster presentation is unchanged.
 Availability and bounded omissions remain visible independently. Alias failure is stated once

@@ -9,13 +9,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { deferred as promiseBarrier } from "./support/process.js";
 import { debtAuthorityFile, debtDocument, writeDebtAuthority } from "./support/debt.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
-import { Debts, observeRecentDebtStatus } from "../src/debt/index.js";
+import { Debts } from "../src/debt/index.js";
 import { nukeDebt } from "../src/debt/operations.js";
 import { type DebtId } from "../src/debt/identity.js";
 import { readBoard } from "../src/debt/store.js";
 import { World } from "../src/world.js";
 
-test("recent Debt catalogues exclude terminal work before bounding and judge its released prerequisites", async (t) => {
+test("active Debt catalogues exclude terminal work before bounding, sort by priority, and judge released prerequisites", async (t) => {
   const root = await world();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const document of [
@@ -24,23 +24,32 @@ test("recent Debt catalogues exclude terminal work before bounding and judge its
     debtDocument({
       id: "debt/blocked",
       title: "Blocked",
+      priority: 2,
       needs: ["debt/missing"],
       updatedAt: "2026-08-18T00:00:00.000Z",
     }),
-    debtDocument({ id: "debt/ready", title: "Ready", needs: ["debt/done", "debt/drop"] }),
+    debtDocument({
+      id: "debt/ready",
+      title: "Ready",
+      priority: 0,
+      needs: ["debt/done", "debt/drop"],
+      createdAt: "2026-08-10T00:00:00.000Z",
+      updatedAt: "2026-08-10T00:00:00.000Z",
+    }),
   ])
     writeDebtAuthority(root, document);
 
-  assert.deepEqual(await observeRecentDebtStatus(root, { limit: 1 }), {
-    rows: [{ id: "debt/blocked", title: "Blocked", priority: 2, disposition: "blocked" }],
-    hasMore: true,
+  assert.deepEqual(await Debts.of(root).list({ limit: 1 }), {
+    kind: "debt-catalogue",
+    rows: [{ id: "debt/ready", title: "Ready", priority: 0, disposition: "ready" }],
+    more: true,
   });
-  assert.deepEqual(await observeRecentDebtStatus(root), {
+  assert.deepEqual(await Debts.of(root).list(), {
+    kind: "debt-catalogue",
     rows: [
+      { id: "debt/ready", title: "Ready", priority: 0, disposition: "ready" },
       { id: "debt/blocked", title: "Blocked", priority: 2, disposition: "blocked" },
-      { id: "debt/ready", title: "Ready", priority: 2, disposition: "ready" },
     ],
-    hasMore: false,
   });
 });
 

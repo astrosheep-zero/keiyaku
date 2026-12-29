@@ -514,7 +514,7 @@ function kanshiSummary(lines: readonly string[], head?: string): { line?: string
   if (running > 0) parts.push(`${running} running`);
   if (debts > 0) parts.push(`${debts}${moreDebts ? "+" : ""} debt${debts === 1 && !moreDebts ? "" : "s"}`);
   if (parts.length > 0) return { line: parts.join(" · ") };
-  const first = lines.find(line => !/^[A-Z ]+$/u.test(line));
+  const first = lines.find(line => line.trim() !== "" && !/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line));
   return { line: first?.trim() ?? head };
 }
 

@@ -11,6 +11,11 @@ export function boardRowPrefix(mark: string): string {
   return `  ${mark}  `;
 }
 
+export function boardSectionHeader(label: string, count: number, more?: boolean, skipped?: number): string {
+  if (count === 0) return label;
+  return `${label}  ${count}${more === true ? "+" : ""}${skipped === undefined ? "" : " readable"}`;
+}
+
 export function emptyCatalogue(surface: string): string {
   return `${surface}  none`;
 }

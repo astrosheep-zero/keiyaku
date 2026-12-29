@@ -697,9 +697,23 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   assert.match(lines[rowLine(fan.contractId) - 1] ?? "", new RegExp(`${title} · (?:\\d+[smhd] ago|now)$`, "u"));
   assert.match(lines[rowLine(blocked.contractId) - 1] ?? "", /^\s*‖/u);
   assert.match(lines[rowLine(old.contractId) - 1] ?? "", /^\s*⧗/u);
-  assert.match(lines[rowLine(linked.contractId) - 1] ?? "", /^\s*●/u);
+  assert.match(lines[rowLine(linked.contractId) - 1] ?? "", /^\s*‖/u);
   assert.ok(lines[rowLine(linked.contractId)]?.includes(`@assigned · needs ${old.contractId.slice(4)}`));
   assert.match(text, /^\s*○\s+New unassigned work/mu);
+
+  const debts = Debts.of(world);
+  const p2 = accepted(await debts.add({ title: "Lower priority recent", priority: 2 }));
+  const p0 = accepted(await debts.add({ title: "Critical priority", priority: 0 }));
+  assert.equal((await debts.debt(p2.id).update({ title: "Lower priority touched last" })).kind, "accepted");
+  const debtBoard = await Kanshi.of({ world, repo }).board();
+  assert.ok(!("kind" in debtBoard.debts));
+  assert.deepEqual(debtBoard.debts.rows?.map((row) => [row.priority, row.id]), [
+    [0, p0.id],
+    [2, p2.id],
+  ]);
+  const debtText = renderKanshiText(debtBoard);
+  assert.match(debtText, /^DEBTS  2$/mu);
+  assert.ok(debtText.indexOf(p0.id) < debtText.indexOf(p2.id));
 });
 
 test("World delivered ages follow the current recorded delivery across reuse, evidence and replacement", async (t) => {

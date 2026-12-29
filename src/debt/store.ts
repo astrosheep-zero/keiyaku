@@ -10,7 +10,6 @@ import {
 } from "../coordination/sqlite-transaction-lock.js";
 import { syncDirectory } from "../coordination/durable-file.js";
 import type { WorldRoot } from "../world.js";
-import { boundedListLimit, projectBoundedList, type BoundedList } from "../bounded-list.js";
 import { canonicalDebtId, physicalDebtSegment, debtAuthorityPath, type DebtId } from "./identity.js";
 import type { DebtBoard } from "./board.js";
 
@@ -130,31 +129,6 @@ export async function readBoard(world: WorldRoot): Promise<BoardSnapshot> {
     bytes.set(id, source);
   }
   return { board: { debts }, bytes };
-}
-
-function compareRecentDebts(left: DebtDocument, right: DebtDocument): number {
-  const updated = right.updatedAt.localeCompare(left.updatedAt);
-  return updated === 0 ? Buffer.compare(Buffer.from(left.id), Buffer.from(right.id)) : updated;
-}
-
-export type OpenDebtDocument = Omit<DebtDocument, "state"> & Readonly<{ state: "open" }>;
-
-export async function readRecentDebtDocuments(
-  world: WorldRoot,
-  input: Readonly<{ limit?: number }>,
-): Promise<BoundedList<OpenDebtDocument>> {
-  const limit = boundedListLimit(input.limit);
-  const directory = resolve(world, ".keiyaku", "debts");
-  const debts: OpenDebtDocument[] = [];
-  for (const path of await authorityFiles(directory)) {
-    const metadata = await lstat(path);
-    if (!metadata.isFile() || metadata.isSymbolicLink())
-      throw new Error(`Debt authority is not a regular file: ${path}`);
-    const debt = parseDebtDocument(await readFile(path), idFromPath(path));
-    if (debt.state !== "open") continue;
-    debts.push({ ...debt, state: debt.state });
-  }
-  return projectBoundedList(debts.sort(compareRecentDebts), limit);
 }
 
 export async function readDebtDocument(world: WorldRoot, id: DebtId): Promise<DebtDocument | undefined> {

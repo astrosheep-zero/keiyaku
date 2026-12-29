@@ -8,6 +8,7 @@ import {
   agoText,
   BOARD_ROW_INDENT,
   boardRowPrefix,
+  boardSectionHeader,
   emptyCatalogue,
   identityLine,
   safeText,
@@ -49,9 +50,8 @@ function worldWorkLines(row: AkumaKanshiRow, open: ReturnType<typeof openWork>):
   const work = row.work;
   if (work === undefined) return row.pending === undefined ? [] : [`pending input ${row.pending}`];
   if (work.kind === "unavailable") return [`! work unavailable · ${safeText(work.diagnostic)}`];
-  const { outcome: _outcome, ...active } = work;
-  const lines = currentWorkLines(active);
-  return row.pending !== undefined && work.pending === undefined ? [...lines, `pending input ${row.pending}`] : lines;
+  if (work.pending !== undefined) return [`pending input ${work.pending.map((item) => item.id).join(" ")}`];
+  return row.pending === undefined ? [] : [`pending input ${row.pending}`];
 }
 
 function worldAkumaRowLines(
@@ -139,7 +139,7 @@ export function renderAkumaBoard(
   if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
   return [
-    "AKUMA",
+    standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped),
     ...(standalone ? [""] : []),
     ...rows.flatMap((row) =>
       standalone ? standaloneAkumaRowLines(row, observedAt, context) : worldAkumaRowLines(row, observedAt, context),

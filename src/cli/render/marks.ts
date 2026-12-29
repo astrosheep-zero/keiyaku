@@ -30,9 +30,27 @@ export function akumaMark(life: AkumaLife | "unborn" | "stillborn"): string {
   }
 }
 
+export type BoardAkumaLiveness = Readonly<{
+  running: ReadonlySet<string>;
+  observed: ReadonlySet<string>;
+  incomplete: boolean;
+}>;
+
 /** Marks summarize supplied board evidence; they do not decide status or placement. */
-export function contractBoardMark(row: ContractKanshiRow, dispatchIncomplete: boolean): string {
-  if (!row.delivered) return row.akumas !== undefined ? "●" : dispatchIncomplete ? "?" : "○";
+export function contractBoardMark(
+  row: ContractKanshiRow,
+  dispatchIncomplete: boolean,
+  akumas: BoardAkumaLiveness,
+): string {
+  if (!row.delivered) {
+    const links = row.akumas;
+    if (links !== undefined && links.some(({ id }) => akumas.running.has(id))) return "●";
+    const livenessUnknown =
+      dispatchIncomplete ||
+      (links !== undefined && akumas.incomplete && links.some(({ id }) => !akumas.observed.has(id)));
+    if (livenessUnknown) return "?";
+    return hasKnownContractBlocker(row) ? "‖" : "○";
+  }
   if (hasNegativeContractEvidence(row)) return "✗";
   if (hasKnownContractBlocker(row)) return "‖";
   return row.unmetGates === undefined ? "○" : "⧗";

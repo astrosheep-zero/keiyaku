@@ -81,6 +81,10 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(text.indexOf(free.id) < text.indexOf(outside.id));
   assert.ok(text.indexOf(outside.id) < text.indexOf(unknown.id));
   assert.ok(text.indexOf(unknown.id) < text.indexOf("DEBTS"));
+  assert.match(text, /^AKUMA  5\+$/mu);
+  assert.match(text, /^DEBTS  1\+$/mu);
+  assert.match(text, /^  ●  First$/mu);
+  assert.match(text, /^  ○  Second$/mu);
   assert.match(text, /^  ○  aku\/worker\/00000002 · unborn\n {5}kei\/second$/mu);
   assert.match(text, /^  ●  @delivery · turn\/1/mu);
   assert.match(text, /^ {5}aku\/worker\/00000001 · kei\/first$/mu);
@@ -216,25 +220,27 @@ test("World board shares unmet vocabulary, grouping and compact singleton wordin
   assert.ok(text.includes("kei/fourth · awaiting verification sha256:aaaaaaa"));
 });
 
-test("World renders delivery age as a delivered title suffix", () => {
+test("World renders delivery age, honest undelivered liveness marks, and delivered Akuma links", () => {
   const observedAt = "2026-01-01T12:00:00.000Z";
   const delivered = (slug: string, title: string, deliveredAt: string) => ({
     ...contractSummary({ id: contractId(`kei/${slug}`), title, delivered: true }),
     deliveredAt,
   });
+  const activeId = parseAkumaId("aku/worker/00000001").id;
   const input: KanshiReport = {
-    ...report([]),
+    ...report([{ ...worker("00000001", contractId("kei/undelivered")), life: "running", aliases: [parseAkumaAlias("@rm-perch")] }]),
     observedAt,
     contracts: {
       counts: { ...emptyCounts, delivered: 3, undelivered: 2 },
       dispatchPartial: 1,
       warnings: ["Dispatch partial: 1 damaged leaf"],
       rows: [
-        delivered("minutes", "Minutes elapsed", "2026-01-01T11:32:00.000Z"),
+        { ...delivered("minutes", "Minutes elapsed", "2026-01-01T11:32:00.000Z"),
+          akumas: [{ id: activeId, aliases: [parseAkumaAlias("@rm-perch")] }] },
         delivered("wide", "Wide age", "2022-01-01T12:00:00.000Z"),
         delivered("future", "Future source", "2026-01-01T12:00:30.000Z"),
         { ...contractSummary({ id: contractId("kei/undelivered"), title: "Awaiting delivery" }),
-          akumas: [{ id: parseAkumaId("aku/worker/00000001").id, aliases: [parseAkumaAlias("@rm-perch")] }] },
+          akumas: [{ id: activeId, aliases: [parseAkumaAlias("@rm-perch")] }] },
         contractSummary({ id: contractId("kei/unknown"), title: "Unknown association" }),
       ],
     },
@@ -244,6 +250,7 @@ test("World renders delivery age as a delivered title suffix", () => {
   assert.match(text, /^Undelivered\s+2$/mu);
   assert.ok(text.includes("CONTRACTS  5 · Dispatch partial"));
   assert.match(text, /^\s*○\s+Minutes elapsed · 28m ago$/mu);
+  assert.match(text, /^\s*kei\/minutes · @rm-perch$/mu);
   assert.match(text, /^\s*○\s+Wide age · 1461d ago$/mu);
   assert.match(text, /^\s*○\s+Future source · now$/mu);
   assert.ok(!text.includes("now ago"));
@@ -264,6 +271,42 @@ test("World renders delivery age as a delivered title suffix", () => {
   const undelivered = lines.find((line) => line.includes("Awaiting delivery"));
   assert.ok(undelivered);
   assert.doesNotMatch(undelivered, /\b(?:\d+[smhd]|now)\b/u);
+
+  const asleepId = parseAkumaId("aku/worker/00000002").id;
+  const hungId = parseAkumaId("aku/worker/00000003").id;
+  const idleBoard = renderKanshiText({
+    kind: "world",
+    observedAt,
+    contracts: {
+      counts: { ...emptyCounts, undelivered: 3, blockedOnPrerequisites: 1 },
+      rows: [
+        { ...contractSummary({ id: contractId("kei/asleep"), title: "Asleep worker" }), akumas: [{ id: asleepId, aliases: [parseAkumaAlias("@idle")] }] },
+        { ...contractSummary({ id: contractId("kei/hung"), title: "Hung worker" }), akumas: [{ id: hungId, aliases: [parseAkumaAlias("@stuck")] }] },
+        { ...contractSummary({ id: contractId("kei/blocked"), title: "Blocked idle" }), prerequisites: [{ contractId: contractId("kei/pre"), state: "active" }] },
+      ],
+    },
+    akumas: { rows: [{ ...worker("00000003", contractId("kei/hung")), life: "hung", aliases: [parseAkumaAlias("@stuck")] }] },
+    debts: {},
+  });
+  assert.match(idleBoard, /^  ○  Asleep worker\n {5}kei\/asleep · @idle$/mu);
+  assert.match(idleBoard, /^  ○  Hung worker\n {5}kei\/hung · @stuck$/mu);
+  assert.match(idleBoard, /^  ‖  Blocked idle\n {5}kei\/blocked · needs pre$/mu);
+
+  const boundedBoard = renderKanshiText({
+    kind: "world",
+    observedAt,
+    contracts: {
+      counts: { ...emptyCounts, undelivered: 2 },
+      rows: [
+        { ...contractSummary({ id: contractId("kei/asleep"), title: "Unobserved worker" }), akumas: [{ id: asleepId, aliases: [parseAkumaAlias("@idle")] }] },
+        { ...contractSummary({ id: contractId("kei/hung"), title: "Observed hung" }), akumas: [{ id: hungId, aliases: [parseAkumaAlias("@stuck")] }] },
+      ],
+    },
+    akumas: { rows: [{ ...worker("00000003", contractId("kei/hung")), life: "hung", aliases: [parseAkumaAlias("@stuck")] }], more: true },
+    debts: {},
+  });
+  assert.match(boundedBoard, /^  \?  Unobserved worker$/mu);
+  assert.match(boundedBoard, /^  ○  Observed hung$/mu);
 });
 
 test("board scans running names before clocks and keeps independent roster context", () => {
@@ -271,7 +314,11 @@ test("board scans running names before clocks and keeps independent roster conte
     turnStarted(), startedTool(91, "read", { kind: "read", path: "src/simulation/solver.ts" }),
   ]);
   assert.ok(sample.work?.kind === "open");
-  const work = { ...sample.work, turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT } };
+  const work = {
+    ...sample.work,
+    turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT },
+    outcome: { verdict: "canceled" as const, historyId: "turn/3" as const },
+  };
   const solver = {
     ...sample, work, aliases: [parseAkumaAlias("@solver"), parseAkumaAlias("@geometry")],
     contract: first.id, surveillants: ["lead"], parentAkumaId: worker("00000008").id,
@@ -284,7 +331,11 @@ test("board scans running names before clocks and keeps independent roster conte
     lifeAt: "2026-01-01T09:50:05.000Z",
     contract: second.id,
     surveillants: ["other"],
-    work: { kind: "idle", outcome: { verdict: "failed", historyId: "turn/4" } },
+    work: {
+      kind: "idle",
+      outcome: { verdict: "failed", historyId: "turn/4" },
+      summary: { id: 239, text: "Stale narration from ended turn" },
+    },
   };
   const quiet: AkumaKanshiRow = {
     id: worker("00000005").id,
@@ -295,12 +346,14 @@ test("board scans running names before clocks and keeps independent roster conte
   };
   const context = { columns: 100, color: false, owner: "lead" };
   const text = renderKanshiText(report([solver, noAlias, stranded, quiet]), context);
+  assert.match(text, /^AKUMA  4$/mu);
   assert.match(text, /^  ●  @solver · turn\/1[^\n]*elapsed[^\n]*last activity/mu);
   assert.match(text, /^  ●  aku\/worker\/00000007 · turn\/1/mu);
   assert.match(text, /^ {5}91 .*src\/simulation\/solver\.ts/mu);
   assert.match(text, /^ {5}aku\/worker\/00000009 · @geometry · kei\/first · watching \(1\) · by aku\/worker\/00000008$/mu);
   assert.match(text, /^  !  @deliverer · stranded · 10m ago · failed turn\/4\n {5}aku\/worker\/00000006 · kei\/second · not watching \(1\)$/mu);
   assert.match(text, /^  ○  aku\/worker\/00000005 · asleep · 2m ago · answered turn\/2$/mu);
+  assert.doesNotMatch(text, /canceled turn\/3|Stale narration/u);
   assert.doesNotMatch(text, /not watching \(0\)|0 watchers/u);
   once(text, noAlias.id);
   once(text, stranded.id);

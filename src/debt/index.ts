@@ -85,7 +85,6 @@ export type {
   DebtWarning,
   UpdateDebtInput,
 };
-export { observeRecentDebtStatus, type RecentDebtSummary } from "./catalog.js";
 export { boundedListLimit as debtRowViewLimit } from "../bounded-list.js";
 
 class DebtHandle {

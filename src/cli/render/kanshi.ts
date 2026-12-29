@@ -23,13 +23,14 @@ import {
   agoText,
   BOARD_ROW_INDENT,
   boardRowPrefix,
+  boardSectionHeader,
   DEFAULT_CLI_COLUMNS,
   previewLines,
   safeText,
   type TextRenderContext,
 } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
-import { contractBoardMark } from "./marks.js";
+import { contractBoardMark, type BoardAkumaLiveness } from "./marks.js";
 import { debtRowLines } from "./debt.js";
 
 function payload(label: string, text: string): readonly string[] {
@@ -107,7 +108,13 @@ function boardBlock<Row>(
     section.skipped === undefined ? [] : [`! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
   return rows.length === 0 && section.more === undefined && skipped.length === 0 && warnings.length === 0
     ? []
-    : [label, ...rows.flatMap(rowLines), ...skipped, ...warnings, ...(section.more ? ["…"] : [])];
+    : [
+        boardSectionHeader(label, rows.length, section.more, section.skipped),
+        ...rows.flatMap(rowLines),
+        ...skipped,
+        ...warnings,
+        ...(section.more ? ["…"] : []),
+      ];
 }
 
 type BoardGate = NonNullable<ContractKanshiRow["unmetGates"]>[number];
@@ -136,12 +143,11 @@ function contractBoardRowLines(
   row: ContractKanshiRow,
   dispatchIncomplete: boolean,
   observedAt: string,
+  akumas: BoardAkumaLiveness,
 ): readonly string[] {
   const facts = [row.id, ...(row.unmetGates ?? []).flatMap(contractGateFacts)];
-  if (!row.delivered) {
-    const links = (row.akumas ?? []).flatMap<string>(({ id, aliases }) => aliases ?? [id]);
-    if (links.length > 0) facts.push(links.join(", "));
-  }
+  const links = (row.akumas ?? []).flatMap<string>(({ id, aliases }) => aliases ?? [id]);
+  if (links.length > 0) facts.push(links.join(", "));
   const needs = row.prerequisites?.map(({ contractId, state }) => {
     const id = contractId.slice("kei/".length);
     return state === "active" ? id : `${id} (${state})`;
@@ -150,12 +156,26 @@ function contractBoardRowLines(
   const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
   const ageSuffix = age === undefined ? "" : ` · ${age}`;
   return [
-    `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete))}${safeText(row.title ?? "title unavailable")}${ageSuffix}`,
+    `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete, akumas))}${safeText(row.title ?? "title unavailable")}${ageSuffix}`,
     `${BOARD_ROW_INDENT}${facts.map(safeText).join(" · ")}`,
   ];
 }
 
-function contractBoardBlock(section: ContractBoardSection, observedAt: string): readonly string[] {
+function boardAkumaLiveness(section: KanshiReport["akumas"]): BoardAkumaLiveness {
+  if ("kind" in section) return { running: new Set(), observed: new Set(), incomplete: true };
+  const rows = section.rows ?? [];
+  return {
+    running: new Set(rows.filter((row) => row.life === "running").map((row) => row.id)),
+    observed: new Set(rows.map((row) => row.id)),
+    incomplete: section.more === true || section.skipped !== undefined,
+  };
+}
+
+function contractBoardBlock(
+  section: ContractBoardSection,
+  observedAt: string,
+  akumas: BoardAkumaLiveness,
+): readonly string[] {
   const warnings = boardWarnings(section);
   if ("kind" in section) return unavailableBoardBlock("CONTRACTS", section, warnings);
   const { delivered, undelivered } = section.counts;
@@ -176,7 +196,7 @@ function contractBoardBlock(section: ContractBoardSection, observedAt: string): 
         : [
             `${label}  ${count}`,
             ...rows.flatMap((row) =>
-              contractBoardRowLines(row, partial || section.dispatchUnavailable === true, observedAt),
+              contractBoardRowLines(row, partial || section.dispatchUnavailable === true, observedAt, akumas),
             ),
           ],
     ),
@@ -191,7 +211,7 @@ export function renderKanshiText(
 ): string {
   if (!("contracts" in report)) return renderSelectedContract(report).join("\n");
   const blocks = [
-    contractBoardBlock(report.contracts, report.observedAt),
+    contractBoardBlock(report.contracts, report.observedAt, boardAkumaLiveness(report.akumas)),
     renderAkumaBoard(report.akumas, report.observedAt, context, false),
     boardBlock("DEBTS", report.debts, debtRowLines),
   ].filter((block) => block.length > 0);

@@ -10,11 +10,16 @@ export function reportPreview(text: string): string {
 }
 
 const ACTION_PREVIEW_LIMIT = 300;
+export const COMPACT_ACTION_PREVIEW_LIMIT = 120;
 
-export function clipActionText(text: string, partial = false): Readonly<{ text: string; clipped?: true }> {
+export function clipActionText(
+  text: string,
+  partial = false,
+  limit = ACTION_PREVIEW_LIMIT,
+): Readonly<{ text: string; clipped?: true }> {
   const points: string[] = [];
   for (const point of text) {
-    if (points.length === ACTION_PREVIEW_LIMIT) {
+    if (points.length === limit) {
       partial = true;
       break;
     }
@@ -22,7 +27,7 @@ export function clipActionText(text: string, partial = false): Readonly<{ text: 
   }
   if (!partial) return { text };
   const prefix = points
-    .slice(0, ACTION_PREVIEW_LIMIT - 1)
+    .slice(0, limit - 1)
     .join("")
     .replace(/…$/u, "");
   return { text: `${prefix}…`, clipped: true };

@@ -310,7 +310,7 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.equal(fromDetails.rows[0]!.id, "aku/review/50a5c25b");
 
   // Plain-text-only verbs (kanshi, whoami, deliver, show) keep plain text body with no synthetic badges
-  const kanshiText = "AKUMA\n  !  @deliverer · stranded · 11h ago\n     aku/elite/56476b82 · kei/sample-a7e4";
+  const kanshiText = "AKUMA  1\n  !  @deliverer · stranded · 11h ago\n     aku/elite/56476b82 · kei/sample-a7e4";
   const kanshi = buildKeiyakuToolCard(
     {
       type: "tool_call",
@@ -341,11 +341,11 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
     "  ●  Third",
     "     kei/third · @worker",
     "",
-    "AKUMA",
+    "AKUMA  1",
     "  ●  @worker · turn/1 · 2m elapsed · last activity 5s ago",
     "     aku/worker/1234abcd · kei/third",
     "",
-    "DEBTS",
+    "DEBTS  1",
     "  ○  P1 · Fix parser",
     "     debt/fix-parser · ready",
   ].join("\n");
@@ -368,6 +368,27 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.deepEqual(healthyKanshi.badges, []);
   assert.deepEqual(healthyKanshi.rows, []);
   assert.equal(healthyKanshi.summary, "CONTRACTS 3 (Delivered 2 · Undelivered 1) · 1 running · 1 debt");
+
+  const hungOnly = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-1c",
+      name: "keiyaku_kanshi",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: {},
+        output: {
+          content: [{ type: "text", text: "AKUMA  1\n  ?  @fable · hung · 7d ago · answered turn/3\n     aku/writer/e4132518" }],
+          details: { disposition: "accepted" },
+          isError: false,
+        },
+      },
+    },
+    "complete",
+  );
+  assert.match(hungOnly?.summary ?? "", /@fable · hung/u);
 
   const deliverText = "✓ delivered  kei/sample-d386 (8df4a75 -> 85f7dea)\n  note\n  Ship fixes";
   const deliver = buildKeiyakuToolCard(

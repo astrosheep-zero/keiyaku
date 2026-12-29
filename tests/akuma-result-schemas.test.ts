@@ -36,7 +36,7 @@ test("standalone public status shares one direct current-work observation and ke
     assert.deepEqual(active.recent, (await aku.history({ limit: 3 })).events);
     assert.ok(active.activityId === activeId);
     assert.match(active.activity!, /^run \$ npm test 🙂+…$/u);
-    assert.equal(Array.from(active.activity!).length, 300);
+    assert.equal(Array.from(active.activity!).length, 120);
     const exact = await root.Akumas.of(world).history({ akuma: aku.id, id: String(activeId) });
     assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
     assert.equal(exact.row.toolId, "native-long-tool");
