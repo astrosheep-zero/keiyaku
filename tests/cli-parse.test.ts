@@ -578,11 +578,16 @@ test("history accepts shared pages, exact records and Akuma answers", () => {
     ["history"],
     ["history", "--limit", "5"],
     ["history", "--id", "2"],
+    ["history", "2"],
+    ["history", "2", "--full"],
     ["history", "@worker", "--since", "2", "--limit", "4"],
     ["history", "@worker", "--id", "turn/3"],
+    ["history", "@worker", "turn/3"],
     ["history", "@worker", "--id", "3"],
     ["history", "@worker", "--answer"],
     ["history", "kei/example", "--id", "2", "--json"],
+    ["history", "kei/example", "2"],
+    ["history", "kei/example", "2", "--full"],
     ["history", "kei/example", "--before", "4", "--limit", "2"],
     ["history", "kei/example", "--since", "1"],
   ])
@@ -590,6 +595,9 @@ test("history accepts shared pages, exact records and Akuma answers", () => {
   for (const selector of ["@worker", "kei/example"]) {
     assert.throws(() => parseArgv(["history", selector, "--id", "3", "--answer"]), /cannot be combined/u);
     assert.throws(() => parseArgv(["history", selector, "--answer", "--limit", "4"]), /cannot be combined/u);
+    assert.throws(() => parseArgv(["history", selector, "3", "--id", "3"]), /not both/u);
+    assert.throws(() => parseArgv(["history", selector, "3", "--limit", "4"]), /cannot be combined/u);
+    assert.throws(() => parseArgv(["history", selector, "--full"]), /requires an exact historyId/u);
   }
   assert.throws(() => parseArgv(["history", "kei/example", "--answer"]), /requires an Akuma/u);
   assert.throws(() => parseArgv(["history", "--answer"]), /requires an Akuma/u);

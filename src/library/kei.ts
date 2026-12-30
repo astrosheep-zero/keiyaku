@@ -60,6 +60,7 @@ import {
   gateNames,
 } from "./contract-settings.js";
 import {
+  type AmendHistoryChanges,
   type AbandonInput,
   type AmendInput,
   type ArcInput,
@@ -70,10 +71,13 @@ import {
   type ContractHistoryInput,
   type ContractJournalRow,
   type DeliverInput,
+  type Gate,
   type ReviewInput,
   type VerifyInput,
 } from "./contract-types.js";
-import { selectHistoryPage, type HistoryCursor } from "../history.js";
+import { lineDiffStat, selectHistoryPage, type HistoryCursor } from "../history.js";
+import { parseToAST } from "../markdown/parse.js";
+import { indexDocument, indexedHeadings, normalizeTitle, sectionContent } from "../markdown/query.js";
 import { admitDeliveryOperation } from "../protocol/deliver.js";
 import { compactDelivery } from "../protocol/result-leaves.js";
 import {
@@ -175,13 +179,16 @@ export class Kei {
           if ("item" in request) {
             const position = Number(request.item);
             const entry = journal.entries[position - 1];
-            return entry === undefined
-              ? { kind: "contract-unknown-history", contractId: this.id }
-              : {
-                  kind: "contract-exact",
-                  contractId: this.id,
-                  event: journalRecord(entry, position, journal.addresses),
-                };
+            if (entry === undefined) return { kind: "contract-unknown-history", contractId: this.id };
+            const context = historyEntryContext(journal.entries, position - 1);
+            return {
+              kind: "contract-exact",
+              contractId: this.id,
+              event: journalRecord(entry, position, journal.addresses, context),
+              ...(entry.kind === "amend" && context.previousTerms !== undefined
+                ? { previousDocument: context.previousTerms.document.bytes }
+                : {}),
+            };
           }
           return await journalPage(observation, this.scope, this.id, journal, request);
         }),
@@ -593,10 +600,162 @@ function historyRequest(input: ContractHistoryInput | undefined) {
   return parsed.data;
 }
 
+type HistoryEntryContext = Readonly<{
+  previousTerms?: ContractTerms;
+  previousTarget?: ContractState["coordinates"]["target"];
+  activeTerms?: ContractTerms;
+}>;
+
+function historyHeadingTitle(node: ReturnType<typeof indexedHeadings>[number]): string {
+  return (node.type === "section" ? node.title : node.text).trim();
+}
+
+function historyDocumentSections(markdown: string): Readonly<{
+  title?: string;
+  sections: ReadonlyMap<string, Readonly<{ label: string; content: string }>>;
+}> {
+  const ast = parseToAST(markdown);
+  const indexed = indexDocument(ast);
+  const titleHeading = indexedHeadings(indexed, { level: 1 })[0];
+  const sections = new Map<string, Readonly<{ label: string; content: string }>>();
+  for (const heading of indexedHeadings(indexed, { level: 2 })) {
+    const label = historyHeadingTitle(heading);
+    const key = normalizeTitle(label);
+    if (!sections.has(key)) {
+      sections.set(key, {
+        label,
+        content: heading.type === "section" ? sectionContent(ast, heading).trim() : "",
+      });
+    }
+  }
+  return { ...(titleHeading === undefined ? {} : { title: historyHeadingTitle(titleHeading) }), sections };
+}
+
+function changedHistorySections(before: string, after: string): readonly string[] {
+  if (before === after) return [];
+  const prev = historyDocumentSections(before);
+  const next = historyDocumentSections(after);
+  const changed: string[] = [];
+  if (prev.title !== next.title) changed.push("title");
+  const keys = new Set([...prev.sections.keys(), ...next.sections.keys()]);
+  for (const key of keys) {
+    const prevSec = prev.sections.get(key);
+    const nextSec = next.sections.get(key);
+    if (prevSec?.content !== nextSec?.content) {
+      changed.push(nextSec?.label ?? prevSec?.label ?? key);
+    }
+  }
+  return changed.length === 0 ? ["document"] : changed;
+}
+
+function sameHistoryTarget(
+  left: ContractState["coordinates"]["target"],
+  right: ContractState["coordinates"]["target"],
+): boolean {
+  if (left === right) return true;
+  if (typeof left === "string" || typeof right === "string" || left === undefined || right === undefined) return false;
+  return left.contractId === right.contractId;
+}
+
+function computeAmendChanges(
+  entry: Extract<JournalEntry, { kind: "amend" }>,
+  previousTerms: ContractTerms,
+  previousTarget: ContractState["coordinates"]["target"],
+): AmendHistoryChanges | undefined {
+  const beforeDoc = previousTerms.document.bytes;
+  const afterDoc = entry.data.document.bytes;
+  const sections = changedHistorySections(beforeDoc, afterDoc);
+  const stat = beforeDoc === afterDoc ? undefined : lineDiffStat(beforeDoc, afterDoc);
+  const nextTarget =
+    entry.data.target === undefined ? previousTarget : entry.data.target === null ? undefined : entry.data.target;
+  const targetChanged = entry.data.target !== undefined && !sameHistoryTarget(previousTarget, nextTarget);
+  const prevGates = new Set(previousTerms.gates);
+  const nextGates = new Set(entry.data.gates);
+  const gatesAdded: Gate[] = entry.data.gates.filter((item) => !prevGates.has(item));
+  const gatesRemoved: Gate[] = previousTerms.gates.filter((item) => !nextGates.has(item));
+  const prevAfter = new Set(previousTerms.after);
+  const nextAfter = new Set(entry.data.after);
+  const afterAdded: ContractId[] = entry.data.after.filter((item) => !prevAfter.has(item));
+  const afterRemoved: ContractId[] = previousTerms.after.filter((item) => !nextAfter.has(item));
+  const hasAny =
+    sections.length > 0 ||
+    targetChanged ||
+    gatesAdded.length > 0 ||
+    gatesRemoved.length > 0 ||
+    afterAdded.length > 0 ||
+    afterRemoved.length > 0;
+  if (!hasAny) return undefined;
+  return {
+    ...(sections.length === 0 ? {} : { sections }),
+    ...(stat === undefined ? {} : { insertions: stat.insertions, deletions: stat.deletions }),
+    ...(targetChanged ? { targetChanged: true as const } : {}),
+    ...(gatesAdded.length === 0 ? {} : { gatesAdded }),
+    ...(gatesRemoved.length === 0 ? {} : { gatesRemoved }),
+    ...(afterAdded.length === 0 ? {} : { afterAdded }),
+    ...(afterRemoved.length === 0 ? {} : { afterRemoved }),
+  };
+}
+
+function historyEntryContext(entries: readonly JournalEntry[], targetIndex: number): HistoryEntryContext {
+  let activeTerms: ContractTerms | undefined;
+  let activeTarget: ContractState["coordinates"]["target"];
+  for (let index = 0; index < targetIndex; index += 1) {
+    const item = entries[index]!;
+    if (item.kind === "bind") {
+      activeTerms = item.data.terms;
+      activeTarget = item.data.coordinates.target;
+    } else if (item.kind === "amend") {
+      activeTerms = item.data;
+      if (item.data.target !== undefined) activeTarget = item.data.target === null ? undefined : item.data.target;
+    }
+  }
+  return {
+    ...(activeTerms === undefined ? {} : { previousTerms: activeTerms, activeTerms }),
+    ...(activeTarget === undefined ? {} : { previousTarget: activeTarget }),
+  };
+}
+
+function amendHistoryRecord(
+  common: Readonly<{ id: string; at: string }>,
+  entry: Extract<JournalEntry, { kind: "amend" }>,
+  context: HistoryEntryContext,
+): Extract<ContractJournalRow, { kind: "amend" }> {
+  const changes =
+    context.previousTerms === undefined
+      ? undefined
+      : computeAmendChanges(entry, context.previousTerms, context.previousTarget);
+  return {
+    ...common,
+    kind: "amend",
+    ...(entry.data.target === null ? { target: null } : historyTarget(entry.data.target)),
+    ...(changes === undefined ? {} : { changes }),
+    document: entry.data.document.bytes,
+    gates: entry.data.gates,
+    requirements: entry.data.requirements,
+    after: entry.data.after,
+  };
+}
+
+function attestationHistoryRecord(
+  common: Readonly<{ id: string; at: string }>,
+  entry: Extract<JournalEntry, { kind: "attestation" }>,
+  context: HistoryEntryContext,
+): Extract<ContractJournalRow, { kind: "attestation" }> {
+  const attested = attestationHistory(entry);
+  const reqList = context.activeTerms?.requirements[attested.gate];
+  const idx = reqList === undefined ? -1 : reqList.indexOf(attested.requirement);
+  return {
+    ...common,
+    ...attested,
+    ...(idx >= 0 ? { position: idx + 1, requirementCount: reqList!.length } : {}),
+  };
+}
+
 function journalRecord(
   entry: JournalEntry,
   position: number,
   addresses: ObservedJournal["addresses"],
+  context: HistoryEntryContext = {},
 ): ContractJournalRow {
   const common = { id: String(position), at: entry.at };
   switch (entry.kind) {
@@ -614,15 +773,7 @@ function journalRecord(
       };
     }
     case "amend":
-      return {
-        ...common,
-        kind: "amend",
-        ...(entry.data.target === null ? { target: null } : historyTarget(entry.data.target)),
-        document: entry.data.document.bytes,
-        gates: entry.data.gates,
-        requirements: entry.data.requirements,
-        after: entry.data.after,
-      };
+      return amendHistoryRecord(common, entry, context);
     case "deliver": {
       const { tenderSnapshot, integration, note, policy } = entry.data;
       return {
@@ -644,7 +795,7 @@ function journalRecord(
         integration: entry.data.snapshot,
       };
     case "attestation":
-      return { ...common, ...attestationHistory(entry) };
+      return attestationHistoryRecord(common, entry, context);
     case "claimed": {
       const delivery = addresses.get(entry.data.delivery);
       if (delivery === undefined)
@@ -740,7 +891,8 @@ async function journalPage(
   }
   const events: ContractHistoryEvent[] = [];
   for (const position of page.rows) {
-    const row = journalRecord(journal.entries[position - 1]!, position, journal.addresses);
+    const context = historyEntryContext(journal.entries, position - 1);
+    const row = journalRecord(journal.entries[position - 1]!, position, journal.addresses, context);
     events.push(row, ...(associations.get(position) ?? []));
   }
   return {

@@ -415,12 +415,18 @@ export const verbs = Object.freeze({
         before: historyPageSchemas[0].shape.before,
         since: historyPageSchemas[1].shape.since.exactOptional(),
         limit: historyPageSchemas[0].shape.limit,
+        full: z
+          .boolean()
+          .exactOptional()
+          .describe("Show full historical document for an exact Contract amend instead of a diff."),
       })
       .refine(
         ({ item, before, since, limit }) =>
           item === undefined || (before === undefined && since === undefined && limit === undefined),
         "item cannot be combined with before, since, or limit",
       )
+      .refine(({ full, item }) => full !== true || item !== undefined, "full requires an exact item")
+      .refine(({ full, item }) => full !== true || item !== "answer", "full cannot be combined with answer")
       .refine(
         ({ before, since }) => before === undefined || since === undefined,
         "before and since are mutually exclusive",

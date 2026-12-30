@@ -87,6 +87,13 @@ test("Contract history pages journal addresses, and an exact address recovers it
     kind: "amend",
     id: "2",
     at: amendment.event.at,
+    changes: {
+      sections: ["Intent"],
+      insertions: 1,
+      deletions: 1,
+      targetChanged: true,
+      afterAdded: [parent.contractId],
+    },
     document: state.terms.document.bytes,
     gates: ["reviewed"],
     requirements: state.terms.requirements,
@@ -94,6 +101,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
     target: { kind: "contract", contractId: parent.contractId },
     targetIncarnation: target.worktree,
   });
+  assert.equal(amendment.previousDocument, original);
   assert.deepEqual(JSON.parse(JSON.stringify(amendment)), amendment);
 
   const chapter = await bound.kei.history({ item: "3" });
@@ -184,7 +192,7 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   assert.equal(page.omitted, 2);
   assert.deepEqual(page.dispatches, history.dispatches);
   const text = renderContractHistory(page);
-  assert.ok(text.includes(`dispatch · ${member}`));
+  assert.ok(text.includes(`dispatched ${member}`));
   assert.match(text, /Dispatch history partial · 1 skipped · authority-corruption/u);
   assert.ok(text.includes(badPath));
   await overwriteAuthority(raw.path, new Map([[contractJournalPath(bound.contractId), "not a journal\n"]]));

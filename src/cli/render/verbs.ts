@@ -167,7 +167,7 @@ function renderHistory(query: VerbInput<"history">, result: VerbOutput<"history"
       return `${result.contractId} has no matching history at ${"item" in query ? query.item : ""}`;
     if (result.kind !== "contract" && result.kind !== "contract-exact")
       throw new Error("Contract history returned a non-Contract result");
-    return renderContractHistory(result);
+    return renderContractHistory(result, { ...(query.full === true ? { full: true } : {}) });
   }
   if (
     result.kind === "contract" ||

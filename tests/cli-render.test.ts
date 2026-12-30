@@ -228,6 +228,116 @@ test("exact Contract history renders complete historical terms", () => {
   assert.ok(rendered.includes("! Dispatch history unavailable · authority-corruption · Dispatch has invalid fields: dispatch/broken.json"));
 });
 
+test("Contract history timeline summarizes amends, previews reviews/notes, collapses dispatch bursts, and diffs exact amends by default", () => {
+  const id = contractId("kei/readable-history");
+  const prevDoc = "# Title\n\n## Intent\nOriginal intent.\n\n## Region\n~~~\nsrc/a.ts\n~~~\n";
+  const nextDoc = "# Title\n\n## Intent\nOriginal intent.\n\n## Region\n~~~\nsrc/a.ts\nsrc/b.ts\n~~~\n";
+  const amendEvent: Extract<ContractHistoryEvent, { kind: "amend" }> = {
+    kind: "amend",
+    id: "2",
+    at: "2026-09-28T15:19:00.000Z",
+    changes: {
+      sections: ["Region"],
+      insertions: 1,
+      deletions: 0,
+      gatesRemoved: [gate("verified")],
+    },
+    document: nextDoc,
+    gates: [gate("reviewed")],
+    requirements: {},
+    after: [],
+  };
+  const sha = "a".repeat(64);
+  const timeline = renderContractHistory({
+    kind: "contract",
+    contractId: id,
+    events: [
+      {
+        kind: "bind",
+        id: "1",
+        at: "2026-09-28T15:18:00.000Z",
+        start: snapshotId("1".repeat(40)),
+        target: "refs/heads/main",
+        document: prevDoc,
+        gates: [gate("verified"), gate("reviewed")],
+        requirements: {},
+        after: [],
+      },
+      amendEvent,
+      {
+        kind: "dispatch",
+        at: "2026-09-28T15:20:01.000Z",
+        akumaId: parseAkumaId("aku/worker/1111aaaa").id,
+        aliases: ["@alpha"],
+      },
+      {
+        kind: "dispatch",
+        at: "2026-09-28T15:20:40.000Z",
+        akumaId: parseAkumaId("aku/worker/2222bbbb").id,
+        aliases: ["@beta"],
+      },
+      {
+        kind: "attestation",
+        id: "3",
+        at: "2026-09-28T15:21:00.000Z",
+        gate: gate("verified"),
+        requirement: requirementId("verification:sha256:abc"),
+        position: 1,
+        requirementCount: 1,
+        verdict: "satisfied",
+        subject: `[["snapshot","${"c".repeat(40)}"]]`,
+      },
+      {
+        kind: "attestation",
+        id: "4",
+        at: "2026-09-28T15:22:00.000Z",
+        gate: gate("reviewed"),
+        requirement: requirementId("gate:reviewed"),
+        verdict: "unsatisfied",
+        subject: `[["change","${"d".repeat(40)}"],["document","document:sha256:${sha}"]]`,
+        summary: "Missing edge-case cleanup in parser.\nSecond line omitted.",
+      },
+      {
+        kind: "deliver",
+        id: "5",
+        at: "2026-09-28T15:23:00.000Z",
+        candidate: snapshotId("e".repeat(40)),
+        integration: snapshotId("f".repeat(40)),
+        contentId: changeId("2".repeat(40)),
+        predecessor: snapshotId("3".repeat(40)),
+        note: "Fixed parser cleanup and verified tests.",
+        requireBranchesToBeUpToDate: true,
+      },
+    ],
+  });
+  assert.ok(timeline.includes("bound to main @ 1111111 · gates verify, review"));
+  assert.ok(timeline.includes("amended Region (+1 -0) · gates -verify"));
+  assert.ok(timeline.includes("dispatched @alpha, @beta"));
+  assert.ok(timeline.includes("✓ verify (ccccccc)"));
+  assert.ok(timeline.includes("× review — Missing edge-case cleanup in parser."));
+  assert.doesNotMatch(timeline, new RegExp(sha, "u"));
+  assert.ok(timeline.includes("delivered eeeeeee — Fixed parser cleanup and verified tests."));
+
+  const exactDiff = renderContractHistory({
+    kind: "contract-exact",
+    contractId: id,
+    event: amendEvent,
+    previousDocument: prevDoc,
+  });
+  assert.ok(exactDiff.includes("changed  Region (+1 -0) · gates -verify"));
+  assert.ok(exactDiff.includes("  diff"));
+  assert.ok(exactDiff.includes("  +src/b.ts"));
+  assert.doesNotMatch(exactDiff, /Original intent\./u);
+
+  const exactFull = renderContractHistory(
+    { kind: "contract-exact", contractId: id, event: amendEvent, previousDocument: prevDoc },
+    { full: true },
+  );
+  assert.ok(exactFull.includes("  document"));
+  assert.ok(exactFull.includes("  Original intent."));
+  assert.ok(exactFull.includes("  src/b.ts"));
+});
+
 test("Debt receipts name identity, preserve exact content, and report field changes only", () => {
   const debt = debtDetail({ note: "new note", body: "first line\nsecond line" });
   const id = "debt/alpha";

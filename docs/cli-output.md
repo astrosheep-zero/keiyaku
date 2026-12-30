@@ -297,14 +297,17 @@ and recovery together. A timeline conclusion is not repeated.
 
 History is immutable: it neither fabricates current state nor reads extra state
 to fill its panel. Contract pages expose copyable journal addresses in append
-order; optional Dispatch follows its owning record with its recorded time and
-Akuma detail address. Page text stays compact, names its omissions, and never
-implies current lifecycle from the slice. An amendment row names the event and
-any retained retarget, not inferred changes to the terms. An exact Contract
-read presents the complete retained historical record, including amended terms
-and authored payloads, without terminal clipping or substitution by current
-guidance. Partial Dispatch enrichment keeps proved events, and its coverage
-loss is distinguished from unavailable enrichment beside readable page rows.
+order with local timestamps; optional Dispatch follows its owning record with
+resolved aliases and collapses same-minute bursts. Page text stays compact,
+names its omissions, summarizes amended sections, line counts, and changed
+metadata, shows inline delivery, review, and abandon previews without raw
+document SHA-256 hashes, and never implies current lifecycle from the slice. An
+exact Contract read presents one retained historical record without terminal
+clipping or substitution by current guidance; for an amendment it defaults to
+the changed metadata and unified diff against the preceding terms snapshot
+while supporting a full historical document read on explicit request. Partial
+Dispatch enrichment keeps proved events, and its coverage loss is distinguished
+from unavailable enrichment beside readable page rows.
 Status consumes the same completion judgment as wait,
 including outstanding input on a sleeping Akuma. Execution elapsed time requires an observed Turn opening; observation
 duration belongs to the wait, not to its worker. Activity omits wall-clock

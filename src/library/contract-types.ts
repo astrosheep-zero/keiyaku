@@ -22,6 +22,17 @@ type HistoryTerms = Readonly<{
 }>;
 type HistoryCommon = Readonly<{ id: string; at: string }>;
 
+export type AmendHistoryChanges = Readonly<{
+  sections?: readonly string[];
+  insertions?: number;
+  deletions?: number;
+  targetChanged?: true;
+  gatesAdded?: readonly Gate[];
+  gatesRemoved?: readonly Gate[];
+  afterAdded?: readonly ContractId[];
+  afterRemoved?: readonly ContractId[];
+}>;
+
 /** Each journal address has one complete semantic record, shared by pages and exact reads. */
 export type ContractJournalRow =
   | (HistoryCommon &
@@ -37,6 +48,7 @@ export type ContractJournalRow =
         kind: "amend";
         target?: HistoryTarget | null;
         targetIncarnation?: HistoryIncarnation;
+        changes?: AmendHistoryChanges;
       }> &
       HistoryTerms)
   | (HistoryCommon &
@@ -55,6 +67,8 @@ export type ContractJournalRow =
         kind: "attestation";
         gate: Gate;
         requirement: RequirementId;
+        position?: number;
+        requirementCount?: number;
         verdict: "satisfied" | "unsatisfied";
         subject: string;
         summary?: string;
@@ -63,7 +77,12 @@ export type ContractJournalRow =
   | (HistoryCommon & Readonly<{ kind: "arc"; chapter: number; title: string; body: string }>)
   | (HistoryCommon & Readonly<{ kind: "abandoned"; note?: string }>);
 /** One available Dispatch association, presented after the journal row it enriches. */
-export type ContractDispatchRow = Readonly<{ kind: "dispatch"; at: string; akumaId: AkumaId }>;
+export type ContractDispatchRow = Readonly<{
+  kind: "dispatch";
+  at: string;
+  akumaId: AkumaId;
+  aliases?: readonly string[];
+}>;
 export type ContractHistoryEvent = ContractJournalRow | ContractDispatchRow;
 export type ContractHistory =
   | Readonly<{
@@ -81,7 +100,12 @@ export type ContractHistory =
             diagnostic: string;
           }>;
     }>
-  | Readonly<{ kind: "contract-exact"; contractId: ContractId; event: ContractJournalRow }>
+  | Readonly<{
+      kind: "contract-exact";
+      contractId: ContractId;
+      event: ContractJournalRow;
+      previousDocument?: string;
+    }>
   | Readonly<{ kind: "contract-unknown-history"; contractId: ContractId }>
   | Readonly<{ kind: "contract-missing"; contractId: ContractId }>;
 

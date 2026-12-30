@@ -86,6 +86,7 @@ const AKUMA_COMMAND_SPECS = {
     stdin: false,
     flags: {
       id: "value",
+      full: "boolean",
       before: "value",
       since: "value",
       limit: "value",
@@ -93,11 +94,11 @@ const AKUMA_COMMAND_SPECS = {
       json: "boolean",
     },
     usage:
-      "history [<kei/...|aku/...|@name>] [--before <index> | --since <index>] [--limit <count>]\nhistory [<kei/...|aku/...|@name>] --id <historyId>\nhistory <aku/...|@name> --answer",
+      "history [<kei/...|aku/...|@name>] [--before <index> | --since <index>] [--limit <count>]\nhistory [<kei/...|aku/...|@name>] (<historyId> | --id <historyId>) [--full]\nhistory <aku/...|@name> --answer",
     purpose: "Read an Akuma's answers and activity, or a Contract's history of changes and assigned work.",
     details: [
       "Omitting the selector resolves the current appointed Contract worktree.",
-      "--id opens one complete Contract record by its decimal address, or retained Akuma activity by a decimal address, turn/<number>, or report/<number>.",
+      "Passing a history ID (positionally or via --id) opens one Contract record by its decimal address (showing a diff for amends unless --full is set), or retained Akuma activity by a decimal address, turn/<number>, or report/<number>.",
       "--before <index> pages older entries before that sequence; --since <index> pages newer entries after it.",
       "--limit bounds page size (1..5000, default 12); without --since, the latest entries are shown.",
       "With --since, paging starts at the earliest newer entries.",
@@ -209,32 +210,62 @@ function parseWait(
   };
 }
 
-function parseHistory(
-  selector: string | undefined,
+function parseHistoryPage(
   flags: Readonly<Record<string, FlagValue>>,
-  output: "text" | "json",
   fail: (message: string) => never,
-): VerbRequest<"history"> {
-  const bounded = ["before", "since", "limit"].some((key) => flags[key] !== undefined);
+): Readonly<{ before?: number; since?: number; limit?: number }> {
   if (flags.before !== undefined && flags.since !== undefined)
     fail("history --before and --since are mutually exclusive");
-  if (flags.id !== undefined && (flags.answer === true || bounded))
-    fail("history --id cannot be combined with --answer, --before, --since, or --limit");
-  if (flags.answer === true && bounded) fail("history --answer cannot be combined with --before, --since, or --limit");
-  if ((selector === undefined || selector.startsWith("kei/")) && flags.answer === true)
-    fail("history --answer requires an Akuma");
   const page: { before?: number; since?: number; limit?: number } = {};
   for (const key of ["before", "since", "limit"] as const) {
     if (flags[key] !== undefined) page[key] = positiveIndex(flags[key], `--${key}`, fail);
   }
   if (page.limit !== undefined && page.limit > 5_000) fail("--limit must be no greater than 5000");
-  const id =
+  return page;
+}
+
+function parseHistoryTarget(
+  positionals: readonly string[],
+  flags: Readonly<Record<string, FlagValue>>,
+  fail: (message: string) => never,
+): Readonly<{ selector?: string; id?: string }> {
+  if (positionals.length > 2) fail("history accepts at most one Contract or Akuma selector and one historyId");
+  const singleDecimal = positionals.length === 1 && /^[1-9][0-9]*$/u.test(positionals[0]!);
+  const selector = singleDecimal ? undefined : positionals[0];
+  const positionalId = singleDecimal ? positionals[0] : positionals[1];
+  if (positionalId !== undefined && /^(?:kei\/|aku\/|@)/u.test(positionalId))
+    fail("history accepts at most one Contract or Akuma selector and one historyId");
+  const flagId =
     flags.id === undefined ? undefined : stringFlag(flags.id, "history --id requires a nonblank historyId", fail);
+  if (positionalId !== undefined && flagId !== undefined)
+    fail("history accepts a historyId positionally or via --id, not both");
+  const id = positionalId ?? flagId;
+  return { ...(selector === undefined ? {} : { selector }), ...(id === undefined ? {} : { id }) };
+}
+
+function parseHistory(
+  positionals: readonly string[],
+  flags: Readonly<Record<string, FlagValue>>,
+  output: "text" | "json",
+  fail: (message: string) => never,
+): VerbRequest<"history"> {
+  const { selector, id } = parseHistoryTarget(positionals, flags, fail);
+  const bounded = ["before", "since", "limit"].some((key) => flags[key] !== undefined);
+  const answer = flags.answer === true;
+  if (id !== undefined && (answer || bounded))
+    fail("history --id cannot be combined with --answer, --before, --since, or --limit");
+  if (answer && bounded) fail("history --answer cannot be combined with --before, --since, or --limit");
+  if (flags.full === true && (id === undefined || answer || bounded))
+    fail("history --full requires an exact historyId");
+  if ((selector === undefined || selector.startsWith("kei/")) && answer) fail("history --answer requires an Akuma");
+  const page = parseHistoryPage(flags, fail);
+  const item = id ?? (answer ? "answer" : undefined);
   return {
     name: "history",
     input: {
       ...(selector === undefined ? {} : { selector }),
-      ...(id === undefined ? (flags.answer === true ? { item: "answer" } : {}) : { item: id }),
+      ...(item === undefined ? {} : { item }),
+      ...(flags.full === true ? { full: true } : {}),
       ...page,
     },
     output,
@@ -250,7 +281,7 @@ function parseAddressed(
 ): CliRequest {
   if (action === "kill") return { name: action, input: { selector: rawSelectors[0]! }, output };
   if (action === "wait") return parseWait(rawSelectors, flags, output, fail);
-  if (action === "history") return parseHistory(rawSelectors[0], flags, output, fail);
+  if (action === "history") return parseHistory(rawSelectors, flags, output, fail);
   const selector = rawSelectors[0]!;
   return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
 }
@@ -368,6 +399,10 @@ export function parseAkumaCommand(argv: readonly string[]): CliRequest {
     if (action === "spawn") return parseSpawn(flags, parsed.subject, parsed.prompt, output, fail);
     if (action === "fork") return parseFork(flags, parsed.subject, parsed.prompt, output, fail);
     return parseTell(flags, parsed.subject, parsed.prompt!, output);
+  }
+  if (action === "history") {
+    if (stdin !== undefined) fail("history reads no stdin");
+    return parseHistory(positionals, flags, output, fail);
   }
   if (
     spec.arity === "optional"

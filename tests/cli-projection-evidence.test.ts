@@ -189,7 +189,7 @@ test("Contract history renders semantic evidence and explicitly requested histor
   };
   const ordinary = renderContractHistory(history);
   assert.match(ordinary, /bound to main @ start/u);
-  assert.match(ordinary, /verification verification:sha256:original-check · subject snapshot 4444444/u);
+  assert.match(ordinary, /✓ verify verification:sha256:original-check \(4444444\)/u);
   assert.doesNotMatch(ordinary, /exact historical terms/u);
   const full = history.events
     .map((event) => {

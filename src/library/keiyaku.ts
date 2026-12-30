@@ -16,7 +16,7 @@ import {
 } from "./keiyaku-verbs.js";
 import { canonicalBirthCwd } from "../akuma/call-input.js";
 import { Kanshi, type KanshiRegionSelection } from "../kanshi/index.js";
-import { Akumas, spawnAkumaAt } from "./akumas.js";
+import { Akumas, aliasesAt, spawnAkumaAt } from "./akumas.js";
 import { resolveAkumaAlias } from "./address.js";
 import { waitInvocation } from "./keiyaku-wait.js";
 import { deliveryOwner } from "./keiyaku-attribution.js";
@@ -288,7 +288,26 @@ export class Keiyaku {
         if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
         const library = Keis.of(at.repo);
         const id = selector === undefined ? await this.#resolve(library, undefined, at.cwd) : contractId(selector);
-        return await library.kei(id).history(item === undefined ? page : { item });
+        const result = await library.kei(id).history(item === undefined ? page : { item });
+        if (result.kind !== "contract" || at.world === null || !result.events.some((ev) => ev.kind === "dispatch")) {
+          return result;
+        }
+        const aliases = await aliasesAt(at.world);
+        if (aliases.kind !== "present" || aliases.value.length === 0) return result;
+        const byAkuma = new Map<string, string[]>();
+        for (const binding of aliases.value) {
+          const list = byAkuma.get(binding.akumaId);
+          if (list === undefined) byAkuma.set(binding.akumaId, [binding.alias]);
+          else list.push(binding.alias);
+        }
+        return {
+          ...result,
+          events: result.events.map((event) => {
+            if (event.kind !== "dispatch") return event;
+            const names = byAkuma.get(event.akumaId);
+            return names === undefined ? event : { ...event, aliases: names };
+          }),
+        };
       }
       const { akumas } = await this.#akumas("none");
       return await akumas.history({

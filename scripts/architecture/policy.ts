@@ -992,7 +992,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       source: "cli/**",
       allow: [
         errorBase,
-        runtime("history.ts", ["canonicalDecimalSchema"]),
+        runtime("history.ts", ["canonicalDecimalSchema", "unifiedLineDiff"]),
         runtime("core/facts/types.ts", ["targetName", "contractId"]),
         types("core/facts/gate.ts", ["GateStaleReason"]),
         types("protocol/completion.ts", ["PlacementReceipt"]),
