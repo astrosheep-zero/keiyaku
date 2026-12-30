@@ -26,7 +26,7 @@ test("spawn preserves a definition failure instead of reporting a missing Akuma"
   const missing = await runCli(["spawn", "missing", "go"], runtime);
   assert.equal(missing.exit, 1);
   assert.match(missing.stdout, /reason  Akuma not found · missing/u);
-  assert.ok(missing.stdout.includes(`available  keiyaku -C ${root} ls aku/`));
+  assert.ok(missing.stdout.includes("available  ls aku/"));
   const missingJson = await runCli(["spawn", "missing", "go", "--json"], runtime);
   assert.equal(missingJson.exit, 1);
   assert.deepEqual(JSON.parse(missingJson.stdout), {

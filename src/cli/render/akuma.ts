@@ -51,7 +51,13 @@ export function renderForkText(receipt: ForkResult, input: Readonly<{ selector: 
       ...(receipt.kind === "failed"
         ? [
             ...warningLines(receipt.errors),
-            ...(receipt.session === undefined ? [] : [`session ${JSON.stringify(receipt.session)}`]),
+            ...(receipt.session === undefined
+              ? []
+              : [
+                  receipt.session.kind === "file"
+                    ? `session file ${safeText(receipt.session.sessionFile)}`
+                    : `session ${safeText(receipt.session.sessionId)}`,
+                ]),
           ]
         : []),
     ],

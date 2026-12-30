@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
-import { fontWeights, withAlpha } from "@astrosheep/paseo-ui/theme";
-import { CopyButton, DisclosureRow, InsetScrollBox } from "@astrosheep/paseo-ui/primitives";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { MarkdownBlock, type MarkdownTokens } from "@astrosheep/paseo-ui/markdown";
+import { fontWeights, rowSpacing, typography, withAlpha, type Typography } from "@astrosheep/paseo-ui/theme";
+import { CopyButton, DisclosureRow } from "@astrosheep/paseo-ui/primitives";
 import type {
   KeiyakuBadge,
   KeiyakuRow,
@@ -65,18 +66,77 @@ function HankoSeal({ data, p }: { data: KeiyakuToolCardData; p: Palette }) {
   return <SealStamp char={SEAL_CHAR[data.archetype]} color={color} filled={landed} p={p} />;
 }
 
-function DrawerRow({ row, p, ruled }: { row: KeiyakuRow; p: Palette; ruled: boolean }) {
+function keiyakuMarkdownTokens(p: Palette): MarkdownTokens {
+  return {
+    text: p.ink,
+    muted: p.muted,
+    heading: p.ink,
+    link: p.ink,
+    code: p.ink,
+    inlineCodeBg: p.subtleSurface,
+    codeBg: p.insetBg,
+    border: p.divider,
+    quoteBorder: p.edge,
+  };
+}
+
+function DrawerRow({
+  row,
+  p,
+  mdTokens,
+  type,
+  compact,
+  ruled,
+}: {
+  row: KeiyakuRow;
+  p: Palette;
+  mdTokens: MarkdownTokens;
+  type: Typography;
+  compact: boolean;
+  ruled: boolean;
+}) {
   const signal = toneColor(row.tone, p);
+  const hasRichContent = Boolean(row.markdown || (row.activity && row.activity.length > 0));
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingVertical: 3.5, borderTopWidth: ruled ? 0.5 : 0, borderTopColor: p.divider }}>
-      <Text style={{ ...p.monoSmall, color: signal, width: 10, textAlign: "center", marginTop: 1 }}>{glyphForTone(row.tone, row.state)}</Text>
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-          <Text selectable style={{ ...p.mono, color: p.ink, flex: 1, minWidth: 0 }}>{row.label}</Text>
-          {row.state ? <Text style={{ ...p.monoSmall, color: signal, flexShrink: 1 }}>{row.state}</Text> : null}
+    <View
+      style={{
+        gap: hasRichContent ? 5 : 1,
+        paddingTop: ruled ? 7 : 1,
+        paddingBottom: hasRichContent ? 3 : 2,
+        borderTopWidth: ruled ? 0.5 : 0,
+        borderTopColor: p.divider,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+        <Text style={{ ...p.monoSmall, color: signal, width: 10, textAlign: "center", marginTop: 1 }}>{glyphForTone(row.tone, row.state)}</Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+            <Text selectable style={{ ...p.mono, color: p.ink, flex: 1, minWidth: 0 }}>{row.label}</Text>
+            {row.state ? <Text style={{ ...p.monoSmall, color: signal, flexShrink: 1 }}>{row.state}</Text> : null}
+          </View>
+          {row.detail ? <Text selectable style={{ ...p.monoSmall, color: p.faint }}>{row.detail}</Text> : null}
         </View>
-        {row.detail ? <Text selectable style={{ ...p.uiSmall, color: p.muted }}>{row.detail}</Text> : null}
       </View>
+      {row.markdown ? (
+        <View style={{ paddingLeft: 16 }}>
+          <ScrollView style={{ maxHeight: compact ? 260 : 360 }} nestedScrollEnabled>
+            <MarkdownBlock text={row.markdown} tokens={mdTokens} type={type} />
+          </ScrollView>
+        </View>
+      ) : null}
+      {row.activity && row.activity.length > 0 ? (
+        <View style={{ paddingLeft: 16, gap: 3 }}>
+          {row.activity.map((line, idx) => (
+            <Text
+              key={idx}
+              selectable
+              style={{ ...p.monoSmall, color: line.startsWith("!") ? p.vermilion : p.muted }}
+            >
+              {line}
+            </Text>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -91,16 +151,28 @@ export function KeiyakuToolCard({
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
+  const type = useMemo(() => typography(theme, layout.platform), [theme, layout.platform]);
+  const mdTokens = useMemo(() => keiyakuMarkdownTokens(p), [p]);
   const badges = pickHeaderBadges(data, layout.compact);
   const hasBody = Boolean(data.body?.trim());
   const hasDrawerContent = Boolean(hasBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
-  const useMarkdown = data.verb === "show" && data.status === "completed";
+  const useMarkdown =
+    data.status === "completed" &&
+    (data.bodyKind === "document" || data.bodyKind === "answer");
   const promptUsesMarkdown = data.verb !== "amend" && data.verb !== "debt.update";
   const isDispatch = data.verb === "tell" || data.verb === "spawn" || data.verb === "fork";
   const promptFirst = Boolean(data.prompt) && isDispatch;
   const bodyLines = data.body ? data.body.split(/\r?\n/u).filter((line) => line.trim().length > 0) : [];
-  const compactReceiptFooter = promptFirst && !data.error && bodyLines.length > 0 && bodyLines.length <= 2;
+  const compactReceiptFooter = data.bodyKind === "receipt" && !data.error && bodyLines.length > 0 && bodyLines.length <= 2;
+  const bodyLabel =
+    data.bodyKind === "document"
+      ? "Document"
+      : data.bodyKind === "answer"
+        ? "Answer"
+        : data.bodyKind === "output"
+          ? "Output"
+          : "Receipt";
   const otherBadges = data.badges.filter((b) => !badges.includes(b));
   const secondary = otherBadges.find((b) => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
   const preview = [secondary?.label, data.error ?? data.summary ?? data.subtitle].filter(Boolean).join(" · ");
@@ -123,59 +195,50 @@ export function KeiyakuToolCard({
   const copyOnPrompt = canFloatCopyOnSection && (promptFirst || !hasBody);
   const copyOnReceipt = canFloatCopyOnSection && !copyOnPrompt;
 
-  const bodySection =
+  const renderBodySection = (ruled: boolean) =>
     hasBody && data.body ? (
       compactReceiptFooter ? (
-        <Text selectable style={{ ...p.monoSmall, color: p.faint }}>
-          {data.body.trim()}
-        </Text>
+        <View style={ruled ? { paddingTop: 6, borderTopWidth: 0.5, borderTopColor: p.divider } : undefined}>
+          <Text selectable style={{ ...p.monoSmall, color: p.faint }}>
+            {data.body.trim()}
+          </Text>
+        </View>
       ) : (
-        <View style={{ gap: 4 }}>
+        <View style={{ gap: 4, ...(ruled ? { paddingTop: 7, borderTopWidth: 0.5, borderTopColor: p.divider } : {}) }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <Text style={{ ...p.monoSmall, color: p.faint }}>{data.verb === "show" ? "Document" : "Receipt"}</Text>
+            <Text style={{ ...p.monoSmall, color: p.faint }}>{bodyLabel}</Text>
             {copyOnReceipt ? copyIdButton : null}
           </View>
-          <InsetScrollBox
-            maxHeight={useMarkdown ? (layout.compact ? 320 : 420) : (layout.compact ? 220 : 300)}
-            backgroundColor={useMarkdown ? p.surface0 : p.insetBg}
-            borderColor={p.divider}
-            borderRadius={useMarkdown ? 4 : 2}
-            paddingHorizontal={useMarkdown ? 10 : 8}
-            paddingVertical={useMarkdown ? 8 : 6}
-            horizontal={!useMarkdown}
+          <ScrollView
+            style={{ maxHeight: useMarkdown ? (layout.compact ? 320 : 420) : (layout.compact ? 240 : 320) }}
+            nestedScrollEnabled
           >
             {useMarkdown ? (
-              <Markdown>{data.body}</Markdown>
+              <MarkdownBlock text={data.body} tokens={mdTokens} type={type} />
             ) : (
               <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>
             )}
-          </InsetScrollBox>
+          </ScrollView>
         </View>
       )
     ) : null;
 
-  const promptSection = data.prompt ? (
-    <View style={{ gap: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <Text style={{ ...p.monoSmall, color: p.faint }}>{promptLabelForVerb(data.verb)}</Text>
-        {copyOnPrompt ? copyIdButton : null}
+  const renderPromptSection = (ruled: boolean) =>
+    data.prompt ? (
+      <View style={{ gap: 4, ...(ruled ? { paddingTop: 7, borderTopWidth: 0.5, borderTopColor: p.divider } : {}) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ ...p.monoSmall, color: p.faint }}>{promptLabelForVerb(data.verb)}</Text>
+          {copyOnPrompt ? copyIdButton : null}
+        </View>
+        <ScrollView style={{ maxHeight: layout.compact ? 260 : 340 }} nestedScrollEnabled>
+          {promptUsesMarkdown ? (
+            <MarkdownBlock text={data.prompt} tokens={mdTokens} type={type} />
+          ) : (
+            <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.prompt}</Text>
+          )}
+        </ScrollView>
       </View>
-      <InsetScrollBox
-        maxHeight={layout.compact ? 260 : 340}
-        backgroundColor={promptUsesMarkdown ? p.surface0 : p.insetBg}
-        borderColor={p.divider}
-        borderRadius={3}
-        paddingHorizontal={promptUsesMarkdown ? 10 : 8}
-        paddingVertical={promptUsesMarkdown ? 8 : 6}
-      >
-        {promptUsesMarkdown ? (
-          <Markdown>{data.prompt}</Markdown>
-        ) : (
-          <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.prompt}</Text>
-        )}
-      </InsetScrollBox>
-    </View>
-  ) : null;
+    ) : null;
 
   const header = (
     <View style={{ gap: 1.5, paddingVertical: layout.compact ? 1.5 : 1 }}>
@@ -208,54 +271,66 @@ export function KeiyakuToolCard({
   );
 
   return (
-    <DisclosureRow
-      expanded={expanded}
-      disabled={!canExpand}
-      onToggle={() => setExpanded((v: boolean) => !v)}
-      accessibilityLabel={`${expanded ? "Collapse" : "Expand"} keiyaku ${data.title}`}
-      header={header}
-    >
-      <View
-        style={{
-          marginTop: 3,
-          backgroundColor: p.drawerBg,
-          borderColor: hasDanger(data) ? withAlpha(p.vermilion, p.dark ? 0.36 : 0.3) : p.edge,
-          borderWidth: 0.5,
-          borderRadius: 4,
-          paddingHorizontal: layout.compact ? 9 : 10,
-          paddingVertical: 7,
-          gap: 6,
-        }}
+    <View style={{ marginBottom: rowSpacing.marginBottom }}>
+      <DisclosureRow
+        expanded={expanded}
+        disabled={!canExpand}
+        onToggle={() => setExpanded((v: boolean) => !v)}
+        accessibilityLabel={`${expanded ? "Collapse" : "Expand"} keiyaku ${data.title}`}
+        header={header}
       >
-        {showMetaHeader ? (
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: metaLabel ? "space-between" : "flex-end",
-              gap: 8,
-              ...(hasDrawerContent ? { paddingBottom: 5, borderBottomWidth: 0.5, borderBottomColor: p.divider } : {}),
-            }}
-          >
-            {metaLabel ? <Text selectable style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0 }}>{metaLabel}</Text> : null}
-            {copyIdButton}
-          </View>
-        ) : null}
-        {otherBadges.length > 0 ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {otherBadges.map((b, i) => <Text key={i} style={{ ...p.monoSmall, color: toneColor(b.tone, p) }}>{formatBadgeText(b)}</Text>)}
-          </View>
-        ) : null}
-        {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
-        {!hasBody && !data.prompt && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
-        {data.rows.length > 0 ? (
-          <View>
-            {data.rows.map((row, index) => <DrawerRow key={`${row.label}-${index}`} row={row} p={p} ruled={index > 0} />)}
-          </View>
-        ) : null}
-        {promptFirst ? promptSection : bodySection}
-        {promptFirst ? bodySection : promptSection}
-      </View>
-    </DisclosureRow>
+        <View
+          style={{
+            marginTop: 4,
+            backgroundColor: p.drawerBg,
+            borderColor: hasDanger(data) ? withAlpha(p.vermilion, p.dark ? 0.36 : 0.3) : p.edge,
+            borderWidth: 0.5,
+            borderRadius: 4,
+            paddingHorizontal: layout.compact ? 10 : 12,
+            paddingVertical: 8,
+            gap: 8,
+          }}
+        >
+          {showMetaHeader ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: metaLabel ? "space-between" : "flex-end",
+                gap: 8,
+                ...(hasDrawerContent ? { paddingBottom: 6, borderBottomWidth: 0.5, borderBottomColor: p.divider } : {}),
+              }}
+            >
+              {metaLabel ? <Text selectable style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0 }}>{metaLabel}</Text> : null}
+              {copyIdButton}
+            </View>
+          ) : null}
+          {otherBadges.length > 0 ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {otherBadges.map((b, i) => <Text key={i} style={{ ...p.monoSmall, color: toneColor(b.tone, p) }}>{formatBadgeText(b)}</Text>)}
+            </View>
+          ) : null}
+          {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
+          {!hasBody && !data.prompt && data.rows.length === 0 && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
+          {data.rows.length > 0 ? (
+            <View style={{ gap: 4 }}>
+              {data.rows.map((row, index) => (
+                <DrawerRow
+                  key={`${row.label}-${index}`}
+                  row={row}
+                  p={p}
+                  mdTokens={mdTokens}
+                  type={type}
+                  compact={layout.compact}
+                  ruled={index > 0}
+                />
+              ))}
+            </View>
+          ) : null}
+          {promptFirst ? renderPromptSection(data.rows.length > 0) : renderBodySection(data.rows.length > 0)}
+          {promptFirst ? renderBodySection(Boolean(data.prompt) || data.rows.length > 0) : renderPromptSection(hasBody || data.rows.length > 0)}
+        </View>
+      </DisclosureRow>
+    </View>
   );
 }

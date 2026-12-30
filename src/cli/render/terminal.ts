@@ -55,48 +55,22 @@ export type RecoveryCall =
   | Readonly<{ verb: "deliver"; input: VerbInput<"deliver"> }>
   | Readonly<{ verb: "verify"; input: VerbInput<"verify"> }>;
 
-export function shellWord(value: string): string {
-  return /^[a-zA-Z0-9_./:@-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\"'\"'")}'`;
-}
-
-function formatCatalogueCall(
-  call: Extract<RecoveryCall, { verb: "ls" }>,
-  surface: TextRenderContext["surface"],
-  recoveryCoordinates: RecoveryCoordinates | undefined,
-): string {
-  const cwd = recoveryCoordinates?.cwd;
-  if (surface !== "mcp") {
-    const prefix = cwd === undefined ? "keiyaku" : `keiyaku -C ${shellWord(cwd)}`;
-    return `${prefix} ls ${call.input.selector}`;
-  }
-  return `${call.verb} ${JSON.stringify({ ...(cwd === undefined ? {} : { cwd }), ...call.input })}`;
-}
-
 export function formatNextCall(
   call: RecoveryCall,
-  { surface, recoveryCoordinates }: Pick<TextRenderContext, "surface" | "recoveryCoordinates"> = {},
+  { surface }: Pick<TextRenderContext, "surface"> = {},
 ): string | undefined {
-  if (call.verb === "ls") return formatCatalogueCall(call, surface, recoveryCoordinates);
-  const { input } = call;
-  if (recoveryCoordinates === undefined || input.selector === undefined) return undefined;
-  if (surface === "mcp") return `${call.verb} ${JSON.stringify({ ...recoveryCoordinates, ...input })}`;
-  const { cwd, repo } = recoveryCoordinates;
-  const words = ["keiyaku", "-C", shellWord(cwd)];
-  if (repo !== undefined) words.push("--repo", shellWord(repo));
-  words.push(call.verb, shellWord(input.selector));
+  if (call.verb === "ls") return `ls ${call.input.selector}`;
+  if (call.input.selector === undefined) return undefined;
+  const mcp = surface === "mcp";
+  const flags: string[] = [];
   if (call.verb === "deliver") {
-    const { dryRun, materializeConflict, overwrite, message } = call.input;
-    if (dryRun === true) words.push("--dry-run");
-    if (materializeConflict === true) words.push("--materialize-conflict");
-    if (overwrite === true) words.push("--overwrite");
-    if (message !== undefined) {
-      if (message === "-" || message.startsWith("--") || message.trim() === "") return undefined;
-      words.push("--message", shellWord(message));
-    }
-  } else if (call.input.index !== undefined) words.push("--index", String(call.input.index));
-  if (input.includeDirty === true) words.push("--include-dirty");
-  const text = words.join(" ");
-  return safeText(text) === text ? text : undefined;
+    if (call.input.dryRun === true) flags.push(mcp ? "dryRun" : "--dry-run");
+    if (call.input.materializeConflict === true) flags.push(mcp ? "materializeConflict" : "--materialize-conflict");
+    if (call.input.overwrite === true) flags.push(mcp ? "overwrite" : "--overwrite");
+  }
+  if (call.input.includeDirty === true) flags.push(mcp ? "includeDirty" : "--include-dirty");
+  if (flags.length === 0) return call.verb;
+  return mcp ? `${call.verb} (${flags.join(", ")})` : `${call.verb} ${flags.join(" ")}`;
 }
 
 type GitShortStat = Readonly<{

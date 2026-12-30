@@ -11,7 +11,7 @@ import {
   tellText,
   waitText,
 } from "../src/cli/render/akuma-activity.js";
-import { renderKillText } from "../src/cli/render/akuma.js";
+import { renderForkText, renderKillText } from "../src/cli/render/akuma.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import type { AkumaObservation, AkumaTellResult, AkumaWaitItem } from "../src/akuma/selection-observation.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
@@ -83,16 +83,31 @@ test("sleeping with a pending Tell concludes pending, not completed", () => {
   assert.match(text, /⧗ pending tell$/u);
 });
 
-test("wait keeps a separately labeled older conclusion and its full exact answer", () => {
+test("wait notes a prior settled turn without re-dumping its answer", () => {
   const akuma = parseAkumaId("aku/worker/abcd0111").id;
   const answer = `${"👩‍💻".repeat(175)}\n  detail\nthird\nfourth\n`;
   const member: AkumaWaitItem = { akuma, state: "running", turn: "turn/2",
     last: { state: "done", turn: "turn/1", at: AKUMA_ACTIVITY_AT, answer } };
   const text = waitText({ kind: "akuma", reason: "deadline", results: [member] }, { alias: "@scout" });
-  assert.match(text, /@scout[^\n]*running turn\/2\n  last done turn\/1/u);
-  assert.equal(text.split("\n").slice(2).map(line => line.slice(4)).join("\n"), answer);
+  assert.match(text, /@scout[^\n]*running turn\/2\n  last done turn\/1$/u);
+  assert.ok(!text.includes("detail"), "running wait does not replay previous turn answer");
+  const failedLast: AkumaWaitItem = { akuma, state: "running", turn: "turn/2",
+    last: { state: "failed", turn: "turn/1", at: AKUMA_ACTIVITY_AT, reason: "session creation: 405" } };
+  assert.match(waitText({ kind: "akuma", reason: "deadline", results: [failedLast] }, { alias: "@scout" }), /  last failed turn\/1\n    session creation: 405$/u);
   const other = parseAkumaId("aku/worker/abcd0113").id;
   assert.doesNotMatch(waitText({ kind: "akuma", reason: "deadline", results: [member, { akuma: other, state: "idle" }] }, { alias: "@scout" }), /@scout/u);
+  const forkFailed = renderForkText(
+    { kind: "failed", parentAkumaId: akuma, errors: ["birth failed"], session: { kind: "file", sessionFile: "/tmp/s.jsonl" } },
+    { selector: "@scout" },
+  );
+  assert.ok(forkFailed.includes("session file /tmp/s.jsonl"), forkFailed);
+  assert.doesNotMatch(forkFailed, /\{"/u);
+  const forkSession = renderForkText(
+    { kind: "failed", parentAkumaId: akuma, errors: ["birth failed"], session: { kind: "session", sessionId: "sess-42" } },
+    { selector: "@scout" },
+  );
+  assert.ok(forkSession.includes("session sess-42"), forkSession);
+  assert.doesNotMatch(forkSession, /\{"/u);
 });
 
 /**

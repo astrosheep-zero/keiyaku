@@ -563,18 +563,19 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
         "ContractRowView",
         "AkumaRowView",
         "DebtRowView",
+        "DrawerRow",
         "GatePill",
         "NeedsPill",
         "PriorityBadge",
         "CopyableId",
         "StatusMark",
       ]);
-      const jsx = (type: unknown, props: { children?: unknown; header?: unknown; expanded?: boolean }) =>
+      const jsx = (type: unknown, props: { children?: unknown; header?: unknown; text?: unknown; expanded?: boolean }) =>
         typeof type === "function" && expand.has(type.name)
           ? (type as (value: unknown) => unknown)(props)
           : props.expanded === true && props.header !== undefined
             ? [props.header, props.children]
-            : (props.header ?? props.children);
+            : (props.header ?? props.children ?? props.text);
       return { jsx, jsxs: jsx, Fragment: Symbol("Fragment") };
     }
     if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView" };
@@ -658,6 +659,89 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   }));
   assert.match(expandedTell, /Prompt.*live-a100.*✓ told aku\/legend\/ef12df95/u);
   assert.doesNotMatch(expandedTell, /"Receipt"/u);
+
+  const plainWaitData = buildKeiyakuToolCard({
+    type: "tool_call", callId: "wait-plain", name: "keiyaku_tools.wait", status: "completed", error: null,
+    detail: {
+      type: "unknown",
+      input: { completion: "any", duration: "2m", selectors: ["@legend-review-h", "@clean-n2"] },
+      output: [
+        "⧗ 1 done · 1 running after 110s",
+        "✓ aku/legend/801122da (@legend-review-h)  done turn/4519",
+        "  **CLEAN-N1 — SATISFIED.** Merged to `main`.",
+        "⧗ aku/elite/3af4bd5b (@clean-n2)  running turn/3",
+        "? run (bash) 366",
+        "  $ keiyaku verify kei/clean-n2",
+      ].join("\n"),
+    },
+  }, "complete");
+  assert.equal(plainWaitData?.rows.length, 2);
+  assert.equal(plainWaitData?.rows[0]?.label, "@legend-review-h");
+  assert.equal(plainWaitData?.rows[0]?.id, "aku/legend/801122da");
+  assert.match(plainWaitData?.rows[0]?.markdown ?? "", /\*\*CLEAN-N1 — SATISFIED\.\*\*/u);
+  assert.equal(plainWaitData?.rows[1]?.label, "@clean-n2");
+  assert.deepEqual(plainWaitData?.rows[1]?.activity, ["? run (bash) 366 · $ keiyaku verify kei/clean-n2"]);
+  assert.equal(plainWaitData?.body, null);
+  const expandedWait = JSON.stringify(renderer.Component({
+    item: { data: plainWaitData }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: false }, defaultExpanded: true,
+  }));
+  assert.match(expandedWait, /@legend-review-h.*CLEAN-N1.*@clean-n2.*keiyaku verify kei\/clean-n2/u);
+  assert.doesNotMatch(expandedWait, /"Receipt"/u);
+
+  const structuredWaitV4 = buildKeiyakuToolCard({
+    type: "tool_call", callId: "wait-v4", name: "keiyaku_wait", status: "completed", error: null,
+    detail: {
+      type: "unknown",
+      input: { selectors: ["@worker"] },
+      output: {
+        structuredContent: {
+          kind: "wait",
+          members: [
+            { akuma: "aku/worker/1234abcd", alias: "@worker", state: "done", turn: "turn/4", report: { report: "report/1", text: "Finished **all** checks." } },
+          ],
+        },
+      },
+    },
+  }, "complete");
+  assert.equal(structuredWaitV4?.copyId, "aku/worker/1234abcd");
+  assert.equal(structuredWaitV4?.rows[0]?.label, "@worker");
+  assert.equal(structuredWaitV4?.rows[0]?.state, "done · turn/4");
+  assert.equal(structuredWaitV4?.rows[0]?.markdown, "Finished **all** checks.");
+  assert.equal(structuredWaitV4?.body, null);
+
+  const tellWaitPlain = buildKeiyakuToolCard({
+    type: "tool_call", callId: "tell-wait-plain", name: "keiyaku_tools.tell", status: "completed", error: null,
+    detail: {
+      type: "unknown",
+      input: { selector: "@scout", prompt: "Summarize", wait: "2m" },
+      output: "✓ told aku/worker/abcd1234 (@scout) · turn/4\n  done\n  **All green.**\n  - checked 2 files",
+    },
+  }, "complete");
+  assert.equal(tellWaitPlain?.bodyKind, "answer");
+  assert.equal(tellWaitPlain?.body, "**All green.**\n- checked 2 files");
+  const expandedTellWait = JSON.stringify(renderer.Component({
+    item: { data: tellWaitPlain }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: false }, defaultExpanded: true,
+  }));
+  assert.match(expandedTellWait, /"Answer".*\*\*All green\.\*\*/u);
+  assert.doesNotMatch(expandedTellWait, /"Receipt"/u);
+
+  const bindShort = buildKeiyakuToolCard({
+    type: "tool_call", callId: "bind-short", name: "keiyaku_bind", status: "completed", error: null,
+    detail: {
+      type: "unknown",
+      input: { terms: "# Fix bug\n\nDetails" },
+      output: "✓ bound kei/fix/1234 -> main",
+    },
+  }, "complete");
+  const expandedBind = JSON.stringify(renderer.Component({
+    item: { data: bindShort }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: false }, defaultExpanded: true,
+  }));
+  assert.match(expandedBind, /✓ bound kei\/fix\/1234 -> main/u);
+  assert.doesNotMatch(expandedBind, /"Receipt"/u);
+
   cleanup();
   assert.equal(removed, 5);
 });

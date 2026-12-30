@@ -252,11 +252,7 @@ export function waitStateMark(state: string): string {
 function turnOutcomeLines(outcome: SettledTurn, indent: string, label = ""): string[] {
   return [
     `${indent}${label}${outcome.state} ${outcome.turn}`,
-    ...("answer" in outcome
-      ? exactIndentedLines(outcome.answer, `${indent}  `)
-      : "reason" in outcome
-        ? exactIndentedLines(outcome.reason, `${indent}  `)
-        : []),
+    ...("reason" in outcome ? exactIndentedLines(outcome.reason, `${indent}  `) : []),
   ];
 }
 

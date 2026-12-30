@@ -890,7 +890,7 @@ test("materialized conflict text keeps the exact recovery projection", () => {
     `deliver conflict handoff  ${result.contractId}`, `  workspace  ${result.worktreePath}`,
     `  target head  ${result.targetHead.slice(0, 7)}`, "  delivery  none", "  conflict  a.txt",
     "  conflict  b.txt", `  handoff base  ${result.handoffBase.slice(0, 7)}`,
-    `  available  keiyaku -C /repo deliver ${result.contractId} --include-dirty`,
+    "  available  deliver --include-dirty",
   ]);
   assert.equal(JSON.parse(JSON.stringify(result)).handoffBase, result.handoffBase);
 });
@@ -1064,7 +1064,7 @@ test("verify and review integration conflicts emit the materialize-conflict reco
     },
     cliContext,
   );
-  assert.match(verifyRefused, new RegExp(`^  available  keiyaku -C /repo deliver ${contract} --materialize-conflict --include-dirty$`, "mu"));
+  assert.match(verifyRefused, /^  available  deliver --materialize-conflict --include-dirty$/mu);
 
   const reviewConflict = acceptedReceipt("review", {
     contractId: contract,
@@ -1078,17 +1078,14 @@ test("verify and review integration conflicts emit the materialize-conflict reco
     { kind: "returned", value: reviewConflict },
     cliContext,
   );
-  assert.match(reviewCli, new RegExp(`^  available  keiyaku -C /repo deliver ${contract} --materialize-conflict --include-dirty$`, "mu"));
+  assert.match(reviewCli, /^  available  deliver --materialize-conflict --include-dirty$/mu);
   const reviewMcp = renderVerb(
     "review",
     { selector: contract, verdict: "satisfied", summary: "ok" },
     { kind: "returned", value: reviewConflict },
     mcpContext,
   );
-  assert.match(
-    reviewMcp,
-    new RegExp(`^  available  deliver \\{"cwd":"/repo","selector":"${contract}","materializeConflict":true,"includeDirty":true\\}$`, "mu"),
-  );
+  assert.match(reviewMcp, /^  available  deliver \(materializeConflict, includeDirty\)$/mu);
 });
 
 test("not-based-on-target names git.requireBranchesToBeUpToDate on refusal and placement stops", () => {

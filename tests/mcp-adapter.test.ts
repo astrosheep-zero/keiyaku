@@ -148,7 +148,7 @@ test("MCP publishes the one verb table and carries native text and structured an
   const content = missing.content as { type: string; text: string }[];
   const text = content.map((block) => block.text).join("\n");
   assert.match(text, /Akuma not found · missing/u);
-  assert.ok(text.includes('available  ls {"cwd":'));
+  assert.ok(text.includes("available  ls aku/"));
   assert.doesNotMatch(text, /keiyaku |--/u);
   assert.equal(missing._meta?.["keiyaku/disposition"], "refused");
   assert.equal(missing.structuredContent, undefined);
@@ -159,7 +159,7 @@ test("MCP publishes the one verb table and carries native text and structured an
   const baseMissing = await client.callTool({ name: "spawn", arguments: { akumaName: "child" } });
   const baseText = (baseMissing.content as { text: string }[]).map((block) => block.text).join("\n");
   assert.equal(baseMissing._meta?.["keiyaku/disposition"], "refused");
-  assert.ok(baseText.includes('available  ls {"cwd":'));
+  assert.ok(baseText.includes("available  ls aku/"));
   assert.match(baseText, /base chain: child -> missing/u);
   assert.doesNotMatch(baseText, /keiyaku |--/u);
 
@@ -547,7 +547,7 @@ test("MCP conflict handoff retains a callable recovery with the supplied coordin
   assert.equal(response._meta?.["keiyaku/disposition"], "incomplete");
   const blocks = response.content as { text: string }[];
   assert.equal(blocks.length, 1);
-  assert.ok(blocks[0]!.text.includes(`deliver ${JSON.stringify({ cwd: repository.path, repo: repository.path, selector: bound.contractId, includeDirty: true })}`), blocks[0]!.text);
+  assert.ok(blocks[0]!.text.includes("available  deliver (includeDirty)"), blocks[0]!.text);
 });
 
 test("MCP carries a terminal-negative verification and a retryable publication", async (t) => {

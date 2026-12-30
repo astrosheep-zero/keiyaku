@@ -25,8 +25,13 @@ export const keiyakuRowSchema = z.object({
   state: z.string().nullable(),
   tone: keiyakuToneSchema.nullable(),
   detail: z.string().nullable(),
+  markdown: z.string().nullable(),
+  activity: z.array(z.string()),
 });
 export type KeiyakuRow = z.infer<typeof keiyakuRowSchema>;
+
+export const keiyakuBodyKindSchema = z.enum(["receipt", "document", "answer", "output"]);
+export type KeiyakuBodyKind = z.infer<typeof keiyakuBodyKindSchema>;
 
 export const keiyakuToolCardSchema = z.object({
   verb: z.string(),
@@ -41,6 +46,7 @@ export const keiyakuToolCardSchema = z.object({
   summary: z.string().nullable(),
   prompt: z.string().nullable(),
   body: z.string().nullable(),
+  bodyKind: keiyakuBodyKindSchema,
   error: z.string().nullable(),
   badges: z.array(keiyakuBadgeSchema),
   rows: z.array(keiyakuRowSchema),
@@ -186,7 +192,7 @@ function rowFromCheckString(raw: string): KeiyakuRow {
   const idx = raw.indexOf(": ");
   const label = idx < 0 ? raw : raw.slice(0, idx);
   const [state, ...rest] = idx < 0 ? [] : raw.slice(idx + 2).trim().split(/\s+/u);
-  return { id: null, label, state: state ?? null, tone: toneForWord(state ?? ""), detail: rest.join(" ") || null };
+  return { id: null, label, state: state ?? null, tone: toneForWord(state ?? ""), detail: rest.join(" ") || null, markdown: null, activity: [] };
 }
 
 // A mirror holds the provider's bounded invocation, not the original argument object.
@@ -361,16 +367,28 @@ function extractStructuredFields(
     for (const entry of members) {
       const m = asRecord(entry);
       if (!m) continue;
-      const id = asString(m.id) ?? "?";
-      const state = asString(m.state) ?? "unknown";
-      counts.set(state, (counts.get(state) ?? 0) + 1);
-      const detail = asString(m.reason) ?? asString(m.report) ?? asString(m.answer);
+      const rawId = asString(m.akuma) ?? asString(m.contract) ?? asString(m.id);
+      const alias = shortAlias(asString(m.alias));
+      const label = alias ?? rawId ?? "?";
+      const stateWord = asString(m.state) ?? "unknown";
+      const turn = asString(m.turn);
+      counts.set(stateWord, (counts.get(stateWord) ?? 0) + 1);
+      const reportObj = asRecord(m.report);
+      const reportText = asString(reportObj?.text) ?? asString(m.report);
+      const answerText = asString(m.answer) ?? reportText ?? asString(m.reason);
+      const contractTitle = asString(m.title);
+      const rawEvents = Array.isArray(m.events) ? m.events : [];
+      const activity = rawEvents
+        .map((ev) => (typeof ev === "string" ? singleLine(ev) : asString(asRecord(ev)?.summary) ?? asString(asRecord(ev)?.text)))
+        .filter((line): line is string => Boolean(line));
       rows.push({
-        id: extractId(id) ?? null,
-        label: id,
-        state,
-        tone: toneForWord(state),
-        detail: detail ? clip(singleLine(detail), 140) : null,
+        id: extractId(rawId) ?? null,
+        label,
+        state: turn ? `${stateWord} · ${turn}` : stateWord,
+        tone: toneForWord(stateWord),
+        detail: contractTitle ? clip(singleLine(contractTitle), 140) : (alias && rawId ? rawId : null),
+        markdown: answerText ? bounded(answerText, 6000) : null,
+        activity: activity.slice(-8),
       });
     }
     const summary = Array.from(counts, ([state, count]) => `${count} ${state}`).join(" · ");
@@ -386,7 +404,7 @@ function extractStructuredFields(
         if (typeof state === "string") badges.push({ label: `${gate.replace(/^verification\b/u, "verify")}: ${state}`, tone: toneForWord(state) });
       }
       if (typeof s.behind === "number" && s.behind > 0) badges.push({ label: `behind ${s.behind}`, tone: "warning" });
-      for (const a of asStrings(s.akumas)) rows.push({ id: extractId(a) ?? null, label: a, state: "akuma", tone: "muted", detail: null });
+      for (const a of asStrings(s.akumas)) rows.push({ id: extractId(a) ?? null, label: a, state: "akuma", tone: "muted", detail: null, markdown: null, activity: [] });
       const branch = shortRef(asString(s.target));
       const target = asString(s.title) ?? id;
       const blocked = asStrings(s.blockedBy);
@@ -409,7 +427,7 @@ function extractStructuredFields(
       if (life) badges.push({ label: life, tone: toneForWord(life) });
       if (asString(s.turn)) badges.push({ label: asString(s.turn)!, tone: "muted" });
       if (typeof s.pending === "number" && s.pending > 0) badges.push({ label: `${s.pending} queued`, tone: "warning" });
-      for (const r of asStrings(s.recent)) rows.push({ id: null, label: r, state: null, tone: "muted", detail: null });
+      for (const r of asStrings(s.recent)) rows.push({ id: null, label: r, state: null, tone: "muted", detail: null, markdown: null, activity: [] });
       const subtitle = [asString(s.contract), shortPath(asString(s.cwd))].filter(Boolean).join(" · ") || undefined;
       const awaiting = asStrings(s.awaiting);
       if (awaiting.length) badges.push({ label: "approval", tone: "warning" });
@@ -425,7 +443,7 @@ function extractStructuredFields(
     const overlaps = asStrings(s.overlaps);
     if (overlaps.length > 0) {
       badges.push({ label: `${overlaps.length} overlap`, tone: "warning" });
-      for (const o of overlaps) rows.push({ id: null, label: o, state: "overlap", tone: "warning", detail: null });
+      for (const o of overlaps) rows.push({ id: null, label: o, state: "overlap", tone: "warning", detail: null, markdown: null, activity: [] });
     }
     const title = asString(input?.terms) ? firstLine(asString(input?.terms)!) : undefined;
     const target = title ?? id;
@@ -530,6 +548,30 @@ function withoutLiteralTarget(head: string | undefined, selector: string | undef
 }
 
 // Quote structured receipts without scraping multi-line CLI prose into synthetic summaries.
+function extractDispatchAnswer(
+  verb: Verb,
+  structured: Record<string, unknown> | undefined,
+  rawText: string | undefined,
+): string | undefined {
+  if (verb !== "tell" && verb !== "spawn") return undefined;
+  const fromStructured =
+    verb === "tell"
+      ? asString(asRecord(structured?.outcome)?.answer)
+      : asString(structured?.answer);
+  if (fromStructured?.trim()) return fromStructured.trim();
+  if (!rawText) return undefined;
+  const lines = rawText.replace(/\r\n/gu, "\n").split("\n");
+  const head = lines[0]?.trim() ?? "";
+  if (verb === "tell" ? !head.startsWith("✓ told ") : !head.startsWith("✓ spawned ")) return undefined;
+  const marker = verb === "tell" ? "  done" : "  answered";
+  const markerIdx = lines.findIndex((line, i) => i > 0 && line === marker);
+  if (markerIdx === -1) return undefined;
+  const tail = lines.slice(markerIdx + 1);
+  if (tail.every((line) => line.trim() === "")) return undefined;
+  if (tail.some((line) => line.length > 0 && !line.startsWith("  "))) return undefined;
+  return tail.map((line) => (line.startsWith("  ") ? line.slice(2) : "")).join("\n").trim() || undefined;
+}
+
 function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Record<string, unknown>) {
   const warning = detail?.split("\n").find(line => line.startsWith("warning: "))?.slice("warning: ".length);
   if (READ_ONLY_PLAIN_VERBS.has(verb)) return { alert: warning };
@@ -560,6 +602,146 @@ function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Reco
   return { line: head, alert: warning };
 }
 
+const WAIT_HEAD_RE = /^(?:⧗\s+)?(\d+\s+[a-z]+(?:\s+·\s+\d+\s+[a-z]+)*(?:\s+after\s+\S+)?)$/iu;
+const WAIT_MEMBER_RE = /^([✓⧗×!])\s+(.+)$/u;
+const WAIT_ACTIVITY_LINE_RE = /^(?:[?!]\s+\S|\s{2}(?:think|run|read|write|edit|mcp|tool|call)\b)/u;
+
+function isWaitMemberHeader(line: string): boolean {
+  const match = WAIT_MEMBER_RE.exec(line);
+  if (!match) return false;
+  const glyph = match[1]!;
+  const rest = match[2]!;
+  if (glyph === "!" && !/^(?:aku\/|kei\/|@)/u.test(rest)) return false;
+  return Boolean(extractId(rest) || /(?:^|\()@[A-Za-z0-9._-]+/u.test(rest));
+}
+
+function parseWaitMemberBlock(headerLine: string, bodyLines: string[]): KeiyakuRow {
+  const match = WAIT_MEMBER_RE.exec(headerLine)!;
+  const glyph = match[1]!;
+  const rest = match[2]!;
+  const tone: KeiyakuTone = glyph === "✓" ? "success" : glyph === "⧗" ? "warning" : "danger";
+  const [rawLeft = rest, ...rightParts] = rest.split(/\s{2,}/u);
+  const rawRight = rightParts.join(" · ").trim();
+  const id = extractId(rest) ?? null;
+  const aliasMatch = /\((@[A-Za-z0-9._-]+)\)|^(@[A-Za-z0-9._-]+)/u.exec(rawLeft);
+  const alias = aliasMatch ? (aliasMatch[1] ?? aliasMatch[2]) : undefined;
+  const label = alias ?? id ?? rawLeft.trim();
+  const cleanedRight = id
+    ? rawRight.split(/\s+·\s+/u).filter((part) => part.trim() !== id).join(" · ").trim()
+    : rawRight;
+  const state = cleanedRight || (glyph === "✓" ? "done" : glyph === "⧗" ? "running" : "failed");
+
+  const trimmedBody = [...bodyLines];
+  while (trimmedBody.length > 0 && !trimmedBody.at(-1)!.trim()) trimmedBody.pop();
+
+  let detail: string | null = null;
+  const mdLines: string[] = [];
+  const activity: string[] = [];
+  const pushActivity = (line: string) => {
+    const clean = line.trim();
+    if (!clean) return;
+    if ((clean.startsWith("$ ") || clean.startsWith("detail ")) && activity.length > 0) {
+      const suffix = clean.startsWith("detail ") ? clean.replace(/^detail\s+/u, "") : clean;
+      activity[activity.length - 1] = `${activity.at(-1)!} · ${suffix}`;
+    } else if (/^\*\*[^*]+\*\*$/u.test(clean) && activity.length > 0 && /^think\b/u.test(activity.at(-1)!)) {
+      activity[activity.length - 1] = `${activity.at(-1)!} · ${clean.slice(2, -2)}`;
+    } else {
+      activity.push(clean);
+    }
+  };
+
+  if (glyph === "⧗") {
+    let mode: "none" | "last_done" | "activity" = "none";
+    for (const line of trimmedBody) {
+      const lastDone = /^\s{2}(last done\s+\S.*)$/u.exec(line);
+      if (lastDone) {
+        detail = lastDone[1]!.trim();
+        mode = "last_done";
+        continue;
+      }
+      if (mode === "last_done") {
+        if (line.trim() === "") {
+          mdLines.push("");
+          continue;
+        }
+        if (line.startsWith("    ")) {
+          mdLines.push(line.slice(4));
+          continue;
+        }
+        mode = "activity";
+      }
+      if (mode === "activity" || WAIT_ACTIVITY_LINE_RE.test(line) || line.startsWith("  $ ") || line.startsWith("  detail ")) {
+        mode = "activity";
+        pushActivity(line);
+      } else if (line.startsWith("  ")) {
+        mdLines.push(line.slice(2));
+      } else {
+        pushActivity(line);
+      }
+    }
+  } else {
+    for (const line of trimmedBody) {
+      if (line.trim() === "") mdLines.push("");
+      else if (line.startsWith("  ")) mdLines.push(line.slice(2));
+      else mdLines.push(line);
+    }
+  }
+
+  while (mdLines.length > 0 && !mdLines.at(-1)!.trim()) mdLines.pop();
+  const markdown = mdLines.length > 0 ? bounded(mdLines.join("\n").trim(), 6_000) : null;
+  if (!detail && alias && id) detail = id;
+
+  return {
+    id,
+    label,
+    state,
+    tone,
+    detail,
+    markdown,
+    activity: activity.slice(-10),
+  };
+}
+
+function parseWaitText(rawText: string | undefined): { summary?: string; copyId?: string; rows: KeiyakuRow[] } | null {
+  if (!rawText || rawText.trimStart().startsWith("{")) return null;
+  const lines = rawText.trimEnd().split(/\r?\n/u);
+  let idx = 0;
+  while (idx < lines.length && !lines[idx]!.trim()) idx += 1;
+  let headSummary: string | undefined;
+  if (idx < lines.length) {
+    const headMatch = WAIT_HEAD_RE.exec(lines[idx]!.trim());
+    if (headMatch) {
+      headSummary = headMatch[1]!.trim();
+      idx += 1;
+    }
+  }
+  const blocks: { header: string; body: string[] }[] = [];
+  for (; idx < lines.length; idx += 1) {
+    const line = lines[idx]!;
+    if (isWaitMemberHeader(line)) {
+      blocks.push({ header: line, body: [] });
+    } else if (blocks.length > 0) {
+      blocks.at(-1)!.body.push(line);
+    } else if (line.trim()) {
+      return null;
+    }
+  }
+  if (blocks.length === 0) return null;
+  const rows = blocks.map((b) => parseWaitMemberBlock(b.header, b.body));
+  const summary =
+    headSummary ??
+    (rows.length === 1
+      ? [rows[0]!.state, rows[0]!.markdown ? clip(singleLine(firstLine(rows[0]!.markdown) ?? ""), 140) : undefined]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined);
+  return {
+    ...(rows.length === 1 && rows[0]?.id ? { copyId: rows[0].id } : {}),
+    ...(summary ? { summary } : {}),
+    rows,
+  };
+}
+
 /** Deterministically project a Paseo `tool_call` timeline item from `details` + `structuredContent`, else plain text. */
 export function buildKeiyakuToolCard(
   item: TimelineToolCallLike,
@@ -576,6 +758,7 @@ export function buildKeiyakuToolCard(
   const envelope = item.detail.type === "unknown" ? extractOutputEnvelope(item.detail.output) : { details: { badges: [], preview: [] } };
   const rawText = envelope.text ?? asString(asRecord(item.detail.output)?.message);
   const structured = extractStructuredFields(verb, envelope.structured, input);
+  const parsedWaitText = verb === "wait" && structured.rows.length === 0 ? parseWaitText(rawText) : null;
   const inputFields = extractInputFields(verb, input);
   const archetype = families[verb];
   const failedCreation = (verb === "spawn" || verb === "fork") && envelope.structured?.kind === "failed";
@@ -589,6 +772,7 @@ export function buildKeiyakuToolCard(
   const target = structured.target ?? inputFields.target ?? envelope.details.target;
   const copyId =
     structured.copyId ??
+    parsedWaitText?.copyId ??
     extractId(asString(input?.selector)) ??
     extractId(asString(input?.debt)) ??
     extractId(asString(input?.contract)) ??
@@ -616,16 +800,34 @@ export function buildKeiyakuToolCard(
     else if (verb === "spawn") add({ label: "spawned", tone: "success" });
     else if (verb === "fork") add({ label: "forked", tone: "success" });
   }
-  const allRows = structured.rows.length ? structured.rows : envelope.details.preview.map(line => ({
-    id: extractId(line) ?? null, label: line, state: null, tone: "muted" as const, detail: null,
-  }));
+  const allRows = structured.rows.length
+    ? structured.rows
+    : parsedWaitText?.rows.length
+      ? parsedWaitText.rows
+      : envelope.details.preview.map(line => ({
+          id: extractId(line) ?? null, label: line, state: null, tone: "muted" as const, detail: null, markdown: null, activity: [] as string[],
+        }));
   const rows = allRows.slice(0, 12);
   if (allRows.length > rows.length) rows.push({
-    id: null, label: `… ${allRows.length - rows.length} more rows`, state: null, tone: "muted", detail: null,
+    id: null, label: `… ${allRows.length - rows.length} more rows`, state: null, tone: "muted", detail: null, markdown: null, activity: [],
   });
   const prompt = inputFields.prompt;
   const subtitle = structured.subtitle ?? inputFields.subtitle;
-  const body = rawText ?? errorInfo.full ?? (envelope.structured ? JSON.stringify(envelope.structured, null, 2) : undefined);
+  const dispatchAnswer =
+    effectiveStatus === "completed" ? extractDispatchAnswer(verb, envelope.structured, rawText) : undefined;
+  if (dispatchAnswer) add({ label: "done", tone: "success" });
+  const suppressWaitBody = verb === "wait" && effectiveStatus !== "failed" && rows.length > 0;
+  const body = suppressWaitBody
+    ? undefined
+    : (dispatchAnswer ?? rawText ?? errorInfo.full ?? (envelope.structured ? JSON.stringify(envelope.structured, null, 2) : undefined));
+  const bodyKind: KeiyakuBodyKind =
+    dispatchAnswer || (verb === "history" && subtitle === "answer")
+      ? "answer"
+      : verb === "show"
+        ? "document"
+        : verb === "wait"
+          ? "output"
+          : "receipt";
   const receipt = receiptPreview(verb, rawText, asString(envelope.structured?.detail), input);
   const dispatchPromptPreview =
     (verb === "tell" || verb === "spawn" || verb === "fork") &&
@@ -638,6 +840,8 @@ export function buildKeiyakuToolCard(
   const summary =
     receipt.alert ??
     structured.summary ??
+    (dispatchAnswer ? clip(singleLine(dispatchAnswer), 160) : undefined) ??
+    parsedWaitText?.summary ??
     envelope.details.summary ??
     dispatchPromptPreview ??
     receipt.line ??
@@ -667,6 +871,7 @@ export function buildKeiyakuToolCard(
     summary: summary ? clip(singleLine(summary), 280) : null,
     prompt: prompt ? bounded(prompt, 4_000) : null,
     body: body ? bounded(body, 12_000) : null,
+    bodyKind,
     error: errorText ? clip(singleLine(errorText), 240) : null,
     badges,
     rows,

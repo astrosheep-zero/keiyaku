@@ -360,9 +360,7 @@ function formatWaitAkuma(member: AkumaMember) {
     ...presentDetail([
       ...(last === undefined
         ? []
-        : [
-            `last ${last.turn} (${last.state}) at ${last.at}${"answer" in last ? `: ${last.answer}` : ""}${"reason" in last ? ` - ${last.reason}` : ""}`,
-          ]),
+        : [`last ${last.turn} (${last.state}) at ${last.at}${"reason" in last ? ` - ${last.reason}` : ""}`]),
       ...(unavailable === undefined ? [] : [`unavailable: ${unavailable}`]),
     ]),
   };

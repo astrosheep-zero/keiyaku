@@ -22,7 +22,7 @@ import { renderNukeText } from "./nuke.js";
 import { renderRefusal, renderStructuredRefusal } from "./refusal.js";
 import { renderRegionText } from "./region.js";
 import { renderSettingsText } from "./settings.js";
-import { exactIndentedLines, formatNextCall, safeText, shellWord, type TextRenderContext } from "./terminal.js";
+import { exactIndentedLines, formatNextCall, safeText, type TextRenderContext } from "./terminal.js";
 import { renderWhoami } from "./whoami.js";
 
 export type RenderVerbContext = TextRenderContext &
@@ -124,40 +124,7 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
           `${incomplete ? "⧗ " : ""}${summary}${result.elapsedMs === undefined ? "" : ` after ${Math.floor(result.elapsedMs / 1000)}s`}`,
         ]
       : [];
-  const coordinates = context.recoveryCoordinates;
-  const selectors = result.members.flatMap((member) =>
-    member.state === "waiting" || member.state === "running"
-      ? ["contract" in member ? member.contract : member.akuma]
-      : [],
-  );
-  const resume =
-    incomplete &&
-    selectors.length > 0 &&
-    coordinates !== undefined &&
-    !result.members.some(({ state }) => state === "unavailable" || state === "missing")
-      ? (() => {
-          const completion = input.completion ?? "any";
-          const { cwd } = coordinates;
-          const repo = selectors.some((selector) => selector.startsWith("kei/")) ? coordinates.repo : undefined;
-          const { duration } = input;
-          if (context.surface === "mcp")
-            return `wait ${JSON.stringify({ cwd, repo, selectors, completion, duration })}`;
-          const argv = [
-            "keiyaku",
-            "-C",
-            cwd,
-            ...(repo === undefined ? [] : ["--repo", repo]),
-            "wait",
-            ...selectors,
-            `--${completion}`,
-            ...(duration === undefined ? [] : ["--duration", duration]),
-          ];
-          return argv.map(shellWord).join(" ");
-        })()
-      : undefined;
-  return [...head, ...rows, ...(resume === undefined || safeText(resume) !== resume ? [] : [`resume: ${resume}`])].join(
-    "\n",
-  );
+  return [...head, ...rows].join("\n");
 }
 
 function renderHistory(query: VerbInput<"history">, result: VerbOutput<"history">): string {

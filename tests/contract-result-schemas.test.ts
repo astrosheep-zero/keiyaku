@@ -151,7 +151,7 @@ test("compact status and wait preserve readable operational details", () => {
   assert.equal(member.id, akuma.id);
   assert.equal(member.report, "report/3: working");
   assert.deepEqual(member.recent, ["#5: step"]);
-  assert.equal(member.detail, "last turn/1 (done) at then: done");
+  assert.equal(member.detail, "last turn/1 (done) at then");
   const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [{ id: 1, text: "" }] }] }));
   const quietMember = quiet.members[0]!;
   assert.ok(quietMember.kind === "akuma");
