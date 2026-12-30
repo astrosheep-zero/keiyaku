@@ -30,9 +30,10 @@ remains an ordinary structured observation. A
 confirmed partial Spawn is a structured receipt of birth whether returned or
 carried by an exception. The receipt is not a transport error and
 does not erase the invocation's failed disposition, stopped stages, or causes.
-Other returned refusals and operational stops, like unrelated thrown failures,
-retain their classification-led text and known effects and causes without
-structured output. Projection adds no classification or capability. Native callers and CLI JSON
+Other refusals, operational stops and thrown failures return the shared text
+receipt with known effects and causes, without structured output. The transport
+carries the invocation's classification separately rather than adding it to the
+receipt. Projection adds no classification or capability. Native callers and CLI JSON
 consumers retain the complete owner value.
 Guidance and Debt detail remain complete, unclipped text at this edge. Kanshi is
 always text-only. A disconnected caller cannot be promised a late receipt, even

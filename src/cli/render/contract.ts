@@ -19,11 +19,16 @@ import {
   unblockedGateLines,
 } from "./receipt.js";
 import { callLines, refusalRecoveryLines } from "./refusal.js";
-import { displayGitId, receiptAbbreviations, shortBranchRef, type GitAbbreviations } from "./contract-observation.js";
-import { exactIndentedLines, gitShortStat, kindWords, safeText, type TextRenderContext } from "./terminal.js";
+import {
+  contractOperationName,
+  displayGitId,
+  receiptAbbreviations,
+  shortBranchRef,
+  type GitAbbreviations,
+} from "./contract-observation.js";
+import { exactIndentedLines, gitShortStat, kindWords, safeText } from "./terminal.js";
 
 export type ContractResultName = "bind" | "amend" | "arc" | "abandon" | "deliver" | "review" | "verify" | "reconcile";
-type ContractRenderContext = TextRenderContext & Readonly<{ failure?: FailureReceipt }>;
 type Answer = VerbOutput<ContractResultName>;
 type PartialContract = Extract<PartialOutcomeEnvelope, { kind: "contract" }>;
 type Accepted = Extract<Answer | PartialContract, { kind: "accepted" }>;
@@ -94,13 +99,16 @@ const SUFFIXES: Partial<Record<ContractResultName, Suffix>> = {
 };
 
 function header(head: HeadInput): string {
-  const { operation, value, disposition, identity } = head;
+  const { operation, input, value, disposition, identity } = head;
   const id = identity === undefined ? "" : `  ${safeText(identity)}`;
+  if (operation === "deliver" && "dryRun" in input && input.dryRun === true)
+    return `${contractOperationName("deliver-preview")} ${disposition}${id}`;
   if (value?.kind === "handoff") return `${operation} conflict handoff${id}`;
-  if (value?.kind === "accepted" && disposition === "accepted")
-    return `✓ ${PAST[operation]}${id}${SUFFIXES[operation]?.(value, head) ?? ""}`;
-  const verdict = operation === "review" && value !== undefined && "subject" in value ? ` · ${value.verdict}` : "";
-  if (disposition === "accepted") return `✓ ${PAST[operation]}${id}${verdict}`;
+  if (disposition === "accepted") {
+    const suffix = value?.kind === "accepted" ? SUFFIXES[operation]?.(value, head) : undefined;
+    return `✓ ${PAST[operation]}${id}${suffix ?? ""}`;
+  }
+  const verdict = value !== undefined && "subject" in value ? ` · ${value.verdict}` : "";
   const mark = disposition === "retryable" || disposition === "incomplete" ? "?" : "×";
   const word = disposition === "retryable" ? "retry" : disposition;
   const snapshot =
@@ -248,7 +256,7 @@ function conclusionLines(value: ContractEvidence, ids: GitAbbreviations): string
   return lines;
 }
 
-function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }, context: TextRenderContext): string[] {
+function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }): string[] {
   const { value, operation, input } = head;
   const contract = "contractId" in value ? value.contractId : undefined;
   if (contract === undefined) return [];
@@ -264,18 +272,18 @@ function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }, co
     const delivery = addressed as VerbInput<"deliver">;
     if (value.kind === "handoff") {
       const { materializeConflict: _, ...resolved } = delivery;
-      return callLines({ verb: operation, input: { ...resolved, includeDirty: true } }, context);
+      return callLines({ verb: operation, input: { ...resolved, includeDirty: true } });
     }
-    if (reason !== undefined) return refusalRecoveryLines(reason, { verb: operation, input: delivery }, context);
+    if (reason !== undefined) return refusalRecoveryLines(reason, { verb: operation, input: delivery });
   }
   if (operation === "verify" || operation === "review") {
     if (reason?.kind === "integration-conflict")
-      return callLines(
-        { verb: "deliver", input: { selector: contract, materializeConflict: true, includeDirty: true } },
-        context,
-      );
+      return callLines({
+        verb: "deliver",
+        input: { selector: contract, materializeConflict: true, includeDirty: true },
+      });
     if (operation === "verify" && reason !== undefined)
-      return refusalRecoveryLines(reason, { verb: operation, input: addressed as VerbInput<"verify"> }, context);
+      return refusalRecoveryLines(reason, { verb: operation, input: addressed as VerbInput<"verify"> });
   }
   return [];
 }
@@ -302,7 +310,7 @@ function worldLines(
   return lines;
 }
 
-function contractLines(receipt: HeadInput & { value: ContractEvidence }, context: ContractRenderContext): string[] {
+function contractLines(receipt: HeadInput & { value: ContractEvidence }): string[] {
   const { value, disposition, checks, ids } = receipt;
   const evidence = resultEvidence(value, checks, ids);
   return [
@@ -321,7 +329,7 @@ function contractLines(receipt: HeadInput & { value: ContractEvidence }, context
         )
       : []),
     ...recoveryLines("recoverySnapshots" in value ? value.recoverySnapshots : undefined),
-    ...contractRecoveryLines(receipt, context),
+    ...contractRecoveryLines(receipt),
     ...evidence.groups,
   ];
 }
@@ -332,26 +340,22 @@ export function renderContractResult(
   input: VerbInput<ContractResultName>,
   completion: VerbCompletion<Answer>,
   disposition: VerbDisposition,
-  context: ContractRenderContext,
+  failure: FailureReceipt | undefined = completion.kind === "threw"
+    ? failureReceipt(completion.error, operation)
+    : undefined,
 ): string {
   const error = completion.kind === "threw" ? completion.error : undefined;
-  const failure = context.failure ?? (completion.kind === "threw" ? failureReceipt(error, operation) : undefined);
   const value = completion.kind === "returned" ? completion.value : failure?.outcome;
   const ids = receiptAbbreviations(value);
   const checks = value === undefined ? undefined : inlineChecks(value);
   const identity = addressedIdentity(value, input, error);
-  const id = identity === undefined ? "" : `  ${safeText(identity)}`;
   const receipt: HeadInput = { operation, input, value, disposition, identity, ids, checks };
-  const lines = [
-    operation === "deliver" && "dryRun" in input && input.dryRun === true
-      ? `deliver --dry-run ${disposition}${id}`
-      : header(receipt),
-  ];
+  const lines = [header(receipt)];
   if (isKeiyakuError(error, "arc-document"))
     lines.push(...reasonLines({ kind: "invalid-document", diagnostic: error.message }, "reason", ids));
   else if (failure !== undefined) lines.push(...failureLines(failure));
   if (value !== undefined && value.kind === "world") lines.push(...worldLines(value, ids));
-  else if (value !== undefined) lines.push(...contractLines({ ...receipt, value }, context));
-  if (failure !== undefined) lines.push(...callLines(failure.next, context));
+  else if (value !== undefined) lines.push(...contractLines({ ...receipt, value }));
+  lines.push(...callLines(failure?.next));
   return lines.join("\n");
 }

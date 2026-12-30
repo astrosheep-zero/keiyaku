@@ -39,7 +39,8 @@ test("every registered Pi Keiyaku tool installs renderCall and renderResult", ()
 
 test("call previews separate requested mode from the subject", () => {
   const preview = renderKeiyakuCall("deliver", { selector: "kei/feat/1234", dryRun: true }, plainTheme);
-  assert.match(preview.render(80).join(" "), /deliver --dry-run kei\/feat\/1234/u);
+  assert.equal(preview.render(80)[0], "keiyaku deliver (dry-run) kei/feat/1234");
+  assert.equal(renderKeiyakuCall("region", { shared: true }, plainTheme).render(80)[0], "keiyaku region shared");
 
   const spawn = renderKeiyakuCall(
     "spawn",

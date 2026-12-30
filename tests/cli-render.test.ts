@@ -339,7 +339,7 @@ test("Contract history timeline summarizes amends, previews reviews/notes, colla
 });
 
 test("Debt receipts name identity, preserve exact content, and report field changes only", () => {
-  const debt = debtDetail({ note: "new note", body: "first line\nsecond line" });
+  const debt = debtDetail({ note: "new note", body: "## Plan\n\n- first line\n  second line\n\n" });
   const id = "debt/alpha";
   const update = renderDebtUpdate(id, {
     kind: "accepted",
@@ -370,8 +370,9 @@ test("Debt receipts name identity, preserve exact content, and report field chan
   const shown = renderDebtShow({ kind: "present", id, ...debt });
   assert.match(shown, /^  created  2026-08-12T00:00:00Z$/mu);
   assert.match(shown, /^  updated  2026-08-12T00:01:00Z$/mu);
-  assert.match(shown, /^  note\n  new note/mu);
-  assert.match(shown, /^  body\n  first line/mu);
+  assert.ok(shown.endsWith("  note  new note\n\n## Plan\n\n- first line\n  second line"));
+  const noteOnly = renderDebtShow({ kind: "present", id, ...debtDetail({ note: "first\n  nested" }) });
+  assert.ok(noteOnly.endsWith("  note\n  first\n    nested"));
   const missing = renderDebtShow({ kind: "missing", id: "debt/gone" });
   assert.match(missing, /^× show refused\n  reason  debt missing\n  debt  debt\/gone/mu);
   assert.match(shown, /debt\/alpha · open · P2 — Alpha/u);
@@ -875,6 +876,19 @@ test("every supplied checkout lag remains visible even without placement", () =>
   }
 });
 
+test("dirty capture hints keep the requested operation and options", () => {
+  const id = contractId("kei/dirty");
+  const reason = { kind: "dirty-workspace" } as const;
+  const verify = renderVerb("verify", { selector: id }, {
+    kind: "returned", value: { kind: "refused", contractId: id, reason },
+  }, RECEIPT_CONTEXT);
+  assert.ok(verify.endsWith("  available  verify with includeDirty"));
+  const preview = renderVerb("deliver", { selector: id, dryRun: true }, {
+    kind: "returned", value: { kind: "blocked", contractId: id, reason },
+  }, RECEIPT_CONTEXT);
+  assert.ok(preview.endsWith("  available  deliver with dryRun and includeDirty"));
+});
+
 test("materialized conflict text keeps the exact recovery projection", () => {
   const result: Extract<DeliverOutcome, { kind: "handoff" }> = {
     kind: "handoff",
@@ -890,7 +904,7 @@ test("materialized conflict text keeps the exact recovery projection", () => {
     `deliver conflict handoff  ${result.contractId}`, `  workspace  ${result.worktreePath}`,
     `  target head  ${result.targetHead.slice(0, 7)}`, "  delivery  none", "  conflict  a.txt",
     "  conflict  b.txt", `  handoff base  ${result.handoffBase.slice(0, 7)}`,
-    "  available  deliver --include-dirty",
+    "  available  deliver with includeDirty",
   ]);
   assert.equal(JSON.parse(JSON.stringify(result)).handoffBase, result.handoffBase);
 });
@@ -922,6 +936,21 @@ test("generic tool rows preserve observed JSON arguments", () => {
     "  {}",
     "  future_tool 4",
     '  {"alpha":1,"beta":"long…',
+  ]);
+});
+
+test("code tool previews decode complete and partial JSON in current work and history", () => {
+  const code = 'const value = "quoted";\ntext(value);';
+  const input = preview({ code });
+  const row = startedTool(2, "codemode", { kind: "other", input });
+  const view = observation(statusOf("aku/worker/aaaa0001", "running", openRows([row])));
+  assert.equal(view.activity, 'codemode const value = "quoted"; text(value);');
+  assert.deepEqual(genericLines([
+    [2, "codemode", input],
+    [3, "codemode", { json: input.json.slice(0, -2) + "\\", truncated: true }],
+  ]), [
+    "  codemode 2", '  const value = "quoted"; text(value);',
+    "  codemode 3", '  const value = "quoted"; text(value);…',
   ]);
 });
 
@@ -1053,8 +1082,7 @@ test("a selected Contract renders its explicit held Debt and unavailable associa
 test("verify and review integration conflicts emit the materialize-conflict recovery call", () => {
   const contract = contractId("kei/conflicted-gate");
   const head = snapshotId("c".repeat(40));
-  const cliContext = { ...RECEIPT_CONTEXT, recoveryCoordinates: { cwd: "/repo" } };
-  const mcpContext = { ...cliContext, surface: "mcp" as const };
+  const recovery = "  available  deliver with materializeConflict and includeDirty";
   const verifyRefused = renderVerb(
     "verify",
     { selector: contract },
@@ -1062,9 +1090,9 @@ test("verify and review integration conflicts emit the materialize-conflict reco
       kind: "returned",
       value: { kind: "refused", contractId: contract, reason: { kind: "integration-conflict", targetHead: head, conflictPaths: ["a.ts"] } },
     },
-    cliContext,
+    RECEIPT_CONTEXT,
   );
-  assert.match(verifyRefused, /^  available  deliver --materialize-conflict --include-dirty$/mu);
+  assert.ok(verifyRefused.endsWith(recovery));
 
   const reviewConflict = acceptedReceipt("review", {
     contractId: contract,
@@ -1072,20 +1100,13 @@ test("verify and review integration conflicts emit the materialize-conflict reco
     subject: dependencyKeySet([]),
     placement: { placed: false, reason: "integration-conflict", diagnostic: "a.ts" },
   });
-  const reviewCli = renderVerb(
+  const reviewed = renderVerb(
     "review",
     { selector: contract, verdict: "satisfied", summary: "ok" },
     { kind: "returned", value: reviewConflict },
-    cliContext,
+    RECEIPT_CONTEXT,
   );
-  assert.match(reviewCli, /^  available  deliver --materialize-conflict --include-dirty$/mu);
-  const reviewMcp = renderVerb(
-    "review",
-    { selector: contract, verdict: "satisfied", summary: "ok" },
-    { kind: "returned", value: reviewConflict },
-    mcpContext,
-  );
-  assert.match(reviewMcp, /^  available  deliver \(materializeConflict, includeDirty\)$/mu);
+  assert.ok(reviewed.endsWith(recovery));
 });
 
 test("not-based-on-target names git.requireBranchesToBeUpToDate on refusal and placement stops", () => {

@@ -73,7 +73,7 @@ test("Antigravity MCP cards unwrap only Keiyaku calls and preserve the native to
     detail: { type: "unknown", input: { shared: true }, output: "region  none" },
   }, "complete");
   assert.equal(regionShared?.target, null);
-  assert.equal(regionShared?.subtitle, "--shared");
+  assert.equal(regionShared?.subtitle, "shared");
   const historyCard = buildKeiyakuToolCard({
     type: "tool_call", callId: "step-2c", name: "keiyaku_history", status: "completed", error: null,
     detail: { type: "unknown", input: { selector: "@worker", item: "answer" }, output: "final answer" },
@@ -477,7 +477,7 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
         content: [
           {
             type: "text",
-            text: "usage\n× arc usage\n  category  invalid-input\n  diagnostic\n  an explicit full contract selector is required",
+            text: "× arc usage\n  reason  an explicit full contract selector is required",
           },
         ],
         details: { disposition: "usage" },
@@ -491,6 +491,26 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.equal(arcFailed.status, "failed");
   assert.equal(arcFailed.error, "an explicit full contract selector is required");
   assert.ok(arcFailed.badges.some((b) => b.label === "usage" && b.tone === "danger"));
+});
+
+test("plain wait separates subordinate tool activity from the previous turn", () => {
+  const card = buildKeiyakuToolCard({
+    type: "tool_call", callId: "wait", name: "keiyaku_wait", status: "completed", error: null,
+    detail: { type: "unknown", output: [
+      "⧗ aku/worker/1234abcd  running turn/8",
+      "  last done turn/1",
+      "    codemode 9",
+      "    text(42)",
+      "  ? run (bash) 10",
+      "    $ npm test",
+      "  ! run (bash) 11",
+      "    detail  exit 1",
+    ].join("\n") },
+  }, "complete");
+  assert.equal(card?.rows.length, 1);
+  assert.equal(card.rows[0]?.detail, "last done turn/1");
+  assert.equal(card.rows[0]?.markdown, null);
+  assert.deepEqual(card.rows[0]?.activity, ["codemode 9", "text(42)", "? run (bash) 10 · $ npm test", "! run (bash) 11 · exit 1"]);
 });
 
 test("a review summary preserves the reported verdict as well as placement", () => {

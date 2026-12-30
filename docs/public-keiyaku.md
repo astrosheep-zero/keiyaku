@@ -59,8 +59,8 @@ Structured output is reserved for routing operations and projects the owner's
 answer compactly, including an answered negative verdict, an incomplete Wait,
 or an unanswered or deadline observation. The same declaration serves discovery
 and transport. Catalogues use shared text instead of structured model output;
-native catalogue values remain unchanged. Stops without a routing receipt remain
-classification-led text.
+native catalogue values remain unchanged. Stops without a routing receipt keep
+the shared text and the invocation's independent outcome classification.
 A confirmed Spawn receipt follows [public-results.md](public-results.md); its
 transport does not change the failed disposition of a stopped Spawn.
 Projection retains native discriminants, member observations, associations,
@@ -68,9 +68,9 @@ and diagnostic facts while excluding process-local capabilities. Guidance and De
 detail return complete unclipped text. Serialization supplies no new
 classification or authority. One failure receipt preserves the owner's failure
 category, classification, cause, and confirmed evidence. Model-facing text
-projects that receipt without duplicating it as a raw payload. Recovery uses the
-same native recovery facts across surfaces, preserving invocation coordinates
-in the applicable call syntax.
+projects that receipt without duplicating it as a raw payload. Shared recovery
+hints name the same operation and options across surfaces, preserving the
+addressed intent without prescribing a transport's invocation syntax.
 An unsatisfied verification verdict is an answered negative, distinct from an
 operation failure, and is not a transport error. Published names are safe
 for model APIs and are the only callable transport names. Read-only annotations

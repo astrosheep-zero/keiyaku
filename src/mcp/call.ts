@@ -13,7 +13,7 @@ import {
 import { modelCoordinates, modelToolOutput } from "../library/model-tools.js";
 import { failureReceipt } from "../library/outcome.js";
 import { renderVerb } from "../cli/render/verbs.js";
-import { DEFAULT_CLI_COLUMNS, type RecoveryCoordinates } from "../cli/render/terminal.js";
+import { DEFAULT_CLI_COLUMNS } from "../cli/render/terminal.js";
 
 /** Execute one model-facing tool call and project its answer exactly once for MCP and Pi. */
 export async function callModelTool(
@@ -25,7 +25,6 @@ export async function callModelTool(
   const { cwd, repo, ...business } = args ?? {};
   const input = business as VerbInput<VerbName>;
   let completion: VerbCompletion<VerbOutput<VerbName>>;
-  let recoveryCoordinates: RecoveryCoordinates | undefined;
   try {
     const parsed = modelCoordinates(name).safeParse({
       ...(cwd === undefined ? {} : { cwd }),
@@ -33,7 +32,6 @@ export async function callModelTool(
     });
     if (!parsed.success) throw usageError(formatZodError(parsed.error));
     const coordinates = { ...parsed.data, cwd: resolve(invocation.cwd, parsed.data.cwd ?? ".") };
-    recoveryCoordinates = coordinates;
     const value = await Keiyaku.for({ ...invocation, ...coordinates }).run(
       name,
       input,
@@ -51,10 +49,8 @@ export async function callModelTool(
       ? deliveryOwner(invocation.environment, invocation.identity?.owner)
       : undefined;
   const text = renderVerb(name, input, completion, {
-    surface: "mcp",
     disposition,
     ...(failure === undefined ? {} : { failure }),
-    ...(recoveryCoordinates === undefined ? {} : { recoveryCoordinates }),
     columns: DEFAULT_CLI_COLUMNS,
     color: false,
     ...(owner === undefined ? {} : { owner }),
@@ -62,7 +58,7 @@ export async function callModelTool(
   });
   const output = modelToolOutput(name, completion, disposition, failure?.spawn, owner);
   return {
-    content: [{ type: "text" as const, text: output.isError ? `${disposition}\n${text}` : text }],
+    content: [{ type: "text" as const, text }],
     ...output,
     disposition,
   };

@@ -1,5 +1,5 @@
 /** @architectureCompositionRoot */
-import { renderContractGuidance } from "../contract-guidance.js";
+import { renderContractDocument } from "../contract-guidance.js";
 import { formatZodError } from "../errors.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
 import { observeDispatchesAt, type Dispatch } from "../dispatch/index.js";
@@ -202,7 +202,7 @@ export class Kei {
         const state = await stateOperation({ scope: this.scope, channel, contractId: this.id });
         return state === null
           ? { kind: "missing", id: this.id }
-          : { kind: "present", guidance: renderContractGuidance(state) };
+          : { kind: "present", guidance: renderContractDocument(state) };
       }),
     );
   }

@@ -176,7 +176,7 @@ const lsInputSchema = z
   })
   .readonly();
 const spawnFields = {
-  akumaName: text.refine(valid(validateAkumaName), "invalid akumaName").describe('From ls {"selector":"aku/"}.'),
+  akumaName: text.refine(valid(validateAkumaName), "invalid akumaName").describe("From ls aku/."),
   contract: completeContract.exactOptional().describe("kei/... to associate (defaults workdir to its worktree)."),
   workdir: nonblank.exactOptional().describe("Working dir (default: contract worktree if contract is set, else cwd)."),
   alias: text

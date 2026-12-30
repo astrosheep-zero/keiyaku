@@ -154,13 +154,15 @@ const FULFILLMENT = [
   "Read the Reviewer operating procedures at `.agents/skills/keiyaku-review/SKILL.md`.",
 ].join("\n");
 
-export function renderContractGuidance(state: ContractState): string {
+export function renderContractDocument(state: ContractState): string {
   return [
-    renderContractAppointment(state.id).trimEnd(),
     state.terms.document.bytes.trimEnd(),
     ...(state.currentArc === undefined ? [] : [renderArc(state.currentArc.data)]),
-    FULFILLMENT,
   ]
     .join("\n\n")
     .concat("\n");
+}
+
+export function renderContractGuidance(state: ContractState): string {
+  return `${renderContractAppointment(state.id)}\n${renderContractDocument(state)}\n${FULFILLMENT}\n`;
 }

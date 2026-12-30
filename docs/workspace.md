@@ -7,12 +7,11 @@ Contract authority.
 
 ## Guidance
 
-Guidance is one canonical, read-only projection of the admitted Contract terms
-and current arc. It identifies itself as derived, keeps the source terms intact,
-and states the appointed Deliverer or Reviewer responsibilities without choosing
-a seat or changing Contract acceptance. Every guidance reader and managed
-worktree uses these same bytes, so a display, library read, and materialized
-workspace cannot diverge.
+Guidance reads return the admitted Contract terms and current arc together.
+The library, displays and managed worktree share this read-only document
+projection so callers can copy authored text for amendment. Only the managed
+worktree adds the derived appointment and the responsibilities of the Deliverer
+and Reviewer. That framing neither chooses a seat nor changes acceptance.
 
 Derived guidance reserves its own document space from caller extensions. It
 does not make harness identity, worker identity, selected seat, or skill

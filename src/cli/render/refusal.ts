@@ -4,24 +4,21 @@ import type { BindDraftReceipt } from "../draft.js";
 import { usageAcceptanceLines, type CliUsageGuide } from "../usage.js";
 import { reasonLines } from "./receipt.js";
 import { contractOperationName } from "./contract-observation.js";
-import { formatNextCall, safeText, type RecoveryCall, type TextRenderContext } from "./terminal.js";
+import { formatNextCall, safeText, type RecoveryCall } from "./terminal.js";
 
 export type RenderableRefusal = KeiyakuRefusal | Readonly<{ kind: "invalid-document"; diagnostic: string }>;
 
-export function callLines(next: RecoveryCall | undefined, context: TextRenderContext): string[] {
-  const text = next === undefined ? undefined : formatNextCall(next, context);
-  return text === undefined ? [] : [`  available  ${text}`];
+export function callLines(next: RecoveryCall | undefined): string[] {
+  return next === undefined ? [] : [`  available  ${formatNextCall(next)}`];
 }
 
 export function refusalRecoveryLines(
   reason: Readonly<{ kind: string; submodules?: readonly string[] }>,
   call: Exclude<RecoveryCall, { verb: "ls" }>,
-  context: TextRenderContext,
 ): string[] {
   if (reason.kind === "dirty-workspace") {
     if ((reason.submodules?.length ?? 0) > 0) return ["  capture  unavailable with submodule changes"];
-    if (call.input.includeDirty !== true)
-      return callLines({ ...call, input: { ...call.input, includeDirty: true } }, context);
+    if (call.input.includeDirty !== true) return callLines({ ...call, input: { ...call.input, includeDirty: true } });
   }
   if (
     reason.kind === "integration-conflict" &&
@@ -29,10 +26,7 @@ export function refusalRecoveryLines(
     call.input.dryRun !== true &&
     call.input.materializeConflict !== true
   ) {
-    return callLines(
-      { verb: call.verb, input: { ...call.input, materializeConflict: true, includeDirty: true } },
-      context,
-    );
+    return callLines({ verb: call.verb, input: { ...call.input, materializeConflict: true, includeDirty: true } });
   }
   return [];
 }

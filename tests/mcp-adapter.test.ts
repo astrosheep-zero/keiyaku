@@ -141,13 +141,13 @@ test("MCP publishes the one verb table and carries native text and structured an
   const spawn = tools.find((tool) => tool.name === "spawn")!;
   const properties = spawn.inputSchema.properties as Record<string, { description?: string }>;
   assert.equal(Object.hasOwn(properties, "writableDirectories"), false);
-  assert.ok(properties.akumaName!.description);
+  assert.equal(properties.akumaName!.description, "From ls aku/.");
   assert.ok(spawn.description);
   const missing = await client.callTool({ name: "spawn", arguments: { akumaName: "missing", alias: "lane" } });
   assert.equal(missing.isError, true);
   const content = missing.content as { type: string; text: string }[];
   const text = content.map((block) => block.text).join("\n");
-  assert.match(text, /Akuma not found · missing/u);
+  assert.match(text, /^× spawn refused\n  reason  Akuma not found · missing/u);
   assert.ok(text.includes("available  ls aku/"));
   assert.doesNotMatch(text, /keiyaku |--/u);
   assert.equal(missing._meta?.["keiyaku/disposition"], "refused");
@@ -190,8 +190,7 @@ test("MCP publishes the one verb table and carries native text and structured an
   assert.equal(bad.isError, true);
   assert.equal(bad._meta?.["keiyaku/disposition"], "usage");
   assert.equal(bad.structuredContent, undefined);
-  assert.equal((bad.content as { text: string }[])[0]?.text.split("\n")[0], "usage");
-  assert.equal((bad.content as unknown[]).length, 1);
+  assert.deepEqual(bad.content, [{ type: "text", text: 'Unrecognized key: "extra"' }]);
 
   const body = [
     ...Array.from({ length: 120 }, (_, index) => `Parent body section ${index + 1}\n\n  exact indentation`),
@@ -222,7 +221,7 @@ test("MCP publishes the one verb table and carries native text and structured an
     shownText,
     renderVerb("show", { selector: addedValue.id }, { kind: "returned", value: await facet.show({ selector: addedValue.id }) }, { columns: DEFAULT_CLI_COLUMNS, color: false }),
   );
-  for (const evidence of body.split("\n")) assert.ok(shownText.includes(evidence), evidence);
+  assert.ok(shownText.endsWith(`\n\n${body}`));
 });
 
 test("real MCP discovery and admission share canonical fields and coordinate rules", async (t) => {
@@ -243,7 +242,7 @@ test("real MCP discovery and admission share canonical fields and coordinate rul
   assert.match(MCP_HELP, /Status reads one Contract or Akuma, or the current appointed Contract worktree when omitted/u);
   assert.match(MCP_HELP, /World-only\s+operations accept cwd but not repo/u);
   assert.match(MCP_HELP, /composite operations accept repo only when\s+the selected branch uses a Contract repository/u);
-  assert.match(MCP_HELP, /Errors return text led by their\s+classification/u);
+  assert.ok(MCP_HELP.includes('Errors set isError and carry their classification in _meta["keiyaku/disposition"]'));
   const validator = (name: string) => {
     const tool = tools.find((entry) => entry.name === name);
     assert.ok(tool, name);
@@ -394,10 +393,10 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     await assert.rejects(facet.run(name, input as never), (error: unknown) => isKeiyakuError(error, "usage"), name);
 
   const { client } = await mcpFixture(t, { cwd, environment, version: "test" });
-  for (const [name, input] of [
-    ["bind", { terms: "terms", forkOf: "kei/source" }],
-    ["deliver", { dryRun: true, message: "unused" }],
-    ["history", { selector: "@worker", extra: true }],
+  for (const [name, input, expected] of [
+    ["bind", { terms: "terms", forkOf: "kei/source" }, "× bind usage\n  reason  exactly one of terms or forkOf is required"],
+    ["deliver", { dryRun: true, message: "unused" }, "deliver (dry-run) usage\n  reason  dryRun cannot be combined with message, materializeConflict, or overwrite"],
+    ["history", { selector: "@worker", extra: true }, 'Unrecognized key: "extra"'],
   ] as const) {
     const response = await client.callTool({
       name: name.replaceAll(".", "_"),
@@ -406,8 +405,7 @@ test("real invocation rejects contradictory intent before coordinate I/O or Akum
     assert.equal(response.isError, true, `${name}: ${JSON.stringify(response)}`);
     assert.equal(response._meta?.["keiyaku/disposition"], "usage", name);
     assert.equal(response.structuredContent, undefined, name);
-    assert.equal((response.content as unknown[]).length, 1, name);
-    assert.match((response.content as { text: string }[])[0]!.text, /^usage\n/u);
+    assert.deepEqual(response.content, [{ type: "text", text: expected }], name);
   }
   const rejectedRepo = await client.callTool({
     name: "report",
@@ -523,7 +521,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
 });
 
 
-test("MCP conflict handoff retains a callable recovery with the supplied coordinates", async (t) => {
+test("MCP conflict handoff describes dirty capture in the shared recovery vocabulary", async (t) => {
   const repository = repositoryWithMain();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   writeFileSync(join(repository.path, "a.txt"), "base\n");
@@ -547,7 +545,7 @@ test("MCP conflict handoff retains a callable recovery with the supplied coordin
   assert.equal(response._meta?.["keiyaku/disposition"], "incomplete");
   const blocks = response.content as { text: string }[];
   assert.equal(blocks.length, 1);
-  assert.ok(blocks[0]!.text.includes("available  deliver (includeDirty)"), blocks[0]!.text);
+  assert.ok(blocks[0]!.text.includes("available  deliver with includeDirty"), blocks[0]!.text);
 });
 
 test("MCP carries a terminal-negative verification and a retryable publication", async (t) => {
@@ -593,7 +591,7 @@ test("MCP carries a terminal-negative verification and a retryable publication",
       assert.equal(amended.structuredContent, undefined);
       const blocks = amended.content as { type: string; text: string }[];
       assert.equal(blocks.length, 1);
-      assert.equal(blocks[0]?.text.split("\n")[0], "retryable");
+      assert.equal(blocks[0]?.text.split("\n")[0], `? amend retry  ${bound.contractId}`);
       assert.doesNotMatch(blocks[0]!.text, /"category"/u);
 
       rmSync(worktreePath, { recursive: true, force: true });

@@ -235,7 +235,7 @@ test("observed Tell retains its exact answer alongside a historical wake failure
   const response = await mcpCall(t, root, "tell", input, told);
   assert.equal(response.isError, true);
   assert.equal(response.structuredContent, undefined);
-  assert.deepEqual(response.content, [{ type: "text", text: `failed\n${toldText}` }]);
+  assert.deepEqual(response.content, [{ type: "text", text: toldText }]);
 });
 
 test("shared frozen Tell failures keep native cause and each invocation's admission", async (t) => {

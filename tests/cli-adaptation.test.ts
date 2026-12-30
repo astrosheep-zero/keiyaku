@@ -19,28 +19,22 @@ test("show reads native bytes once for explicit Contract selection and refuses o
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   const repo = await Repo.at(repository.path);
   const library = Keis.of(repo);
-  const bound = accepted(
-    await library.bind({
-      target: "main",
-      gates: ["reviewed"],
-      terms: contractMarkdown("Guidance read", {
-        Intent: "Read native guidance and return admitted terms.",
-        Design: "One owner",
-        Region: "src/**",
-      }),
-    }),
-  );
-  const expected = await bound.kei.guidance();
-  assert.equal(expected.kind, "present");
-  if (expected.kind !== "present") assert.fail("missing native guidance");
+  const terms = contractMarkdown("Guidance read", {
+    Intent: "Read native guidance and return admitted terms.",
+    Design: "One owner",
+    Region: "src/**",
+  });
+  const bound = accepted(await library.bind({ target: "main", gates: ["reviewed"], terms }));
+  const expected = `${terms}\n`;
+  assert.deepEqual(await bound.kei.guidance(), { kind: "present", guidance: expected });
   const read = t.mock.method(Kei.prototype, "guidance");
   const text = await runCli(["-C", repository.path, "show", bound.contractId], { environment: {} });
   assert.equal(text.exit, 0, text.stderr);
-  assert.equal(text.stdout, expected.guidance.endsWith("\n") ? expected.guidance : `${expected.guidance}\n`);
+  assert.equal(text.stdout, expected);
   assert.equal(read.mock.callCount(), 1);
   const omitted = await runCli(["-C", bound.worktreePath!, "show"], { environment: {} });
   assert.equal(omitted.exit, 0, omitted.stderr);
-  assert.equal(omitted.stdout, expected.guidance.endsWith("\n") ? expected.guidance : `${expected.guidance}\n`);
+  assert.equal(omitted.stdout, expected);
   assert.equal(read.mock.callCount(), 2);
   const statusOmitted = await runCli(["-C", bound.worktreePath!, "status"], { environment: {} });
   assert.equal(statusOmitted.exit, 0, statusOmitted.stderr);

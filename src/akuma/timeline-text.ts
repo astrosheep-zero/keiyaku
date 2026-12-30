@@ -33,7 +33,7 @@ export function clipActionText(
   return { text: `${prefix}…`, clipped: true };
 }
 
-type ToolRepr = Readonly<{ label: string; text: string; suffix: string; diagnostic: string }>;
+type ToolRepr = Readonly<{ label: string; text: string; suffix: string; diagnostic: string; partial?: boolean }>;
 
 function readText(call: Extract<ToolRow["call"], { kind: "read" }>): Omit<ToolRepr, "diagnostic"> {
   const suffix =
@@ -75,6 +75,18 @@ function fileChange(
   return { label, text, suffix: !complete && phase === "started" ? more : `${more} — ${renderDiffstat(totals)}` };
 }
 
+function extractCodePreview(json: string, truncated = false): string | undefined {
+  if (!/^\{\s*"code"\s*:\s*"/u.test(json)) return undefined;
+  try {
+    // A bounded capture may end inside an escape. Decode only complete JSON string units.
+    const prefix = truncated && /:\s*("(?:[^"\\]|\\(?:u[\da-fA-F]{4}|[^u]))*)/u.exec(json)?.[1];
+    const code: unknown = prefix ? JSON.parse(prefix + '"') : JSON.parse(json).code;
+    return typeof code === "string" ? safeText(oneLine(code)) || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function toolCore(row: ToolRow): Omit<ToolRepr, "diagnostic"> {
   switch (row.call.kind) {
     case "run":
@@ -95,7 +107,8 @@ function toolCore(row: ToolRow): Omit<ToolRepr, "diagnostic"> {
       const input = row.call.input;
       return {
         label: row.name,
-        text: input === undefined ? "" : `${input.json}${input.truncated && !input.json.endsWith("…") ? "…" : ""}`,
+        text: input === undefined ? "" : (extractCodePreview(input.json, input.truncated) ?? input.json),
+        partial: input?.truncated === true,
         suffix: "",
       };
     }
@@ -115,8 +128,9 @@ function toolRepr(row: ToolRow): ToolRepr {
 }
 
 export function toolSummary(row: ToolRow): string {
-  const { label, text, suffix, diagnostic } = toolRepr(row);
-  return `${label} ${text}${suffix}${diagnostic === "" ? "" : ` · ${diagnostic}`}`;
+  const { label, text, suffix, diagnostic, partial } = toolRepr(row);
+  const preview = partial && !text.endsWith("…") ? `${text}…` : text;
+  return `${label} ${preview}${suffix}${diagnostic === "" ? "" : ` · ${diagnostic}`}`;
 }
 
 function approvalRequests(requests: PermissionRow["requests"], escape = (value: string) => value): string[] {
@@ -145,7 +159,7 @@ function toolLines(row: ToolRow): readonly string[] {
   const lines = [`${mark} ${safeText(label)} ${row.sequence}`];
   let path: string | undefined;
   let text = tool.text;
-  let clipped = row.truncated;
+  const clipped = row.truncated || tool.partial;
   switch (call.kind) {
     case "read":
       path = call.path;
@@ -163,12 +177,6 @@ function toolLines(row: ToolRow): readonly string[] {
       if (call.path !== undefined) {
         path = call.path;
         text = [call.query, call.glob].filter(Boolean).join(" · ");
-      }
-      break;
-    case "other":
-      if (call.input !== undefined) {
-        text = call.input.json;
-        clipped ||= call.input.truncated;
       }
       break;
   }

@@ -217,9 +217,9 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
     assert.equal(repoRefusal.isError, true);
     assert.match(text(repoRefusal), /repo has no consumer|Unrecognized key/u);
     assert.doesNotMatch(text(repoRefusal), /invocation cwd is not an existing directory/u);
-    for (const [name, input] of [
-      ["bind", { terms: "terms", forkOf: "kei/source" }],
-      ["ls", { selector: "aku/*" }],
+    for (const [name, input, expected] of [
+      ["bind", { terms: "terms", forkOf: "kei/source" }, "× bind usage\n  reason  exactly one of terms or forkOf is required"],
+      ["ls", { selector: "aku/*" }, `invocation cwd is not an existing directory: ${join(root, "missing")}`],
     ] as const) {
       const args = { cwd: join(root, "missing"), ...input };
       await native.run(`await tools.keiyaku_${name}(${JSON.stringify(args)});`, true);
@@ -227,13 +227,13 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
       assert.equal(rejected.isError, true);
       assert.equal(rejected.structuredContent, undefined);
       assert.equal(rejected.content.length, 1);
-      assert.match(text(rejected), /^usage\n/u);
+      assert.equal(text(rejected), expected);
     }
     await native.run(`await tools.keiyaku_spawn({akumaName: "missing"});`, true);
     const missingSpawn = resultFor(native.results, "keiyaku_spawn");
     assert.equal(missingSpawn.isError, true);
     assert.equal(missingSpawn.content.length, 1);
-    assert.ok(text(missingSpawn).includes(`ls ${JSON.stringify({ cwd: root, selector: "aku/" })}`));
+    assert.match(text(missingSpawn), /^  available  ls aku\/$/mu);
     const read = await native.run(`
       const ns = typeof api === "function" ? await api("keiyaku") : await describeNamespace("keiyaku");
       text(ns);

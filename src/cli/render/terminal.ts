@@ -46,7 +46,6 @@ export type TextRenderContext = Readonly<{
   actor?: string;
   owner?: string;
   now?: number;
-  surface?: "cli" | "mcp";
   recoveryCoordinates?: RecoveryCoordinates;
 }>;
 
@@ -55,22 +54,17 @@ export type RecoveryCall =
   | Readonly<{ verb: "deliver"; input: VerbInput<"deliver"> }>
   | Readonly<{ verb: "verify"; input: VerbInput<"verify"> }>;
 
-export function formatNextCall(
-  call: RecoveryCall,
-  { surface }: Pick<TextRenderContext, "surface"> = {},
-): string | undefined {
+export function formatNextCall(call: RecoveryCall): string {
   if (call.verb === "ls") return `ls ${call.input.selector}`;
-  if (call.input.selector === undefined) return undefined;
-  const mcp = surface === "mcp";
-  const flags: string[] = [];
+  const options: string[] = [];
   if (call.verb === "deliver") {
-    if (call.input.dryRun === true) flags.push(mcp ? "dryRun" : "--dry-run");
-    if (call.input.materializeConflict === true) flags.push(mcp ? "materializeConflict" : "--materialize-conflict");
-    if (call.input.overwrite === true) flags.push(mcp ? "overwrite" : "--overwrite");
+    if (call.input.dryRun) options.push("dryRun");
+    if (call.input.materializeConflict) options.push("materializeConflict");
+    if (call.input.overwrite) options.push("overwrite");
   }
-  if (call.input.includeDirty === true) flags.push(mcp ? "includeDirty" : "--include-dirty");
-  if (flags.length === 0) return call.verb;
-  return mcp ? `${call.verb} (${flags.join(", ")})` : `${call.verb} ${flags.join(" ")}`;
+  if (call.input.includeDirty) options.push("includeDirty");
+  if (options.length === 0) return call.verb;
+  return `${call.verb} with ${options.join(options.length > 2 ? ", " : " and ")}`;
 }
 
 type GitShortStat = Readonly<{

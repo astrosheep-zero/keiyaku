@@ -13,7 +13,7 @@ export const requirementText = (requirement: string): string => {
 };
 
 export function contractOperationName(operation: string): string {
-  return operation === "deliver-preview" ? "deliver --dry-run" : operation;
+  return operation === "deliver-preview" ? "deliver (dry-run)" : operation;
 }
 
 export function gateDisplayName(gate: string): string {

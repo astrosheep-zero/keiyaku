@@ -33,11 +33,6 @@ function openWork(row: AkumaKanshiRow) {
   return work?.kind === "open" && work.turn !== undefined ? { ...work, turn: work.turn } : undefined;
 }
 
-function worldSurveillance(owners: readonly string[] | undefined, owner?: string): string | undefined {
-  if (owners === undefined || owners.length === 0 || owner === undefined || !owners.includes(owner)) return undefined;
-  return owners.length === 1 ? "watching" : `watching (${owners.length})`;
-}
-
 function worldAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
   const life = agoText(lifeAt, observedAt);
   const activity = agoText(lastActivityAt, observedAt);
@@ -111,7 +106,7 @@ function worldAkumaRowLines(
           ...(idleOutcome === undefined ? [] : [`${idleOutcome.verdict} ${idleOutcome.historyId}`]),
           ...(pending > 0 ? [`${pending} pending`] : []),
         ];
-  const surveillance = worldSurveillance(row.surveillants, owner);
+  const surveillance = surveillanceSummary(row.surveillants, owner, "watching");
   const meta = [
     ...(alias === undefined ? [] : [row.id]),
     ...others.filter((name) => name !== alias),

@@ -181,8 +181,9 @@ function extractError(error: unknown): { text?: string; full?: string; dispositi
   const rec = asRecord(error);
   const disposition = rec ? asString(asRecord(rec.details)?.disposition) : undefined;
   const env = extractToolEnvelope(undefined, error);
+  const text = env.errorFull?.match(/^  reason  (.+)$/mu)?.[1] ?? env.errorText;
   return {
-    ...(env.errorText !== undefined ? { text: env.errorText } : {}),
+    ...(text !== undefined ? { text } : {}),
     ...(env.errorFull !== undefined ? { full: env.errorFull } : {}),
     ...(disposition !== undefined ? { disposition } : {}),
   };
@@ -280,7 +281,7 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     if (item && !/^[1-9][0-9]*$/u.test(item)) subParts.push(item);
     if (input.full === true) subParts.push("full");
   } else if (verb === "region") {
-    if (input.shared === true) subParts.push("--shared");
+    if (input.shared === true) subParts.push("shared");
   } else if (verb === "verify") {
     if (typeof input.index === "number") subParts.push(`check #${input.index}`);
     if (input.includeDirty === true) subParts.push("include dirty");
@@ -604,7 +605,7 @@ function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Reco
 
 const WAIT_HEAD_RE = /^(?:⧗\s+)?(\d+\s+[a-z]+(?:\s+·\s+\d+\s+[a-z]+)*(?:\s+after\s+\S+)?)$/iu;
 const WAIT_MEMBER_RE = /^([✓⧗×!])\s+(.+)$/u;
-const WAIT_ACTIVITY_LINE_RE = /^(?:[?!]\s+\S|\s{2}(?:think|run|read|write|edit|mcp|tool|call)\b)/u;
+const WAIT_ACTIVITY_LINE_RE = /^(?:  )?(?:[?!▎▸⧗]\s+\S|  (?:\$ |detail |(?:think|run|read|write|edit|mcp|tool|call)\b|\S+(?: \(.+\))? \d+$))/u;
 
 function isWaitMemberHeader(line: string): boolean {
   const match = WAIT_MEMBER_RE.exec(line);
@@ -659,20 +660,11 @@ function parseWaitMemberBlock(headerLine: string, bodyLines: string[]): KeiyakuR
         mode = "last_done";
         continue;
       }
-      if (mode === "last_done") {
-        if (line.trim() === "") {
-          mdLines.push("");
-          continue;
-        }
-        if (line.startsWith("    ")) {
-          mdLines.push(line.slice(4));
-          continue;
-        }
-        mode = "activity";
-      }
-      if (mode === "activity" || WAIT_ACTIVITY_LINE_RE.test(line) || line.startsWith("  $ ") || line.startsWith("  detail ")) {
+      if (mode === "activity" || WAIT_ACTIVITY_LINE_RE.test(line)) {
         mode = "activity";
         pushActivity(line);
+      } else if (mode === "last_done" && (!line.trim() || line.startsWith("    "))) {
+        mdLines.push(line.slice(4));
       } else if (line.startsWith("  ")) {
         mdLines.push(line.slice(2));
       } else {
@@ -851,7 +843,7 @@ export function buildKeiyakuToolCard(
   const historyItem = verb === "history" ? asString(input?.item) : undefined;
   const cardTitle =
     verb === "deliver" && input?.dryRun === true
-      ? "deliver --dry-run"
+      ? "deliver (dry-run)"
       : verb === "surveil" && input?.off === true
         ? "unsurveil"
         : historyItem && /^[1-9][0-9]*$/u.test(historyItem)

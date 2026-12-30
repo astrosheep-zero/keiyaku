@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chmodSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONTRACT_ONBOARDING_SKILL, renderContractGuidance } from "../src/contract-guidance.js";
+import { CONTRACT_ONBOARDING_SKILL, renderContractDocument, renderContractGuidance } from "../src/contract-guidance.js";
 import { projectContractWorktree } from "../src/contract-worktree.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { worktreePath } from "../src/git/workspace.js";
@@ -42,20 +42,22 @@ function state(currentArc: ContractState["currentArc"]): ContractState {
 test("guidance inserts the current Arc before Fulfillment", () => {
   assert.ok(CONTRACT_ONBOARDING_SKILL.startsWith("---\nname: keiyaku-onboarding\n"));
   assert.doesNotMatch(CONTRACT_ONBOARDING_SKILL, /\\n/u);
-  const guidance = renderContractGuidance(
-    state({
-      v: 1,
-      kind: "arc",
-      contract: contractId("kei/guidance"),
-      entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-      at: "2026-08-13T00:00:00.000Z",
-      data: { seq: 2, title: "Second", body: "Continue.\n\nDo the next coherent work." },
-    }),
-  );
-
-  assert.match(guidance, /^## Arc\n\n### Sequence\n\n2$/m);
-  assert.match(guidance, /### Body\n\nContinue\.\n\nDo the next coherent work\./);
-  assert.ok(guidance.indexOf("## Arc") < guidance.indexOf("## Fulfillment"));
+  const current = state({
+    v: 1,
+    kind: "arc",
+    contract: contractId("kei/guidance"),
+    entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+    at: "2026-08-13T00:00:00.000Z",
+    data: { seq: 2, title: "Second", body: "Continue.\n\nDo the next coherent work." },
+  });
+  const document = renderContractDocument(current);
+  assert.equal(document, [
+    source.trimEnd(), "## Arc", "### Sequence", "2", "### Title", "Second", "### Body",
+    "Continue.", "Do the next coherent work.\n",
+  ].join("\n\n"));
+  const guidance = renderContractGuidance(current);
+  assert.ok(guidance.startsWith("---\ncontract: kei/guidance\n"));
+  assert.ok(guidance.includes(`---\n\n${document}\n## Fulfillment\n`));
 });
 
 test("guidance repair replaces read-only bytes, preserves protection, and retries unchanged", async () => {

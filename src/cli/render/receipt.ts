@@ -216,8 +216,15 @@ export function admissionLines(
 
 export function failureLines(failure: FailureReceipt): string[] {
   const lines: string[] = [];
-  fact(lines, "category", failure.category);
-  payload(lines, "diagnostic", failure.diagnostic);
+  if (failure.category !== "invalid-input") fact(lines, "category", failure.category);
+  if (failure.diagnostic.includes("\n")) payload(lines, "diagnostic", failure.diagnostic);
+  else fact(lines, "reason", failure.diagnostic);
+  if (
+    failure.disposition === "usage" &&
+    failure.causeClass === "KeiyakuError" &&
+    failure.causeDiagnostic === failure.diagnostic
+  )
+    return lines;
   fact(lines, "cause", failure.causeClass);
   payload(lines, "cause diagnostic", failure.causeDiagnostic);
   return lines;

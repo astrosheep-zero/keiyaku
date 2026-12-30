@@ -198,21 +198,22 @@ test("a narrow panel never truncates a copyable identity", () => {
 test("snapshotText renders non-empty recent activity rows beneath the current action", () => {
   const id = "aku/worker/abcd1234";
   const status = statusOf(id, "running", [turnStarted(1)], {
+    surveillants: [],
     activity: "current action",
     activityId: 9,
     recent: [
-      { id: 2, text: "first recent row" },
+      { id: 2, text: "? run 2\n  $ npm test" },
       { id: 3, text: "" },
-      { id: 4, text: "third recent row" },
+      { id: 4, text: "! run 4\n  detail  exit 1" },
     ],
   });
-  const lines = snapshotText(observation(status), DEFAULT_CONTEXT).split("\n");
+  const lines = snapshotText(observation(status), { ...DEFAULT_CONTEXT, owner: "caller" }).split("\n");
   const action = lines.findIndex(line => line.trim() === "9 current action");
   assert.ok(action >= 0);
   assert.ok(lines.findIndex(line => line.includes("running turn/1")) < action);
-  assert.ok(lines.indexOf("first recent row") > action);
-  assert.ok(lines.indexOf("third recent row") > lines.indexOf("first recent row"));
-  assert.ok(!lines.includes(""));
+  assert.deepEqual(lines.slice(action + 1), [
+    "  /work/repo", "  not watching", "  ? run 2", "    $ npm test", "  ! run 4", "    detail  exit 1",
+  ]);
 });
 
 test("running status keeps report and worker clocks distinct and deduplicates only event identities", () => {
@@ -246,13 +247,13 @@ test("wait timeout is a compact scan line with full identity, preserving its pri
   const member = {
     akuma: SPECIMEN_ID, state: "running", turn,
     turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT },
-    events: [{ id: 91, text: "observed read" }],
+    events: [{ id: 91, text: "  read 91\n  path  src/index.ts" }],
   } as const;
   const context = { ...DEFAULT_CONTEXT, now: Date.parse(AKUMA_ACTIVITY_AT) + 8_000 };
   const receipt = { kind: "returned", value: { kind: "wait", members: [member] } } as const;
   const text = renderVerb("wait", input, receipt, context);
   assert.match(text, /^⧗ @solver +turn\/3[^\n]*elapsed[^\n]*last activity[^\n]*aku\/worker\/1234abcd/mu);
-  assert.match(text, /observed read/u);
+  assert.ok(text.endsWith("\n    read 91\n    path  src/index.ts"));
   const narrow = renderVerb("wait", input, receipt, { ...context, columns: 24 });
   assert.match(narrow, /^⧗ @solver +turn\/3/mu);
   assert.match(narrow, /^ +aku\/worker\/1234abcd$/mu);

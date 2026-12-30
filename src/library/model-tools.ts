@@ -272,10 +272,18 @@ function formatContractStatus(input: ContractStatus) {
     ]),
   };
 }
-export function surveillanceSummary(owners: readonly string[] | undefined, owner?: string): string | undefined {
+
+export function surveillanceSummary(
+  owners: readonly string[] | undefined,
+  owner?: string,
+  scope: "all" | "watching" = "all",
+): string | undefined {
   if (owners === undefined) return undefined;
+  if (owner !== undefined && owners.includes(owner))
+    return owners.length === 1 ? "watching" : `watching (${owners.length})`;
+  if (scope === "watching") return undefined;
   if (owner === undefined) return `${owners.length} watcher${owners.length === 1 ? "" : "s"}`;
-  return `${owners.includes(owner) ? "watching" : "not watching"} (${owners.length})`;
+  return owners.length === 0 ? "not watching" : `not watching (${owners.length})`;
 }
 
 function formatAkumaStatus(input: AkumaStatus, owner?: string) {

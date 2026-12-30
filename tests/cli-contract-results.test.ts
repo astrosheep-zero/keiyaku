@@ -88,7 +88,7 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
   const evidence = `  warning\n  ${diagnostic}`;
   for (const text of [ordinary, preview, terminal, exceptional]) assert.ok(text.includes(evidence), text);
   assert.equal(ordinary.split("\n")[0], `✓ delivered  ${id} (${candidate.slice(0, 7)} -> ${integration.slice(0, 7)})`);
-  assert.equal(preview.split("\n")[0], `deliver --dry-run accepted  ${id}`);
+  assert.equal(preview.split("\n")[0], `deliver (dry-run) accepted  ${id}`);
   assert.equal(
     exceptional.split("\n")[0],
     `× deliver ${classifyVerb("deliver", completion)}  ${id}`,
@@ -96,7 +96,8 @@ test("normal and exceptional Contract receipts retain the same optional diagnost
   assert.ok(
     exceptional.includes(`  admitted deliver  ${candidate.slice(0, 7)} -> ${integration.slice(0, 7)}`),
   );
-  assert.ok(exceptional.includes("native cancellation"));
+  assert.ok(exceptional.includes("  category  aborted\n  reason  cancelled after delivery"));
+  assert.ok(exceptional.includes("  cause  Error\n  cause diagnostic\n  native cancellation"));
 });
 
 test("reconciliation and exceptional receipts share ordered repeated native movement", () => {
@@ -105,12 +106,13 @@ test("reconciliation and exceptional receipts share ordered repeated native move
     kind: "returned", value: { kind: "contract", contractId: id, effects: [effect, effect] },
   }, { columns: 15, color: false });
   const failed = renderVerb("reconcile", { selector: id }, {
-    kind: "threw", error: new KeiyakuError("internal", "after movement", {
+    kind: "threw", error: new KeiyakuError("internal", "after movement\nref unavailable", {
       outcome: { kind: "contract", contractId: id, effects: [effect, effect] },
     }),
   }, { columns: 15, color: false });
   const rows = ["  ref main  aaaaaaa..bbbbbbb"];
   assert.deepEqual(reconciliation.split("\n").slice(1), [...rows, ...rows]);
+  assert.ok(failed.includes("  category  internal\n  diagnostic\n  after movement\n  ref unavailable"));
   assert.deepEqual(failed.split("\n").slice(-2), [...rows, ...rows]);
 });
 

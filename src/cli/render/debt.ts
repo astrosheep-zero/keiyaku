@@ -96,10 +96,12 @@ function renderShowDetail(id: string, debt: Extract<DebtReadResult, { kind: "pre
     `  updated  ${textTimestamp(debt.updatedAt)}`,
   ];
   for (const need of debt.needs ?? []) lines.push(edge("needs", need));
-  for (const label of ["note", "body"] as const) {
-    const payload = debt[label];
-    if (payload !== undefined) lines.push(`  ${label}`, ...exactIndentedLines(payload, "  "), "");
+  if (debt.note !== undefined) {
+    if (debt.note.includes("\n")) lines.push("  note", ...exactIndentedLines(debt.note, "  "));
+    else lines.push(`  note  ${safeText(debt.note)}`);
   }
+  const body = debt.body?.trimEnd();
+  if (body) lines.push("", body);
   return lines.join("\n");
 }
 

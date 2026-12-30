@@ -36,7 +36,7 @@ const SUBORDINATE_INDENT = "  ";
 
 /** Indent already-decided supporting lines one level, for every caller of this family. */
 function subordinateLines(lines: readonly string[]): readonly string[] {
-  return lines.map((line) => `${SUBORDINATE_INDENT}${line}`);
+  return lines.map((line) => line.replace(/^/gmu, SUBORDINATE_INDENT));
 }
 
 /**
@@ -199,10 +199,12 @@ export function snapshotText(
       ]
     : [...panelHead(view.id, options.alias, view.contract, details), ...preview];
   const previewId = awaiting?.id ?? (activity === undefined ? undefined : activityId);
-  const recent = view.recent?.filter(({ id }) => id !== previewId && `report/${id}` !== latestReport?.id) ?? [];
+  const recent = (view.recent ?? [])
+    .filter(({ id, text }) => text !== "" && id !== previewId && `report/${id}` !== latestReport?.id)
+    .map(({ text }) => text);
   return [
     ...head,
-    ...recent.map(({ text }) => text).filter(Boolean),
+    ...(running ? subordinateLines(recent) : recent),
     ...(pending === undefined ? [] : [`${running ? "  " : ""}pending input ${pending.map(({ id }) => id).join(" ")}`]),
     ...(outcome === undefined
       ? []
@@ -258,9 +260,11 @@ function turnOutcomeLines(outcome: SettledTurn, indent: string, label = ""): str
 
 function waitEventLines(events: Extract<AkumaWaitItem, { state: "running" }>["events"]) {
   if (events === undefined) return [];
-  return "reason" in events
-    ? diagnosticLines("recent activity", events.reason)
-    : events.map(({ text }) => text).filter(Boolean);
+  return subordinateLines(
+    "reason" in events
+      ? diagnosticLines("recent activity", events.reason)
+      : events.map(({ text }) => text).filter(Boolean),
+  );
 }
 
 export function akumaWaitMemberText(

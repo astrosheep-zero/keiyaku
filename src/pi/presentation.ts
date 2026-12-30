@@ -134,7 +134,7 @@ const CALL_QUALIFIERS: Readonly<Record<string, (args: Record<string, unknown>) =
       editsQualifier(args.edits),
     ]),
   ls: (args) => joinParts([asString(args.lifecycle), args.mine === true ? "mine" : undefined]),
-  region: (args) => (args.shared === true ? "--shared" : undefined),
+  region: (args) => (args.shared === true ? "shared" : undefined),
 };
 
 function callQualifier(verb: string, args: Record<string, unknown> | undefined): string | undefined {
@@ -147,7 +147,7 @@ export function renderKeiyakuCall(
   theme: Theme,
 ): Component {
   const action = verb === "surveil" && args?.off === true ? "unsurveil" : verb;
-  const title = `keiyaku ${action}${verb === "deliver" && args?.dryRun === true ? " --dry-run" : ""}`;
+  const title = `keiyaku ${action}${verb === "deliver" && args?.dryRun === true ? " (dry-run)" : ""}`;
   const rest = joinParts([targetFromArgs(verb, args), callQualifier(verb, args)]);
   return {
     invalidate() {},

@@ -62,7 +62,7 @@ function baseChainReason(reason: string | undefined): string[] {
   return reason?.includes("base chain:") ? [`reason  ${reason}`] : [];
 }
 
-function akumaFailure(name: string, error: unknown, context: RenderVerbContext): string | undefined {
+function akumaFailure(name: string, error: unknown): string | undefined {
   if (isKeiyakuError(error, "akuma-not-born") && error.id !== undefined)
     return renderStructuredRefusal(name, "Akuma not found", [`id  ${safeText(error.id)}`]);
   if (isKeiyakuError(error, "akuma-address") && error.refusal !== undefined) {
@@ -74,11 +74,10 @@ function akumaFailure(name: string, error: unknown, context: RenderVerbContext):
   if (isKeiyakuError(error, "akuma-observation") && error.id !== undefined && error.diagnostic !== undefined)
     return `× Akuma observation failed  ${safeText(error.id)} — ${safeText(error.diagnostic)}`;
   if (name === "spawn" && isKeiyakuError(error, "akuma-name") && error.searched !== undefined) {
-    const available = error.next === undefined ? undefined : formatNextCall(error.next, context);
     return renderStructuredRefusal("spawn", `${error.absent ? "Akuma not found" : error.reason} · ${error.akumaName}`, [
       ...(error.absent ? baseChainReason(error.reason) : []),
       ...error.searched.map((path) => `searched  ${path}`),
-      ...(available === undefined ? [] : [`available  ${available}`]),
+      ...(error.next === undefined ? [] : [`available  ${formatNextCall(error.next)}`]),
     ]);
   }
   return undefined;
@@ -86,7 +85,7 @@ function akumaFailure(name: string, error: unknown, context: RenderVerbContext):
 
 function thrown(name: string, error: unknown, context: RenderVerbContext, input: VerbInput<VerbName>): string {
   const failure = context.failure ?? failureReceipt(error, name);
-  const action = actionFailure(name, failure, input) ?? akumaFailure(name, error, context);
+  const action = actionFailure(name, failure, input) ?? akumaFailure(name, error);
   if (action !== undefined) return action;
   if (isKeiyakuError(error, "usage")) return failure.diagnostic;
   if (name === "nuke" && error instanceof KeiyakuError && error.reset !== undefined) return renderNukeText(error.reset);
@@ -224,7 +223,7 @@ export function renderVerb<K extends VerbName>(
         input as VerbInput<ContractResultName>,
         completion as VerbCompletion<VerbOutput<ContractResultName>>,
         context.disposition ?? classifyVerb(name, completion),
-        context,
+        context.failure,
       );
   }
   if (completion.kind === "threw") return thrown(name, completion.error, context, input);

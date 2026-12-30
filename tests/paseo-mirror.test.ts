@@ -138,7 +138,7 @@ test("mirror cards recover complete arguments without guessing from truncated pr
   assert.equal(watch?.title, "unsurveil");
   assert.equal(watch?.archetype, "observe");
   assert.equal(watch?.copyId, selector);
-  assert.equal(preview?.title, "deliver --dry-run");
+  assert.equal(preview?.title, "deliver (dry-run)");
   assert.equal(preview?.target, "kei/example");
   assert.equal(tell?.prompt, "Check it");
   assert.equal(tell?.subtitle, "interrupt");
