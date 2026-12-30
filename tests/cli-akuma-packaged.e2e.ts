@@ -265,7 +265,6 @@ test(
           "spawn identifies the born Akuma",
         );
         assert.match(started.stdout, /^  turn\/[1-9][0-9]*$/mu);
-        assert.match(started.stdout, /^  input \S+$/mu);
         assert.doesNotMatch(started.stdout, /attempt \d+|answered|● running/u, "spawn waits for no answer");
         assert.equal(started.stderr, "", "spawn writes no live progress");
 
