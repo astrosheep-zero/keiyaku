@@ -14,7 +14,63 @@ import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
 
-test("standalone public status shares one direct current-work observation and keeps only the latest three rows", async (context) => {
+test("compact pages and running waits collapse tools by Turn before selecting the window", async (t) => {
+  const directory = temporaryDirectory(t, "akuma-compact-pages-");
+  const world = await root.World.at(directory);
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
+  const at = "2026-10-30T00:00:00.000Z";
+  const { allocated: { paths, id }, body, holder } = await bornBody(directory, "feed0021", at);
+  t.after(() => holder.release());
+  const aku = Akumas.of(world).akuma(id);
+  const first = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at });
+  const tool = { type: "tool", name: "bash", id: "same", call: { kind: "run", command: "set -e\nnpm test" } } as const;
+  const start = await appendActivity(paths, { turnSequence: first.sequence, at, event: { ...tool, phase: "started" } });
+  const thought = await appendActivity(paths, { turnSequence: first.sequence, at, event: { type: "thought", text: "**A**\n\n**B**" } });
+  const finished = "2026-10-30T00:01:00.000Z";
+  const finish = await appendActivity(paths, { turnSequence: first.sequence, at: finished,
+    event: { ...tool, phase: "completed", result: { status: "ok", exitCode: 0, output: "passed" } } });
+  const page = await aku.history({ since: first.sequence, limit: 1 });
+  assert.deepEqual(page.events, [{ id: thought, at, text: "think  A / B" }]);
+  assert.equal(page.retentionLost, undefined);
+  assert.equal(page.omitted, 1);
+  assert.deepEqual((await aku.history({ before: finish })).events, page.events, "older pages cannot revive the start");
+  assert.deepEqual((await aku.history({ since: thought })).events, [{ id: finish, at: finished, text: "$ npm test" }]);
+  const exact = await aku.history({ id: String(start) });
+  assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
+  assert.deepEqual(exact.row.call, tool.call);
+  const stream = aku.stream()[Symbol.asyncIterator]();
+  try {
+    const window = await stream.next();
+    assert.ok(!window.done);
+    assert.deepEqual(window.value.rows.map(row => row.kind), ["turn", "tool", "thought", "tool"]);
+    assert.deepEqual(window.value.rows[1], exact.row);
+    const completion = window.value.rows.at(-1);
+    assert.ok(completion?.kind === "tool" && completion.phase === "completed");
+    assert.equal(completion.result?.output, "passed");
+  } finally { await stream.return?.(); }
+
+  await endTurn(paths, { turnSequence: first.sequence, completedAt: finished, outcome: { kind: "canceled" } });
+  const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: finished });
+  const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
+    appendActivity(paths, { turnSequence: turn.sequence, at: finished, event });
+  const active = await append({ ...tool, phase: "started" });
+  for (let i = 0; i < 5; i++) {
+    const call = { ...tool, id: String(i), call: { kind: "run" as const, command: `check ${i}` } };
+    await append({ ...call, phase: "started" });
+    await append({ ...call, phase: "completed", result: i === 4 ? { status: "error", exitCode: 2, message: "failed" } : { status: "ok" } });
+  }
+  const status = await aku.status();
+  assert.equal(status.activityId, active);
+  assert.equal(status.activity, "run $ npm test");
+  assert.deepEqual(status.recent?.map(row => row.text), ["? $ npm test", "$ check 0", "$ check 1", "$ check 2", "$ check 3", "! $ check 4 — exit 2\nfailed"]);
+  assert.deepEqual((await aku.history({ limit: 6 })).events, status.recent);
+  const invocation = root.Keiyaku.for({ cwd: world, environment: {}, home: join(directory, "home") });
+  const [member] = (await invocation.wait({ selectors: [id], duration: "0ms" })).members;
+  assert.ok(member?.state === "running");
+  assert.deepEqual(member.events, status.recent);
+});
+
+test("standalone public status shares one direct current-work observation and keeps only the latest six logical events", async (context) => {
   const directory = temporaryDirectory(context, "akuma-standalone-compact-");
   const world = await root.World.at(directory);
   writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
@@ -33,7 +89,7 @@ test("standalone public status shares one direct current-work observation and ke
     const active = await aku.status();
     assert.deepEqual(active, native, "the standalone face serves the owner's one native observation");
     assertWireRoundTrip(akumaStatusSchema, active);
-    assert.deepEqual(active.recent, (await aku.history({ limit: 3 })).events);
+    assert.deepEqual(active.recent, (await aku.history({ limit: 6 })).events);
     assert.ok(active.activityId === activeId);
     assert.match(active.activity!, /^run \$ npm test 🙂+…$/u);
     assert.equal(Array.from(active.activity!).length, 120);

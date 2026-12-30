@@ -3,7 +3,7 @@ import { unifiedLineDiff } from "../../history.js";
 import type { AmendHistoryChanges, ContractDispatchRow, ContractHistoryEvent } from "../../library/contract-types.js";
 import { clipPreviewToColumns } from "../../text-preview.js";
 import { gateDisplayName, lifecycleWord, requirementText, shortGitId } from "./contract-observation.js";
-import { exactIndentedLines, omissionText, safeText } from "./terminal.js";
+import { exactIndentedLines, localClock, localDay, omissionText, safeText } from "./terminal.js";
 
 const DOCUMENT_DIGEST = /^document:sha256:([0-9a-f]{64})$/u;
 const INLINE_PREVIEW_COLUMNS = 110;
@@ -79,21 +79,6 @@ function parseSubject(subject: string): ParsedSubject {
 function targetName(target: Extract<ContractHistoryEvent, { kind: "amend" }>["target"]): string {
   if (target === undefined || target === null) return "targetless";
   return typeof target === "string" ? target.replace(/^refs\/heads\//u, "") : target.contractId;
-}
-
-function localDay(at: string): string {
-  const date = new Date(at);
-  if (!Number.isFinite(date.getTime())) return at.slice(0, 10);
-  const year = String(date.getFullYear()).padStart(4, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function localClock(at: string): string {
-  const date = new Date(at);
-  if (!Number.isFinite(date.getTime())) return "??:??";
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function localTimestamp(at: string): string {

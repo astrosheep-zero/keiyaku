@@ -209,8 +209,9 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
     assert.deepEqual(exact.outcome, { turn: status.turn, state: status.state, at: status.at, answer: status.answer });
     const page = await handle.history();
     const terminal = page.events.at(-1);
-    assert.ok(terminal && terminal.text.includes(status.turn));
-    assert.match(terminal.text, /fixture answer/u);
+    assert.equal(terminal?.address, status.turn);
+    assert.equal(terminal?.at, status.at);
+    assert.equal(terminal?.text, "✓ fixture answer");
     operationFailed = false;
   } finally {
     try {

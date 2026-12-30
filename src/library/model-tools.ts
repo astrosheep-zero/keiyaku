@@ -286,13 +286,17 @@ export function surveillanceSummary(
   return owners.length === 0 ? "not watching" : `not watching (${owners.length})`;
 }
 
+function formatRecent(item: NonNullable<AkumaStatus["recent"]>[number]): string {
+  return `${item.address ?? `#${item.id}`}: ${item.text}`;
+}
+
 function formatAkumaStatus(input: AkumaStatus, owner?: string) {
   const { kind, id, life, cwd, awaiting, recent, warnings, turnTiming, latestReport } = input;
   const outcome = input.outcome;
   const recentRows = (recent ?? []).filter(
     ({ id, text }) => text !== "" && id !== awaiting?.id && `report/${id}` !== latestReport?.id,
   );
-  const recentLines = recentRows.map((item) => `#${item.id}: ${item.text}`);
+  const recentLines = recentRows.map(formatRecent);
   const represented = recentRows.some((item) => item.id === input.activityId);
   return {
     kind,
@@ -355,7 +359,7 @@ function formatWaitAkuma(member: AkumaMember) {
   const report = member.report;
   const recent =
     events !== undefined && Array.isArray(events)
-      ? events.filter(({ text }) => text !== "").map((event) => `#${event.id}: ${event.text}`)
+      ? events.filter(({ text }) => text !== "").map(formatRecent)
       : undefined;
   const unavailable = events !== undefined && "reason" in events ? events.reason : undefined;
   return {

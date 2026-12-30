@@ -105,7 +105,7 @@ test("native report is a distinct durable history/stream row and does not comple
       assert.equal(changed.value.rows.some(row => row.kind === "outcome"), false);
       const history = await akuma.history();
       const item = history.events.find(row => row.id === report.sequence);
-      assert.match(item?.text ?? "", new RegExp(recorded.reportId, "u"));
+      assert.deepEqual(item, { id: report.sequence, address: recorded.reportId, at: report.at, text });
       const status = await akuma.status();
       assert.equal(status.life, "running");
       assert.ok(status.turn);
@@ -248,7 +248,8 @@ test("exact report history selects retained identity without observing outcomes"
     const page = await akuma.history();
     const item = page.events.at(-1);
     assert.equal(item?.id, secondReport.sequence);
-    assert.ok(item?.text.includes(id) && item.text.endsWith("…"));
+    assert.equal(item?.address, id);
+    assert.ok(item?.text.endsWith("…"));
     const decimal = String(secondReport.sequence);
     const activity = await owner.history({ id: decimal });
     assert.deepEqual(activity, { kind: "exact-activity", row: secondReport });
@@ -315,14 +316,14 @@ test("current Turn timing and report follow retained worker evidence, not Tell r
   const reportId = `report/${admission.report.sequence}`;
   assert.equal((await status()).turnTiming?.lastActivityAt, reportAt);
   const lastActivityAt = "2026-10-30T00:03:00.000Z";
-  for (const step of ["reread", "compare", "retest"])
+  for (const step of ["reread", "compare", "retest", "edit", "build", "verify"])
     await appendActivity(paths, { turnSequence: turn.sequence, at: lastActivityAt, event: { type: "note", text: step } });
   const before = await status();
   assert.equal(before.turnTiming?.lastActivityAt, lastActivityAt, "latest means durable order, not greatest timestamp");
   assert.ok(!before.recent?.some(({ id }) => id === admission.report.sequence));
   assert.equal(before.latestReport?.id, reportId);
   assert.equal(before.latestReport?.at, reportAt);
-  assert.match(before.latestReport?.text ?? "", /^Geometry integrated! (?:👩‍💻)+…$/u);
+  assert.equal(before.latestReport?.text, `Geometry integrated! ${"👩‍💻".repeat(179)}…`);
 
   const tell = await recordTell(paths, { kind: "tell", id: "ping", body: "still there?", recordedAt: "2026-10-30T00:08:00.000Z" });
   assert.ok(tell.kind === "recorded");
@@ -387,7 +388,8 @@ test("answer keeps its exact Turn through later failure, cancellation and report
     const latest = await facet.history({ selector, limit: 1 });
     assert.ok(latest.kind === "akuma");
     assert.equal(latest.events[0]?.id, report.report.sequence);
-    assert.match(latest.events[0]?.text ?? "", /report\/\d+\n +later report/u);
+    assert.equal(latest.events[0]?.address, `report/${report.report.sequence}`);
+    assert.equal(latest.events[0]?.text, "later report");
     const raw = await runCli(["history", selector, "--answer"], { cwd: root });
     assert.equal(raw.exit, 0, raw.stderr);
     assert.equal(raw.stdout, answer.answer);

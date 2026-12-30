@@ -100,13 +100,14 @@ terminal receipts remain terminal.
 A protected backlog is not itself a new reason to compact: maintenance is
 amortized over new history and runs when protected work is released. Maintenance
 progress can only avoid repeated work; it cannot decide a fact's liveness or
-replace the retained history window. The public timeline derives one semantic row from each retained
-fact in durable sequence order. Tool starts and completions remain independent
-observations correlated by their native invocation identity within a Turn;
-narration and an equal final answer remain independent observations too. No
-projection moves, merges, or hides those retained identities. Current work and
-reported changes derive directly from the latest retained frontier, without a
-second timeline or store.
+replace the retained history window. Each retained fact keeps its own identity
+and position. A tool start and completion remain independently readable,
+correlated by native invocation identity within a Turn. The typed stream keeps
+both, including the Turn opening, and exact activity reads recover either
+observation without presentation loss. A compact view can show just the
+completion; this neither rewrites Heart nor counts as retention loss.
+Narration and an equal final answer remain independent observations. Current
+work derives from the retained frontier, without a second timeline or store.
 
 The latest worker activity is the last retained provider narration or explicit
 progress report in durable timeline order, not the greatest timestamp. Input

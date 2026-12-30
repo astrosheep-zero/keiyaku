@@ -110,7 +110,7 @@ test("compact status and wait preserve readable operational details", () => {
     kind: "akuma", id: "aku/worker/feeda111", life: "running", cwd: "/tmp", provider: "pi", model: "model",
     pending: [{ id: 7 }], awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
     activity: "building", activityId: 3, lastActivityAt: "now", outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
-    recent: [{ id: 2, text: "working" }, { id: 9, text: "" }], warnings: ["warn"],
+    recent: [{ id: 2, text: "working" }, { id: 7, address: "turn/1", text: "✓ done" }, { id: 9, text: "" }], warnings: ["warn"],
   };
   for (const value of [contract, akuma]) assertPublishedOutput("status", value);
   const c = modelOutputSchemas.status.parse(projectModelOutput("status", contract));
@@ -137,12 +137,12 @@ test("compact status and wait preserve readable operational details", () => {
   assert.equal(a.answer, "done");
   assert.equal(a.pending, 1);
   assert.deepEqual(a.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
-  assert.deepEqual(a.recent, ["#2: working"]);
+  assert.deepEqual(a.recent, ["#2: working", "turn/1: ✓ done"]);
   for (const fact of ["provider: pi (model)", "activity: building", "activity id: 3", "last activity at: now", "outcome turn/1: done at then", "warning: warn"]) assert.ok(a.detail?.includes(fact), fact);
   const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [{ id: 3, text: "building" }] }));
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity: "), false);
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity id:"), false);
-  const wait = { kind: "wait", elapsedMs: 10, members: [{ akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome, report: { report: "report/3", text: "working" }, events: [{ id: 5, text: "step" }] }] };
+  const wait = { kind: "wait", elapsedMs: 10, members: [{ akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome, report: { report: "report/3", text: "working" }, events: [{ id: 3, address: "report/3", text: "working" }, { id: 5, text: "step" }] }] };
   assertPublishedOutput("wait", wait);
   const projected = modelOutputSchemas.wait.parse(projectModelOutput("wait", wait));
   assert.equal("elapsedMs" in projected, false);
@@ -150,7 +150,7 @@ test("compact status and wait preserve readable operational details", () => {
   assert.ok(member.kind === "akuma");
   assert.equal(member.id, akuma.id);
   assert.equal(member.report, "report/3: working");
-  assert.deepEqual(member.recent, ["#5: step"]);
+  assert.deepEqual(member.recent, ["report/3: working", "#5: step"]);
   assert.equal(member.detail, "last turn/1 (done) at then");
   const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [{ id: 1, text: "" }] }] }));
   const quietMember = quiet.members[0]!;

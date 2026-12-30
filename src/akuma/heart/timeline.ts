@@ -250,14 +250,16 @@ const turnTimelineSelection = `
       JOIN tell_deliveries ON tell_deliveries.tell_id = tells.id
       WHERE tell_deliveries.turn_sequence = :turn`;
 
-export const CURRENT_TURN_TAIL_LIMIT = 3;
+export const CURRENT_TURN_TAIL_LIMIT = 6;
+// Leave room for tool starts that disappear from the logical tail.
+const RAW_TAIL_SCAN_LIMIT = 32;
 
 export function currentTurnTailFacts(database: DatabaseSync, turn: number): readonly TimelineFact[] {
   const rows = database
     .prepare(
       `WITH selected(sequence) AS (${turnTimelineSelection})
       SELECT timeline.sequence, timeline.kind FROM timeline JOIN selected USING(sequence)
-      ORDER BY sequence DESC LIMIT ${CURRENT_TURN_TAIL_LIMIT}`,
+      ORDER BY sequence DESC LIMIT ${RAW_TAIL_SCAN_LIMIT}`,
     )
     .all({ turn }) as unknown as TimelineRow[];
   return decodeTimelineBatch(readTimelineBatch(database, rows.reverse()));

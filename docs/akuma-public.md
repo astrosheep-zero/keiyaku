@@ -33,15 +33,20 @@ and does not enter completion waits.
 
 ## One Public Timeline
 
-Status and history derive from one retained Heart timeline in durable sequence
-order. Each retained fact remains independently visible. A tool's start and
-completion keep their own durable identities, correlated by the producer's
-native invocation identity within the Turn. Completion neither relocates nor
-replaces the start, and observation synthesizes no tool duration or execution
-state. Narration remains visible even when it equals a later final answer.
-Recent status, paged history, and live snapshots share the Akuma owner's bounded
-text projection of retained activity. The snapshot keeps the retained identity
-and makes omission visible; it is not a machine transcript. Current work derives from retained evidence without interpreting preview text.
+Status and history follow durable Heart sequence, not timestamp order. Compact
+status, running wait and paged history share one bounded event vocabulary.
+They omit Turn openings and show a matched tool invocation once, at its
+completion's identity and time. Matching uses the native invocation identity
+within one Turn; an unmatched start stays visible as unresolved, never proof
+of liveness. Narration remains distinct even when it equals a later answer.
+
+Page limits and omissions count these logical events. A cursor cannot split
+a known pair or turn a hidden start into evidence of retention loss. Exact
+reads and typed stream windows preserve the independent retained facts.
+Status and running wait share the latest six logical events of the current
+Turn. Each preview keeps the event time and copyable address separate from
+its content, signals clipping and implies no duration. Current work derives
+from retained evidence without interpreting preview text.
 A born status reports its frozen execution directory and provider, and the
 Akuma's one current model. The model is the selection its birth admitted until
 the running Body's own native evidence replaces it, and that evidence afterwards.
@@ -72,8 +77,7 @@ time and bounded preview, independently of the recent detail window. Recent
 detail does not decide current work, timing, approvals or input custody.
 Status never proves native liveness. Roster activity and Turn-local activity
 use the same Heart-owned evidence ([akuma-heart.md](akuma-heart.md)), scoped
-to their respective observations. Exact reads and native timeline streams
-preserve the complete typed evidence.
+to their respective observations.
 
 Status does not infer a file ledger from tool activity. Exact retained tool evidence remains independently readable.
 

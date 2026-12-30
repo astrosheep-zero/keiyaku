@@ -18,10 +18,16 @@ export function clipPreviewToColumns(text: string, columns: number): string {
 }
 
 /** The content aperture is independent of prefixes and terminal width. */
-export function previewLines(text: string, prefix: string, lineLimit = 3, alreadyClipped = false): string[] {
+export function previewLines(
+  text: string,
+  prefix: string,
+  lineLimit = 3,
+  alreadyClipped = false,
+  graphemeLimit = PREVIEW_GRAPHEMES,
+): string[] {
   const source = lineLimit === 1 ? [safeText(text).replace(/\s+/gu, " ").trim()] : text.split(/\r?\n/u, lineLimit + 1);
   const selected = source.slice(0, lineLimit).map(safeText).join("\n");
-  const end = previewEnd(selected, PREVIEW_GRAPHEMES);
+  const end = previewEnd(selected, graphemeLimit);
   const omitted = alreadyClipped || source.length > lineLimit || end < selected.length;
   return `${selected.slice(0, end)}${omitted ? "…" : ""}`.split("\n").map((line) => `${prefix}${line}`);
 }

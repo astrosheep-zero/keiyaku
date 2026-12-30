@@ -18,7 +18,8 @@ import type { AkumaStatus } from "./akuma.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { projectFact, projectSettledTurn } from "./projection.js";
 import { abortableDelay } from "./abort.js";
-import { clipActionText, compactTimelineItem } from "./timeline-text.js";
+import { clipActionText } from "./timeline-text.js";
+import { compactTimelineTail } from "./status-projection.js";
 
 export type NativeWaitResult = Readonly<{ reason: WaitReason; results: readonly AkumaWaitItem[] }>;
 
@@ -76,7 +77,7 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
 
 function waitEvents({ activity, activityDiagnostic }: WaitStatusObservation) {
   return activityDiagnostic === undefined
-    ? (activity ?? []).map((fact) => compactTimelineItem(projectFact(fact)))
+    ? compactTimelineTail((activity ?? []).map(projectFact))
     : { reason: diagnostic(activityDiagnostic) };
 }
 

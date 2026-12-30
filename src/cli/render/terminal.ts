@@ -3,6 +3,21 @@ import type { VerbInput } from "../../library/keiyaku-verbs.js";
 import { safeText } from "../../text-preview.js";
 export { exactIndentedLines, opaqueCoordinate, previewLines, quotedText, safeText } from "../../text-preview.js";
 
+export function localDay(at: string): string {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return at.slice(0, 10);
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function localClock(at: string): string {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return "??:??";
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 export const DEFAULT_CLI_COLUMNS = 100;
 
 export const BOARD_ROW_INDENT = "     ";

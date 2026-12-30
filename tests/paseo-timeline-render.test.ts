@@ -493,6 +493,19 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.ok(arcFailed.badges.some((b) => b.label === "usage" && b.tone === "danger"));
 });
 
+test("plain wait recognizes clocked and address-only timeline rows as activity, not the last answer", () => {
+  for (const line of ["13:04  #10  $ npm test", "#11  ? read a.ts", "13:05  report/12  progress", "turn/8  ✓ done"]) {
+    const card = buildKeiyakuToolCard({
+      type: "tool_call", callId: "wait", name: "keiyaku_wait", status: "completed", error: null,
+      detail: { type: "unknown", output: [
+        "⧗ aku/worker/1234abcd  running turn/8", "  last done turn/1", `  ${line}`,
+      ].join("\n") },
+    }, "complete");
+    assert.equal(card?.rows[0]?.markdown, null);
+    assert.deepEqual(card.rows[0]?.activity, [line]);
+  }
+});
+
 test("plain wait separates subordinate tool activity from the previous turn", () => {
   const card = buildKeiyakuToolCard({
     type: "tool_call", callId: "wait", name: "keiyaku_wait", status: "completed", error: null,

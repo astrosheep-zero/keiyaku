@@ -5,12 +5,7 @@ import { akumaStatusSchema } from "../src/akuma/akuma.js";
 import type { LiveStatusObservation } from "../src/akuma/akuma-observe.js";
 import type { ActivityRow } from "../src/akuma/projection.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
-import {
-  DEFAULT_CONTEXT,
-  snapshotText,
-  tellText,
-  waitText,
-} from "../src/cli/render/akuma-activity.js";
+import { snapshotText, tellText } from "../src/cli/render/akuma-activity.js";
 import { renderForkText, renderKillText } from "../src/cli/render/akuma.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import type { AkumaObservation, AkumaTellResult, AkumaWaitItem } from "../src/akuma/selection-observation.js";
@@ -19,10 +14,13 @@ import { contractId } from "../src/core/facts/types.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import {
   answeredOutcome,
+  completedTool,
+  startedTool,
   turnStarted,
   AKUMA_ACTIVITY_AT,
 } from "./support/kanshi-activity.js";
 
+const DEFAULT_CONTEXT = { columns: 100, color: false };
 const DIRECT_BIRTH = { origin: { kind: "direct" }, caller: { kind: "unknown" } } as const;
 
 function statusOf(
@@ -46,23 +44,31 @@ function observation(status: LiveStatusObservation["status"], contract?: AkumaOb
   return { ...facts, ...(contract === undefined ? {} : { contract }) };
 }
 
-test("paged history exposes copyable report and Turn coordinates with indented payloads", () => {
+test("paged history groups local minutes by day and puts omissions at the requested edge", () => {
+  const evening = new Date(2026, 0, 1, 23, 59).toISOString();
+  const morning = new Date(2026, 0, 2, 0, 1).toISOString();
   const events: readonly ActivityRow[] = [
-    { kind: "report", sequence: 123456789, bodySequence: 1, turnSequence: 1, at: AKUMA_ACTIVITY_AT, text: "progress\n  detail" },
-    { ...answeredOutcome(10, "answer\n  nested"), turnSequence: 123456789 },
-    { ...answeredOutcome(11, ""), turnSequence: 2 },
-    { kind: "outcome", sequence: 12, turnSequence: 3, at: AKUMA_ACTIVITY_AT, outcome: { kind: "failed", diagnostic: "failed\n  cause" } },
-    { kind: "outcome", sequence: 13, turnSequence: 4, at: AKUMA_ACTIVITY_AT, outcome: { kind: "canceled" } },
+    { kind: "note", sequence: 8, turnSequence: 1, at: evening, text: "ready" },
+    { kind: "report", sequence: 123456789, bodySequence: 1, turnSequence: 1, at: evening, text: "progress\n  detail" },
+    { ...answeredOutcome(123456790, "answer\n  nested"), at: morning },
+    { ...answeredOutcome(123456792, "", 123456791), at: morning },
+    { kind: "outcome", sequence: 123456794, turnSequence: 123456793, at: morning, outcome: { kind: "failed", diagnostic: "failed\n  cause" } },
+    { kind: "outcome", sequence: 123456796, turnSequence: 123456795, at: morning, outcome: { kind: "canceled" } },
   ];
-  const page = { kind: "akuma" as const, akumaId: SPECIMEN_ID, events: events.map(compactTimelineItem), retentionLost: true as const };
+  const page = { kind: "akuma" as const, akumaId: SPECIMEN_ID, events: events.map(compactTimelineItem), retentionLost: true as const, omitted: 3 };
   const value = { kind: "returned" as const, value: page };
-  const query = { selector: SPECIMEN_ID };
+  const query = { selector: "@worker" };
+  const header = `${SPECIMEN_ID} (@worker)`;
+  const notice = "  … 3 omitted\n  earlier history lost to retention";
+  const rows = [
+    "2026-01-01", "  23:59  #8  note  ready", "  23:59  report/123456789  progress", "      detail", "",
+    "2026-01-02", "  00:01  turn/1  ✓ answer", "      nested", "  00:01  turn/123456791  ✓",
+    "  00:01  turn/123456793  ! failed", "      cause", "  00:01  turn/123456795  ○ canceled",
+  ].join("\n");
   const narrow = renderVerb("history", query, value, { columns: 10, color: false });
-  assert.equal(narrow, renderVerb("history", query, value, { columns: 120, color: false }));
-  assert.match(narrow, /history lost to retention/u);
-  assert.ok(narrow.includes("  report/123456789\n  progress\n    detail"));
-  assert.ok(narrow.includes("✓ turn/123456789\n  answer\n    nested"));
-  assert.ok(narrow.includes("✓ turn/2\n! turn/3\n  failed\n    cause\n○ turn/4 · canceled"));
+  assert.equal(narrow, [header, notice, rows].join("\n\n"));
+  assert.equal(narrow, renderVerb("history", { ...query, before: 123456797 }, value, DEFAULT_CONTEXT));
+  assert.equal(renderVerb("history", { ...query, since: 7 }, value, DEFAULT_CONTEXT), [header, rows, notice].join("\n\n"));
 });
 
 test("sleeping with a pending Tell concludes pending, not completed", () => {
@@ -80,7 +86,7 @@ test("sleeping with a pending Tell concludes pending, not completed", () => {
   const text = snapshotText(observation(status), DEFAULT_CONTEXT);
   assert.match(text, /pending input 1/u);
   assert.deepEqual(observation(status).pending, [{ id: 1 }]);
-  assert.match(text, /⧗ pending tell$/u);
+  assert.equal(text.split("\n")[1], "⧗ pending tell");
 });
 
 test("wait notes a prior settled turn without re-dumping its answer", () => {
@@ -88,14 +94,15 @@ test("wait notes a prior settled turn without re-dumping its answer", () => {
   const answer = `${"👩‍💻".repeat(175)}\n  detail\nthird\nfourth\n`;
   const member: AkumaWaitItem = { akuma, state: "running", turn: "turn/2",
     last: { state: "done", turn: "turn/1", at: AKUMA_ACTIVITY_AT, answer } };
-  const text = waitText({ kind: "akuma", reason: "deadline", results: [member] }, { alias: "@scout" });
+  const query = { selectors: ["@scout"] };
+  const text = renderVerb("wait", query, { kind: "returned", value: { kind: "wait", members: [member] } }, DEFAULT_CONTEXT);
   assert.match(text, /@scout[^\n]*running turn\/2\n  last done turn\/1$/u);
   assert.ok(!text.includes("detail"), "running wait does not replay previous turn answer");
   const failedLast: AkumaWaitItem = { akuma, state: "running", turn: "turn/2",
     last: { state: "failed", turn: "turn/1", at: AKUMA_ACTIVITY_AT, reason: "session creation: 405" } };
-  assert.match(waitText({ kind: "akuma", reason: "deadline", results: [failedLast] }, { alias: "@scout" }), /  last failed turn\/1\n    session creation: 405$/u);
+  assert.match(renderVerb("wait", query, { kind: "returned", value: { kind: "wait", members: [failedLast] } }, DEFAULT_CONTEXT), /  last failed turn\/1\n    session creation: 405$/u);
   const other = parseAkumaId("aku/worker/abcd0113").id;
-  assert.doesNotMatch(waitText({ kind: "akuma", reason: "deadline", results: [member, { akuma: other, state: "idle" }] }, { alias: "@scout" }), /@scout/u);
+  assert.doesNotMatch(renderVerb("wait", { selectors: ["@scout", other] }, { kind: "returned", value: { kind: "wait", members: [member, { akuma: other, state: "idle" }] } }, DEFAULT_CONTEXT), /@scout/u);
   const forkFailed = renderForkText(
     { kind: "failed", parentAkumaId: akuma, errors: ["birth failed"], session: { kind: "file", sessionFile: "/tmp/s.jsonl" } },
     { selector: "@scout" },
@@ -195,50 +202,92 @@ test("a narrow panel never truncates a copyable identity", () => {
   assert.ok(text.includes("👩‍💻"), "whole graphemes survive preview rendering");
 });
 
-test("snapshotText renders non-empty recent activity rows beneath the current action", () => {
-  const id = "aku/worker/abcd1234";
-  const status = statusOf(id, "running", [turnStarted(1)], {
-    surveillants: [],
-    activity: "current action",
-    activityId: 9,
-    recent: [
-      { id: 2, text: "? run 2\n  $ npm test" },
-      { id: 3, text: "" },
-      { id: 4, text: "! run 4\n  detail  exit 1" },
-    ],
-  });
-  const lines = snapshotText(observation(status), { ...DEFAULT_CONTEXT, owner: "caller" }).split("\n");
-  const action = lines.findIndex(line => line.trim() === "9 current action");
-  assert.ok(action >= 0);
-  assert.ok(lines.findIndex(line => line.includes("running turn/1")) < action);
-  assert.deepEqual(lines.slice(action + 1), [
-    "  /work/repo", "  not watching", "  ? run 2", "    $ npm test", "  ! run 4", "    detail  exit 1",
-  ]);
-});
-
-test("running status keeps report and worker clocks distinct and deduplicates only event identities", () => {
-  const at = AKUMA_ACTIVITY_AT;
-  const reportId = "report/123456789";
-  const preview = "Geometry integrated; checking two collisions and continuing with the remaining regression checks.";
-  const status = statusOf(SPECIMEN_ID, "running", [turnStarted()], {
-    activity: "Read src/simulation/solver.ts", activityId: 91,
-    turnTiming: { startedAt: at, lastActivityAt: at },
-    latestReport: { id: reportId, at, text: preview },
-    recent: [{ id: 91, text: "Repeated work" }, { id: 92, text: "Repeated work" }, { id: 123456789, text: "Repeated report" }],
-  });
-  const view = observation(status);
-  const context = { ...DEFAULT_CONTEXT, now: Date.parse(at) };
+test("running status pins a wrapped report above six chronological events without double-printing tools", () => {
+  const at = new Date(2026, 0, 2, 9, 7).toISOString();
+  const command = { kind: "run", command: "npm test" } as const;
+  const status = statusOf(SPECIMEN_ID, "running", [
+    turnStarted(),
+    { kind: "report", sequence: 2, bodySequence: 1, turnSequence: 1, at, text: "x".repeat(215) },
+    { kind: "thought", sequence: 3, turnSequence: 1, at, text: "**Checking**" },
+    { ...startedTool(4, "bash", command, "test"), at },
+    { kind: "said", sequence: 5, turnSequence: 1, at, text: "waiting" },
+    { ...completedTool(6, "bash", command, { status: "ok" }, "test"), at },
+    { kind: "note", sequence: 7, turnSequence: 1, at, text: "next" },
+    { kind: "note", sequence: 8, turnSequence: 1, at, text: "next" },
+    { ...startedTool(9, "read", { kind: "read", path: "file.ts" }), at },
+  ], { surveillants: ["caller"], turnTiming: { startedAt: at, lastActivityAt: at } });
+  const view = observation(status, contractId("kei/example"));
+  const context = { ...DEFAULT_CONTEXT, owner: "caller", now: Date.parse(at) };
   const text = snapshotText(view, context, { alias: "@solver" });
-  assert.match(text, /running turn\/1[^\n]*just started[^\n]*last activity now/u);
-  assert.doesNotMatch(text, /now ago|Repeated report/u);
-  assert.equal(text.match(/Repeated work/gu)?.length, 1, "only the repeated activity coordinate is hidden");
-  assert.ok(text.indexOf(reportId) < text.indexOf(view.cwd));
-  assert.match(text, /report\/123456789[^\n]*now[^\n]*Geometry integrated; checking/u);
-  const narrow = snapshotText(view, { ...context, columns: 26 });
-  assert.match(narrow, /report\/123456789[^\n]*now\n +Geometry[^\n]*…/u);
-  assert.ok(narrow.includes(view.id));
+  const report = `  09:07  report/2  ${"x".repeat(200)}…`;
+  assert.deepEqual(text.split("\n"), [
+    `${SPECIMEN_ID} (@solver) · kei/example`, "● running turn/1 · just started · last activity now · watching", "/work/repo", "",
+    report, "  …", "  09:07  #3  think  Checking", "  09:07  #5  ▎ waiting", "  09:07  #6  $ npm test",
+    "  09:07  #7  note  next", "  09:07  #8  note  next", "  09:07  #9  ? read file.ts",
+  ]);
+  assert.ok(snapshotText(view, { ...context, columns: 26 }).includes(report));
   assert.match(snapshotText({ ...view, turnTiming: { startedAt: at, lastActivityAt: null } }, context), /no activity yet/u);
   assert.doesNotMatch(snapshotText({ ...view, turnTiming: { startedAt: at } }, context), /last activity|no activity yet/u);
+});
+
+test("status uses older speech only as a fallback for an empty timeline tail", () => {
+  const at = new Date(2026, 0, 2, 9, 7).toISOString();
+  const rows: ActivityRow[] = [
+    turnStarted(),
+    { kind: "said", sequence: 4136, turnSequence: 1, at: new Date(2026, 0, 2, 8, 7).toISOString(), text: "earlier speech" },
+    { kind: "report", sequence: 4993, bodySequence: 1, turnSequence: 1, at, text: "progress" },
+  ];
+  for (let sequence = 5164; sequence < 5170; sequence++) rows.push({ kind: "note", sequence, turnSequence: 1, at, text: "work" });
+  const view = observation(statusOf(SPECIMEN_ID, "running", rows));
+  assert.equal(view.activityId, 4136);
+  const text = snapshotText(view, DEFAULT_CONTEXT);
+  assert.ok(text.includes("  09:07  report/4993  progress\n  …\n  09:07  #5164  note  work"));
+  assert.ok(!text.includes("earlier speech"));
+  const sparse = observation(statusOf(SPECIMEN_ID, "running", rows.slice(0, 2), { recent: [] }));
+  assert.ok(snapshotText(sparse, DEFAULT_CONTEXT).endsWith("\n\n  #4136  earlier speech"));
+});
+
+test("status keeps an in-window report and full approval resources once", () => {
+  const at = new Date(2026, 0, 2, 9, 7).toISOString();
+  const rows: ActivityRow[] = [turnStarted(), startedTool(2, "read", { kind: "read", path: "file.ts" })];
+  for (let sequence = 3; sequence < 8; sequence++) rows.push({ kind: "note", sequence, turnSequence: 1, at, text: "work" });
+  rows.push({ kind: "report", sequence: 8, bodySequence: 1, turnSequence: 1, at, text: "progress" });
+  const render = () => snapshotText(observation(statusOf(SPECIMEN_ID, "running", rows)), DEFAULT_CONTEXT);
+  const text = render();
+  assert.ok(text.includes("/work/repo\n\n  09:07  #3"));
+  assert.equal(text.split("progress").length, 2);
+  assert.ok(text.endsWith("  09:07  report/8  progress"));
+  const resource = `/work/${"deep/".repeat(60)}file.ts`;
+  rows.push({ kind: "permission", sequence: 9, turnSequence: 1, at, requests: [{ id: "grant", action: "read", resources: [resource] }] });
+  const approval = render();
+  assert.ok(approval.includes(`/work/repo\n! approval #9\n  Awaiting approval: read · ${resource}\n\n`));
+  assert.equal(approval.match(/Awaiting approval/gu)?.length, 1);
+});
+
+test("status separates a nonempty timeline from its footer, not individual footer facts", () => {
+  const view = observation(statusOf(SPECIMEN_ID, "running", [
+    turnStarted(3), { kind: "note", sequence: 4, turnSequence: 3, at: AKUMA_ACTIVITY_AT, text: "working" },
+  ], {
+    pending: [{ id: 5 }], warnings: ["partial"],
+    outcome: { state: "failed", turn: "turn/1", at: AKUMA_ACTIVITY_AT, reason: "stopped" },
+  }));
+  const footer = "pending input 5\nfailed turn/1\n  stopped\n! partial";
+  assert.ok(snapshotText(view, DEFAULT_CONTEXT).endsWith(`#4  note  working\n\n${footer}`));
+  const speech = { id: 4, at: AKUMA_ACTIVITY_AT, text: "▎ working\n" };
+  assert.ok(snapshotText({ ...view, recent: [speech] }, DEFAULT_CONTEXT).endsWith(`▎ working\n\n${footer}`));
+  assert.ok(snapshotText({ ...view, recent: [] }, DEFAULT_CONTEXT).endsWith(`/work/repo\n${footer}`));
+});
+
+test("non-running status preserves life marks, settlement and the failure diagnostic", () => {
+  const at = AKUMA_ACTIVITY_AT;
+  for (const [life, label] of [["asleep", "✓ completed"], ["killed", "× killed"], ["stranded", "! stranded"], ["hung", "? hung"]] as const) {
+    const view = observation(statusOf(SPECIMEN_ID, life, [turnStarted(), answeredOutcome(2, "done")], { lastActivityAt: at }));
+    const text = snapshotText(view, { ...DEFAULT_CONTEXT, now: Date.parse(at) + 60000 });
+    assert.equal(text.split("\n")[1], `${label} turn/1 · last activity 1m ago`);
+    assert.ok(text.endsWith("  turn/1  ✓ done"));
+  }
+  const failed = statusOf(SPECIMEN_ID, "stranded", [], { outcome: { state: "failed", at, turn: "turn/1", reason: "bad session" } });
+  assert.ok(snapshotText(observation(failed), DEFAULT_CONTEXT).endsWith("failed turn/1\n  bad session"));
 });
 
 test("wait timeout is a compact scan line with full identity, preserving its prior evidence", () => {
@@ -247,13 +296,13 @@ test("wait timeout is a compact scan line with full identity, preserving its pri
   const member = {
     akuma: SPECIMEN_ID, state: "running", turn,
     turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT },
-    events: [{ id: 91, text: "  read 91\n  path  src/index.ts" }],
+    events: [{ id: 91, at: new Date(2026, 0, 2, 9, 7).toISOString(), text: "read src/index.ts" }],
   } as const;
   const context = { ...DEFAULT_CONTEXT, now: Date.parse(AKUMA_ACTIVITY_AT) + 8_000 };
   const receipt = { kind: "returned", value: { kind: "wait", members: [member] } } as const;
   const text = renderVerb("wait", input, receipt, context);
   assert.match(text, /^⧗ @solver +turn\/3[^\n]*elapsed[^\n]*last activity[^\n]*aku\/worker\/1234abcd/mu);
-  assert.ok(text.endsWith("\n    read 91\n    path  src/index.ts"));
+  assert.ok(text.endsWith("\n  09:07  #91  read src/index.ts"));
   const narrow = renderVerb("wait", input, receipt, { ...context, columns: 24 });
   assert.match(narrow, /^⧗ @solver +turn\/3/mu);
   assert.match(narrow, /^ +aku\/worker\/1234abcd$/mu);

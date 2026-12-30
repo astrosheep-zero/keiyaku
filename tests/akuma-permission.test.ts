@@ -9,7 +9,7 @@ import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
 import { AgentEventChannel, AGENT_EVENT_QUEUE_LIMIT, decodeAgentEvent, encodeAgentEvent, type AgentEvent } from "../src/akuma/provider.js";
 import { createOpencodeProvider } from "../src/akuma/providers/opencode-sdk/index.js";
-import { snapshotText, DEFAULT_CONTEXT } from "../src/cli/render/akuma-activity.js";
+import { snapshotText } from "../src/cli/render/akuma-activity.js";
 import { World } from "../src/world.js";
 import { allocatedHeart, bornDirectAkuma, driveWithTell } from "./support/akuma-fixtures.js";
 import { opencodeFixture } from "./support/opencode-v2.js";
@@ -52,10 +52,11 @@ test("native permission waits reach public status, clear on reply, and end with 
     assert.equal(status.life, "running", "an approval wait is work evidence, not a new lifecycle state");
     assert.deepEqual(status.awaiting?.requests, [{ id: "per_read", action: "external_directory", resources: [path], tool: "read" }]);
     assert.ok(status.awaiting!.id > 0);
-    assert.match(snapshotText(status, DEFAULT_CONTEXT), /Awaiting approval:.*external_directory.*read.*\/outside\/work\/secret\.txt/u);
+    const context = { columns: 40, color: false };
+    assert.match(snapshotText(status, context), /Awaiting approval:.*external_directory.*read.*\/outside\/work\/secret\.txt/u);
     const longResource = `/outside/${"nested/".repeat(28)}target.txt`;
     const awaiting = { ...status.awaiting!, requests: [{ ...status.awaiting!.requests[0]!, resources: [longResource] }] };
-    assert.ok(snapshotText({ ...status, awaiting }, DEFAULT_CONTEXT).includes(longResource));
+    assert.ok(snapshotText({ ...status, awaiting }, context).includes(longResource));
 
     // Ordinary narration does not displace the pending state from the small status window.
     for (let index = 0; index < 8; index += 1) native.push("session.compaction.ended");

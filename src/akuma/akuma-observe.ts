@@ -28,7 +28,7 @@ import {
   type TurnTiming,
 } from "./heart/facts.js";
 import { projectFact, type ActivityRow, type TimelineItem } from "./projection.js";
-import { compactTimelineItem } from "./timeline-text.js";
+import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
 import { projectCurrentWork, summarizeFrontier, type CurrentWork } from "./status-projection.js";
 import { resolveProviderExecution } from "./providers/index.js";
 import { abortableDelay } from "./abort.js";
@@ -191,7 +191,9 @@ async function projectStatus(
 function liveObservation(status: AkumaStatus, rows: readonly ActivityRow[]): LiveStatusObservation {
   return {
     status,
-    rows: rows.map((row) => status.recent?.find(({ id }) => id === row.sequence) ?? compactTimelineItem(row)),
+    rows: collapseCompactTimeline(rows).map(
+      (row) => status.recent?.find(({ id }) => id === row.sequence) ?? compactTimelineItem(row),
+    ),
   };
 }
 

@@ -107,7 +107,14 @@ export type TellRow = Readonly<{
 export type ExactActivityRow = PermissionRow | CallRow | ReportRow | SurveillanceFact | TextRow | TellRow | ToolRow;
 export type ActivityRow = TurnStartRow | ExactActivityRow | OutcomeRow;
 
-export const timelineItemSchema = z.strictObject({ id: countSchema, text: z.string() }).readonly();
+export const timelineItemSchema = z
+  .strictObject({
+    id: countSchema,
+    at: timestampSchema.exactOptional(),
+    address: z.string().min(1).exactOptional(),
+    text: z.string(),
+  })
+  .readonly();
 export const turnHistoryIdSchema = z.templateLiteral(["turn/", z.number().int().positive().safe()]);
 export const settledTurnSchema = z
   .strictObject({
@@ -299,9 +306,10 @@ export function selectHistory<Row extends Readonly<{ sequence: number }>>(
   cursor: HistoryCursor,
 ): Omit<ActivityHistory, "rows"> & Readonly<{ rows: readonly Row[] }> {
   const { rows, omitted } = selectHistoryPage(timeline.rows, (row) => row.sequence, cursor);
+  const firstRetained = timeline.lowestRetained ?? timeline.rows[0]?.sequence;
   const historyLost =
     cursor.since !== undefined
-      ? timeline.rows[0] !== undefined && timeline.rows[0].sequence > cursor.since + 1
+      ? firstRetained !== undefined && firstRetained > cursor.since + 1
       : timeline.lowestRetained !== null && timeline.lowestRetained > 1 && omitted === 0;
   return {
     rows,

@@ -7,7 +7,7 @@ import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { readBornLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
-import { readSoul } from "./heart/index.js";
+import { CURRENT_TURN_TAIL_LIMIT, readSoul } from "./heart/index.js";
 import {
   akumaIdFromDirectoryName,
   akumaIdSchema,
@@ -84,7 +84,7 @@ export const akumaStatusSchema = z
     lastActivityAt: z.string().exactOptional(),
     ...statusWorkFields,
     surveillants: z.array(z.string().min(1)).readonly().exactOptional(),
-    recent: z.array(timelineItemSchema).max(3).readonly().exactOptional(),
+    recent: z.array(timelineItemSchema).max(CURRENT_TURN_TAIL_LIMIT).readonly().exactOptional(),
     warnings: z.array(z.string()).nonempty().readonly().exactOptional(),
   })
   .strict()

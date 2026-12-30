@@ -154,9 +154,8 @@ function preview(value: unknown, truncated = false): Readonly<{ json: string; tr
 
 type GenericFixture = readonly [number, string, ReturnType<typeof preview>?];
 const genericLines = (rows: readonly GenericFixture[]) =>
-  nativeHistoryText({ kind: "akuma", akumaId: parseAkumaId("aku/worker/abcd1234").id,
-    events: rows.map(([sequence, name, input]) => compactTimelineItem(genericTool(sequence, name, input))),
-  }, {}).split("\n").slice(1);
+  rows.map(([sequence, name, input]) => compactTimelineItem(genericTool(sequence, name, input)).text);
+
 /** One native Debt summary row; scenario deltas are explicit overrides. */
 function debtSummary(overrides: Partial<DebtSummary> = {}): DebtSummary {
   return {
@@ -915,7 +914,7 @@ test("native history retains diagnostics beneath a bounded command row", () => {
     { status: "error", exitCode: 7, message: diagnostic });
   const status = statusOf("aku/worker/aaaa0001", "running", openRows([row]));
   const text = nativeHistoryText({ kind: "akuma", akumaId: status.id, events: [compactTimelineItem(row)] }, {});
-  assert.match(text, /! run \(bash\) 1\n  \$[^…\n]+…\n  detail  exit 7\n  cause\n/u);
+  assert.match(text, /  #1  ! \$[^…\n]+… — exit 7\n/u);
   assert.equal(text.split("\n").at(-1), `    ${diagnostic}`);
   const short = completedTool(2, "bash", { kind: "run", command: "npm test" }, { status: "error", message: "hook failed" });
   const textShort = nativeHistoryText({ kind: "akuma", akumaId: status.id, events: [compactTimelineItem(short)] }, {});
@@ -927,15 +926,16 @@ test("generic tool rows preserve observed JSON arguments", () => {
     [1, "future_tool", preview({ alpha: 1, beta: "x", gamma: { delta: [true, null] } })],
     [2, "silent"],
     [3, "silent", preview({})],
-    [4, "future_tool", { json: '{"alpha":1,"beta":"long', truncated: true }],
+    [4, "silent", preview({ code: "" })],
+    [5, "silent", preview({ text: "   " })],
+    [6, "future_tool", { json: '{"alpha":1,"beta":"long', truncated: true }],
   ]), [
-    "  future_tool 1",
-    '  {"alpha":1,"beta":"x","gamma":{"delta":[true,null]}}',
-    "  silent 2",
-    "  silent 3",
-    "  {}",
-    "  future_tool 4",
-    '  {"alpha":1,"beta":"long…',
+    'future_tool {"alpha":1,"beta":"x","gamma":{"delta":[true,null]}}',
+    "silent",
+    "silent {}",
+    'silent {"code":""}',
+    'silent {"text":" "}',
+    'future_tool {"alpha":1,"beta":"long…',
   ]);
 });
 
@@ -949,9 +949,49 @@ test("code tool previews decode complete and partial JSON in current work and hi
     [2, "codemode", input],
     [3, "codemode", { json: input.json.slice(0, -2) + "\\", truncated: true }],
   ]), [
-    "  codemode 2", '  const value = "quoted"; text(value);',
-    "  codemode 3", '  const value = "quoted"; text(value);…',
+    'codemode const value = "quoted"; text(value);',
+    'codemode const value = "quoted"; text(value);…',
   ]);
+});
+
+test("tool previews unwrap a single primary payload, including a cut escaped string, not other business arguments", () => {
+  for (const key of ["code", "prompt", "body", "text", "command", "query"]) {
+    const payload = { [key]: "hello\nworld" };
+    const wrapped = preview({ __meantime__: "auto", ...payload });
+    assert.deepEqual(genericLines([
+      [1, "tool", preview(payload)], [2, "tool", wrapped],
+      [3, "tool", { json: wrapped.json.slice(0, -2) + "\\u00", truncated: true }],
+    ]), ["tool hello world", "tool hello world", "tool hello world…"]);
+  }
+  const multi = preview({ code: "a", path: "b" });
+  assert.deepEqual(genericLines([[1, "tool", multi]]), [`tool ${multi.json}`]);
+});
+
+test("shell setup is skipped in compact work but exact history keeps the whole command", () => {
+  const command = '\r\n  # setup\r\nset -eu\ncd /tmp\nA=one\nexport B="two words"\ncd src && npm test\necho after';
+  const row = startedTool(2, "bash", { kind: "run", command });
+  assert.equal(compactTimelineItem(row).text, "? $ cd src && npm test");
+  assert.equal(summarizeFrontier(openRows([row]), 1).activity, "run $ cd src && npm test");
+  const akumaId = parseAkumaId("aku/worker/abcd1234").id;
+  assert.equal(nativeHistoryText({ kind: "akuma-activity", akumaId, row }, {}),
+    'run $ # setup set -eu cd /tmp A=one export B="two words" cd src && npm test echo after');
+  assert.equal(compactTimelineItem(startedTool(3, "bash", { kind: "run", command: "set -e\ncd /tmp" })).text, "? $ set -e cd /tmp");
+});
+
+test("bash skips assignment-only lines but keeps commands with environment prefixes and shell operators", () => {
+  const headline = (command: string) => compactTimelineItem(startedTool(2, "bash", { kind: "run", command })).text;
+  assert.equal(headline('export A=1 B="two words" C=$D\nactual_cmd'), "? $ actual_cmd");
+  assert.equal(headline("A=1 B='two words' C=$D\nls -lt sweep pair cords | head -63"), "? $ ls -lt sweep pair cords | head -63");
+  for (const command of ["VAR=1 npm test", "A=1; next", "export A=1 B=2 && next", "A=1 || next", "A=1 | next"]) {
+    assert.equal(headline(`${command}\nother`), `? $ ${command}`);
+  }
+});
+
+test("thoughts fold heading lists, mixed prose and ordinary sentences into one line", () => {
+  const think = (text: string) => compactTimelineItem({ kind: "thought", sequence: 2, turnSequence: 1, at: AKUMA_ACTIVITY_AT, text }).text;
+  assert.equal(think(" **A**\n\n **B** "), "think  A / B");
+  assert.equal(think("**Plan**\n\nLook at\n the tests."), "think  Plan — Look at the tests.");
+  assert.equal(think("Look at\n the tests."), "think  Look at the tests.");
 });
 
 test("generic tool rows keep failure diagnostics beside argument previews", () => {
@@ -966,15 +1006,15 @@ test("generic tool rows keep failure diagnostics beside argument previews", () =
   ];
   const text = nativeHistoryText({ kind: "akuma", akumaId: parseAkumaId("aku/worker/abcd1234").id, events: events.map(compactTimelineItem) }, {});
   for (const [pattern, message] of [
-    [/\{"alpha":1\}\n  detail  error\n  cause\n    refused$/mu, "argument, failure and cause remain distinct"],
-    [/future_tool 2\n  \{\}\n  detail  exit 7$/mu, "an empty argument object never swallows failure evidence"],
+    [/#1  ! future_tool \{"alpha":1\} — error\n    refused$/mu, "argument, failure and cause remain distinct"],
+    [/#2  ! future_tool \{\} — exit 7$/mu, "an empty argument object never swallows failure evidence"],
   ] as const)
     assert.match(text, pattern, message);
   assert.doesNotMatch(text, / — ok/u);
   const legacy = nativeHistoryText({ kind: "akuma", akumaId: parseAkumaId("aku/worker/abcd1234").id,
     events: [compactTimelineItem(completedTool(1, "mystery", { kind: "other" }, { status: "error", message: "refused" }))],
   }, {});
-  assert.match(legacy, /mystery 1\n  detail  error\n  cause\n    refused$/mu);
+  assert.match(legacy, /#1  ! mystery — error\n    refused$/mu);
   assert.equal((legacy.match(/refused/gu) ?? []).length, 1, "a name-only failure states its diagnostic once");
 });
 
@@ -982,7 +1022,12 @@ test("long read paths and read ranges sit outside the text preview budget", () =
   const path = `/work/${"source/".repeat(30)}nested.ts`;
   const row = completedTool(1, "read", { kind: "read", path, offset: 7, limit: 4 });
   const page = { kind: "akuma" as const, akumaId: parseAkumaId("aku/worker/abcd1234").id, events: [compactTimelineItem(row)] };
-  assert.deepEqual(nativeHistoryText(page, {}).split("\n").slice(1), ["  read 1", `  path  ${path}`, "  detail  L7-10"]);
+  assert.ok(nativeHistoryText(page, {}).endsWith(`  #1  read ${path} · L7-10`));
+  assert.equal(compactTimelineItem(completedTool(2, "edit", { kind: "fileChange", changes: [{ op: "update", path }] })).text, `edit ${path}`);
+  assert.equal(compactTimelineItem(completedTool(3, "write", { kind: "fileChange", changes: [
+    { op: "add", path, diffstat: { added: 2, removed: 0 } },
+  ] })).text, `write ${path} · +2 -0`);
+  assert.equal(compactTimelineItem(completedTool(4, "grep", { kind: "search", query: "foo", path })).text, `search foo · ${path}`);
 });
 
 test("status keeps retained activity ID while World omits internal event sequence prefixes", () => {
@@ -993,10 +1038,10 @@ test("status keeps retained activity ID while World omits internal event sequenc
   const view = observation(statusOf(id, "running", rows));
   const report = akumaWorldReport([activityAkumaRow(id, "running", rows)]);
   const summary = `read ${path} · L7-10`;
-  const statusLine = `${sequence} ${summary}`;
+  const statusLine = `  #${sequence}  ? ${summary}`;
   for (const columns of [12, 120]) {
     const context = { columns, color: false };
-    assert.equal(snapshotText(view, context).split("\n").filter((row) => row.trimStart() === statusLine).length, 1);
+    assert.equal(snapshotText(view, context).split("\n").filter((row) => row.endsWith(statusLine)).length, 1);
     assert.equal(renderKanshiText(report, context).split("\n").filter((row) => row === `     ${summary}`).length, 1);
   }
 });
@@ -1018,10 +1063,10 @@ test("paged CLI history distinguishes authored ellipsis from display omission", 
     const runtime = { cwd, environment: { HOME: home, USERPROFILE: home, KEIYAKU_HOME: home } };
     const history = await runCli(["history", allocated.id], runtime);
     assert.equal(history.exit, 0, history.stderr);
-    assert.deepEqual(history.stdout.split("\n").filter((line) => line.startsWith(`  ${prefix}`)), [
-      `  ${prefix}`,
-      `  ${prefix}…`,
-    ]);
+    const lines = history.stdout.split("\n").filter(line => line.includes(prefix));
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0]?.endsWith(`  #${ids[0]}  ▎ ${prefix}`));
+    assert.ok(lines[1]?.endsWith(`  #${ids[1]}  ▎ ${prefix}…`));
     const exact = await runCli(["history", allocated.id, "--id", String(ids[1])], runtime);
     assert.equal(exact.exit, 0, exact.stderr);
     assert.equal(exact.stdout, `said: ${stored[1]}`);

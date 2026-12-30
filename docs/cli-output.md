@@ -191,27 +191,15 @@ diagnostic; absent and unavailable sections remain explicit. Layout lets the
 terminal wrap and adds no aggregate alarm or age-based tone judgment.
 Debt owns Debt facts and [cli-debt.md](cli-debt.md) owns their
 Debt-facing presentation. Contract, Git, and Akuma renderers receive their
-facts from their respective public results. Recent Akuma activity uses the
-owner's shared row wording. Renderers present supplied snapshot text without
-reconstructing activity or applying a second aperture; exact presentation shares
-the neutral wording without imposing the snapshot bound. A tool row names the
-actual tool observed with a bounded argument preview, and a partial
-capture truncates visibly. Rendering does not interpret foreign command or
-parameter dialects: observed arguments use the shared bounded preview while
-copyable paths stay whole. Native tool rows preserve the work preview and expose
-read ranges, diffstats, and observed exit or error status as separate facts.
-Tool starts and completions remain separate retained observations; rendering
-derives no duration from their timestamps. A row whose provider supplied no preview
-carries the tool identity alone; the truncation mark means a partial capture,
-never a missing one, and an explicitly empty argument object stays visibly
-empty. Addressed Status renders the native owner's already bounded current-action
-summary as supplied, with terminal-safe handling, its complete retained activity
-coordinate, and the owner's clipping intact; the World board presents the same
-bounded preview without internal event sequence prefixes. They do not clip it again,
-reconstruct tool state, or expand omitted activity. Exact retained activity
-remains separately addressed through history. Native history keeps observed
-result diagnostics in a separate bounded cause. Diagnostics within the preview
-aperture are shown whole; longer or partial captures name their omission.
+facts from their respective public results. Compact Akuma timelines present the
+owner's event wording without another clipping pass. A tool occupies one
+primary line. It favors the command over shell setup and the underlying text
+over a transport envelope. Copyable paths, read ranges and known change
+counts stay visible. Empty arguments differ from absent ones. An unresolved
+start is marked; success is quiet. Only a failure adds an error or exit
+status and a subordinate bounded diagnostic. The World board shows current
+work without internal sequence numbers. Exact activity remains separately
+addressable.
 Status and catalogue rows state gate evidence in words beside the gate and
 requirement identity. Contract receipts and previews
 retain the native requirement evidence described above; JSON retains native
@@ -280,20 +268,21 @@ exact content do not use the preview aperture; exact text preserves source
 lines and indentation with terminal-safe handling where appropriate, and raw
 reads keep their bytes.
 
-Addressed Akuma status leads with complete identity and association. For running
-work it foregrounds life, Turn elapsed time, worker activity age, current work,
-and the latest report with its own address and age, before supporting context.
-The board omits report detail. Turn clocks share one observation instant but
-remain separate, with known absence distinct from unavailable evidence. Work
-and report previews are never dated with another event's time. Narrow layouts
-use available terminal width without cutting coordinates. Off-terminal text has
-an independent fallback. Report previews preserve whole graphemes and leave
-the exact history address usable. Status detail omits a repeated presentation of the same event, not
-other events with identical content. Status and World do not expand a chat
-timeline. History and live observation preserve owner order,
-selection, omissions, payloads, and attribution. Identity, conclusion, and
-pending or failure evidence stay visible. Diagnostics keep subject, availability, cause,
-and recovery together. A timeline conclusion is not repeated.
+Addressed Akuma status leads with identity and association, lifecycle and
+watching evidence, then the complete execution directory. Open Turn elapsed
+time and worker activity age share an observation instant. Known absence is
+not unavailability. Approval waits keep their complete retained resources
+above the timeline. Pending input, failures and warnings remain explicit.
+
+Status, running wait and paged history share a chronological timeline. Each
+entry leads with its own local wall-clock minute and copyable activity,
+report or Turn address. History groups by local calendar day and places
+omissions at the paging boundary. The six-event tail shows completed calls
+once. Status keeps an older latest report visible across a marked gap; its
+bounded preview wraps naturally. Only an empty tail can fall back to the
+current-work summary, which may reflect older speech. Equal text at
+distinct identities stays distinct. The World board omits the timeline
+and report detail. No view infers tool durations from wall clocks.
 
 History is immutable: it neither fabricates current state nor reads extra state
 to fill its panel. Contract pages expose copyable journal addresses in append
@@ -308,21 +297,16 @@ the changed metadata and unified diff against the preceding terms snapshot
 while supporting a full historical document read on explicit request. Partial
 Dispatch enrichment keeps proved events, and its coverage loss is distinguished
 from unavailable enrichment beside readable page rows.
-Status consumes the same completion judgment as wait,
-including outstanding input on a sleeping Akuma. Execution elapsed time requires an observed Turn opening; observation
-duration belongs to the wait, not to its worker. Activity omits wall-clock
-timestamps while retaining witnessed tool and wait durations.
+Status shares wait's completion judgment, including outstanding input on a
+sleeping Akuma. Execution elapsed time requires an observed Turn opening;
+observation duration belongs to the wait, not the worker.
 
-Bounded free-text previews preserve multiline paragraphs and indentation, fold
-single-line whitespace, and keep speech, input, thought, and action distinct without
-invented quotation marks. A preview ends only at a whole-grapheme boundary and
-names truncation. History previews keep the beginning;
-status and World show outcome coordinates and verdicts rather than answer previews.
-Akuma history exposes copyable report and Turn addresses even in narrow terminals,
-with outcome payloads below preserving relative indentation. Exact activity text
-returns full retained authored content or neutral tool summary without framing or
-clipping; typed detail keeps the native row. Exact Akuma item and latest-answer
-text remains raw retained bytes. Capture and retention limits remain honest.
+Bounded previews preserve relative indentation in continuations and fold
+single-line whitespace. Thought headings read as a single summary; speech,
+input, thought and action stay distinct. Exact activity returns full retained
+authored content or a neutral tool summary without preview clipping; typed
+detail keeps the native row. Exact Turn answers, reports and latest-answer
+text remain raw retained bytes. Capture and retention limits remain honest.
 
 Selected Contract status uses the same ordered facts across active and terminal
 phases: complete identity, title and lifecycle; explicit holder observation;

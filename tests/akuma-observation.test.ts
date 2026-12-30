@@ -69,8 +69,8 @@ test("chatty status keeps latest intent, observed activity age, current tools an
     const frontier = (await readStatusFacts(paths)).map(projectFact);
     assert.deepEqual(
       json.recent?.map(row => row.id),
-      frontier.slice(-3).map(row => row.sequence),
-      "status carries exactly the latest Turn's three newest retained rows",
+      frontier.slice(-6).map(row => row.sequence),
+      "status carries exactly the latest Turn's six newest logical events",
     );
     assert.equal(json.activity, "run $ watch current work");
     const settledAt = "2026-08-08T00:00:02.000Z";
@@ -284,7 +284,8 @@ test("wait returns stranded failure without consuming pending input", async () =
     assert.equal(status.turn, undefined);
     assert.deepEqual(status.outcome, item.last);
     assert.equal(status.pending?.[0]?.id, (await readTell(paths, "undelivered"))?.sequence);
-    assert.match(status.recent?.at(-1)?.text ?? "", /^! turn\/\d+\n +session creation: 405/u);
+    assert.equal(status.recent?.at(-1)?.address, item.last.turn);
+    assert.equal(status.recent?.at(-1)?.text, "! session creation: 405");
   } finally {
     leash.release();
     value.close();
@@ -349,7 +350,7 @@ test("status reads retain delivered frontier Tells without a global told substit
     const status = await bornStatus(paths, id);
     assert.equal(status.turn, `turn/${frontier.sequence}`);
     assert.deepEqual(status.outcome, { turn: `turn/${earlier.sequence}`, state: "failed", at, reason: "earlier finished" });
-    assert.deepEqual(status.recent?.map(row => row.id), [opening.tell.sequence, frontier.sequence, live.tell.sequence]);
+    assert.deepEqual(status.recent?.map(row => row.id), [opening.tell.sequence, live.tell.sequence]);
     assert.equal(status.activityId, undefined, "delivered Tell is history, not a worker preview");
     assert.equal(status.lastActivityAt, undefined, "neither historical Calls nor Tells are worker activity");
     assert.equal(status.turnTiming?.lastActivityAt, null);

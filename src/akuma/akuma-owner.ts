@@ -62,7 +62,7 @@ import type {
   TimelineItem,
 } from "./projection.js";
 import { projectFact, projectSettledTurn, selectExactHistory, selectHistory } from "./projection.js";
-import { compactTimelineItem } from "./timeline-text.js";
+import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { resolveProviderExecution } from "./providers/index.js";
 import { publishAkuma } from "./publication.js";
@@ -322,15 +322,13 @@ export class AkumaOwner {
       if (exact.kind === "exact") await this.outcomeObserved?.(this.id, [exact.outcome.turn]);
       return exact;
     }
-    const limit = input.limit ?? 12;
-    const history = selectHistory(await activitySlice(this.paths), {
-      ...(input.before === undefined ? {} : { before: input.before }),
-      ...(input.since === undefined ? {} : { since: input.since }),
-      limit,
-    });
-    const selected = history.rows.map(projectFact);
-    await observeOutcomeRows(this.id, selected, this.outcomeObserved);
-    return { ...history, rows: selected.map(compactTimelineItem) };
+    const timeline = await this.historyTimeline();
+    const history = selectHistory(
+      { ...timeline, rows: collapseCompactTimeline(timeline.rows) },
+      { ...input, limit: input.limit ?? 12 },
+    );
+    await observeOutcomeRows(this.id, history.rows, this.outcomeObserved);
+    return { ...history, rows: history.rows.map(compactTimelineItem) };
   }
 
   /**

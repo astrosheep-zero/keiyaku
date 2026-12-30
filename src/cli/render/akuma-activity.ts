@@ -1,23 +1,20 @@
 import type { AkumaStatus } from "../../akuma/akuma.js";
 import type { KillAdmission } from "../../akuma/akuma-errors.js";
-import type { CurrentWork } from "../../akuma/status-projection.js";
-import type { SettledTurn } from "../../akuma/projection.js";
+import type { SettledTurn, TimelineItem } from "../../akuma/projection.js";
 import { approvalLines, exactActivityText } from "../../akuma/timeline-text.js";
-import type { AkumaTellResult, AkumaWaitResult, AkumaWaitItem } from "../../akuma/selection-observation.js";
+import type { AkumaTellResult, AkumaWaitItem } from "../../akuma/selection-observation.js";
 import type { AkumaObservation } from "../../index.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
 import type { AkumaHistoryResult } from "../../library/selection.js";
-import { clipPreviewToColumns } from "../../text-preview.js";
 import {
   ageText,
-  DEFAULT_CLI_COLUMNS,
   exactIndentedLines,
+  localClock,
+  localDay,
   omissionText,
   safeText,
   type TextRenderContext,
 } from "./terminal.js";
-
-export const DEFAULT_CONTEXT: TextRenderContext = { columns: DEFAULT_CLI_COLUMNS, color: false };
 
 function identity(id: string, alias?: string): string {
   return `${safeText(id)}${alias === undefined ? "" : ` (${safeText(alias)})`}`;
@@ -39,12 +36,6 @@ function subordinateLines(lines: readonly string[]): readonly string[] {
   return lines.map((line) => line.replace(/^/gmu, SUBORDINATE_INDENT));
 }
 
-/**
- * The one observation identity line: complete Akuma identity, optional alias as a parenthetical
- * supplement, and a known associated Contract inline behind the shared separator.
- * The execution directory and any already-exposed effective actions belong above the content
- * boundary; an absent coordinate is an absent line.
- */
 export function panelHead(
   id: string,
   alias: string | undefined,
@@ -79,20 +70,6 @@ function lifeConclusion(life: AkumaStatus["life"], pending: boolean): Readonly<{
   if (life === "killed") return { mark: "×", verb: "killed" };
   if (life === "hung") return { mark: "?", verb: "hung" };
   return { mark: "!", verb: life };
-}
-
-function workPreviewLines(awaiting: CurrentWork["awaiting"], text?: string, id?: number): readonly string[] {
-  if (awaiting !== undefined)
-    return [`${awaiting.id} approval`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped))];
-  return text === undefined ? [] : [`${id ?? ""} ${safeText(text)}`.trimStart()];
-}
-
-export function currentWorkLines(work: CurrentWork): readonly string[] {
-  const { awaiting, summary } = work;
-  return [
-    ...workPreviewLines(awaiting, summary?.text, summary?.id),
-    ...(work.pending === undefined ? [] : [`pending input ${work.pending.map((item) => item.id).join(" ")}`]),
-  ];
 }
 
 /** Keep fact boundaries and copyable coordinates intact in narrow observations. */
@@ -151,23 +128,41 @@ function turnScanLines(
   return akumaFactLines(head, [...turnClocks(timing, observedAt), ...(suffix === undefined ? [] : [suffix])], columns);
 }
 
-function reportLines(report: NonNullable<AkumaObservation["latestReport"]>, now: string, columns: number): string[] {
-  const age = workerAge(report.at, now);
-  const head = `  ${report.id}${age === undefined ? "" : `${FACT_SEPARATOR}${ago(age)}`}`;
-  if (report.text === "") return [head];
-  const inline = clipPreviewToColumns(report.text, columns - head.length - 2);
-  return inline === "…" ? [head, `  ${clipPreviewToColumns(report.text, columns - 2)}`] : [`${head}  ${inline}`];
+function timelineRowLines(item: TimelineItem): readonly string[] {
+  const address = item.address ?? `#${item.id}`;
+  const clock = item.at === undefined ? "" : `${localClock(item.at)}  `;
+  const [first, ...rest] = item.text.split("\n");
+  return [
+    `  ${clock}${address}${first ? `  ${first}` : ""}`,
+    ...rest.map((line) => (line === "" ? "" : `    ${line}`)),
+  ];
 }
 
-function statusContext(view: AkumaObservation, now: string, owner: string | undefined): string[] {
-  const activityAge =
-    view.life === "running" || view.lastActivityAt === undefined ? undefined : ageText(view.lastActivityAt, now);
-  const surveillance = surveillanceSummary(view.surveillants, owner);
-  return [
-    safeText(view.cwd),
-    ...(activityAge === undefined ? [] : [`${view.life} · last activity ${ago(activityAge)}`]),
-    ...(surveillance === undefined ? [] : [surveillance]),
-  ];
+function statusTimeline(view: AkumaObservation, recent: readonly TimelineItem[]): readonly string[] {
+  const { awaiting, activity, activityId, latestReport } = view;
+  const showAction = awaiting === undefined && activity !== undefined && recent.length === 0;
+  const timeline: string[] = [];
+  if (latestReport !== undefined && !recent.some(({ id }) => `report/${id}` === latestReport.id)) {
+    timeline.push(`  ${localClock(latestReport.at)}  ${latestReport.id}  ${safeText(latestReport.text)}`);
+    if (showAction || recent.length) timeline.push("  …");
+  }
+  if (showAction) timeline.push(`  ${activityId === undefined ? "" : `#${activityId}  `}${safeText(activity)}`);
+  timeline.push(...recent.flatMap(timelineRowLines));
+  return timeline;
+}
+
+function statusFooter(view: AkumaObservation, recent: readonly TimelineItem[]): readonly string[] {
+  const { pending, outcome, warnings } = view;
+  const footer: string[] = [];
+  if (pending !== undefined) footer.push(`pending input ${pending.map(({ id }) => id).join(" ")}`);
+  if (
+    outcome !== undefined &&
+    (view.life === "running" || outcome.state === "failed") &&
+    !recent.some(({ address }) => address === outcome.turn)
+  ) {
+    footer.push(...turnOutcomeLines(outcome, ""));
+  }
+  return [...footer, ...warningLines(warnings)];
 }
 
 export function snapshotText(
@@ -175,43 +170,40 @@ export function snapshotText(
   context: TextRenderContext,
   options: Readonly<{ alias?: string }> = {},
 ): string {
-  const { awaiting, activity, activityId, pending, outcome, latestReport, turn, life } = view;
+  const { awaiting, pending, outcome, turn, life } = view;
   const now = new Date(context.now ?? Date.now()).toISOString();
   const running = life === "running";
   const conclusion = lifeConclusion(life, pending !== undefined);
-  const details = statusContext(view, now, context.owner);
-  const preview = workPreviewLines(awaiting, activity, activityId);
-  const head = running
-    ? [
-        ...akumaFactLines(
-          identity(view.id, options.alias),
-          view.contract === undefined ? [] : [view.contract],
-          context.columns,
-        ),
-        ...akumaFactLines(
-          `  ${conclusion.mark} ${conclusion.verb}${turn === undefined ? "" : ` ${turn}`}`,
-          turnClocks(view.turnTiming, now),
-          context.columns,
-        ),
-        ...subordinateLines(preview),
-        ...(latestReport === undefined ? [] : reportLines(latestReport, now, context.columns)),
-        ...subordinateLines(details),
-      ]
-    : [...panelHead(view.id, options.alias, view.contract, details), ...preview];
-  const previewId = awaiting?.id ?? (activity === undefined ? undefined : activityId);
-  const recent = (view.recent ?? [])
-    .filter(({ id, text }) => text !== "" && id !== previewId && `report/${id}` !== latestReport?.id)
-    .map(({ text }) => text);
-  return [
-    ...head,
-    ...(running ? subordinateLines(recent) : recent),
-    ...(pending === undefined ? [] : [`${running ? "  " : ""}pending input ${pending.map(({ id }) => id).join(" ")}`]),
-    ...(outcome === undefined
-      ? []
-      : [`${outcome.state} ${outcome.turn}`, ...("reason" in outcome ? exactIndentedLines(outcome.reason, "  ") : [])]),
-    ...(running ? [] : [`${conclusion.mark} ${conclusion.verb}`]),
-    ...subordinateLines(warningLines(view.warnings)),
-  ].join("\n");
+  const coordinate = running ? turn : life === "asleep" && pending !== undefined ? undefined : outcome?.turn;
+  const age = workerAge(view.lastActivityAt, now);
+  const facts = running ? turnClocks(view.turnTiming, now) : age === undefined ? [] : [`last activity ${ago(age)}`];
+  const surveillance = surveillanceSummary(view.surveillants, context.owner);
+  if (surveillance !== undefined) facts.push(surveillance);
+  const lines = [
+    ...akumaFactLines(
+      identity(view.id, options.alias),
+      view.contract === undefined ? [] : [view.contract],
+      context.columns,
+    ),
+    ...akumaFactLines(
+      `${conclusion.mark} ${conclusion.verb}${coordinate === undefined ? "" : ` ${coordinate}`}`,
+      facts,
+      context.columns,
+    ),
+    safeText(view.cwd),
+  ];
+  if (awaiting !== undefined)
+    lines.push(`! approval #${awaiting.id}`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped)));
+
+  const recent = (view.recent ?? []).filter(({ id, text }) => text !== "" && id !== awaiting?.id);
+  const timeline = statusTimeline(view, recent);
+  const footer = statusFooter(view, recent);
+  if (timeline.length) lines.push("", ...timeline);
+  if (timeline.length && footer.length) {
+    while (lines.at(-1) === "") lines.pop();
+    lines.push("");
+  }
+  return [...lines, ...footer].join("\n");
 }
 
 function killResultLabel(
@@ -260,11 +252,9 @@ function turnOutcomeLines(outcome: SettledTurn, indent: string, label = ""): str
 
 function waitEventLines(events: Extract<AkumaWaitItem, { state: "running" }>["events"]) {
   if (events === undefined) return [];
-  return subordinateLines(
-    "reason" in events
-      ? diagnosticLines("recent activity", events.reason)
-      : events.map(({ text }) => text).filter(Boolean),
-  );
+  return "reason" in events
+    ? subordinateLines(diagnosticLines("recent activity", events.reason))
+    : events.flatMap(timelineRowLines);
 }
 
 export function akumaWaitMemberText(
@@ -304,10 +294,19 @@ export function akumaWaitMemberText(
   ].join("\n");
 }
 
-export function waitText(result: AkumaWaitResult, presentation: AkumaPresentation): string {
-  const alias = result.results.length === 1 ? presentation.alias : undefined;
-  const now = new Date(Date.now()).toISOString();
-  return result.results.map((member) => akumaWaitMemberText(member, alias, now, DEFAULT_CONTEXT.columns)).join("\n");
+function historyDayLines(events: readonly TimelineItem[]): readonly string[] {
+  const lines: string[] = [];
+  let day: string | undefined;
+  for (const item of events) {
+    const nextDay = item.at === undefined ? undefined : localDay(item.at);
+    if (nextDay !== undefined && nextDay !== day) {
+      if (day !== undefined) lines.push("");
+      lines.push(nextDay);
+      day = nextDay;
+    }
+    lines.push(...timelineRowLines(item));
+  }
+  return lines;
 }
 
 export function historyText(
@@ -327,12 +326,11 @@ export function historyText(
     ...(result.omitted === undefined ? [] : [`  ${omissionText(result.omitted)}`]),
     ...(result.retentionLost === true ? ["  earlier history lost to retention"] : []),
   ];
-  return [
-    ...panelHead(result.akumaId, presentation.alias, undefined),
-    ...(presentation.since === undefined ? omitted : []),
-    ...result.events.map(({ text }) => text).filter(Boolean),
-    ...(presentation.since === undefined ? [] : omitted),
-  ].join("\n");
+  const lines = [identity(result.akumaId, presentation.alias)];
+  if (presentation.since === undefined && omitted.length) lines.push("", ...omitted);
+  if (result.events.length) lines.push("", ...historyDayLines(result.events));
+  if (presentation.since !== undefined && omitted.length) lines.push("", ...omitted);
+  return lines.join("\n");
 }
 
 function diagnosticLines(subject: string, cause: string, status = "unavailable", suffix = ""): readonly string[] {

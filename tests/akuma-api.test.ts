@@ -268,7 +268,7 @@ test("observed Tell retains its exact cancellation even after the same input bin
       assert.deepEqual(observed, [[`turn/${turn.sequence}`]]);
       assert.equal((await readTurn(paths, next.sequence))?.end, undefined);
       const page = await value.akuma.history();
-      assert.ok(page.events.some(row => row.text === `○ turn/${turn.sequence} · canceled`));
+      assert.ok(page.events.some(row => row.address === `turn/${turn.sequence}` && row.text === "○ canceled"));
       const stream = value.akuma.stream()[Symbol.asyncIterator]();
       try {
         const first = await stream.next();
@@ -590,7 +590,7 @@ test("plural wait keeps an unreadable member local and reads it anew when it rec
   try {
     await observer.observe(AbortSignal.timeout(1_000));
     const [readable, unreadable] = members.map((member) => observer.items.get(member.id));
-    assert.ok(readable?.state === "running" && Array.isArray(readable.events) && readable.events.length === 3);
+    assert.ok(readable?.state === "running" && Array.isArray(readable.events) && readable.events.length === 2);
     assert.ok(unreadable?.state === "running", "an unreadable tail leaves the member's work intact");
     assert.ok(unreadable.events && "reason" in unreadable.events);
     assert.match(unreadable.events.reason, /transient selected read failure/u);
@@ -602,7 +602,7 @@ test("plural wait keeps an unreadable member local and reads it anew when it rec
     for (const member of members) {
       const item = observer.items.get(member.id);
       assert.ok(item?.state === "running" && Array.isArray(item.events));
-      assert.equal(item.events.length, 3, "a later read replaces the failure");
+      assert.equal(item.events.length, 2, "a later read restores the call and thought without the Turn opening");
     }
   } finally {
     observer.clear();

@@ -485,12 +485,14 @@ test("public Akuma handles separate compact list rows from full status and wait"
   assert.equal(status.outcome?.state, "done");
   assert.equal(status.outcome?.turn, "turn/2");
   assert.equal("history" in status, false);
-  assert.match(historyPage(await handle.history()).rows.at(-1)?.text ?? "", /✓ turn\/2\n +public answer/u);
+  const last = historyPage(await handle.history()).rows.at(-1);
+  assert.equal(last?.address, "turn/2");
+  assert.equal(last?.text, "✓ public answer");
   const exact = await handle.history({ id: "turn/2" });
   if (!("kind" in exact) || exact.kind !== "exact") throw new Error("expected exact history");
   assert.deepEqual(exact.outcome, { turn: "turn/2", state: "done", at: "2026-08-08T00:00:00.000Z", answer: "public answer" });
   assert.deepEqual(status.outcome, exact.outcome);
-  assert.ok((status.recent?.length ?? 0) <= 3);
+  assert.deepEqual(status.recent?.at(-1), last);
   const { akuma, lastActivityAt, ...waited } = await handle.wait();
   assert.equal(akuma, status.id);
   assert.equal(lastActivityAt, status.lastActivityAt);

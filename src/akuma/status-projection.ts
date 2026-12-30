@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CURRENT_TURN_TAIL_LIMIT } from "./heart/index.js";
 import type { TurnTiming } from "./heart/facts.js";
 import { reportHistoryIdSchema } from "./identity.js";
 import {
@@ -11,10 +12,12 @@ import {
   type ReportRow,
   type ActivityRow,
   type ToolRow,
+  type TimelineItem,
 } from "./projection.js";
 import {
   clipActionText,
   COMPACT_ACTION_PREVIEW_LIMIT,
+  collapseCompactTimeline,
   compactTimelineItem,
   oneLine,
   permissionText,
@@ -99,14 +102,16 @@ function belongsToTurn(row: ActivityRow, sequence: number | undefined): boolean 
   return "turnSequence" in row && row.turnSequence === sequence;
 }
 
-/** Turn membership follows retained coordinates, including delivered Tells. */
-export function frontierRows(rows: readonly ActivityRow[]): readonly ActivityRow[] {
-  const turn = rows.findLast((row) => row.kind === "turn");
-  return rows.filter((row) => belongsToTurn(row, turn?.sequence));
+export function compactTimelineTail(
+  rows: readonly ActivityRow[],
+  limit = CURRENT_TURN_TAIL_LIMIT,
+): readonly TimelineItem[] {
+  return collapseCompactTimeline(rows).slice(-limit).map(compactTimelineItem);
 }
 
-export function frontierTail(rows: readonly ActivityRow[]) {
-  return frontierRows(rows).slice(-3).map(compactTimelineItem);
+/** Turn membership follows retained coordinates, including delivered Tells. */
+function frontierTail(rows: readonly ActivityRow[], turn: number | undefined) {
+  return compactTimelineTail(rows.filter((row) => belongsToTurn(row, turn)));
 }
 
 function latestUnmatchedTool(rows: readonly ActivityRow[], turnSequence: number): ToolRow | undefined {
@@ -170,7 +175,7 @@ export function summarizeFrontier(rows: readonly ActivityRow[], driving: number 
     work.kind === "open"
       ? rows.findLast((row): row is ReportRow => row.kind === "report" && row.turnSequence === turn?.sequence)
       : undefined;
-  const recent = frontierTail(rows);
+  const recent = frontierTail(rows, turn?.sequence);
   return {
     ...(work.kind !== "open" || turn === undefined ? {} : { turn: `turn/${turn.sequence}` as const }),
     ...(work.turnTiming === undefined ? {} : { turnTiming: work.turnTiming }),
