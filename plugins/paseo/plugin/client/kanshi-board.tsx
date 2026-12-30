@@ -298,6 +298,29 @@ function SectionHeader({
   );
 }
 
+function shortOwnId(id: string): string {
+  const match = /^(kei|debt)\/(.+)-([0-9a-f]{4})$/u.exec(id);
+  if (!match) return id;
+  return `${match[1]}/…${match[3]}`;
+}
+
+function shortRefId(id: string): string {
+  const stripped = id.replace(/^kei\//u, "");
+  const match = /^(.+)-([0-9a-f]{4})$/u.exec(stripped);
+  if (!match) return stripped;
+  const stem = match[1]!;
+  const hex = match[2]!;
+  if (stem.length <= 14) return `${stem}-${hex}`;
+  const parts = stem.split("-");
+  let prefix = parts[0]!;
+  if (parts.length > 1 && prefix.length + 1 + parts[1]!.length <= 14) {
+    prefix = `${prefix}-${parts[1]!}`;
+  } else if (prefix.length > 14) {
+    prefix = prefix.slice(0, 14);
+  }
+  return `${prefix}…${hex}`;
+}
+
 function GatePill({ gate, p }: { gate: KanshiGateData; p: Palette }) {
   const pending = gate.box === " ";
   const color =
@@ -310,6 +333,7 @@ function GatePill({ gate, p }: { gate: KanshiGateData; p: Palette }) {
           : p.muted;
   const prefix =
     gate.box === "x" ? "✓" : gate.box === "!" ? "!" : gate.box === "~" ? "~" : gate.box === "?" ? "?" : "○";
+  const detail = gate.detail?.replace(/\s+ago$/u, "");
   return (
     <View
       style={{
@@ -323,8 +347,26 @@ function GatePill({ gate, p }: { gate: KanshiGateData; p: Palette }) {
     >
       <Text style={{ ...p.monoSmall, color: pending ? p.faint : color }}>
         {prefix} {gate.label}
-        {gate.detail ? ` · ${gate.detail}` : ""}
+        {detail ? ` ${detail}` : ""}
       </Text>
+    </View>
+  );
+}
+
+function NeedsPill({ need, p }: { need: string; p: Palette }) {
+  const canonical = need.startsWith("kei/") ? need : `kei/${need}`;
+  return (
+    <View
+      style={{
+        backgroundColor: withAlpha(p.warning, p.dark ? 0.14 : 0.09),
+        borderWidth: hairlineWidth,
+        borderColor: withAlpha(p.warning, p.dark ? 0.34 : 0.28),
+        borderRadius: 3.5,
+        paddingHorizontal: 5.5,
+        paddingVertical: 1,
+      }}
+    >
+      <CopyableId value={canonical} label={`needs ${shortRefId(need)}`} tone="warning" p={p} />
     </View>
   );
 }
@@ -348,12 +390,14 @@ function ContractRowView({
 }) {
   const [expanded, setExpanded] = useState(false);
   const canClamp = clampTitles && !expanded && row.title.length > 90;
+  const hasDiff = row.diffStat !== undefined && (row.diffStat.insertions > 0 || row.diffStat.deletions > 0);
+  const hasFooter = Boolean(row.id) || row.akumas.length > 0 || hasDiff || Boolean(row.activityAge);
 
   return (
     <View
       style={{
-        paddingVertical: compact ? 7 : 9,
-        gap: 6,
+        paddingVertical: compact ? 6.5 : 8.5,
+        gap: compact ? 5 : 6,
         borderTopWidth: ruled ? hairlineWidth : 0,
         borderTopColor: p.divider,
       }}
@@ -385,58 +429,64 @@ function ContractRowView({
         style={{
           paddingLeft: ROW_CONTENT_INSET,
           flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
           flexWrap: "wrap",
-          gap: 6,
+          gap: 4.5,
+          alignItems: "center",
         }}
       >
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4.5, alignItems: "center" }}>
-          {row.gates.map((gate, i) => (
-            <GatePill key={`${gate.label}-${i}`} gate={gate} p={p} />
-          ))}
-        </View>
-        {row.diffStat || row.activityAge ? (
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 7 }}>
-            {row.diffStat ? (
-              <Text selectable style={p.monoSmall}>
-                <Text style={{ color: p.success }}>+{row.diffStat.insertions}</Text>
-                {" "}
-                <Text style={{ color: p.vermilion }}>-{row.diffStat.deletions}</Text>
-              </Text>
-            ) : null}
-            {row.activityAge ? <Text style={{ ...p.monoSmall, color: p.faint }}>{row.activityAge}</Text> : null}
-          </View>
-        ) : null}
+        {row.gates.map((gate, i) => (
+          <GatePill key={`${gate.label}-${i}`} gate={gate} p={p} />
+        ))}
+        {row.needs.map((need, i) => (
+          <NeedsPill key={`${need}-${i}`} need={need} p={p} />
+        ))}
       </View>
 
-      {row.id || row.akumas.length > 0 || row.needs.length > 0 ? (
+      {hasFooter ? (
         <View
           style={{
             paddingLeft: ROW_CONTENT_INSET,
             flexDirection: "row",
-            flexWrap: "wrap",
             alignItems: "center",
-            gap: 5,
+            justifyContent: "space-between",
+            gap: 8,
           }}
         >
-          {row.id ? <CopyableId value={row.id} p={p} /> : null}
-          {row.akumas.map((link, i) => {
-            const faulted = link.life !== undefined && link.life !== "running";
-            const color = !faulted ? p.muted : link.life === "hung" ? p.warning : p.vermilion;
-            return (
-              <View key={`${link.label}-${i}`} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                {row.id || i > 0 ? <MetaDot p={p} /> : null}
-                <Text style={{ ...p.monoSmall, color }}>
-                  {faulted ? `${link.label} (${link.life})` : link.label}
-                </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5, flex: 1, minWidth: 0 }}>
+            {row.akumas.map((link, i) => {
+              const faulted = link.life !== undefined && link.life !== "running";
+              const color = !faulted ? p.subject : link.life === "hung" ? p.warning : p.vermilion;
+              return (
+                <View key={`${link.label}-${i}`} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  {i > 0 ? <MetaDot p={p} /> : null}
+                  <Text
+                    style={{
+                      ...p.monoSmall,
+                      fontWeight: faulted ? fontWeights.semibold : fontWeights.medium,
+                      color,
+                    }}
+                  >
+                    {faulted ? `${link.label} (${link.life})` : link.label}
+                  </Text>
+                </View>
+              );
+            })}
+            {row.id ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1, minWidth: 0 }}>
+                {row.akumas.length > 0 ? <MetaDot p={p} /> : null}
+                <CopyableId value={row.id} label={compact ? shortOwnId(row.id) : undefined} p={p} />
               </View>
-            );
-          })}
-          {row.needs.length > 0 ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              {row.id || row.akumas.length > 0 ? <MetaDot p={p} /> : null}
-              <Text style={{ ...p.monoSmall, color: p.warning }}>needs {row.needs.join(", ")}</Text>
+            ) : null}
+          </View>
+          {hasDiff || row.activityAge ? (
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 0 }}>
+              {hasDiff && row.diffStat ? (
+                <Text selectable style={p.monoSmall}>
+                  <Text style={{ color: p.success }}>+{row.diffStat.insertions}</Text>{" "}
+                  <Text style={{ color: p.vermilion }}>-{row.diffStat.deletions}</Text>
+                </Text>
+              ) : null}
+              {row.activityAge ? <Text style={{ ...p.monoSmall, color: p.faint }}>{row.activityAge}</Text> : null}
             </View>
           ) : null}
         </View>
@@ -614,7 +664,7 @@ function AkumaRowView({
           {row.contract ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1, minWidth: 0 }}>
               {(row.id && row.id !== row.primary) || row.otherAliases.length > 0 ? <MetaDot p={p} /> : null}
-              <CopyableId value={row.contract} p={p} />
+              <CopyableId value={row.contract} label={compact ? shortRefId(row.contract) : undefined} p={p} />
             </View>
           ) : null}
           {row.parent ? (
@@ -705,7 +755,7 @@ function DebtRowView({
             gap: 5,
           }}
         >
-          {row.id ? <CopyableId value={row.id} p={p} /> : null}
+          {row.id ? <CopyableId value={row.id} label={compact ? shortOwnId(row.id) : undefined} p={p} /> : null}
           {row.disposition === "blocked" ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
               {row.id ? <MetaDot p={p} /> : null}
@@ -716,7 +766,12 @@ function DebtRowView({
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1, minWidth: 0 }}>
               {row.id || row.disposition === "blocked" ? <MetaDot p={p} /> : null}
               {row.contract.startsWith("kei/") ? (
-                <CopyableId value={row.contract} p={p} tone="muted" />
+                <CopyableId
+                  value={row.contract}
+                  label={compact ? shortRefId(row.contract) : undefined}
+                  p={p}
+                  tone="muted"
+                />
               ) : (
                 <Text style={{ ...p.monoSmall, color: p.muted }}>{row.contract}</Text>
               )}

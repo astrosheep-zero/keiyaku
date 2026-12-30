@@ -46,6 +46,9 @@ test("normalizeKeiyakuToolName handles Pi, Claude MCP, and Codex naming while ig
   assert.equal(normalizeKeiyakuToolName("keiyaku.status"), "status");
   assert.equal(normalizeKeiyakuToolName("keiyaku.debt.add"), "debt.add");
   assert.equal(normalizeKeiyakuToolName("keiyaku/wait"), "wait");
+  assert.equal(normalizeKeiyakuToolName("keiyaku_tools.amend"), "amend");
+  assert.equal(normalizeKeiyakuToolName("keiyaku_tools.tell"), "tell");
+  assert.equal(normalizeKeiyakuToolName("mcp__keiyaku_tools__debt_update"), "debt.update");
 
   assert.equal(normalizeKeiyakuToolName("bash"), null);
   assert.equal(normalizeKeiyakuToolName("mcp__square__express"), null);
@@ -543,6 +546,7 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
         "AkumaRowView",
         "DebtRowView",
         "GatePill",
+        "NeedsPill",
         "PriorityBadge",
         "CopyableId",
         "StatusMark",
@@ -616,13 +620,17 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
     detail: {
       type: "unknown",
       input: {},
-      output: "CONTRACTS  1\n\n  ⧗  Demo\n     [x] deliver (2m ago)  [ ] review    +12 -3  1m ago\n     kei/demo\n\nDEBTS  12\n  ○  P1  Fix\n     debt/fix\n… 11 more",
+      output: "CONTRACTS  2\n\n  ⧗  Demo\n     [x] deliver (2m ago)  [ ] review    +12 -3  1m ago\n     kei/demo · needs clean-h1-retire-remaining-m1-8032\n  ●  ZeroDiff\n     [ ] deliver    +0 -0  8m ago\n     kei/zero-diff-retire-extra-words-3f2c · @clean-h1\n\nDEBTS  12\n  ○  P1  Fix\n     debt/fix\n… 11 more",
     },
   }, "complete");
   const expandedBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: false }, defaultExpanded: true });
   const renderedJson = JSON.stringify(expandedBoard);
-  assert.match(renderedJson, /Demo.*✓.*deliver.*2m ago.*○.*review.*"\+",12.*"-",3.*1m ago.*kei\/demo.*"P",1.*Fix.*… 11 more/u);
+  assert.match(renderedJson, /Demo.*✓.*deliver.*2m.*○.*review.*needs clean-h1…8032.*kei\/demo.*"\+",12.*"-",3.*1m ago.*ZeroDiff.*@clean-h1.*8m ago.*"P",1.*Fix.*… 11 more/u);
+  assert.doesNotMatch(renderedJson, /"\+",0/u);
+  const compactBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: true }, defaultExpanded: true });
+  assert.match(JSON.stringify(compactBoard), /@clean-h1.*kei\/…3f2c/u);
   cleanup();
   assert.equal(removed, 5);
 });

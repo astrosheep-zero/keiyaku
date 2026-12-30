@@ -67,9 +67,9 @@ const families = {
 type Verb = keyof typeof families;
 const ID_PATTERN = /\b(?:kei|aku|debt)\/[A-Za-z0-9._/-]+\b/u;
 
-/** Normalize Pi (`keiyaku_spawn`), Claude (`mcp__keiyaku__spawn`), or Codex (`keiyaku.spawn`) names. */
+/** Normalize Pi (`keiyaku_spawn`), Claude (`mcp__keiyaku__spawn`), Antigravity (`keiyaku_tools.spawn`), or Codex (`keiyaku.spawn`) names. */
 export function normalizeKeiyakuToolName(rawName: string): Verb | null {
-  return keiyakuVerb(stripToolPrefix(rawName, "keiyaku"));
+  return keiyakuVerb(stripToolPrefix(rawName, "keiyaku_tools")) ?? keiyakuVerb(stripToolPrefix(rawName, "keiyaku"));
 }
 
 function keiyakuVerb(suffix: string | null): Verb | null {
@@ -271,6 +271,7 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
     }
   } else if (verb === "history") {
     if (asString(input.item)) subParts.push(asString(input.item)!);
+    if (input.full === true) subParts.push("full");
   } else if (verb === "region") {
     if (input.shared === true) subParts.push("--shared");
   } else if (verb === "verify") {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   useAgent,
@@ -145,12 +145,14 @@ function BoardHeader({
   p,
   fetching,
   onRefresh,
+  extraAction,
 }: {
   title: string;
   subtitle?: string | null;
   p: Palette;
   fetching: boolean;
   onRefresh: () => void;
+  extraAction?: ReactNode;
 }) {
   return (
     <View
@@ -177,24 +179,26 @@ function BoardHeader({
           </Text>
         ) : null}
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Refresh Kanshi board"
-        hitSlop={hitSlop}
-        disabled={fetching}
-        onPress={onRefresh}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 5,
-          paddingHorizontal: 6,
-          paddingVertical: 3,
-          borderRadius: 4,
-          opacity: fetching ? 0.45 : pressed ? 0.55 : 1,
-        })}
-      >
-        <Icon name="RefreshCw" size={12} color={p.muted} />
-      </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh Kanshi board"
+          hitSlop={hitSlop}
+          disabled={fetching}
+          onPress={onRefresh}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            paddingHorizontal: 5,
+            paddingVertical: 3,
+            borderRadius: 4,
+            opacity: fetching ? 0.45 : pressed ? 0.55 : 1,
+          })}
+        >
+          <Icon name="RefreshCw" size={12} color={p.muted} />
+        </Pressable>
+        {extraAction}
+      </View>
     </View>
   );
 }
@@ -204,76 +208,98 @@ function SectionFilterBar({
   active,
   onSelect,
   p,
+  compact = false,
+  fallbackLabel,
+  rightSlot,
 }: {
-  board: KanshiBoardData;
+  board?: KanshiBoardData | undefined;
   active: KanshiBoardFilter;
   onSelect: (next: KanshiBoardFilter) => void;
   p: Palette;
+  compact?: boolean;
+  fallbackLabel?: string | null;
+  rightSlot?: ReactNode;
 }) {
-  const contractCount = board.contracts.total || board.contracts.rows.length;
-  const akumaCount = board.akumas.total ?? board.akumas.rows.length;
-  const debtCount = board.debts.total ?? board.debts.rows.length;
+  const contractCount = board ? board.contracts.total || board.contracts.rows.length : 0;
+  const akumaCount = board ? (board.akumas.total ?? board.akumas.rows.length) : 0;
+  const debtCount = board ? (board.debts.total ?? board.debts.rows.length) : 0;
 
   const tabs: { id: KanshiBoardFilter; label: string; count?: number }[] = [{ id: "all", label: "All" }];
-  if (contractCount > 0 || board.contracts.status === "unavailable") {
+  if (board && (contractCount > 0 || board.contracts.status === "unavailable")) {
     tabs.push({ id: "contracts", label: "Contracts", count: contractCount });
   }
-  if (akumaCount > 0 || board.akumas.status === "unavailable") {
+  if (board && (akumaCount > 0 || board.akumas.status === "unavailable")) {
     tabs.push({ id: "akumas", label: "Akuma", count: akumaCount });
   }
-  if (debtCount > 0 || board.debts.status === "unavailable") {
+  if (board && (debtCount > 0 || board.debts.status === "unavailable")) {
     tabs.push({ id: "debts", label: "Debts", count: debtCount });
   }
 
-  if (tabs.length <= 2) return null;
+  const showTabs = tabs.length > 2;
+  if (!showTabs && !rightSlot) return null;
 
   return (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 14,
-        paddingHorizontal: 14,
+        justifyContent: "space-between",
+        gap: 8,
+        paddingHorizontal: compact ? 12 : 14,
         borderBottomWidth: hairlineWidth,
         borderBottomColor: p.divider,
         backgroundColor: p.surface0,
       }}
     >
-      {tabs.map((tab) => {
-        const selected = active === tab.id;
-        return (
-          <Pressable
-            key={tab.id}
-            accessibilityRole="button"
-            accessibilityLabel={tab.label}
-            hitSlop={hitSlop}
-            onPress={() => onSelect(tab.id)}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "baseline",
-              gap: 4.5,
-              paddingTop: 7,
-              paddingBottom: 6,
-              borderBottomWidth: 1.5,
-              borderBottomColor: selected ? p.ink : "transparent",
-              opacity: pressed ? 0.65 : 1,
-            })}
-          >
-            <Text
-              style={{
-                ...p.uiSmall,
-                fontWeight: selected ? fontWeights.semibold : fontWeights.regular,
-                color: selected ? p.ink : p.muted,
-              }}
-            >
-              {tab.label}
-            </Text>
-            {tab.count !== undefined && tab.count > 0 ? (
-              <Text style={{ ...p.monoSmall, color: selected ? p.muted : p.faint }}>{tab.count}</Text>
-            ) : null}
-          </Pressable>
-        );
-      })}
+      {showTabs ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 11 : 14, flex: 1, minWidth: 0 }}>
+          {tabs.map((tab) => {
+            const selected = active === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                accessibilityRole="button"
+                accessibilityLabel={tab.label}
+                hitSlop={hitSlop}
+                onPress={() => onSelect(tab.id)}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "baseline",
+                  gap: 4,
+                  paddingTop: 7,
+                  paddingBottom: 6,
+                  borderBottomWidth: 1.5,
+                  borderBottomColor: selected ? p.ink : "transparent",
+                  opacity: pressed ? 0.65 : 1,
+                })}
+              >
+                <Text
+                  style={{
+                    ...p.uiSmall,
+                    fontWeight: selected ? fontWeights.semibold : fontWeights.regular,
+                    color: selected ? p.ink : p.muted,
+                  }}
+                >
+                  {tab.label}
+                </Text>
+                {tab.count !== undefined && tab.count > 0 ? (
+                  <Text style={{ ...p.monoSmall, color: selected ? p.muted : p.faint }}>{tab.count}</Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : (
+        <Text
+          numberOfLines={1}
+          style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0, paddingVertical: 7 }}
+        >
+          {fallbackLabel ?? ""}
+        </Text>
+      )}
+      {rightSlot ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>{rightSlot}</View>
+      ) : null}
     </View>
   );
 }
@@ -290,21 +316,94 @@ function KanshiPopover({ workspaceId, agentId, theme, layout, close }: PluginCom
   const [filter, setFilter] = useState<KanshiBoardFilter>("all");
   const freshness = useFreshnessLabel(board.updatedAt, board.fetching);
 
+  const openPanel = useCallback(() => {
+    close();
+    workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
+  }, [close, workspaceLayout]);
+
+  const compactActions = (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Refresh Kanshi board"
+        hitSlop={hitSlop}
+        disabled={board.fetching}
+        onPress={board.refresh}
+        style={({ pressed }) => ({
+          paddingHorizontal: 5,
+          paddingVertical: 4,
+          borderRadius: 4,
+          opacity: board.fetching ? 0.45 : pressed ? 0.55 : 1,
+        })}
+      >
+        <Icon name="RefreshCw" size={12} color={p.muted} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open Kanshi board panel"
+        hitSlop={hitSlop}
+        onPress={openPanel}
+        style={({ pressed }) => ({
+          paddingHorizontal: 5,
+          paddingVertical: 4,
+          borderRadius: 4,
+          opacity: pressed ? 0.55 : 1,
+        })}
+      >
+        <Icon name="ArrowUpRight" size={13} color={p.muted} />
+      </Pressable>
+    </>
+  );
+
   return (
     <View style={{ width: layout.compact ? undefined : 540, maxWidth: "100%", backgroundColor: p.surface0 }}>
-      <BoardHeader
-        title="Kanshi"
-        subtitle={workspaceName}
-        p={p}
-        fetching={board.fetching}
-        onRefresh={board.refresh}
-      />
-      {board.data ? (
-        <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
-      ) : null}
+      {layout.compact ? (
+        <SectionFilterBar
+          board={board.data}
+          active={filter}
+          onSelect={setFilter}
+          p={p}
+          compact
+          fallbackLabel={[workspaceName, freshness].filter(Boolean).join(" · ")}
+          rightSlot={compactActions}
+        />
+      ) : (
+        <>
+          <BoardHeader
+            title="Kanshi"
+            subtitle={[workspaceName, freshness].filter(Boolean).join(" · ")}
+            p={p}
+            fetching={board.fetching}
+            onRefresh={board.refresh}
+            extraAction={
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open Kanshi board panel"
+                hitSlop={hitSlop}
+                onPress={openPanel}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 3,
+                  paddingHorizontal: 6,
+                  paddingVertical: 3,
+                  borderRadius: 4,
+                  opacity: pressed ? 0.55 : 1,
+                })}
+              >
+                <Text style={{ ...p.uiSmall, fontWeight: fontWeights.medium, color: p.ink }}>Board</Text>
+                <Icon name="ArrowUpRight" size={12} color={p.muted} />
+              </Pressable>
+            }
+          />
+          {board.data ? (
+            <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
+          ) : null}
+        </>
+      )}
       <ScrollView
-        style={{ maxHeight: layout.compact ? 420 : 480 }}
-        contentContainerStyle={{ paddingHorizontal: layout.compact ? 12 : 14, paddingVertical: 10 }}
+        style={{ maxHeight: layout.compact ? 500 : 520 }}
+        contentContainerStyle={{ paddingHorizontal: layout.compact ? 12 : 14, paddingVertical: layout.compact ? 8 : 10 }}
       >
         {board.pending ? (
           <Text style={{ ...p.monoSmall, color: p.faint, paddingVertical: 14 }}>loading board…</Text>
@@ -324,40 +423,6 @@ function KanshiPopover({ workspaceId, agentId, theme, layout, close }: PluginCom
           />
         ) : null}
       </ScrollView>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingHorizontal: 14,
-          paddingVertical: 8,
-          backgroundColor: p.drawerBg,
-          borderTopWidth: hairlineWidth,
-          borderTopColor: p.divider,
-        }}
-      >
-        <Text style={{ ...p.monoSmall, color: p.faint }}>{freshness ?? ""}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Kanshi board panel"
-          hitSlop={hitSlop}
-          onPress={() => {
-            close();
-            workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
-          }}
-          style={({ pressed }) => ({
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 5,
-            paddingVertical: 2,
-            paddingHorizontal: 4,
-            opacity: pressed ? 0.55 : 1,
-          })}
-        >
-          <Text style={{ ...p.uiSmall, fontWeight: fontWeights.medium, color: p.ink }}>Open board</Text>
-          <Icon name="ArrowUpRight" size={12} color={p.muted} />
-        </Pressable>
-      </View>
     </View>
   );
 }

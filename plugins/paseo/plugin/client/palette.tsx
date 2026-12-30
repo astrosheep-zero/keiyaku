@@ -218,15 +218,17 @@ export function StatusMark({ mark, p }: { mark: string; p: Palette }) {
 /** One-tap copyable canonical ID chip that flashes inline confirmation and triggers Paseo's clipboard toast. */
 export function CopyableId({
   value,
+  label,
   p,
   tone = "faint",
 }: {
   value: string;
+  label?: string | undefined;
   p: Palette;
-  tone?: "faint" | "muted";
+  tone?: "faint" | "muted" | "warning";
 }) {
   const { copied, copy } = useCopyFeedback(1200);
-  const color = copied ? p.success : tone === "muted" ? p.muted : p.faint;
+  const color = copied ? p.success : tone === "warning" ? p.warning : tone === "muted" ? p.muted : p.faint;
   return (
     <Pressable
       accessibilityRole="button"
@@ -246,7 +248,7 @@ export function CopyableId({
     >
       {copied ? <Icon name="Check" size={10} color={p.success} /> : null}
       <Text numberOfLines={1} ellipsizeMode="middle" style={{ ...p.monoSmall, color }}>
-        {copied ? "copied" : value}
+        {copied ? "copied" : (label ?? value)}
       </Text>
     </Pressable>
   );

@@ -205,7 +205,7 @@ function contractChecklist(row: ContractKanshiRow, observedAt: string, activityA
 }
 
 function contractDiffText(diffStat: ContractKanshiRow["diffStat"]): string | undefined {
-  if (diffStat === undefined) return undefined;
+  if (diffStat === undefined || (diffStat.insertions === 0 && diffStat.deletions === 0)) return undefined;
   return `+${diffStat.insertions} -${diffStat.deletions}`;
 }
 
