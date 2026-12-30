@@ -332,7 +332,7 @@ test(
         env,
       });
       assert.equal(tell.code, 0, tell.stderr);
-      assert.match(tell.stdout, new RegExp(`^▸ ${finisherId} +told(?: turn/[1-9][0-9]*)?\\n  input \\S+\\n$`, "u"));
+      assert.match(tell.stdout, new RegExp(`^✓ told ${finisherId}(?: · turn/[1-9][0-9]*)?\\n$`, "u"));
       assert.doesNotMatch(tell.stdout, /the answer/u, "tell returns admission, not an answer");
       assert.equal(tell.stderr, "");
       const toldWait = await runPackagedCli(["-C", world, "wait", finisherId!, "--duration", "20s"], {
@@ -353,7 +353,7 @@ test(
         env,
       });
       assert.equal(waitedTell.code, 0, waitedTell.stderr);
-      const exactTell = waitedTell.stdout.match(/told (turn\/[1-9][0-9]*)/u);
+      const exactTell = waitedTell.stdout.match(/· (turn\/[1-9][0-9]*)/u);
       assert.ok(exactTell && exactTell[1] !== followingOutcome[1]);
       assert.match(waitedTell.stdout, /^  done$/mu);
       assert.match(waitedTell.stdout, /^[ \t]*the answer$/mu);
