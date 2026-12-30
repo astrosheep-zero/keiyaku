@@ -336,8 +336,8 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.equal(fromDetails.rows.length, 1);
   assert.equal(fromDetails.rows[0]!.id, "aku/review/50a5c25b");
 
-  // Plain-text-only verbs (kanshi, whoami, deliver, show) keep plain text body with no synthetic badges
-  const kanshiText = "AKUMA  1\n  !  @deliverer · stranded · 11h ago\n     aku/elite/56476b82 · kei/sample-a7e4";
+  // Multi-line read-only plain-text verbs (kanshi, show, history, ls, region) stay clean 1-line rows without text scraping
+  const kanshiText = "CONTRACTS  3\n  ●  Alpha\n     [ ] deliver  [ ] review\n     kei/alpha-1111";
   const kanshi = buildKeiyakuToolCard(
     {
       type: "tool_call",
@@ -357,74 +357,92 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.deepEqual(kanshi.badges, []);
   assert.deepEqual(kanshi.rows, []);
   assert.equal(kanshi.body, kanshiText);
-  assert.match(kanshi.summary ?? "", /stranded/u);
+  assert.equal(kanshi.summary, null);
 
-  const healthyBoard = [
-    "CONTRACTS  3",
-    "",
-    "  ⧗  First",
-    "     [x] deliver (3m ago)  [ ] review    +12 -3  1m ago",
-    "     kei/first",
-    "",
-    "  ✗  Second",
-    "     [x] deliver  [!] review (rejected)    +0 -10  5m ago",
-    "     kei/second",
-    "",
-    "  ●  Third",
-    "     [ ] deliver  [ ] review    +5 -0  10s ago",
-    "     kei/third · @worker",
-    "",
-    "AKUMA  1",
-    "",
-    "  ●  @worker  turn/1 · 2m · active 5s ago",
-    "     $ npm test",
-    "     aku/worker/1234abcd · kei/third",
-    "",
-    "DEBTS  14",
-    "  ○  P1  Fix parser",
-    "     debt/fix-parser",
-    "… 13 more",
-  ].join("\n");
-  const healthyKanshi = buildKeiyakuToolCard(
+  const showCard = buildKeiyakuToolCard(
     {
       type: "tool_call",
       callId: "p-1b",
-      name: "keiyaku_kanshi",
+      name: "keiyaku_tools.show",
       status: "completed",
       error: null,
-      detail: {
-        type: "unknown",
-        input: {},
-        output: { content: [{ type: "text", text: healthyBoard }], details: { disposition: "accepted" }, isError: false },
-      },
+      detail: { type: "unknown", input: { selector: "kei/wave1-a8c0" }, output: "file:///tmp/output.txt" },
     },
     "complete",
   );
-  assert.ok(healthyKanshi);
-  assert.deepEqual(healthyKanshi.badges, []);
-  assert.deepEqual(healthyKanshi.rows, []);
-  assert.equal(healthyKanshi.summary, "CONTRACTS 3 (2 delivered) · 1 running · 14 debts");
+  assert.equal(showCard?.target, "kei/wave1-a8c0");
+  assert.equal(showCard?.summary, null);
+  assert.equal(showCard?.body, "file:///tmp/output.txt");
 
-  const hungOnly = buildKeiyakuToolCard(
+  const contractHistoryCard = buildKeiyakuToolCard(
     {
       type: "tool_call",
       callId: "p-1c",
-      name: "keiyaku_kanshi",
+      name: "keiyaku_tools.history",
       status: "completed",
       error: null,
       detail: {
         type: "unknown",
-        input: {},
-        output: {
-          content: [{ type: "text", text: "AKUMA  1\n  ?  @fable · hung · 7d ago · answered turn/3\n     aku/writer/e4132518" }],
-          details: { disposition: "accepted" },
-          isError: false,
-        },
+        input: { selector: "kei/clean-j-2d26" },
+        output: "history  kei/clean-j-2d26\n\n2026-12-30\n  10:00  #1  bound to main @ abc1234",
       },
     },
     "complete",
   );
-  assert.match(hungOnly?.summary ?? "", /@fable · hung/u);
+  assert.equal(contractHistoryCard?.summary, null);
+
+  const exactHistoryCard = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-1d",
+      name: "keiyaku_tools.history",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "kei/clean-j-2d26", item: "3" },
+        output: "history  kei/clean-j-2d26\n\n2026-12-30 10:05:00  #3  amend",
+      },
+    },
+    "complete",
+  );
+  assert.equal(exactHistoryCard?.title, "history #3");
+  assert.equal(exactHistoryCard?.summary, null);
+
+  const plainTell = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-1e",
+      name: "keiyaku_tools.tell",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "@clean-k", prompt: "Re-run verify now." },
+        output: "✓ told aku/elite/0449fc1d (@clean-k)",
+      },
+    },
+    "complete",
+  );
+  assert.ok(plainTell?.badges.some((b) => b.label === "told" && b.tone === "success"));
+  assert.equal(plainTell?.summary, "Re-run verify now.");
+
+  const plainAmend = buildKeiyakuToolCard(
+    {
+      type: "tool_call",
+      callId: "p-1f",
+      name: "keiyaku_tools.amend",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { selector: "kei/clean-k-purge-zero-caller-dead-cb51", edits: [{ old: "a", new: "b" }] },
+        output: "✓ amended kei/clean-k-purge-zero-caller-dead-cb51 · changed verification",
+      },
+    },
+    "complete",
+  );
+  assert.equal(plainAmend?.summary, "✓ amended · changed verification");
 
   const deliverText = "✓ delivered  kei/sample-d386 (8df4a75 -> 85f7dea)\n  note\n  Ship fixes";
   const deliver = buildKeiyakuToolCard(
@@ -615,28 +633,21 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   const header = renderer.Component({ item: { data }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: true } });
   assert.match(JSON.stringify(header), /accepted.*checkout retained: edits/u);
-  const boardData = buildKeiyakuToolCard({
+  const kanshiCard = buildKeiyakuToolCard({
     type: "tool_call", callId: "board", name: "keiyaku_kanshi", status: "completed", error: null,
-    detail: {
-      type: "unknown",
-      input: {},
-      output: "CONTRACTS  2\n\n  ⧗  Demo\n     [x] deliver (2m ago)  [ ] review    +12 -3  1m ago\n     kei/demo · needs clean-h1-retire-remaining-m1-8032\n  ●  ZeroDiff\n     [ ] deliver    +0 -0  8m ago\n     kei/zero-diff-retire-extra-words-3f2c · @clean-h1\n\nDEBTS  12\n  ○  P1  Fix\n     debt/fix\n… 11 more",
-    },
+    detail: { type: "unknown", input: {}, output: "CONTRACTS  1\n  ●  Demo\n     kei/demo" },
   }, "complete");
-  const expandedBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: false }, defaultExpanded: true });
-  const renderedJson = JSON.stringify(expandedBoard);
-  assert.match(renderedJson, /Demo.*✓.*deliver.*2m.*○.*review.*needs clean-h1…8032.*kei\/demo.*"\+",12.*"-",3.*1m ago.*ZeroDiff.*@clean-h1.*8m ago.*"P",1.*Fix.*… 11 more/u);
-  assert.doesNotMatch(renderedJson, /"\+",0/u);
-  const compactBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: true }, defaultExpanded: true });
-  assert.match(JSON.stringify(compactBoard), /@clean-h1.*kei\/…3f2c/u);
+  const expandedKanshi = JSON.stringify(renderer.Component({
+    item: { data: kanshiCard }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: false }, defaultExpanded: true,
+  }));
+  assert.match(expandedKanshi, /CONTRACTS  1.*kei\/demo/u);
   const plainTellData = buildKeiyakuToolCard({
     type: "tool_call", callId: "tell-plain", name: "keiyaku_tools.tell", status: "completed", error: null,
     detail: {
       type: "unknown",
       input: { selector: "aku/legend/ef12df95", prompt: "`live-a100` is online.\n\n1. **Run burst**" },
-      output: "▸ aku/legend/ef12df95  told\n  input 1f3abe0e-f087-4101-9609-3f195aa42776",
+      output: "✓ told aku/legend/ef12df95",
     },
   }, "complete");
   assert.ok(plainTellData?.badges.some((b) => b.label === "told" && b.tone === "success"));
@@ -645,8 +656,8 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
     item: { data: plainTellData }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: true }, defaultExpanded: true,
   }));
-  assert.match(expandedTell, /Prompt.*live-a100/u);
-  assert.doesNotMatch(expandedTell, /Receipt|1f3abe0e/u);
+  assert.match(expandedTell, /Prompt.*live-a100.*✓ told aku\/legend\/ef12df95/u);
+  assert.doesNotMatch(expandedTell, /"Receipt"/u);
   cleanup();
   assert.equal(removed, 5);
 });

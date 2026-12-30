@@ -10,7 +10,6 @@ import type {
   KeiyakuTone,
   KeiyakuToolCardData,
 } from "../shared/timeline-tool.js";
-import { KanshiBoardView, parseKanshiBoardText } from "./kanshi-board.js";
 import {
   buildPalette,
   SEAL_CHAR,
@@ -41,18 +40,6 @@ function formatBadgeText(badge: KeiyakuBadge): string {
   if (lower === "not placed" || lower === "stale" || lower === "canceled") return `⧗ ${badge.label}`;
   if (["unsatisfied", "failed", "usage", "refused"].includes(lower)) return `× ${badge.label}`;
   return badge.label;
-}
-
-function isTrivialDispatchAck(data: KeiyakuToolCardData): boolean {
-  if (data.status !== "completed" || data.error || !data.prompt || !data.body) return false;
-  if (data.verb !== "tell" && data.verb !== "spawn" && data.verb !== "fork") return false;
-  const lines = data.body
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  if (lines.length === 0 || lines.length > 2) return false;
-  if (!/^(?:✓\s+(?:told|spawned|forked)\b|▸\s+\S+\s+(?:told|spawned|forked)\b)/u.test(lines[0]!)) return false;
-  return lines.length === 1 || /^input\s+[0-9a-f-]{8,}$/iu.test(lines[1]!);
 }
 
 function promptLabelForVerb(verb: string): string {
@@ -105,24 +92,21 @@ export function KeiyakuToolCard({
 
   const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
   const badges = pickHeaderBadges(data, layout.compact);
-  const rawHasBody = Boolean(data.body?.trim());
-  const showBody = rawHasBody && !isTrivialDispatchAck(data);
-  const hasDrawerContent = Boolean(showBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
+  const hasBody = Boolean(data.body?.trim());
+  const hasDrawerContent = Boolean(hasBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
   const useMarkdown = data.verb === "show" && data.status === "completed";
   const promptUsesMarkdown = data.verb !== "amend" && data.verb !== "debt.update";
-  const promptFirst = Boolean(data.prompt) && (data.verb === "tell" || data.verb === "spawn" || data.verb === "fork");
+  const isDispatch = data.verb === "tell" || data.verb === "spawn" || data.verb === "fork";
+  const promptFirst = Boolean(data.prompt) && isDispatch;
+  const bodyLines = data.body ? data.body.split(/\r?\n/u).filter((line) => line.trim().length > 0) : [];
+  const compactReceiptFooter = promptFirst && !data.error && bodyLines.length > 0 && bodyLines.length <= 2;
   const otherBadges = data.badges.filter((b) => !badges.includes(b));
   const secondary = otherBadges.find((b) => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
   const preview = [secondary?.label, data.error ?? data.summary ?? data.subtitle].filter(Boolean).join(" · ");
   const metaLabel = data.subtitle ?? (data.copyId !== data.target ? data.copyId : null);
-  const canFloatCopyOnSection = !metaLabel && Boolean(data.copyId) && (Boolean(data.prompt) || (showBody && data.verb !== "kanshi"));
+  const canFloatCopyOnSection = !metaLabel && Boolean(data.copyId) && (Boolean(data.prompt) || (hasBody && !compactReceiptFooter));
   const showMetaHeader = Boolean(metaLabel || (data.copyId && !canFloatCopyOnSection));
-
-  const parsedKanshi = useMemo(
-    () => (data.verb === "kanshi" && data.body ? parseKanshiBoardText(data.body) : null),
-    [data.verb, data.body],
-  );
 
   const copyIdButton = data.copyId ? (
     <CopyButton
@@ -136,36 +120,38 @@ export function KeiyakuToolCard({
     />
   ) : null;
 
-  const copyOnPrompt = canFloatCopyOnSection && (promptFirst || !showBody || data.verb === "kanshi");
+  const copyOnPrompt = canFloatCopyOnSection && (promptFirst || !hasBody);
   const copyOnReceipt = canFloatCopyOnSection && !copyOnPrompt;
 
   const bodySection =
-    showBody && data.body ? (
-      <View style={{ gap: 4 }}>
-        {data.verb !== "kanshi" ? (
+    hasBody && data.body ? (
+      compactReceiptFooter ? (
+        <Text selectable style={{ ...p.monoSmall, color: p.faint }}>
+          {data.body.trim()}
+        </Text>
+      ) : (
+        <View style={{ gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <Text style={{ ...p.monoSmall, color: p.faint }}>Receipt</Text>
+            <Text style={{ ...p.monoSmall, color: p.faint }}>{data.verb === "show" ? "Document" : "Receipt"}</Text>
             {copyOnReceipt ? copyIdButton : null}
           </View>
-        ) : null}
-        <InsetScrollBox
-          maxHeight={data.verb === "kanshi" ? (layout.compact ? 360 : 500) : (layout.compact ? 200 : 280)}
-          backgroundColor={data.verb === "kanshi" ? p.surface0 : p.insetBg}
-          borderColor={p.divider}
-          borderRadius={data.verb === "kanshi" ? 4 : 2}
-          paddingHorizontal={data.verb === "kanshi" ? 12 : 8}
-          paddingVertical={data.verb === "kanshi" ? 10 : 6}
-          horizontal={!useMarkdown && data.verb !== "kanshi"}
-        >
-          {useMarkdown ? (
-            <Markdown>{data.body}</Markdown>
-          ) : parsedKanshi ? (
-            <KanshiBoardView board={parsedKanshi} p={p} compact={layout.compact} clampTitles={layout.compact} />
-          ) : (
-            <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>
-          )}
-        </InsetScrollBox>
-      </View>
+          <InsetScrollBox
+            maxHeight={useMarkdown ? (layout.compact ? 320 : 420) : (layout.compact ? 220 : 300)}
+            backgroundColor={useMarkdown ? p.surface0 : p.insetBg}
+            borderColor={p.divider}
+            borderRadius={useMarkdown ? 4 : 2}
+            paddingHorizontal={useMarkdown ? 10 : 8}
+            paddingVertical={useMarkdown ? 8 : 6}
+            horizontal={!useMarkdown}
+          >
+            {useMarkdown ? (
+              <Markdown>{data.body}</Markdown>
+            ) : (
+              <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>
+            )}
+          </InsetScrollBox>
+        </View>
+      )
     ) : null;
 
   const promptSection = data.prompt ? (
@@ -261,7 +247,7 @@ export function KeiyakuToolCard({
           </View>
         ) : null}
         {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
-        {!showBody && !data.prompt && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
+        {!hasBody && !data.prompt && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
         {data.rows.length > 0 ? (
           <View>
             {data.rows.map((row, index) => <DrawerRow key={`${row.label}-${index}`} row={row} p={p} ruled={index > 0} />)}

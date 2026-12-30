@@ -270,7 +270,8 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
       subParts.push(after.length === 0 ? "after: none" : after.length <= 2 ? `after ${after.join(", ")}` : `after ${after[0]} +${after.length - 1}`);
     }
   } else if (verb === "history") {
-    if (asString(input.item)) subParts.push(asString(input.item)!);
+    const item = asString(input.item);
+    if (item && !/^[1-9][0-9]*$/u.test(item)) subParts.push(item);
     if (input.full === true) subParts.push("full");
   } else if (verb === "region") {
     if (input.shared === true) subParts.push("--shared");
@@ -519,76 +520,42 @@ function bounded(value: string, limit: number): string {
   return `${prefix}\n… truncated`;
 }
 
-function kanshiSummary(lines: readonly string[], head?: string): { line?: string | undefined; alert?: string | undefined } {
-  const issue = lines.find(line => /^\s*!\s+/u.test(line)) ?? lines.find(line => /\/\/ unavailable$/u.test(line));
-  const contracts = lines.find(line => /^CONTRACTS\s+\d+/u.test(line));
-  if (issue) {
-    const trimmed = issue.trim();
-    return { line: contracts ? `${singleLine(contracts)} · ${trimmed}` : trimmed };
-  }
-  let section: string | undefined;
-  let delivered = 0;
-  let running = 0;
-  let debts = 0;
-  let debtsHeaderCount: number | undefined;
-  let moreDebts = false;
-  for (const line of lines) {
-    if (/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line)) {
-      section = line.split(/\s+/u)[0];
-      if (section === "DEBTS") {
-        const match = /^DEBTS\s+(\d+)(\+)?\b/u.exec(line);
-        if (match) {
-          debtsHeaderCount = Number.parseInt(match[1]!, 10);
-          if (match[2] === "+") moreDebts = true;
-        }
-      }
-      continue;
-    }
-    if (section === "CONTRACTS" && /^ {5}\[x\] deliver\b/u.test(line)) delivered += 1;
-    if (section === "AKUMA" && /^(?: {2}● {2}|● )/u.test(line)) running += 1;
-    if (section === "DEBTS" && /^(?: {2}[○‖✓×] {2}|[○‖✓×] )/u.test(line)) debts += 1;
-    if (section === "DEBTS" && line === "…") moreDebts = true;
-  }
-  const debtTotal = debtsHeaderCount ?? debts;
-  const parts: string[] = [];
-  if (contracts) parts.push(delivered > 0 ? `${singleLine(contracts)} (${delivered} delivered)` : singleLine(contracts));
-  if (running > 0) parts.push(`${running} running`);
-  if (debtTotal > 0) parts.push(`${debtTotal}${moreDebts ? "+" : ""} debt${debtTotal === 1 && !moreDebts ? "" : "s"}`);
-  if (parts.length > 0) return { line: parts.join(" · ") };
-  const first = lines.find(line => line.trim() !== "" && !/^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line));
-  return { line: first?.trim() ?? head };
+const READ_ONLY_PLAIN_VERBS = new Set<Verb>(["show", "history", "ls", "region", "kanshi"]);
+
+function withoutLiteralTarget(head: string | undefined, selector: string | undefined): string | undefined {
+  if (!head || !selector) return head;
+  if (head.includes(`  ${selector}`)) return head.replace(`  ${selector}`, "").trim();
+  if (head.includes(` ${selector}`)) return head.replace(` ${selector}`, "").trim();
+  return head;
 }
 
-// Quote the receipt, never turn a piece of prose into a verdict or copyable identity.
+// Quote structured receipts without scraping multi-line CLI prose into synthetic summaries.
 function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Record<string, unknown>) {
+  const warning = detail?.split("\n").find(line => line.startsWith("warning: "))?.slice("warning: ".length);
+  if (READ_ONLY_PLAIN_VERBS.has(verb)) return { alert: warning };
   const raw = text?.trimStart().startsWith("{") ? [] : text?.split(/\r?\n/u) ?? [];
   const head = raw.find(line => line.trim())?.trim();
   // A quoted delivery message may itself contain lines like "placed -> main".
   const note = raw.indexOf("  note");
   if (note >= 0 && (verb === "deliver" || verb === "abandon")) {
     const message = verb === "deliver" ? input?.message : input?.note;
-    if (typeof message !== "string") return { line: head };
+    if (typeof message !== "string") return { line: withoutLiteralTarget(head, asString(input?.selector)), alert: warning };
     raw.splice(note, 1 + message.split(/\r?\n/u).length);
   }
   const lines = raw.filter(line => line.trim());
-  const warning = detail?.split("\n").find(line => line.startsWith("warning: "))?.slice("warning: ".length);
   const selector = asString(input?.selector);
   if (verb === "surveil" && selector && head?.endsWith(` ${selector}`))
-    return { line: head.slice(0, -selector.length).trimEnd() };
-  if (verb === "kanshi") return kanshiSummary(lines, head);
-  if (verb === "ls") {
-    const first = lines.find(line => /^\s*!\s+/u.test(line)) ?? lines.find(line => !/^[A-Z ]+$/u.test(line));
-    return { line: first?.trim() ?? head };
-  }
+    return { line: head.slice(0, -selector.length).trimEnd(), alert: warning };
   if (families[verb] === "gate" || verb === "status") {
     const dependent = lines.findIndex(line => line.startsWith("  dependent  "));
     const primary = dependent < 0 ? lines : lines.slice(0, dependent);
     const movement = primary.find(line => /^  (?:not placed ·|placed ->|target  (?:placeable|refused|failed|moved))/u.test(line));
     const index = lines.findIndex(line => /^  (?:warning|error|diagnostic)$/u.test(line));
     const issue = warning ?? (index < 0 ? lines.find(line => /^  (?:! |checkout cannot follow )/u.test(line)) : lines[index + 1]);
-    const outcome = verb === "review" || verb === "verify" ? [head, movement].filter(Boolean).join(" · ") : movement;
+    const cleanHead = withoutLiteralTarget(head, selector);
+    const outcome = verb === "review" || verb === "verify" ? [cleanHead, movement].filter(Boolean).join(" · ") : movement;
     const alert = issue && [movement, issue].filter(Boolean).join(" · ");
-    return { line: outcome ?? head, alert };
+    return { line: outcome ?? cleanHead, alert };
   }
   return { line: head, alert: warning };
 }
@@ -644,15 +611,10 @@ export function buildKeiyakuToolCard(
   if (notice) add({ label: notice, tone: "warning" });
   if (asRecord(item.metadata)?.truncated === true) add({ label: "partial capture", tone: "warning" });
   for (const badge of structured.badges.length ? structured.badges : envelope.details.badges) add(badge);
-  const plainReceiptHead = rawText?.trim();
-  if (effectiveStatus === "completed" && structured.badges.length === 0 && plainReceiptHead) {
-    if (verb === "tell" && /^(?:✓\s+told\b|▸\s+\S+\s+told\b)/u.test(plainReceiptHead)) {
-      add({ label: "told", tone: "success" });
-    } else if (verb === "spawn" && /^(?:✓\s+spawned\b|▸\s+\S+\s+spawned\b|spawned\s+aku\/)/u.test(plainReceiptHead)) {
-      add({ label: "spawned", tone: "success" });
-    } else if (verb === "fork" && /^(?:✓\s+forked\b|▸\s+\S+\s+forked\b)/u.test(plainReceiptHead)) {
-      add({ label: "forked", tone: "success" });
-    }
+  if (effectiveStatus === "completed" && structured.badges.length === 0 && envelope.details.badges.length === 0) {
+    if (verb === "tell") add({ label: "told", tone: "success" });
+    else if (verb === "spawn") add({ label: "spawned", tone: "success" });
+    else if (verb === "fork") add({ label: "forked", tone: "success" });
   }
   const allRows = structured.rows.length ? structured.rows : envelope.details.preview.map(line => ({
     id: extractId(line) ?? null, label: line, state: null, tone: "muted" as const, detail: null,
@@ -665,14 +627,32 @@ export function buildKeiyakuToolCard(
   const subtitle = structured.subtitle ?? inputFields.subtitle;
   const body = rawText ?? errorInfo.full ?? (envelope.structured ? JSON.stringify(envelope.structured, null, 2) : undefined);
   const receipt = receiptPreview(verb, rawText, asString(envelope.structured?.detail), input);
-  const plainTellPrompt =
-    verb === "tell" && effectiveStatus === "completed" && prompt && !receipt.alert && plainReceiptHead &&
-    /^(?:✓\s+told\b|▸\s+\S+\s+told\b)/u.test(plainReceiptHead) &&
-    plainReceiptHead.split(/\r?\n/u).filter((l) => l.trim().length > 0).length <= 2
+  const dispatchPromptPreview =
+    (verb === "tell" || verb === "spawn" || verb === "fork") &&
+    effectiveStatus === "completed" &&
+    prompt &&
+    !asString(input?.wait) &&
+    !receipt.alert
       ? clip(singleLine(prompt), 160)
       : undefined;
-  const summary = receipt.alert ?? structured.summary ?? envelope.details.summary ?? plainTellPrompt ?? receipt.line ?? subtitle;
+  const summary =
+    receipt.alert ??
+    structured.summary ??
+    envelope.details.summary ??
+    dispatchPromptPreview ??
+    receipt.line ??
+    subtitle;
   if (receipt.alert && effectiveStatus !== "failed") add({ label: "warning", tone: "warning" });
+
+  const historyItem = verb === "history" ? asString(input?.item) : undefined;
+  const cardTitle =
+    verb === "deliver" && input?.dryRun === true
+      ? "deliver --dry-run"
+      : verb === "surveil" && input?.off === true
+        ? "unsurveil"
+        : historyItem && /^[1-9][0-9]*$/u.test(historyItem)
+          ? `history #${historyItem}`
+          : verb;
 
   return {
     verb,
@@ -680,8 +660,7 @@ export function buildKeiyakuToolCard(
     archetype,
     status: effectiveStatus,
     phase,
-    title: verb === "deliver" && input?.dryRun === true ? "deliver --dry-run" :
-      verb === "surveil" && input?.off === true ? "unsurveil" : verb,
+    title: cardTitle,
     target: target ?? null,
     copyId: copyId ?? null,
     subtitle: subtitle ?? null,
