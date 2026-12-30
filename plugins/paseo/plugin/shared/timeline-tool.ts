@@ -625,7 +625,8 @@ export function buildKeiyakuToolCard(
     extractId(asString(input?.selector)) ??
     extractId(asString(input?.debt)) ??
     extractId(asString(input?.contract)) ??
-    extractId(envelope.details.target);
+    extractId(envelope.details.target) ??
+    (verb === "spawn" || verb === "fork" || verb === "tell" ? extractId(rawText) : undefined);
 
   const statusBadge: KeiyakuBadge | undefined =
     effectiveStatus === "running"
@@ -643,6 +644,16 @@ export function buildKeiyakuToolCard(
   if (notice) add({ label: notice, tone: "warning" });
   if (asRecord(item.metadata)?.truncated === true) add({ label: "partial capture", tone: "warning" });
   for (const badge of structured.badges.length ? structured.badges : envelope.details.badges) add(badge);
+  const plainReceiptHead = rawText?.trim();
+  if (effectiveStatus === "completed" && structured.badges.length === 0 && plainReceiptHead) {
+    if (verb === "tell" && /^(?:✓\s+told\b|▸\s+\S+\s+told\b)/u.test(plainReceiptHead)) {
+      add({ label: "told", tone: "success" });
+    } else if (verb === "spawn" && /^(?:✓\s+spawned\b|▸\s+\S+\s+spawned\b|spawned\s+aku\/)/u.test(plainReceiptHead)) {
+      add({ label: "spawned", tone: "success" });
+    } else if (verb === "fork" && /^(?:✓\s+forked\b|▸\s+\S+\s+forked\b)/u.test(plainReceiptHead)) {
+      add({ label: "forked", tone: "success" });
+    }
+  }
   const allRows = structured.rows.length ? structured.rows : envelope.details.preview.map(line => ({
     id: extractId(line) ?? null, label: line, state: null, tone: "muted" as const, detail: null,
   }));
@@ -654,7 +665,13 @@ export function buildKeiyakuToolCard(
   const subtitle = structured.subtitle ?? inputFields.subtitle;
   const body = rawText ?? errorInfo.full ?? (envelope.structured ? JSON.stringify(envelope.structured, null, 2) : undefined);
   const receipt = receiptPreview(verb, rawText, asString(envelope.structured?.detail), input);
-  const summary = receipt.alert ?? structured.summary ?? envelope.details.summary ?? receipt.line ?? subtitle;
+  const plainTellPrompt =
+    verb === "tell" && effectiveStatus === "completed" && prompt && !receipt.alert && plainReceiptHead &&
+    /^(?:✓\s+told\b|▸\s+\S+\s+told\b)/u.test(plainReceiptHead) &&
+    plainReceiptHead.split(/\r?\n/u).filter((l) => l.trim().length > 0).length <= 2
+      ? clip(singleLine(prompt), 160)
+      : undefined;
+  const summary = receipt.alert ?? structured.summary ?? envelope.details.summary ?? plainTellPrompt ?? receipt.line ?? subtitle;
   if (receipt.alert && effectiveStatus !== "failed") add({ label: "warning", tone: "warning" });
 
   return {

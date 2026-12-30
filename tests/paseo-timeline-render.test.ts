@@ -631,6 +631,22 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   const compactBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: true }, defaultExpanded: true });
   assert.match(JSON.stringify(compactBoard), /@clean-h1.*kei\/…3f2c/u);
+  const plainTellData = buildKeiyakuToolCard({
+    type: "tool_call", callId: "tell-plain", name: "keiyaku_tools.tell", status: "completed", error: null,
+    detail: {
+      type: "unknown",
+      input: { selector: "aku/legend/ef12df95", prompt: "`live-a100` is online.\n\n1. **Run burst**" },
+      output: "▸ aku/legend/ef12df95  told\n  input 1f3abe0e-f087-4101-9609-3f195aa42776",
+    },
+  }, "complete");
+  assert.ok(plainTellData?.badges.some((b) => b.label === "told" && b.tone === "success"));
+  assert.equal(plainTellData?.summary, "`live-a100` is online. 1. **Run burst**");
+  const expandedTell = JSON.stringify(renderer.Component({
+    item: { data: plainTellData }, theme: { colors: { background: "#fff" } },
+    layout: { platform: "web", compact: true }, defaultExpanded: true,
+  }));
+  assert.match(expandedTell, /Prompt.*live-a100/u);
+  assert.doesNotMatch(expandedTell, /Receipt|1f3abe0e/u);
   cleanup();
   assert.equal(removed, 5);
 });
