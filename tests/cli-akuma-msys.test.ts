@@ -38,6 +38,7 @@ test("a detached call keeps its born child, execution directory, and native fail
   const text = renderCallText(
     spawned({
       tellId: "tell/msys",
+      undelivered: true,
       kind: "failed", errors: ["tell failed (infrastructure): window lost"],
     }),
     { showCwd: true },
@@ -47,9 +48,9 @@ test("a detached call keeps its born child, execution directory, and native fail
     [
       `! born (spawn failed) ${akuma}`,
       `  ${world}`,
-      "  input tell/msys",
+      "  input undelivered",
       "  ! tell failed (infrastructure): window lost",
     ].join("\n"),
-    "a failed Tell stage stays an action receipt over the admitted child, its directory, and its Tell input",
+    "a failed Tell stage keeps the admitted child, its directory, undelivered status, and failure without internal UUIDs",
   );
 });

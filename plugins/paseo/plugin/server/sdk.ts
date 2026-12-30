@@ -21,11 +21,24 @@ type PublicAkuma = {
   status(): Promise<unknown>;
   stream(options: Readonly<{ signal: AbortSignal }>): AsyncIterable<unknown>;
 };
-type KeiyakuSdk = {
+export type KeiyakuSdk = {
   Akuma: {
     prototype: { stream: unknown };
   };
   Akumas: { of(world: string): { akuma(akuId: string): PublicAkuma } };
+  Repo?: {
+    at(path: string): Promise<{ readonly root: string; readonly cwd: string }>;
+  };
+  World?: {
+    locate(input: string | Readonly<{ cwd: string; repositoryRoot?: string }>): Promise<string | null>;
+    established(world: string): Promise<boolean>;
+  };
+  Kanshi?: {
+    of(scope: Readonly<{ world?: string | null; repo?: unknown }>): {
+      counts(): Promise<Record<string, unknown>>;
+      board(): Promise<Record<string, unknown>>;
+    };
+  };
 };
 type PackageManifest = Record<string, unknown> & { name?: unknown; version?: unknown };
 type PackageRoot = Readonly<{ root: string; manifest: PackageManifest }>;
@@ -113,6 +126,27 @@ function assertSdkSurface(sdk: KeiyakuSdk, version: string): void {
 
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason ?? "Keiyaku SDK request was cancelled"));
+}
+
+let sharedSdkPromise: Promise<KeiyakuSdk> | undefined;
+
+export async function loadInstalledKeiyakuSdk(explicit?: string): Promise<KeiyakuSdk> {
+  if (explicit !== undefined) {
+    const resolved = await resolveEntry(explicit);
+    const loaded = await import(pathToFileURL(resolved.entry).href) as KeiyakuSdk;
+    assertSdkSurface(loaded, resolved.version);
+    return loaded;
+  }
+  sharedSdkPromise ??= (async () => {
+    const resolved = await resolveEntry();
+    const loaded = await import(pathToFileURL(resolved.entry).href) as KeiyakuSdk;
+    assertSdkSurface(loaded, resolved.version);
+    return loaded;
+  })().catch((error: unknown) => {
+    sharedSdkPromise = undefined;
+    throw error;
+  });
+  return await sharedSdkPromise;
 }
 
 /**

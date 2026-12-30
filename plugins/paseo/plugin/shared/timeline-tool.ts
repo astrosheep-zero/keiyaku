@@ -451,6 +451,37 @@ function extractStructuredFields(
     };
   }
 
+  if (verb === "tell") {
+    const id = asString(s.akumaId);
+    const alias = shortAlias(asString(input?.selector));
+    const turn = asString(s.turn);
+    if (s.kind === "told") badges.push({ label: "told", tone: "success" });
+    else if (s.kind === "failed") badges.push({ label: "failed", tone: "danger" });
+    if (turn) badges.push({ label: turn, tone: "muted" });
+    if (s.undelivered === true) badges.push({ label: "undelivered", tone: "warning" });
+    const outcome = asRecord(s.outcome);
+    const outcomeState = asString(outcome?.state);
+    if (outcomeState) badges.push({ label: outcomeState, tone: toneForWord(outcomeState) });
+    const observation = asString(s.observation);
+    if (observation) badges.push({ label: observation, tone: "warning" });
+    const target = alias ?? id;
+    const subtitle = alias && id ? id : undefined;
+    const answer = asString(outcome?.answer);
+    const promptPreview = asString(input?.prompt);
+    const summary =
+      answer ? clip(singleLine(answer), 160)
+      : observation ?? (s.undelivered === true ? "input undelivered"
+        : promptPreview ? clip(singleLine(promptPreview), 160) : subtitle);
+    return {
+      ...(target ? { target } : {}),
+      ...(id ? { copyId: id } : {}),
+      ...(subtitle ? { subtitle } : {}),
+      ...(summary ? { summary } : {}),
+      badges,
+      rows,
+    };
+  }
+
   if (verb === "fork") {
     const child = asString(s.childAkumaId);
     const parent = asString(s.parentAkumaId);

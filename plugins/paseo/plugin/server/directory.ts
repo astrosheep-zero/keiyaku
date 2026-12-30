@@ -246,6 +246,17 @@ export function createDirectoryIndex() {
         },
       };
     },
+    /** Zero-I/O cache peek for live non-archived mirror agent IDs without triggering bootstrap. */
+    peekMirror(world: string, akuId: string): string | undefined {
+      if (!current?.complete) return undefined;
+      const members = current.members.get(mirrorKey(akuId));
+      if (!members || members.size === 0) return undefined;
+      for (const id of members) {
+        const entry = current.facts.get(id);
+        if (entry && !entry.archivedAt && entry.mirror?.world === world) return entry.id;
+      }
+      return undefined;
+    },
     async close(): Promise<void> {
       closed = true;
       if (current) retire(current, new Error("Keiyaku directory index is closed"));

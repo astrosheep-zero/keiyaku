@@ -65,6 +65,20 @@ export function debtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">)
   ];
 }
 
+export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly string[] {
+  const meta = [
+    row.id,
+    ...(row.disposition === "ready" ? [] : [dispositionText(row.disposition)]),
+    ...(row.contract === undefined
+      ? []
+      : [row.contract.kind === "unavailable" ? "contract association unavailable" : row.contract.contractId]),
+  ];
+  return [
+    `${boardRowPrefix(debtMark(row.disposition))}P${row.priority}  ${safeText(row.title)}`,
+    `${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`,
+  ];
+}
+
 export function renderDebtList(result: DebtCatalogue): string {
   if ("absent" in result) return "debt world absent";
   if (result.rows.length === 0) return emptyCatalogue("debts");

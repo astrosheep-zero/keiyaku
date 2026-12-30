@@ -2,86 +2,24 @@ import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
-import {
-  fontWeights,
-  isDarkTheme,
-  typography,
-  withAlpha,
-  type PluginPlatform,
-  type TypographyStyle,
-} from "@astrosheep/paseo-ui/theme";
+import { fontWeights, withAlpha } from "@astrosheep/paseo-ui/theme";
 import { CopyButton, DisclosureRow, InsetScrollBox } from "@astrosheep/paseo-ui/primitives";
 import type {
-  KeiyakuArchetype,
   KeiyakuBadge,
   KeiyakuRow,
   KeiyakuTone,
   KeiyakuToolCardData,
 } from "../shared/timeline-tool.js";
-
-type Theme = PluginTimelineItemProps<KeiyakuToolCardData>["theme"];
-
-const SEAL_CHAR: Record<KeiyakuArchetype, string> = { gate: "契", dispatch: "悪", observe: "監", debt: "債" };
-const SEAL_SIZE = 16;
-const SEAL_GAP = 7;
-const SUMMARY_INSET = SEAL_SIZE + SEAL_GAP;
-const SEAL_FONT_WEB = '"Hiragino Mincho ProN", "Songti SC", "Yu Mincho", "PingFang SC", serif';
-
-interface Palette {
-  dark: boolean;
-  drawerBg: string;
-  insetBg: string;
-  edge: string;
-  sealEdge: string;
-  divider: string;
-  ink: string;
-  subject: string;
-  muted: string;
-  faint: string;
-  vermilion: string;
-  success: string;
-  warning: string;
-  ui: TypographyStyle;
-  uiSmall: TypographyStyle;
-  mono: TypographyStyle;
-  monoSmall: TypographyStyle;
-  sealFont: string | undefined;
-}
-
-function buildPalette(theme: Theme, platform: PluginPlatform): Palette {
-  const c = theme.colors;
-  const dark = isDarkTheme(theme);
-  const t = typography(theme, platform);
-  const ink = c.foreground ?? (dark ? "#e5e3dd" : "#1f1c19");
-  const muted = c.foregroundMuted ?? (dark ? "#88847c" : "#706b62");
-  return {
-    dark,
-    drawerBg: c.surface1 ?? (dark ? "#1c1c1b" : "#faf9f6"),
-    insetBg: c.surface2 ?? (dark ? "#151514" : "#f3f1ec"),
-    edge: c.border ?? (dark ? "rgba(255,252,245,0.1)" : "rgba(28,25,23,0.11)"),
-    sealEdge: dark ? "rgba(255,252,245,0.2)" : "rgba(28,25,23,0.22)",
-    divider: dark ? "rgba(255,252,245,0.08)" : "rgba(28,25,23,0.08)",
-    ink,
-    subject: withAlpha(ink, 0.82),
-    muted,
-    faint: withAlpha(muted, dark ? 0.68 : 0.72),
-    vermilion: dark ? "#d96b5b" : "#b53c2b",
-    success: c.statusSuccess ?? (dark ? "#6eab7d" : "#3d6e49"),
-    warning: c.statusWarning ?? (dark ? "#bd9462" : "#80603a"),
-    ui: t.base,
-    uiSmall: t.sm,
-    mono: t.mono,
-    monoSmall: t.monoSm,
-    sealFont: platform === "web" ? SEAL_FONT_WEB : undefined,
-  };
-}
-
-function toneColor(tone: KeiyakuTone | null, p: Palette): string {
-  if (tone === "success") return p.success;
-  if (tone === "warning") return p.warning;
-  if (tone === "danger") return p.vermilion;
-  return tone === "accent" ? p.muted : p.faint;
-}
+import { KanshiBoardView, parseKanshiBoardText } from "./kanshi-board.js";
+import {
+  buildPalette,
+  SEAL_CHAR,
+  SEAL_GAP,
+  SealStamp,
+  SUMMARY_INSET,
+  toneColor,
+  type Palette,
+} from "./palette.js";
 
 function glyphForTone(tone: KeiyakuTone | null, state?: string | null): string {
   if (state && /\brunning\b/iu.test(state)) return "●";
@@ -99,14 +37,14 @@ const hasDanger = (d: KeiyakuToolCardData) =>
 function formatBadgeText(badge: KeiyakuBadge): string {
   const lower = badge.label.toLowerCase();
   if (lower === "running") return "● running";
-  if (lower === "landed" || lower === "satisfied" || lower === "passed") return `✓ ${badge.label}`;
+  if (lower === "landed" || lower === "satisfied" || lower === "passed" || lower === "told") return `✓ ${badge.label}`;
   if (lower === "not placed" || lower === "stale" || lower === "canceled") return `⧗ ${badge.label}`;
   if (["unsatisfied", "failed", "usage", "refused"].includes(lower)) return `× ${badge.label}`;
   return badge.label;
 }
 
 function pickHeaderBadges(data: KeiyakuToolCardData, compact: boolean): KeiyakuBadge[] {
-  const rank = (b: KeiyakuBadge) => b.tone === "danger" ? 0 : b.tone === "warning" ? 1 : b.tone === "success" ? 2 : 3;
+  const rank = (b: KeiyakuBadge) => (b.tone === "danger" ? 0 : b.tone === "warning" ? 1 : b.tone === "success" ? 2 : 3);
   return [...data.badges].sort((a, b) => rank(a) - rank(b)).slice(0, compact && data.target ? 1 : 2);
 }
 
@@ -114,27 +52,9 @@ function HankoSeal({ data, p }: { data: KeiyakuToolCardData; p: Palette }) {
   const landed = data.status === "completed" && isLanded(data);
   const danger = hasDanger(data);
   const running = data.status === "running";
-  const warning = data.badges.some(b => b.tone === "warning");
+  const warning = data.badges.some((b) => b.tone === "warning");
   const color = danger ? p.vermilion : warning || running ? p.warning : landed ? p.success : p.muted;
-  return (
-    <View
-      style={{
-        width: SEAL_SIZE,
-        height: SEAL_SIZE,
-        borderRadius: 2,
-        borderWidth: 0.75,
-        borderColor: landed || danger || warning || running ? withAlpha(color, p.dark ? 0.6 : 0.54) : p.sealEdge,
-        backgroundColor: landed ? withAlpha(color, p.dark ? 0.18 : 0.11) : "transparent",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-      }}
-    >
-      <Text style={{ fontFamily: p.sealFont, fontSize: 10, lineHeight: 12, fontWeight: landed ? fontWeights.semibold : fontWeights.medium, color }}>
-        {SEAL_CHAR[data.archetype]}
-      </Text>
-    </View>
-  );
+  return <SealStamp char={SEAL_CHAR[data.archetype]} color={color} filled={landed} p={p} />;
 }
 
 function DrawerRow({ row, p, ruled }: { row: KeiyakuRow; p: Palette; ruled: boolean }) {
@@ -149,113 +69,6 @@ function DrawerRow({ row, p, ruled }: { row: KeiyakuRow; p: Palette; ruled: bool
         </View>
         {row.detail ? <Text selectable style={{ ...p.uiSmall, color: p.muted }}>{row.detail}</Text> : null}
       </View>
-    </View>
-  );
-}
-
-function boardMarkColor(mark: string, p: Palette): string {
-  if (mark === "●" || mark === "✓") return p.success;
-  if (mark === "⧗" || mark === "‖" || mark === "?") return p.warning;
-  if (mark === "✗" || mark === "!") return p.vermilion;
-  return p.faint;
-}
-
-function checklistItemColor(item: string, p: Palette): string {
-  if (item.startsWith("[x] ")) return p.success;
-  if (item.startsWith("[!] ")) return p.vermilion;
-  if (item.startsWith("[~] ") || item.startsWith("[?] ")) return p.warning;
-  return p.muted;
-}
-
-function KanshiBoardBody({ text, p }: { text: string; p: Palette }) {
-  const lines = text.replaceAll("\r\n", "\n").split("\n");
-  return (
-    <View style={{ gap: 1 }}>
-      {lines.map((line, index) => {
-        if (line.trim() === "") return <View key={index} style={{ height: 8 }} />;
-        const section = /^(CONTRACTS|AKUMA|DEBTS)(.*)$/u.exec(line);
-        if (section) {
-          const tail = section[2]!;
-          const unavailable = tail.includes("// unavailable");
-          const absent = tail.includes("// absent");
-          return (
-            <Text key={index} selectable style={{ ...p.monoSmall, fontWeight: fontWeights.semibold, color: unavailable ? p.vermilion : absent ? p.faint : p.ink }}>
-              {section[1]}
-              {tail ? <Text style={{ fontWeight: fontWeights.regular, color: unavailable ? p.vermilion : p.muted }}>{tail}</Text> : null}
-            </Text>
-          );
-        }
-        if (/^…(?: \d+ more)?$/u.test(line) || line === "○ world empty") {
-          return <Text key={index} selectable style={{ ...p.monoSmall, color: p.faint, paddingTop: 2 }}>{line}</Text>;
-        }
-        const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line) ?? /^([●○⧗‖✗×✓?]) (.*)$/u.exec(line);
-        if (row) {
-          const mark = row[1]!;
-          const afterHeader = index > 0 && /^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(lines[index - 1] ?? "");
-          return (
-            <View key={index} style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingLeft: 4, paddingTop: afterHeader ? 3 : 6 }}>
-              <Text style={{ ...p.monoSmall, color: boardMarkColor(mark, p), width: 11, textAlign: "center" }}>{mark}</Text>
-              <Text selectable style={{ ...p.monoSmall, color: p.ink, flex: 1, minWidth: 0 }}>{row[2]}</Text>
-            </View>
-          );
-        }
-        const cont = /^(?: {5}| {2})(.*)$/u.exec(line);
-        if (cont) {
-          const content = cont[1]!;
-          const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
-          const trimmed = content.slice(extra);
-          if (extra === 0 && /^\[[ x!~?]\] /u.test(trimmed)) {
-            const parts = trimmed.split(" · ");
-            return (
-              <Text key={index} selectable style={{ ...p.monoSmall, paddingLeft: 21 }}>
-                {parts.map((part, partIndex) => {
-                  const sep = partIndex > 0 ? <Text style={{ color: p.faint }}> · </Text> : null;
-                  if (partIndex === 0) {
-                    return (
-                      <Text key={partIndex}>
-                        {part.split("  ").map((item, itemIndex) => (
-                          <Text key={itemIndex} style={{ color: checklistItemColor(item, p) }}>
-                            {itemIndex > 0 ? "  " : ""}
-                            {item}
-                          </Text>
-                        ))}
-                      </Text>
-                    );
-                  }
-                  const diff = /^(\+\d+) (-\d+)$/u.exec(part);
-                  if (diff) {
-                    return (
-                      <Text key={partIndex}>
-                        {sep}
-                        <Text style={{ color: p.success }}>{diff[1]}</Text>
-                        {" "}
-                        <Text style={{ color: p.vermilion }}>{diff[2]}</Text>
-                      </Text>
-                    );
-                  }
-                  return (
-                    <Text key={partIndex} style={{ color: p.faint }}>
-                      {sep}
-                      {part}
-                    </Text>
-                  );
-                })}
-              </Text>
-            );
-          }
-          const alert = trimmed.startsWith("! ");
-          const meta = /^(?:(?:kei|aku|debt)\/|(?:not )?watching \(\d+\)|\d+ watchers?\b|by aku\/)/u.test(trimmed);
-          return (
-            <Text key={index} selectable style={{ ...p.monoSmall, color: alert ? p.vermilion : meta ? p.faint : p.subject, paddingLeft: 21 + extra * 5 }}>
-              {trimmed}
-            </Text>
-          );
-        }
-        if (line.startsWith("! ")) {
-          return <Text key={index} selectable style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 2 }}>{line}</Text>;
-        }
-        return <Text key={index} selectable style={{ ...p.monoSmall, color: p.muted }}>{line}</Text>;
-      })}
     </View>
   );
 }
@@ -275,11 +88,16 @@ export function KeiyakuToolCard({
   const hasDrawerContent = Boolean(hasBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
   const useMarkdown = data.verb === "show" && data.status === "completed";
-  const otherBadges = data.badges.filter(b => !badges.includes(b));
-  const secondary = otherBadges.find(b => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
+  const otherBadges = data.badges.filter((b) => !badges.includes(b));
+  const secondary = otherBadges.find((b) => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
   const preview = [secondary?.label, data.error ?? data.summary ?? data.subtitle].filter(Boolean).join(" · ");
   const metaLabel = data.subtitle ?? (data.copyId !== data.target ? data.copyId : null);
   const showMetaHeader = Boolean(metaLabel || data.copyId);
+
+  const parsedKanshi = useMemo(
+    () => (data.verb === "kanshi" && data.body ? parseKanshiBoardText(data.body) : null),
+    [data.verb, data.body],
+  );
 
   const header = (
     <View style={{ gap: 1.5, paddingVertical: layout.compact ? 1.5 : 1 }}>
@@ -371,18 +189,18 @@ export function KeiyakuToolCard({
           <View style={{ gap: 4 }}>
             {data.verb !== "kanshi" ? <Text style={{ ...p.monoSmall, color: p.faint }}>Receipt</Text> : null}
             <InsetScrollBox
-              maxHeight={data.verb === "kanshi" ? (layout.compact ? 300 : 440) : (layout.compact ? 200 : 280)}
-              backgroundColor={p.insetBg}
+              maxHeight={data.verb === "kanshi" ? (layout.compact ? 360 : 500) : (layout.compact ? 200 : 280)}
+              backgroundColor={data.verb === "kanshi" ? p.surface0 : p.insetBg}
               borderColor={p.divider}
-              borderRadius={2}
-              paddingHorizontal={8}
-              paddingVertical={6}
+              borderRadius={data.verb === "kanshi" ? 4 : 2}
+              paddingHorizontal={data.verb === "kanshi" ? 12 : 8}
+              paddingVertical={data.verb === "kanshi" ? 10 : 6}
               horizontal={!useMarkdown && data.verb !== "kanshi"}
             >
               {useMarkdown ? (
                 <Markdown>{data.body}</Markdown>
-              ) : data.verb === "kanshi" ? (
-                <KanshiBoardBody text={data.body} p={p} />
+              ) : parsedKanshi ? (
+                <KanshiBoardView board={parsedKanshi} p={p} compact={layout.compact} clampTitles={layout.compact} />
               ) : (
                 <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>
               )}

@@ -477,7 +477,7 @@ test("native execution attach, SDK creation and identity retries share the regis
   });
   t.after(async () => { await cleanup(); });
   assert.equal(providerId, "keiyaku");
-  assert.deepEqual([...handlers.keys()], ["refresh", "attach"]);
+  assert.deepEqual([...handlers.keys()], ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board"]);
   assert.deepEqual(before.mock.calls.map((call) => call.arguments[0]), ["agent.create", "agent.session_open"]);
   const forwarder = createForwarder(async () => ({
     async invokePluginRpc(_plugin, method, input) { return await handlers.get(method)!(input); },

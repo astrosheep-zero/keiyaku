@@ -91,6 +91,7 @@ export type ContractBoardSection = Readonly<{ warnings?: readonly string[] }> &
 export type DebtKanshiRow = DebtSummary & Readonly<{ disposition: "ready" | "blocked"; contract?: Association }>;
 export type AkumaKanshiRow = z.output<typeof akumaCatalogueRowSchema> &
   Readonly<{
+    parentAlias?: z.output<typeof akumaAliasSchema>;
     work?: z.output<typeof currentWorkSchema> | Readonly<{ kind: "unavailable"; diagnostic: string }>;
   }>;
 export type AkumaKanshiWorld = Omit<z.output<typeof akumaCatalogueSchema>, "kind" | "observedAt" | "rows"> &

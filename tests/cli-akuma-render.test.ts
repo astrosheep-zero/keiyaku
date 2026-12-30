@@ -105,7 +105,18 @@ const SPECIMEN_ID = parseAkumaId("aku/worker/1234abcd").id;
 test("Tell and kill keep exact control and plural evidence inside the action hierarchy", () => {
   const subject = { akumaId: SPECIMEN_ID, tellId: "tell/specimen" };
   const told: AkumaTellResult = { ...subject, kind: "told", turn: "turn/17" };
-  assert.equal(tellText(told, "@fleet-desk"), `▸ ${SPECIMEN_ID} (@fleet-desk)  told turn/17\n  input tell/specimen`);
+  assert.equal(tellText(told, "@fleet-desk"), `✓ told ${SPECIMEN_ID} (@fleet-desk) · turn/17`);
+  assert.equal(tellText({ ...subject, kind: "told" }, "@fleet-desk"), `✓ told ${SPECIMEN_ID} (@fleet-desk)`);
+  const undeliveredTell: AkumaTellResult = {
+    ...subject,
+    kind: "failed",
+    undelivered: true,
+    errors: ["session closed"],
+  };
+  assert.equal(
+    tellText(undeliveredTell, "@fleet-desk"),
+    [`! tell failed ${SPECIMEN_ID} (@fleet-desk)`, "  input undelivered", "  ! session closed"].join("\n"),
+  );
   const stoppedTell: AkumaTellResult = { ...subject, kind: "failed", warnings: ["interrupt pending"], errors: ["wake refused"] };
   assert.match(tellText(stoppedTell, undefined), /interrupt pending[\s\S]*wake refused/u);
   assert.equal(

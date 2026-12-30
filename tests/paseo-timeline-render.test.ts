@@ -99,6 +99,30 @@ test("Antigravity MCP cards unwrap only Keiyaku calls and preserve the native to
   assert.equal(forkCard?.subtitle, "aku/worker/2222bbbb · from aku/worker/1111aaaa");
   assert.ok(forkCard?.badges.some((b) => b.label === "turn/1"));
   assert.ok(forkCard?.badges.some((b) => b.label === "forked" && b.tone === "success"));
+  const tellCard = buildKeiyakuToolCard({
+    type: "tool_call",
+    callId: "step-2e",
+    name: "keiyaku_tell",
+    status: "completed",
+    error: null,
+    detail: {
+      type: "unknown",
+      input: { selector: "@clean-e", prompt: "Finish verifying the remaining two files." },
+      output: {
+        content: [{ type: "text", text: "✓ told aku/elite/b4fc7a8f (@clean-e)" }],
+        structuredContent: {
+          kind: "told",
+          akumaId: "aku/elite/b4fc7a8f",
+          tellId: "fbcf1739-8ccb-49ca-8183-634b003756fd",
+        },
+      },
+    },
+  }, "complete");
+  assert.equal(tellCard?.target, "@clean-e");
+  assert.equal(tellCard?.copyId, "aku/elite/b4fc7a8f");
+  assert.equal(tellCard?.subtitle, "aku/elite/b4fc7a8f");
+  assert.equal(tellCard?.summary, "Finish verifying the remaining two files.");
+  assert.ok(tellCard?.badges.some((b) => b.label === "told" && b.tone === "success"));
   const receipt = "spawned aku/worker/1234abcd";
   const spawn = card("keiyaku_tools", "spawn", { akumaName: "worker", prompt: "Check the patch" }, receipt);
   assert.equal(spawn?.prompt, "Check the patch");
@@ -334,23 +358,28 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
 
   const healthyBoard = [
     "CONTRACTS  3",
+    "",
     "  ⧗  First",
-    "     [x] deliver (3m ago)  [ ] review",
+    "     [x] deliver (3m ago)  [ ] review    +12 -3  1m ago",
     "     kei/first",
+    "",
     "  ✗  Second",
-    "     [x] deliver (5m ago)  [!] review (rejected)",
+    "     [x] deliver  [!] review (rejected)    +0 -10  5m ago",
     "     kei/second",
+    "",
     "  ●  Third",
-    "     [ ] deliver  [ ] review",
+    "     [ ] deliver  [ ] review    +5 -0  10s ago",
     "     kei/third · @worker",
     "",
     "AKUMA  1",
-    "  ●  @worker · turn/1 · 2m elapsed · last activity 5s ago",
+    "",
+    "  ●  @worker  turn/1 · 2m · active 5s ago",
+    "     $ npm test",
     "     aku/worker/1234abcd · kei/third",
     "",
     "DEBTS  14",
-    "  ○  P1 · Fix parser",
-    "     debt/fix-parser · ready",
+    "  ○  P1  Fix parser",
+    "     debt/fix-parser",
     "… 13 more",
   ].join("\n");
   const healthyKanshi = buildKeiyakuToolCard(
@@ -488,6 +517,15 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   const zod = await import("zod");
   const mod = factory((name) => {
     if (name === "zod") return zod;
+    if (name === "@getpaseo/plugin") return { defineRpc: (def: unknown) => def };
+    if (name === "@getpaseo/plugin/client") {
+      return {
+        useAgent: () => null,
+        useRpc: () => async () => ({ present: false, contracts: 0, runningAkumas: 0, debts: 0 }),
+        useWorkspace: () => null,
+        useWorkspaceLayout: () => ({ open() {} }),
+      };
+    }
     if (name === "react") {
       return {
         useCallback: (fn: unknown) => fn,
@@ -498,22 +536,43 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
       };
     }
     if (name === "react/jsx-runtime") {
+      const expand = new Set([
+        "KanshiBoardView",
+        "SectionHeader",
+        "ContractRowView",
+        "AkumaRowView",
+        "DebtRowView",
+        "GatePill",
+        "PriorityBadge",
+        "CopyableId",
+        "StatusMark",
+      ]);
       const jsx = (type: unknown, props: { children?: unknown; header?: unknown; expanded?: boolean }) =>
-        typeof type === "function" && type.name === "KanshiBoardBody"
+        typeof type === "function" && expand.has(type.name)
           ? (type as (value: unknown) => unknown)(props)
           : props.expanded === true && props.header !== undefined
             ? [props.header, props.children]
             : (props.header ?? props.children);
       return { jsx, jsxs: jsx, Fragment: Symbol("Fragment") };
     }
-    if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable" };
+    if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView" };
     if (name === "@getpaseo/plugin/client/ui") {
-      return { Icon: "Icon", Markdown: "Markdown", ScrollView: "ScrollView", copyText: async () => {}, useToast: () => ({ show() {}, error() {} }) };
+      return {
+        ComposerPill: "ComposerPill",
+        Icon: "Icon",
+        Markdown: "Markdown",
+        ScrollView: "ScrollView",
+        copyText: async () => {},
+        useToast: () => ({ show() {}, error() {} }),
+      };
     }
     throw new Error(`Unexpected client runtime require: ${name}`);
   });
   const transformers: unknown[] = [];
   const renderers: unknown[] = [];
+  const pills: unknown[] = [];
+  const panels: unknown[] = [];
+  const commands: unknown[] = [];
   let removed = 0;
   const cleanup = mod.default({
     addTimelineTransformer(contribution: unknown) {
@@ -524,9 +583,24 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
       renderers.push(contribution);
       return () => { removed += 1; };
     },
+    addComposerPillItem(contribution: unknown) {
+      pills.push(contribution);
+      return () => { removed += 1; };
+    },
+    addWorkspacePanel(contribution: unknown) {
+      panels.push(contribution);
+      return () => { removed += 1; };
+    },
+    addCommandCenterItem(contribution: unknown) {
+      commands.push(contribution);
+      return () => { removed += 1; };
+    },
   });
   assert.equal(transformers.length, 1);
   assert.equal(renderers.length, 1);
+  assert.equal(pills.length, 1);
+  assert.equal(panels.length, 1);
+  assert.equal(commands.length, 1);
   const data = buildKeiyakuToolCard({
     type: "tool_call", callId: "card", name: "keiyaku_status", status: "completed", error: null,
     detail: { type: "unknown", input: { selector: "kei/demo" }, output: { structuredContent: {
@@ -539,11 +613,16 @@ test("Paseo compiler bundles both client and server entries of keiyaku-paseo cle
   assert.match(JSON.stringify(header), /accepted.*checkout retained: edits/u);
   const boardData = buildKeiyakuToolCard({
     type: "tool_call", callId: "board", name: "keiyaku_kanshi", status: "completed", error: null,
-    detail: { type: "unknown", input: {}, output: "CONTRACTS  1\n  ⧗  Demo\n     [x] deliver (2m ago)  [ ] review · +12 -3 · 1m ago\n     kei/demo\n\nDEBTS  12\n  ○  P1 · Fix\n     debt/fix · ready\n… 11 more" },
+    detail: {
+      type: "unknown",
+      input: {},
+      output: "CONTRACTS  1\n\n  ⧗  Demo\n     [x] deliver (2m ago)  [ ] review    +12 -3  1m ago\n     kei/demo\n\nDEBTS  12\n  ○  P1  Fix\n     debt/fix\n… 11 more",
+    },
   }, "complete");
   const expandedBoard = renderer.Component({ item: { data: boardData }, theme: { colors: { background: "#fff" } },
     layout: { platform: "web", compact: false }, defaultExpanded: true });
-  assert.match(JSON.stringify(expandedBoard), /Demo.*\[x\] deliver \(2m ago\).*\[ \] review.*\+12.*-3.*1m ago.*kei\/demo.*Fix.*… 11 more/u);
+  const renderedJson = JSON.stringify(expandedBoard);
+  assert.match(renderedJson, /Demo.*✓.*deliver.*2m ago.*○.*review.*"\+",12.*"-",3.*1m ago.*kei\/demo.*"P",1.*Fix.*… 11 more/u);
   cleanup();
-  assert.equal(removed, 2);
+  assert.equal(removed, 5);
 });

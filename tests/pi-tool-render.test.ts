@@ -152,8 +152,8 @@ test("kanshi previews keep section ownership for faults and wrap expanded rows w
   ].join("\n");
   const collapsed = renderKeiyakuResult("kanshi", { content: [{ type: "text", text: board }] },
     { expanded: false, isPartial: false }, plainTheme).render(80);
-  assert.ok(collapsed.some((line) => line.includes("CONTRACTS  2")));
-  assert.ok(collapsed.some((line) => line === "AKUMA  1"));
+  assert.ok(collapsed.some((line) => line.startsWith("CONTRACTS  2")));
+  assert.ok(collapsed.some((line) => line.startsWith("AKUMA  1")));
   assert.ok(collapsed.some((line) => line.includes("stranded")));
 
   const expanded = renderKeiyakuResult("kanshi", { content: [{ type: "text", text: board }] },

@@ -352,11 +352,12 @@ export function tellText(result: AkumaTellResult, alias: string | undefined): st
       : observation === "deadline"
         ? "⧗"
         : outcome === undefined
-          ? "▸"
+          ? "✓"
           : waitStateMark(outcome.state);
+  const verb = result.kind === "failed" ? "tell failed" : "told";
   return [
-    `${mark} ${identity(result.akumaId, alias)}  ${result.kind}${turn === undefined ? "" : ` ${turn}`}`,
-    `  input ${result.tellId}${result.kind === "failed" && result.undelivered === true ? " undelivered" : ""}`,
+    `${mark} ${verb} ${identity(result.akumaId, alias)}${turn === undefined ? "" : `${FACT_SEPARATOR}${turn}`}`,
+    ...(result.kind === "failed" && result.undelivered === true ? ["  input undelivered"] : []),
     ...(observation === undefined ? [] : [`  ${observation}`]),
     ...subordinateLines(warningLines(result.warnings)),
     ...(result.kind === "failed" ? subordinateLines(warningLines(result.errors)) : []),

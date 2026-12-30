@@ -181,6 +181,9 @@ function wrapBoardSegment(
 const CHECKLIST_LINE = /^\[[ x!~?]\] /u;
 const DIFFSTAT_PART = /^(\+\d+) (-\d+)$/u;
 const OMISSION_LINE = /^…(?: \d+ more)?$/u;
+const DEBT_PRIORITY_HEAD = /^(P[0-3])( {2}| · )(.*)$/u;
+const AKUMA_ROW_HEAD = /^(@\S+|aku\/\S+) {2}(.+)$/u;
+const BOARD_META_LINE = /^(?:(?:kei|aku|debt)\/|(?:not )?watching(?:\s*\(\d+\))?|\d+ watchers?\b|by (?:@|aku\/))/u;
 
 function checklistColor(item: string): ThemeColor {
   if (item.startsWith("[x] ")) return "success";
@@ -189,7 +192,27 @@ function checklistColor(item: string): ThemeColor {
   return "muted";
 }
 
+function styleMetricPart(part: string, theme: Theme): string {
+  const diff = DIFFSTAT_PART.exec(part);
+  if (diff !== null) return `${theme.fg("success", diff[1]!)} ${theme.fg("error", diff[2]!)}`;
+  return theme.fg("muted", part);
+}
+
 function styleChecklist(content: string, theme: Theme): string {
+  const gapIndex = content.indexOf("    ");
+  if (gapIndex >= 0) {
+    const checklist = content
+      .slice(0, gapIndex)
+      .split("  ")
+      .map((item) => theme.fg(checklistColor(item), item))
+      .join("  ");
+    const metrics = content
+      .slice(gapIndex + 4)
+      .split("  ")
+      .map((part) => styleMetricPart(part, theme))
+      .join("  ");
+    return `${checklist}    ${metrics}`;
+  }
   const separator = theme.fg("muted", " · ");
   return content
     .split(" · ")
@@ -200,31 +223,55 @@ function styleChecklist(content: string, theme: Theme): string {
           .map((item) => theme.fg(checklistColor(item), item))
           .join("  ");
       }
-      const diff = DIFFSTAT_PART.exec(part);
-      if (diff !== null) return `${theme.fg("success", diff[1]!)} ${theme.fg("error", diff[2]!)}`;
-      return theme.fg("muted", part);
+      return styleMetricPart(part, theme);
     })
     .join(separator);
+}
+
+function styleAkumaFact(fact: string, theme: Theme): string {
+  if (/^\d+ pending$/u.test(fact) || fact === "hung") return theme.fg("warning", fact);
+  if (fact === "stranded" || fact === "untidy" || fact.startsWith("failed ")) return theme.fg("error", fact);
+  return theme.fg("muted", fact);
+}
+
+function styleBoardRowHead(body: string, theme: Theme): string {
+  const debt = DEBT_PRIORITY_HEAD.exec(body);
+  if (debt !== null) {
+    const priority = debt[1]!;
+    const color: ThemeColor = priority === "P0" ? "error" : priority === "P1" ? "warning" : "muted";
+    return `${theme.fg(color, priority)}${theme.fg("muted", debt[2]!)}${debt[3]!}`;
+  }
+  const akuma = AKUMA_ROW_HEAD.exec(body);
+  if (akuma !== null) {
+    const sep = theme.fg("muted", " · ");
+    const styledFacts = akuma[2]!
+      .split(" · ")
+      .map((fact) => styleAkumaFact(fact, theme))
+      .join(sep);
+    return `${akuma[1]!}  ${styledFacts}`;
+  }
+  return body;
+}
+
+function formatBoardSectionHeader(label: string, tail: string, width: number, theme: Theme): string[] {
+  const raw = `${label}${tail}`;
+  if (tail.includes("// unavailable"))
+    return wrapTextWithAnsi(raw, Math.max(1, width)).map((row) => theme.fg("error", row));
+  if (tail.includes("// absent")) return wrapTextWithAnsi(raw, Math.max(1, width)).map((row) => theme.fg("muted", row));
+  const head = tail ? `${theme.fg("accent", label)}${theme.fg("muted", tail)}` : theme.fg("accent", label);
+  const ruleRoom = Math.min(width, 72) - raw.length - 2;
+  if (ruleRoom >= 4) return [`${head}  ${theme.fg("muted", "─".repeat(ruleRoom))}`];
+  return wrapTextWithAnsi(head, Math.max(1, width));
 }
 
 function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
   const line = clean(raw);
   if (line === "") return [""];
   const section = /^(CONTRACTS|AKUMA|DEBTS)(.*)$/u.exec(line);
-  if (section !== null) {
-    const tail = section[2]!;
-    if (tail.includes("// unavailable"))
-      return wrapTextWithAnsi(line, Math.max(1, width)).map((row) => theme.fg("error", row));
-    if (tail.includes("// absent"))
-      return wrapTextWithAnsi(line, Math.max(1, width)).map((row) => theme.fg("muted", row));
-    const head = tail
-      ? `${theme.fg("accent", section[1]!)}${theme.fg("muted", tail)}`
-      : theme.fg("accent", section[1]!);
-    return wrapTextWithAnsi(head, Math.max(1, width));
-  }
+  if (section !== null) return formatBoardSectionHeader(section[1]!, section[2]!, width, theme);
   const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line);
   if (row !== null) {
-    return wrapBoardSegment(row[2]!, width, {
+    return wrapBoardSegment(styleBoardRowHead(row[2]!, theme), width, {
       first: `  ${theme.fg(boardMarkColor(row[1]!), row[1]!)}  `,
       rest: "     ",
       columns: 5,
@@ -245,7 +292,7 @@ function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
     }
     const paint = trimmed.startsWith("! ")
       ? (segment: string) => theme.fg("error", segment)
-      : /^(?:(?:kei|aku|debt)\/|(?:not )?watching \(\d+\)|\d+ watchers?\b|by aku\/)/u.test(trimmed)
+      : BOARD_META_LINE.test(trimmed)
         ? (segment: string) => theme.fg("muted", segment)
         : undefined;
     return wrapBoardSegment(trimmed, width, { first: indent, rest: indent, columns: 5 + extra }, paint);

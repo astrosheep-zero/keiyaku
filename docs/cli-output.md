@@ -173,14 +173,17 @@ and Debt retain native row order and catalogue aperture, sharing one
 scan-first hierarchy and exact observed readable section totals with World
 Contracts (naming remaining hidden rows in the omission tail when bounded, and
 keeping partial readability explicit when entries were skipped). Each World Akuma row
-foregrounds its primary alias or complete identity alongside open Turn timing
-or lifecycle age and settled outcome, followed by open-Turn observed work,
-pending input, or diagnostics without repeating an earlier Turn's settled
-outcome or stale speech under a non-open row, and remaining identity,
-association, nonempty audience, and parent context in one consistent order
-without cross-row column padding. The supplied Contract association stays
+foregrounds its primary alias or complete identity alongside compact open-Turn
+timing or lifecycle age, settled outcome, and pending-input count, followed by
+open-Turn observed work or diagnostics without internal event sequence numbers
+and without repeating an earlier Turn's settled outcome or stale speech under a
+non-open row, and remaining identity, association, caller watching state
+(omitting non-watching counts), and parent alias or identity in one consistent
+order without cross-row column padding. The supplied Contract association stays
 visible even for links outside the active Contract section. Standalone Akuma
-roster presentation is unchanged.
+roster presentation is unchanged. World Debt rows lead with priority and title
+and omit the redundant ready word on ready rows while retaining blocked and
+Contract associations.
 Availability and bounded omissions remain visible independently. Alias failure is stated once
 for the section, not for each member; addressed status retains local Alias
 evidence. A present empty section omits its header unless it carries a
@@ -201,9 +204,10 @@ Tool starts and completions remain separate retained observations; rendering
 derives no duration from their timestamps. A row whose provider supplied no preview
 carries the tool identity alone; the truncation mark means a partial capture,
 never a missing one, and an explicitly empty argument object stays visibly
-empty. Status and World render the native owner's already bounded current-action
+empty. Addressed Status renders the native owner's already bounded current-action
 summary as supplied, with terminal-safe handling, its complete retained activity
-coordinate, and the owner's clipping intact. They do not clip it again,
+coordinate, and the owner's clipping intact; the World board presents the same
+bounded preview without internal event sequence prefixes. They do not clip it again,
 reconstruct tool state, or expand omitted activity. Exact retained activity
 remains separately addressed through history. Native history keeps observed
 result diagnostics in a separate bounded cause. Diagnostics within the preview
@@ -233,9 +237,10 @@ its worker activity age answer different questions even when they round alike. A
 punctuation and never rewrite what an Akuma said. The aperture for previews of
 raw content is fixed in source lines and whole graphemes, independent of
 terminal width. It makes both presentation omission and owner-reported partial
-capture visible without treating authored punctuation as evidence of omission. Debt
-dispositions render as words wherever debt rows appear; the stored dropping
-state reads as dropped.
+capture visible without treating authored punctuation as evidence of omission. Standalone Debt
+catalogues render every disposition as words; the stored dropping state reads as
+dropped, while the World Debt board omits the redundant ready word on open ready
+rows and keeps blocked explicit.
 
 Known Akuma selection conditions render as one compact caller fact naming the
 coordinate and the useful relation; they do not expose Heart birth terminology,
@@ -252,13 +257,14 @@ identity; aliases supplement identity. A partial Spawn instead leads with the
 born child and the stage that stopped. Returned and exceptional partials share
 this presentation and keep the failed process outcome. Requested and confirmed
 associations stay distinct.
-Association, source, execution directory, admitted input, and diagnostics
-remain distinct supporting facts. An explicitly selected execution directory
-appears as the canonical directory the child was born in, never the caller's
-spelling of it. No receipt claims success over a failed
-required stage. Ordinary Tell names the admitted input without fabricating
+Association, source, execution directory, undelivered-input status, and
+diagnostics remain distinct supporting facts. An explicitly selected execution
+directory appears as the canonical directory the child was born in, never the
+caller's spelling of it. No receipt claims success over a failed required
+stage. Ordinary Tell confirms admission for the target Akuma in the shared
+action-receipt shape without exposing internal input UUIDs or fabricating
 submission, an answer, or liveness. Failed and exceptional actions preserve
-known admission, control evidence and cause. Kill preserves
+undelivered admission, control evidence and cause. Kill preserves
 each member's native outcome in frozen selection order instead of collapsing
 partial failures into one verdict.
 

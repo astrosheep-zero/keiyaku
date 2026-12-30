@@ -1,7 +1,8 @@
 import type { AkumaKanshiRow, KanshiReport } from "../../kanshi/report.js";
 import type { AkumaList } from "../../index.js";
+import { approvalLines } from "../../akuma/timeline-text.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
-import { currentWorkLines, turnClocks, warningLines } from "./akuma-activity.js";
+import { warningLines } from "./akuma-activity.js";
 import { akumaMark } from "./marks.js";
 import {
   ageText,
@@ -33,8 +34,8 @@ function openWork(row: AkumaKanshiRow) {
 }
 
 function worldSurveillance(owners: readonly string[] | undefined, owner?: string): string | undefined {
-  if (owners === undefined || owners.length === 0) return undefined;
-  return surveillanceSummary(owners, owner);
+  if (owners === undefined || owners.length === 0 || owner === undefined || !owners.includes(owner)) return undefined;
+  return owners.length === 1 ? "watching" : `watching (${owners.length})`;
 }
 
 function worldAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
@@ -42,17 +43,50 @@ function worldAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: strin
   const activity = agoText(lastActivityAt, observedAt);
   return [
     ...(life === undefined ? [] : [life]),
-    ...(activity === undefined || activity === life ? [] : [`last activity ${activity}`]),
+    ...(activity === undefined || activity === life ? [] : [`active ${activity}`]),
   ];
 }
 
+function worldTurnClocks(timing: NonNullable<ReturnType<typeof openWork>>["turnTiming"], observedAt: string): string[] {
+  const elapsed =
+    timing?.startedAt !== undefined && Number.isFinite(Date.parse(timing.startedAt))
+      ? ageText(timing.startedAt, observedAt)
+      : undefined;
+  const activity =
+    timing?.lastActivityAt !== undefined &&
+    timing.lastActivityAt !== null &&
+    Number.isFinite(Date.parse(timing.lastActivityAt))
+      ? ageText(timing.lastActivityAt, observedAt)
+      : undefined;
+  return [
+    ...(elapsed === undefined ? [] : [elapsed === "0s" ? "just started" : elapsed]),
+    ...(timing?.lastActivityAt === null
+      ? ["no activity yet"]
+      : activity === undefined
+        ? []
+        : [`active ${activity === "0s" ? "now" : `${activity} ago`}`]),
+  ];
+}
+
+function worldPendingCount(row: AkumaKanshiRow, open: ReturnType<typeof openWork>): number {
+  if (open?.pending !== undefined) return open.pending.length;
+  if (row.work?.kind === "idle" && row.work.pending !== undefined) return row.work.pending.length;
+  return row.pending ?? 0;
+}
+
+function boardActivityText(text: string): string {
+  const compact = text.startsWith("run $ ") ? text.slice("run ".length) : text;
+  return safeText(compact);
+}
+
 function worldWorkLines(row: AkumaKanshiRow, open: ReturnType<typeof openWork>): readonly string[] {
-  if (open !== undefined) return currentWorkLines(open);
-  const work = row.work;
-  if (work === undefined) return row.pending === undefined ? [] : [`pending input ${row.pending}`];
-  if (work.kind === "unavailable") return [`! work unavailable · ${safeText(work.diagnostic)}`];
-  if (work.pending !== undefined) return [`pending input ${work.pending.map((item) => item.id).join(" ")}`];
-  return row.pending === undefined ? [] : [`pending input ${row.pending}`];
+  if (open !== undefined) {
+    if (open.awaiting !== undefined)
+      return ["! approval", ...approvalLines(open.awaiting.requests, open.awaiting.clipped).map((line) => `  ${line}`)];
+    return open.summary?.text === undefined ? [] : [boardActivityText(open.summary.text)];
+  }
+  if (row.work?.kind === "unavailable") return [`! work unavailable · ${safeText(row.work.diagnostic)}`];
+  return [];
 }
 
 function worldAkumaRowLines(
@@ -62,15 +96,20 @@ function worldAkumaRowLines(
 ): readonly string[] {
   const [alias, ...others] = row.aliases ?? [];
   const open = openWork(row);
+  const pending = worldPendingCount(row, open);
   const idleOutcome = open === undefined && row.work?.kind === "idle" ? row.work.outcome : undefined;
-  const head =
+  const facts =
     open !== undefined
-      ? [alias ?? row.id, `turn/${open.turn.sequence}`, ...turnClocks(open.turnTiming, observedAt)]
+      ? [
+          `turn/${open.turn.sequence}`,
+          ...worldTurnClocks(open.turnTiming, observedAt),
+          ...(pending > 0 ? [`${pending} pending`] : []),
+        ]
       : [
-          alias ?? row.id,
           row.life,
           ...(row.life === "running" ? [] : worldAges(row, observedAt)),
           ...(idleOutcome === undefined ? [] : [`${idleOutcome.verdict} ${idleOutcome.historyId}`]),
+          ...(pending > 0 ? [`${pending} pending`] : []),
         ];
   const surveillance = worldSurveillance(row.surveillants, owner);
   const meta = [
@@ -78,14 +117,31 @@ function worldAkumaRowLines(
     ...others.filter((name) => name !== alias),
     ...(row.contract === undefined ? [] : [row.contract]),
     ...(surveillance === undefined ? [] : [surveillance]),
-    ...(row.parentAkumaId === undefined ? [] : [`by ${row.parentAkumaId}`]),
+    ...(row.parentAkumaId === undefined ? [] : [`by ${row.parentAlias ?? row.parentAkumaId}`]),
   ];
   const body = [...worldWorkLines(row, open), ...warningLines(row.warnings)];
   return [
-    `${boardRowPrefix(akumaMark(row.life))}${head.map(safeText).join(" · ")}`,
+    `${boardRowPrefix(akumaMark(row.life))}${safeText(alias ?? row.id)}  ${facts.map(safeText).join(" · ")}`,
     ...body.map((line) => `${BOARD_ROW_INDENT}${line}`),
     ...(meta.length === 0 ? [] : [`${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`]),
   ];
+}
+
+function worldAkumaRowBlocks(
+  rows: readonly AkumaKanshiRow[],
+  observedAt: string,
+  context: Pick<TextRenderContext, "owner">,
+): readonly string[] {
+  const lines: string[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    const prev = index > 0 ? rows[index - 1] : undefined;
+    const prevRunning = prev?.life === "running";
+    const rowLines = worldAkumaRowLines(row, observedAt, context);
+    if (index === 0 || prevRunning || row.life === "running") lines.push("");
+    lines.push(...rowLines);
+  }
+  return lines;
 }
 
 function rosterAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
@@ -153,12 +209,12 @@ export function renderAkumaBoard(
   const total = "total" in section ? section.total : undefined;
   if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
+  const body = standalone
+    ? ["", ...rows.flatMap((row) => standaloneAkumaRowLines(row, observedAt, context))]
+    : worldAkumaRowBlocks(rows, observedAt, context);
   return [
     standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped, total),
-    ...(standalone ? [""] : []),
-    ...rows.flatMap((row) =>
-      standalone ? standaloneAkumaRowLines(row, observedAt, context) : worldAkumaRowLines(row, observedAt, context),
-    ),
+    ...body,
     ...diagnostics,
     ...akumaBoardTail(rows.length, section.more, skipped, total, standalone),
   ];

@@ -846,18 +846,19 @@ test("long read paths and read ranges sit outside the text preview budget", () =
   assert.deepEqual(nativeHistoryText(page, {}).split("\n").slice(1), ["  read 1", `  path  ${path}`, "  detail  L7-10"]);
 });
 
-test("status and World keep the complete native summary and retained activity ID", () => {
+test("status keeps retained activity ID while World omits internal event sequence prefixes", () => {
   const id = "aku/worker/aabb0009";
   const path = `/work/${"source/".repeat(30)}nested.ts`;
   const sequence = 123456789;
   const rows = openRows([startedTool(sequence, "read", { kind: "read", path, offset: 7, limit: 4 })]);
   const view = observation(statusOf(id, "running", rows));
   const report = akumaWorldReport([activityAkumaRow(id, "running", rows)]);
-  const line = `${sequence} read ${path} · L7-10`;
+  const summary = `read ${path} · L7-10`;
+  const statusLine = `${sequence} ${summary}`;
   for (const columns of [12, 120]) {
     const context = { columns, color: false };
-    assert.equal(snapshotText(view, context).split("\n").filter((row) => row.trimStart() === line).length, 1);
-    assert.equal(renderKanshiText(report, context).split("\n").filter((row) => row === `     ${line}`).length, 1);
+    assert.equal(snapshotText(view, context).split("\n").filter((row) => row.trimStart() === statusLine).length, 1);
+    assert.equal(renderKanshiText(report, context).split("\n").filter((row) => row === `     ${summary}`).length, 1);
   }
 });
 

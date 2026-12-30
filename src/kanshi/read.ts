@@ -364,6 +364,22 @@ export async function readKanshiRegion(
     return { kind: "failed", diagnostic: diagnostic(error) };
   }
 }
+function withParentAliases(
+  section: BoardSection<AkumaKanshiRow>,
+  aliases: Section<readonly AliasBinding[]>,
+): BoardSection<AkumaKanshiRow> {
+  if ("kind" in section || section.rows === undefined || aliases.kind !== "present") return section;
+  const primary = new Map<AliasBinding["akumaId"], AliasBinding["alias"]>();
+  for (const binding of aliases.value) {
+    if (!primary.has(binding.akumaId)) primary.set(binding.akumaId, binding.alias);
+  }
+  const rows = section.rows.map((row): AkumaKanshiRow => {
+    const parentAlias = row.parentAkumaId === undefined ? undefined : primary.get(row.parentAkumaId);
+    return parentAlias === undefined ? row : { ...row, parentAlias };
+  });
+  return { ...section, rows };
+}
+
 export function observeKanshi(
   input: KanshiInput & Readonly<{ contract: ContractId }>,
   options?: KanshiBoardOptions,
@@ -402,7 +418,7 @@ export async function observeKanshi(
     const akumas =
       "kind" in akumaProduct
         ? withWarnings<AkumaKanshiRow>(akumaProduct, [...dispatchWarnings(dispatches), ...warning("aliases", aliases)])
-        : joinedAkumas(akumaProduct, aliases, dispatches);
+        : withParentAliases(joinedAkumas(akumaProduct, aliases, dispatches), aliases);
     return {
       kind: "world",
       observedAt,

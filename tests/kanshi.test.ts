@@ -687,10 +687,10 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   const normalizeAges = (text: string) =>
     text
       .replaceAll(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu, "[x] deliver (<age>)")
-      .replaceAll(/ · (?:\d+[smhd] ago|now)$/gmu, " · <age>");
+      .replaceAll(/(?: {2}| · )(?:\d+[smhd] ago|now)$/gmu, "  <age>");
   assert.equal(normalizeAges(lead.content[0]?.text ?? ""), normalizeAges(cli.stdout.trimEnd()));
-  assert.equal((cli.stdout.match(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu) ?? []).length, 3);
-  assert.equal(((lead.content[0]?.text ?? "").match(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu) ?? []).length, 3);
+  assert.equal((cli.stdout.match(/\[x\] deliver\b/gu) ?? []).length, 3);
+  assert.equal(((lead.content[0]?.text ?? "").match(/\[x\] deliver\b/gu) ?? []).length, 3);
   assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
   const text = cli.stdout;
   assert.match(text, /^CONTRACTS\s+14 readable$/mu);
@@ -704,13 +704,13 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   assert.ok(text.indexOf(blocked.contractId) < text.indexOf(old.contractId));
   assert.match(
     text,
-    /\[x\] deliver \((?:\d+[smhd] ago|now)\) {2}\[ \] review {2}\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) {2}\[ \] qa · \+1 -0 · (?:\d+[smhd] ago|now)/u,
+    /\[x\] deliver(?: \((?:\d+[smhd] ago|now)\))? {2}\[ \] review {2}\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) {2}\[ \] qa {4}\+1 -0 {2}(?:\d+[smhd] ago|now)/u,
   );
   const lines = text.split("\n");
   const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
   assert.match(lines[rowLine(fan.contractId) - 2] ?? "", /^\s*✗/u);
   assert.ok((lines[rowLine(fan.contractId) - 2] ?? "").includes(title));
-  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*\[x\] deliver \((?:\d+[smhd] ago|now)\)/u);
+  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*\[x\] deliver\b/u);
   assert.match(lines[rowLine(blocked.contractId) - 2] ?? "", /^\s*‖/u);
   assert.match(lines[rowLine(old.contractId) - 2] ?? "", /^\s*⧗/u);
   assert.match(lines[rowLine(linked.contractId) - 2] ?? "", /^\s*●/u);

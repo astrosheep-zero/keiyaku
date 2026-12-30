@@ -500,7 +500,7 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
 
     const told = await client.callTool({ name: "tell", arguments: { selector: value.akumaId, prompt: "plain input" } });
     assert.equal(told.isError, false, JSON.stringify(told));
-    assert.match(JSON.stringify(told.content), new RegExp(`▸ ${value.akumaId} +told`, "u"));
+    assert.match(JSON.stringify(told.content), new RegExp(`✓ told ${value.akumaId}`, "u"));
     const waited = await client.callTool({ name: "wait", arguments: { selectors: [value.akumaId], duration: "30s" } });
     assert.equal(waited.isError, false, JSON.stringify(waited));
     const member = modelOutputSchemas.wait.parse(waited.structuredContent).members[0];

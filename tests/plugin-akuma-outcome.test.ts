@@ -615,7 +615,7 @@ test("coalesced Tell and standing Owners receive reports and outcomes through on
     const off = await cliJson(["-C", world, "unsurveil", id], { environment: { KEIYAKU_INITIATOR: observed.other } });
     assert.deepEqual(off.value, { id, kind: "recorded" });
     assert.equal((await runCli(["-C", world, "unsurveil", id], asOther)).stdout.trim(), `not surveilled ${id}`);
-    assert.match((await runCli(["-C", world, "kanshi"], asOther)).stdout, /not watching \(2\)/u);
+    assert.doesNotMatch((await runCli(["-C", world, "kanshi"], asOther)).stdout, /watching/u);
     assert.equal((await akuma.report("after withdrawal")).kind, "recorded");
   } finally {
     release.resolve();

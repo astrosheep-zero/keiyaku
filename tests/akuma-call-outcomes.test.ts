@@ -82,7 +82,8 @@ test("creation keeps birth, Tell and ordered association/observation failures", 
   assert.equal(classifyVerb("spawn", completion), "failed");
   const text = renderVerb("spawn", input, completion, context);
   assert.equal(text.split("\n")[0], `! born (spawn failed) ${result.akumaId}`);
-  assert.ok(text.includes(`input ${result.tellId}`), text);
+  assert.ok(!text.includes(`input ${result.tellId}`), text);
+  assert.ok(text.includes("exact text answer"), text);
 
   const stopped = await api.spawn({ akumaName: "worker", home, cwd: world, prompt: "again", mode: "wait", contract: bound.kei,
     observe: { observe() { throw new Error("observation unavailable"); } } });
@@ -216,8 +217,9 @@ test("observed Tell retains its exact answer alongside a historical wake failure
   assert.deepEqual(told.outcome, { turn: original.turn, at: original.outcome.at, state: "done", answer: '{"ok":true}' });
   assert.equal(classifyVerb("tell", { kind: "returned", value: told }), "failed");
   const toldText = renderVerb("tell", input, { kind: "returned", value: told }, context);
-  for (const evidence of [fixture.allocated.id, original.tellId, '{"ok":true}', "historical wake failed", logPath])
+  for (const evidence of [fixture.allocated.id, '{"ok":true}', "historical wake failed", logPath])
     assert.ok(toldText.includes(evidence), toldText);
+  assert.ok(!toldText.includes(`input ${original.tellId}`), toldText);
   const unavailable = new Error("could not observe retained delivery");
   await assert.rejects(api.tell({ akuma: fixture.allocated.id, prompt: "answer", wait: true,
     observe: { observe() { throw unavailable; } },

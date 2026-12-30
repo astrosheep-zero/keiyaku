@@ -9,9 +9,7 @@ export function renderCallText(result: SpawnResult, input: SpawnPresentation = {
     ...(result.contract === undefined ? [] : [safeText(result.contract)]),
     ...(input.showCwd === true || result.kind === "failed" ? [safeText(result.cwd)] : []),
     ...(result.previousAkumaId === undefined ? [] : [`alias moved · previous ${result.previousAkumaId}`]),
-    ...(result.tellId === undefined
-      ? []
-      : [`input ${result.tellId}${result.undelivered === true ? " undelivered" : ""}`]),
+    ...(result.undelivered === true ? ["input undelivered"] : []),
     ...(result.turn === undefined ? [] : [result.turn]),
     ...(result.answerState === undefined ? [] : [result.answerState]),
     ...(result.answer === undefined ? [] : exactIndentedLines(result.answer, "")),
@@ -47,11 +45,7 @@ export function renderForkText(receipt: ForkResult, input: Readonly<{ selector: 
     evidence: [
       ...(receipt.childAkumaId === undefined ? [] : [`from ${parent}`]),
       ...(receipt.previousAkumaId === undefined ? [] : [`alias moved · previous ${receipt.previousAkumaId}`]),
-      ...(receipt.tellId === undefined
-        ? []
-        : [
-            `input ${receipt.tellId}${receipt.kind === "failed" && receipt.undelivered === true ? " undelivered" : ""}`,
-          ]),
+      ...(receipt.kind === "failed" && receipt.undelivered === true ? ["input undelivered"] : []),
       ...(receipt.turn === undefined ? [] : [receipt.turn]),
       ...warningLines(receipt.warnings),
       ...(receipt.kind === "failed"

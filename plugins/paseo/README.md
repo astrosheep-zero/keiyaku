@@ -166,10 +166,11 @@ model settings):
 }
 ```
 
-The Paseo plugin requires host version `>=0.14.0`, which supplies provider
-runtime-safety negotiation and the owned public directory subscription used for
+The Paseo plugin requires host version `>=0.22.0`, which supplies provider
+runtime-safety negotiation, the owned public directory subscription used for
 registration handoff and background mirror discovery through the host's bundled
-public client API. The provider observes
+public client API, and the `addComposerPillItem` / `useWorkspaceLayout` client
+surfaces used by the Keiyaku composer capsule and live Kanshi workspace panel. The provider observes
 through the public SDK's one pull-backed stream directly in the plugin process:
 every frame is a complete latest bounded
 window carrying the producer's own coverage metadata, and the next frame is

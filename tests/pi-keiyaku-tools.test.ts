@@ -13,7 +13,7 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { Akumas, World } from "../src/index.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import { modelOutputSchemas } from "../src/library/model-tools.js";
-import { readHeart, readLatestTurnForBody, readSoul, readTell } from "../src/akuma/heart/index.js";
+import { readHeart, readLatestTurnForBody, readSoul } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { isolateUserHome } from "./support/user-home.js";
@@ -358,13 +358,11 @@ test("shipped Pi extension exposes the shared catalogue through real codemode an
         const [summary] = reply.content;
         assert.equal(reply.content.length, 1);
         assert.ok(summary?.type === "text");
-        const tellId = /input (\S+)/u.exec(summary.text)?.[1];
-        assert.ok(tellId);
-        const retainedInput = await readTell(paths, tellId);
+        const [retainedInput] = (await readHeart(paths)).pending;
         assert.equal(retainedInput?.body, prompt);
-        assert.equal(retainedInput.state, "pending");
+        assert.equal(retainedInput?.state, "pending");
         assert.equal(summary.text.split("\n")[0], `! born (spawn failed) ${receipt.akumaId}`);
-        assert.ok(summary.text.includes(`input ${tellId}`));
+        assert.ok(!summary.text.includes(`input ${retainedInput.id}`));
         assert.ok(summary.text.includes(`Akuma Heart database is absent: ${paths.leash}`));
       } finally {
         hook.mock.restore();

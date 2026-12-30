@@ -30,7 +30,7 @@ import {
 } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
 import { contractBoardMark, type BoardAkumaLiveness } from "./marks.js";
-import { debtRowLines } from "./debt.js";
+import { worldDebtRowLines } from "./debt.js";
 
 function payload(label: string, text: string): readonly string[] {
   return [`  ${label}`, ...previewLines(text, "    ")];
@@ -197,9 +197,10 @@ function contractChecklistItem({ gate, requirementCount, unmet }: BoardGate): st
   return `[${boardGateBox(unmet)}] ${name}${detail === undefined ? "" : ` (${detail})`}`;
 }
 
-function contractChecklist(row: ContractKanshiRow, observedAt: string): string {
+function contractChecklist(row: ContractKanshiRow, observedAt: string, activityAge: string | undefined): string {
   const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
-  const deliver = row.delivered ? `[x] deliver${age === undefined ? "" : ` (${age})`}` : "[ ] deliver";
+  const showAge = age !== undefined && age !== activityAge;
+  const deliver = row.delivered ? `[x] deliver${showAge ? ` (${age})` : ""}` : "[ ] deliver";
   return [deliver, ...(row.gates ?? []).map(contractChecklistItem)].join("  ");
 }
 
@@ -240,13 +241,12 @@ function contractBoardRowLines(
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const statusLine = [
-    contractChecklist(row, observedAt),
-    contractDiffText(row.diffStat),
-    agoText(row.lastActivityAt, observedAt),
-  ]
+  const activityAge = agoText(row.lastActivityAt, observedAt);
+  const checklist = contractChecklist(row, observedAt, activityAge);
+  const metrics = [contractDiffText(row.diffStat), activityAge]
     .filter((part): part is string => part !== undefined)
-    .join(" · ");
+    .join("  ");
+  const statusLine = metrics.length === 0 ? checklist : `${checklist}    ${metrics}`;
   return [
     `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete, akumas))}${safeText(row.title ?? "title unavailable")}`,
     `${BOARD_ROW_INDENT}${safeText(statusLine)}`,
@@ -282,9 +282,10 @@ function contractBoardBlock(
   if (total === 0 && skipped === undefined && !partial && warnings.length === 0) return [];
   const rows = section.rows ?? [];
   const dispatchIncomplete = partial || section.dispatchUnavailable === true;
+  const rowBlocks = rows.flatMap((row) => ["", ...contractBoardRowLines(row, dispatchIncomplete, observedAt, akumas)]);
   return [
     `${boardSectionHeader("CONTRACTS", total, undefined, skipped)}${partial ? " · Dispatch partial" : ""}`,
-    ...rows.flatMap((row) => contractBoardRowLines(row, dispatchIncomplete, observedAt, akumas)),
+    ...rowBlocks,
     ...(skipped === undefined ? [] : [`! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
     ...warnings,
   ];
@@ -298,7 +299,7 @@ export function renderKanshiText(
   const blocks = [
     contractBoardBlock(report.contracts, report.observedAt, boardAkumaLiveness(report.akumas)),
     renderAkumaBoard(report.akumas, report.observedAt, context, false),
-    boardBlock("DEBTS", report.debts, debtRowLines),
+    boardBlock("DEBTS", report.debts, worldDebtRowLines),
   ].filter((block) => block.length > 0);
   return blocks.length === 0 ? "○ world empty" : blocks.map((block) => block.join("\n")).join("\n\n");
 }
