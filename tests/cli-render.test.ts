@@ -313,14 +313,17 @@ test("shell headlines unwrap launchers and leading setup without shortening exac
     [`/bin/zsh -lc 'source "a;b"; cd "foo && bar" && export A=1; check && echo ok'`, "$ check && echo ok"],
     [`bash -c 'set +x; . env; cd src && grep '"'"'a;b'"'"' index.ts'`, "$ grep 'a;b' index.ts"],
     [String.raw`/usr/local/bin/bash -lc "source \"a;b\"; cd /tmp && echo \"x && y\""`, '$ echo "x && y"'],
+    [`"/bin/zsh" -lc 'set -eu; cd src; npm test'`, "$ npm test"],
+    [`'/path with spaces/bin/bash' -lc 'source env; npm test'`, "$ npm test"],
     ["VAR=1 npm test", "$ VAR=1 npm test"],
     ["cd dir || exit; next", "$ cd dir || exit; next"],
   ] as const;
   for (const [command, preview] of cases) {
-    assert.equal(compactTimelineItem(startedTool(2, "bash", { kind: "run", command })).text, preview, command);
+    const row = startedTool(2, "bash", { kind: "run", command });
+    assert.equal(compactTimelineItem(row).text, preview, command);
+    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, `run ${preview}`, command);
   }
   const row = startedTool(2, "bash", { kind: "run", command: multi });
-  assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, "run $ cd src && npm test");
   assert.equal(
     historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}),
     'run $ # setup set -eu cd /tmp A=one export B="two words" cd src && npm test echo after',

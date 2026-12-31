@@ -1153,6 +1153,34 @@ test("Codex uses completed output and all reported patches without retaining sta
   ]);
 });
 
+test("Codex summarizes command executions from native actions without losing fallback commands", async () => {
+  const { observe, drain } = codexSink();
+  const command = "/bin/zsh -lc 'fallback'";
+  const cases = [
+    [[{ type: "read", path: "/work/file.ts", command: "cat file.ts" }], { kind: "read", path: "/work/file.ts" }],
+    [[{ type: "search", query: "needle", command: "rg needle", path: "src" }],
+      { kind: "search", scope: "content", query: "needle", path: "src" }],
+    [[{ type: "search", query: null, command: "rg -i needle", path: null }],
+      { kind: "search", scope: "content", query: "rg -i needle" }],
+    [[{ type: "listFiles", command: "rg --files", path: null }],
+      { kind: "search", scope: "files", query: "rg --files" }],
+    [[{ type: "unknown", command: "npm test" }], { kind: "run", command: "npm test" }],
+    [[{ type: "read", path: "file.ts", command: "cat file.ts" }, null, { type: "unknown", command: "npm test" }],
+      { kind: "run", command: "cat file.ts && npm test" }],
+    [[{ type: "read", path: " " }], { kind: "run", command }],
+    [[], { kind: "run", command }],
+  ] as const;
+  for (const [index, [commandActions]] of cases.entries()) {
+    const item = { id: String(index), type: "commandExecution", command, commandActions };
+    observe("item/started", { item });
+    observe("item/completed", { item });
+  }
+  const events = (await drain()).filter((event) => event.type === "tool");
+  assert.deepEqual(events.map(({ phase, call }) => [phase, call]), cases.flatMap(([, call]) => [
+    ["started", call], ["completed", call],
+  ]));
+});
+
 test("Codex keeps the native hook cause, coalesces repeats, and clears an unnamed reroute", async () => {
   const { observe, drain } = codexSink();
   const run = {

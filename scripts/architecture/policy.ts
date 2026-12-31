@@ -646,6 +646,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       source: "kanshi/read.ts",
       allow: [
         errorBase,
+        runtime("akuma/akuma.ts", ["observeBornAkumaLives"]),
         any("library/akumas.ts", [
           "akumaRowsAt",
           "joinedAkumas",

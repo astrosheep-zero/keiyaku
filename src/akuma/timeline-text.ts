@@ -54,8 +54,9 @@ const SHELL_ASSIGNMENTS = /^(?:export\s+)?(?:[A-Za-z_]\w*=(?:"[^";&|]*"|'[^';&|]
 
 function unwrapShellCommand(command: string): string {
   const script = command.trim();
-  const launcher = /^(?:\/[^\s'"]+\/)?(?:zsh|bash|sh)\s+-[a-zA-Z]*c\s+/u.exec(script);
-  if (!launcher) return script;
+  const launcher = /^(?:"([^"]+)"|'([^']+)'|([^\s'"]+))\s+-[a-zA-Z]*c\s+/u.exec(script);
+  if (!launcher || !/^(?:\/(?:.*\/)?)?(?:zsh|bash|sh)$/u.test(launcher[1] ?? launcher[2] ?? launcher[3]!))
+    return script;
   const body = script.slice(launcher[0].length);
   if (body[0] !== "'" && body[0] !== '"') return body;
   // Adjacent quoted fragments form one shell word, possibly cut short by provider capture.
@@ -107,16 +108,6 @@ function extractBashHeadline(command: string): string {
     start = next;
   }
   return oneLine(script);
-}
-
-function actionHeadline(command: string): string {
-  for (const source of command.split(/\r?\n/u)) {
-    const line = source.trim();
-    if (!line || line.startsWith("#") || /^set\s+[-+][^\s;|&]*$/u.test(line) || /^cd\s+[^;&|]+$/u.test(line)) continue;
-    if (SHELL_ASSIGNMENTS.test(line)) continue;
-    return line;
-  }
-  return oneLine(command);
 }
 
 function formatThoughtPreview(text: string, truncated = false): string {
@@ -218,7 +209,7 @@ export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): str
   switch (call.kind) {
     case "run":
       if (compact) return `$ ${preview(extractBashHeadline(call.command))}`;
-      return `run $ ${exact ? oneLine(call.command) : actionHeadline(call.command)}`;
+      return `run $ ${exact ? oneLine(call.command) : extractBashHeadline(call.command)}`;
     case "read":
       return `read ${exact ? oneLine(call.path) : safeText(call.path)}${readRange(call)}`;
     case "fileChange":

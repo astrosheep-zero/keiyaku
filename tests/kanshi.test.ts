@@ -141,6 +141,7 @@ test("World ranks Akumas by recency across lifecycles and retains proven links t
   const missing = contractId("kei/not-observed");
   await dispatch(peerId, missing);
   await moveAlias({ world, alias: parseAkumaAlias("@watch"), akumaId: id });
+  await moveAlias({ world, alias: parseAkumaAlias("@finished"), akumaId: settledId });
 
   const board = await view.board();
   assert.ok(!("kind" in board.contracts) && !("kind" in board.akumas) && !("kind" in board.debts));
@@ -156,7 +157,20 @@ test("World ranks Akumas by recency across lifecycles and retains proven links t
   assert.equal(board.contracts.rows?.[0]?.debt, held.id);
   assert.deepEqual(board.debts.rows?.[0]?.contract, { kind: "associated", contractId: bound.contractId });
   const exact = contractReport(await view.contract(bound.contractId));
-  assert.deepEqual(exact.akumas?.map((row) => row.id), [faultedId, id, settledId]);
+  assert.deepEqual(exact.akumas, [
+    { id: faultedId, life: "stranded" },
+    { id, aliases: ["@watch"], life: "running" },
+    { id: settledId, aliases: ["@finished"], life: "asleep" },
+  ]);
+  const cli = await cliJson<ContractKanshiDetail>(["status", bound.contractId], { cwd: repository.path });
+  assert.equal(cli.exit, 0);
+  assert.deepEqual(cli.value.akumas, exact.akumas);
+  const text = await runCli(["status", bound.contractId], { cwd: repository.path });
+  assert.deepEqual(text.stdout.split("\n").filter((line) => line.startsWith("  akuma  ")), [
+    `  akuma  ! ${faultedId} · stranded`,
+    `  akuma  ● ${id} (@watch) · running`,
+    "  akuma  1 settled (@finished)",
+  ]);
 
   const limited = await view.board({ akumaLimit: 3 });
   assert.ok(!("kind" in limited.akumas) && !("kind" in limited.contracts));
@@ -187,8 +201,20 @@ test("World ranks Akumas by recency across lifecycles and retains proven links t
   assert.match(failed.akumas.warnings?.[0] ?? "", /akuma association unavailable.*Dispatch/iu);
 });
 
+test("addressed Contract keeps Dispatch links when their Akuma lives cannot be read", async () => {
+  const { world, bind, dispatch, view } = await fixture();
+  const { contractId } = await bind("Unobserved Akumas");
+  const unborn = await allocatedHeart(world, "worker", "dead0001");
+  const unreadable = await allocatedHeart(world, "worker", "dead0002");
+  writeFileSync(unreadable.paths.heart, "not a Heart database");
+  for (const { id } of [unborn, unreadable]) await dispatch(id, contractId);
+  assert.deepEqual(contractReport(await view.contract(contractId)).akumas, [
+    { id: unborn.id }, { id: unreadable.id },
+  ]);
+});
+
 test("Debt, holder, Alias and Git failures do not erase independent sections", async () => {
-  const { world, repository, debts, bind, dispatch, view } = await fixture();
+  const { world, repository, repo, debts, bind, dispatch, view } = await fixture();
   const debt = accepted(await debts.add({ title: "Render status" }));
   const { contractId: id } = await bind("Associated", { debt: debt.id });
   const worker = await bornBody(world, "a0000001", at);
@@ -208,7 +234,9 @@ test("Debt, holder, Alias and Git failures do not erase independent sections", a
     writeFileSync(join(world, ".keiyaku", "akuma", "alias.json"), "invalid Alias\n");
     const selected = contractReport(await view.contract(id));
     assert.equal(selected.debt, undefined);
-    assert.deepEqual(selected.akumas, [{ id: akumaId }]);
+    assert.deepEqual(selected.akumas, [{ id: akumaId, life: "running" }]);
+    const repoOnly = Kanshi.of({ world: null, repo });
+    assert.deepEqual(contractReport(await repoOnly.contract(id)).akumas, [{ id: akumaId }]);
     assert.match(selected.warnings?.join("\n") ?? "", /holder association unavailable.*DebtHolder/iu);
     assert.match(selected.warnings?.join("\n") ?? "", /aliases unavailable.*invalid Alias/u);
 

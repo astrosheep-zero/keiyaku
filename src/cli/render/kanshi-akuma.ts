@@ -47,19 +47,10 @@ function worldTurnClocks(timing: NonNullable<ReturnType<typeof openWork>>["turnT
     timing?.startedAt !== undefined && Number.isFinite(Date.parse(timing.startedAt))
       ? ageText(timing.startedAt, observedAt)
       : undefined;
-  const activity =
-    timing?.lastActivityAt !== undefined &&
-    timing.lastActivityAt !== null &&
-    Number.isFinite(Date.parse(timing.lastActivityAt))
-      ? ageText(timing.lastActivityAt, observedAt)
-      : undefined;
+  const activity = agoText(timing?.lastActivityAt ?? undefined, observedAt);
   return [
-    ...(elapsed === undefined ? [] : [elapsed === "0s" ? "just started" : elapsed]),
-    ...(timing?.lastActivityAt === null
-      ? ["no activity yet"]
-      : activity === undefined
-        ? []
-        : [`active ${activity === "0s" ? "now" : `${activity} ago`}`]),
+    ...(elapsed === undefined ? [] : [elapsed === "0s" || elapsed === "now" ? "just started" : elapsed]),
+    ...(timing?.lastActivityAt === null ? ["no activity yet"] : activity === undefined ? [] : [`active ${activity}`]),
   ];
 }
 
@@ -127,16 +118,7 @@ function worldAkumaRowBlocks(
   observedAt: string,
   context: Pick<TextRenderContext, "owner">,
 ): readonly string[] {
-  const lines: string[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]!;
-    const prev = index > 0 ? rows[index - 1] : undefined;
-    const prevRunning = prev?.life === "running";
-    const rowLines = worldAkumaRowLines(row, observedAt, context);
-    if (index === 0 || prevRunning || row.life === "running") lines.push("");
-    lines.push(...rowLines);
-  }
-  return lines;
+  return rows.flatMap((row) => ["", ...worldAkumaRowLines(row, observedAt, context)]);
 }
 
 function rosterAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
@@ -178,7 +160,7 @@ function akumaBoardTail(
   standalone: boolean,
 ): readonly string[] {
   return [
-    ...(skipped === undefined ? [] : [`! ${skipped} skipped`]),
+    ...(skipped === undefined ? [] : [`! ${skipped} unreadable heart${skipped === 1 ? "" : "s"} skipped`]),
     ...(more === true ? [standalone ? "…" : boardMoreLine(rowsCount, total)] : []),
   ];
 }
@@ -190,14 +172,15 @@ export function renderAkumaBoard(
   context: TextRenderContext & Readonly<{ caller?: string }>,
   standalone = true,
 ): readonly string[] {
-  const diagnostics = warningLines(section.warnings);
+  const indent = standalone ? "" : "  ";
+  const diagnostics = warningLines(section.warnings).map((line) => `${indent}${line}`);
   if ("kind" in section && section.kind === "absent") return ["AKUMA // absent", ...diagnostics];
   if ("kind" in section && section.kind === "failed") {
     const diagnostic =
       section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
     return standalone
       ? ["AKUMA // unavailable", "", `! ${safeText(diagnostic)}`, ...diagnostics]
-      : ["AKUMA // unavailable", `! ${safeText(diagnostic)}`, ...diagnostics];
+      : ["AKUMA // unavailable", `  ! ${safeText(diagnostic)}`, ...diagnostics];
   }
   const rows = section.rows ?? [];
   const skipped = "skipped" in section ? section.skipped : undefined;
@@ -211,6 +194,6 @@ export function renderAkumaBoard(
     standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped, total),
     ...body,
     ...diagnostics,
-    ...akumaBoardTail(rows.length, section.more, skipped, total, standalone),
+    ...akumaBoardTail(rows.length, section.more, skipped, total, standalone).map((line) => `${indent}${line}`),
   ];
 }

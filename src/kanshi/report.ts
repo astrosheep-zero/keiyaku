@@ -34,6 +34,7 @@ const contractLinksSchema = z.strictObject({
         .strictObject({
           id: akumaCatalogueRowSchema.unwrap().shape.id,
           aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
+          life: akumaCatalogueRowSchema.unwrap().shape.life.exactOptional(),
         })
         .readonly(),
     )
@@ -52,10 +53,7 @@ export type ContractStatus =
   | Readonly<{ kind: "contract-missing"; id: ContractId }>;
 // Standalone Kanshi can be constructed without a Repo; the invocation Contract read requires one.
 export type KanshiContractReport = ContractStatus | Readonly<{ kind: "contract-absent"; id: ContractId }>;
-export type ContractBoardAkumaLink = NonNullable<ContractKanshiDetail["akumas"]>[number] &
-  Readonly<{ life?: AkumaKanshiRow["life"] }>;
-export type ContractKanshiRow = ContractBoardRow &
-  Readonly<{ debt?: ContractKanshiDetail["debt"]; akumas?: readonly ContractBoardAkumaLink[] }>;
+export type ContractKanshiRow = ContractBoardRow & Pick<ContractKanshiDetail, "debt" | "akumas">;
 
 export function hasNegativeContractEvidence(row: ContractKanshiRow): boolean {
   return row.gates?.some(({ unmet }) => unmet?.some(({ state }) => state === "unsatisfied")) === true;

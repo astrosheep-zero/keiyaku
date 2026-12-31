@@ -117,11 +117,12 @@ and underlying causes.
 
 **World board (Kanshi).** Presents Contract, Akuma, and Debt sections in that
 order, sharing one scan-first hierarchy and exact observed readable section
-totals before bounding (with remaining hidden counts in the omission tail and
-explicit skipped-journal notices when partial). Diagnostic-free empty sections
-omit their header; a wholly empty World shows one shared empty state with no
-timestamp or container. Absent and unavailable sections remain explicit, and
-section-level Alias or coverage failures appear once for the section.
+totals before bounding. Separate row blocks consistently and keep omissions and
+skipped-record notices subordinate to their section, naming the unreadable
+authority. Diagnostic-free empty sections omit their header; a wholly empty
+World shows one shared empty state with no timestamp or container. Absent and
+unavailable sections remain explicit, and section-level Alias or coverage
+failures appear once for the section.
 
 - **Contracts:** one flat native-order list of active Contracts (no delivery
   sub-groups). Each row leads with its full title and board mark (reflecting
@@ -138,8 +139,9 @@ section-level Alias or coverage failures appear once for the section.
   current open-Turn work or approval requests (omitting internal sequence
   numbers and never repeating stale speech or an earlier Turn's outcome under
   non-open rows), followed by remaining identity, Contract association, nonempty
-  caller watching state, and parent lineage. No chat timeline or answer preview
-  appears on the World board.
+  caller watching state, and parent lineage. Sub-second or skewed open-Turn
+  clocks report immediacy rather than implying elapsed time. No chat timeline or
+  answer preview appears on the World board.
 - **Debts:** native order; rows lead with priority and title, omit redundant
   `ready` on open ready rows, and keep `blocked` and Contract associations
   visible.
@@ -157,7 +159,9 @@ title, lifecycle, holder, delivery identities, per-requirement currentness and
 verdict, separate unmet prerequisites and active direct dependents (omitting
 empty directions while keeping partial/unavailable reverse coverage explicit),
 workspace/merge/target state, retained issues, and complete Dispatch links.
-Delivery preview labels itself dry-run and keeps candidate preparation, standing
+Text singles out running, faulted, and unknown-lifecycle Akumas and summarizes
+settled history; structured output keeps every link. Delivery preview labels
+itself dry-run and keeps candidate preparation, standing
 evidence, target lag, and checkout followability distinct. Akuma status leads
 with identity, association, lifecycle, watching state, and canonical execution
 directory, followed by approval waits with full retained resources, pending

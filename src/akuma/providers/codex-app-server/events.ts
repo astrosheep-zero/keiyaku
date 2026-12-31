@@ -66,10 +66,32 @@ function reasoningSummary(item: Readonly<Record<string, unknown>>): string | und
   );
 }
 
+function commandExecutionCall(item: Readonly<Record<string, unknown>>): ToolCall {
+  const actions: readonly unknown[] = Array.isArray(item.commandActions) ? item.commandActions : [];
+  const fallback: ToolCall = { kind: "run", command: nonblank(item.command) ?? "command" };
+  if (actions.length === 1) {
+    const action = object(actions[0]);
+    switch (action?.type) {
+      case "read":
+        return readToolCall(action.path) ?? fallback;
+      case "search":
+        return searchToolCall(nonblank(action.query) ?? action.command, "content", { path: action.path }) ?? fallback;
+      case "listFiles":
+        return searchToolCall(nonblank(action.command) ?? "*", "files", { path: action.path }) ?? fallback;
+      case "unknown": {
+        const command = nonblank(action.command);
+        return command === undefined ? fallback : { kind: "run", command };
+      }
+    }
+  }
+  const commands = actions.length > 1 ? actions.map((action) => nonblank(object(action)?.command)).filter(Boolean) : [];
+  return commands.length === 0 ? fallback : { kind: "run", command: commands.join(" && ") };
+}
+
 function itemToolCall(item: Readonly<Record<string, unknown>>, kind: string, name: string): ToolCall | undefined {
   switch (kind) {
     case "commandExecution":
-      return { kind: "run", command: nonblank(item.command) ?? "command" };
+      return commandExecutionCall(item);
     case "imageView":
       return readToolCall(item.path) ?? { kind: "other", display: "image view" };
     case "webSearch":

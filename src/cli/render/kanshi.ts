@@ -29,7 +29,8 @@ import {
   type TextRenderContext,
 } from "./terminal.js";
 import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
-import { contractBoardMark, type BoardAkumaLiveness } from "./marks.js";
+import { akumaMark, contractBoardMark, type BoardAkumaLiveness } from "./marks.js";
+import { akumaLifecycle } from "../../akuma/heart/facts.js";
 import { worldDebtRowLines } from "./debt.js";
 
 function payload(label: string, text: string): readonly string[] {
@@ -38,6 +39,25 @@ function payload(label: string, text: string): readonly string[] {
 
 function dependencyLines(label: string, entries: readonly string[]): readonly string[] {
   return entries.map((entry, index) => `${(index === 0 ? label : "").padEnd(14)}${entry}`);
+}
+
+function selectedAkumaLines(links: NonNullable<ContractKanshiDetail["akumas"]>): readonly string[] {
+  const prominent: string[] = [];
+  const settled = [];
+  for (const link of links) {
+    const { id, life } = link;
+    if (life !== undefined && akumaLifecycle(life) === "settled") {
+      settled.push(link);
+      continue;
+    }
+    const identity = [id, akumaLabel(link)].filter(Boolean).join(" ");
+    prominent.push(life === undefined ? `akuma  ${identity}` : `akuma  ${akumaMark(life)} ${identity} · ${life}`);
+  }
+  if (settled.length > 0) {
+    const aliases = settled.length <= 3 ? settled.flatMap((link) => link.aliases ?? []) : [];
+    prominent.push(`akuma  ${settled.length} settled${aliases.length === 0 ? "" : ` (${aliases.join(", ")})`}`);
+  }
+  return prominent;
 }
 
 function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[] {
@@ -59,9 +79,7 @@ function renderSelectedContractRow(row: ContractKanshiDetail): readonly string[]
     ...targetFacts(row, abbreviations),
     ...[mergeSummary(row.conflicts)].filter((fact) => fact !== undefined),
     ...(row.conflicts ?? []).map((path) => `conflict  ${path}`),
-    ...(row.akumas ?? []).map(({ id, aliases }) =>
-      `akuma  ${id} ${akumaLabel(aliases === undefined ? {} : { aliases })}`.trimEnd(),
-    ),
+    ...selectedAkumaLines(row.akumas ?? []),
     ...(row.warnings ?? []).map((warning) => `! ${warning}`),
   ];
   return [
@@ -85,14 +103,14 @@ function renderSelectedContract(report: KanshiContractReport): readonly string[]
 }
 
 function boardWarnings(section: Readonly<{ warnings?: readonly string[] }>): readonly string[] {
-  return (section.warnings ?? []).map((warning) => `! ${safeText(warning)}`);
+  return (section.warnings ?? []).map((warning) => `  ! ${safeText(warning)}`);
 }
 
 function unavailableBoardBlock(label: string, section: Unavailable, warnings: readonly string[]): readonly string[] {
   if (section.kind === "absent") return [`${label} // absent`, ...warnings];
   const diagnostic =
     section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
-  return [`${label} // unavailable`, `! ${safeText(diagnostic)}`, ...warnings];
+  return [`${label} // unavailable`, `  ! ${safeText(diagnostic)}`, ...warnings];
 }
 
 function boardBlock<Row>(
@@ -104,15 +122,15 @@ function boardBlock<Row>(
   if ("kind" in section) return unavailableBoardBlock(label, section, warnings);
   const rows = section.rows ?? [];
   const skipped =
-    section.skipped === undefined ? [] : [`! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
+    section.skipped === undefined ? [] : [`  ! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
   return rows.length === 0 && section.more === undefined && skipped.length === 0 && warnings.length === 0
     ? []
     : [
         boardSectionHeader(label, rows.length, section.more, section.skipped, section.total),
-        ...rows.flatMap(rowLines),
+        ...rows.flatMap((row) => ["", ...rowLines(row)]),
         ...skipped,
         ...warnings,
-        ...(section.more ? [boardMoreLine(rows.length, section.total)] : []),
+        ...(section.more ? [`  ${boardMoreLine(rows.length, section.total)}`] : []),
       ];
 }
 
@@ -286,7 +304,7 @@ function contractBoardBlock(
   return [
     `${boardSectionHeader("CONTRACTS", total, undefined, skipped)}${partial ? " · Dispatch partial" : ""}`,
     ...rowBlocks,
-    ...(skipped === undefined ? [] : [`! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
+    ...(skipped === undefined ? [] : [`  ! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
     ...warnings,
   ];
 }

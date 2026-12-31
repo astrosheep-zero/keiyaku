@@ -91,8 +91,11 @@ volume and last activity without failing the board when a workspace is missing
 or unreadable. When Akuma observation is available, World Contract rows keep
 only non-settled Akuma associations, including running and faulted Akumas beyond
 the Akuma section's bound. Addressed Contract status retains complete historical
-Dispatch links and the exact owner observation across every phase; terminal
-lifecycle does not erase evidence or establish placement from gate testimony.
+Dispatch links and the exact owner observation across every phase. It enriches
+only those linked identities with readable born lifecycle evidence when a World
+is present, without enumerating the World roster. Missing or unreadable Hearts
+leave the link intact and its lifecycle unknown. Terminal Contract lifecycle does
+not erase evidence or establish placement from gate testimony.
 Addressed evidence retains each requirement's stable identity and full native
 judgment. Current Verification positions supplement those identities for
 display. Kanshi does not manufacture aggregate testimony, recompute currentness,

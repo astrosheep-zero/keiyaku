@@ -5,7 +5,7 @@ import { parseAkumaId } from "../src/akuma/identity.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import type { AkumaKanshiRow, KanshiReport } from "../src/kanshi/report.js";
-import { contractSummary } from "./support/cli-fixtures.js";
+import { contractDetail, contractSummary } from "./support/cli-fixtures.js";
 import { AKUMA_ACTIVITY_AT, startedTool, turnStarted, activityAkumaRow } from "./support/kanshi-activity.js";
 
 const observedAt = "2026-01-01T10:00:05.000Z";
@@ -72,7 +72,8 @@ test("World preserves section and owner order, links, live work and bounded tota
   assert.match(text, /^ +● +@delivery +turn\/1 · 5s · active 5s ago$/mu);
   assert.match(text, /\$ npm test/u);
   assert.match(text, /aku\/worker\/00000001 · kei\/second · watching/u);
-  assert.match(text, /kei\/outside-page[\s\S]*… 10 more/u);
+  assert.match(text, /^  … 10 more$/mu);
+  assert.match(text, /DEBTS +1\n\n  ○/u);
   assert.doesNotMatch(text, /debt\/held|canceled turn\/3|^ +5 /mu);
 });
 
@@ -96,9 +97,9 @@ test("unavailable sections and row diagnostics leave readable peers intact", () 
   assert.match(text, /aku\/worker\/00000001 +unborn\n +kei\/first/u);
   assert.match(text, /aku\/worker\/00000002 +unborn\n +! work unavailable · Heart read failed/u);
   assert.equal(text.split("Alias read failed").length, 2);
-  assert.match(text, /DEBTS \/\/ unavailable\n! \/work\/debts · Ledger unreadable/u);
+  assert.match(text, /DEBTS \/\/ unavailable\n  ! \/work\/debts · Ledger unreadable/u);
   assert.equal(render(), "○ world empty");
-  assert.match(render({ akumas: { warnings: ["Alias read failed"] } }), /AKUMA\n! Alias read failed$/u);
+  assert.match(render({ akumas: { warnings: ["Alias read failed"] } }), /AKUMA\n  ! Alias read failed$/u);
 });
 
 test("the Contract checklist keeps declaration order and each gate's evidence", () => {
@@ -168,4 +169,35 @@ test("undelivered rows distinguish observed fault, hung, idle, and structural wa
   }
   assert.match(text, /kei\/stranded · @stranded \(stranded\)/u);
   assert.match(text, /‖ +First[\s\S]*kei\/first · needs second/u);
+  assert.match(text, /kei\/stranded\n\n  \? +@hung/u);
+});
+
+test("World open-Turn clocks render nearby activity and skew as immediate", () => {
+  const running = activityAkumaRow("aku/worker/00000001", "running", [turnStarted()]);
+  assert.ok(running.work?.kind === "open");
+  for (const at of ["2026-01-01T10:00:04.999Z", "2026-01-01T10:00:05.001Z"]) {
+    const text = render({ akumas: {
+      rows: [{ ...running, work: { ...running.work, turnTiming: { startedAt: at, lastActivityAt: at } } }],
+      skipped: 1,
+    } });
+    assert.match(text, /turn\/1 · just started · active now$/mu);
+    assert.match(text, /^  ! 1 unreadable heart skipped$/mu);
+  }
+  assert.match(render({ akumas: { skipped: 2 } }), /^  ! 2 unreadable hearts skipped$/mu);
+});
+
+test("Contract detail folds long settled history without treating missing life as settled", () => {
+  const alias = parseAkumaAlias("@worker");
+  const lives = ["asleep", "killed", "stillborn", "asleep", "hung", undefined] as const;
+  const akumas = lives.map((life, i) => ({
+    id: parseAkumaId(`aku/worker/0000000${i + 1}`).id,
+    aliases: [alias],
+    ...(life === undefined ? {} : { life }),
+  }));
+  const text = renderKanshiText(contractDetail({ akumas }), context);
+  assert.deepEqual(text.split("\n").filter((line) => line.startsWith("  akuma  ")), [
+    "  akuma  ? aku/worker/00000005 (@worker) · hung",
+    "  akuma  aku/worker/00000006 (@worker)",
+    "  akuma  4 settled",
+  ]);
 });

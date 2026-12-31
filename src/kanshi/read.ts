@@ -1,5 +1,6 @@
 import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { boundedListLimit } from "../bounded-list.js";
+import { observeBornAkumaLives } from "../akuma/akuma.js";
 import {
   akumaRowsAt,
   joinedAkumas,
@@ -308,6 +309,7 @@ async function selectedContract(
   observation: GitReadObservation,
   id: ContractId,
   links: AssociationSources,
+  world: WorldRoot | null,
 ): Promise<KanshiContractReport> {
   const [selected, reverse] = await Promise.allSettled([
     readContractObservation(observation, id),
@@ -330,9 +332,24 @@ async function selectedContract(
     if (skipped > 0) warnings.push(`Required by partial: ${skipped} journal${skipped === 1 ? "" : "s"} skipped`);
     if (skipped === 0 || ids.length > 0) requiredBy = ids;
   }
+  const associated = contractAssociations(links)(id);
+  let akumas = associated.akumas;
+  if (world !== null && akumas !== undefined) {
+    const lives = await observeBornAkumaLives(
+      world,
+      akumas.map(({ id }) => id),
+      observation.repository.signal,
+    );
+    observation.repository.signal?.throwIfAborted();
+    akumas = akumas.map((link, index) => {
+      const life = lives[index];
+      return life === undefined ? link : { ...link, life };
+    });
+  }
   return {
     ...selected.value,
-    ...contractAssociations(links)(id),
+    ...associated,
+    ...(akumas === undefined ? {} : { akumas }),
     ...(requiredBy === undefined ? {} : { requiredBy }),
     ...(warnings.length === 0 ? {} : { warnings }),
   };
@@ -439,7 +456,7 @@ export async function observeKanshi(
         const links = { holders, dispatches, aliases };
         observed =
           contract !== undefined
-            ? await selectedContract(observation, contract, links)
+            ? await selectedContract(observation, contract, links, world)
             : worldReport(await contractsAt(observation, links, activeAkumas), holders, dispatches);
         return observed;
       }),

@@ -14,6 +14,7 @@ import {
   akumaPaths,
   akumaRunRoot,
   parseAkumaId,
+  pathsForAkumaId,
   type AkumaId,
   type AkumaPaths,
 } from "./identity.js";
@@ -221,6 +222,23 @@ async function observeRows(
   }
   selected.sort(compareRows);
   return { rows: selected, skipped };
+}
+
+/** Best-effort born life at the supplied coordinates, in input order. */
+export function observeBornAkumaLives(
+  world: WorldRoot,
+  ids: readonly AkumaId[],
+  signal?: AbortSignal,
+): Promise<readonly (BornLife | undefined)[]> {
+  return boundedMap(ids, async (id) => {
+    signal?.throwIfAborted();
+    try {
+      const life = await readCoordinateLife(pathsForAkumaId(world, id), id);
+      return life === "unborn" || life === "stillborn" ? undefined : life;
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /** Exact running count requires every recognized coordinate to be readable. */
