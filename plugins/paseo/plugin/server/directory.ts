@@ -6,12 +6,13 @@ import { raceAbort } from "./transport.js";
 const FILTER = { includeArchived: true, includeBackground: true };
 const STATUS_GROUPS: PaseoAgent["status"][][] = [["running", "initializing"], ["idle", "error", "closed"]];
 const MAX_BUFFERED_AGENTS = 4096;
-type Candidate = Readonly<Pick<PaseoAgent, "id" | "archivedAt">>;
+type Candidate = Readonly<Pick<PaseoAgent, "id" | "archivedAt" | "status">>;
 type Fact = Candidate & Readonly<{
   updatedAt: string;
   native?: { provider: string; sessionId: string };
   mirror?: { world: string; akuId: string };
 }>;
+type MirrorListener = (id: string, fact: Fact | undefined) => void;
 type Generation = {
   controller: AbortController;
   subscription?: OwnedSubscription<PaseoAgentListResult>;
@@ -22,6 +23,7 @@ type Generation = {
   members: Map<string, Set<string>>;
   revisions: Map<string, number>;
   buffered: Map<string, Fact | undefined>;
+  listeners: Set<MirrorListener>;
   seed: Promise<void>;
 };
 
@@ -32,7 +34,7 @@ export class StaleDirectory extends Error {
 function fact(agent: PaseoAgent): Fact {
   const native = persistedNativeIdentity(agent);
   const mirror = persistedMirrorIdentity(agent);
-  return { id: agent.id, archivedAt: agent.archivedAt, updatedAt: agent.updatedAt,
+  return { id: agent.id, archivedAt: agent.archivedAt, status: agent.status, updatedAt: agent.updatedAt,
     ...(native ? { native } : {}),
     ...(mirror ? { mirror } : {}),
   };
@@ -43,10 +45,25 @@ const keys = (value: Fact) => [
   ...(value.native ? [nativeKey(value.native.provider, value.native.sessionId)] : []),
   ...(value.mirror ? [mirrorKey(value.mirror.akuId)] : []),
 ];
-const identity = ({ updatedAt: _updatedAt, ...value }: Fact) => JSON.stringify(value);
+const identity = ({ updatedAt: _updatedAt, status: _status, ...value }: Fact) => JSON.stringify(value);
+
+function membersOf(generation: Generation, key: string): Fact[] {
+  return [...generation.members.get(key) ?? []].map(id => generation.facts.get(id)!);
+}
+
+async function matchingMirrors(values: Fact[], world: string, akuId: string): Promise<Candidate[]> {
+  const matching: Candidate[] = [];
+  for (const value of values) {
+    let canonical: string;
+    try { canonical = await realpath(value.mirror!.world); }
+    catch { throw new Error(`unreadable mirror World for ${akuId}`); }
+    if (canonical === world) matching.push(value);
+  }
+  return matching;
+}
 
 /** One activation owns this directory, independently of registration handoff. */
-export function createDirectoryIndex() {
+export function createDirectoryIndex(activation?: PaseoApi) {
   let current: Generation | undefined;
   let closed = false;
   const jobs = new Set<Promise<unknown>>();
@@ -125,8 +142,10 @@ export function createDirectoryIndex() {
             const update = message.payload;
             const id = update.kind === "upsert" ? update.agent.id : update.agentId;
             const value = update.kind === "upsert" ? fact(update.agent) : undefined;
-            if (generation.complete) replace(generation, id, value);
-            else {
+            if (generation.complete) {
+              replace(generation, id, value);
+              for (const listener of generation.listeners) listener(id, value);
+            } else {
               generation.buffered.set(id, value);
               if (generation.buffered.size > MAX_BUFFERED_AGENTS) retire(generation, new StaleDirectory("Paseo directory bootstrap update overflow"));
             }
@@ -164,10 +183,11 @@ export function createDirectoryIndex() {
           const prior = staged.get(id);
           // OwnedSubscription replays updates from before page reads. Never let
           // an older replay undo a newer page; equal conflicting facts cannot prove identity.
-          if (prior && identity(prior) !== identity(value)) {
+          if (prior) {
             const order = Date.parse(value.updatedAt) - Date.parse(prior.updatedAt);
             if (order < 0) continue;
-            if (!(order > 0)) throw new StaleDirectory("conflicting Paseo directory bootstrap facts");
+            if (!(order > 0) && identity(prior) !== identity(value))
+              throw new StaleDirectory("conflicting Paseo directory bootstrap facts");
           }
           staged.set(id, value);
         }
@@ -190,9 +210,9 @@ export function createDirectoryIndex() {
       }
       if (!current) {
         const generation: Generation = { controller: new AbortController(), complete: false, facts: new Map(),
-          members: new Map(), revisions: new Map(), buffered: new Map(), seed: Promise.resolve() };
+          members: new Map(), revisions: new Map(), buffered: new Map(), listeners: new Set(), seed: Promise.resolve() };
         current = generation;
-        generation.seed = track(bootstrap(generation, paseo));
+        generation.seed = track(bootstrap(generation, activation ?? paseo));
       }
       const generation = current;
       await raceAbort(signal, () => generation.seed);
@@ -207,20 +227,28 @@ export function createDirectoryIndex() {
         assertCurrent();
         const members = generation.members.get(key);
         watched.set(key, { revision: generation.revisions.get(key) ?? 0, count: members?.size ?? 0 });
-        return [...members ?? []].map((id) => generation.facts.get(id)!);
+        return membersOf(generation, key);
       }
       return {
         signal: generation.controller.signal,
         assertCurrent,
+        recoveryMirrors() {
+          assertCurrent();
+          return [...generation.facts.values()].flatMap(({ id, mirror, status, archivedAt }) =>
+            mirror && !archivedAt ? [{ id, status, ...mirror }] : []);
+        },
+        onMirrorChange(listener: MirrorListener) {
+          assertCurrent();
+          generation.listeners.add(listener);
+          return () => generation.listeners.delete(listener);
+        },
+        current(id: string) {
+          assertCurrent();
+          return generation.facts.get(id);
+        },
         native(provider: string, sessionId: string): readonly Candidate[] { return candidates(nativeKey(provider, sessionId)); },
         async mirrors(world: string, akuId: string): Promise<readonly Candidate[]> {
-          const matching: Candidate[] = [];
-          for (const value of candidates(mirrorKey(akuId))) {
-            let canonical: string;
-            try { canonical = await realpath(value.mirror!.world); }
-            catch { throw new Error(`unreadable mirror World for ${akuId}`); }
-            if (canonical === world) matching.push(value);
-          }
+          const matching = await matchingMirrors(candidates(mirrorKey(akuId)), world, akuId);
           assertCurrent();
           return matching;
         },
@@ -246,16 +274,16 @@ export function createDirectoryIndex() {
         },
       };
     },
-    /** Zero-I/O cache peek for live non-archived mirror agent IDs without triggering bootstrap. */
-    peekMirror(world: string, akuId: string): string | undefined {
-      if (!current?.complete) return undefined;
-      const members = current.members.get(mirrorKey(akuId));
-      if (!members || members.size === 0) return undefined;
-      for (const id of members) {
-        const entry = current.facts.get(id);
-        if (entry && !entry.archivedAt && entry.mirror?.world === world) return entry.id;
-      }
-      return undefined;
+    /** Local discovery only. Never bootstrap or reconnect on a board read. */
+    async peekMirror(world: string, akuId: string): Promise<string | undefined> {
+      const generation = current;
+      if (!generation?.complete || generation.subscription?.subscriptionId !== generation.subscriptionId) return undefined;
+      const key = mirrorKey(akuId);
+      const revision = generation.revisions.get(key);
+      const matches = await matchingMirrors(membersOf(generation, key), world, akuId).catch(() => []);
+      if (!generation.complete || generation.subscription?.subscriptionId !== generation.subscriptionId ||
+        generation.revisions.get(key) !== revision || matches.length !== 1) return undefined;
+      return matches[0]!.archivedAt ? undefined : matches[0]!.id;
     },
     async close(): Promise<void> {
       closed = true;

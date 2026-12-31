@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription, type SubscriptionEvent } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const kanshiCountsInputSchema = z.object({
@@ -10,6 +10,9 @@ export const kanshiCountsOutputSchema = z.object({
   contracts: z.number().int().nonnegative(),
   runningAkumas: z.number().int().nonnegative(),
   debts: z.number().int().nonnegative(),
+  // Preserve the numeric RPC fields for existing callers. Only available
+  // fields carry counts, including witnessed zeroes.
+  unavailable: z.array(z.enum(["contracts", "runningAkumas", "debts"])).optional(),
   issue: z.string().optional(),
 });
 
@@ -116,6 +119,13 @@ export const kanshiCountsRpc = defineRpc({
   input: kanshiCountsInputSchema,
   output: kanshiCountsOutputSchema,
 });
+
+export const kanshiCountsSubscription = defineSubscription({
+  name: "keiyaku.kanshi.counts.watch",
+  input: kanshiCountsInputSchema,
+  event: z.union([kanshiCountsOutputSchema, z.object({ error: z.string() })]),
+});
+export type CountsEvent = SubscriptionEvent<typeof kanshiCountsSubscription>;
 
 export const kanshiBoardRpc = defineRpc({
   name: "keiyaku.kanshi.board",

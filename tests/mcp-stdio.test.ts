@@ -86,6 +86,7 @@ test("Antigravity plugin scopes each stdio request to its own native conversatio
   const root = mkdtempSync(join(tmpdir(), "kei-agy-stdio-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const config = JSON.parse(readFileSync("build/plugins/antigravity/mcp_config.json", "utf8")).mcpServers.tools;
+  assert.equal(config.timeoutSeconds, -1);
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
   const work = mkdirSync(join(root, "work tree"), { recursive: true })!;
   const roots = [{ uri: pathToFileURL(work).href }];

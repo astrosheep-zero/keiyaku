@@ -2,6 +2,7 @@
   "mcpServers": {
     "tools": {
       "command": "keiyaku-mcp",
+      "timeoutSeconds": -1,
       "env": {
         "KEIYAKU_ANTIGRAVITY_MCP_CONTEXT": "1"
       }

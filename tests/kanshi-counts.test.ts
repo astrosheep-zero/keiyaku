@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { countRunningAkuma } from "../src/akuma/akuma.js";
+import { boundedMap, PAGE_POOL_SIZE } from "../src/akuma/read-pool.js";
 import { breakBody, finishBodyIfIdle, readSoul, recordTell } from "../src/akuma/heart/index.js";
 import { Debts, Kanshi, Keis, Keiyaku, KeiyakuError, Repo, World } from "../src/index.js";
 import type { AkumaCaller, BindOutcome, KanshiCountsOptions, KanshiScopeInput } from "../src/index.js";
@@ -42,6 +44,44 @@ async function traceGit<T>(path: string, action: () => Promise<T>) {
     else process.env.GIT_TRACE2_EVENT = previous;
   }
 }
+
+test("settled counting reads lifecycle once, tolerates broken detail, and requires lifecycle authority", async t => {
+  const root = await World.at(temporaryDirectory(t, "kei-count-life-"));
+  const createdAt = "2026-08-09T00:00:00.000Z";
+  const { paths, leash } = await bornDirectAkuma({ root, akumaName: "worker", draw: "abcd1234", createdAt });
+  try {
+    const { sequence } = await leash.recordBody(paths, { leashTakenAt: createdAt });
+    await finishBodyIfIdle(paths, { sequence, at: createdAt });
+  } finally { leash.release(); }
+  const prepare = DatabaseSync.prototype.prepare;
+  let reads = 0;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("SELECT soul_json FROM soul")) reads++;
+    return prepare.call(this, sql);
+  });
+  assert.equal(await countRunningAkuma(root), 0);
+  assert.equal(reads, 1);
+  const db = new DatabaseSync(paths.heart);
+  try {
+    db.exec("DROP TABLE activity; DROP TABLE sessions; DROP TABLE tells; DROP TABLE surveillance");
+    assert.equal(await countRunningAkuma(root), 0);
+    db.exec("DROP TABLE bodies");
+    await assert.rejects(countRunningAkuma(root), /Cannot classify/);
+  } finally { db.close(); }
+});
+
+test("a large synchronous read pool yields between completed batches", async () => {
+  const members = Array.from({ length: 20 * PAGE_POOL_SIZE }, (_, i) => i);
+  let finished = 0;
+  const progress: number[] = [];
+  const result = await boundedMap(members, async i => {
+    if (i % PAGE_POOL_SIZE === 0) setImmediate(() => progress.push(finished));
+    finished++;
+    return i;
+  });
+  assert.deepEqual(result, members);
+  assert.deepEqual(progress, members.filter(i => i > 0 && i % PAGE_POOL_SIZE === 0));
+});
 
 test("exact counts observe complete independent owners and isolate corrupt Hearts", async (context) => {
   const repository = makeGitRepository();

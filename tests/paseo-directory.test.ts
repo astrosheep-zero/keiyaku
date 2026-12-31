@@ -8,6 +8,7 @@ import { attach } from "../plugins/paseo/plugin/server/attach.js";
 import { createDirectoryIndex } from "../plugins/paseo/plugin/server/directory.js";
 import { createReopener } from "../plugins/paseo/plugin/server/reopen.js";
 import { directorySubscriptions } from "./support/paseo-directory.js";
+import { deferred } from "./support/process.js";
 
 const world = await realpath(tmpdir());
 const at = "2026-11-17T00:00:00.000Z";
@@ -17,25 +18,20 @@ const agent = (id: string, sessionId = id, status: PaseoAgent["status"] = "idle"
   id, provider: "pi", cwd: world, status, archivedAt: null, updatedAt: at,
   persistence: { provider: "pi", sessionId },
 } as PaseoAgent);
-const mirror = (id: string, akuId = "aku/test/1"): PaseoAgent => ({ ...agent(id), provider: "keiyaku",
+const mirror = (id: string, akuId = "aku/test/1", root = world): PaseoAgent => ({ ...agent(id), provider: "keiyaku",
   persistence: { provider: "keiyaku", sessionId: `opaque/${id}`,
-    metadata: { pluginProviderPersistence: { version: 1, data: { world, akuId } } } },
+    metadata: { pluginProviderPersistence: { version: 1, data: { world: root, akuId } } } },
 });
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => { resolve = accept; });
-  return { promise, resolve };
-}
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "native")]) {
+function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "native")], pending?: Promise<PaseoAgentListResult>) {
   const agents = new Map(initial.map((value) => [value.id, value]));
   const lists: PaseoAgentListOptions[] = [], fetched: string[] = [], created: string[] = [], reloaded: string[] = [];
   let onList: ((options: PaseoAgentListOptions) => void | Promise<void>) | undefined;
   let onFetch: ((id: string) => void | Promise<void>) | undefined;
   let onCreate: ((value: PaseoAgent) => void | Promise<void>) | undefined;
   const directory = createDirectoryIndex();
-  const refresh = createReopener(directory);
-  const stream = directorySubscriptions(async () => ({ requestId: "sub", entries: [],
+  const { refreshOrReopen: refresh } = createReopener(directory);
+  const stream = directorySubscriptions(async () => pending ?? ({ requestId: "sub", entries: [],
     pageInfo: { hasMore: true, nextCursor: "not-complete", prevCursor: null } }));
   const client = {
     observeAgents: stream.observeAgents,
@@ -76,7 +72,7 @@ function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "nativ
   const paseo = createPaseoApi(client as unknown as DaemonClient);
   t.after(async () => { await directory.close(); await paseo.dispose(); });
   const input = { world, akuId: "aku/test/1", caller: { kind: "external" as const, integration: "pi", id: "native" } };
-  return { agents, lists, fetched, created, reloaded, directory, stream, paseo, input, client,
+  return { agents, lists, fetched, created, reloaded, directory, stream, paseo, input,
     attach: (target = input) => attach(target, { paseo }, directory),
     refresh: () => refresh(paseo, input, async () => ({ woken: 0 })),
     onList: (hook: typeof onList) => { onList = hook; }, onFetch: (hook: typeof onFetch) => { onFetch = hook; },
@@ -99,6 +95,44 @@ test("one complete status-partitioned seed serves concurrent and warm attachment
   assert.equal(h.lists.length, seededLists, "reopen shares the warm activation index");
   assert.ok(h.fetched.includes("created-aku/test/1"), "warm mirrors get fresh exact-ID reads");
   assert.deepEqual(h.reloaded, ["created-aku/test/1"]);
+});
+
+test("activation directory survives caller disposal and peeks only complete unambiguous identities", async t => {
+  const value = mirror("one");
+  const service = harness(t, [value]);
+  const caller = harness(t);
+  const directory = createDirectoryIndex(service.paseo);
+  t.after(() => directory.close());
+  const peek = () => directory.peekMirror(world, "aku/test/1");
+  assert.equal(await peek(), undefined);
+  assert.equal(service.lists.length, 0);
+  const first = await directory.read(caller.paseo, t.signal);
+  await caller.paseo.dispose();
+  assert.equal(await peek(), "one");
+  assert.equal(await directory.peekMirror("/", "aku/test/1"), undefined);
+  assert.equal((await first.mirrors(world, "aku/test/1"))[0]?.status, "idle");
+  service.stream.update({ kind: "upsert", agent: { ...value, status: "closed", updatedAt: later } });
+  first.assertCurrent();
+  const next = await directory.read(caller.paseo, t.signal);
+  assert.equal((await next.mirrors(world, "aku/test/1"))[0]?.status, "closed");
+  assert.equal(caller.lists.length, 0);
+  assert.equal(service.lists.length, 2);
+  service.stream.update({ kind: "upsert", agent: mirror("duplicate", "aku/test/1", `${world}/.`) });
+  assert.equal(await peek(), undefined);
+  const duplicate = await directory.read(caller.paseo, t.signal);
+  assert.equal((await duplicate.mirrors(world, "aku/test/1")).length, 2);
+  assert.throws(first.assertCurrent);
+  service.stream.update({ kind: "upsert", agent: mirror("duplicate", "aku/test/1", `${world}/missing-${process.pid}`) });
+  assert.equal(await peek(), undefined);
+  service.stream.update({ kind: "remove", agentId: "duplicate" });
+  service.stream.update({ kind: "upsert", agent: { ...value, archivedAt: later } });
+  assert.equal(await peek(), undefined);
+  service.stream.update({ kind: "upsert", agent: value });
+  assert.equal(await peek(), "one");
+  service.stream.disconnect();
+  assert.equal(await peek(), undefined);
+  await directory.close();
+  assert.equal(service.stream.releases(), 1);
 });
 
 test("cold bootstrap buffers status transitions outside both queried partitions and refuses partial membership", async t => {
@@ -228,9 +262,8 @@ test("subscription error, bounded bootstrap overflow and unordered removal canno
 });
 
 test("disposal waits for late subscription acquisition, releases it once and fences late seed completion", async t => {
-  const h = harness(t), acquired = deferred<PaseoAgentListResult>();
-  const original = directorySubscriptions(() => acquired.promise);
-  t.mock.method(h.client, "observeAgents", original.observeAgents);
+  const acquired = deferred<PaseoAgentListResult>();
+  const h = harness(t, [], acquired.promise);
   const pending = h.directory.read(h.paseo, t.signal);
   await tick();
   let finished = false;
@@ -240,9 +273,9 @@ test("disposal waits for late subscription acquisition, releases it once and fen
   assert.equal(finished, false, "cleanup owns late subscription acquisition");
   acquired.resolve({ requestId: "late", entries: [], pageInfo });
   await closing;
-  assert.equal(original.releases(), 1);
-  assert.equal(original.listeners(), 0);
+  assert.equal(h.stream.releases(), 1);
+  assert.equal(h.stream.listeners(), 0);
   assert.deepEqual(h.lists, []);
   await h.directory.close();
-  assert.equal(original.releases(), 1);
+  assert.equal(h.stream.releases(), 1);
 });

@@ -10,6 +10,9 @@ import type { ProviderEvent, ProviderInput, ProviderSessionConfig } from "@getpa
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createPaseoApi, type PaseoAgent } from "@getpaseo/client";
 import { directorySubscriptions } from "./support/paseo-directory.js";
+import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
+import { createCountsHub } from "../plugins/paseo/plugin/server/kanshi.js";
+import { kanshiCountsSubscription, kanshiCountsRpc, type CountsEvent } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { PluginContext } from "../src/plugin/public.js";
 import { akumaCallerFromEnvironment } from "../src/library/keiyaku-identity.js";
@@ -409,6 +412,50 @@ test("close during a pull releases the observation and never publishes its late 
   assert.deepEqual(h.events.map((e) => e.type), ["session.opened", "session.config", "session.closed", "request.completed"]);
 });
 
+test("capsule subscribers share one fresh read per canonical cwd and retire with demand", async t => {
+  const cwd = temporaryDirectory(t, "paseo-counts-");
+  const alias = join(cwd, "alias");
+  await symlink(cwd, alias);
+  const first = deferred();
+  const reads: string[] = [];
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const hub = createCountsHub(async path => {
+    reads.push(path);
+    if (reads.length === 1) await first.promise;
+    if (reads.length === 2) throw new Error("counts unavailable");
+    return { present: true, contracts: 0, runningAkumas: reads.length, debts: 0 };
+  });
+  t.after(() => hub.close());
+  const a: CountsEvent[] = [], b: CountsEvent[] = [];
+  const listener = (events: CountsEvent[], signal = t.signal) => ({
+    signal, async push(value: CountsEvent) { events.push(kanshiCountsSubscription.event.parse(value)); },
+  });
+  const stop = new AbortController();
+  const release = await hub.subscribe({ cwd }, listener(a));
+  await waitForCondition("first canonical read", () => reads.length === 1);
+  await hub.subscribe({ cwd: alias }, listener(b, stop.signal));
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(reads, [await realpath(cwd)]);
+  first.resolve();
+  await tick();
+  assert.deepEqual(a, [{ present: true, contracts: 0, runningAkumas: 1, debts: 0 }]);
+  assert.deepEqual(a, b);
+  release();
+  t.mock.timers.tick(10_000);
+  await waitForCondition("next canonical workspace observation", () => b.length === 2);
+  assert.equal(a.length, 1);
+  assert.deepEqual(b.at(-1), { error: "counts unavailable" });
+  stop.abort();
+  t.mock.timers.tick(30_000);
+  assert.equal(reads.length, 2);
+  await hub.subscribe({ cwd }, listener(a));
+  await waitForCondition("fresh read after resubscription", () => a.length === 2);
+  assert.deepEqual(a.at(-1), { present: true, contracts: 0, runningAkumas: 3, debts: 0 });
+  hub.close();
+  t.mock.timers.tick(30_000);
+  assert.equal(reads.length, 3);
+});
+
 test("native execution attach, SDK creation and identity retries share the registered plugin seam", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "paseo-attach-"));
   await World.at(root);
@@ -420,6 +467,7 @@ test("native execution attach, SDK creation and identity retries share the regis
   const child = await bornLineageAkuma({ root, akumaName: "test", draw: "1234abcd", createdAt: at, caller });
   const world = await realpath(root), akuId = child.id;
   const wire: Parameters<DaemonClient["createAgent"]>[0][] = [];
+  const reload = t.mock.fn(async () => {});
   const created = new Map<string, PaseoAgent>();
   const parent = { id: "parent", cwd: root, archivedAt: null,
     persistence: { provider: "codex", sessionId: "native-codex", nativeHandle: "native-codex" } };
@@ -437,11 +485,12 @@ test("native execution attach, SDK creation and identity retries share the regis
       return agent ? { agent, project: null } : null;
     },
     getLastServerInfoMessage() { return { serverId: "test-server" }; },
+    refreshAgent: reload,
     async createAgent(options: Parameters<DaemonClient["createAgent"]>[0]) {
       wire.push(options);
       assert.ok(options.idempotencyKey);
       if (!created.has(options.idempotencyKey)) created.set(options.idempotencyKey, {
-        id: "child", cwd: root, provider: "keiyaku", archivedAt: null, updatedAt: at,
+        id: "child", cwd: root, provider: "keiyaku", status: "initializing", archivedAt: null, updatedAt: at,
         persistence: { provider: "keiyaku", sessionId: "opaque-child",
           metadata: { pluginProviderPersistence: { version: 1, data: { world, akuId } } } },
       } as unknown as PaseoAgent);
@@ -477,8 +526,15 @@ test("native execution attach, SDK creation and identity retries share the regis
   });
   t.after(async () => { await cleanup(); });
   assert.equal(providerId, "keiyaku");
-  assert.deepEqual([...handlers.keys()], ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board"]);
+  assert.deepEqual([...handlers.keys()], ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"]);
   assert.deepEqual(before.mock.calls.map((call) => call.arguments[0]), ["agent.create", "agent.session_open"]);
+  const counts = async () => kanshiCountsRpc.output.parse(await handlers.get(kanshiCountsRpc.name)!({ cwd: world }));
+  const zero = await counts();
+  assert.equal(zero.runningAkumas, 0);
+  assert.ok(!zero.unavailable?.includes("runningAkumas"));
+  await handlers.get("keiyaku.kanshi.board")!({ cwd: world });
+  assert.equal(stream.listeners(), 0, "neither read arms mirror recovery");
+  assert.equal(create.mock.callCount(), 0);
   const forwarder = createForwarder(async () => ({
     async invokePluginRpc(_plugin, method, input) { return await handlers.get(method)!(input); },
     fetchAgents: (async () => ({ requestId: "list", entries: [], pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } })) as unknown as DaemonClient["fetchAgents"],
@@ -491,6 +547,7 @@ test("native execution attach, SDK creation and identity retries share the regis
   assert.deepEqual(create.mock.calls[0]?.arguments[0], { parent: "parent", cwd: root, title: akuId,
     config: { provider: "keiyaku/mirror", options: { world, akuId } }, idempotencyKey: `keiyaku:${world}:${akuId}` });
   assert.equal(created.size, 1);
+  assert.equal(reload.mock.callCount(), 0, "Turn start cannot interrupt the initializing child");
   assert.deepEqual(wire[0], { config: { provider: "keiyaku", model: "mirror", cwd: root, title: akuId,
       providerOptions: { world, akuId } },
     callerAgentId: "parent", idempotencyKey: `keiyaku:${world}:${akuId}`, labels: {} });
@@ -506,6 +563,11 @@ test("native execution attach, SDK creation and identity retries share the regis
     assert.equal(diagnostics.mock.callCount(), before + 1);
   }
   assert.equal(create.mock.callCount(), 1, "only the initial native attachment reaches create");
+  await writeFile(child.paths.heart, "unreadable");
+  const failed = await counts();
+  assert.ok(failed.unavailable?.includes("runningAkumas"));
+  assert.match(failed.issue ?? "", /runningAkumas/);
+  assert.deepEqual(kanshiCountsSubscription.event.parse(failed), failed);
 });
 
 const promptInput = (id = "client-1", text = "change direction"): Extract<ProviderInput, { type: "session.prompt" }> => ({

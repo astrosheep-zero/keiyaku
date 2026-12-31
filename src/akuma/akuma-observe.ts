@@ -35,13 +35,54 @@ import { abortableDelay } from "./abort.js";
 import type { WorldRoot } from "../world.js";
 import type { AkumaRosterRow, AkumaStatus } from "./akuma.js";
 
-export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promise<AkumaRosterRow> {
-  const snapshot = await readRosterSnapshot(paths).catch((error: unknown) => {
-    if (isHeartAbsent(error)) return null;
+async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill">>(
+  paths: AkumaPaths,
+  expected: AkumaId,
+  read: (paths: AkumaPaths) => Promise<T>,
+) {
+  const unborn = (seal: Awaited<ReturnType<typeof readSeal>> = null) =>
+    ({
+      kind: "unborn",
+      id: expected,
+      life: seal ? "stillborn" : "unborn",
+      ...(seal ? { diagnostic: seal.evidence } : {}),
+    }) as const;
+  let snapshot: T | null;
+  try {
+    const claim = await HeldAkumaLeash.try(paths, "observe");
+    try {
+      snapshot = await read(paths).catch((error: unknown) => {
+        if (isHeartAbsent(error)) return null;
+        throw error;
+      });
+      if (!snapshot?.soul) {
+        if (!claim && (await probeLeash(paths)) === "held") return unborn();
+        return unborn(await readSeal(paths));
+      }
+      if (claim) {
+        if (snapshot.soul.id !== expected) throw new Error("Akuma soul does not match its coordinate");
+        return { snapshot, soul: snapshot.soul, currentLife: observedLife(snapshot, "free") };
+      }
+    } finally {
+      claim?.release();
+    }
+  } catch (error) {
+    if (isHeartAbsent(error) && !(await heartExists(paths))) return unborn();
     throw error;
-  });
-  if (snapshot?.soul) {
-    const observed = await bornObservation(paths, expected, () => readRosterSnapshot(paths), snapshot);
+  }
+  // A Body may have finished during the read. Once Soul was witnessed,
+  // loss of custody during the protected recheck must fail the observation.
+  return bornObservation(paths, expected, () => read(paths), snapshot);
+}
+
+export async function readCoordinateLife(paths: AkumaPaths, expected: AkumaId) {
+  const observed = await observeCoordinate(paths, expected, readLifeSnapshot);
+  return "currentLife" in observed ? observed.currentLife : observed.life;
+}
+
+export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promise<AkumaRosterRow> {
+  const observed = await observeCoordinate(paths, expected, readRosterSnapshot);
+  if ("currentLife" in observed) {
     const lifeAtValue = lifeAt(
       observed.currentLife,
       observed.snapshot.latestBody,
@@ -62,20 +103,7 @@ export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promi
         : { warnings: [`surveillance unavailable: ${surveillants.diagnostic}`] }),
     };
   }
-  const unborn = (life: "unborn" | "stillborn", diagnostic?: string) => ({
-    kind: "unborn" as const,
-    id: expected,
-    life,
-    ...(diagnostic === undefined ? {} : { diagnostic }),
-  });
-  try {
-    if ((await probeLeash(paths)) === "held") return unborn("unborn");
-    const seal = await readSeal(paths);
-    return unborn(seal === null ? "unborn" : "stillborn", seal?.evidence);
-  } catch (error) {
-    if (isHeartAbsent(error) && !(await heartExists(paths))) return unborn("unborn");
-    throw error;
-  }
+  return observed;
 }
 
 async function bornObservation<T extends Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill">>(
@@ -131,10 +159,6 @@ export async function readRetirementObservation(paths: AkumaPaths, id: AkumaId) 
 
 function observedLife(snapshot: Pick<HeartSnapshot, "latestBody" | "latestKill">, leash: LeashProbe) {
   return life({ leash, body: snapshot.latestBody, kill: snapshot.latestKill });
-}
-
-export async function readBornLife(paths: AkumaPaths, expected: AkumaId): Promise<AkumaStatus["life"]> {
-  return (await bornObservation(paths, expected, () => readLifeSnapshot(paths))).currentLife;
 }
 
 export type OutcomeObserver = (akumaId: AkumaId, historyIds: readonly string[]) => Promise<void>;

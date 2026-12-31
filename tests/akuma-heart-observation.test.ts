@@ -9,6 +9,8 @@ import { observeAdmittedTellAkuma } from "../src/akuma/akuma-selection-execution
 import { pendingTellReceipt } from "../src/akuma/call-initial-tell.js";
 import { recordTell, beginTurn, bindTellsToTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readTell, recordTellDeliveries } from "../src/akuma/heart/index.js";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
+import { countRunningAkuma } from "../src/akuma/akuma.js";
+import { createLiveStatusReader, rosterListRow } from "../src/akuma/akuma-observe.js";
 import { World } from "../src/world.js";
 import { createHeartReader, HeartAbsentError } from "../src/akuma/heart/storage.js";
 
@@ -115,7 +117,48 @@ test("live Tell observation shares its exact witness and retires the retained He
   }
 });
 
-test("bounded Tell keeps its exact terminal when the free-leash recheck hits expiry", async (t) => {
+test("roster rereads under protection when the Body finishes after a held-leash read", async t => {
+  const { id, paths, leash } = await born(temporaryDirectory(t, "kei-roster-finish-"));
+  const body = await leash.recordBody(paths, { leashTakenAt: AT });
+  const acquire = HeldAkumaLeash.try;
+  let held = false;
+  t.mock.method(HeldAkumaLeash, "try", async (selected: typeof paths, mode: "observe") => {
+    if (held) {
+      await finishBodyIfIdle(paths, { sequence: body.sequence, at: AT });
+      leash.release();
+    }
+    const claim = await acquire(selected, mode);
+    held = claim === null;
+    return claim;
+  });
+  try {
+    assert.equal((await rosterListRow(paths, id)).life, "asleep");
+  } finally { leash.release(); }
+});
+
+test("losing Heart and leash after observing Soul cannot turn a born coordinate into an unborn one", async t => {
+  for (const operation of ["roster", "count"]) await t.test(operation, async t => {
+    const root = await World.at(temporaryDirectory(t, "kei-life-reclaimed-"));
+    const { id, paths, leash } = await born(root);
+    t.after(() => leash.release());
+    const acquire = HeldAkumaLeash.try;
+    let held = false;
+    t.mock.method(HeldAkumaLeash, "try", async (selected: typeof paths, mode: "observe") => {
+      if (held) {
+        leash.release();
+        await Promise.all([rm(paths.heart), rm(paths.leash)]);
+      }
+      const claim = await acquire(selected, mode);
+      held = claim === null;
+      return claim;
+    });
+    if (operation === "roster") await assert.rejects(rosterListRow(paths, id), HeartAbsentError);
+    else await assert.rejects(countRunningAkuma(root), (error: unknown) =>
+      error instanceof Error && error.message === "Cannot classify every recognized Akuma" && error.cause instanceof HeartAbsentError);
+  });
+});
+
+test("bounded Tell and Wait keep their exact terminal when the free-leash recheck hits expiry", async (t) => {
   const root = await World.at(temporaryDirectory(t, "kei-tell-expiry-recheck-"));
   const { id, paths, leash } = await born(root);
   const tellId = "before-expiry";
@@ -146,8 +189,8 @@ test("bounded Tell keeps its exact terminal when the free-leash recheck hits exp
   });
   t.mock.method(performance, "now", () => now() + (expired ? duration : 0));
   const acquire = HeldAkumaLeash.try;
-  t.mock.method(HeldAkumaLeash, "try", async (selected: typeof paths) => {
-    const claim = await acquire.call(HeldAkumaLeash, selected);
+  t.mock.method(HeldAkumaLeash, "try", async (selected: typeof paths, mode: "observe") => {
+    const claim = await acquire(selected, mode);
     if (selected.heart === paths.heart) {
       assert.ok(claim, "read reaches the real free-leash recheck");
       expired = true;
@@ -159,6 +202,16 @@ test("bounded Tell keeps its exact terminal when the free-leash recheck hits exp
   assert.equal(readsAfterExpiry, 0);
   assert.equal(end?.turnSequence, sequence);
   assert.deepEqual(observation, { kind: "answered", answer, completedAt: AT });
+  expired = false;
+  const reader = createLiveStatusReader(paths, id);
+  let witnessed: number | undefined;
+  try {
+    await assert.rejects(reader.wait({ reportAfter: undefined, includeTail: false, includeTiming: false }, undefined,
+      () => { if (expired) throw new Error("wait expired"); },
+      ({ outcome }) => { witnessed = outcome?.turnSequence; }), /wait expired/);
+    assert.equal(witnessed, sequence);
+    assert.equal(readsAfterExpiry, 0);
+  } finally { reader.clear(); }
 });
 
 test("observed Tell preserves the launch gap, then returns an explicit failed wake without waiting forever", async (context) => {

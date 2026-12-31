@@ -12,7 +12,8 @@ type RegistrationHandoff = Readonly<{
   providerClosed(agentId: string | undefined, session: Readonly<{ observe(reannounce?: boolean): Promise<void> }>): Promise<void> | void;
 }>;
 
-export function createProvider(transport: AkumaTransport, handoff?: RegistrationHandoff) {
+export function createProvider(transport: AkumaTransport, handoff?: RegistrationHandoff,
+  isReopening?: (agentId: string | undefined, world: string, akuId: string) => boolean) {
   const sessions = new Set<{ agentId: string | undefined; world: string; akuId: string; observe(reannounce?: boolean): Promise<void>; stop(): Promise<void> }>();
   const provider: ProviderRegistration = {
     id: "keiyaku", label: "Keiyaku", description: "Akuma runtime mirror",
@@ -210,6 +211,11 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
               return attempt;
             }
             async function stopExecution(requestId: string): Promise<void> {
+              if (isReopening?.(agentId, world, target.akuId)) {
+                emit({ type: "request.failed", requestId,
+                  error: { message: "Keiyaku mirror reopen is in flight or unconfirmed. Akuma was not stopped." } });
+                return;
+              }
               stopping ??= attemptStop().finally(() => { stopping = undefined; });
               const attempt = await stopping;
               if (attempt.kind === "stopped" || attempt.kind === "closed-locally") emit({ type: "request.completed", requestId });
@@ -270,6 +276,12 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
   };
   return {
     provider,
+    hasSession(id: string, world: string, akuId: string) {
+      for (const session of sessions) {
+        if (session.agentId === id || (session.world === world && session.akuId === akuId)) return true;
+      }
+      return false;
+    },
     async refresh(input: { world: string; akuId: string }) {
       const world = await realpath(input.world);
       let woken = 0;

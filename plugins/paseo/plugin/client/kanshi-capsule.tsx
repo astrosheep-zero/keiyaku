@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   useAgent,
   useRpc,
+  useSubscription,
   useWorkspace,
   useWorkspaceLayout,
   type PluginComposerPillItemProps,
@@ -14,7 +15,8 @@ import { ComposerPill, Icon } from "@getpaseo/plugin/client/ui";
 import { fontWeights } from "@astrosheep/paseo-ui/theme";
 import {
   kanshiBoardRpc,
-  kanshiCountsRpc,
+  kanshiCountsSubscription,
+  type CountsEvent,
   type KanshiBoardData,
   type KanshiCountsData,
 } from "../shared/kanshi-rpc.js";
@@ -304,7 +306,8 @@ function SectionFilterBar({
   );
 }
 
-function KanshiPopover({ workspaceId, agentId, theme, layout, close }: PluginComposerPillPopoverProps) {
+function KanshiPopover({ workspaceId, agentId, theme, layout, close, navigation }:
+  PluginComposerPillPopoverProps & Pick<PluginWorkspacePanelProps, "navigation">) {
   const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
   const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
   const workspaceName = useWorkspace(workspaceId, (ws) => ws.title ?? ws.name);
@@ -420,6 +423,7 @@ function KanshiPopover({ workspaceId, agentId, theme, layout, close }: PluginCom
             clampTitles
             debtPreviewLimit={4}
             onShowAllDebts={() => setFilter("debts")}
+            onOpenAgent={navigation ? (agentId) => { close(); navigation.openAgent({ agentId }); } : undefined}
           />
         ) : null}
       </ScrollView>
@@ -427,18 +431,31 @@ function KanshiPopover({ workspaceId, agentId, theme, layout, close }: PluginCom
   );
 }
 
-export function KeiyakuComposerCapsule({ workspaceId, agentId, theme, layout, openPopover }: PluginComposerPillItemProps) {
-  const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
+export function KeiyakuComposerCapsule({ workspaceId, agentId, ...props }: PluginComposerPillItemProps) {
   const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
   const agentCwd = useAgent(agentId, (agent) => agent.cwd);
   const cwd = workspaceDir ?? agentCwd ?? "";
-  const fetchCounts = useRpc(kanshiCountsRpc);
-  const polled = usePolledRpc(cwd, fetchCounts, 10_000);
+  return cwd ? <CountsPill key={cwd} cwd={cwd} {...props} /> : null;
+}
 
-  const counts = polled.data;
-  const label = counts?.present ? formatCapsuleLabel(counts) : null;
-  const sealColor = counts ? capsuleToneColor(counts, p) : p.muted;
-  const filled = Boolean(counts && (counts.runningAkumas > 0 || counts.issue));
+function CountsPill({ cwd, theme, layout, openPopover }:
+  Pick<PluginComposerPillItemProps, "theme" | "layout" | "openPopover"> & { cwd: string }) {
+  const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
+  const [event, setEvent] = useState<CountsEvent>();
+  const subscription = useSubscription(kanshiCountsSubscription, { cwd }, setEvent);
+  const [previousStatus, setPreviousStatus] = useState(subscription.status);
+  if (previousStatus !== subscription.status) {
+    setPreviousStatus(subscription.status);
+    // Drop the previous handle's value. The new handle can push before ready.
+    if (previousStatus === "live") setEvent(undefined);
+  }
+  const counts = subscription.status === "live" && event && "present" in event ? event : undefined;
+  const error = subscription.status === "error" ? subscription.error.message
+    : subscription.status === "closed" ? "Kanshi subscription closed"
+    : subscription.status === "live" && event && "error" in event ? event.error : undefined;
+  const label = error !== undefined ? "!" : counts?.present ? formatCapsuleLabel(counts) : null;
+  const sealColor = error !== undefined ? p.vermilion : counts ? capsuleToneColor(counts, p) : p.muted;
+  const filled = error !== undefined || Boolean(counts && (counts.runningAkumas > 0 || counts.issue));
 
   const CapsuleIcon = useMemo(
     () =>
@@ -463,7 +480,7 @@ export function KeiyakuComposerCapsule({ workspaceId, agentId, theme, layout, op
     <ComposerPill
       icon={CapsuleIcon}
       label={label}
-      title="Keiyaku Kanshi"
+      title={error ?? counts?.issue ?? "Keiyaku Kanshi"}
       onPress={() => openPopover(KanshiPopover)}
     />
   );

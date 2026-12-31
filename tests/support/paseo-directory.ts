@@ -1,9 +1,11 @@
 import type { OwnedSubscription, PaseoAgentListResult, SubscriptionObserver } from "@getpaseo/client";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
+import { deferred } from "./process.js";
 
 type Snapshot = PaseoAgentListResult & { subscriptionId: string };
 type Options = Parameters<DaemonClient["observeAgents"]>[0];
+type DirectorySubscription = OwnedSubscription<PaseoAgentListResult> & { readonly closed: Promise<void> };
 
 /** Current owned-directory contract: reconnect replaces the snapshot and ID;
  * ready resolves once, and late listeners receive the current snapshot. */
@@ -14,7 +16,8 @@ export function directorySubscriptions(fetch: (options: Options) => Promise<Pase
     observers: Set<SubscriptionObserver<Snapshot>>;
     disposed: boolean;
   }>();
-  function observeAgents(options: Options): OwnedSubscription<PaseoAgentListResult> {
+  function observeAgents(options: Options): DirectorySubscription {
+    const closed = deferred();
     const state = { snapshot: undefined as Snapshot | undefined, observers: new Set<SubscriptionObserver<Snapshot>>(), disposed: false };
     active.add(state);
     const ready = fetch(options).then((result) => {
@@ -25,9 +28,9 @@ export function directorySubscriptions(fetch: (options: Options) => Promise<Pase
       }
       return snapshot;
     });
-    void ready.catch(() => {});
-    const subscription: OwnedSubscription<PaseoAgentListResult> = {
-      get subscriptionId() { return state.snapshot?.subscriptionId ?? null; }, ready,
+    const subscription: DirectorySubscription = {
+      get subscriptionId() { return state.snapshot?.subscriptionId ?? null; },
+      ready, closed: closed.promise,
       subscribe(observer) {
         if (state.disposed) throw new Error("Subscription released");
         state.observers.add(observer);
@@ -42,9 +45,11 @@ export function directorySubscriptions(fetch: (options: Options) => Promise<Pase
         state.observers.clear();
         state.snapshot = undefined;
         options?.signal?.removeEventListener("abort", abort);
+        closed.resolve();
       },
     };
     const abort = () => { void subscription.release(); };
+    void ready.catch(abort);
     if (options?.signal?.aborted) abort();
     else options?.signal?.addEventListener("abort", abort, { once: true });
     return subscription;

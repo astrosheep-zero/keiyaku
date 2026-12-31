@@ -632,18 +632,46 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
     default: (client: unknown) => () => void;
   };
   const zod = await import("zod");
+  const plugin = await import("@getpaseo/plugin");
+  let state: unknown[] = [], cursor = 0;
+  let subscriptionStatus = "connecting";
+  let publish!: (event: unknown) => void;
+  let openAgent: ((id: string) => void) | undefined;
   const mod = factory((name) => {
     if (name === "zod") return zod;
-    if (name === "@getpaseo/plugin") return { defineRpc: (def: unknown) => def };
-    if (name === "@getpaseo/plugin/client") return {};
+    if (name === "@getpaseo/plugin") return plugin;
+    if (name === "@getpaseo/plugin/client") return {
+      useAgent: () => null,
+      useWorkspace: () => "/workspace",
+      useWorkspaceLayout: () => ({ open() {} }),
+      useRpc: () => async () => ({}),
+      useSubscription(contract: { name: string }, input: unknown, onEvent: typeof publish) {
+        assert.equal(contract.name, "keiyaku.kanshi.counts.watch");
+        assert.deepEqual(input, { cwd: "/workspace" });
+        publish = onEvent;
+        return { status: subscriptionStatus };
+      },
+    };
     if (name === "react") return {
+      useCallback: (fn: unknown) => fn,
+      useEffect: () => {},
+      useRef: (current: unknown) => ({ current }),
       useMemo: (fn: () => unknown) => fn(),
-      useState: (initial: unknown) => [initial, () => {}],
+      useState(initial: unknown) {
+        const slot = cursor++;
+        if (!(slot in state)) state[slot] = initial;
+        return [state[slot], (next: unknown) => { state[slot] = next; }];
+      },
     };
     if (name === "react/jsx-runtime") {
-      const jsx = (_type: unknown, { children, header, text, expanded }: {
-        children?: unknown; header?: unknown; text?: unknown; expanded?: boolean;
-      }) => header === undefined ? (children ?? text) : expanded ? [header, children] : header;
+      const jsx = (type: unknown, props: { children?: unknown; header?: unknown; text?: unknown; expanded?: boolean;
+        onOpenAgent?: typeof openAgent }) => {
+        if (type === "ComposerPill") return props;
+        if (typeof type === "function" && type.name === "CountsPill") return type(props);
+        if (typeof type === "function" && type.name === "KanshiBoardView") openAgent = props.onOpenAgent;
+        const { children, header, text, expanded } = props;
+        return header === undefined ? (children ?? text) : expanded ? [header, children] : header;
+      };
       return { jsx, jsxs: jsx, Fragment: Symbol("Fragment") };
     }
     if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView" };
@@ -654,6 +682,7 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
   const track = (kind: string) => { added.push(kind); return () => { removed.push(kind); }; };
   const transformers: (typeof keiyakuToolTimelineTransformer)[] = [];
   const renderers: { Component(props: unknown): unknown }[] = [];
+  let pill!: { Component(props: unknown): { label: string; onPress(): void } | null };
   const cleanup = mod.default({
     addTimelineTransformer(contribution: typeof keiyakuToolTimelineTransformer) {
       transformers.push(contribution);
@@ -663,7 +692,10 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
       renderers.push(contribution);
       return track("renderer");
     },
-    addComposerPillItem: () => track("pill"),
+    addComposerPillItem(contribution: typeof pill) {
+      pill = contribution;
+      return track("pill");
+    },
     addWorkspacePanel: () => track("panel"),
     addCommandCenterItem: () => track("command"),
   });
@@ -674,6 +706,41 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
     item, theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: false }, defaultExpanded: true,
   });
   assert.match(JSON.stringify(expanded), /"Prompt".*Summarize.*"Answer".*\*\*All green\.\*\*/u);
+  const props = { theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: true } };
+  let popover!: (props: unknown) => void;
+  state = [];
+  const render = (status: string) => {
+    cursor = 0;
+    subscriptionStatus = status;
+    return pill.Component({ ...props, openPopover: (component: typeof popover) => { popover = component; } });
+  };
+  const counts = (runningAkumas: number) => ({ present: true, contracts: 0, runningAkumas, debts: 0 });
+  assert.equal(render("connecting"), null);
+  publish(counts(2));
+  assert.equal(render("connecting"), null);
+  const capsule = render("live");
+  assert.equal(capsule?.label, "2 live", "an event may arrive before ready");
+  capsule.onPress();
+  assert.equal(render("closed")?.label, "!");
+  assert.equal(render("connecting"), null);
+  assert.equal(render("live"), null, "the replacement handle is ready but has no observation yet");
+  publish(counts(3));
+  assert.equal(render("live")?.label, "3 live");
+  assert.equal(render("closed")?.label, "!");
+  publish(counts(4));
+  assert.equal(render("connecting"), null);
+  assert.equal(render("live")?.label, "4 live", "an event batched with reconnection survives until ready");
+  publish({ error: "unreadable" });
+  assert.equal(render("live")?.label, "!");
+  const actions: string[] = [];
+  for (const navigation of [undefined, { openAgent: ({ agentId }: { agentId: string }) => actions.push(agentId) }]) {
+    cursor = 0;
+    state = [{ present: true }, null, false, "/workspace"];
+    popover({ ...props, navigation, close: () => actions.push("close") });
+    assert.equal(typeof openAgent, navigation ? "function" : "undefined");
+    openAgent?.("child");
+  }
+  assert.deepEqual(actions, ["close", "child"]);
   cleanup();
   assert.deepEqual(removed.sort(), added);
 });

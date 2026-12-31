@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -11,6 +12,9 @@ import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/e
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import type { AgentEvent } from "../src/akuma/provider.js";
 import { soulFixture } from "./support/akuma-fixtures.js";
+import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
+import { createCountsHub, readKanshiCounts } from "../plugins/paseo/plugin/server/kanshi.js";
+import type { CountsEvent } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import { historySchema, tellSchema, type History } from "../plugins/paseo/plugin/server/keiyaku.js";
 import type { AkumaTellResult } from "../src/index.js";
 import { createMirror } from "../plugins/paseo/plugin/server/mirror.js";
@@ -190,6 +194,21 @@ export class Akuma {
   }
 }
 export const Akumas = { of: (_world) => ({ akuma: (aku) => new Akuma(aku) }) };
+export const Repo = { async at() {
+  if ((await control()).failure === "repo") throw new Error("repo failed");
+  throw Object.assign(new Error("no repository"), { code: "no-git-world" });
+} };
+export const World = {
+  async locate(cwd) {
+    if ((await control()).failure === "locate") throw new Error("locate failed");
+    return cwd;
+  },
+  async established() {
+    if ((await control()).failure === "established") throw new Error("established failed");
+    return true;
+  },
+};
+export const Kanshi = { of: () => ({ counts: async () => ({ contracts: 0, akuma: 3, debts: 0 }) }) };
 `;
 
 async function fakeTransport(t: TestContext, options: Readonly<{ timeoutMs?: number }> = {}) {
@@ -214,6 +233,115 @@ async function fakeTransport(t: TestContext, options: Readonly<{ timeoutMs?: num
   t.after(async () => { await transport.close(); await rm(directory, { recursive: true, force: true }); });
   return { transport, set, entry, tellStarted: observed.tellStarted.promise, streams: observed.streams };
 }
+
+test("Kanshi keeps missing workspaces subscribed and reports discovery failures until recovery", async t => {
+  const { entry, set } = await fakeTransport(t);
+  const root = dirname(entry);
+  const previous = process.env.PATH;
+  await symlink(entry, join(root, "keiyaku"));
+  process.env.PATH = root;
+  t.after(() => { if (previous === undefined) delete process.env.PATH; else process.env.PATH = previous; });
+  const cwd = join(root, "workspace");
+  const absent = { present: false, contracts: 0, runningAkumas: 0, debts: 0 };
+  assert.deepEqual(await readKanshiCounts(join(entry, "not-a-directory")), absent);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const hub = createCountsHub();
+  t.after(() => hub.close());
+  const events: CountsEvent[] = [];
+  await hub.subscribe({ cwd }, { signal: t.signal, async push(event) { events.push(event); } });
+  await waitForCondition("missing workspace observed", () => events.length > 0);
+  assert.deepEqual(events.shift(), absent);
+  const next = async () => {
+    t.mock.timers.tick(10_000);
+    await waitForCondition("next subscription count", () => events.length > 0);
+    return events.shift();
+  };
+  await symlink(cwd, cwd);
+  const unreadable = await next();
+  assert.ok(unreadable && "error" in unreadable);
+  assert.match(unreadable.error, /ELOOP/u);
+  await rm(cwd);
+  await mkdir(cwd);
+  for (const failure of ["repo", "locate", "established"]) {
+    await set({ failure });
+    assert.deepEqual(await next(), { error: `${failure} failed` });
+  }
+  await set({});
+  assert.deepEqual(await next(), { present: true, contracts: 0, runningAkumas: 3, debts: 0 });
+});
+
+test("count subscriptions keep lexical parents distinct from physical symlink parents", async t => {
+  const root = await realpath(temporaryDirectory(t, "paseo-count-parent-"));
+  const a = join(root, "a"), b = join(root, "b");
+  await mkdir(a);
+  await mkdir(join(b, "sub"), { recursive: true });
+  await symlink(join(b, "sub"), join(a, "link"));
+  const reads: string[] = [];
+  const hub = createCountsHub(async cwd => {
+    reads.push(cwd);
+    return { present: true, contracts: 0, runningAkumas: cwd === a ? 1 : 2, debts: 0 };
+  });
+  t.after(() => hub.close());
+  const left: CountsEvent[] = [], right: CountsEvent[] = [];
+  await hub.subscribe({ cwd: a }, { signal: t.signal, async push(event) { left.push(event); } });
+  await waitForCondition("first physical workspace", () => left.length > 0);
+  await hub.subscribe({ cwd: `${a}/link/..` }, { signal: t.signal, async push(event) { right.push(event); } });
+  await waitForCondition("second physical workspace", () => right.length > 0);
+  assert.deepEqual(reads, [a, b]);
+  assert.deepEqual(left, [{ present: true, contracts: 0, runningAkumas: 1, debts: 0 }]);
+  assert.deepEqual(right, [{ present: true, contracts: 0, runningAkumas: 2, debts: 0 }]);
+});
+
+test("restored workspaces share one count read and one timer across path aliases", async t => {
+  for (const recovery of ["early", "poll", "subscribe", "merge"]) await t.test(recovery, async t => {
+    const root = await realpath(temporaryDirectory(t, "paseo-count-alias-"));
+    await symlink(root, join(root, "alias"));
+    const raw = join(root, "alias", "workspace");
+    const canonical = join(root, "workspace");
+    const gate = deferred();
+    const reads: string[] = [];
+    const timers = new Set<() => void>();
+    t.mock.method(globalThis, "setInterval", (tick: () => void) => {
+      // The initial lookup already saw ENOENT. Restore before the first poll.
+      if (recovery === "early" && !timers.size) mkdirSync(canonical);
+      timers.add(tick);
+      return tick;
+    });
+    t.mock.method(globalThis, "clearInterval", (tick: () => void) => { timers.delete(tick); });
+    const hub = createCountsHub(async cwd => {
+      reads.push(cwd);
+      await gate.promise;
+      return { present: true, contracts: 0, runningAkumas: 1, debts: 0 };
+    });
+    t.after(() => hub.close());
+    const a: CountsEvent[] = [], b: CountsEvent[] = [];
+    const subscribe = (cwd: string, events: CountsEvent[]) =>
+      hub.subscribe({ cwd }, { signal: t.signal, async push(event) { events.push(event); } });
+    const releaseA = await subscribe(raw, a);
+    if (recovery !== "early") {
+      await waitForCondition("initial absence", () => a.length > 0 || reads.length > 0);
+      assert.deepEqual(a.shift(), { present: false, contracts: 0, runningAkumas: 0, debts: 0 });
+      assert.deepEqual(reads, []);
+      await mkdir(canonical);
+    }
+    const originalTick = [...timers][0]!;
+    if (recovery === "poll") originalTick();
+    if (recovery === "early" || recovery === "poll")
+      await waitForCondition("restored read started", () => reads.length > 0);
+    const releaseB = await subscribe(recovery === "subscribe" ? raw : canonical, b);
+    if (recovery === "merge") originalTick();
+    await waitForCondition("one active producer", () => timers.size === 1 && reads.length > 0, { budgetMs: 2000 });
+    assert.deepEqual(reads, [canonical]);
+    gate.resolve();
+    await waitForCondition("both subscribers received the same read", () => a.length === 1 && b.length === 1);
+    assert.deepEqual(a, b);
+    assert.deepEqual(b[0], { present: true, contracts: 0, runningAkumas: 1, debts: 0 });
+    releaseB();
+    assert.equal(timers.size, 1);
+    releaseA();
+    assert.equal(timers.size, 0);
+  });
+});
 
 test("PATH discovery retries failed loads, names incompatible versions, and caches success", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "paseo-sdk-load-"));
@@ -453,22 +581,23 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
 
   const registrations: string[] = [];
   const hooks: string[] = [];
-  const handlers: number[] = [];
+  const handlers: string[] = [];
   const providers: ProviderRegistration[] = [];
   let cleanup: (() => Promise<void>) | undefined;
   let connection: ProviderConnection | undefined;
   t.after(async () => { await connection?.close(); await cleanup?.(); });
   cleanup = (await setup({
     registerProvider(provider: ProviderRegistration) { registrations.push(provider.id); providers.push(provider); },
-    handle() { handlers.push(1); },
+    handle(contract: { name: string }) { handlers.push(contract.name); },
+    addHook(name: string) { hooks.push(name); return () => {}; },
     registerSettings() { throw new Error("the bridge registers no settings"); },
     registerUsageSource() { throw new Error("the bridge registers no usage source"); },
     before(name: string) { hooks.push(`before:${name}`); return () => {}; },
     on(name: string) { hooks.push(`on:${name}`); return () => {}; },
   })) as (() => Promise<void>) | undefined;
   assert.deepEqual(registrations, ["keiyaku"]);
-  assert.deepEqual(hooks, ["before:agent.create", "before:agent.session_open", "on:agent.archived", "on:agent.closed"]);
-  assert.equal(handlers.length, 4, "the compiled entry keeps its mirror and kanshi RPC handlers");
+  assert.deepEqual(hooks, ["agent.open.before", "agent.create.before", "before:agent.create", "before:agent.session_open", "on:agent.archived", "on:agent.closed"]);
+  assert.deepEqual(handlers, ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"]);
   assert.equal(typeof cleanup, "function");
   assert.equal(providers.length, 1);
 

@@ -54,6 +54,10 @@ decision layer.
   arguments, identity, or success from partial or unreadable capture. Neither
   host completion nor successful placement cancels a warning or proves another
   outcome.
+- **Shared demand.** Paseo views of the same canonical workspace share fresh
+  count observations while subscribed. Polling ends with the last observer.
+  A failed observation never stands for a witnessed zero or preserves a
+  previous success as current.
 
 ## Contract And Selection
 
@@ -110,7 +114,8 @@ An optional execution mirror (such as the Paseo bridge; see
 `plugins/paseo/README.md` for operational details) observes through public SDK
 APIs over an authenticated local owner connection, never falling back to an
 external listener. Mirror attachment and runtime refresh are opportunity-driven
-at Turn start, Turn outcome, and Body end (never at birth or public reads), with
+at Turn start, explicit progress report, Turn outcome, and Body end (never at
+birth or public reads), with
 no persistent index, repair store, or background retry daemon:
 
 - **Canonical identity only.** Mirrors and parents match only persisted
@@ -118,12 +123,27 @@ no persistent index, repair store, or background retry daemon:
   session identity for external callers), never titles, cwds, aliases, fork
   ancestry, or opaque resume handles. Incomplete, ambiguous, cyclic, or deep
   ancestry refuses attachment without blocking independent runtime refresh.
+  A shared directory can identify a candidate for navigation. Only the
+  requesting caller's current view can establish access to that mirror.
+  A caller-requested reopen retains the caller's visibility and write
+  restrictions even when the activation owns the host operation.
 - **Lifecycle independence.** Existing mirrors (including detached or archived
   entries) prevent duplication and are never reparented or executed by
   attachment. Closing or archiving a host session releases only observation and
-  never stops the underlying Akuma. Active-work recovery (`akuma.turn-started`)
-  may unarchive and reload a unique existing archived mirror so live observation
-  resumes; terminal outcome and body-end refreshes still skip archived mirrors.
+  never stops the underlying Akuma. Only Turn start may request reopening
+  a known archived mirror. Refresh skips known running or initializing
+  sessions. An interrupt racing a mirror reopen is refused for the full
+  lifetime of the host operation, even if the requester stops waiting.
+  Without a definitive host reply, the activation refuses further reopens
+  and host interrupts for that mirror for the rest of its lifetime to
+  protect the underlying Akuma.
+- **Activation recovery.** The host activation shares a complete directory
+  across callers when the host grants that lifetime. Once the provider is
+  available, one bounded pass may reopen a unique, unarchived, closed mirror
+  with independently witnessed open work and no local session. The pass may
+  briefly observe mirrors retiring from the previous activation for closure.
+  It never creates mirrors or searches other Worlds. Closing the activation
+  cancels unfinished recovery.
 - **Aliases stay presentation.** Observers never use aliases for identity,
   routing, or execution authority; they read from narrow World-bound Alias
   observations rather than bounded rosters or composite reports. Mirror titles

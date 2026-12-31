@@ -5,7 +5,7 @@ import { z } from "zod";
 import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
 import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
-import { readBornLife, rosterListRow } from "./akuma-observe.js";
+import { readCoordinateLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
 import { CURRENT_TURN_TAIL_LIMIT, readSoul } from "./heart/index.js";
 import {
@@ -201,19 +201,18 @@ async function observeRows(
   rows: readonly KnownAkuma[],
   selection: LifecycleSelection | undefined,
   expectBorn = false,
-): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number; failure?: unknown }>> {
+): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number }>> {
   const loaded = await boundedMap(rows, async ({ id, paths }) => {
     try {
-      return { row: await rosterListRow(paths, id) };
-    } catch (error) {
-      return { error };
+      return await rosterListRow(paths, id);
+    } catch {
+      return undefined;
     }
   });
-  const readable = loaded.flatMap((item) => (item.row === undefined ? [] : [item.row]));
   const selected: AkumaRosterRow[] = [];
-  let skipped = loaded.length - readable.length;
-  for (const row of readable) {
-    if (expectBorn && row.kind === "unborn") {
+  let skipped = 0;
+  for (const row of loaded) {
+    if (!row || (expectBorn && row.kind === "unborn")) {
       skipped += 1;
       continue;
     }
@@ -221,19 +220,26 @@ async function observeRows(
     if (selection === undefined ? state !== "settled" : selection === "all" || state === selection) selected.push(row);
   }
   selected.sort(compareRows);
-  const failed = loaded.find((item) => item.row === undefined);
-  return {
-    rows: selected,
-    skipped,
-    ...(failed === undefined ? {} : { failure: failed.error }),
-  };
+  return { rows: selected, skipped };
 }
 
 /** Exact running count requires every recognized coordinate to be readable. */
 export async function countRunningAkuma(path: WorldRoot): Promise<number> {
-  const observed = await observeRows((await knownAkuma(path)).rows, "all");
-  if (observed.skipped > 0) throw new Error("Cannot classify every recognized Akuma", { cause: observed.failure });
-  return observed.rows.filter((row) => row.life === "running").length;
+  const { rows } = await knownAkuma(path);
+  const observations = await boundedMap(rows, async ({ id, paths }) => {
+    try {
+      return await readCoordinateLife(paths, id);
+    } catch (error) {
+      return { error };
+    }
+  });
+  let running = 0;
+  for (const observed of observations) {
+    if (typeof observed !== "string")
+      throw new Error("Cannot classify every recognized Akuma", { cause: observed.error });
+    if (observed === "running") running++;
+  }
+  return running;
 }
 
 /** Readable running subset of the same frozen caller tree used by listing. */
@@ -245,7 +251,7 @@ export async function countCallerRunningAkuma(path: WorldRoot, caller: AkumaCall
     known.rows.filter(({ id }) => members.has(id)),
     async ({ id, paths }) => {
       try {
-        return (await readBornLife(paths, id)) === "running" ? 1 : 0;
+        return (await readCoordinateLife(paths, id)) === "running" ? 1 : 0;
       } catch {
         // Failed life does not erase the already proven Soul edge for descendants.
         return 0;

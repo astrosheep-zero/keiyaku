@@ -96,7 +96,6 @@ import {
   HeldAkumaLeash,
   isHeartAbsent,
   probeLeash,
-  type HeartRead,
   readSealFromLeash,
   recordPendingTell,
   withHeartTransaction,
@@ -364,37 +363,26 @@ export type WaitFacts = LifeSnapshot &
     activityDiagnostic: string | undefined;
   }>;
 
-function lifeSnapshot(heart: DatabaseSync): LifeSnapshot {
+function lifecycle(heart: DatabaseSync) {
   return {
     soul: soulFact(heart),
     latestBody: latestBodyFact(heart),
-    latestSession: latestSessionFact(heart),
     latestKill: latestKillFact(heart),
+  };
+}
+
+function lifeSnapshot(heart: DatabaseSync): LifeSnapshot {
+  return {
+    ...lifecycle(heart),
+    latestSession: latestSessionFact(heart),
     hasPendingTell: hasPendingTell(heart),
     lastActivityAt: readLastActivityAt(heart),
   };
 }
 
 /** Lifecycle probes do not load narration, Tell bodies, or delivery histories. */
-export async function readLifeSnapshot(
-  paths: AkumaPaths,
-  signal?: AbortSignal,
-  read: HeartRead = (body, signal) => withReadOnlyHeart(paths, body, signal),
-): Promise<LifeSnapshot> {
-  try {
-    return await read(lifeSnapshot, signal);
-  } catch (error) {
-    if (isHeartAbsent(error))
-      return {
-        soul: null,
-        latestBody: null,
-        latestSession: null,
-        latestKill: null,
-        hasPendingTell: false,
-        lastActivityAt: null,
-      };
-    throw error;
-  }
+export function readLifeSnapshot(paths: AkumaPaths) {
+  return withReadOnlyHeart(paths, lifecycle);
 }
 
 export type InterruptTellAdmission =
@@ -848,9 +836,7 @@ export function createBodyHeartReader(paths: AkumaPaths) {
 
 export function readRosterSnapshot(paths: AkumaPaths) {
   return withReadOnlyHeart(paths, (heart) => ({
-    soul: soulFact(heart),
-    latestBody: latestBodyFact(heart),
-    latestKill: latestKillFact(heart),
+    ...lifecycle(heart),
     lastActivityAt: readLastActivityAt(heart),
     pending: pendingTellCount(heart),
     surveillants: observeSurveillance(heart),
@@ -860,9 +846,7 @@ export function readRosterSnapshot(paths: AkumaPaths) {
 export async function readRetirementSnapshot(paths: AkumaPaths) {
   try {
     return await withReadOnlyHeart(paths, (heart) => ({
-      soul: soulFact(heart),
-      latestBody: latestBodyFact(heart),
-      latestKill: latestKillFact(heart),
+      ...lifecycle(heart),
       hasPendingTell: hasPendingTell(heart),
       retirementActivityAt: lastRetirementActivityAt(heart),
     }));
@@ -877,11 +861,9 @@ export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promis
     return await withReadOnlyHeart(
       paths,
       (heart) => ({
-        soul: soulFact(heart),
-        latestBody: latestBodyFact(heart),
+        ...lifecycle(heart),
         latestSession: latestSessionFact(heart),
         pending: pendingTellFacts(heart),
-        latestKill: latestKillFact(heart),
         stop: stopFact(heart),
         pause: pauseFact(heart),
       }),

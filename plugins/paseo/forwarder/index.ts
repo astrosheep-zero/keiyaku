@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { createLeanHostClient, parseHostTarget } from "@getpaseo/client/node/lean";
 import { resolvePaseoHome, waitForDaemonReady } from "@getpaseo/server/daemon-files";
 import { z } from "zod";
-import type { KeiyakuPlugin } from "@astrosheep/keiyaku/plugin";
+import type { KeiyakuPlugin, PluginSignal } from "@astrosheep/keiyaku/plugin";
 import { Akumas, World } from "@astrosheep/keiyaku";
 
 const refreshRpc = { name: "refresh", output: z.object({ woken: z.number().int().nonnegative() }) };
@@ -107,15 +107,17 @@ export function createForwarder(openClient: (signal: AbortSignal) => Promise<Cli
     manifest: { id: "paseo", apiVersion: 1 },
     async activate(context) {
       const world = await realpath(context.world);
-      let client: Promise<Client> | undefined;
+      type Connection = { client?: Promise<Client> };
+      const body: Connection = {};
       const hint = async (
+        connection: Connection,
         rpc: typeof refreshRpc | typeof attachRpc,
         input: { world: string; akuId: string; unarchive?: boolean },
         cancellation?: AbortSignal,
       ) => {
         const signal = AbortSignal.any([AbortSignal.timeout(1500), ...(cancellation ? [cancellation] : [])]);
         signal.throwIfAborted();
-        const pending = client ??= openClient(signal);
+        const pending = connection.client ??= openClient(signal);
         let abort!: () => void;
         try {
           return await Promise.race([
@@ -130,7 +132,7 @@ export function createForwarder(openClient: (signal: AbortSignal) => Promise<Cli
             }),
           ]);
         } catch (error) {
-          if (client === pending) client = undefined;
+          if (connection.client === pending) delete connection.client;
           void pending.then((connected) => connected.close()).catch(() => {});
           // The host owns the single diagnostic and non-authoritative silence.
           throw error;
@@ -141,23 +143,31 @@ export function createForwarder(openClient: (signal: AbortSignal) => Promise<Cli
         try { await backfillMirrorTitles(world, akumaId, signal, openClient); }
         catch (error) { console.warn(`Keiyaku mirror title synchronization failed: ${error instanceof Error ? error.message : String(error)}`); }
       };
-      const refresh = async (event: { akumaId: string }, unarchive: boolean, cancellation?: AbortSignal) => {
-        try { await hint(attachRpc, { world, akuId: event.akumaId }, cancellation); }
-        finally {
-          try { await hint(refreshRpc, { world, akuId: event.akumaId, ...(unarchive ? { unarchive: true } : {}) }, cancellation); }
-          finally { await syncTitles(event.akumaId, cancellation); }
+      const refresh = async (event: PluginSignal, cancellation?: AbortSignal) => {
+        // Reports can come from a short-lived process that never sees Body end.
+        const report = event.kind === "akuma.reported";
+        const connection: Connection = report ? {} : body;
+        const target = { world, akuId: event.akumaId };
+        try {
+          try { await hint(connection, attachRpc, target, cancellation); }
+          finally {
+            const input = report || event.kind === "akuma.turn-started" ? { ...target, unarchive: !report } : target;
+            await hint(connection, refreshRpc, input, cancellation);
+          }
+        } finally {
+          if (!report) await syncTitles(event.akumaId, cancellation);
+          if (report || event.kind === "akuma.body-ended") {
+            const previous = connection.client;
+            delete connection.client;
+            await previous?.then((connected) => connected.close()).catch(() => {});
+          }
         }
       };
       return { signals: {
-        "akuma.turn-started": (event, cancellation) => refresh(event, true, cancellation),
-        "akuma.turn-outcome": (event, cancellation) => refresh(event, false, cancellation),
-        async "akuma.body-ended"(event, cancellation) {
-          try { await refresh(event, false, cancellation); }
-          finally {
-            const previous = client; client = undefined;
-            await previous?.then((connected) => connected.close()).catch(() => {});
-          }
-        },
+        "akuma.turn-started": refresh,
+        "akuma.reported": refresh,
+        "akuma.turn-outcome": refresh,
+        "akuma.body-ended": refresh,
       } };
     },
   };

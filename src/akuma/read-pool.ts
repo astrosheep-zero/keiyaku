@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 export const PAGE_POOL_SIZE = 16;
 
 export async function boundedMap<Value, Result>(
@@ -5,14 +7,10 @@ export async function boundedMap<Value, Result>(
   mapper: (value: Value) => Promise<Result>,
 ): Promise<readonly Result[]> {
   const results: Result[] = [];
-  let index = 0;
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const selected = index++;
-      if (selected >= values.length) return;
-      results[selected] = await mapper(values[selected]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(PAGE_POOL_SIZE, values.length) }, worker));
+  for (let start = 0; start < values.length; start += PAGE_POOL_SIZE) {
+    // Synchronous SQLite work can otherwise starve IPC even across awaits.
+    if (start > 0) await setImmediate();
+    results.push(...(await Promise.all(values.slice(start, start + PAGE_POOL_SIZE).map(mapper))));
+  }
   return results;
 }

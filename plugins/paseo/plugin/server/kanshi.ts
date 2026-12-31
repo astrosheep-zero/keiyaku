@@ -1,5 +1,8 @@
 import { realpath } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type {
+  CountsEvent,
   KanshiAkumaRowData,
   KanshiBoardData,
   KanshiContractRowData,
@@ -8,6 +11,7 @@ import type {
   KanshiGateData,
 } from "../shared/kanshi-rpc.js";
 import { loadInstalledKeiyakuSdk, type KeiyakuSdk } from "./sdk.js";
+import { raceAbort } from "./transport.js";
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -336,48 +340,56 @@ function projectDebtRow(row: Record<string, unknown>): KanshiDebtRowData {
   };
 }
 
-async function resolveScope(sdk: KeiyakuSdk, cwd: string): Promise<{ world: string | null; repo: unknown | undefined } | null> {
-  if (!sdk.Kanshi || !sdk.World || !sdk.Repo) return null;
-  let realCwd: string;
+async function resolveCwd(cwd: string): Promise<string | null> {
   try {
-    realCwd = await realpath(cwd);
-  } catch {
-    return null;
+    return await realpath(cwd);
+  } catch (error) {
+    const code = asRecord(error)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
   }
+}
+
+async function resolveScope(sdk: KeiyakuSdk, realCwd: string | null): Promise<{ world: string | null; repo: unknown | undefined } | null> {
+  if (!realCwd || !sdk.Kanshi || !sdk.World || !sdk.Repo) return null;
   let repo: { readonly root: string; readonly cwd: string } | undefined;
   try {
     repo = await sdk.Repo.at(realCwd);
-  } catch {
-    repo = undefined;
+  } catch (error) {
+    if (asRecord(error)?.code !== "no-git-world") throw error;
   }
-  let world: string | null = null;
-  try {
-    const located = await sdk.World.locate(repo ? { cwd: realCwd, repositoryRoot: repo.root } : realCwd);
-    if (located !== null && (await sdk.World.established(located))) {
-      world = located;
-    }
-  } catch {
-    world = null;
-  }
+  const located = await sdk.World.locate(repo ? { cwd: realCwd, repositoryRoot: repo.root } : realCwd);
+  const world = located !== null && await sdk.World.established(located) ? located : null;
   if (world === null && repo === undefined) return null;
   return { world, repo };
 }
 
+const absentCounts = (): KanshiCountsData => ({ present: false, contracts: 0, runningAkumas: 0, debts: 0 });
+
 export async function readKanshiCounts(cwd: string): Promise<KanshiCountsData> {
+  const realCwd = await resolveCwd(cwd);
+  return realCwd === null ? absentCounts() : readResolvedCounts(realCwd);
+}
+
+async function readResolvedCounts(realCwd: string): Promise<KanshiCountsData> {
   const sdk = await loadInstalledKeiyakuSdk();
-  const scope = await resolveScope(sdk, cwd);
-  if (!scope || !sdk.Kanshi) {
-    return { present: false, contracts: 0, runningAkumas: 0, debts: 0 };
-  }
+  const scope = await resolveScope(sdk, realCwd);
+  if (!scope || !sdk.Kanshi) return absentCounts();
   const counts = await sdk.Kanshi.of(scope).counts();
-  const contracts = asNumber(counts.contracts) ?? 0;
-  const runningAkumas = asNumber(counts.akuma) ?? 0;
-  const debts = asNumber(counts.debts) ?? 0;
+  const unavailable: NonNullable<KanshiCountsData["unavailable"]> = [];
   const issues: string[] = [];
-  for (const [label, value] of [["contracts", counts.contracts], ["akuma", counts.akuma], ["debts", counts.debts]] as const) {
+  function count(field: typeof unavailable[number], value: unknown) {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+    unavailable.push(field);
     const rec = asRecord(value);
-    if (rec?.kind === "failed") issues.push(`${label}: ${asString(asRecord(rec.failure)?.message) ?? asString(rec.diagnostic) ?? "unavailable"}`);
+    if (rec?.kind !== "absent") {
+      issues.push(`${field}: ${asString(asRecord(rec?.failure)?.message) ?? asString(rec?.diagnostic) ?? "unavailable"}`);
+    }
+    return 0;
   }
+  const contracts = count("contracts", counts.contracts);
+  const runningAkumas = count("runningAkumas", counts.akuma);
+  const debts = count("debts", counts.debts);
   const hasWorld = scope.world !== null;
   const hasAny = hasWorld || contracts > 0 || runningAkumas > 0 || debts > 0 || issues.length > 0;
   return {
@@ -385,18 +397,131 @@ export async function readKanshiCounts(cwd: string): Promise<KanshiCountsData> {
     contracts,
     runningAkumas,
     debts,
+    ...(unavailable.length ? { unavailable } : {}),
     ...(issues.length > 0 ? { issue: issues.join(" · ") } : {}),
+  };
+}
+
+type Subscriber = Pick<PluginSubscriptionContext<CountsEvent>, "push" | "signal">;
+
+export function createCountsHub(read = readResolvedCounts) {
+  type Listener = { producer: Producer; send(event: CountsEvent): void };
+  type Producer = {
+    cwd: string;
+    resolved: boolean;
+    listeners: Set<Listener>;
+    timer: ReturnType<typeof setInterval> | undefined;
+    reading: boolean;
+  };
+  const canonical = new Map<string, Producer>();
+  const pending = new Map<string, Producer>();
+  const lifetime = new AbortController();
+  const registry = (producer: Producer) => producer.resolved ? canonical : pending;
+  const owns = (producer: Producer) => registry(producer).get(producer.cwd) === producer;
+
+  // Only move a pending spelling or a producer that rechecked its own path.
+  // An unrelated subscriber's lexical spelling cannot move a physical owner.
+  function promote(producer: Producer, realCwd: string): Producer {
+    registry(producer).delete(producer.cwd);
+    const owner = canonical.get(realCwd);
+    if (owner) {
+      clearInterval(producer.timer);
+      for (const listener of producer.listeners) {
+        listener.producer = owner;
+        owner.listeners.add(listener);
+      }
+      producer.listeners.clear();
+      return owner;
+    }
+    producer.cwd = realCwd;
+    producer.resolved = true;
+    canonical.set(realCwd, producer);
+    return producer;
+  }
+
+  async function poll(producer: Producer) {
+    if (!producer.listeners.size) return;
+    producer.timer ??= setInterval(() => void poll(producer), 10_000);
+    if (producer.reading) return;
+    producer.reading = true;
+    const { cwd, resolved, listeners } = producer;
+    let event: CountsEvent | undefined;
+    try {
+      const realCwd = await resolveCwd(cwd);
+      if (!owns(producer) || !listeners.size) return;
+      // A subscriber can already have promoted us while realpath was pending.
+      if (!resolved && producer.resolved && realCwd !== producer.cwd) return;
+      if (realCwd === null) {
+        event = absentCounts();
+      } else {
+        if (!producer.resolved || realCwd !== producer.cwd) {
+          const owner = promote(producer, realCwd);
+          if (owner !== producer) {
+            void poll(owner);
+            return;
+          }
+        }
+        event = await read(realCwd);
+      }
+    } catch (error) {
+      event = { error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      producer.reading = false;
+      // Last release detaches the old audience even if a read cannot cancel.
+      if (owns(producer)) {
+        if (!producer.listeners.size) registry(producer).delete(producer.cwd);
+        else if (!event || listeners !== producer.listeners) void poll(producer);
+        else for (const listener of listeners) listener.send(event);
+      }
+    }
+  }
+
+  return {
+    async subscribe(input: { cwd: string }, context: Subscriber) {
+      const signal = AbortSignal.any([context.signal, lifetime.signal]);
+      signal.throwIfAborted();
+      const raw = isAbsolute(input.cwd) ? input.cwd : resolve(input.cwd);
+      // A failed initial lookup stays subscribed. The poll reports the error.
+      const realCwd = await resolveCwd(input.cwd).catch(() => undefined);
+      signal.throwIfAborted();
+      let producer = pending.get(raw);
+      const resolved = typeof realCwd === "string";
+      if (resolved) producer = producer ? promote(producer, realCwd) : canonical.get(realCwd);
+      if (!producer) {
+        producer = { cwd: realCwd ?? raw, resolved, listeners: new Set(), timer: undefined, reading: false };
+        registry(producer).set(producer.cwd, producer);
+      }
+      const listener: Listener = {
+        producer,
+        send(event) { void context.push(event).catch(release); },
+      };
+      function release() {
+        signal.removeEventListener("abort", release);
+        const active = listener.producer;
+        if (!active.listeners.delete(listener) || active.listeners.size) return;
+        clearInterval(active.timer);
+        active.timer = undefined;
+        if (active.reading) active.listeners = new Set();
+        else registry(active).delete(active.cwd);
+      }
+      signal.addEventListener("abort", release, { once: true });
+      producer.listeners.add(listener);
+      void poll(producer);
+      return release;
+    },
+    close() { lifetime.abort(); },
   };
 }
 
 export async function readKanshiBoard(
   cwd: string,
-  peekMirror?: (world: string, akuId: string) => string | undefined,
+  peekMirror?: (world: string, akuId: string) => Promise<string | undefined>,
+  visible?: (agentId: string, world: string, akuId: string) => Promise<boolean>,
 ): Promise<KanshiBoardData> {
   const observedAt = new Date().toISOString();
   const emptySection = { status: "absent" as const, warnings: [] as string[], rows: [] };
   const sdk = await loadInstalledKeiyakuSdk();
-  const scope = await resolveScope(sdk, cwd);
+  const scope = await resolveScope(sdk, await resolveCwd(cwd));
   if (!scope || !sdk.Kanshi) {
     return {
       present: false,
@@ -413,11 +538,26 @@ export async function readKanshiBoard(
   const akumaRowsRaw = akumaMeta.status === "ok" && Array.isArray(akumaSection?.rows)
     ? akumaSection.rows.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined)
     : [];
-  const akumaRows = akumaRowsRaw.map((row) => {
+  const akumaRows: KanshiAkumaRowData[] = [];
+  const { world } = scope;
+  // Navigation is optional. Bound the whole enrichment, including callers
+  // whose client cannot cancel an exact-ID refresh.
+  const signal = AbortSignal.timeout(1500);
+  async function project(row: Record<string, unknown>) {
     const id = asString(row.id);
-    const mirrorId = id && scope.world && peekMirror ? peekMirror(scope.world, id) : undefined;
+    let mirrorId: string | undefined;
+    if (id && world && peekMirror && visible && !signal.aborted) {
+      mirrorId = await raceAbort(signal, async () => {
+        const agentId = await peekMirror(world, id);
+        signal.throwIfAborted();
+        return agentId && await visible(agentId, world, id) ? agentId : undefined;
+      }).catch(() => undefined);
+    }
     return projectAkumaRow(row, reportObservedAt, mirrorId);
-  });
+  }
+  for (let i = 0; i < akumaRowsRaw.length; i += 4) {
+    akumaRows.push(...await Promise.all(akumaRowsRaw.slice(i, i + 4).map(project)));
+  }
   const akumaLifeById = new Map(akumaRows.map((row) => [row.id, row.life]));
 
   const contractSection = asRecord(report.contracts);

@@ -26,10 +26,16 @@ blocking Keiyaku.
 All Paseo graphical surfaces read structured data directly from Keiyaku's public
 SDK and structured plugin RPCs (never regex-scraping rendered CLI text):
 
-- **Composer capsule & mobile popover (`addComposerPillItem`)**: polls
-  structured Kanshi counts for the active workspace and opens a compact
-  filterable Kanshi board popover (`All` / `Contracts` / `Akuma` / `Debts`) on
-  narrow viewports or when the panel is closed.
+- **Composer capsule & mobile popover**. Tabs subscribe to
+  `keiyaku.kanshi.counts.watch`. Each canonical workspace directory shares
+  one 10-second poll and at most one SDK read at a time. The last disconnect
+  stops polling. New subscribers receive a fresh observation with no TTL
+  cache. The counts RPC retains its numeric fields. Fields listed in
+  `unavailable` have no observed value, even when the placeholder is zero.
+  The capsule marks failures with `!` and hides old counts during reconnect.
+  Polling continues when a workspace temporarily disappears. The popover
+  links to a unique unarchived mirror when the host supplies navigation
+  (0.23.2+) and the caller can fetch that exact mirror.
 - **Live Kanshi workspace panel (`useWorkspaceLayout`)**: renders the full
   World board from the same structured `readKanshiBoard` RPC, keeping full
   titles, delivery and gate checklists, non-zero diff stats, live/faulted
@@ -50,9 +56,29 @@ Akuma parent declaration wins; multiple conflicting native IDs refuse as
 ambiguous; `KEIYAKU_EXTERNAL_CALLER` remains the fallback when no native ID is
 present.
 
-Attachment and recovery share one activation-owned in-memory directory index
-covering archived and background entries (four-second local deadline, max
-ancestry depth 32; forwarder RPC hops bounded to 1.5s):
+Attachment and recovery share a complete in-memory directory including archived
+and background agents. On Paseo 0.23.2+ the activation's `server.paseo`
+maintains the directory and runs authorized reloads so the interrupt guard
+survives RPC timeout and caller disposal. Creation and mirror visibility
+checks use `context.paseo`. Caller-requested reloads require `workspace.write`
+when the host provides account permissions.
+On 0.22.x the caller client supplies both the directory and reloads. Board and counts
+reads never attach, reopen or repair mirrors.
+
+- **Plugin reload**. After the host publishes the `keiyaku` provider, one
+  recovery pass checks up to four mirrors concurrently for up to 30 seconds.
+  On 0.22.x the first mirror RPC or Keiyaku creation/open hook starts the
+  pass. The same directory stream watches non-local running or initializing
+  mirrors for up to five seconds while the old provider retires. Each agent
+  gets at most one attempt. Recovery requires a unique, closed, unarchived
+  mirror with a canonical identity, an open Turn witnessed by the SDK and
+  no local session. It never creates mirrors. Plugin shutdown cancels
+  the pass.
+- **Forwarding**. Turn start, explicit reports (`akuma.reported`), Turn
+  outcome and Body end each attempt attachment and refresh (1.5 seconds
+  per RPC, four seconds per host operation, ancestry depth 32). Reports
+  skip title backfill and close their own connection. Body signals share
+  a connection until Body end. Attaching a child never reopens its parent.
 
 - **Akuma parents** match persisted canonical World and AkuId; missing Akuma
   parents are repaired recursively from frozen birth callers.
@@ -65,8 +91,15 @@ ancestry depth 32; forwarder RPC hops bounded to 1.5s):
   opens, a one-shot directory subscription awaits host registration and
   reannounces only a still-open Turn. On refresh without a local session,
   `akuma.turn-started` may unarchive and `agent.reload()` a unique archived
-  mirror to resume live observation; terminal outcome and body-end refreshes
-  skip archived mirrors. `session.can_stop_runtime` answers false for open
+  mirror to resume live observation. All other signals skip known archived
+  mirrors. Paseo's `reload()` unarchives unconditionally. A manual archive
+  racing the start of reload can still be undone by Paseo.
+  Refresh skips running and initializing sessions. A session that opens
+  during reload refuses interrupts until the host confirms success or
+  rejection, even after a refresh timeout. Without a definitive host reply,
+  the plugin refuses interrupts and further reloads for that mirror for the
+  rest of the activation, so a late interrupt cannot stop the Akuma.
+  `session.can_stop_runtime` answers false for open
   mirrors; host close/archive releases observation only and never kills the
   Akuma.
 

@@ -49,6 +49,28 @@ test("three execution events share ensure-and-refresh; Body end retires the runt
   ]);
 });
 
+test("a report attaches and refreshes without unarchiving, scanning titles or retaining a socket", async t => {
+  const ctx = await context(t);
+  const calls: unknown[][] = [];
+  let opened = 0, closed = 0, lists = 0;
+  const { signals } = await createForwarder(async () => {
+    opened++;
+    return {
+      async invokePluginRpc(...args) { calls.push(args); return args[1] === "attach" ? { attached: true } : { woken: 1 }; },
+      async fetchAgents() { lists++; return emptyDirectory(); },
+      async updateAgent() {}, async close() { closed++; },
+    };
+  }).activate(ctx);
+  await signals?.["akuma.reported"]?.({ ...started, kind: "akuma.reported", bodySequence: 1,
+    reportSequence: 2, text: "working", at: "2026-10-01T00:00:00.000Z" });
+  const world = await realpath(ctx.world);
+  assert.deepEqual(calls, [
+    ["keiyaku-paseo", "attach", { world, akuId: started.akumaId }],
+    ["keiyaku-paseo", "refresh", { world, akuId: started.akumaId, unarchive: false }],
+  ]);
+  assert.deepEqual([opened, closed, lists], [1, 1, 0]);
+});
+
 test("caller cancellation bounds attach and releases the runtime client", async t => {
   const ctx = await context(t);
   const cancellation = new AbortController();
