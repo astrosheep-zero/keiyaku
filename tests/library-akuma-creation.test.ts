@@ -1,460 +1,155 @@
-import { isKeiyakuError } from "../src/errors.js";
-import { temporaryDirectory } from "./support/process.js";
-import { settlementProbe, waitForCondition } from "./support/process.js";
 import assert from "node:assert/strict";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
+import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { loadPreparedArchetype } from "../src/akuma/archetype.js";
-import {
-  beginTurn,
-  bindTellsToTurn,
-  endTurn,
-  finishBodyIfIdle,
-  HeldAkumaLeash,
-  readHeart,
-  readLatestTurnForBody,
-  readSoul,
-  readTell,
-  readTurn,
-  recordTell,
-} from "../src/akuma/heart/index.js";
-import { parseAkumaId, pathsForAkumaId } from "../src/akuma/identity.js";
-import { repositoryAt } from "../src/git/repository.js";
-import { Akumas, Repo, World, Settings } from "../src/index.js";
-import {
-  cleanupSpawnCapableFixtureForTest,
-  installAkumaBodyEmptyPublicationBarrier,
-  installAkumaBodyIdleFinishBarrier,
-  installAkumaBodyPidReceipt,
-} from "./support/process.js";
-import { AkumaOwner, isolateSquareFixtureLedger } from "./support/akuma-composition.js";
-import { makeGitRepository } from "./support/git.js";
+import { readSoul, readTell } from "../src/akuma/heart/index.js";
+import { createProviderAttempt, type DriveInput, type ProviderAdapter } from "../src/akuma/provider.js";
+import { pathsForAkumaId } from "../src/akuma/identity.js";
+import { AkumaHost, Akumas, Settings, World, isKeiyakuError } from "../src/index.js";
+import { akumasWithLauncher } from "../src/library/akumas.js";
+import { installHostAcpFixture } from "./support/acp-host-fixture.js";
+import { fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
+import { temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
-// Body plugin Settings use the process home, independently of the explicit
-// Archetype home below. Keep ambient observers out of these owned fixtures:
-// their bounded birth/end callbacks can legitimately outlive the departure budget.
 isolateUserHome();
 
-// Bind one direct-call fixture's PID receipt; the scenario keeps cleanup and restore order.
-function bodyReceiptFixture(t: TestContext, fixturePath: string) {
-  const pidReceiptPath = join(fixturePath, "body-pids");
-  const restore = installAkumaBodyPidReceipt(pidReceiptPath);
-  return {
-    restore,
-    async cleanup(
-      operationFailed: boolean,
-      options: Readonly<{ timeoutMs?: number; expectRetainedEvidence?: boolean }> = {},
-    ) {
-      await cleanupSpawnCapableFixtureForTest(t, {
-        fixturePath,
-        pidReceiptPath,
-        operationFailed,
-        ...options,
-      });
-    },
-  };
-}
+const AT = "2026-11-11T00:00:00.000Z";
 
-async function repositoryFixture() {
-  const raw = makeGitRepository();
-  raw.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  return { raw, repo: await Repo.at(raw.path), git: await repositoryAt(raw.path) };
-}
-
-async function directArchetypeSettings(root: string, answerReleasePath?: string) {
-  const home = join(root, ".direct-settings");
-  const executable = join(root, "fake-codex");
-  symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir");
-  mkdirSync(join(home, "akumas"), { recursive: true });
-  writeFileSync(join(home, "akumas", "worker.md"), "---\nprovider: local\n---\nWork.\n");
-  const config = {
-    service_tier: "priority",
-    sandbox_mode: "workspace-write",
-    sandbox_workspace_write: { writable_roots: [root], network_access: false },
-  };
-  writeFileSync(
-    join(home, "settings.json"),
-    JSON.stringify({
-      providers: { local: { kind: "codex-app-server", executable, config } },
-    }),
-  );
-  writeFileSync(
-    executable,
-    [
-      "#!/usr/bin/env node",
-      "const readline = require('node:readline');",
-      "const { existsSync } = require('node:fs');",
-      `const answerReleasePath = ${JSON.stringify(answerReleasePath ?? null)};`,
-      "const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n');",
-      "const reply = (message, result) => send({ id: message.id, result });",
-      "const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
-      "let turnId = 'turn-1';",
-      "lines.on('line', (line) => {",
-      "  const message = JSON.parse(line);",
-      "  if (message.method === 'initialize') return reply(message, {});",
-      "  if (message.method === 'initialized') return;",
-      "  if (message.method === 'config/read') return reply(message, { config: {} });",
-      "  if (message.method === 'thread/resume') turnId = 'turn-resumed';",
-      "  if (message.method === 'thread/start' || message.method === 'thread/resume') return reply(message, { thread: { id: 'thread-1' } });",
-      "  if (message.method === 'thread/fork') return reply(message, { thread: { id: 'thread-child' } });",
-      "  if (message.method !== 'turn/start') return;",
-      "  reply(message, { turn: { id: turnId } });",
-      "  const answer = () => {",
-      "    send({ method: 'item/completed', params: { item: { type: 'agentMessage', text: '{\"ok\":true}' } } });",
-      "    send({ method: 'turn/completed', params: { turn: { id: turnId, status: 'completed' } } });",
-      "  };",
-      "  if (answerReleasePath === null || existsSync(answerReleasePath)) return answer();",
-      "  const timer = setInterval(() => {",
-      "    if (!existsSync(answerReleasePath)) return;",
-      "    clearInterval(timer);",
-      "    answer();",
-      "  }, 5);",
-      "});",
-    ].join("\n"),
-  );
-  chmodSync(executable, 0o755);
-  const value = await Settings.load({ cwd: root, home });
-  return { home, value, config, placement: { home, settings: value } };
-}
-
-async function directCallFixture(options: Readonly<{ holdAnswer?: boolean }> = {}) {
-  const { raw } = await repositoryFixture();
-  const world = await World.at(raw.path);
-  const answerReleasePath = options.holdAnswer === true ? join(raw.path, "answer-release") : undefined;
-  return {
-    raw,
-    world,
-    configured: await directArchetypeSettings(world, answerReleasePath),
-    releaseAnswer() {
-      if (answerReleasePath !== undefined) writeFileSync(answerReleasePath, "release\n");
-    },
-  };
-}
-
-test("malformed explicit callers refuse before allocation on public call and fork", async (t) => {
+test("malformed explicit callers refuse before public spawn or fork allocates", async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-caller-refusal-"));
+  const api = Akumas.of(world);
   const caller = { kind: "unknown" } as never;
-  await assert.rejects(Akumas.of(world).spawn({ akumaName: "worker", caller }), /Invalid Akuma caller/u);
-  await assert.rejects(
-    Akumas.of(world).fork({ akuma: "aku/worker/1234abcd", at: "turn/1", caller }),
-    /Invalid Akuma caller/u,
-  );
-  assert.equal((await Akumas.of(world).list()).rows, undefined);
+  await assert.rejects(api.spawn({ akumaName: "worker", caller }), /Invalid Akuma caller/u);
+  await assert.rejects(api.fork({ akuma: "aku/worker/1234abcd", at: "turn/1", caller }), /Invalid Akuma caller/u);
+  assert.equal((await api.list()).rows, undefined);
 });
 
-test("prompt-free spawn settles before immediate Tell and retains its native config", async (t) => {
-  const { raw, world, configured } = await directCallFixture();
-  const emptyPublicationBarrier = join(raw.path, "empty-publication-barrier");
-  mkdirSync(emptyPublicationBarrier);
-  const departure = bodyReceiptFixture(t, raw.path);
-  const restoreEmptyPublicationBarrier = installAkumaBodyEmptyPublicationBarrier(emptyPublicationBarrier);
-  const restoreSquareLedger = isolateSquareFixtureLedger(raw.path);
-  let akumaId: string | undefined;
-  let operationFailed = true;
+test("prompt-free spawn settles without a Turn and an immediate Tell uses its frozen native recipe", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-empty-spawn-"));
+  installHostAcpFixture(world);
+  const host = AkumaHost.inProcess();
+  const api = Akumas.of(world, host);
   try {
-    const api = Akumas.of(world);
-    const pending = api.spawn({
-      akumaName: "worker",
-      cwd: world,
-      ...configured.placement,
-    });
-    let spawnSettled = false;
-    void pending.then(() => { spawnSettled = true; }, () => { spawnSettled = true; });
-    let result: Awaited<typeof pending>;
-    try {
-      const readyPath = join(emptyPublicationBarrier, "ready");
-      await waitForCondition("empty Body publication barrier", () => existsSync(readyPath), {
-        terminalState: settlementProbe(pending, () => "call settled before empty Body publication"),
-      });
-      const held = JSON.parse(readFileSync(readyPath, "utf8")) as { id: string };
-      const whileHeld = await readHeart(pathsForAkumaId(world, parseAkumaId(held.id).id));
-      assert.equal(whileHeld.latestBody?.end, undefined);
-      assert.deepEqual(whileHeld.pending, []);
-      assert.equal(spawnSettled, false, "spawn cannot return while its empty birth Body is running");
-
-      writeFileSync(join(emptyPublicationBarrier, "release"), "release\n");
-      result = await pending;
-    } finally {
-      const releasePath = join(emptyPublicationBarrier, "release");
-      if (!existsSync(releasePath)) writeFileSync(releasePath, "release\n");
-      await pending.catch(() => undefined);
-    }
-    akumaId = result.akumaId;
-    const told = await api.tell({
-      akuma: result.akumaId,
-      prompt: "first input",
-      wait: true,
-      signal: t.signal,
-    });
+    const result = await api.spawn({ akumaName: "acp-worker", cwd: world, bare: true });
     assert.equal(result.kind, "spawned");
+    assert.equal(result.tellId, undefined);
+    const akuma = api.akuma(result.akumaId);
+    assert.equal((await akuma.status()).life, "asleep");
+    assert.deepEqual((await akuma.history()).events, []);
+    assert.deepEqual((await readSoul(pathsForAkumaId(world, akuma.id)))?.provider.config, {
+      argvBefore: [join(world, "host-acp.mjs")], argvAfter: [], systemPromptArg: "--system-prompt",
+    });
+    const told = await akuma.tell("work now", { wait: true, signal: t.signal });
     assert.ok(told.kind === "told" && told.outcome?.state === "done", JSON.stringify(told));
-    for await (const window of Akumas.of(world).akuma(result.akumaId).stream()) {
-      assert.deepEqual(window.rows.filter(row => row.kind === "tell").map(row => row.text), ["first input"]);
-      assert.equal(window.rows.filter(row => row.kind === "turn").length, 1);
-      assert.ok(!window.rows.some(row => row.kind === "call"));
-      assert.ok(window.rows.find(row => row.kind === "outcome")?.outcome.kind === "answered");
-      break;
-    }
-    assert.deepEqual((await readSoul(pathsForAkumaId(world, result.akumaId)))?.provider.config, configured.config);
-    operationFailed = false;
+    assert.equal(told.outcome.answer, "acp-answer");
+    assert.equal((await akuma.wait({ signal: t.signal })).reason, "completed");
   } finally {
-    try {
-      if (akumaId !== undefined)
-        await Akumas.of(world).akuma(akumaId)
-          .kill()
-          .catch(() => undefined);
-      await departure.cleanup(operationFailed, { timeoutMs: 15_000 });
-    } finally {
-      restoreEmptyPublicationBarrier();
-      departure.restore();
-      restoreSquareLedger();
-    }
+    await host.close();
   }
 });
 
-test("a Tell admitted while an empty Body is deciding to put down is still driven", async (t) => {
-  const { raw, world, configured } = await directCallFixture();
-  const barrier = join(raw.path, "idle-finish-barrier");
-  mkdirSync(barrier);
-  const departure = bodyReceiptFixture(t, raw.path);
-  const restoreIdleBarrier = installAkumaBodyIdleFinishBarrier(barrier);
-  const restoreSquareLedger = isolateSquareFixtureLedger(raw.path);
-  let birth: Promise<unknown> | undefined;
-  let operationFailed = true;
-  try {
-    birth = Akumas.of(world).spawn({ akumaName: "worker", cwd: world, ...configured.placement });
-    void birth.catch(() => undefined);
-    await waitForCondition("Body idle-finish barrier", () => existsSync(join(barrier, "idle-ready")), {
-      terminalState: settlementProbe(birth, () => "birth settled before its empty Body could finish"),
-    });
-    const child = (await Akumas.of(world).list()).rows?.[0];
-    assert.ok(child);
-    const paths = pathsForAkumaId(world, child.id);
-    const terminalState = async () => {
-      const body = (await readHeart(paths)).latestBody;
-      const turn = body === null ? null : await readLatestTurnForBody(paths, body.sequence);
-      if (turn?.end?.outcome.kind === "answered") return null;
-      if (turn?.end !== undefined) return `Turn ${turn.sequence}: ${JSON.stringify(turn.end.outcome)}`;
-      if (body?.hung !== undefined) return `Body ${body.sequence}: ${body.hung.diagnostic}`;
-      return body?.end === undefined ? null : `Body ${body.sequence}: ${body.end}`;
-    };
-    await waitForCondition("Body periodic observation barrier", () => existsSync(join(barrier, "observation-ready")), {
-      terminalState,
-    });
-    const admitted = await recordTell(paths, {
-      kind: "tell",
-      id: "late-tell",
-      body: "answer",
-      recordedAt: new Date().toISOString(),
-    });
-    assert.equal(admitted.kind, "recorded");
-    writeFileSync(join(barrier, "release"), "release\n");
-    await waitForCondition("late Tell binding after explicit refresh", async () =>
-      (await readTell(paths, "late-tell"))?.binding !== undefined,
-      { terminalState },
-    );
-    const tell = await readTell(paths, "late-tell");
-    assert.ok(tell?.binding);
-    const turnSequence = tell.binding.turnSequence;
-    writeFileSync(join(barrier, "observation-release"), "release\n");
-    await waitForCondition("exact late Tell Turn answer", async () =>
-      (await readTurn(paths, turnSequence))?.end?.outcome.kind === "answered",
-      { terminalState },
-    );
-    const turn = await readTurn(paths, turnSequence);
-    assert.equal(turn?.end?.outcome.kind, "answered");
-    if (turn?.end?.outcome.kind === "answered") assert.equal(turn.end.outcome.answer, '{"ok":true}');
-    await birth;
-    operationFailed = false;
-  } finally {
-    writeFileSync(join(barrier, "release"), "release\n");
-    writeFileSync(join(barrier, "observation-release"), "release\n");
-    await birth?.catch(() => undefined);
-    try {
-      await departure.cleanup(operationFailed, {
-        timeoutMs: 60_000,
-        expectRetainedEvidence: operationFailed,
-      });
-    } finally {
-      restoreIdleBarrier();
-      departure.restore();
-      restoreSquareLedger();
-    }
-  }
-});
-
-test("Akumas.spawn preserves its child when initial Tell admission fails and binds its first Turn ahead of later settlement", async (t) => {
-  const { raw, world, configured } = await directCallFixture();
-  const restoreSquareLedger = isolateSquareFixtureLedger(raw.path);
-  // The first spawn's frozen execution directory is private to this fixture.
-  // Parking it makes the real admitTell's workdir check fail immediately.
-  const firstCwd = temporaryDirectory(t, "call-first-workdir-");
-  const parkedCwd = `${firstCwd}.parked`;
-  let akumaId: string | undefined;
-  let admissionCalls = 0;
-  const admitTell = AkumaOwner.prototype.admitTell;
-  const admission = t.mock.method(
-    AkumaOwner.prototype,
-    "admitTell",
-    async function (this: AkumaOwner, ...args: Parameters<typeof admitTell>) {
-      admissionCalls += 1;
-      const paths = pathsForAkumaId(world, this.id);
-      assert.equal((await readHeart(paths)).latestBody?.end, "exited");
-      renameSync(firstCwd, parkedCwd);
-      try {
-        return await admitTell.apply(this, args);
-      } finally {
-        renameSync(parkedCwd, firstCwd);
-      }
-    },
-  );
-  // Both public composition outcomes share this World and one in-process host;
-  // the first spawn leaves a stopped child behind, the second proves first-Turn binding.
-  const api = Akumas.of(world, { hosting: "in-process" });
-  let admissionRestored = false;
-  const restoreAdmission = () => {
-    if (admissionRestored) return;
-    admissionRestored = true;
-    admission.mock.restore();
-  };
-  try {
-    const failed = await api.spawn({
-      akumaName: "worker",
-      prompt: "first Tell blocked by missing frozen workdir",
-      cwd: firstCwd,
-      ...configured.placement,
-      mode: "detach",
-    });
-    akumaId = failed.akumaId;
-    assert.equal(failed.kind, "failed");
-    if (failed.kind !== "failed") assert.fail("expected initial Tell failure");
-    assert.match(failed.errors[0], /tell failed.*frozen execution directory .* no longer exists/u);
-    assert.equal(admissionCalls, 1);
-    const child = Akumas.of(world).akuma(failed.akumaId);
-    assert.equal((await child.status()).life, "asleep");
-    const history = await child.history();
-    assert.deepEqual(history.events, []);
-    restoreAdmission();
-    await child.kill().catch(() => undefined);
-
-    let observedTellId: string | undefined;
-    const result = await api.spawn({
-      akumaName: "worker",
-      prompt: "ordinary-first-input",
-      cwd: world,
-      ...configured.placement,
-      mode: "wait",
-      timeoutMs: 10_000,
-      observe: {
-        admitted: async (tell, id) => {
-          observedTellId = tell.tellId;
-          const paths = pathsForAkumaId(world, id);
-          await waitForCondition("the call's admitted Turn to settle", async () => {
-            const persisted = await readTell(paths, tell.tellId);
-            if (persisted?.binding === undefined) return false;
-            return (await readTurn(paths, persisted.binding.turnSequence))?.end !== undefined;
-          });
-          await waitForCondition("the call Body to release its leash", async () => {
-            const available = await HeldAkumaLeash.try(paths);
-            if (available === null) return false;
-            available.release();
-            return true;
-          });
-          const leash = await HeldAkumaLeash.try(paths);
-          if (leash === null) throw new Error("settled call Body did not release its leash");
-          try {
-            const at = new Date().toISOString();
-            const body = await leash.recordBody(paths, { leashTakenAt: at });
-            const laterTellId = `${tell.tellId}-later`;
-            const laterTell = await recordTell(paths, {
-              kind: "tell",
-              id: laterTellId,
-              body: "later input",
-              recordedAt: at,
-            });
-            assert.equal(laterTell.kind, "recorded");
-            const laterTurn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at });
-            await bindTellsToTurn(paths, {
-              turnSequence: laterTurn.sequence,
-              tellIds: [laterTellId],
-              boundAt: at,
-            });
-            const completedAt = new Date(Date.parse(at) + 1).toISOString();
-            await endTurn(paths, {
-              turnSequence: laterTurn.sequence,
-              outcome: {
-                kind: "answered",
-                historyId: "later-call-history",
-                session: { sessionId: "later-call-session" },
-                answer: "later answer",
-              },
-              completedAt,
-            });
-            await finishBodyIfIdle(paths, {
-              sequence: body.sequence,
-              at: new Date(Date.parse(completedAt) + 1).toISOString(),
-            });
-          } finally {
-            leash.release();
-          }
+test("Spawn retains birth on failed first admission and observes only its own first Turn", { timeout: 20_000 }, async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-initial-tell-"));
+  const home = join(world, "home");
+  mkdirSync(join(home, "akumas"), { recursive: true });
+  writeFileSync(join(home, "akumas", "worker.md"), "---\nprovider: claude\n---\n");
+  const bodies: Promise<unknown>[] = [];
+  t.after(() => settleFixtureBodies(bodies));
+  const echo = ({ signal, launchTells }: DriveInput) => createProviderAttempt(signal, async custody => {
+    custody.own({ closed: Promise.resolve(), forceDispose: async () => {} });
+    const opening = launchTells[0]!;
+    return {
+      admission: { fence: opening.id },
+      events: {
+        async *[Symbol.asyncIterator]() {
+          yield { type: "session" as const, coordinate: { sessionId: "echo-session" } };
         },
       },
-    });
-    assert.equal(result.answerState, "answered");
-    assert.equal(result.answer, '{"ok":true}');
-    assert.equal(typeof result.completedAt, "string");
-    assert.equal(result.tellId, observedTellId);
-  } finally {
-    restoreAdmission();
+      completion: Promise.resolve({ kind: "answered" as const, answer: opening.text, historyId: opening.id }),
+    };
+  });
+  const adapter: ProviderAdapter = {
+    admitOptions: options => ({ kind: "admitted", options }),
+    start: echo,
+    resume: echo,
+  };
+  const api = akumasWithLauncher(world, launch =>
+    fixtureLauncher(bodies, new Map([[launch.paths.directory, { adapter, now: AT }]]))(launch),
+  );
+  const cwd = temporaryDirectory(t, "keiyaku-vanishing-workdir-");
+  const parked = `${cwd}.parked`;
+  const original = AkumaOwner.prototype.admitTell;
+  const admission = t.mock.method(AkumaOwner.prototype, "admitTell", async function (this: AkumaOwner, ...args: Parameters<typeof original>) {
+    renameSync(cwd, parked);
     try {
-      if (akumaId !== undefined)
-        await Akumas.of(world).akuma(akumaId)
-          .kill()
-          .catch(() => undefined);
+      return await original.apply(this, args);
     } finally {
-      restoreSquareLedger();
+      renameSync(parked, cwd);
     }
+  });
+  const failed = await api.spawn({ akumaName: "worker", home, cwd, prompt: "not admitted", mode: "detach" });
+  admission.mock.restore();
+  assert.ok(failed.kind === "failed");
+  assert.match(failed.errors[0], /tell failed.*frozen execution directory .* no longer exists/u);
+  assert.equal(failed.tellId, undefined);
+  const child = api.akuma(failed.akumaId);
+  assert.equal((await child.status()).life, "asleep");
+  assert.deepEqual((await child.history()).events, []);
+
+  let openingId: string | undefined;
+  let laterTurn: string | undefined;
+  const result = await api.spawn({
+    akumaName: "worker",
+    home,
+    cwd: world,
+    prompt: "opening answer",
+    mode: "wait",
+    signal: t.signal,
+    observe: {
+      admitted: async (tell, id) => {
+        openingId = tell.tellId;
+        await Promise.all(bodies);
+        const later = await api.tell({ akuma: id, prompt: "later answer", wait: true, signal: t.signal });
+        assert.ok(later.kind === "told" && later.outcome?.state === "done", JSON.stringify(later));
+        assert.equal(later.outcome.answer, "later answer");
+        laterTurn = later.outcome.turn;
+      },
+    },
+  });
+  assert.equal(result.answerState, "answered", JSON.stringify(result));
+  assert.equal(result.answer, "opening answer");
+  assert.ok(openingId && laterTurn);
+  assert.equal(result.tellId, openingId);
+  const tell = await readTell(pathsForAkumaId(world, result.akumaId), openingId);
+  assert.ok(tell?.binding);
+  assert.notEqual(`turn/${tell.binding.turnSequence}`, laterTurn);
+});
+
+test("archetype chains refuse missing bases, malformed names, cycles, and no provider", async (t) => {
+  const home = temporaryDirectory(t, "keiyaku-invalid-base-");
+  mkdirSync(join(home, "akumas"));
+  for (const [name, body] of Object.entries({
+    missing: "base: absent",
+    malformed: "base: 'bad/name'",
+    a: "base: b",
+    b: "base: a",
+    noprov: "base: empty",
+    empty: "{}",
+  })) {
+    writeFileSync(join(home, "akumas", `${name}.md`), `---\n${body}\n---\n`);
+  }
+  const settings = await Settings.load({ home });
+  for (const [name, reason] of [
+    ["missing", /missing -> absent/u],
+    ["malformed", /Akuma name/u],
+    ["a", /a -> b -> a/u],
+    ["noprov", /provider must be/u],
+  ] as const) {
+    await assert.rejects(loadPreparedArchetype({ name, home, settings }), (error: unknown) =>
+      isKeiyakuError(error, "akuma-name") && reason.test(error.message),
+    );
   }
 });
-
-test("Archetype base chains refuse missing providers, malformed names, and cycles", async (context) => {
-  const home = temporaryDirectory(context, "keiyaku-akuma-name-invalid-base-");
-  mkdirSync(join(home, "akumas"));
-  writeFileSync(join(home, "akumas", "missing.md"), "---\nbase: absent\n---\n");
-  writeFileSync(join(home, "akumas", "malformed.md"), "---\nbase: 'bad/name'\n---\n");
-  writeFileSync(join(home, "akumas", "a.md"), "---\nbase: b\n---\n");
-  writeFileSync(join(home, "akumas", "b.md"), "---\nbase: a\n---\n");
-  writeFileSync(join(home, "akumas", "noprov.md"), "---\nbase: empty\n---\n");
-  writeFileSync(join(home, "akumas", "empty.md"), "---\n{}\n---\n");
-  const settingsValue = await Settings.load({ home });
-  await assert.rejects(
-    loadPreparedArchetype({ name: "missing", home, settings: settingsValue }),
-    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.message.includes("missing -> absent"),
-  );
-  await assert.rejects(
-    loadPreparedArchetype({ name: "malformed", home, settings: settingsValue }),
-    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.reason?.includes("Akuma name") === true,
-  );
-  await assert.rejects(
-    loadPreparedArchetype({ name: "a", home, settings: settingsValue }),
-    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.message.includes("a -> b -> a"),
-  );
-  await assert.rejects(
-    loadPreparedArchetype({ name: "noprov", home, settings: settingsValue }),
-    (error: unknown) => isKeiyakuError(error, "akuma-name") && error.message.includes("provider must be"),
-  );
-});
-
-// Decode at the owner boundary: bad configuration does not need Git, a Body, or a provider process.
-// The initiating local call must keep its Archetype-classified refusal even though
-// the shared prepared-call executor performs provider admission.

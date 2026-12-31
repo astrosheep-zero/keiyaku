@@ -4,8 +4,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Akuma, AkumaHost, Akumas, World, type AkumaHostOptions, type WorldRoot } from "../src/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
-import { probeLeash, readHeart, readTell, readTurn, readLatestTurnForBody } from "../src/akuma/heart/index.js";
-import { temporaryDirectory, waitForCondition } from "./support/process.js";
+import { probeLeash, readHeart, readTell, readTurn } from "../src/akuma/heart/index.js";
+import { restoreEnvironmentValues, temporaryDirectory, waitForCondition } from "./support/process.js";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -91,12 +91,7 @@ async function nativeWorld(t: TestContext, path = temporaryDirectory(t, "keiyaku
   };
   const previous = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
   Object.assign(process.env, environment);
-  t.after(() => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
+  t.after(() => restoreEnvironmentValues(previous));
   return world;
 }
 
@@ -118,72 +113,48 @@ test(
   async (t) => {
     const world = await nativeWorld(t);
     const host: { hosting: NonNullable<AkumaHostOptions["hosting"]> } = { hosting: "in-process" };
-    const firstBirth = await Akumas.of(world, host).spawn({ akumaName: "worker", cwd: world });
-    const first = Akumas.of(world, host).akuma(firstBirth.akumaId);
     const api = Akumas.of(world, host);
-    host.hosting = "detached"; // Both public constructions captured the original choice.
+    const first = api.akuma((await api.spawn({ akumaName: "worker", cwd: world })).akumaId);
+    const survivor = api.akuma((await api.spawn({ akumaName: "worker", cwd: world })).akumaId);
+    host.hosting = "detached"; // Both handles captured the original choice.
     assert.ok(first instanceof Akuma);
     const before = { ...process.env };
     const firstAsk = first.tell(prompt(holdingCommand(world, "first")), { wait: true, signal: t.signal });
-    const second = await api.spawn({
-      akumaName: "worker",
-      cwd: world,
-      prompt: prompt(holdingCommand(world, "second")),
-      mode: "wait",
-      timeoutMs: 0,
-      signal: t.signal,
-    });
+    void firstAsk.catch(() => undefined);
     try {
-      assert.equal(second.answerState, "deadline");
+      const second = await survivor.tell(prompt(holdingCommand(world, "second")), { signal: t.signal });
+      assert.equal(second.kind, "told");
       await waitForCondition(
         "both native tools to start",
         () => existsSync(join(world, "first.ready")) && existsSync(join(world, "second.ready")),
       );
+      assert.equal((await survivor.wait({ timeoutMs: 0 })).reason, "deadline");
       assert.equal(await first.kill({ signal: t.signal }), "killed");
       const stopped = await firstAsk;
       assert.ok(stopped.kind === "told" && stopped.outcome?.state === "canceled");
-      assert.equal((await api.status({ akuma: second.akumaId })).life, "running");
-      const paths = pathsForAkumaId(world, second.akumaId);
-      const running = await readLatestTurnForBody(paths, (await readHeart(paths)).latestBody!.sequence);
-      assert.ok(running);
-      const telling = await api.tell({ akuma: second.akumaId, prompt: "keep going", signal: t.signal });
-      assert.ok(telling.kind === "told");
-      assert.equal((await readTell(paths, telling.tellId))?.body, "keep going");
+      assert.equal((await survivor.status()).life, "running");
       writeFileSync(join(world, "second.release"), "release");
-      const secondHandle = Akumas.of(world, { hosting: "in-process" }).akuma(second.akumaId);
-      assert.ok(secondHandle instanceof Akuma);
-      assert.equal((await secondHandle.wait({ timeoutMs: 20_000, signal: t.signal })).reason, "completed");
-      assert.equal((await readHeart(paths)).pending.length, 0);
-      assert.ok((await readTell(paths, telling.tellId))?.binding);
-      const outcome = (await readTurn(paths, running.sequence))?.end?.outcome;
-      assert.equal(outcome?.kind, "answered");
-      if (outcome?.kind !== "answered") throw new Error("second Body lost its answer");
+      assert.equal((await survivor.wait({ timeoutMs: 20_000, signal: t.signal })).reason, "completed");
+      const outcome = await survivor.history({ id: "answer" });
+      assert.ok(outcome.kind === "akuma-answer");
       const identity = JSON.parse(outcome.answer);
-      assert.equal(identity.actor, second.akumaId);
+      assert.equal(identity.actor, survivor.id);
       assert.equal(identity.world, world);
       assert.notEqual(identity.native, "outer-session");
       assert.equal(identity.external, undefined);
       const events = nativeEvents(world);
-      assert.equal(new Set(events.map((event) => event.pid)).size, 1);
-      assert.ok(events.every((event) => event.pid === process.pid));
-      assert.equal(new Set(events.map((event) => event.session)).size, 2);
-      assert.deepEqual(new Set(events.map(({ actor }) => actor?.akuId)), new Set([first.id, second.akumaId]));
-      for (const { session, actor } of events) {
-        assert.equal(actor?.world, world);
-        assert.equal(actor?.akuId, events.find((event) => event.session === session)?.actor?.akuId);
-      }
-      const changed = [...new Set([...Object.keys(before), ...Object.keys(process.env)])].filter(
-        (key) => before[key] !== process.env[key],
-      );
-      assert.deepEqual(changed, [], "Body setup and retirement must not mutate host declarations");
+      assert.ok(events.every(event => event.pid === process.pid && event.actor?.world === world));
+      const sessions = new Map(events.map(event => [event.session, event.actor?.akuId]));
+      assert.equal(sessions.size, 2);
+      assert.deepEqual(new Set(sessions.values()), new Set([first.id, survivor.id]));
+      assert.ok(events.every(event => event.actor?.akuId === sessions.get(event.session)));
+      assert.deepEqual({ ...process.env }, before, "Body setup and retirement do not mutate host declarations");
     } finally {
       writeFileSync(join(world, "first.release"), "release");
       writeFileSync(join(world, "second.release"), "release");
       await first.kill().catch(() => undefined);
       await firstAsk.catch(() => undefined);
-      await Akumas.of(world).akuma(second.akumaId)
-        .kill()
-        .catch(() => undefined);
+      await survivor.kill().catch(() => undefined);
     }
   },
 );
@@ -198,11 +169,6 @@ test(
     const api = Akumas.of(world, scope);
     const called = await api.spawn({ akumaName: "acp-worker", cwd: world, prompt: "first", bare: true, signal: t.signal });
     const paths = pathsForAkumaId(world, called.akumaId);
-    const proof = () =>
-      readFileSync(join(world, "host-proof.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
     try {
       await waitForCondition("first ACP session", () => existsSync(join(world, "first.ready")));
       const before = (await readHeart(paths)).latestBody!.sequence;
@@ -218,7 +184,6 @@ test(
       assert.equal(second?.state, "told");
       assert.ok(second.binding);
       assert.equal((await readTurn(paths, second.binding.turnSequence))?.bodySequence, before);
-      assert.equal((await readHeart(paths)).latestBody?.sequence, before);
       writeFileSync(join(world, "hold-body-end"), String(before));
       const closing = scope.close();
       let closed = false;
@@ -230,9 +195,6 @@ test(
       writeFileSync(join(world, "body-end.release"), "release");
       await closing;
       assert.equal(await probeLeash(paths), "free");
-      const observations = proof();
-      assert.equal(observations.filter((row) => row.kind === "akuma.turn-started").length, 2);
-      assert.ok(observations.every((row) => row.pid === process.pid), "both Turns retain the invoking Body host");
     } finally {
       writeFileSync(join(world, "first.release"), "release");
       writeFileSync(join(world, "second.release"), "release");

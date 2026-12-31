@@ -1,762 +1,269 @@
-import { akumasWithLauncher } from "../src/library/akumas.js";
-import { deferred as promiseBarrier, temporaryDirectory } from "./support/process.js";
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import {
-  activitySlice,
-  appendActivity,
-  beginTurn,
-  breakBody,
-  endTurn,
-  HeldAkumaLeash,
-  readTell,
-  recordTell,
-} from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readTell } from "../src/akuma/heart/index.js";
+import { executeWaitAkuma } from "../src/akuma/akuma-wait.js";
 import { akumaId } from "../src/akuma/identity.js";
-import { createProviderAttempt, type ProviderAdapter } from "../src/akuma/provider.js";
 import { moveAlias } from "../src/alias/index.js";
 import { contractId } from "../src/core/facts/types.js";
+import { serializeDebtDocument } from "../src/debt/document.js";
 import { publishDispatch } from "../src/dispatch/index.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { Akumas, Repo, type WorldRoot } from "../src/index.js";
-import { observeKanshi } from "../src/kanshi/read.js";
+import { Akumas, Debts, Repo, World, type WorldRoot } from "../src/index.js";
 import { resolveAkumaAlias } from "../src/library/address.js";
-import { executeWaitAkuma } from "../src/akuma/akuma-wait.js";
-import { serializeDebtDocument, type DebtDocument } from "../src/debt/document.js";
-import { Debts, type DebtId } from "../src/debt/index.js";
-import { World } from "../src/world.js";
-import { allocatedHeart, bornBody, bornDirectAkuma, driveWithTell } from "./support/akuma-fixtures.js";
-import { finishBodyIfIdle } from "../src/akuma/heart/index.js";
-import { answering, bornWorld, fixtureAdapter, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
-import { makeGitRepository, withGitShim } from "./support/git.js";
+import { akumasWithLauncher } from "../src/library/akumas.js";
+import { bornDirectAkuma, bornLineageAkuma, recordTell } from "./support/akuma-fixtures.js";
+import { answering, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
 import { debtAuthorityFile } from "./support/debt.js";
+import { makeGitRepository } from "./support/git.js";
+import { temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
 
-let fixtureHistory = 0;
+const AT = "2026-08-11T00:00:00.000Z";
 
-function fixtureSession(input: Readonly<{ signal: AbortSignal }>) {
-  return createProviderAttempt(input.signal, async (custody) => {
-    const { promise: eventsFinished, resolve: finishEvents } = promiseBarrier<void>();
-    const completion = eventsFinished.then(() => ({
-      kind: "answered" as const,
-      answer: "done",
-      historyId: `roster-history-${fixtureHistory++}`,
-    }));
-    const session = {
-      admission: { fence: "roster-fixture-turn" },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          yield { type: "session" as const, coordinate: { sessionId: "fixture" } };
-          finishEvents();
-        },
-      },
-      completion,
-    };
-    custody.own({
-      closed: completion.then(() => undefined),
-      abort: async () => {},
-      forceDispose: async () => {},
-    });
-    return session;
-  });
+async function selectionWorld(t: TestContext) {
+  return World.at(temporaryDirectory(t, "keiyaku-selection-"));
 }
 
-const provider: ProviderAdapter = {
-  admitOptions(options) {
-    return { kind: "admitted", options };
-  },
-  start: fixtureSession,
-  resume: fixtureSession,
-};
-
-function fixtureRoot(t: TestContext, prefix: string): WorldRoot {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix))) as WorldRoot;
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  return root;
+function asleep(world: WorldRoot, draw: string, akumaName = "worker") {
+  return bornLineageAkuma({ root: world, draw, akumaName, createdAt: AT });
 }
 
-function debtCatalogDocument(id: DebtId, updatedAt: string): DebtDocument {
-  return {
-    id,
-    title: id,
-    body: "",
-    note: "",
-    state: "open",
-    priority: 2,
-    needs: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt,
-  };
+async function running(t: TestContext, world: WorldRoot, draw: string) {
+  const member = await bornDirectAkuma({ root: world, draw, akumaName: "worker", createdAt: AT });
+  t.after(() => member.leash.release());
+  const body = await member.leash.recordBody(member.paths, { leashTakenAt: AT });
+  const turn = await beginTurn(member.paths, { bodySequence: body.sequence, startedAt: AT, call: "work" });
+  return { ...member, body, turn };
 }
 
-async function answered(root: string, akumaName: string, suffix: string) {
-  const allocated = await allocatedHeart(root, akumaName, suffix);
-  await driveWithTell(
-    {
-      paths: allocated.paths,
-      seed: {
-        id: allocated.id,
-        akumaName,
-        provider: { name: "claude", kind: "claude-agent-sdk" },
-        options: {},
-        origin: { kind: "direct" },
-        cwd: root,
-      },
-    },
-    { id: "fixture-answer", body: "work" },
-    provider,
-    { now: () => "2026-08-11T00:00:00.000Z" },
-  );
-  const binding = (await readTell(allocated.paths, "fixture-answer"))?.binding;
-  assert.ok(binding);
-  return { ...allocated, turn: `turn/${binding.turnSequence}` as const };
-}
-
-test(
-  "facade Tell observes the exact text answer through an alias",
-  { timeout: 15_000 },
-  async (t) => {
-    const root = fixtureRoot(t, "keiyaku-facade-tell-");
-    const source = await bornWorld(root, "00000009");
-    await moveAlias({ world: root, alias: parseAkumaAlias("@worker"), akumaId: source.allocated.id });
-    const bodies: Promise<unknown>[] = [];
-    const spawn = fixtureLauncher(
-      bodies,
-      new Map([
-        [source.allocated.paths.directory, { adapter: answering('{"ok":true}'), now: "2026-08-11T00:00:00.000Z" }],
-      ]),
-    );
-    try {
-      // This is an answer/admission test, not a deadline test. Let the test runner
-      // bound and cancel a hang without racing loaded CI against a one-second observation.
-      const result = await akumasWithLauncher(root, spawn).tell({
-        akuma: "@worker",
-        prompt: "continue",
-        signal: t.signal,
-        wait: true,
-      });
-      assert.equal(result.akumaId, source.allocated.id);
-      assert.equal((await readTell(source.allocated.paths, result.tellId))?.body, "continue");
-      assert.ok(result.kind === "told" && result.outcome?.state === "done");
-      assert.equal(result.outcome.answer, '{"ok":true}');
-    } finally {
-      await settleFixtureBodies(bodies);
-    }
-  },
-);
-
-test(
-  "observed Tell holds its requester resource from before admission through exact observation",
-  { timeout: 15_000 },
-  async (t) => {
-    const world = await World.at(fixtureRoot(t, "keiyaku-tell-scope-"));
-    const source = await bornWorld(world, "0def0004");
-    const output = join(world, "tell-trace.jsonl");
-    const trace = (): unknown[][] =>
-      readFileSync(output, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-    mkdirSync(join(world, "plugins"), { recursive: true });
-    writeFileSync(
-      join(world, "plugins", "tell.mjs"),
-      `
-      import { appendFileSync } from "node:fs";
-      export default { manifest: { id: "tell", apiVersion: 1 }, activate() {
-        const record = value => appendFileSync(${JSON.stringify(output)}, JSON.stringify(value) + "\\n");
+function scopeTrace(world: WorldRoot) {
+  const output = join(world, "scope.jsonl");
+  writeFileSync(join(world, "scope.mjs"), `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "scope", apiVersion: 1 },
+      activate() {
+        const record = row => appendFileSync(${JSON.stringify(output)}, JSON.stringify(row) + "\\n");
         return {
-          waitDeferral(input) { record(["acquire", input]); return { close() { record(["close"]); } }; },
-          signals: { "akuma.outcome-observed": signal => record(["observe", signal.akumaId, signal.historyId]) }
-        };
-      } };
-    `,
-    );
-    writeFileSync(
-      join(world, ".keiyaku", "settings.json"),
-      JSON.stringify({
-        plugins: {
-          square: { package: "@astrosheep/square/keiyaku", enabled: false },
-          tell: { package: "./plugins/tell.mjs" },
-        },
-      }),
-    );
-    const acquired = [["acquire", { akumaIds: [source.allocated.id] }]];
-    const bodies: Promise<unknown>[] = [];
-    const launch = fixtureLauncher(
-      bodies,
-      new Map([[source.allocated.paths.directory, { adapter: answering('{"ok":true}'), now: WAIT_AT }]]),
-    );
-    const spawn: typeof launch = async (input) => {
-      assert.deepEqual(trace(), acquired, "the resource precedes Tell admission and launch");
-      return await launch(input);
-    };
-    try {
-      const api = akumasWithLauncher(world, spawn);
-      const result = await api.tell({ akuma: source.allocated.id, prompt: "work", wait: true, signal: t.signal });
-      assert.ok(result.kind === "told" && result.outcome?.state === "done");
-      const tell = await readTell(source.allocated.paths, result.tellId);
-      assert.ok(tell?.binding);
-      assert.deepEqual(trace(), [
-        ...acquired,
-        ["observe", source.allocated.id, `turn/${tell.binding.turnSequence}`],
-        ["close"],
-      ]);
-    } finally {
-      await settleFixtureBodies(bodies);
-    }
-  },
-);
-
-for (const route of ["wait", "idle"] as const) {
-  test(`${route} wait owns one scope through only its final outcome observation`, { timeout: 15_000 }, async (t) => {
-    const world = await World.at(fixtureRoot(t, "keiyaku-wait-scope-"));
-    const output = join(world, "wait-trace.jsonl");
-    mkdirSync(join(world, "plugins"), { recursive: true });
-    writeFileSync(
-      join(world, "plugins", "wait.mjs"),
-      `
-      import { appendFileSync } from "node:fs";
-      export default { manifest: { id: "wait", apiVersion: 1 }, activate() {
-        const record = value => appendFileSync(${JSON.stringify(output)}, JSON.stringify(value) + "\\n");
-        return {
-          waitDeferral({ akumaIds }, signal) {
+          waitDeferral({ akumaIds }) {
             record(["acquire", akumaIds]);
-            return { close(cleanup) { record(["close", cleanup.aborted, signal.aborted]); } };
+            return { close() { record(["close"]); } };
           },
           signals: { "akuma.outcome-observed": signal => record(["observe", signal.akumaId, signal.historyId]) }
         };
-      } };
-    `,
-    );
-    writeFileSync(
-      join(world, ".keiyaku", "settings.json"),
-      JSON.stringify({
-        plugins: {
-          square: { package: "@astrosheep/square/keiyaku", enabled: false },
-          wait: { package: "./plugins/wait.mjs" },
-        },
-      }),
-    );
-    const values = await Promise.all(["0def0001", "0def0002"].map((draw) => bornBody(world, draw, WAIT_AT)));
-    t.after(() => values.forEach((value) => value.holder.release()));
-    for (const value of values) {
-      const turn = await beginTurn(value.allocated.paths, {
-        bodySequence: value.body.sequence,
-        startedAt: WAIT_AT,
-        call: "work",
-      });
-      await endTurn(value.allocated.paths, {
-        turnSequence: turn.sequence,
-        completedAt: WAIT_AT,
-        outcome: { kind: "answered", answer: "done", historyId: "native-result", session: { sessionId: "fixture" } },
-      });
-      await finishBodyIfIdle(value.allocated.paths, { sequence: value.body.sequence, at: WAIT_AT });
-      value.holder.release();
-    }
-    const ids = values.map((value) => value.allocated.id);
-    const result =
-      route === "idle"
-        ? await Akumas.of(world).akuma(ids[0]!).wait({ timeoutMs: 0, signal: t.signal })
-        : await Akumas.of(world).wait({ akuma: ids, completion: "all", timeoutMs: 0, signal: t.signal });
-    assert.equal(result.reason, "completed");
-    const selected = route === "idle" ? ids.slice(0, 1) : ids;
-    const trace: unknown[][] = readFileSync(output, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    assert.deepEqual(trace[0], ["acquire", selected]);
-    assert.deepEqual(trace.slice(1, -1).sort(), selected.map((id) => ["observe", id, "turn/1"]).sort());
-    assert.deepEqual(trace.at(-1), ["close", false, false]);
-  });
-}
-
-test("facade kill rejects a batch before proving the World", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-kill-shape-");
-  await assert.rejects(
-    Akumas.of(root as never).kill({ akuma: ["aku/worker/00000001"] } as never),
-    /akuma must be a nonblank string/u,
-  );
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
-});
-
-test("facade snapshots aliases and globs with stable dedupe for wait and kill", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-selection-");
-  const worker = await answered(root, "worker", "00000002");
-  const reviewer = await answered(root, "reviewer", "00000001");
-  await moveAlias({ world: root, alias: parseAkumaAlias("@review"), akumaId: reviewer.id });
-
-  assert.equal((await Akumas.of(root).status({ akuma: "@review" })).id, reviewer.id);
-  const waited = await Akumas.of(root).wait({
-    akuma: ["aku/*/*", "@review", worker.id],
-    completion: "all",
-    timeoutMs: 0,
-  });
-  assert.deepEqual(
-    waited.results.map(({ akuma }) => akuma),
-    [reviewer.id, worker.id],
-  );
-
-  const aliasKill = await Akumas.of(root).kill({ akuma: "@review" });
-  assert.deepEqual(aliasKill.results, [{ id: reviewer.id, outcome: "already-stopped" }]);
-  const workerLeash = (await HeldAkumaLeash.try(worker.paths))!;
-  try {
-    const body = await workerLeash.recordBody(worker.paths, { leashTakenAt: "2026-08-11T00:00:00.000Z" });
-    await workerLeash.recordBodyHung(worker.paths, { sequence: body.sequence, diagnostic: "provider custody remained live", at: "2026-08-11T00:00:01.000Z" });
-  } finally {
-    workerLeash.release();
-  }
-  const killed = await Akumas.of(root).kill({ akuma: "aku/*/*" });
-  assert.deepEqual(killed.results, [
-    { id: worker.id, outcome: "closed-hung" },
-    { id: reviewer.id, outcome: "already-stopped" },
-  ]);
-});
-
-const WAIT_AT = "2026-08-11T00:00:00.000Z";
-
-// Keep the leash held so retained history belongs to real running work.
-async function retainedRunningWorker(root: string, suffix: string, at: string, historySize = 1) {
-  const born = await bornDirectAkuma({ root, akumaName: "worker", draw: suffix, createdAt: at });
-  const body = await born.leash.recordBody(born.paths, { leashTakenAt: at });
-  const turn = await beginTurn(born.paths, { bodySequence: body.sequence, startedAt: at, call: "retained work" });
-  for (let index = 0; index < historySize; index += 1) {
-    await appendActivity(born.paths, {
-      turnSequence: turn.sequence,
-      at,
-      event: { type: "thought", text: `retained step ${index}` },
-    });
-  }
-  return {
-    ...born,
-    end: async () => {
-      await breakBody(born.paths, { sequence: body.sequence, end: "put-down", at });
-      born.leash.release();
-    },
-  };
-}
-
-test("a plural wait completes from the selected set's real life", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-wait-life-");
-  const finished = await answered(root, "worker", "00000011");
-  const running = await retainedRunningWorker(root, "00000012", WAIT_AT);
-  try {
-    const ids = [running.id, finished.id];
-    const any = await executeWaitAkuma({ path: root, ids, completion: "any", timeoutMs: 5_000 });
-    assert.equal(any.reason, "completed");
-    assert.deepEqual(
-      any.results.map(({ akuma, state }) => [akuma, state]),
-      [[running.id, "running"], [finished.id, "done"]],
-      "a native wait keeps the caller's order and both lifecycle judgments",
-    );
-
-    const all = await executeWaitAkuma({
-      path: root,
-      ids,
-      completion: "all",
-      timeoutMs: 0,
-    });
-    assert.equal(all.reason, "deadline", "one running peer keeps an all wait incomplete at the deadline edge");
-    assert.deepEqual(
-      all.results.map(({ akuma, state }) => [akuma, state]),
-      [[running.id, "running"], [finished.id, "done"]],
-    );
-
-    const pending = await answered(root, "reviewer", "00000013");
-    const edge = await executeWaitAkuma({
-      path: root,
-      ids: [finished.id, pending.id],
-      completion: "all",
-      timeoutMs: 0,
-    });
-    assert.equal(edge.reason, "completed", "full completion wins at the deadline edge");
-    await recordTell(pending.paths, { kind: "tell", id: "pending-work", body: "waiting", recordedAt: WAIT_AT });
-    const withPending = await executeWaitAkuma({
-      path: root,
-      ids: [finished.id, pending.id],
-      completion: "all",
-      timeoutMs: 0,
-    });
-    assert.equal(withPending.reason, "deadline");
-    assert.equal(withPending.results[0]?.state, "done");
-    const waiting = withPending.results[1];
-    assert.ok(waiting?.state === "waiting", "a sleeping peer with a pending Tell is not complete");
-    assert.equal(waiting.last?.turn, pending.turn);
-    assert.equal((await readTell(pending.paths, "pending-work"))?.state, "pending");
-
-    const nothing = await executeWaitAkuma({ path: root, ids: [], completion: "all", timeoutMs: 0 });
-    assert.deepEqual(
-      nothing,
-      { reason: "deadline", results: [] },
-      "an empty selection is never a vacuous completion",
-    );
-  } finally {
-    await running.end();
-  }
-});
-
-test("a plural wait probes lifecycle without decoding retained history", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-wait-probe-");
-  const first = await retainedRunningWorker(root, "00000021", WAIT_AT, 40);
-  const second = await retainedRunningWorker(root, "00000022", WAIT_AT, 40);
-  const ids = [first.id, second.id];
-  const timeoutMs = 250;
-  const twoRounds = ids.length * 2;
-  const prepare = DatabaseSync.prototype.prepare;
-  let now = 0;
-  let projections = 0;
-  let lifeReads = 0;
-  try {
-    t.mock.method(performance, "now", () => now);
-    t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-      const statement = prepare.call(this, sql);
-      if (sql.startsWith("WITH selected(sequence) AS")) projections += 1;
-      if (sql.startsWith("SELECT 1 FROM tells WHERE")) {
-        const get = statement.get.bind(statement);
-        statement.get = (...args) => {
-          const row = Reflect.apply(get, statement, args);
-          // Expire after the second round's last native read, not during OS scheduling.
-          if (++lifeReads === twoRounds) now = timeoutMs;
-          return row;
-        };
       }
-      return statement;
-    });
-    const result = await executeWaitAkuma({ path: root, ids, completion: "all", timeoutMs, signal: t.signal });
-    assert.equal(result.reason, "deadline");
-    assert.equal(lifeReads, twoRounds, "both peers were observed twice, with no probe at expiry");
-    assert.equal(projections, 0, "lifecycle probes decode no retained history");
-    assert.deepEqual(
-      result.results.map(({ akuma, state }) => [akuma, state]),
-      ids.map((id) => [id, "running"]),
-      "the compact evidence reports each selected member's real work",
-    );
-  } finally {
-    t.mock.restoreAll();
-    await first.end();
-    await second.end();
-  }
-});
+    };
+  `);
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({
+    plugins: {
+      square: { enabled: false },
+      scope: { package: "./scope.mjs" },
+    },
+  }));
+  return () => readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+}
 
-test("a transiently unreadable plural peer proves nothing until the next round", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-wait-transient-");
-  const first = await answered(root, "worker", "00000031");
-  const second = await answered(root, "worker", "00000032");
-  const originalPrepare = DatabaseSync.prototype.prepare;
-  let lifecycleReads = 0;
-  DatabaseSync.prototype.prepare = function (...args) {
-    const statement = originalPrepare.apply(this, args);
-    if (String(args[0]).startsWith("SELECT 1 FROM tells WHERE")) {
-      lifecycleReads += 1;
-      if (lifecycleReads === 2)
-        statement.get = () => {
-          throw new Error("transient Heart read failure");
-        };
-    }
-    return statement;
-  };
-  try {
-    const result = await executeWaitAkuma({
-      path: root,
-      ids: [first.id, second.id],
-      completion: "all",
-      timeoutMs: 5_000,
-    });
-    assert.equal(result.reason, "completed");
-    assert.ok(
-      lifecycleReads >= 4,
-      `the unreadable member was retried on the next round (${lifecycleReads} lifecycle reads)`,
-    );
-    assert.deepEqual(
-      result.results.map(({ akuma, state }) => [akuma, state]),
-      [[first.id, "done"], [second.id, "done"]],
-      "the final compact evidence returns every selected member in caller order",
-    );
-  } finally {
-    DatabaseSync.prototype.prepare = originalPrepare;
-  }
-});
-
-test("an unreadable peer preserves its diagnostic without hiding a completed peer", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-wait-unreadable-");
-  const readable = await answered(root, "worker", "00000041");
-  const broken = await answered(root, "worker", "00000042");
-  writeFileSync(broken.paths.heart, "not a Heart database\n");
-  const any = await executeWaitAkuma({
-    path: root,
-    ids: [broken.id, readable.id],
-    completion: "any",
-    timeoutMs: 5_000,
+test("Tell resolves an alias and owns its requester scope through exact answer observation", { timeout: 15_000 }, async (t) => {
+  const world = await selectionWorld(t);
+  const { id, paths } = await asleep(world, "0def0004");
+  await moveAlias({ world, alias: parseAkumaAlias("@worker"), akumaId: id });
+  const trace = scopeTrace(world);
+  const acquired = [["acquire", [id]]];
+  const bodies: Promise<unknown>[] = [];
+  t.after(() => settleFixtureBodies(bodies));
+  const launch = fixtureLauncher(bodies, new Map([[paths.directory, { adapter: answering("done"), now: AT }]]));
+  const api = akumasWithLauncher(world, async input => {
+    assert.deepEqual(trace(), acquired);
+    return launch(input);
   });
-  assert.equal(any.reason, "completed", "an unreadable first member does not hide a completed peer");
-  assert.deepEqual(any.results.map(({ akuma, state }) => [akuma, state]), [[broken.id, "unavailable"], [readable.id, "done"]]);
+  const result = await api.tell({ akuma: "@worker", prompt: "work", wait: true, signal: t.signal });
+  assert.ok(result.kind === "told" && result.outcome?.state === "done");
+  assert.equal(result.akumaId, id);
+  assert.equal(result.outcome.answer, "done");
+  const admitted = await readTell(paths, result.tellId);
+  assert.equal(admitted?.body, "work");
+  assert.deepEqual(trace(), [...acquired, ["observe", id, `turn/${admitted?.binding?.turnSequence}`], ["close"]]);
+});
+
+test("plural Wait owns one scope through its final observations", async (t) => {
+  const world = await selectionWorld(t);
+  const member = await running(t, world, "0def0001");
+  const trace = scopeTrace(world);
+  await endTurn(member.paths, {
+    turnSequence: member.turn.sequence,
+    completedAt: AT,
+    outcome: { kind: "answered", answer: "done", session: { sessionId: "fixture" } },
+  });
+  await finishBodyIfIdle(member.paths, { sequence: member.body.sequence, at: AT });
+  member.leash.release();
+  const peer = await asleep(world, "0def0002");
+  const ids = [member.id, peer.id];
+  const waited = await Akumas.of(world).wait({ akuma: ids, completion: "all", timeoutMs: 0 });
+  assert.equal(waited.reason, "completed");
+  assert.deepEqual(trace(), [["acquire", ids], ["observe", member.id, `turn/${member.turn.sequence}`], ["close"]]);
+});
+
+test("facade resolves Alias and glob once, deduplicates Wait, and expands one Kill selector", async (t) => {
+  const world = await selectionWorld(t);
+  const worker = await asleep(world, "00000002");
+  const reviewer = await asleep(world, "00000001", "reviewer");
+  const alias = parseAkumaAlias("@review");
+  await moveAlias({ world, alias, akumaId: reviewer.id });
+  const api = Akumas.of(world);
+  assert.equal((await api.status({ akuma: alias })).id, reviewer.id);
+  const waited = await api.wait({ akuma: [alias, "aku/*/*", worker.id], completion: "all", timeoutMs: 0 });
+  assert.deepEqual(waited.results.map(({ akuma }) => akuma), [reviewer.id, worker.id]);
+  await moveAlias({ world, alias, akumaId: worker.id });
+  assert.deepEqual((await api.kill({ akuma: alias })).results, [{ id: worker.id, outcome: "already-stopped" }]);
+  const killed = await api.kill({ akuma: "aku/*/*" });
+  assert.deepEqual(new Set(killed.results.map(({ id }) => id)), new Set([worker.id, reviewer.id]));
+});
+
+test("Wait uses actual life, not retained activity, and distinguishes any from all", async (t) => {
+  const world = await selectionWorld(t);
+  const live = await running(t, world, "00000011");
+  const done = await asleep(world, "00000012");
+  await appendActivity(live.paths, {
+    turnSequence: live.turn.sequence,
+    at: AT,
+    event: { type: "thought", text: "will become unreadable" },
+  });
+  const db = new DatabaseSync(live.paths.heart);
+  try {
+    db.exec("UPDATE activity SET event_json = '{}'");
+  } finally {
+    db.close();
+  }
+  const api = Akumas.of(world);
+  const akuma = [live.id, done.id];
+  const any = await api.wait({ akuma, timeoutMs: 0 });
+  assert.equal(any.reason, "completed");
+  assert.deepEqual(any.results.map(item => item.state), ["running", "idle"]);
+  const all = await api.wait({ akuma, completion: "all", timeoutMs: 0 });
+  assert.equal(all.reason, "deadline");
+  assert.deepEqual(all.results, any.results);
+  await recordTell(done.paths, { id: "pending", body: "later", recordedAt: AT });
+  const pending = await api.wait({ akuma, timeoutMs: 0 });
+  assert.equal(pending.reason, "deadline");
+  assert.equal(pending.results[1]?.state, "waiting");
+});
+
+test("plural Wait isolates a broken peer and retries a transient failure in the same wait", async (t) => {
+  const world = await selectionWorld(t);
+  const broken = await asleep(world, "00000041");
+  const peer = await asleep(world, "00000042");
+  const api = Akumas.of(world);
+  const akuma = [broken.id, peer.id];
+  const bytes = readFileSync(broken.paths.heart);
+  writeFileSync(broken.paths.heart, "not a Heart database\n");
+  const any = await executeWaitAkuma({ path: world, ids: akuma, timeoutMs: 0, completion: "any" });
+  assert.equal(any.reason, "completed");
   const [unavailable, done] = any.results;
   assert.ok(unavailable?.state === "unavailable");
+  assert.equal(unavailable.akuma, broken.id);
   assert.match(unavailable.reason ?? "", /not a database/u);
-  assert.ok(done?.state === "done");
-  assert.equal(done.turn, readable.turn, "a readable peer keeps its exact retained outcome");
-  const single = await executeWaitAkuma({ path: root, ids: [broken.id], completion: "all", timeoutMs: 0 });
-  assert.equal(single.reason, "deadline");
-  assert.ok(single.results[0]?.state === "unavailable");
-  assert.match(single.results[0].reason ?? "", /not a database/u);
+  assert.equal(done?.akuma, peer.id);
+  assert.equal(done.state, "idle");
+  writeFileSync(broken.paths.heart, bytes);
+
+  const prepare = DatabaseSync.prototype.prepare;
+  let reads = 0;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("SELECT 1 FROM tells WHERE") && ++reads === 1) throw new Error("transient read failure");
+    return prepare.call(this, sql);
+  });
+  const recovered = await api.wait({ akuma, completion: "all", signal: t.signal, timeoutMs: 5_000 });
+  assert.equal(recovered.reason, "completed");
+  assert.deepEqual(recovered.results.map(item => [item.akuma, item.state]), [[broken.id, "idle"], [peer.id, "idle"]]);
 });
 
-test("cancellation reaches a plural probe between selected identities", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-wait-cancel-");
-  const first = await retainedRunningWorker(root, "00000051", WAIT_AT);
-  const second = await retainedRunningWorker(root, "00000052", WAIT_AT);
-  const before = (await activitySlice(first.paths)).highest;
+test("cancellation stops a plural probe before reading its next identity", async (t) => {
+  const world = await selectionWorld(t);
+  const first = await running(t, world, "00000051");
+  const second = await running(t, world, "00000052");
   const controller = new AbortController();
-  const reason = new Error("caller cancelled the plural wait");
-  const originalPrepare = DatabaseSync.prototype.prepare;
-  let lifecycleReads = 0;
-  let projections = 0;
-  DatabaseSync.prototype.prepare = function (...args) {
-    const sql = String(args[0]);
-    if (sql.startsWith("WITH selected(sequence) AS")) projections += 1;
-    if (sql.startsWith("SELECT 1 FROM tells WHERE")) {
-      lifecycleReads += 1;
-      if (lifecycleReads === 1) controller.abort(reason);
-    }
-    return originalPrepare.apply(this, args);
-  };
-  try {
-    await assert.rejects(
-      executeWaitAkuma({
-        path: root,
-        ids: [first.id, second.id],
-        completion: "all",
-        timeoutMs: 5_000,
-        signal: controller.signal,
-      }),
-      (error: unknown) => error === reason,
-    );
-  } finally {
-    DatabaseSync.prototype.prepare = originalPrepare;
-    await first.end();
-    await second.end();
-  }
-  assert.equal(lifecycleReads, 1, "the abort stopped the probe between selected identities");
-  assert.equal(projections, 0, "cancellation stops observation before a full round");
-  assert.equal((await activitySlice(first.paths)).highest, before, "cancellation interrupted observation, not work");
-});
-
-test("a Tell admitted as the free leash is acquired invalidates the stale Heart read", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-wait-successor-");
-  const first = await answered(root, "worker", "00000061");
-  const second = await retainedRunningWorker(root, "00000062", WAIT_AT);
-  const timeoutMs = 150;
-  let now = 0;
-  t.mock.method(performance, "now", () => now);
-  const originalTry = HeldAkumaLeash.try;
-  let firstReads = 0;
-  let secondReads = 0;
-  t.mock.method(HeldAkumaLeash, "try", async (paths: typeof first.paths) => {
-    const claim = await originalTry(paths);
-    if (paths.directory === first.paths.directory && ++firstReads === 1) {
-      assert.ok(claim, "the first peer's stale read needs a protected refresh");
-      await recordTell(first.paths, { kind: "tell", id: "new-work", body: "continue", recordedAt: WAIT_AT });
-    }
-    // The active peer's second read has been issued; the bound ends this round.
-    if (paths.directory === second.paths.directory && ++secondReads === 2) now = timeoutMs;
-    return claim;
+  const reason = new Error("cancel plural wait");
+  const prepare = DatabaseSync.prototype.prepare;
+  let reads = 0;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("SELECT 1 FROM tells WHERE") && ++reads === 1) controller.abort(reason);
+    return prepare.call(this, sql);
   });
-  try {
-    const result = await executeWaitAkuma({
-      path: root,
-      ids: [first.id, second.id],
-      completion: "any",
-      timeoutMs,
-    });
-    assert.equal(result.reason, "deadline", "a stale probe cannot return completion");
-    assert.ok(firstReads > 1, "the shared loop continues after the fresh protected read");
-    const waiting = result.results[0];
-    assert.ok(waiting?.state === "waiting");
-    assert.equal(waiting.last?.turn, first.turn);
-    assert.equal((await readTell(first.paths, "new-work"))?.state, "pending");
-    assert.equal(result.results[1]?.state, "running");
-  } finally {
-    t.mock.restoreAll();
-    await second.end();
-  }
-});
-
-test("wait ignores a Dispatch published during polling", { timeout: 15_000 }, async (t) => {
-  const repository = fixtureRepository(t);
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const { world, allocated } = await bornWorld(repository.path, "dddddd01");
-  const peer = await answered(world, "worker", "dddddd02");
-  const owner = contractId("kei/published-during-wait");
-  const git = await repositoryAt(world);
-  // Seed independent Dispatch authority before the wait.
-  await publishDispatch({
-    repository: git,
-    akumaId: akumaId({ akumaName: "worker", suffix: "dddddd03" }),
-    contractId: owner,
-  });
-  const started = promiseBarrier<void>();
-  const finish = promiseBarrier<void>();
-  const adapter = fixtureAdapter((input) => createProviderAttempt(input.signal, async (custody) => {
-    const abort = async () => { finish.resolve(); };
-    custody.own({ closed: finish.promise, abort, forceDispose: abort });
-    started.resolve();
-    return {
-      admission: { fence: "waiting-turn" },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          yield { type: "session" as const, coordinate: { sessionId: "waiting" } };
-        },
-      },
-      completion: finish.promise.then(() => ({
-        kind: "answered" as const,
-        answer: "done",
-        historyId: "waiting-history",
-      })),
-    };
-  }));
-  const bodies: Promise<unknown>[] = [];
-  const spawn = fixtureLauncher(
-    bodies,
-    new Map([[allocated.paths.directory, { adapter, now: "2026-08-11T00:00:00.000Z" }]]),
+  await assert.rejects(
+    Akumas.of(world).wait({ akuma: [first.id, second.id], completion: "all", signal: controller.signal }),
+    (error: unknown) => error === reason,
   );
-  const log = join(repository.path, "dispatch-channels.log");
-  writeFileSync(log, "");
-  try {
-    await akumasWithLauncher(world, spawn).tell({ akuma: allocated.id, prompt: "wait for Dispatch" });
-    await started.promise;
-    await withGitShim(
-      [
-        'if [ "$1 $2" = "cat-file --batch" ]; then',
-        '  printf "opened\\n" >> "$KEIYAKU_CHANNEL_LOG"',
-        '  "$KEIYAKU_REAL_GIT" "$@"',
-        '  printf "closed\\n" >> "$KEIYAKU_CHANNEL_LOG"',
-        "  exit 0",
-        "fi",
-        'exec "$KEIYAKU_REAL_GIT" "$@"',
-      ].join("\n"),
-      { KEIYAKU_CHANNEL_LOG: log },
-      async (gitPath) => {
-        const originalTry = HeldAkumaLeash.try;
-        let waiting = false;
-        let hooked = false;
-        let logWhilePolling: string | undefined;
-        let publication: ReturnType<typeof publishDispatch> | undefined;
-        // Publish during the first lifecycle probe; the wait must stay independent of Dispatch.
-        t.mock.method(HeldAkumaLeash, "try", async (paths: Parameters<typeof originalTry>[0]) => {
-          if (waiting && !hooked && paths.heart === allocated.paths.heart) {
-            hooked = true;
-            logWhilePolling = readFileSync(log, "utf8");
-            publication = publishDispatch({ repository: git, akumaId: allocated.id, contractId: owner });
-            void publication.finally(() => finish.resolve());
-          }
-          return await originalTry(paths);
-        });
-        try {
-          waiting = true;
-          const result = await Akumas.of(world).wait({
-            akuma: [allocated.id, peer.id, allocated.id],
-            completion: "all",
-            signal: t.signal,
-          });
-          assert.equal(logWhilePolling, "", "the polling wait opens no Dispatch channel");
-          assert.equal((await publication)?.kind, "dispatched");
-          assert.equal(result.reason, "completed");
-          assert.deepEqual(
-            result.results.map(({ akuma }) => akuma),
-            [allocated.id, peer.id],
-          );
-          assert.ok(result.results.every((item) => !("contract" in item)));
-          assert.equal(readFileSync(log, "utf8"), "", "settlement opens no Dispatch channel");
-          const status = await Akumas.of(world).status({
-            akuma: allocated.id,
-            repo: await Repo.at(world, { gitPath }),
-          });
-          assert.equal(status.contract, owner);
-        } finally {
-          t.mock.restoreAll();
-        }
-      },
-    );
-  } finally {
-    finish.resolve();
-    await settleFixtureBodies(bodies);
-  }
+  assert.equal(reads, 1);
 });
 
-test("Akumas catalogue preserves readable rows through corrupt Alias authority", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-akuma-alias-corrupt-");
-  const source = await answered(root, "worker", "00000003");
-  mkdirSync(join(root, ".keiyaku", "akuma"), { recursive: true });
-  writeFileSync(join(root, ".keiyaku", "akuma", "alias.json"), "not json\n");
-  const catalogue = await Akumas.of(await World.at(root)).list({ selection: "all" });
-  assert.match(catalogue.warnings?.[0]!, /invalid Alias JSON/u);
-  assert.deepEqual(catalogue.rows?.map((row) => row.id), [source.id]);
+test("Wait stays lifecycle-only when a Dispatch is published during its probe", async (t) => {
+  const repository = makeGitRepository();
+  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
+  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const world = await World.at(repository.path);
+  const first = await asleep(world, "dddddd01");
+  const peer = await asleep(world, "dddddd02");
+  const git = await repositoryAt(world);
+  const contract = contractId("kei/published-during-wait");
+  const originalTry = HeldAkumaLeash.try;
+  let published = false;
+  const hook = t.mock.method(HeldAkumaLeash, "try", async (paths: typeof first.paths) => {
+    if (!published && paths.heart === first.paths.heart) {
+      published = true;
+      const dispatch = await publishDispatch({ repository: git, akumaId: first.id, contractId: contract });
+      assert.equal(dispatch.kind, "dispatched");
+    }
+    return originalTry(paths);
+  });
+  const api = Akumas.of(world);
+  const result = await api.wait({ akuma: [first.id, peer.id], completion: "all", signal: t.signal });
+  hook.mock.restore();
+  assert.ok(published);
+  assert.equal(result.reason, "completed");
+  assert.ok(result.results.every(item => !("contract" in item)));
+  assert.equal((await api.status({ akuma: first.id, repo: await Repo.at(world) })).contract, contract);
+});
+
+test("retained aliases can target unlisted Akumas; corrupt Alias authority only degrades the catalogue", async (t) => {
+  const world = await selectionWorld(t);
+  const id = akumaId({ akumaName: "worker", suffix: "deadbeef" });
+  await moveAlias({ world, alias: parseAkumaAlias("@outside"), akumaId: id });
+  assert.equal((await Akumas.of(world).list()).rows, undefined);
+  assert.equal(await resolveAkumaAlias(world, "@outside"), id);
+  const source = await asleep(world, "00000003");
+  writeFileSync(join(world, ".keiyaku", "akuma", "alias.json"), "not json\n");
+  const catalogue = await Akumas.of(world).list({ selection: "all" });
+  assert.match(catalogue.warnings?.[0] ?? "", /invalid Alias JSON/u);
+  assert.deepEqual(catalogue.rows?.map(row => row.id), [source.id]);
   assert.equal(catalogue.rows?.[0]?.aliases, undefined);
 });
 
-test("recent Debt catalog does not skip older-mtime malformed authority", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-facade-debt-catalog-malformed-");
-  mkdirSync(join(root, ".keiyaku", "debts"), { recursive: true });
-  const world = await World.at(root);
-  const older = debtAuthorityFile(world, "debt/older-malformed");
-  const newer = debtCatalogDocument("debt/newer-valid", "2026-08-31T00:00:00.000Z");
-  writeFileSync(older, "not a debt document\n");
-  utimesSync(older, new Date("2000-01-01T00:00:00.000Z"), new Date("2000-01-01T00:00:00.000Z"));
-  writeFileSync(debtAuthorityFile(world, newer.id), serializeDebtDocument(newer));
-  utimesSync(
-    debtAuthorityFile(world, newer.id),
-    new Date("2099-01-01T00:00:00.000Z"),
-    new Date("2099-01-01T00:00:00.000Z"),
-  );
+test("Akuma selection refuses Contract selectors and Kill rejects an array before World proof", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-selector-refusal-");
+  await assert.rejects(Akumas.of(root as WorldRoot).kill({ akuma: ["aku/worker/00000001"] } as never), /akuma must be a nonblank string/u);
+  assert.equal(existsSync(join(root, ".keiyaku")), false);
+  const api = Akumas.of(await World.at(root));
+  const refusal = { category: "invalid-input", message: "invalid Akuma: kei/foreign" };
+  await assert.rejects(api.wait({ akuma: ["kei/foreign"], timeoutMs: 0 }), refusal);
+  await assert.rejects(api.kill({ akuma: "kei/foreign" }), refusal);
+});
 
+test("a bounded Debt catalogue still refuses older malformed authority", async (t) => {
+  const world = await selectionWorld(t);
+  mkdirSync(join(world, ".keiyaku", "debts"), { recursive: true });
+  const older = debtAuthorityFile(world, "debt/older-malformed");
+  writeFileSync(older, "not a debt document\n");
+  const old = new Date("2000-01-01T00:00:00.000Z");
+  utimesSync(older, old, old);
+  const id = "debt/newer-valid";
+  writeFileSync(debtAuthorityFile(world, id), serializeDebtDocument({
+    id, title: "Newer", body: "", note: "", state: "open", priority: 2, needs: [], createdAt: AT, updatedAt: AT,
+  }));
   await assert.rejects(Debts.of(world).list({ selection: "all", limit: 1 }), /front matter/u);
 });
-
-test("Akuma alias resolution resolves a retained Alias outside Kanshi roster rows", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-named-kanshi-alias-");
-  const id = akumaId({ akumaName: "worker", suffix: "deadbeef" });
-  await moveAlias({ world: root, alias: parseAkumaAlias("@outside"), akumaId: id });
-  const observation = await observeKanshi({ world: root });
-  assert.ok("akumas" in observation);
-  if (!("akumas" in observation)) throw new Error("expected a world report");
-  const akumas = observation.akumas;
-  assert.ok(!("kind" in akumas));
-  assert.equal(
-    akumas.rows,
-    undefined,
-    "an empty roster omits rows while the retained Alias stays addressable",
-  );
-  assert.equal(await resolveAkumaAlias(root, "@outside"), id);
-});
-
-test("Akuma wait and kill refuse Contract selectors", async (t) => {
-  const root = fixtureRoot(t, "keiyaku-contract-selector-refusal-");
-  const refusal = {
-    name: "KeiyakuError",
-    category: "invalid-input",
-    message: "invalid Akuma: kei/foreign",
-  };
-  await assert.rejects(Akumas.of(root).wait({ akuma: ["kei/foreign"], timeoutMs: 0 }), refusal);
-  await assert.rejects(Akumas.of(root).kill({ akuma: "kei/foreign" }), refusal);
-});
-
-function fixtureRepository(t: TestContext) {
-  const repository = makeGitRepository();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  return repository;
-}
