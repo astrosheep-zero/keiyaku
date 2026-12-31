@@ -1,19 +1,17 @@
 import { z } from "zod";
-import { CURRENT_TURN_TAIL_LIMIT } from "./heart/index.js";
 import type { TurnTiming } from "./heart/facts.js";
 import { reportHistoryIdSchema } from "./identity.js";
 import {
   publicPermissionRequestSchema,
   retainedTurnOutcome,
   settledTurnSchema,
-  timelineItemSchema,
   turnHistoryIdSchema,
   type SettledTurn,
   type PermissionRow,
   type ReportRow,
   type ActivityRow,
   type ToolRow,
-  type TimelineItem,
+  type TimelineEntry,
 } from "./projection.js";
 import {
   clipActionText,
@@ -22,7 +20,7 @@ import {
   compactTimelineItem,
   oneLine,
   permissionText,
-  reportPreview,
+  prosePreview,
   toolSummary,
 } from "./timeline-text.js";
 
@@ -71,15 +69,10 @@ export const currentWorkSchema = z
   })
   .readonly();
 export type CurrentWork = z.output<typeof currentWorkSchema>;
-const omittedCount = z.number().int().positive().exactOptional();
 export const statusWorkFields = {
   turn: turnHistoryIdSchema.exactOptional(),
   turnTiming: turnTimingSchema,
   latestReport: latestReportSchema,
-  latestSaid: timelineItemSchema.exactOptional(),
-  omittedBeforeReport: omittedCount,
-  omittedBeforeSaid: omittedCount,
-  omitted: omittedCount,
   pending: currentWorkSchema.unwrap().shape.pending,
   awaiting: currentWorkSchema.unwrap().shape.awaiting,
   activity: z.string().exactOptional(),
@@ -108,32 +101,49 @@ function belongsToTurn(row: ActivityRow, sequence: number | undefined): boolean 
   return "turnSequence" in row && row.turnSequence === sequence;
 }
 
-export function compactTimelineTail(
-  rows: readonly ActivityRow[],
-  limit = CURRENT_TURN_TAIL_LIMIT,
-): readonly TimelineItem[] {
-  return collapseCompactTimeline(rows).slice(-limit).map(compactTimelineItem);
+export const STATUS_SIGNAL_LIMIT = 8;
+export const WAIT_SIGNAL_LIMIT = 30;
+
+type LogicalRow = ReturnType<typeof collapseCompactTimeline>[number];
+function isSignal(row: LogicalRow): boolean {
+  return row.kind !== "tool" || row.phase === "started" || row.result?.status === "error";
 }
 
-/** Partition the retained prefix around the open Turn's pins, before clipping their text. */
-function statusWindow(turnRows: readonly ActivityRow[], open: boolean, report: ReportRow | undefined) {
+export function projectSignalWindow(
+  turnRows: readonly ActivityRow[],
+  { afterSequence }: Readonly<{ afterSequence?: number }> = {},
+): Readonly<{ events: readonly TimelineEntry[]; quiet?: true }> {
   const rows = collapseCompactTimeline(turnRows);
-  const tailStart = Math.max(0, rows.length - CURRENT_TURN_TAIL_LIMIT);
-  const recent = rows.slice(tailStart).map(compactTimelineItem);
-  const reportIndex = report === undefined ? -1 : rows.indexOf(report);
-  const pinnedReport = reportIndex >= 0 && reportIndex < tailStart;
-  const afterReport = pinnedReport ? reportIndex + 1 : 0;
-  const saidIndex = open
-    ? rows.findLastIndex((row, i) => i >= afterReport && i < tailStart && row.kind === "said")
-    : -1;
-  const omitted = tailStart - (saidIndex < 0 ? afterReport : saidIndex + 1);
-  return {
-    ...(pinnedReport && reportIndex > 0 ? { omittedBeforeReport: reportIndex } : {}),
-    ...(saidIndex > afterReport ? { omittedBeforeSaid: saidIndex - afterReport } : {}),
-    ...(saidIndex < 0 ? {} : { latestSaid: compactTimelineItem(rows[saidIndex]!) }),
-    ...(omitted > 0 ? { omitted } : {}),
-    ...(recent.length === 0 ? {} : { recent }),
-  };
+  let scope = rows;
+  if (afterSequence !== undefined) {
+    const first = rows.findIndex(({ sequence }) => sequence > afterSequence);
+    if (first === -1) {
+      const approval = rows.findLast((row) => row.kind === "permission");
+      const anchor =
+        (approval?.kind === "permission" && approval.requests.length ? approval : undefined) ??
+        rows.findLast((row) => row.kind === "tool" && row.phase === "started") ??
+        rows.findLast(isSignal);
+      return { quiet: true, events: anchor === undefined ? [] : [compactTimelineItem(anchor)] };
+    }
+    scope = rows.slice(first);
+  }
+
+  const limit = afterSequence === undefined ? STATUS_SIGNAL_LIMIT : WAIT_SIGNAL_LIMIT;
+  const pin = afterSequence === undefined ? scope.findLast((row) => row.kind === "report") : undefined;
+  const start = scope.filter(isSignal).slice(-limit)[0]?.sequence ?? Infinity;
+  const events: TimelineEntry[] = [];
+  let count = 0;
+  for (const row of scope) {
+    if (row !== pin && (row.sequence < start || !isSignal(row))) {
+      count++;
+      continue;
+    }
+    if (count > 0) events.push({ kind: "gap", count });
+    events.push(compactTimelineItem(row));
+    count = 0;
+  }
+  if (count > 0) events.push({ kind: "gap", count });
+  return { events };
 }
 
 function latestUnmatchedTool(rows: readonly ActivityRow[], turnSequence: number): ToolRow | undefined {
@@ -197,7 +207,8 @@ export function summarizeFrontier(rows: readonly ActivityRow[], driving: number 
     work.kind === "open"
       ? rows.findLast((row): row is ReportRow => row.kind === "report" && row.turnSequence === turn?.sequence)
       : undefined;
-  const turnRows = rows.filter((row) => belongsToTurn(row, turn?.sequence));
+  const recent =
+    work.kind === "open" ? projectSignalWindow(rows.filter((row) => belongsToTurn(row, turn?.sequence))).events : [];
   return {
     ...(work.kind !== "open" || turn === undefined ? {} : { turn: `turn/${turn.sequence}` as const }),
     ...(work.turnTiming === undefined ? {} : { turnTiming: work.turnTiming }),
@@ -207,13 +218,13 @@ export function summarizeFrontier(rows: readonly ActivityRow[], driving: number 
           latestReport: {
             id: `report/${report.sequence}` as const,
             at: report.at,
-            text: reportPreview(report.text),
+            text: prosePreview(report.text),
           },
         }),
     ...(work.pending === undefined ? {} : { pending: work.pending }),
     ...(work.awaiting === undefined ? {} : { awaiting: work.awaiting }),
     ...(work.summary === undefined ? {} : { activity: work.summary.text, activityId: work.summary.id }),
     ...(outcome === undefined ? {} : { outcome: retainedTurnOutcome(outcome) }),
-    ...statusWindow(turnRows, work.kind === "open", report),
+    ...(recent.length === 0 ? {} : { recent }),
   };
 }

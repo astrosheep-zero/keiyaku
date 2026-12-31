@@ -108,6 +108,8 @@ test("one live CLI report reaches history and waiting observers before normal re
     assert.equal(changed.value.rows.some((item) => item.kind === "outcome"), false);
     const preview = (await handle.history()).events.at(-1);
     assert.equal(preview?.address, reportId);
+    assert.deepEqual(woke.events, [preview]);
+    assert.equal(woke.report?.text, preview?.text);
     assert.ok(preview?.text.endsWith("\u2026") && preview.text.length < text.length);
     const { kind: _kind, ...reportFields } = row;
     assert.deepEqual(await handle.history({ id: reportId }), { kind: "akuma-report", akumaId: id, ...reportFields });
@@ -120,6 +122,8 @@ test("one live CLI report reaches history and waiting observers before normal re
     assert.ok(deadline && "akuma" in deadline && deadline.state === "running");
     assert.equal(deadline.turn, address);
     assert.deepEqual(deadline.turnTiming, { startedAt: AT, lastActivityAt: row.at });
+    assert.equal(deadline.quiet, true);
+    assert.deepEqual(deadline.events, [preview]);
 
     answer.resolve(ANSWER);
     await running;
@@ -173,14 +177,14 @@ test("current Turn timing follows worker order and later reports or failures can
     assert.equal(first.turnTiming?.lastActivityAt, at);
     assert.equal(first.recent?.at(-1)?.kind, "report");
     const earlier = "2026-10-30T00:03:00.000Z";
-    for (const step of ["read", "compare", "edit", "build", "retest", "verify"]) {
+    for (const step of ["read", "compare", "edit", "build", "retest", "review", "clean up", "verify", "summarize"]) {
       await appendActivity(paths, { turnSequence: turn.sequence, at: earlier, event: { type: "note", text: step } });
     }
     await recordTell(paths, { kind: "tell", id: "ping", body: "still there?", recordedAt: "2026-10-30T00:08:00.000Z" });
     const latest = await status();
     assert.deepEqual(latest.turnTiming, { startedAt: AT, lastActivityAt: earlier });
     assert.equal(latest.latestReport?.id, `report/${recorded.report.sequence}`);
-    assert.ok(!latest.recent?.some(({ id }) => id === recorded.report.sequence));
+    assert.deepEqual(latest.recent?.slice(0, 2), [first.recent?.[0], { kind: "gap", count: 1 }]);
     assert.deepEqual(latest.latestReport, first.latestReport, "the preview is pinned outside the tail");
     const preview = latest.latestReport?.text;
     assert.ok(preview?.endsWith("\u2026") && preview.length < text.length);

@@ -189,13 +189,13 @@ paged history. A common rail distinguishes event roles beside copyable activity,
 report and Turn addresses. Consecutive entries share their local wall-clock
 minute until a gap or day change. History groups by local day with boundary
 omissions. Equal text at different identities stays distinct; clocks imply no
-duration. Reports and longer narration wrap predictably along the rail, never
-breaking indivisible tokens. Diagnostics hang beneath their event.
+duration. Reports and longer narration or reasoning wrap predictably along the
+rail, never breaking indivisible tokens. Diagnostics hang beneath their event.
 
-Addressed status keeps pinned reports and narration in sequence with the
-recent tail and marks only actual omissions with their retained counts. The
-current action is a fallback for an empty tail. A running Turn never ends its
-panel with an earlier success or cancellation; failures remain explicit.
+Addressed status and running wait render the projected signal sequence and
+omission counts directly. The current action is a fallback for an empty status
+tail. A running Turn never ends its panel with an earlier success or cancellation;
+failures remain explicit.
 Compact tool previews look through shell launchers and leading setup to the
 command, favor readable arguments over JSON, preserve copyable file coordinates
 and keep success quiet. Bounded prose preserves punctuation and relative
@@ -215,9 +215,10 @@ available on request.
 **Wait.** Opens no live frame. Preserves ordered native member states, keeping
 older settled conclusions distinct from live work, unavailable evidence, and
 exact answers. Running members show compact current activity or local activity
-failure, adding current-Turn clocks only on bound expiry without appending
-report detail. Group summaries appear only when clarifying multiple members or
-incomplete observation (reporting observation elapsed time, not liveness).
+failure, distinguishing a quiet observation from omitted activity and adding
+current-Turn clocks only on bound expiry. A waiting Contract shows its identity
+and known gate judgments compactly. Group summaries appear only when clarifying
+multiple members or incomplete observation (reporting elapsed time, not liveness).
 Incomplete waits include a copyable continuation when scope, identities, and
 selection intent remain preservable, never dropping an unresolved peer on
 unavailable evidence.

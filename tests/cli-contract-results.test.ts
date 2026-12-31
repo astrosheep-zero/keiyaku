@@ -39,11 +39,14 @@ function deliveryText(fields: Partial<Extract<DeliverOutcome, { kind: "accepted"
 
 
 test("Contract wait renders change, acceptance, waiting, unavailable and missing distinctly", () => {
-  for (const state of ["changed", "accepted", "waiting", "unavailable", "missing"] as const) {
-    const text = renderVerb("wait", { selectors: [id] }, { kind: "returned", value: { kind: "wait", members: [{ contract: id, state }] } }, context);
-    assert.ok(text.includes(id));
-    assert.ok(text.endsWith(state));
+  const memberText = (member: VerbOutput<"wait">["members"][number]) =>
+    renderVerb("wait", { selectors: [id] }, { kind: "returned", value: { kind: "wait", members: [member] } }, context);
+  for (const state of ["changed", "accepted", "abandoned", "unavailable", "missing"] as const) {
+    assert.ok(memberText({ contract: id, state }).endsWith(`${id}  ${state}`));
   }
+  const summary = { contract: id, title: "Long Contract title", gates: [{ gate: gate("reviewed"), current: "missing" }] } as const;
+  assert.equal(memberText({ ...summary, state: "waiting" }).split("\n").at(-1), `\u29d7 ${id}  waiting \u00b7 review missing`);
+  assert.match(memberText({ ...summary, state: "changed" }), /changed \u00b7 Long Contract title\n  review missing$/u);
 });
 
 test("bind and reconcile expose completed create hooks in receipts", async () => {

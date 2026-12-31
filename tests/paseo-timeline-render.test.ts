@@ -176,13 +176,18 @@ test("structured Reconcile preserves a Contract warning beside independent Heart
 });
 
 test("structured Wait keeps recent activity separate from the independently identified report", () => {
-  const recent = ["#11: ? read a.ts", "#12: ! npm test exited 1"];
+  const recent = ["\u22ee 2 omitted", ...Array.from({ length: 9 }, (_, i) => `#${i + 11}: think step ${i}`), "#20: ! npm test exited 1"];
   const report = { report: "report/1", text: "Finished **some** checks." };
   const wait = card("keiyaku.wait", { selectors: ["@worker"] }, JSON.stringify(modelOutputSchemas.wait.parse({
-    kind: "wait", members: [{ kind: "akuma", id: akumaId, alias: "@worker", state: "running", turn: "turn/4", recent, report }],
+    kind: "wait", members: [
+      { kind: "akuma", id: akumaId, alias: "@worker", state: "running", turn: "turn/4", recent, report },
+      { kind: "akuma", id: "aku/worker/1234dcba", state: "running", quiet: true, recent: ["#11: ? read a.ts"] },
+    ],
   })));
-  assert.equal(wait?.copyId, akumaId);
-  const [worker] = wait.rows;
+  assert.ok(wait);
+  const [worker, quiet] = wait.rows;
+  assert.equal(worker?.id, akumaId);
+  assert.match(quiet?.detail ?? "", /no new activity/u);
   assert.match(worker?.detail ?? "", /report\/1/u);
   assert.equal(worker?.markdown, report.text);
   assert.deepEqual(worker?.activity, recent);

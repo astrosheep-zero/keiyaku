@@ -7,7 +7,7 @@ import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from 
 import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
-import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent } from "./heart/index.js";
+import { isHeartAbsent } from "./heart/index.js";
 import { reconcileHeartWal } from "./heart/storage.js";
 import {
   akumaIdFromDirectoryName,
@@ -19,8 +19,8 @@ import {
   type AkumaPaths,
 } from "./identity.js";
 import { validateAkumaName } from "../identity/normalize.js";
-import { timelineItemSchema } from "./projection.js";
-import { statusWorkFields, type CurrentWork } from "./status-projection.js";
+import { timelineEntrySchema } from "./projection.js";
+import { STATUS_SIGNAL_LIMIT, statusWorkFields, type CurrentWork } from "./status-projection.js";
 import { boundedMap } from "./read-pool.js";
 
 type BornLife = AkumaStatus["life"];
@@ -88,7 +88,11 @@ export const akumaStatusSchema = z
     lastActivityAt: z.string().exactOptional(),
     ...statusWorkFields,
     surveillants: z.array(z.string().min(1)).readonly().exactOptional(),
-    recent: z.array(timelineItemSchema).max(CURRENT_TURN_TAIL_LIMIT).readonly().exactOptional(),
+    recent: z
+      .array(timelineEntrySchema)
+      .max(2 * (STATUS_SIGNAL_LIMIT + 1) + 1)
+      .readonly()
+      .exactOptional(),
     warnings: z.array(z.string()).nonempty().readonly().exactOptional(),
   })
   .strict()

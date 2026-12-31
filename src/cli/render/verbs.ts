@@ -117,10 +117,10 @@ function renderRegion(result: VerbOutput<"region">): string {
 
 function contractWaitMemberText(member: Extract<VerbOutput<"wait">["members"][number], { contract: string }>): string {
   const { contract, state, title, gates } = member;
-  const head = `${waitStateMark(state)} ${contract}  ${state}${title === undefined ? "" : ` \u00b7 ${safeText(title)}`}`;
-  if (gates === undefined) return head;
-  const verdicts = gates.map(({ gate, current }) => `${gateDisplayName(gate)} ${kindWords(current)}`);
-  return `${head}\n  ${verdicts.join(" \u00b7 ")}`;
+  const head = `${waitStateMark(state)} ${contract}  ${state}`;
+  const verdicts = gates?.map(({ gate, current }) => `${gateDisplayName(gate)} ${kindWords(current)}`).join(" \u00b7 ");
+  if (state === "waiting") return verdicts ? `${head} \u00b7 ${verdicts}` : head;
+  return `${head}${title === undefined ? "" : ` \u00b7 ${safeText(title)}`}${verdicts ? `\n  ${verdicts}` : ""}`;
 }
 
 function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, context: RenderVerbContext): string {
@@ -135,7 +135,14 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
   const rows = result.members.map((member) => {
     if ("contract" in member) return contractWaitMemberText(member);
     const row = akumaWaitMemberText(member, member.alias ?? selectedAlias, now, context.columns, aliasWidth);
-    if (member.report === undefined) return row;
+    if (
+      member.report === undefined ||
+      (member.state === "running" &&
+        member.events !== undefined &&
+        !("reason" in member.events) &&
+        member.events.some((entry) => entry.kind === "report" && entry.address === member.report?.report))
+    )
+      return row;
     return [row, `  ${member.report.report}`, ...exactIndentedLines(member.report.text, "    ")].join("\n");
   });
   const states = new Map<string, number>();

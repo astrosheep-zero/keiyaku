@@ -298,12 +298,12 @@ function extractStructuredFields(
         const reportText = asString(report?.text);
         const markdown = answer ?? reportText;
         const detail = facts(alias ? id : undefined, asString(m.life), answer ? undefined : asString(report?.report),
-          asString(m.reason), asString(m.detail));
+          m.quiet === true ? "no new activity" : undefined, asString(m.reason), asString(m.detail));
         rows.push({
           ...row(alias ?? id, state, detail, id),
           state: facts(state, asString(m.turn)) ?? null,
           markdown: markdown ? bounded(markdown, 6_000) : null,
-          activity: asStrings(m.recent).slice(-8),
+          activity: asStrings(m.recent).slice(-32),
         });
       }
     }

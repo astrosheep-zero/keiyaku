@@ -284,7 +284,10 @@ export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
           return {
             status,
             rows: collapseCompactTimeline(rows).map(
-              (row) => status.recent?.find(({ id }) => id === row.sequence) ?? compactTimelineItem(row),
+              (row) =>
+                status.recent?.find(
+                  (entry): entry is TimelineItem => entry.kind !== "gap" && entry.id === row.sequence,
+                ) ?? compactTimelineItem(row),
             ),
           };
         },
@@ -294,7 +297,9 @@ export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
       detail: WaitFactDetail,
       signal: AbortSignal | undefined,
       beforeRead: () => void,
-      witness: (snapshot: Pick<WaitFacts, "outcome" | "reportFrontier" | "lastActivityAt">) => void,
+      witness: (
+        snapshot: Pick<WaitFacts, "outcome" | "reportFrontier" | "lastActivityAt" | "timelineFrontier">,
+      ) => void,
     ): Promise<WaitStatusObservation> {
       const observed = await bornObservation<WaitFacts>(
         paths,

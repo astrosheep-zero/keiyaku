@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { waitReportSchema } from "../akuma/akuma-wait.js";
 import { akumaObservationSchema } from "../akuma/selection-observation.js";
-import { turnHistoryIdSchema } from "../akuma/projection.js";
+import { turnHistoryIdSchema, type TimelineItem, type TimelineEntry } from "../akuma/projection.js";
 import { debtIdSchema } from "../debt/identity.js";
 import { debtMutationNormalResultSchema } from "../debt/operation-types.js";
 import { contractIdSchema } from "../git/identity.js";
@@ -88,6 +88,7 @@ const waitAkuma = z
     answer: detail,
     reason: detail,
     pending: z.literal(true).exactOptional(),
+    quiet: z.literal(true).exactOptional(),
     report: waitReportSchema.exactOptional(),
     recent: strings,
     detail,
@@ -126,10 +127,6 @@ const akumaStatus = z
     turn: akumaShape.turn,
     turnTiming: akumaShape.turnTiming,
     latestReport: akumaShape.latestReport,
-    latestSaid: z.string().exactOptional(),
-    omittedBeforeReport: akumaShape.omittedBeforeReport,
-    omittedBeforeSaid: akumaShape.omittedBeforeSaid,
-    omitted: akumaShape.omitted,
     pending: z.number().int().positive().exactOptional(),
     awaiting: strings,
     recent: strings,
@@ -311,7 +308,7 @@ export function surveillanceSummary(
   return owners.length === 0 ? "not watching" : `not watching (${owners.length})`;
 }
 
-const recentPrefix: Record<NonNullable<AkumaStatus["recent"]>[number]["kind"], string> = {
+const recentPrefix: Record<TimelineItem["kind"], string> = {
   report: "",
   said: "▎ ",
   thought: "think  ",
@@ -326,12 +323,13 @@ const recentPrefix: Record<NonNullable<AkumaStatus["recent"]>[number]["kind"], s
   pending: "⧗ ",
 };
 
-function formatRecent(item: NonNullable<AkumaStatus["recent"]>[number]): string {
-  return `${item.address ?? `#${item.id}`}: ${recentPrefix[item.kind]}${item.text}`;
+function formatRecent(item: TimelineEntry): string {
+  return item.kind === "gap"
+    ? `\u22ee ${item.count} omitted`
+    : `${item.address ?? `#${item.id}`}: ${recentPrefix[item.kind]}${item.text}`;
 }
 
-type Recent = NonNullable<AkumaStatus["recent"]>;
-function recentLines(recent: Recent) {
+function recentLines(recent: readonly TimelineEntry[]) {
   return recent.length === 0 ? undefined : recent.map(formatRecent);
 }
 function outcomeLines(outcome: AkumaStatus["outcome"], previous = false) {
@@ -348,20 +346,16 @@ function formatAkumaStatus(input: AkumaStatus, owner?: string) {
     activity,
     lastActivityAt,
     awaiting,
-    latestReport,
-    latestSaid,
     pending,
     surveillants,
     provider,
     model,
     warnings,
   } = input;
-  const recent = (input.recent ?? []).filter(
-    ({ id, text, address }) => text !== "" && id !== awaiting?.id && (!latestReport || address !== latestReport.id),
-  );
+  const recent = (input.recent ?? []).filter((entry) => entry.kind === "gap" || entry.id !== awaiting?.id);
   const represented =
     activityId !== undefined &&
-    (latestSaid?.id === activityId || input.recent?.some((item) => item.id === activityId) === true);
+    (activityId === awaiting?.id || recent.some((entry) => entry.kind !== "gap" && entry.id === activityId));
   return wireFields(akumaStatus, {
     ...input,
     pending: pending?.length,
@@ -369,8 +363,6 @@ function formatAkumaStatus(input: AkumaStatus, owner?: string) {
       (request) =>
         `permission #${awaiting.id} [${request.id}]${request.tool === undefined ? "" : ` ${request.tool}`}: ${request.action}${request.resources.length ? ` (${request.resources.join(", ")})` : ""}${awaiting.clipped ? " - clipped" : ""}`,
     ),
-    latestSaid:
-      latestSaid === undefined || recent.some(({ id }) => id === latestSaid.id) ? undefined : formatRecent(latestSaid),
     recent: recentLines(recent),
     answer: outcome !== undefined && "answer" in outcome ? outcome.answer : undefined,
     detail: detailText([
@@ -399,7 +391,7 @@ function formatWaitMember(member: WaitMember) {
   }
   const events = "events" in member ? member.events : undefined;
   const unavailable = events !== undefined && "reason" in events ? events.reason : undefined;
-  const recent = events !== undefined && !("reason" in events) ? events.filter(({ text }) => text !== "") : [];
+  const recent = events !== undefined && !("reason" in events) ? events : [];
   return wireFields(waitAkuma, {
     ...member,
     kind: "akuma",

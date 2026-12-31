@@ -1,6 +1,6 @@
 import type { AkumaStatus } from "../../akuma/akuma.js";
 import type { KillAdmission } from "../../akuma/akuma-errors.js";
-import type { SettledTurn, TimelineItem } from "../../akuma/projection.js";
+import type { SettledTurn, TimelineEntry, TimelineItem } from "../../akuma/projection.js";
 import { approvalLines, exactActivityText } from "../../akuma/timeline-text.js";
 import type { AkumaTellResult, AkumaWaitItem } from "../../akuma/selection-observation.js";
 import type { AkumaObservation } from "../../index.js";
@@ -111,25 +111,6 @@ export function turnClocks(
   ];
 }
 
-function turnScanLines(
-  input: Readonly<{
-    mark: string;
-    name: string;
-    turn: string;
-    timing: AkumaObservation["turnTiming"];
-    aliasWidth: number;
-    observedAt: string;
-    columns: number;
-    suffix?: string;
-  }>,
-): string[] {
-  const { mark, name, turn, timing, aliasWidth, observedAt, columns, suffix } = input;
-  const width = Math.max(name.length, Math.min(aliasWidth, columns - mark.length - turn.length - 3));
-  const head = `${mark} ${safeText(name).padEnd(width)}  ${turn}`;
-  return akumaFactLines(head, [...turnClocks(timing, observedAt), ...(suffix === undefined ? [] : [suffix])], columns);
-}
-
-type RenderEntry = TimelineItem | { kind: "gap"; count?: number };
 const PROSE_WRAP_COLUMNS = 76;
 const RAIL = "       ";
 const glyphs: Record<TimelineItem["kind"], string> = {
@@ -149,17 +130,18 @@ const glyphs: Record<TimelineItem["kind"], string> = {
 
 function timelineLines(item: TimelineItem, clock: string, indent: string): string[] {
   const { kind, text } = item;
-  const head = `${indent}${clock}  ${glyphs[kind]} ${item.address ?? `#${item.id}`}`;
+  const label = kind === "thought" ? "  think" : kind === "note" ? "  note" : "";
+  const head = `${indent}${clock}  ${glyphs[kind]} ${item.address ?? `#${item.id}`}${label}`;
   const rail = `${indent}${RAIL}│`;
-  if (kind === "report" || (kind === "said" && (text.includes("\n") || !fitsColumns(text, PROSE_WRAP_COLUMNS)))) {
+  const prose = kind === "said" || kind === "thought";
+  if (kind === "report" || (prose && (text.includes("\n") || !fitsColumns(text, PROSE_WRAP_COLUMNS)))) {
     return [head, ...wrapProse(text, PROSE_WRAP_COLUMNS).map((line) => (line ? `${rail} ${line}` : rail))];
   }
   const [first, ...rest] = text.split("\n");
-  const label = kind === "thought" ? "  think" : kind === "note" ? "  note" : "";
-  return [`${head}${label}${first ? `  ${first}` : ""}`, ...rest.map((line) => (line ? `${rail}      ${line}` : rail))];
+  return [`${head}${first ? `  ${first}` : ""}`, ...rest.map((line) => (line ? `${rail}      ${line}` : rail))];
 }
 
-function renderTimeline(entries: readonly RenderEntry[], indent = "", groupDays = false): readonly string[] {
+function renderTimeline(entries: readonly TimelineEntry[], indent = "", groupDays = false): readonly string[] {
   const lines: string[] = [];
   let lastDay: string | undefined;
   let lastMinute: string | undefined;
@@ -186,35 +168,21 @@ function renderTimeline(entries: readonly RenderEntry[], indent = "", groupDays 
   return lines;
 }
 
-function statusTimeline(view: AkumaObservation, recent: readonly TimelineItem[]): readonly string[] {
-  const { awaiting, activity, activityId, latestReport, latestSaid, omittedBeforeReport, omittedBeforeSaid, omitted } =
-    view;
-  const entries: RenderEntry[] = [];
-  if (latestReport && !recent.some(({ address }) => address === latestReport.id)) {
-    if (omittedBeforeReport) entries.push({ kind: "gap", count: omittedBeforeReport });
-    const { id: address, at, text } = latestReport;
-    entries.push({ kind: "report", id: Number(address.slice("report/".length)), address, at, text });
-  }
-  if (latestSaid && !recent.some(({ id }) => id === latestSaid.id)) {
-    if (omittedBeforeSaid) entries.push({ kind: "gap", count: omittedBeforeSaid });
-    entries.push(latestSaid);
-  }
-  if (recent.length && omitted) entries.push({ kind: "gap", count: omitted });
-  if (!recent.length && !awaiting && activity !== undefined && activityId !== undefined) {
-    if (entries.length) entries.push({ kind: "gap" });
-    entries.push({ kind: "tool", id: activityId, text: safeText(activity) });
-  }
-  return renderTimeline([...entries, ...recent]);
+function statusTimeline(view: AkumaObservation, recent: readonly TimelineEntry[]): readonly string[] {
+  const { awaiting, activity, activityId } = view;
+  if (recent.length || awaiting !== undefined || activity === undefined || activityId === undefined)
+    return renderTimeline(recent);
+  return renderTimeline([{ kind: "tool", id: activityId, text: safeText(activity) }]);
 }
 
-function statusFooter(view: AkumaObservation, recent: readonly TimelineItem[]): readonly string[] {
+function statusFooter(view: AkumaObservation, recent: readonly TimelineEntry[]): readonly string[] {
   const { pending, outcome, warnings } = view;
   const footer: string[] = [];
   if (pending !== undefined) footer.push(`pending input ${pending.map(({ id }) => id).join(" ")}`);
   if (
     outcome !== undefined &&
     (view.life !== "running" || outcome.state === "failed") &&
-    !recent.some(({ address }) => address === outcome.turn)
+    !recent.some((entry) => entry.kind !== "gap" && entry.address === outcome.turn)
   ) {
     footer.push(...turnOutcomeLines(outcome, ""));
   }
@@ -249,7 +217,7 @@ export function snapshotText(
   if (awaiting !== undefined)
     lines.push(`! approval #${awaiting.id}`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped)));
 
-  const recent = (view.recent ?? []).filter(({ id }) => id !== awaiting?.id);
+  const recent = (view.recent ?? []).filter((entry) => entry.kind === "gap" || entry.id !== awaiting?.id);
   const timeline = statusTimeline(view, recent);
   const footer = statusFooter(view, recent);
   if (timeline.length) lines.push("", ...timeline);
@@ -308,6 +276,31 @@ function waitEventLines(events: Extract<AkumaWaitItem, { state: "running" }>["ev
     : renderTimeline(events, SUBORDINATE_INDENT);
 }
 
+function waitMemberHead(
+  member: AkumaWaitItem,
+  alias: string | undefined,
+  observedAt: string,
+  columns: number,
+  aliasWidth: number,
+): readonly string[] {
+  const { akuma, state } = member;
+  const mark = waitStateMark(state);
+  const turn = "turn" in member ? member.turn : undefined;
+  const quiet = state === "running" && member.quiet === true ? ["no new activity"] : [];
+  if (state === "running" && turn !== undefined && member.turnTiming !== undefined) {
+    const name = alias ?? akuma;
+    const width = Math.max(
+      name.length,
+      Math.min(alias === undefined ? 0 : aliasWidth, columns - mark.length - turn.length - 3),
+    );
+    const head = `${mark} ${safeText(name).padEnd(width)}  ${turn}`;
+    const facts = [...turnClocks(member.turnTiming, observedAt), ...(alias === undefined ? [] : [akuma]), ...quiet];
+    return akumaFactLines(head, facts, columns);
+  }
+  const head = `${mark} ${identity(akuma, alias)}  ${state}${turn === undefined ? "" : ` ${turn}`}`;
+  return akumaFactLines(head, [...("life" in member ? [member.life] : []), ...quiet], columns);
+}
+
 export function akumaWaitMemberText(
   member: AkumaWaitItem,
   alias: string | undefined,
@@ -315,25 +308,9 @@ export function akumaWaitMemberText(
   columns: number,
   aliasWidth = 0,
 ): string {
-  const { state } = member;
-  const recent = state === "running" ? member.events : undefined;
-  const head =
-    state === "running" && member.turn !== undefined && member.turnTiming !== undefined
-      ? turnScanLines({
-          mark: waitStateMark(state),
-          name: alias ?? member.akuma,
-          turn: member.turn,
-          timing: member.turnTiming,
-          observedAt,
-          columns,
-          aliasWidth: alias === undefined ? 0 : aliasWidth,
-          ...(alias === undefined ? {} : { suffix: member.akuma }),
-        })
-      : [
-          `${waitStateMark(state)} ${identity(member.akuma, alias)}  ${state}${"turn" in member && member.turn !== undefined ? ` ${member.turn}` : ""}${"life" in member ? ` · ${member.life}` : ""}`,
-        ];
+  const recent = member.state === "running" ? member.events : undefined;
   return [
-    ...head,
+    ...waitMemberHead(member, alias, observedAt, columns, aliasWidth),
     ...("pending" in member && member.pending === true ? ["  pending input"] : []),
     ...("answer" in member
       ? exactIndentedLines(member.answer, "  ")

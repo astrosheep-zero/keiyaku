@@ -21,10 +21,11 @@ export function oneLine(value: string): string {
   return value.replace(/\s+/gu, " ").trim();
 }
 
-const REPORT_PREVIEW_GRAPHEMES = 200;
+const PROSE_PREVIEW_LINES = 4;
+const PROSE_PREVIEW_GRAPHEMES = 360;
 
-export function reportPreview(text: string): string {
-  return previewLines(text, "", 1, false, REPORT_PREVIEW_GRAPHEMES)[0]!;
+export function prosePreview(text: string, truncated = false): string {
+  return previewLines(text, "", PROSE_PREVIEW_LINES, truncated, PROSE_PREVIEW_GRAPHEMES).join("\n");
 }
 
 const ACTION_PREVIEW_LIMIT = 300;
@@ -49,21 +50,6 @@ export function clipActionText(
     .join("")
     .replace(/…$/u, "");
   return { text: `${prefix}…`, clipped: true };
-}
-
-function formatThoughtPreview(text: string, truncated = false): string {
-  const lines = text
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const headings = lines.map((line) => /^\*\*(.+?)\*\*$/u.exec(line)?.[1]);
-  const summary =
-    headings[0] === undefined
-      ? text
-      : headings.every(Boolean)
-        ? headings.join(" / ")
-        : `${headings[0]} — ${lines.slice(1).join(" ")}`;
-  return previewLines(summary, "", 1, truncated)[0]!;
 }
 
 const TEXT_KEYS = new Set(["code", "prompt", "body", "text", "command", "query"]);
@@ -224,16 +210,15 @@ export function compactTimelineItem(row: CompactRow): TimelineItem {
         ...item,
         kind: row.kind,
         address: `report/${row.sequence}`,
-        text: previewLines(row.text, "", 3, false, REPORT_PREVIEW_GRAPHEMES).join("\n"),
+        text: prosePreview(row.text),
       };
     case "said":
-      return { ...item, kind: row.kind, text: previewLines(row.text, "", 3, row.truncated).join("\n") };
+    case "thought":
+      return { ...item, kind: row.kind, text: prosePreview(row.text, row.truncated) };
     case "tell": {
       const kind = row.state === "pending" ? "pending" : "input";
       return { ...item, kind, text: previewLines(row.text, "", 1)[0]! };
     }
-    case "thought":
-      return { ...item, kind: row.kind, text: formatThoughtPreview(row.text, row.truncated) };
     case "note":
       return { ...item, kind: row.kind, text: previewLines(row.text, "", 1, row.truncated)[0]! };
   }

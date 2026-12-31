@@ -136,17 +136,19 @@ test("incomplete Wait preserves distinct states, activity and availability", () 
       {
         akuma: id, state: "running", turn: "turn/2", report,
         last: { turn: "turn/1", at: "then", state: "done", answer: "done" },
-        events: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "working" })],
+        events: [{ kind: "gap", count: 2 }, compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "working" })],
       },
-      { akuma: peer, state: "running", events: { reason: "offline" } },
+      { akuma: peer, state: "running", quiet: true },
+      { akuma: "aku/worker/dead0021", state: "running", events: { reason: "offline" } },
     ],
   }, "incomplete");
   assert.equal("elapsedMs" in wait, false);
   assert.deepEqual(wait.members, [
     { kind: "contract", id: contractId, state: "waiting", phase: "accepted", gates: { reviewed: "missing" } },
     { kind: "contract", id: "kei/missing", state: "missing" },
-    { kind: "akuma", id, state: "running", turn: "turn/2", report, recent: ["#3: \u258e working"], detail: "last turn/1 (done) at then" },
-    { kind: "akuma", id: peer, state: "running", detail: "unavailable: offline" },
+    { kind: "akuma", id, state: "running", turn: "turn/2", report, recent: ["\u22ee 2 omitted", "#3: \u258e working"], detail: "last turn/1 (done) at then" },
+    { kind: "akuma", id: peer, state: "running", quiet: true },
+    { kind: "akuma", id: "aku/worker/dead0021", state: "running", detail: "unavailable: offline" },
   ]);
 });
 
@@ -194,14 +196,14 @@ test("status keeps reverse links, unknown availability and operational evidence 
     awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
     activity: "building", activityId: 3,
     outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
-    recent: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" })],
+    recent: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" }), { kind: "gap", count: 4 }],
     warnings: ["Contract association unavailable: offline"], surveillants: ["private-owner"],
   }, "accepted", "private-owner");
   assert.ok(akuma.kind === "akuma");
   assert.equal(akuma.answer, "done");
   assert.equal(akuma.pending, 1);
   assert.deepEqual(akuma.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
-  assert.deepEqual(akuma.recent, ["#3: \u258e building"]);
+  assert.deepEqual(akuma.recent, ["#3: \u258e building", "\u22ee 4 omitted"]);
   assert.match(akuma.detail ?? "", /surveillance: watching[\s\S]*Contract association unavailable: offline/u);
   assert.doesNotMatch(akuma.detail ?? "", /activity:|activity id:/u);
   assert.doesNotMatch(JSON.stringify(akuma), /private-owner/u);

@@ -46,7 +46,7 @@ async function observation(t: TestContext) {
   return { world, api, handle, owner, id, paths, body, holder, open, finish };
 }
 
-test("status retains current work outside its six-event tail and reports confirmed model changes", async (t) => {
+test("status retains current work outside its bounded signal tail and reports confirmed model changes", async (t) => {
   const { api, handle, owner, id, paths, body, open, finish } = await observation(t);
   const turn = await open();
   const status = () => api.status({ akuma: id });
@@ -64,12 +64,10 @@ test("status retains current work outside its six-event tail and reports confirm
   assert.equal(view.lastActivityAt, ACTIVE);
   assert.equal(view.turn, `turn/${turn.sequence}`);
   assert.equal(view.outcome, undefined);
-  assert.equal(active.omitted, 7);
-  assert.deepEqual(active.recent?.map(row => row.text), Array.from({ length: 6 }, (_, index) => `intent ${index + 6}`));
+  assert.deepEqual(active.recent, [{ kind: "gap", count: 5 }, ...(await handle.history({ limit: 8 })).events]);
   assert.match(active.activity!, /^run \$ npm test \u{1F642}+\u2026$/u);
   assert.equal(Array.from(active.activity!).length, 120);
   assert.equal(active.activityId, activeId);
-  assert.deepEqual(active.recent, (await handle.history({ limit: 6 })).events);
   const exact = await handle.history({ id: String(activeId) });
   assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
   assert.equal(exact.row.toolId, "native-long-tool");
@@ -87,8 +85,7 @@ test("status retains current work outside its six-event tail and reports confirm
   const pending = await status();
   assert.deepEqual(pending.awaiting?.requests, [request]);
   const preview = pending.recent?.at(-1);
-  assert.ok(preview?.id === approval);
-  assert.equal(preview.kind, "pending");
+  assert.ok(preview?.kind === "pending" && preview.id === approval);
   assert.match(preview.text, /Awaiting approval:.*external_directory.*read.*\u2026$/u);
   assert.ok(!preview.text.includes(resource));
   const exactApproval = await handle.history({ id: String(approval) });
@@ -176,7 +173,7 @@ test("compact pages collapse tools by Turn and running waits expose the same log
   const finish = await appendActivity(paths, { turnSequence: first.sequence, at: finished,
     event: { ...tool, phase: "completed", result: { status: "ok", exitCode: 0, output: "passed" } } });
   const page = await aku.history({ since: first.sequence, limit: 1 });
-  assert.deepEqual(page.events, [{ id: thought, at, kind: "thought", text: "A / B" }]);
+  assert.deepEqual(page.events, [{ id: thought, at, kind: "thought", text: "**A**\n\n**B**" }]);
   assert.equal(page.retentionLost, undefined);
   assert.equal(page.omitted, 1);
   assert.deepEqual((await aku.history({ before: finish })).events, page.events, "older pages cannot revive the start");
@@ -188,26 +185,39 @@ test("compact pages collapse tools by Turn and running waits expose the same log
   const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: finished });
   const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
     appendActivity(paths, { turnSequence: turn.sequence, at: finished, event });
+  const completed = async (id: string, failed = false) => {
+    const call = { ...tool, id };
+    await append({ ...call, phase: "started" });
+    return append({ ...call, phase: "completed", result: failed ? { status: "error", exitCode: 2 } : { status: "ok" } });
+  };
+  await completed("leading");
   const said = await append({ type: "assistant", text: "checking" });
   const active = await append({ ...tool, phase: "started" });
-  for (let i = 0; i < 5; i++) {
-    const call = { ...tool, id: String(i), call: { kind: "run" as const, command: `check ${i}` } };
-    await append({ ...call, phase: "started" });
-    await append({ ...call, phase: "completed", result: i === 4 ? { status: "error", exitCode: 2, message: "failed" } : { status: "ok" } });
-  }
+  await completed("interior-1");
+  await completed("interior-2");
+  const reasoning = await append({ type: "thought", text: "keep reasoning" });
+  const report = await aku.report("keep progress");
+  assert.ok(report.kind === "recorded");
+  const failed = await completed("failed", true);
+  await completed("trailing");
   const status = await aku.status();
   assert.equal(status.activityId, active);
   assert.equal(status.activity, "run $ npm test");
-  assert.deepEqual(status.latestSaid, { id: said, at: finished, kind: "said", text: "checking" });
-  assert.equal(status.omittedBeforeSaid, undefined);
-  assert.equal(status.omitted, undefined, "paired starts are not omitted items");
-  assert.deepEqual(status.recent?.map(row => row.kind), ["running", "tool", "tool", "tool", "tool", "failed"]);
-  assert.deepEqual(status.recent?.map(row => row.text), ["$ npm test", "$ check 0", "$ check 1", "$ check 2", "$ check 3", "$ check 4 \u2014 exit 2\nfailed"]);
-  assert.deepEqual((await aku.history({ limit: 6 })).events, status.recent);
+  assert.deepEqual(status.recent, [
+    { kind: "gap", count: 1 },
+    { kind: "said", id: said, at: finished, text: "checking" },
+    { kind: "running", id: active, at: finished, text: "$ npm test" },
+    { kind: "gap", count: 2 },
+    { kind: "thought", id: reasoning, at: finished, text: "keep reasoning" },
+    { kind: "report", id: Number(report.reportId.split("/")[1]), at: status.latestReport?.at, address: report.reportId, text: "keep progress" },
+    { kind: "failed", id: failed, at: finished, text: "$ npm test \u2014 exit 2" },
+    { kind: "gap", count: 1 },
+  ]);
   const invocation = Keiyaku.for({ cwd: world, environment: {}, home: join(directory, "home") });
   const [member] = (await invocation.wait({ selectors: [id], duration: "0ms" })).members;
   assert.ok(member?.state === "running");
   assert.deepEqual(member.events, status.recent);
+  assert.equal(member.quiet, undefined);
   const corrupt = new DatabaseSync(paths.heart);
   try {
     corrupt.exec("INSERT INTO timeline(kind) VALUES ('activity')");
@@ -256,7 +266,7 @@ test("open Turn input and stranded Wait keep preceding and pending evidence sepa
   const status = await api.status({ akuma: id });
   assert.equal(status.turn, `turn/${frontier.sequence}`);
   assert.equal(status.outcome?.turn, `turn/${earlier.sequence}`);
-  assert.deepEqual(status.recent?.map(row => row.id), [input]);
+  assert.deepEqual(status.recent?.map(row => row.kind === "gap" ? row : row.id), [input]);
   assert.equal(status.activityId, undefined, "a delivered Tell is not a worker preview");
   assert.equal(status.turnTiming?.lastActivityAt, null);
 

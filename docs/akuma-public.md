@@ -44,10 +44,15 @@ of liveness. Narration remains distinct even when it equals a later answer.
 Page limits and omissions count these logical events. A cursor cannot split
 a known pair or turn a hidden start into evidence of retention loss. Exact
 reads and typed stream windows preserve the independent retained facts.
-Status and running wait share the latest six logical events of the current
-Turn. Each preview keeps its semantic role, time and copyable address separate
-from its content, signals clipping and implies no duration. Current work derives
-from retained evidence without interpreting preview text.
+Status and running wait share a compact signal view of the current open Turn.
+It retains narration, reasoning, progress reports, approval changes, input and
+other semantic events, failed tools, and unresolved starts. Ordinary completed
+tools are omitted. Each omitted interval carries its exact retained logical
+event count, including at the edges and when the view clips older signals.
+Narration, reasoning, and reports share one bounded prose preview regardless of
+provider. Previews keep semantic role, time, and copyable address separate from
+content, signal clipping, and imply no duration. Exact evidence is unchanged.
+Current work derives from retained evidence without interpreting preview text.
 A born status reports its frozen execution directory and provider, and the
 Akuma's one current model. The model is the selection its birth admitted until
 the running Body's own native evidence replaces it, and that evidence afterwards.
@@ -75,11 +80,8 @@ in for worker action. The open Turn's start and latest worker activity come
 from the same observation as its work, without borrowing from its Body or
 prior Turns. Addressed status also keeps that Turn's latest report address,
 time and bounded preview, independently of the recent detail window. If that
-report precedes the window, status pins it in place. It also pins the last
-narration before the window that follows any such pin. Only open Turns pin
-events. Each remaining interval before the window counts exactly the retained
-logical events it omits, even when nothing is pinned. Recent detail does not
-decide current work, timing, approvals or input custody.
+report precedes the bounded snapshot tail, it stays visible in sequence.
+Recent detail does not decide current work, timing, approvals or input custody.
 Status never proves native liveness. Roster activity and Turn-local activity
 use the same Heart-owned evidence ([akuma-heart.md](akuma-heart.md)), scoped
 to their respective observations.
@@ -211,11 +213,15 @@ settled Turn and keeps a relevant earlier conclusion separate from new work.
 
 One native observer serves standalone, plural, and invocation waiting, keeping
 ordered identities and distinguishing missing authority from unavailable reads.
-Lifecycle-only waits do not decode retained activity. A requested running tail
-selects only a bounded membership of the witnessed current Turn before decoding;
-it is not a full status observation or an exact answer. Activity failure stays
-local. Actual expiry of a positive bound can return witnessed Turn timing for
-still-running members. A zero-bound snapshot, completion, report wake or caller
+Lifecycle-only waits do not decode retained activity. Where running detail is
+requested, a zero-bound snapshot shows the same recent signals as status.
+A wait with a positive or omitted bound shows the retained signals of the
+witnessed open Turn since its first observation, subject to a safety cap. When
+no new logical events were witnessed, it says so and shows only the pending
+approval, unresolved tool, or most recent prior signal if known. Omitted new
+activity is not quiet.
+Activity failure stays local. Actual expiry of a positive bound can return
+witnessed Turn timing for still-running members. A zero-bound snapshot, completion, report wake or caller
 cancellation does not supply timeout evidence. Expiry does not authorize another
 read; evidence already witnessed remains usable. If expiry prevents a fresh life judgment, a retained
 outcome already verified for that identity remains separate from the unavailable

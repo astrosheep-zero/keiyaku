@@ -18,8 +18,8 @@ import type { AkumaStatus } from "./akuma.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { projectFact, projectSettledTurn } from "./projection.js";
 import { abortableDelay } from "./abort.js";
-import { clipActionText } from "./timeline-text.js";
-import { compactTimelineTail } from "./status-projection.js";
+import { prosePreview } from "./timeline-text.js";
+import { projectSignalWindow } from "./status-projection.js";
 
 export type NativeWaitResult = Readonly<{ reason: WaitReason; results: readonly AkumaWaitItem[] }>;
 
@@ -75,13 +75,15 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
   };
 }
 
-function waitEvents({ activity, activityDiagnostic }: WaitStatusObservation) {
-  return activityDiagnostic === undefined
-    ? compactTimelineTail((activity ?? []).map(projectFact))
-    : { reason: diagnostic(activityDiagnostic) };
+function waitDetail({ activity, activityDiagnostic }: WaitStatusObservation, activitySince?: number) {
+  if (activityDiagnostic !== undefined) return { events: { reason: diagnostic(activityDiagnostic) } };
+  return projectSignalWindow(
+    (activity ?? []).map(projectFact),
+    activitySince === undefined ? {} : { afterSequence: activitySince },
+  );
 }
 
-function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): AkumaWaitItem {
+function completionItem(snapshot: WaitStatusObservation, includeTail: boolean, activitySince?: number): AkumaWaitItem {
   const { id: akuma, life, outcome, lastActivityAt, openTurn, turnTiming } = snapshot;
   const subject = {
     akuma,
@@ -97,7 +99,7 @@ function completionItem(snapshot: WaitStatusObservation, includeTail: boolean): 
       state: "running",
       ...(openTurn === undefined ? {} : { turn: `turn/${openTurn}` as const }),
       ...(turnTiming === undefined ? {} : { turnTiming }),
-      ...(includeTail ? { events: waitEvents(snapshot) } : {}),
+      ...(includeTail ? waitDetail(snapshot, activitySince) : {}),
     };
   if (!waitComplete(life, snapshot.hasPendingTell)) return { ...subject, ...history, state: "waiting" };
   if (life === "asleep") return last === undefined ? { ...subject, state: "idle" } : { ...subject, ...last };
@@ -146,14 +148,17 @@ async function notifyWaitOutcomes(items: Iterable<AkumaWaitItem>, observer?: Out
 export function createAkumaWaitObserver(
   path: WorldRoot,
   selected: readonly AkumaId[],
+  timeoutMs: number | undefined,
   includeInvocationDetail = false,
-  includeTiming = false,
 ) {
   const ids = [...new Set(selected)];
   const readers = new Map<AkumaId, ReturnType<typeof createLiveStatusReader>>();
   const items = new Map<AkumaId, AkumaWaitItem>();
   const unavailable = new Map<AkumaId, unknown>();
   const watermarks = includeInvocationDetail ? new Map<AkumaId, number>() : undefined;
+  const trackDelta = includeInvocationDetail && timeoutMs !== 0;
+  const activitySince = trackDelta ? new Map<AkumaId, number>() : undefined;
+  const includeTiming = (timeoutMs ?? 0) > 0;
   let report: WaitReport | undefined;
   const reportAfter = (id: AkumaId) =>
     watermarks === undefined || report !== undefined ? undefined : (watermarks.get(id) ?? null);
@@ -162,7 +167,7 @@ export function createAkumaWaitObserver(
     if (!watermarks.has(id)) watermarks.set(id, frontier.sequence);
     if (frontier.report !== undefined) {
       const { sequence, text } = frontier.report;
-      report = { id, preview: { report: `report/${sequence}`, text: clipActionText(text).text } };
+      report = { id, preview: { report: `report/${sequence}`, text: prosePreview(text) } };
     }
   };
   const satisfied = (id: AkumaId) =>
@@ -178,13 +183,14 @@ export function createAkumaWaitObserver(
           { includeTail: includeInvocationDetail, includeTiming, reportAfter: reportAfter(id) },
           signal,
           beforeRead,
-          ({ outcome, lastActivityAt, reportFrontier }) => {
+          ({ outcome, lastActivityAt, reportFrontier, timelineFrontier }) => {
+            if (activitySince !== undefined && !activitySince.has(id)) activitySince.set(id, timelineFrontier);
             if (outcome !== undefined) witnessed.outcome = outcome;
             if (lastActivityAt !== null) witnessed.lastActivityAt = lastActivityAt;
             observeReport(id, reportFrontier);
           },
         );
-        items.set(id, completionItem(snapshot, includeInvocationDetail));
+        items.set(id, completionItem(snapshot, includeInvocationDetail, activitySince?.get(id)));
         unavailable.delete(id);
       } catch (error) {
         if (error instanceof UnsupportedHeartSchemaError) throw error;
@@ -227,7 +233,7 @@ export async function executeWaitAkuma(
   }>,
 ): Promise<NativeWaitResult> {
   const ids = [...new Set(input.ids)];
-  const observer = createAkumaWaitObserver(input.path, ids, false, (input.timeoutMs ?? 0) > 0);
+  const observer = createAkumaWaitObserver(input.path, ids, input.timeoutMs);
   const clock = startWaitClock(input.timeoutMs, input.signal);
   const complete = () =>
     ids.length > 0 && (input.completion === "any" ? ids.some(observer.satisfied) : ids.every(observer.satisfied));

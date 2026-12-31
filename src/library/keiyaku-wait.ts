@@ -122,7 +122,7 @@ async function observeSubjects(
   const akumas =
     addressed === undefined
       ? undefined
-      : createAkumaWaitObserver(addressed.path, addressed.orderedIds, true, (input.timeoutMs ?? 0) > 0);
+      : createAkumaWaitObserver(addressed.path, addressed.orderedIds, input.timeoutMs, true);
   const complete = () => {
     const contracts = new Set(journals?.satisfied());
     const ready = (subject: Subject) =>

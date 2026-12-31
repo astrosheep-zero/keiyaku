@@ -90,10 +90,12 @@ test("mixed any wakes from either native owner; all retains its original Contrac
     await withWaitDriver(t, f.world, 10_000, async ({ gitPath, reads, reset, within, expire }) => {
       const facet = f.facet(gitPath);
       const turn = await beginTurn(paths, { bodySequence: f.worker.body.sequence, startedAt: AT });
-      const sequence = await appendActivity(paths, {
-        turnSequence: turn.sequence, at: AT, event: { type: "assistant", text: "working" },
-      });
-      const tail = (await Akumas.of(f.world).akuma(f.worker.allocated.id).status()).recent;
+      const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
+        appendActivity(paths, { turnSequence: turn.sequence, at: AT, event });
+      await append({ type: "assistant", text: "working before the wait" });
+      const tool = { type: "tool", name: "bash", id: "active", call: { kind: "run", command: "npm test" } } as const;
+      const active = await append({ ...tool, phase: "started" });
+      const anchor = { kind: "running", id: active, at: AT, text: "$ npm test" };
 
       const first = within(() => facet.wait({ selectors, duration: "10s" }));
       await barrier(first, Promise.all([reads(), sql.until(AFTER, sql.seen(AFTER) + 1)]),
@@ -114,9 +116,8 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       const running = changed.members[1];
       assert.ok(running?.state === "running" && !("contract" in running));
       assert.equal(running.turn, `turn/${turn.sequence}`);
-      assert.ok(Array.isArray(running.events));
-      assert.equal(running.events.at(-1)?.id, sequence);
-      assert.deepEqual(running.events, tail);
+      assert.equal(running.quiet, true);
+      assert.deepEqual(running.events, [anchor]);
 
       const api = Akumas.of(f.world);
       const worker = api.akuma(f.worker.allocated.id);
@@ -131,6 +132,14 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       await barrier(reportedWait, baseline(), "wait stopped before its report baseline");
       const head = "a new milestone\n  details ";
       const marker = "\u{1f642}";
+      const received = [];
+      for (let i = 0; i < 31; i++) {
+        const text = `wait step ${i}`;
+        received.push({ kind: "thought", id: await append({ type: "thought", text }), at: AT, text });
+      }
+      const done = { ...tool, id: "quiet-tool" };
+      await append({ ...done, phase: "started" });
+      await append({ ...done, phase: "completed", result: { status: "ok" } });
       const admitted = await worker.report(head + marker.repeat(400));
       assert.ok(admitted.kind === "recorded");
       const reported = await reportedWait;
@@ -140,19 +149,33 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       assert.ok(member?.state === "running" && "akuma" in member);
       assert.deepEqual(member.report, {
         report: admitted.reportId,
-        text: `${head}${marker.repeat(299 - head.length)}\u2026`,
+        text: `${head}${marker.repeat(360 - head.replace("\n", "").length)}\u2026`,
       });
+      assert.equal(member.quiet, undefined);
+      assert.ok(member.events !== undefined && !("reason" in member.events));
+      assert.deepEqual(member.events.slice(0, -1), [
+        { kind: "gap", count: 2 }, ...received.slice(2), { kind: "gap", count: 1 },
+      ]);
+      const activity = member.events.at(-1);
+      assert.ok(activity?.kind === "report");
+      assert.equal(activity.address, admitted.reportId);
+      assert.equal(activity.text, member.report?.text);
       assert.equal(classifyVerb("wait", { kind: "returned", value: reported }), "incomplete");
 
       const laterWait = within(() => facet.wait({ ...reportInput, duration: "10s" }));
       await barrier(laterWait, baseline(), "wait stopped before its second report baseline");
       assert.equal((await api.akuma(unrelated.allocated.id).report("not a selected member")).kind, "recorded");
+      await append({ ...tool, phase: "completed", result: { status: "ok" } });
       await barrier(laterWait, sql.until(AFTER, sql.seen(AFTER) + 1), "wait never reached another report round");
       expire();
       const later = await laterWait;
       assert.ok(later.members.every(member => !("report" in member)),
         "the next invocation does not replay a retained report and does not wake on an unrelated report");
       assert.equal(later.elapsedMs, 10_000);
+      const omitted = later.members[1];
+      assert.ok(omitted?.state === "running");
+      assert.equal(omitted.quiet, undefined, "a completion across the baseline is still new activity");
+      assert.deepEqual(omitted.events, [{ kind: "gap", count: 1 }]);
 
       const missingInput = { selectors: ["kei/not-present", f.worker.allocated.id], duration: "0ms" };
       const incomplete = await facet.wait(missingInput);
@@ -185,6 +208,32 @@ test("mixed any wakes from either native owner; all retains its original Contrac
   } finally {
     sql.restore();
   }
+});
+
+test("an unbounded mixed wait reports only activity since its first observation", { timeout: 10_000 }, async t => {
+  const f = await fixture(t);
+  const { id, paths } = f.worker.allocated;
+  const turn = await beginTurn(paths, { bodySequence: f.worker.body.sequence, startedAt: AT });
+  const append = (text: string) =>
+    appendActivity(paths, { turnSequence: turn.sequence, at: AT, event: { type: "assistant", text } });
+  await append("before wait");
+  const sql = watchSql(t);
+  t.after(sql.restore);
+
+  const waiting = f.facet().wait({ selectors: [f.bound.contractId, id] }, { signal: t.signal });
+  await barrier(waiting, sql.until(BASELINE, 1), "unbounded wait exited before sampling its baseline");
+  const text = "during wait";
+  const said = await append(text);
+  const report = await Akumas.of(f.world).akuma(id).report("wake the wait");
+  assert.ok(report.kind === "recorded");
+  const [contract, worker] = (await waiting).members;
+  assert.equal(contract?.state, "waiting");
+  assert.ok(worker?.state === "running");
+  assert.equal(worker.turnTiming, undefined);
+  assert.ok(worker.events !== undefined && !("reason" in worker.events));
+  assert.deepEqual(worker.events.slice(0, -1), [{ kind: "said", id: said, at: AT, text }]);
+  const last = worker.events.at(-1);
+  assert.ok(last?.kind === "report" && last.address === report.reportId);
 });
 
 test("mixed all waits for both members, freezing aliases/globs and first-seen order", async t => {

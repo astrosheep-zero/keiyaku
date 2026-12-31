@@ -108,16 +108,17 @@ function lastRetentionCheck(database: DatabaseSync): number {
   return checked?.checked_sequence ?? 0;
 }
 
+export function timelineFrontier(database: DatabaseSync): number {
+  const row = database.prepare("SELECT COALESCE(MAX(sequence), 0) AS value FROM timeline").get() as { value: number };
+  return row.value;
+}
+
 export function pruneActivityFacts(database: DatabaseSync, limit: number, protectionReleased = false): void {
-  const highest = database.prepare("SELECT COALESCE(MAX(sequence), 0) AS value FROM timeline").get() as {
-    value: number;
-  };
-  if (!protectionReleased && highest.value <= Math.max(limit, lastRetentionCheck(database)) + 500) return;
+  const highest = timelineFrontier(database);
+  if (!protectionReleased && highest <= Math.max(limit, lastRetentionCheck(database)) + 500) return;
   // This cursor records attempted maintenance, including sweeps that delete no
   // protected facts. It never determines the retention window or lifecycle.
-  database
-    .prepare("INSERT OR REPLACE INTO activity_retention(singleton, checked_sequence) VALUES (1, ?)")
-    .run(highest.value);
+  database.prepare("INSERT OR REPLACE INTO activity_retention(singleton, checked_sequence) VALUES (1, ?)").run(highest);
   const cutoff = database
     .prepare(`SELECT sequence FROM timeline ORDER BY sequence DESC LIMIT 1 OFFSET ?`)
     .get(limit - 1) as { sequence: number } | undefined;
@@ -267,7 +268,7 @@ function readTimelineBatch(database: DatabaseSync, rows: readonly TimelineRow[])
   });
 }
 
-// The status frontier and its bounded Wait tail use the same retained membership.
+// Status and running Wait use the same retained Turn membership.
 const turnTimelineSelection = `
       SELECT sequence FROM turns WHERE sequence = :turn
       UNION SELECT sequence FROM reports WHERE turn_sequence = :turn
@@ -276,19 +277,15 @@ const turnTimelineSelection = `
       JOIN tell_deliveries ON tell_deliveries.tell_id = tells.id
       WHERE tell_deliveries.turn_sequence = :turn`;
 
-export const CURRENT_TURN_TAIL_LIMIT = 6;
-// Leave room for tool starts that disappear from the logical tail.
-const RAW_TAIL_SCAN_LIMIT = 32;
-
-export function currentTurnTailFacts(database: DatabaseSync, turn: number): readonly TimelineFact[] {
+export function currentTurnFacts(database: DatabaseSync, turn: number): readonly TimelineFact[] {
   const rows = database
     .prepare(
       `WITH selected(sequence) AS (${turnTimelineSelection})
       SELECT timeline.sequence, timeline.kind FROM timeline JOIN selected USING(sequence)
-      ORDER BY sequence DESC LIMIT ${RAW_TAIL_SCAN_LIMIT}`,
+      ORDER BY sequence`,
     )
     .all({ turn }) as unknown as TimelineRow[];
-  return readTimelineBatch(database, rows.reverse());
+  return readTimelineBatch(database, rows);
 }
 
 /** Select the latest Turn, its delivered input, pending input and latest retained outcome. */

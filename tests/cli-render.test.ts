@@ -304,7 +304,7 @@ test("compact budgets count whole graphemes and leave file coordinates intact", 
       at: AKUMA_ACTIVITY_AT,
       text: "**Plan**\n\nLook at\n the tests.",
     }).text,
-    "Plan \u2014 Look at the tests.",
+    "**Plan**\n\nLook at\n the tests.",
   );
 });
 
@@ -314,7 +314,7 @@ test("paged CLI history distinguishes authored ellipsis from display omission", 
   const { allocated, holder, body } = await bornBody(cwd, "aabb1234", AKUMA_ACTIVITY_AT);
   try {
     const turn = await beginTurn(allocated.paths, { bodySequence: body.sequence, startedAt: AKUMA_ACTIVITY_AT });
-    const prefix = `${"a".repeat(159)}\u2026`;
+    const prefix = `${"a".repeat(359)}\u2026`;
     const stored = [prefix, `${prefix}LOST`];
     const ids: number[] = [];
     for (const text of stored)

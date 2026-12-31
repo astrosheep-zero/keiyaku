@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { akumaStatusSchema } from "./akuma.js";
-import { settledTurnSchema, turnHistoryIdSchema, type SettledTurn } from "./projection.js";
+import {
+  settledTurnSchema,
+  timelineEntrySchema,
+  turnHistoryIdSchema,
+  type SettledTurn,
+  type TimelineEntry,
+} from "./projection.js";
+import { WAIT_SIGNAL_LIMIT } from "./status-projection.js";
 import type { TellReceipt } from "./akuma-owner.js";
 import { contractIdSchema } from "./dispatch-association.js";
 import type { KillEvidence } from "./heart/facts.js";
@@ -51,8 +58,15 @@ export const akumaWaitItemSchema = z
     answer: z.string().exactOptional(),
     reason: z.string().exactOptional(),
     last: settledTurnSchema.exactOptional(),
+    quiet: z.literal(true).exactOptional(),
     events: z
-      .union([nativeStatus.shape.recent.unwrap(), z.strictObject({ reason: z.string() }).readonly()])
+      .union([
+        z
+          .array(timelineEntrySchema)
+          .max(2 * WAIT_SIGNAL_LIMIT + 1)
+          .readonly(),
+        z.strictObject({ reason: z.string() }).readonly(),
+      ])
       .exactOptional(),
   })
   .readonly();
@@ -84,7 +98,8 @@ export type AkumaWaitItem =
         state: "running";
         turn?: TurnHistoryId;
         turnTiming?: NonNullable<z.output<typeof nativeStatus.shape.turnTiming>>;
-        events?: z.output<typeof nativeStatus.shape.recent> | Readonly<{ reason: string }>;
+        quiet?: true;
+        events?: readonly TimelineEntry[] | Readonly<{ reason: string }>;
       }>)
   | (WaitSubject & PreviousTurn & Readonly<{ state: "waiting" }>)
   | (WaitSubject &

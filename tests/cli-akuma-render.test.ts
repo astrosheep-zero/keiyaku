@@ -85,7 +85,7 @@ test("paged history groups local minutes by day, with omissions at the requested
   assert.match(renderVerb("history", { ...query, since: 7 }, value, context), /2026-01-02[\s\S]*\u22ee 3 omitted/u);
 });
 
-test("running status pins report and narration, counts the gaps and keeps the rail readable", () => {
+test("running status pins the latest report in sequence and keeps the signal rail readable", () => {
   const turnSequence = 3;
   const note = (sequence: number): ActivityRow => ({ kind: "note", sequence, turnSequence, at, text: "step" });
   const said = (sequence: number, text: string): ActivityRow => ({ kind: "said", sequence, turnSequence, at, text });
@@ -96,20 +96,54 @@ test("running status pins report and narration, counts the gaps and keeps the ra
     turnStarted(), answeredOutcome(2, "earlier"), turnStarted(turnSequence), note(4), report(5, "First stage done", turnSequence),
     said(6, "old"), note(7), said(8, "Checking results"), { ...startedTool(9, "bash", command, "paired"), turnSequence, at },
     note(10), note(11), note(12), note(13), note(14), note(15), said(16, `See ${url} now`), { ...tool, turnSequence, at },
+    { ...completedTool(18, "bash", command), turnSequence, at },
   ];
   const view = observation("running", rows, 1);
   const renderContext = { ...context, now: Date.parse(at) + 2_000 };
   const text = snapshotText(view, renderContext);
-  assert.match(text, /\u22ee 1 omitted[\s\S]*report\/5[\s\S]*First stage done[\s\S]*\u22ee 2 omitted[\s\S]*#8  Checking results[\s\S]*\u22ee 2 omitted/u);
+  assert.match(text, /\u22ee 1 omitted[\s\S]*report\/5[\s\S]*First stage done[\s\S]*\u22ee 3 omitted[\s\S]*#10/u);
+  assert.ok(text.endsWith("\u22ee 1 omitted"));
   assert.match(text, /! #17\s+\$ npm test \u2014 exit 1\n.*\u2502\s+failed\n.*\u2502\s+cause/u);
   assert.ok(text.includes(`\u2502 ${url}\n`), "indivisible coordinates stay copyable");
-  assert.doesNotMatch(text, /done turn\/1|#6\s|#9\s/u);
+  assert.doesNotMatch(text, /done turn\/1|#6\s|#8\s|#9\s|#18\s/u);
   assert.equal(snapshotText(view, { ...renderContext, columns: 24 }), text);
   const wire = modelOutputSchemas.status.parse(projectModelOutput("status", view));
   assert.ok(wire.kind === "akuma");
-  assert.deepEqual([wire.omittedBeforeReport, wire.omittedBeforeSaid, wire.omitted], [1, 2, 2]);
-  assert.equal(wire.latestSaid, "#8: \u258e Checking results");
-  assert.equal(wire.recent?.length, 6);
+  assert.deepEqual(wire.recent?.slice(0, 3), ["\u22ee 1 omitted", "report/5: First stage done", "\u22ee 3 omitted"]);
+  assert.equal(wire.recent?.at(-1), "\u22ee 1 omitted");
+});
+
+test("all prose roles keep the same first four lines or 360 whole graphemes", () => {
+  const lines = "**Plan**\n\n  details\nconclusion";
+  const grapheme = "\u{1f469}\u200d\u{1f4bb}";
+  for (const [text, expected] of [
+    [`${lines}\nclipped`, `${lines}\u2026`],
+    [grapheme.repeat(361), `${grapheme.repeat(360)}\u2026`],
+  ] as const) {
+    const row = report(2, text);
+    for (const kind of ["said", "thought", "report"] as const)
+      assert.equal(compactTimelineItem({ ...row, kind }).text, expected, kind);
+  }
+});
+
+test("reasoning stays inline when short and wraps on the prose rail otherwise", () => {
+  const long = "alpha ".repeat(12).trimEnd();
+  const rows: ActivityRow[] = [
+    turnStarted(),
+    ...["brief thought", "A plan\n  with details", `${long} continued`].map((text, i) => ({
+      kind: "thought" as const, sequence: i + 2, turnSequence: 1, at, text,
+    })),
+  ];
+  const lines = snapshotText(observation("running", rows, 1), context).split("\n");
+  assert.deepEqual(lines.slice(-7).map((line) => line.slice(7)), [
+    "\u25cb #2  think  brief thought",
+    "\u25cb #3  think",
+    "\u2502 A plan",
+    "\u2502   with details",
+    "\u25cb #4  think",
+    `\u2502 ${long}`,
+    "\u2502 continued",
+  ]);
 });
 
 test("in-window reports and pending approval have one visible home", () => {
@@ -131,8 +165,8 @@ test("settlement stays distinct from non-running life and pending input", () => 
   for (const [life, mark, verb] of lives) {
     const view = { ...observation(life, answered), lastActivityAt: AKUMA_ACTIVITY_AT };
     const text = snapshotText(view, { ...context, now: Date.parse(AKUMA_ACTIVITY_AT) });
-    assert.deepEqual(text.split("\n").slice(0, 3), [`${mark} ${id}  ${verb} turn/1 \u00b7 active now`, "  /work/repo", ""]);
-    assert.ok(text.endsWith("  \u2713 turn/1  done"));
+    assert.deepEqual(text.split("\n"), [`${mark} ${id}  ${verb} turn/1 \u00b7 active now`, "  /work/repo", "done turn/1"]);
+    assert.equal(view.recent, undefined);
   }
   const pending: ActivityRow = { kind: "tell", sequence: 3, at, tellId: "tell/pending", state: "pending", text: "follow up", deliveries: [] };
   const waiting = snapshotText(observation("asleep", [...answered, pending]), context);
@@ -147,6 +181,7 @@ test("wait timeout names the live turn and keeps past settlement without replayi
     turn: "turn/3",
     last: { state: "done", turn: "turn/1", at, answer: "previous answer body" },
     turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: AKUMA_ACTIVITY_AT },
+    quiet: true,
     events: [compactTimelineItem(startedTool(93, "bash", { kind: "run", command: "npm test" }))],
   };
   const text = renderVerb(
@@ -156,7 +191,7 @@ test("wait timeout names the live turn and keeps past settlement without replayi
     { ...context, now: Date.parse(AKUMA_ACTIVITY_AT) + 8_000 },
   );
   assert.match(text, /^\u29d7 @solver +turn\/3[^\n]*elapsed[^\n]*last activity[^\n]*aku\/worker\/1234abcd/mu);
-  assert.match(text, /\? #93\s+\$ npm test/u);
+  assert.match(text, /no new activity[\s\S]*\? #93\s+\$ npm test/u);
   assert.match(text, /last done turn\/1/u);
   assert.doesNotMatch(text, /previous answer body/u);
 });

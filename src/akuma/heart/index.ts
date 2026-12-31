@@ -54,7 +54,7 @@ import {
   ACTIVITY_LIMIT,
   activityFactSlice,
   exactTimelineFact,
-  currentTurnTailFacts,
+  currentTurnFacts,
   lastActivityAt,
   lastRetirementActivityAt,
   observeTurnTiming,
@@ -62,6 +62,7 @@ import {
   pruneActivityFacts,
   selectTellFacts,
   statusFacts,
+  timelineFrontier,
   waitReportFrontier,
   type TimelineFact,
   type ActivityFactSlice,
@@ -85,7 +86,7 @@ export {
   isHeartAbsent,
   probeLeash,
 } from "./storage.js";
-export { createTimelineReader, CURRENT_TURN_TAIL_LIMIT, STREAM_WINDOW } from "./timeline.js";
+export { createTimelineReader, STREAM_WINDOW } from "./timeline.js";
 export type { LostTurn, TimelineFact } from "./timeline.js";
 export { BodyControlledError, life, lifeAt } from "./facts.js";
 export type {
@@ -248,7 +249,7 @@ export function createStatusFactReader(paths: AkumaPaths) {
               turnTiming = { startedAt: open.startedAt };
               turnTiming = observeTurnTiming(heart, open);
             }
-            if (includeTail) activity = currentTurnTailFacts(heart, open.sequence);
+            if (includeTail) activity = currentTurnFacts(heart, open.sequence);
           } catch (error) {
             activityDiagnostic = error instanceof Error ? error.message : String(error);
           }
@@ -256,6 +257,7 @@ export function createStatusFactReader(paths: AkumaPaths) {
         return {
           ...snapshot,
           reportFrontier,
+          timelineFrontier: timelineFrontier(heart),
           outcome,
           openTurn: open?.sequence,
           turnTiming,
@@ -298,6 +300,7 @@ export type WaitReportFrontier = ReturnType<typeof waitReportFrontier>;
 export type WaitFacts = WaitLifeFacts &
   Readonly<{
     reportFrontier: WaitReportFrontier;
+    timelineFrontier: number;
     outcome: TurnEndFact | undefined;
     openTurn: number | undefined;
     turnTiming: TurnTiming | undefined;

@@ -112,7 +112,7 @@ const timelineItemKindSchema = z.enum([
   "note",
   "surveillance",
 ]);
-export const timelineItemSchema = z
+const timelineItemSchema = z
   .strictObject({
     kind: timelineItemKindSchema,
     id: countSchema,
@@ -121,6 +121,12 @@ export const timelineItemSchema = z
     text: z.string(),
   })
   .readonly();
+const timelineGapSchema = z
+  .strictObject({ kind: z.literal("gap"), count: z.number().int().positive().safe() })
+  .readonly();
+export const timelineEntrySchema = z.union([timelineItemSchema, timelineGapSchema]);
+export type TimelineEntry = z.output<typeof timelineEntrySchema>;
+
 export const turnHistoryIdSchema = z.templateLiteral(["turn/", z.number().int().positive().safe()]);
 export const settledTurnSchema = z
   .strictObject({
