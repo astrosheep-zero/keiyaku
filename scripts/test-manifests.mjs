@@ -1,6 +1,7 @@
 export const LOCAL_TEST_FILES = [
   "tests/amend-body.test.ts",
   "tests/amend-unchanged.test.ts",
+  "tests/antigravity-provider.test.ts",
   "tests/architecture.test.ts",
   "tests/build-windows-launcher.test.ts",
   "tests/cli-akuma-render.test.ts",

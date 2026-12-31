@@ -1,5 +1,4 @@
 import type * as AcpSdk from "@agentclientprotocol/sdk";
-import { Readable, Writable } from "node:stream";
 import { spawnStdioProcess } from "../../../runtime/proc/stdio.js";
 import { abortable } from "../../abort.js";
 import {
@@ -12,6 +11,7 @@ import {
 } from "../../provider.js";
 import { akumaExecutionEnvironment } from "../execution-environment.js";
 import { providerTurn } from "../turn.js";
+import { acpDiagnostic, loadAcp, ownAcpTransport, type AcpModule } from "./transport.js";
 import { createAcpEventState, emitAcpUpdate, flushAcpEvents } from "./events.js";
 
 export type AcpStartInput =
@@ -22,25 +22,11 @@ export type AcpDependencies = Readonly<{
   spawnProcess?: typeof spawnStdioProcess;
 }>;
 
-type AcpModule = typeof import("@agentclientprotocol/sdk");
-
 type AcpLaunch = Readonly<{
   argv: readonly [string, ...string[]];
   env?: Readonly<Record<string, string>>;
   sessionOptions?: readonly Readonly<{ field: "model" | "effort"; id: string; value: string }>[];
 }>;
-
-function diagnostic(acp: AcpModule, error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  if (!(error instanceof acp.RequestError) || error.data === undefined) return error.message;
-  let data: string;
-  try {
-    data = typeof error.data === "string" ? error.data : JSON.stringify(error.data);
-  } catch {
-    data = String(error.data);
-  }
-  return data.length === 0 ? `${error.message} [${error.code}]` : `${error.message} [${error.code}]: ${data}`;
-}
 
 function promptResult(response: AcpSdk.PromptResponse, answer: string): TurnResult {
   if (
@@ -107,74 +93,13 @@ async function establishSession(
   return sessionId;
 }
 
-function ownAcpTransport(
-  acp: AcpModule,
-  child: ReturnType<typeof spawnStdioProcess>,
-  custody: AttemptCustody,
-  turn: ReturnType<typeof providerTurn>,
-  cancel: () => Promise<void> | undefined,
-) {
-  let retainRetirement!: (operation: Promise<void>) => void;
-  const retired = new Promise<void>((resolve) => {
-    retainRetirement = resolve;
-  });
-  let connection: AcpSdk.ClientConnection | undefined;
-  let closing: Promise<void> | undefined;
-  let forcing: Promise<void> | undefined;
-  let cancelling: Promise<void> | undefined;
-  const close = (force: boolean): Promise<void> => {
-    if (force) forcing ??= Promise.resolve().then(() => child.close(true));
-    if (closing === undefined) {
-      closing = (forcing ?? Promise.resolve().then(() => child.endInputAndDrain())).finally(async () => {
-        connection?.close();
-        await connection?.closed;
-      });
-      retainRetirement(closing);
-    }
-    return force ? Promise.all([closing, forcing]).then(() => undefined) : closing;
-  };
-  const stop = (diagnostic: string): Promise<void> => {
-    turn.finish({ kind: "failed", diagnostic });
-    return close(true);
-  };
-  custody.own({
-    async abort() {
-      try {
-        await (cancelling = cancel());
-      } finally {
-        await stop("ACP turn cancelled");
-      }
-    },
-    forceDispose: () => stop("ACP turn force-disposed"),
-    closed: retired.finally(async () => {
-      await child.exited;
-      await Promise.all([forcing, cancelling]);
-    }),
-  });
-  return {
-    connect(onUpdate: (notification: AcpSdk.SessionNotification) => void): AcpSdk.ClientContext {
-      const client = acp
-        .client({ name: "keiyaku" })
-        .onNotification(acp.methods.client.session.update, ({ params }) => onUpdate(params));
-      connection = client.connect(
-        acp.ndJsonStream(
-          Writable.toWeb(child.input) as WritableStream<Uint8Array>,
-          Readable.toWeb(child.output) as ReadableStream<Uint8Array>,
-        ),
-      );
-      return connection.agent;
-    },
-    close,
-  };
-}
-
 export async function startAcpSession(
   launch: AcpLaunch,
   input: AcpStartInput,
   dependencies: AcpDependencies,
   custody: AttemptCustody,
 ): Promise<Session> {
-  const acp = await import("@agentclientprotocol/sdk");
+  const acp = await loadAcp();
   const { signal } = custody;
   signal.throwIfAborted();
   const events = new AgentEventChannel();
@@ -191,11 +116,13 @@ export async function startAcpSession(
   const finish = (result: TurnResult): void => {
     if (turn.finish(result)) void transport.close(false);
   };
-  const transport = ownAcpTransport(acp, child, custody, turn, () =>
-    sessionId === undefined || turn.terminal
-      ? undefined
-      : agent!.notify(acp.methods.agent.session.cancel, { sessionId }),
-  );
+  const transport = ownAcpTransport(acp, child, custody, {
+    stop: (diagnostic) => turn.finish({ kind: "failed", diagnostic }),
+    cancel: () =>
+      sessionId === undefined || turn.terminal
+        ? undefined
+        : agent!.notify(acp.methods.agent.session.cancel, { sessionId }),
+  });
   try {
     agent = transport.connect((notification) => {
       if (turn.terminal || notification.sessionId !== sessionId) return;
@@ -216,7 +143,7 @@ export async function startAcpSession(
       .then(
         (response) => finish(promptResult(response, narration.answer)),
         (error: unknown) => {
-          if (error instanceof acp.RequestError) finish({ kind: "failed", diagnostic: diagnostic(acp, error) });
+          if (error instanceof acp.RequestError) finish({ kind: "failed", diagnostic: acpDiagnostic(acp, error) });
           else if (turn.fail(error)) void transport.close(false);
         },
       );

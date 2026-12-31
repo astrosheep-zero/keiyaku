@@ -5,6 +5,8 @@ export { decodeProviderRecipe as decodeProviderExecution } from "../provider-rec
 
 async function adapterFor(execution: ProviderExecution): Promise<ProviderAdapter> {
   if (execution.kind === "acp") return (await import("./acp/index.js")).createAcpProvider(execution);
+  if (execution.kind === "antigravity")
+    return (await import("./antigravity/index.js")).createAntigravityProvider(execution);
   if (execution.kind === "claude-agent-sdk") {
     const { claudeProvider, createClaudeProvider } = await import("./claude/index.js");
     return execution.executable === undefined && execution.config === undefined && execution.env === undefined

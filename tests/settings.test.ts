@@ -278,6 +278,23 @@ test("Archetype refuses unsupported frontmatter on definitions and inherited bas
   }
 });
 
+test("Archetype resolves built-in Antigravity and admits append-only instructions", async (t) => {
+  const value = fixture();
+  t.after(value.close);
+  const file = join(value.home, "akumas", "pilot.md");
+  writeFileSync(file, "---\nprovider: antigravity\nmodel: native\neffort: high\n---\nReview carefully.");
+  const loaded = await loadNamed(value, "pilot");
+  assert.deepEqual(loaded.provider, { name: "antigravity", kind: "antigravity", executable: "agy" });
+  assert.deepEqual(loaded.options, {
+    model: "native",
+    effort: "high",
+    systemPrompt: "Review carefully.",
+    systemPromptMode: "append",
+  });
+  writeFileSync(file, "---\nprovider: antigravity\nsystemPromptMode: replace\n---\nReplace.");
+  await assert.rejects(loadNamed(value, "pilot"), /replace/u);
+});
+
 test("Archetype resolves Kimi ACP model and thinking selectors without a custom provider", async () => {
   const value = fixture();
   try {

@@ -322,6 +322,7 @@ const configuredProviderSchema = z.strictObject({
 });
 
 const BUILTIN_EXECUTIONS = {
+  antigravity: { kind: "antigravity", executable: "agy" },
   claude: { kind: "claude-agent-sdk" },
   "codex-app-server": { kind: "codex-app-server" },
   "opencode-sdk": { kind: "opencode-sdk" },

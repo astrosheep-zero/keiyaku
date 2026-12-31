@@ -51,6 +51,12 @@ evidence carries pending text into a later launch instead. Stronger native
 receipts remain authoritative where available; previously recorded deliveries
 that require them still do. Missing evidence remains missing; adapters and Body
 do not synthesize it.
+
+Where overlapping prompts transfer execution, a witnessed native handoff
+admits the steering input. Handoffs are serialized and the Turn stays open
+until all overlapping prompts settle. An interactive gate can refuse a
+handoff without interrupting the running prompt or consuming the pending Tell.
+
 An adapter without resume starts fresh only when no durable native resume promise
 exists. An adapter without fork offers no emulation or capability registry.
 
@@ -150,6 +156,11 @@ Native supersession may leave historical sections in the
 transcript; history is not an additional active identity, and preserving it does
 not disable fork. Unsupported native capabilities remain explicit; no adapter
 silently discards requested context or invents a system channel.
+
+Where birth instructions persist through native branching and an attachment
+can carry temporary instructions, only the frozen personality belongs in the
+durable context. Execution identity belongs to each attachment and expires
+with it, leaving bare resumes and forks free of the previous actor's identity.
 
 The matching OpenCode client interprets the native protocol; the adapter does
 not maintain a parallel client dialect. The adapter owns one physical attempt
