@@ -3,10 +3,10 @@ import type { ContractState, SnapshotId } from "../core/facts/types.js";
 import { decodeContractDocument } from "../document/decode.js";
 import { errorCategory } from "../errors.js";
 import { VERIFIED, verificationPositions } from "../verification/declaration.js";
-import { snapshotIdSchema, contractIdSchema } from "../git/identity.js";
+import { contractIdSchema } from "../git/identity.js";
 import type { DeliveryDiffScope } from "../git/integration.js";
 export { readPlacementDiffStat } from "../git/integration.js";
-import { unmetGateProblems, unmetRequirementsSchema, type RequirementProblem } from "./result-leaves.js";
+import { unmetGateProblems, type RequirementProblem } from "./result-leaves.js";
 import type { GitRepository } from "../git/process.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { admitPlacement, confirmPlacement, type PlacementProtocolResult } from "./placement.js";
@@ -87,34 +87,6 @@ export type PlacementStopEvidence = Readonly<{ diagnostic?: string }> &
         blockedBy?: never;
       }>
   );
-export const normalPlacementSchema = z.union([
-  z
-    .strictObject({
-      placed: z.literal(true),
-      after: snapshotIdSchema,
-      before: snapshotIdSchema.exactOptional(),
-      diff: z.string().exactOptional(),
-      target: z.string().exactOptional(),
-    })
-    .readonly(),
-  z
-    .strictObject({
-      placed: z.literal(false),
-      reason: z.enum([
-        "delivery-missing",
-        "prerequisites-unsatisfied",
-        "gates-unsatisfied",
-        "target-content-identical",
-      ]),
-      target: z.string().exactOptional(),
-      expected: snapshotIdSchema.exactOptional(),
-      observed: snapshotIdSchema.nullable().exactOptional(),
-      unmet: unmetRequirementsSchema.exactOptional(),
-      blockedBy: unmetPrerequisitesSchema.exactOptional(),
-    })
-    .readonly(),
-]);
-
 export function placementOutcome(reason: PlacementStopReason): "benign" | "retry" | "failed" {
   switch (reason) {
     case "gates-unsatisfied":

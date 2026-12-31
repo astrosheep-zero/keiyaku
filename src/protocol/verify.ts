@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { snapshotIdSchema } from "../git/identity.js";
 import type { AttestationData, ChangeId, ContractState, SnapshotId } from "../core/facts/types.js";
 import {
   activeContract,
@@ -26,7 +25,8 @@ import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
 import { runBoundedAttempts, type ProtocolResult } from "./run.js";
 import { timestamp, type DocumentDerivation, type MutationOperationInput } from "./operations.js";
 import { executionStop, type ContractCheckpoint } from "./progress.js";
-import { normalPlacementSchema, type PlacementReceipt } from "./completion.js";
+import type { PlacementReceipt } from "./completion.js";
+import { verdictSchema } from "./result-leaves.js";
 import { compactRetry, type ActiveReason, type Retry } from "./result-reasons.js";
 
 const checkCoordinate = {
@@ -46,8 +46,7 @@ export type VerificationAdmissionStop =
   | Retry
   | Readonly<{ kind: "cancelled" }>;
 export type VerificationStop = VerificationRuntimeStop | VerificationAdmissionStop;
-const normalAdmissionSchema = z.enum(["admitted", "reused", "unrecorded"]);
-type NormalAdmission = z.output<typeof normalAdmissionSchema>;
+type NormalAdmission = "admitted" | "reused" | "unrecorded";
 export function verificationAdmissionOutcome(
   admission: NormalAdmission | VerificationAdmissionStop,
 ): "benign" | "retry" | "failed" {
@@ -75,17 +74,9 @@ export type VerificationCheck =
 export const normalVerificationCheckSchema = z
   .strictObject({
     ...checkCoordinate,
-    admission: normalAdmissionSchema,
-    status: z.enum(["satisfied", "unsatisfied"]),
+    admission: z.enum(["admitted", "reused", "unrecorded"]),
+    status: verdictSchema,
     summary: z.string().exactOptional(),
-  })
-  .readonly();
-export const verifyNormalValueSchema = z
-  .strictObject({
-    snapshot: snapshotIdSchema,
-    verdict: z.enum(["satisfied", "unsatisfied"]),
-    checks: z.array(normalVerificationCheckSchema).min(1).readonly(),
-    placement: normalPlacementSchema.exactOptional(),
   })
   .readonly();
 export type VerifyValue = Readonly<{

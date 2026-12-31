@@ -57,7 +57,6 @@ export type InvocationCoordinates = Readonly<{
   cwd: string;
   repo?: Repo;
   world: WorldRoot | null;
-  candidateWorld: WorldRoot | null;
   establishWorld: () => Promise<WorldRoot>;
 }>;
 
@@ -103,38 +102,28 @@ export async function invocationCoordinates(input: CoordinateInput): Promise<Inv
   }
   const invocation = input.contractWait === true ? undefined : await discoverRepo(cwd, gitPath);
   const repo = await selectRepo(input, cwd, invocation);
-  if (input.contractWait === true) {
-    return {
-      cwd,
-      ...(repo === undefined ? {} : { repo }),
-      world: null,
-      candidateWorld: null,
-      establishWorld: async () => {
-        throw new Error("Contract wait has no World");
-      },
-    };
-  }
   const worldRepo = invocation?.kind === "present" ? invocation.repo : undefined;
-  try {
-    const world = await World.resolve({ cwd, ...(worldRepo === undefined ? {} : { repositoryRoot: worldRepo.root }) });
-    if (input.use === "world-or-repo" && repo === undefined && world.root === null && invocation?.kind === "absent")
-      throw invocation.error;
-    return {
-      cwd,
-      ...(repo === undefined ? {} : { repo }),
-      world: world.root,
-      candidateWorld: world.candidate,
-      establishWorld: async () => {
-        try {
-          return await world.establish();
-        } catch (error) {
-          if (isKeiyakuError(error, "invalid-world")) throw usageError(error.message);
-          throw error;
-        }
-      },
-    };
-  } catch (error) {
-    if (isKeiyakuError(error, "invalid-world")) throw usageError(error.message);
-    throw error;
-  }
+  const world =
+    input.contractWait === true
+      ? undefined
+      : await World.resolve({
+          cwd,
+          ...(worldRepo === undefined ? {} : { repositoryRoot: worldRepo.root }),
+        }).catch(worldUsageError);
+  if (input.use === "world-or-repo" && repo === undefined && world?.root === null && invocation?.kind === "absent")
+    throw invocation.error;
+  return {
+    cwd,
+    ...(repo === undefined ? {} : { repo }),
+    world: world?.root ?? null,
+    establishWorld: async () => {
+      if (world === undefined) throw new Error("Contract wait has no World");
+      return world.establish().catch(worldUsageError);
+    },
+  };
+}
+
+function worldUsageError(error: unknown): never {
+  if (isKeiyakuError(error, "invalid-world")) throw usageError(error.message);
+  throw error;
 }

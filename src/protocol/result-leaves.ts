@@ -60,9 +60,6 @@ export const requirementIdSchema = z
   .string()
   .min(1)
   .transform((value) => requirementId(value));
-export const requirementReportSchema = z
-  .strictObject({ requirement: requirementIdSchema, current: gateCurrentSchema })
-  .readonly();
 export const gateReportSchema = z
   .strictObject({
     gate: gateSchema,

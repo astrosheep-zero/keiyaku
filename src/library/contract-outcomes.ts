@@ -1,5 +1,3 @@
-/** @architectureCompositionRoot */
-import { z } from "zod";
 import type { ContractId, SnapshotId } from "../core/facts/types.js";
 import type {
   ActiveReason,
@@ -13,24 +11,13 @@ import type {
 import type { DeliveryPreviewReport } from "../protocol/delivery-preview.js";
 import type { PlacementReceipt } from "../protocol/completion.js";
 import type { DeliveryIdentity } from "../protocol/result-leaves.js";
-import { verifyNormalValueSchema, type VerifyValue } from "../protocol/verify.js";
+import type { VerifyValue } from "../protocol/verify.js";
 import type { ReviewAdmissionValue } from "../protocol/review.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
-import { continuationNormalReportSchema, type ContinuationReport } from "./continuation.js";
+import type { ContinuationReport } from "./continuation.js";
 import type { Kei } from "./kei.js";
-import { acceptedOutcomeSchema, type Diagnostics, type RecoverySnapshot } from "./outcome.js";
-import { regionOverlapResultSchema, type RegionOverlap } from "./region.js";
-
-const regionFields = {
-  overlaps: z.array(regionOverlapResultSchema).min(1).readonly().exactOptional(),
-};
-const bindFields = {
-  worktreePath: z.string().min(1).exactOptional(),
-  createHooks: z.array(z.string().min(1)).min(1).readonly().exactOptional(),
-  target: z.string().min(1).exactOptional(),
-  ...regionFields,
-};
-export const bindNormalOutcomeSchema = acceptedOutcomeSchema(bindFields);
+import type { Diagnostics, RecoverySnapshot } from "./outcome.js";
+import type { RegionOverlap } from "./region.js";
 
 type AcceptedOutcome<Fields = object> = Readonly<{
   kind: "accepted";
@@ -109,11 +96,6 @@ export type DeliverOutcome =
       recoverySnapshots?: readonly RecoverySnapshot[];
     }> &
       Diagnostics);
-
-export const verifyNormalOutcomeSchema = acceptedOutcomeSchema({
-  ...verifyNormalValueSchema.unwrap().shape,
-  continuation: continuationNormalReportSchema.exactOptional(),
-});
 
 export type VerifyOutcome =
   | AcceptedOutcome<VerifyValue & Readonly<{ continuation?: ContinuationReport }>>

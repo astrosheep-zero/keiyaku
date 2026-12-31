@@ -1,12 +1,9 @@
 import { z } from "zod";
 import { currentWorkSchema } from "../akuma/status-projection.js";
 import { akumaCatalogueSchema, akumaCatalogueRowSchema } from "../akuma/selection-observation.js";
-import type { DebtSummary } from "../debt/index.js";
-import { debtIdSchema } from "../debt/identity.js";
-import { contractIdSchema } from "../git/identity.js";
+import type { DebtId, DebtSummary } from "../debt/index.js";
 import { akumaAliasSchema } from "../identity/selector.js";
-import { contractDetailSchema } from "../protocol/read/status.js";
-import type { ContractBoardRow } from "../protocol/read/status.js";
+import type { ContractBoardRow, ContractDetail } from "../protocol/read/status.js";
 import type { RegionOverlap } from "../library/region.js";
 import type { ContractId } from "../core/facts/types.js";
 export type { CurrentPhysicalIssue } from "../protocol/read/observation.js";
@@ -33,15 +30,12 @@ export const contractAkumaLinkSchema = z
     life: akumaCatalogueRowSchema.unwrap().shape.life.exactOptional(),
   })
   .readonly();
-const contractLinksSchema = z.strictObject({
-  debt: debtIdSchema.exactOptional(),
-  akumas: z.array(contractAkumaLinkSchema).min(1).readonly().exactOptional(),
-});
-export const contractNormalStatusSchema = contractDetailSchema
-  .unwrap()
-  .extend({ ...contractLinksSchema.shape, requiredBy: z.array(contractIdSchema).readonly().exactOptional() })
-  .readonly();
-export type ContractKanshiDetail = z.output<typeof contractNormalStatusSchema>;
+export type ContractKanshiDetail = ContractDetail &
+  Readonly<{
+    debt?: DebtId;
+    akumas?: readonly z.output<typeof contractAkumaLinkSchema>[];
+    requiredBy?: readonly ContractId[];
+  }>;
 export type ContractStatus =
   | ContractKanshiDetail
   | Readonly<{ kind: "contract-failed"; id: ContractId; diagnostic: string }>

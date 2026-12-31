@@ -2,14 +2,13 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { Keis, Keiyaku, KeiyakuError, Repo, Settings } from "../src/index.js";
+import { Keis, KeiyakuError, Repo, Settings } from "../src/index.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
+import { modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { assertWireConformance } from "./support/schema-parity.js";
 import { VERIFICATION_REF_NAMESPACE, verificationSnapshotRef } from "../src/git/repository.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
-
-const verifyNormalOutcomeSchema = Keiyaku.verbs.verify.normal;
 
 function verificationFences(scripts: readonly string[]): string {
   return scripts.map((script) => `\`\`\`bash timeout=1m\n${script}\n\`\`\``).join("\n\n") + "\n";
@@ -116,7 +115,7 @@ test("Verification checks out the literal integration, not its Git replacement",
 test("each declaration executes in fresh scratch and terminal failure preserves later evidence and scenes", async () => {
   const { contract } = await fixture(["echo created > scratch-only", "test -f scratch-only", "exit 7", "true"]);
   const verified = accepted(await contract.verify());
-  assertWireConformance(verifyNormalOutcomeSchema, verified);
+  assertWireConformance(modelOutputSchemas.verify, projectModelOutput("verify", verified));
   assert.deepEqual(
     verified.checks.map((check) => (check.status)),
     ["satisfied", "unsatisfied", "unsatisfied", "satisfied"],
@@ -127,7 +126,7 @@ test("each declaration executes in fresh scratch and terminal failure preserves 
   assert.notEqual(scenes[0], scenes[1]);
   assert.ok(scenes.every(existsSync));
   const repeated = accepted(await contract.verify({ index: 2 }));
-  assertWireConformance(verifyNormalOutcomeSchema, repeated);
+  assertWireConformance(modelOutputSchemas.verify, projectModelOutput("verify", repeated));
   const replay = repeated.checks[0];
   assert.ok((replay !== undefined && replay.status !== "stopped") && replay.admission === "reused");
   assert.equal(present(await contract.state()).attestations.length, 4);
@@ -172,7 +171,6 @@ test("a later setup stop preserves an earlier red admission and outranks its ver
   const testimony = present(await contract.state()).attestations;
   assert.deepEqual(testimony.map(({ data }) => data.requirement), [red.requirement]);
   assert.equal(classifyVerb("verify", { kind: "returned", value: result }), "failed");
-  assertWireConformance(verifyNormalOutcomeSchema, result, false);
   accepted(await contract.abandon());
 });
 
@@ -257,7 +255,6 @@ test("cancellation after terminal execution retains the check and stops its admi
   assert.deepEqual(pinnedSnapshots(repository), [result.snapshot]);
   assert.doesNotMatch(repository.run(["worktree", "list", "--porcelain"]), /keiyaku-v4-verify-/u);
   assert.equal(thirdExecuted, false);
-  assertWireConformance(verifyNormalOutcomeSchema, result, false);
   await contract.abandon();
 });
 

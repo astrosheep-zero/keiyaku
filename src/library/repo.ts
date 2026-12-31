@@ -11,15 +11,6 @@ export type RepoAtOptions = Readonly<{ gitPath?: string }>;
 const REPO_HANDLE = Symbol("Repo handle");
 const REPO_SCOPES = new WeakMap<object, RepositoryScope>();
 
-async function resolvePinnedScope(values: Record<string, unknown>): Promise<RepositoryScope> {
-  const path = values.path;
-  if (typeof path !== "string" || path.trim().length === 0)
-    throw new KeiyakuError("invalid-input", "repository path must be a nonblank string");
-  if (!isAbsolute(path)) throw new KeiyakuError("invalid-input", `repository path must be absolute: ${path}`);
-  const gitPath = optionalNonblank(values.gitPath, "Git executable path");
-  return await repositoryAt(await realpath(path), gitPath);
-}
-
 /** One Git world shared by its worktrees; it is coordinate proof and branch observation only. */
 export class Repo {
   readonly root: string;
@@ -35,7 +26,11 @@ export class Repo {
 
   static async at(path: string, options?: RepoAtOptions): Promise<Repo> {
     const values = options === undefined ? {} : requireInput(options, "Repo.at options", ["gitPath"]);
-    return new Repo(REPO_HANDLE, await resolvePinnedScope({ ...values, path }));
+    if (typeof path !== "string" || path.trim().length === 0)
+      throw new KeiyakuError("invalid-input", "repository path must be a nonblank string");
+    if (!isAbsolute(path)) throw new KeiyakuError("invalid-input", `repository path must be absolute: ${path}`);
+    const gitPath = optionalNonblank(values.gitPath, "Git executable path");
+    return new Repo(REPO_HANDLE, await repositoryAt(await realpath(path), gitPath));
   }
 
   async currentBranch(): Promise<string | null> {

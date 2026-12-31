@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import {
   akumaWithLauncher,
   captureAkumaHostDiagnostic,
@@ -36,8 +35,11 @@ import { emitPluginSignal, stderrPluginDiagnostic } from "../plugin/akuma-signal
 import { resolveAkumaAlias, type AkumaAddressInput } from "./address.js";
 import type { ForkInput, ForkResult, SpawnInput, SpawnResult, SpawnWaitHead } from "./akuma-creation.js";
 import { spawnAkumas, forkAkumas, type SpawnCoordinates } from "./akuma-creation.js";
-import { normalizedList, optionalNonblank, optionalSignal, requireInput } from "./input.js";
+import { nonblank, normalizedList, optionalNonblank, optionalSignal, requireInput } from "./input.js";
 import {
+  admitAkumaHistory,
+  admitKill,
+  admitTell,
   historyAkuma,
   killAkuma,
   statusAkuma,
@@ -84,12 +86,16 @@ class AkumasHandle {
   #world: WorldRoot;
   #spawn: BodyLauncher;
   #reportDiagnostic: AkumaHostOptions["reportDiagnostic"];
-  #maintenance: Promise<void> | undefined;
+  #births: ReturnType<typeof akumaBirths>;
 
   constructor(world: WorldRoot, spawn: BodyLauncher, host?: AkumaHostOptions) {
     this.#world = world;
     this.#spawn = spawn;
     this.#reportDiagnostic = captureAkumaHostDiagnostic(host);
+    this.#births = akumaBirths(world, {
+      spawn,
+      ...(this.#reportDiagnostic === undefined ? {} : { reportDiagnostic: this.#reportDiagnostic }),
+    });
     Object.freeze(this);
   }
 
@@ -117,19 +123,11 @@ class AkumasHandle {
     ]);
     if (repo !== undefined && !(repo instanceof Repo))
       throw new KeiyakuError("invalid-input", "Akumas.list repo must be a Repo");
-    const selection = rosterInput(native, true);
-    const limit = boundedListLimit(native.limit);
-    const path = await World.prove(this.#world);
-    const [roster, aliases] = await Promise.all([
-      thinAkumaRowsAt(path, limit, selection.akumaName, selection.caller, selection.selection),
-      aliasesAt(path),
-    ]);
-    if (repo === undefined) return joinedAkumas(roster, aliases, { kind: "absent" });
-    return withGitDecodeChannel(scopeForRepo(repo), (channel) =>
-      withGitReadObservation(scopeForRepo(repo), channel, async (observation) =>
-        joinedAkumas(roster, aliases, await dispatchesAt(observation)),
-      ),
-    );
+    return listAkumas(this.#world, {
+      ...rosterInput(native, true),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(repo === undefined ? {} : { repo }),
+    });
   }
 
   async aliases(input: AkumaAliasesInput): Promise<readonly AliasBinding[]> {
@@ -147,72 +145,91 @@ class AkumasHandle {
     const values = requireInput(input, "Akumas.reconcile input", ["akuma", "signal"]);
     const selector = optionalNonblank(values.akuma, "akuma");
     const signal = optionalSignal(values.signal);
-    signal?.throwIfAborted();
-    const world = await World.prove(this.#world);
-    if (selector === undefined) return { kind: "world", ...(await reconcileAkumaHearts(world, signal)) };
-    const akumaId = selector.startsWith("@") ? await resolveAkumaAlias(world, selector) : parseAkumaId(selector).id;
-    const upgraded = await reconcileAkumaHeart(world, akumaId, signal);
-    return { kind: "akuma", akumaId, upgraded };
+    return reconcileAkumas(this.#world, selector, signal);
   }
 
   spawn(input: SpawnInput): Promise<SpawnResult> {
-    const pending = spawnAkumas(this.withWorld(input, "Akumas.spawn input"), this.#spawn, this.#reportDiagnostic);
-    return pending.then(async (result) => {
-      await this.maintain();
-      return result;
-    });
+    return this.#births.spawn(creationInput(input, "Akumas.spawn input"));
   }
 
   fork(input: ForkInput): Promise<ForkResult> {
-    const pending = forkAkumas(this.withWorld(input, "Akumas.fork input"), this.#spawn, this.#reportDiagnostic);
-    return pending.then(async (result) => {
-      if ("childAkumaId" in result) await this.maintain();
-      return result;
-    });
+    return this.#births.fork(creationInput(input, "Akumas.fork input"));
   }
 
-  status(input: AkumaAddressInput): Promise<AkumaObservation> {
-    return statusAkuma(this.withWorld(input, "Akumas.status input"), this.#reportDiagnostic);
+  async status(input: AkumaAddressInput): Promise<AkumaObservation> {
+    const { akuma, repo } = requireInput(input, "Akumas.status input", ["akuma", "repo"]);
+    if (repo !== undefined) scopeForRepo(repo);
+    return statusAkuma(this.#world, { ...input, akuma: nonblank(akuma, "akuma") }, this.#reportDiagnostic);
   }
 
-  tell(input: AkumaTellInput): Promise<AkumaTellResult> {
-    return tellAkuma(this.withWorld(input, "Akumas.tell input"), this.#spawn, this.#reportDiagnostic);
+  async tell(input: AkumaTellInput): Promise<AkumaTellResult> {
+    return tellAkuma(this.#world, admitTell(input), this.#spawn, this.#reportDiagnostic);
   }
 
   wait(input: AkumaWaitInput): Promise<AkumaWaitResult> {
-    return waitAkuma(this.withWorld(input, "Akumas.wait input"), this.#reportDiagnostic);
+    return waitAkuma(this.#world, input, this.#reportDiagnostic);
   }
 
-  kill(input: AkumaKillInput): Promise<AkumaKillResult> {
-    return killAkuma(this.withWorld(input, "Akumas.kill input"));
+  async kill(input: AkumaKillInput): Promise<AkumaKillResult> {
+    return killAkuma(this.#world, admitKill(input));
   }
 
-  history(input: AkumaHistoryInput): Promise<AkumaHistoryResult> {
-    return historyAkuma(this.withWorld(input, "Akumas.history input"), this.#reportDiagnostic);
+  async history(input: AkumaHistoryInput): Promise<AkumaHistoryResult> {
+    const { akuma, options } = admitAkumaHistory(input);
+    return historyAkuma(this.#world, akuma, options, this.#reportDiagnostic);
   }
+}
 
-  /**
-   * The one write-side maintenance point: a successful birth is already durable,
-   * so one best-effort sweep may follow it. Only an in-flight sweep is
-   * coalesced; a completed or failed sweep leaves the next successful birth free
-   * to start a fresh one. It never changes the birth result or any observation.
-   */
-  private maintain(): Promise<void> {
-    const inFlight = this.#maintenance;
-    if (inFlight !== undefined) return inFlight;
-    const pending = sweepRetention(this.#world, this.#reportDiagnostic).finally(() => {
-      this.#maintenance = undefined;
-    });
-    this.#maintenance = pending;
-    return pending;
-  }
+function creationInput<Input>(input: Input, label: string): Input {
+  if (Object.hasOwn(requireInput(input, label), "path"))
+    throw new KeiyakuError("invalid-input", `${label} does not accept path; select World with Akumas.of`);
+  return input;
+}
 
-  private withWorld<Input>(input: Input, label: string): Input & Readonly<{ path: WorldRoot }> {
-    const values = requireInput(input, label);
-    if (Object.hasOwn(values, "path"))
-      throw new KeiyakuError("invalid-input", `${label} does not accept path; select World with Akumas.of`);
-    return { ...values, path: this.#world } as Input & Readonly<{ path: WorldRoot }>;
-  }
+export async function reconcileAkumas(
+  world: WorldRoot,
+  selector: string,
+  signal?: AbortSignal,
+): Promise<Extract<AkumaReconcileResult, { kind: "akuma" }>>;
+export async function reconcileAkumas(
+  world: WorldRoot,
+  selector: undefined,
+  signal?: AbortSignal,
+): Promise<Extract<AkumaReconcileResult, { kind: "world" }>>;
+export async function reconcileAkumas(
+  world: WorldRoot,
+  selector: string | undefined,
+  signal?: AbortSignal,
+): Promise<AkumaReconcileResult>;
+export async function reconcileAkumas(
+  world: WorldRoot,
+  selector: string | undefined,
+  signal?: AbortSignal,
+): Promise<AkumaReconcileResult> {
+  signal?.throwIfAborted();
+  const path = await World.prove(world);
+  if (selector === undefined) return { kind: "world", ...(await reconcileAkumaHearts(path, signal)) };
+  const akumaId = selector.startsWith("@") ? await resolveAkumaAlias(path, selector) : parseAkumaId(selector).id;
+  return { kind: "akuma", akumaId, upgraded: await reconcileAkumaHeart(path, akumaId, signal) };
+}
+
+export async function listAkumas(
+  world: WorldRoot,
+  { repo, akumaName, caller, selection, limit }: AkumaListInput,
+): Promise<AkumaList> {
+  const bounded = boundedListLimit(limit);
+  const path = await World.prove(world);
+  const [roster, aliases] = await Promise.all([
+    thinAkumaRowsAt(path, bounded, akumaName, caller, selection),
+    aliasesAt(path),
+  ]);
+  if (repo === undefined) return joinedAkumas(roster, aliases, { kind: "absent" });
+  const scope = scopeForRepo(repo);
+  return withGitDecodeChannel(scope, (channel) =>
+    withGitReadObservation(scope, channel, async (observation) =>
+      joinedAkumas(roster, aliases, await dispatchesAt(observation)),
+    ),
+  );
 }
 
 /** One best-effort retention sweep; only a durable birth or fork may request it. */
@@ -359,27 +376,25 @@ export function joinedAkumas<T extends AkumaKanshiWorld>(
   };
 }
 
-/** Internal composition: one birth from coordinates the invoking facet already proved. */
-export async function spawnAkumaAt(
-  input: SpawnInput,
-  proved: SpawnCoordinates,
-  execution?: ExecutionAttribution,
-): Promise<SpawnResult> {
-  const { spawn, reportDiagnostic } = captureAkumaHost();
-  const result = await spawnAkumas(input, spawn, reportDiagnostic, proved, execution);
-  await sweepRetention(proved.path, reportDiagnostic);
-  return result;
-}
-
-export async function forkAkumaAt(
-  world: WorldRoot,
-  input: ForkInput,
-  execution?: ExecutionAttribution,
-): Promise<ForkResult> {
-  const { spawn, reportDiagnostic } = captureAkumaHost();
-  const result = await forkAkumas({ ...input, path: world }, spawn, reportDiagnostic, execution);
-  if ("childAkumaId" in result) await sweepRetention(world, reportDiagnostic);
-  return result;
+/** One host and retention point for both birth paths. Only an in-flight sweep is coalesced. */
+export function akumaBirths(world: WorldRoot, { spawn, reportDiagnostic } = captureAkumaHost()) {
+  let maintenance: Promise<void> | undefined;
+  const maintain = () =>
+    (maintenance ??= sweepRetention(world, reportDiagnostic).finally(() => {
+      maintenance = undefined;
+    }));
+  return {
+    async spawn(input: SpawnInput, proved?: SpawnCoordinates, execution?: ExecutionAttribution) {
+      const result = await spawnAkumas({ ...input, path: world }, spawn, reportDiagnostic, proved, execution);
+      await maintain();
+      return result;
+    },
+    async fork(input: ForkInput, execution?: ExecutionAttribution) {
+      const result = await forkAkumas({ ...input, path: world }, spawn, reportDiagnostic, execution);
+      if ("childAkumaId" in result) await maintain();
+      return result;
+    },
+  };
 }
 
 /** Internal host composition for an explicitly owned launcher. */

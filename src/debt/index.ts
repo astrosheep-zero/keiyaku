@@ -1,10 +1,7 @@
 import { KeiyakuError } from "../errors.js";
 import { lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
 import { boundedListLimit } from "../bounded-list.js";
-import { z } from "zod";
 import {
-  debtSummarySchema,
-  debtDispositionSchema,
   diagnoseBoard,
   projectDebtDetail,
   type DebtDetail,
@@ -14,7 +11,6 @@ import {
 } from "./board.js";
 import {
   nonEmptyDebtValues,
-  debtMutationNormalResultSchema,
   type DebtWarning,
   type DebtRefusal,
   type DebtRetry,
@@ -56,16 +52,8 @@ export type DebtBatchResult =
   | Readonly<{ kind: "debt-missing"; items: readonly Extract<DebtShowItem, { kind: "missing" }>[] }>;
 export type DebtShowResult = DebtReadResult;
 export type DebtDoctorReport = Readonly<{ kind: "present"; issues?: readonly DebtDoctorIssue[] }>;
-export const debtListSchema = z
-  .strictObject({
-    kind: z.literal("debt-catalogue"),
-    rows: z.array(debtSummarySchema).readonly(),
-    more: z.literal(true).exactOptional(),
-  })
-  .readonly();
-export type DebtCatalogue = z.output<typeof debtListSchema> | Readonly<{ kind: "debt-catalogue"; absent: true }>;
-export type DebtList = z.output<typeof debtListSchema>;
-export { debtMutationNormalResultSchema, debtSummarySchema, debtDispositionSchema };
+export type DebtList = Readonly<{ kind: "debt-catalogue"; rows: readonly DebtSummary[]; more?: true }>;
+export type DebtCatalogue = DebtList | Readonly<{ kind: "debt-catalogue"; absent: true }>;
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
@@ -95,9 +83,8 @@ class DebtHandle {
   ) {
     this.#world = world;
   }
-  async read(): Promise<DebtReadResult> {
-    const debt = await readDebtDetail(this.#world, this.id);
-    return debt === null ? { kind: "missing", id: this.id } : { kind: "present", id: this.id, ...debt };
+  read(): Promise<DebtReadResult> {
+    return showDebt(this.#world, this.id);
   }
   update(input: UpdateDebtInput): Promise<DebtUpdateResult> {
     return updateDebt(this.#world, this.id, updateInput(input));
@@ -124,10 +111,7 @@ class DebtsHandle {
   async list(input: Readonly<{ selection?: LifecycleSelection; limit?: number }> = {}): Promise<DebtList> {
     const v = fields(input, ["selection", "limit"], "list input");
     const selection = lifecycleSelection(v.selection);
-    return {
-      ...(await listDebts(this.#world, selection, boundedListLimit(v.limit))),
-      kind: "debt-catalogue",
-    };
+    return catalogueDebts(this.#world, selection, boundedListLimit(v.limit));
   }
   async read(input: Readonly<{ ids: readonly string[] }>): Promise<DebtBatchResult> {
     const v = fields(input, ["ids"], "read input");
@@ -147,12 +131,28 @@ class DebtsHandle {
         ? { kind: "debt-missing", items: missing }
         : { kind: "debt-partial", items };
   }
-  async doctor(): Promise<DebtDoctorReport> {
-    const issues = nonEmptyDebtValues(diagnoseBoard((await readBoard(this.#world)).board));
-    return { kind: "present", ...(issues === undefined ? {} : { issues }) };
+  doctor(): Promise<DebtDoctorReport> {
+    return diagnoseDebts(this.#world);
   }
 }
 export type Debts = DebtsHandle;
+
+export async function showDebt(world: WorldRoot, id: DebtId): Promise<DebtReadResult> {
+  const debt = await readDebtDetail(world, id);
+  return debt === null ? { kind: "missing", id } : { kind: "present", id, ...debt };
+}
+export async function catalogueDebts(
+  world: WorldRoot,
+  selection: LifecycleSelection,
+  limit?: number,
+  ids?: ReadonlySet<string>,
+): Promise<DebtList> {
+  return { ...(await listDebts(world, selection, limit, ids)), kind: "debt-catalogue" };
+}
+export async function diagnoseDebts(world: WorldRoot): Promise<DebtDoctorReport> {
+  const issues = nonEmptyDebtValues(diagnoseBoard((await readBoard(world)).board));
+  return { kind: "present", ...(issues === undefined ? {} : { issues }) };
+}
 
 export const Debts = Object.freeze({
   of(world: WorldRoot): Debts {

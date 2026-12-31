@@ -13,7 +13,8 @@ answers used by invocation consumers (`modelOutputSchemas`). A native-only verb
 answer, progress observation, or standalone product result is described
 directly by its producing owner's TypeScript domain type, with no
 zero-runtime-use schema mirror. A published wire answer shares the native
-answer's semantic leaves.
+answer's semantic leaves. Verb discovery owns invocation inputs; a published
+wire projection does not imply a second catalogue of native normal results.
 Normality constrains nested required work as well as the outer decision;
 it is a description of the owner's existing judgment, never a second classifier
 or a runtime parse of trusted results. Observation declarations preserve the

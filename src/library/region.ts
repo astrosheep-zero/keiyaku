@@ -1,38 +1,28 @@
-import { z } from "zod";
-import { contractIdSchema } from "../git/identity.js";
 import { decodeContractDocument } from "../document/decode.js";
 import { broadRegionPatterns } from "../document/region.js";
 import { regionOverlap } from "../protocol/read/documents.js";
 import type { ContractId } from "../core/facts/types.js";
-import type { GitDecodeChannel } from "../git/read-observation.js";
-import { documentsOperationAt, type RepositoryScope } from "../protocol/operations.js";
+import { documentsOperationAt } from "../protocol/operations.js";
+import type { AddressedInvocation } from "./invocation.js";
 
-export const regionOverlapResultSchema = z
-  .strictObject({
-    contractId: contractIdSchema,
-    patterns: z
-      .array(
-        z
-          .strictObject({
-            mine: z.string(),
-            theirs: z.string(),
-            relation: z.enum(["mine-within-theirs", "theirs-within-mine", "intersect"]).exactOptional(),
-          })
-          .readonly(),
-      )
-      .min(1)
-      .readonly(),
-  })
-  .readonly();
-export type RegionOverlap = z.output<typeof regionOverlapResultSchema>;
+export type RegionOverlap = Readonly<{
+  contractId: ContractId;
+  patterns: readonly Readonly<{
+    mine: string;
+    theirs: string;
+    relation?: "mine-within-theirs" | "theirs-within-mine" | "intersect";
+  }>[];
+}>;
 
-export type RegionObservation = Readonly<{ overlaps?: readonly RegionOverlap[]; overlapError?: string }>;
+type RegionObservation = Readonly<{ overlaps?: readonly RegionOverlap[] }>;
 
-export function broadRegionWarning(patterns: readonly string[]): string | undefined {
-  const broad = broadRegionPatterns(patterns);
-  return broad.length === 0
-    ? undefined
-    : `Broad Region patterns (${broad.join(", ")}) can trigger overlap warnings with sibling Contracts; prefer specific paths`;
+export function warnBroadRegion({ contractId, progress }: AddressedInvocation, patterns?: readonly string[]) {
+  const broad = patterns === undefined ? [] : broadRegionPatterns(patterns);
+  if (broad.length !== 0)
+    progress.recordWarning(
+      contractId,
+      `Broad Region patterns (${broad.join(", ")}) can trigger overlap warnings with sibling Contracts; prefer specific paths`,
+    );
 }
 
 function diagnostic(error: unknown): string {
@@ -40,15 +30,14 @@ function diagnostic(error: unknown): string {
 }
 
 export async function observeRegion(
-  scope: RepositoryScope,
-  channel: GitDecodeChannel,
-  self: ContractId,
-  mine: readonly string[],
+  { scope, channel, contractId, progress }: AddressedInvocation,
+  mine?: readonly string[],
 ): Promise<RegionObservation> {
+  if (mine === undefined) return {};
   try {
     const overlaps: RegionOverlap[] = [];
     for (const peer of await documentsOperationAt(scope, channel)) {
-      if (peer.contract === self) continue;
+      if (peer.contract === contractId) continue;
       try {
         overlaps.push(
           ...regionOverlap(
@@ -58,11 +47,13 @@ export async function observeRegion(
           ),
         );
       } catch (error) {
-        return { overlapError: `${peer.contract}: ${diagnostic(error)}` };
+        progress.recordWarning(contractId, `Region overlap unavailable: ${peer.contract}: ${diagnostic(error)}`);
+        return {};
       }
     }
     return overlaps.length === 0 ? {} : { overlaps };
   } catch (error) {
-    return { overlapError: diagnostic(error) };
+    progress.recordWarning(contractId, `Region overlap unavailable: ${diagnostic(error)}`);
+    return {};
   }
 }

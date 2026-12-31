@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import { rmdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { AkumaResetStopError, stopAkuma } from "../akuma/nuke.js";
@@ -49,12 +48,7 @@ async function removeEmptyWorldMarker(world: WorldRoot): Promise<void> {
   }
 }
 
-export function nukeKeiyaku(input: NukeInput): Promise<NukeResult> {
-  return nukeWithGit(input);
-}
-
-/** Internal reset seam for observing Git custody in tests. */
-export async function nukeWithGit(input: NukeInput, gitOptions?: NukeGitOptions): Promise<NukeResult> {
+export async function nukeKeiyaku(input: NukeInput): Promise<NukeResult> {
   const value = validated(() => {
     const values = requireInput(input, "nuke input", ["world", "confirm"]);
     return {
@@ -62,11 +56,18 @@ export async function nukeWithGit(input: NukeInput, gitOptions?: NukeGitOptions)
       confirm: values.confirm === undefined ? undefined : requireMarkdown(values.confirm, "confirm"),
     };
   });
-  const world = await World.prove(value.world);
-  if (value.confirm !== world) return { kind: "refused", world };
+  return nukeWithGit(value);
+}
+
+/** Admitted reset with optional Git custody observation. */
+export async function nukeWithGit(
+  { world: coordinate, confirm }: Readonly<{ world: string; confirm?: string | undefined }>,
+  gitOptions?: NukeGitOptions,
+): Promise<NukeResult> {
+  const world = await World.prove(coordinate);
+  if (confirm !== world) return { kind: "refused", world };
 
   const counts = { refs: 0, worktrees: 0, debts: 0, akumas: 0 };
-  const attempted = new Set<"akuma" | "git" | "debt">();
   const warnings: string[] = [];
   const failures: { owner: ResetOwner; error: unknown }[] = [];
   const runOwner = async (owner: ResetOwner, run: () => Promise<void>): Promise<void> => {
@@ -85,12 +86,8 @@ export async function nukeWithGit(input: NukeInput, gitOptions?: NukeGitOptions)
   // No deletion owner starts without proof that live writers have stopped.
   if (deleteAkuma !== undefined) {
     await Promise.all([
-      runOwner("akuma", async () => {
-        attempted.add("akuma");
-        await deleteAkuma!();
-      }),
+      runOwner("akuma", deleteAkuma),
       runOwner("git", async () => {
-        attempted.add("git");
         const result = await nukeGit(world, "git", gitOptions, (removed) => {
           counts.refs += removed.refs ?? 0;
           counts.worktrees += removed.worktrees ?? 0;
@@ -99,7 +96,6 @@ export async function nukeWithGit(input: NukeInput, gitOptions?: NukeGitOptions)
       }),
       runOwner("attribution", () => nukeAttribution(world)),
       runOwner("debt", async () => {
-        attempted.add("debt");
         await nukeDebt(world, {
           onRemoved: (debts) => {
             counts.debts += debts;
@@ -111,8 +107,7 @@ export async function nukeWithGit(input: NukeInput, gitOptions?: NukeGitOptions)
   }
   const removed: { refs?: number; worktrees?: number; debts?: number; akumas?: number } = {};
   for (const key of ["refs", "worktrees", "debts", "akumas"] as const) {
-    const owner = key === "debts" ? "debt" : key === "akumas" ? "akuma" : "git";
-    if (counts[key] > 0 || (failures.length > 0 && attempted.has(owner))) removed[key] = counts[key];
+    if (counts[key] > 0 || (failures.length > 0 && deleteAkuma !== undefined)) removed[key] = counts[key];
   }
   const extra = { ...removed, ...(warnings.length === 0 ? {} : { warnings }) };
   if (failures.length === 0) return { kind: "reset", ...extra };

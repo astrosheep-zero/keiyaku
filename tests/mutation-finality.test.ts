@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { InvocationAccumulator } from "../src/library/invocation.js";
-import { project, KeiyakuError } from "../src/library/outcome.js";
+import { finishInvocation, KeiyakuError } from "../src/library/outcome.js";
 import { SqliteTransactionLockError } from "../src/coordination/sqlite-transaction-lock.js";
 import { contractId, snapshotId } from "../src/core/facts/types.js";
 
@@ -48,23 +48,29 @@ test("repeated failure projection preserves confirmed recovery evidence and the 
   const native = new TypeError("later programming failure");
   const snapshot = snapshotId("ref-free-recovery");
   progress.recordPhysical(id, { effects: [{ kind: "recovery-snapshot", snapshot }], lag: [] });
-  const first = project( progress.snapshot(), { kind: "failed", contract: id, error: native });
-  assert.ok(first.kind === "failed");
-  assert.ok(first.error instanceof KeiyakuError);
+  const finishFailure = (error: unknown) => {
+    let caught: KeiyakuError | undefined;
+    assert.throws(() => finishInvocation(progress.snapshot(), { contract: id, error }), (failure: unknown) => {
+      assert.ok(failure instanceof KeiyakuError);
+      caught = failure;
+      return true;
+    });
+    assert.ok(caught);
+    return caught;
+  };
+  const first = finishFailure(native);
   progress.recordStop({ kind: "execution-stopped", contractId: id, reason: "failed", diagnostic: "later read failed" });
-  const final = project( progress.snapshot(), { kind: "failed", contract: id, error: first.error });
-  assert.ok(final.kind === "failed");
-  assert.ok(final.error instanceof KeiyakuError);
-  assert.equal(final.error.cause, first.error);
-  assert.equal(first.error.cause, native);
-  assert.equal(final.error.category, "internal");
-  assert.equal(final.error.message, native.message);
-  assert.deepEqual(final.error.outcome, {
+  const final = finishFailure(first);
+  assert.equal(final.cause, first);
+  assert.equal(first.cause, native);
+  assert.equal(final.category, "internal");
+  assert.equal(final.message, native.message);
+  assert.deepEqual(final.outcome, {
     kind: "contract",
     contractId: id,
     recoverySnapshots: [{ snapshot }],
     errors: ["execution-stopped: failed: later read failed"],
   });
-  assert.ok(first.error.outcome?.kind === "contract");
-  assert.equal(first.error.outcome.errors, undefined);
+  assert.ok(first.outcome?.kind === "contract");
+  assert.equal(first.outcome.errors, undefined);
 });

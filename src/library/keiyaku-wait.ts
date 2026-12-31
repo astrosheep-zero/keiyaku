@@ -1,63 +1,41 @@
-/** @architectureCompositionRoot */
 import { setTimeout as delay } from "node:timers/promises";
-import { z } from "zod";
-import { createAkumaWaitObserver, isWaitAbort, startWaitClock, waitReportSchema } from "../akuma/akuma-wait.js";
+import type { z } from "zod";
+import { createAkumaWaitObserver, isWaitAbort, startWaitClock, type waitReportSchema } from "../akuma/akuma-wait.js";
 import { OBSERVATION_POLL_MS } from "../akuma/akuma-observe.js";
 import type { AkumaId } from "../akuma/identity.js";
-import { akumaWaitItemSchema, type AkumaWaitItem } from "../akuma/selection-observation.js";
+import type { AkumaWaitItem } from "../akuma/selection-observation.js";
 import type { ContractId } from "../core/facts/types.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
-import { contractIdSchema } from "../git/identity.js";
-import { akumaAliasSchema, type AkumaAlias } from "../identity/selector.js";
+import type { AkumaAlias } from "../identity/selector.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
-import { contractJournalSummarySchema } from "../protocol/read/status.js";
-import type { WorldRoot } from "../world.js";
+import type { ContractJournalSummary } from "../protocol/read/status.js";
+import { World, type WorldRoot } from "../world.js";
 import { readAkumaSet } from "./address.js";
 import { createContractWaitObserver, type ContractWaitMember } from "./contract-wait.js";
 import { scopeForRepo, type Repo } from "./repo.js";
 
-export const waitContractMemberSchema = contractJournalSummarySchema
-  .unwrap()
-  .pick({ title: true, gates: true })
-  .extend({
-    contract: contractIdSchema,
-    phase: contractJournalSummarySchema.unwrap().shape.phase.exactOptional(),
-    state: z.enum(["changed", "accepted", "abandoned", "waiting", "missing", "unavailable"]),
-  })
-  .readonly();
-export const waitAkumaMemberSchema = akumaWaitItemSchema
-  .unwrap()
-  .extend({
-    report: waitReportSchema.exactOptional(),
-    alias: akumaAliasSchema.exactOptional(),
-  })
-  .readonly();
-const invocationWaitMemberSchema = z.union([waitContractMemberSchema, waitAkumaMemberSchema]);
+type ContractMember = Partial<ContractJournalSummary> &
+  Readonly<{
+    contract: ContractId;
+    state: "changed" | "accepted" | "abandoned" | "waiting" | "missing" | "unavailable";
+  }>;
 export type InvocationWaitMember =
-  | z.output<typeof waitContractMemberSchema>
+  | ContractMember
   | (AkumaWaitItem & Readonly<{ report?: z.output<typeof waitReportSchema>; alias?: AkumaAlias }>);
 export type InvocationWaitResult = Readonly<{
   kind: "wait";
   members: readonly InvocationWaitMember[];
   elapsedMs?: number;
 }>;
-const waitResult = z
-  .strictObject({
-    kind: z.literal("wait"),
-    members: z.array(invocationWaitMemberSchema).nonempty().readonly(),
-    elapsedMs: z.number().int().nonnegative().exactOptional(),
-  })
-  .readonly();
 
-const incompleteStates = ["running", "waiting"] as const;
-const failedStates = ["failed", "canceled", "missing", "unavailable"] as const;
-const hasState = (result: z.output<typeof waitResult>, states: readonly InvocationWaitMember["state"][]) =>
-  result.members.some(({ state }) => states.includes(state));
-export function waitDisposition(result: z.output<typeof waitResult>) {
-  return hasState(result, incompleteStates) ? "incomplete" : hasState(result, failedStates) ? "failed" : "accepted";
+export function waitDisposition({ members }: InvocationWaitResult) {
+  if (members.some(({ state }) => state === "running" || state === "waiting")) return "incomplete";
+  return members.some(
+    ({ state }) => state === "failed" || state === "canceled" || state === "missing" || state === "unavailable",
+  )
+    ? "failed"
+    : "accepted";
 }
-
-export const invocationWaitNormalResultSchema = waitResult;
 
 type Subject = Readonly<{ kind: "contract"; id: ContractId }> | Readonly<{ kind: "akuma"; id: AkumaId }>;
 
@@ -93,18 +71,12 @@ type WaitInput = Readonly<{
 export async function waitInvocation(input: WaitInput): Promise<InvocationWaitResult> {
   const akumaSelectors = input.selectors.filter((selector) => !selector.startsWith("kei/"));
   const addressed =
-    akumaSelectors.length === 0 ? undefined : await readAkumaSet({ path: input.world, akuma: akumaSelectors });
+    akumaSelectors.length === 0 ? undefined : await readAkumaSet(await World.prove(input.world!), akumaSelectors);
   input.signal?.throwIfAborted();
   return await observeSubjects(input, freezeSubjects(input.selectors, addressed?.selections ?? []), addressed);
 }
 
-function contractEvidence({
-  id,
-  changed,
-  terminal,
-  presence,
-  summary,
-}: ContractWaitMember): z.output<typeof waitContractMemberSchema> {
+function contractEvidence({ id, changed, terminal, presence, summary }: ContractWaitMember): ContractMember {
   const state =
     presence === "missing"
       ? "missing"
@@ -117,17 +89,7 @@ function contractEvidence({
             : changed
               ? "changed"
               : "waiting";
-  return {
-    contract: id,
-    state,
-    ...(summary === undefined
-      ? {}
-      : {
-          phase: summary.phase,
-          ...(summary.title === undefined ? {} : { title: summary.title }),
-          ...(summary.gates === undefined ? {} : { gates: summary.gates }),
-        }),
-  };
+  return { contract: id, state, ...summary };
 }
 
 function rejectWaitFailures(

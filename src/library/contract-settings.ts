@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import { isKeiyakuError } from "../errors.js";
 import { gate, gateWord, type Gate, type JournalEntry } from "../core/facts/types.js";
 import { EMPTY_WORKTREE_HOOKS, worktreeHooksFrom, type WorktreeHooks } from "../git/hooks.js";
@@ -35,44 +34,38 @@ export function derivedHooks(composition: LocalContractCompositionCapture): Work
   }
 }
 
-export function derivedFreshness(composition: LocalContractCompositionCapture): boolean {
-  if (composition.settings === undefined) return false;
+function scalarPolicy<Value>(
+  { settings }: LocalContractCompositionCapture,
+  namespace: string,
+  key: string,
+  fallback: Value,
+  decode: (value: unknown) => Value,
+): Value {
+  if (settings === undefined) return fallback;
   try {
-    const view = composition.settings.namespace("git");
-    if (view.kind === "failed") settingsNamespaceFailure(composition.settings, view);
-    for (const name of Object.keys(view.entries ?? {})) {
-      if (name !== "requireBranchesToBeUpToDate") {
-        throw settingsError(`git has unknown entry: ${name}`);
-      }
-    }
-    const selected = view.entries?.requireBranchesToBeUpToDate;
-    if (selected === undefined) return false;
-    if (typeof selected.value !== "boolean") {
-      throw settingsError("git.requireBranchesToBeUpToDate must be a boolean");
-    }
-    return selected.value;
+    const view = settings.namespace(namespace);
+    if (view.kind === "failed") settingsNamespaceFailure(settings, view);
+    const unknown = Object.keys(view.entries ?? {}).find((name) => name !== key);
+    if (unknown !== undefined) throw settingsError(`${namespace} has unknown entry: ${unknown}`);
+    const value = view.entries?.[key];
+    return value === undefined ? fallback : decode(value.value);
   } catch (error) {
     return settingsScopedFailure(error);
   }
 }
 
+export function derivedFreshness(composition: LocalContractCompositionCapture): boolean {
+  return scalarPolicy(composition, "git", "requireBranchesToBeUpToDate", false, (value) => {
+    if (typeof value !== "boolean") throw settingsError("git.requireBranchesToBeUpToDate must be a boolean");
+    return value;
+  });
+}
 export function derivedVerificationMode(composition: LocalContractCompositionCapture): VerificationMode {
-  if (composition.settings === undefined) return "optimistic";
-  try {
-    const view = composition.settings.namespace("verification");
-    if (view.kind === "failed") settingsNamespaceFailure(composition.settings, view);
-    for (const name of Object.keys(view.entries ?? {})) {
-      if (name !== "mode") throw settingsError(`verification has unknown entry: ${name}`);
-    }
-    const selected = view.entries?.mode;
-    if (selected === undefined) return "optimistic";
-    if (selected.value !== "optimistic" && selected.value !== "strict") {
+  return scalarPolicy<VerificationMode>(composition, "verification", "mode", "optimistic", (value) => {
+    if (value !== "optimistic" && value !== "strict")
       throw settingsError('verification.mode must be "optimistic" or "strict"');
-    }
-    return selected.value;
-  } catch (error) {
-    return settingsScopedFailure(error);
-  }
+    return value;
+  });
 }
 
 /** The two Settings-derived Contract policies one mutating operation may consume. */

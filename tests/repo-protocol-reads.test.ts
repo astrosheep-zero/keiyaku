@@ -18,20 +18,17 @@ import {
   writeCommit,
 } from "../src/git/repository.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
-import { contractCatalogueSchema, readContractCount, readContractMembership } from "../src/protocol/read/status.js";
+import { readContractCount, readContractMembership } from "../src/protocol/read/status.js";
 import { Keis, KeiyakuError, Repo, Kanshi } from "../src/index.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
 import { contractJournalPath, contractJournalPaths, contractLocator } from "../src/git/identity.js";
 import { prepareVerificationDeclaration } from "../src/verification/declaration.js";
 import { bindOperation } from "../src/protocol/bind.js";
-import { InvocationAccumulator } from "../src/library/invocation.js";
-import { completeRepoReconcile } from "../src/library/reconcile.js";
 import { type ContractId } from "../src/core/facts/types.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { renderContractCatalogue } from "../src/cli/render/catalog.js";
 import { protocolContractId } from "./support/git.js";
-import { assertWireRoundTrip } from "./support/schema-parity.js";
 
 function terms(title: string, after: readonly ContractId[] = []) {
   const document = decodeContractDocument(
@@ -98,7 +95,6 @@ test("readable Contract catalogue skips one malformed journal while exact author
   assert.deepEqual(new Set(catalogue.rows?.map((row) => row.id)), new Set([healthy, laterHealthy]));
   assert.equal(catalogue.more, undefined);
   assert.equal(catalogue.skipped, 1);
-  assertWireRoundTrip(contractCatalogueSchema, catalogue);
   const bounded = await contracts.list({ limit: 1 });
   assert.equal(bounded.rows?.length, 1, "the readable row bound is independent of the skipped count");
   assert.equal(bounded.more, true);
@@ -330,18 +326,8 @@ test("repo reconcile leaves a refused foreign worktree untouched until recovery 
   writeFileSync(guidance, foreignBytes);
   writeFileSync(join(path, "foreign.txt"), "foreign bytes\n");
 
-  const scope = await repositoryAt(repository.path);
-  const refused = await withGitDecodeChannel(
-    scope,
-    async (channel) =>
-      await completeRepoReconcile({
-        scope,
-        channel,
-        hooks: { create: [], destroy: [] },
-        retryHooks: false,
-        accumulator: new InvocationAccumulator(),
-      }),
-  );
+  const contracts = Keis.of(await Repo.at(repository.path));
+  const refused = await contracts.reconcile({});
   assert.ok(refused.kind === "world");
   const issue = refused.contracts?.[0]?.errors?.[0];
   assert.match(issue ?? "", /reconcile-failed/u);
@@ -351,17 +337,7 @@ test("repo reconcile leaves a refused foreign worktree untouched until recovery 
 
   const foreignPath = `${path}-foreign`;
   renameSync(path, foreignPath);
-  const recovered = await withGitDecodeChannel(
-    scope,
-    async (channel) =>
-      await completeRepoReconcile({
-        scope,
-        channel,
-        hooks: { create: [], destroy: [] },
-        retryHooks: false,
-        accumulator: new InvocationAccumulator(),
-      }),
-  );
+  const recovered = await contracts.reconcile({});
   assert.ok(recovered.kind === "world");
   assert.equal(recovered.contracts?.[0]?.errors, undefined);
   assert.match(readFileSync(guidance, "utf8"), new RegExp(id));

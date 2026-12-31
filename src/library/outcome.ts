@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import { authorityCorruptionError } from "../core/facts/errors.js";
 import {
   attachErrorEvidence,
@@ -8,15 +7,20 @@ import {
   type KeiyakuErrorCategory,
   type KeiyakuErrorOptions,
 } from "../errors.js";
-import { z } from "zod";
 import type { ContractId, JournalEntry, SnapshotId } from "../core/facts/types.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
 import type { Effect as ReconciliationEffect, ReconcileLag } from "../git/reconcile.js";
 import type { ContractFileLag } from "../contract-worktree.js";
-import { contractIdSchema, snapshotIdSchema } from "../git/identity.js";
 import { placementOutcome, type PlacementReceipt } from "../protocol/completion.js";
 import { compactDelivery } from "../protocol/result-leaves.js";
 import { verificationAdmissionOutcome, type VerificationCheck } from "../protocol/verify.js";
+import {
+  compactReason,
+  compactRetry,
+  type IntegrationProblem,
+  type TargetWorkspaceReason,
+} from "../protocol/result-reasons.js";
+import type { ProtocolTerminal } from "../protocol/run.js";
 import { publicationKey } from "../protocol/progress.js";
 
 import { compactContinuationStop, type ContinuationReport } from "./continuation.js";
@@ -31,11 +35,10 @@ export type ContractVerb = "bind" | "amend" | "deliver" | "verify" | "review" | 
 // the result boundary; the same owner classification is used by reconcile and mutation results.
 export type { ReconciliationEffect };
 export type ReconciliationLag = ReconcileLag | ContractFileLag;
-export type ReconcileLagScope = "none" | "reconciliation" | "placement";
-function classifyReconcileLag(
-  kind: ReconciliationLag["kind"],
-): Readonly<{ scope: ReconcileLagScope; failure: boolean }> {
-  switch (kind) {
+export function classifyReconcileLag(
+  lag: ReconciliationLag,
+): Readonly<{ scope: "none" | "placement" | "reconciliation"; failure: boolean }> {
+  switch (lag.kind) {
     case "worktree-retained":
     case "unsealed-bytes":
       return { scope: "none", failure: false };
@@ -48,19 +51,41 @@ function classifyReconcileLag(
     case "contract-file-failed":
       return { scope: "reconciliation", failure: true };
     default: {
-      const exhaustive: never = kind;
+      const exhaustive: never = lag;
       return exhaustive;
     }
   }
 }
-export function reconcileLagScope(lag: ReconciliationLag): ReconcileLagScope {
-  return classifyReconcileLag(lag.kind).scope;
-}
-export function reconcileLagIsFailure(lag: ReconciliationLag): boolean {
-  return classifyReconcileLag(lag.kind).failure;
+type RawRefusal = Readonly<{ kind: string }>;
+type Compactable = Parameters<typeof compactReason>[0];
+type Compacted<Reason> = Reason extends Compactable
+  ? Reason extends { kind: "target-workspace-unavailable" }
+    ? TargetWorkspaceReason
+    : Exclude<IntegrationProblem, { kind: "integration-unsupported" }>
+  : Reason;
+
+export function refused<Reason extends RawRefusal>(
+  refusal: Reason,
+): Readonly<{ kind: "refused"; reason: Compacted<Reason> }>;
+export function refused(refusal: RawRefusal) {
+  const reason =
+    refusal.kind === "target-workspace-unavailable" || refusal.kind === "integration-failed"
+      ? compactReason(refusal as Compactable)
+      : refusal;
+  return { kind: "refused" as const, reason };
 }
 
-const scoped = { contractId: contractIdSchema.exactOptional() };
+export function mutationStop<Reason extends RawRefusal>(
+  contractId: ContractId,
+  admission:
+    | Readonly<{ kind: "refused"; refusal: Reason }>
+    | ProtocolTerminal
+    | Readonly<{ kind: "retry"; reason: ProtocolTerminal }>,
+) {
+  if (admission.kind === "refused") return { contractId, ...refused(admission.refusal) };
+  return { contractId, ...compactRetry(admission.kind === "retry" ? admission.reason : admission) };
+}
+
 export type Diagnostics = Readonly<{
   warnings?: readonly string[];
   errors?: readonly [string, ...string[]];
@@ -178,21 +203,9 @@ export function compactEffect(
       return { kind: effect.kind, path: effect.path, target: effect.target };
   }
 }
-export const recoverySnapshotSchema = z.strictObject({ ...scoped, snapshot: snapshotIdSchema }).readonly();
 type ScopedEffect = (MovementEffect | Extract<PlacementReceipt, { placed: true }>) &
   Readonly<{ contractId?: ContractId }>;
 
-export function acceptedOutcomeSchema<Fields extends z.ZodRawShape>(fields: Fields) {
-  return z
-    .strictObject({
-      kind: z.literal("accepted"),
-      contractId: contractIdSchema,
-      warnings: z.array(z.string()).min(1).readonly().exactOptional(),
-      recoverySnapshots: z.array(recoverySnapshotSchema).min(1).readonly().exactOptional(),
-      ...fields,
-    })
-    .readonly();
-}
 type PartialContractEnvelope = Readonly<{
   kind: "contract";
   contractId?: ContractId;
@@ -213,10 +226,16 @@ export type PartialOutcomeEnvelope = PartialContractEnvelope | WorldFailureRecei
 
 type ContractReceiptInput = Omit<PartialContractEnvelope, "admitted"> &
   Readonly<{ facts?: readonly JournalEntry[]; reused?: string }>;
+export type AdmissionWitness = Readonly<{ bytes: string; reused: boolean }>;
+export function witnessDecision(known: AdmissionWitness | undefined, incoming: AdmissionWitness) {
+  if (known === undefined) return "replace";
+  if (known.bytes !== incoming.bytes) return "conflict";
+  return known.reused && !incoming.reused ? "replace" : "keep";
+}
 const publicationWitness = Symbol("canonical admission witness");
 type NativeAdmissionEvidence = AdmissionEvidence & Readonly<{ [publicationWitness]?: string }>;
 
-export type InvocationFailure = Readonly<{ kind: "failed"; contract?: ContractId; error: unknown }>;
+type InvocationFailure = Readonly<{ error: unknown; contract?: ContractId }>;
 
 export function invocationDiagnostics(effects: readonly InvocationEffect[], primary?: ContractId): Diagnostics {
   const warnings: string[] = [];
@@ -251,12 +270,15 @@ function mergeDiagnostics(...sources: readonly Diagnostics[]): Diagnostics {
   };
 }
 
-function leafKey(leaf: object): string {
-  return JSON.stringify(Object.entries(leaf).sort(([left], [right]) => left.localeCompare(right)));
-}
-
 function uniqueLeaves<Leaf extends object>(leaves: readonly Leaf[]): Leaf[] {
-  return [...new Map(leaves.map((leaf) => [leafKey(leaf), leaf])).values()];
+  return [
+    ...new Map(
+      leaves.map((leaf) => [
+        JSON.stringify(Object.entries(leaf).sort(([left], [right]) => left.localeCompare(right))),
+        leaf,
+      ]),
+    ).values(),
+  ];
 }
 
 function ownerScope(owner: ContractId | undefined, addressed: ContractId | undefined) {
@@ -307,11 +329,11 @@ export function recoverySnapshots(records: readonly InvocationEffect[], contract
   return recoveries.length === 0 ? {} : { recoverySnapshots: uniqueLeaves(recoveries) };
 }
 
-export function project<Answer extends ContractConclusion & Readonly<{ contractId?: ContractId }>>(
+export function finishInvocation<Answer extends ContractConclusion & Readonly<{ contractId?: ContractId }>>(
   snapshot: InvocationSnapshot,
   conclusion: Answer | InvocationFailure,
   signal?: AbortSignal,
-): Readonly<{ kind: "returned"; outcome: Answer }> | InvocationFailure {
+): Answer {
   const contract = "error" in conclusion ? conclusion.contract : conclusion.contractId;
   const diagnostics = invocationDiagnostics(snapshot.effects, contract);
   const recoveries = recoverySnapshots(snapshot.effects, contract);
@@ -328,21 +350,15 @@ export function project<Answer extends ContractConclusion & Readonly<{ contractI
     if ("error" in conclusion) {
       const { error } = conclusion;
       const cancelled = signal?.aborted ? error === signal.reason : errorCategory(error) === "aborted";
-      return {
-        kind: "failed",
-        error: cancelled && empty ? error : withOutcomeReceipt(error, receipt, signal),
-      };
+      throw cancelled && empty ? error : withOutcomeReceipt(error, receipt, signal);
     }
     if (!empty) throw withOutcomeReceipt(new Error("non-admission followed confirmed invocation effects"), receipt);
   }
-  return {
-    kind: "returned",
-    outcome: Object.assign(
-      conclusion,
-      recoveries,
-      mergeDiagnostics(conclusion, diagnostics, trailingDiagnostics(conclusion)),
-    ),
-  };
+  return Object.assign(
+    conclusion,
+    recoveries,
+    mergeDiagnostics(conclusion, diagnostics, trailingDiagnostics(conclusion)),
+  );
 }
 
 function contractReceipt(
@@ -364,28 +380,28 @@ declare module "../errors.js" {
     readonly tell?: AkumaTellResult | undefined;
   }
 }
-function crossesBoundary(error: unknown): boolean {
-  return (
+function contractBoundaryError(error: unknown): KeiyakuError {
+  if (
     error instanceof KeiyakuError &&
     !isKeiyakuError(error, "authority-corruption") &&
     !isKeiyakuError(error, "settings")
-  );
+  )
+    return error;
+  return new KeiyakuError(errorCategory(error), errorDiagnostic(error), { cause: error });
 }
 
 export function validated<Value>(phase: () => Value): Value {
   try {
     return phase();
   } catch (error) {
-    if (crossesBoundary(error)) throw error;
-    throw new KeiyakuError(errorCategory(error), errorDiagnostic(error), { cause: error });
+    throw contractBoundaryError(error);
   }
 }
 export async function readContractValue<Value>(operation: () => Promise<Value>): Promise<Value> {
   try {
     return await operation();
   } catch (error) {
-    if (crossesBoundary(error)) throw error;
-    throw new KeiyakuError(errorCategory(error), errorDiagnostic(error), { cause: error });
+    throw contractBoundaryError(error);
   }
 }
 function errorDiagnostic(error: unknown): string {
@@ -412,9 +428,10 @@ function mergeAdmissions(
   const retain = (bytes: string, reused: boolean) => {
     const fact = decodeJournal(bytes)[0]!;
     const key = publicationKey(fact);
-    const known = facts.get(key);
-    if (known !== undefined && known.bytes !== bytes) conflict = true;
-    else if (known === undefined || (known.reused && !reused)) facts.set(key, { fact, bytes, reused });
+    const next = { fact, bytes, reused };
+    const decision = witnessDecision(facts.get(key), next);
+    if (decision === "conflict") conflict = true;
+    else if (decision === "replace") facts.set(key, next);
   };
   for (const leaf of previous.admitted ?? []) {
     const bytes = (leaf as NativeAdmissionEvidence)[publicationWitness];
@@ -519,9 +536,14 @@ export function classifyThrown(name: string | undefined, error: unknown): "refus
 
 // Cause and diagnostics have dedicated projections; native answer text is not a failure receipt.
 type FailureReceiptKey = Exclude<keyof KeiyakuErrorOptions, "cause" | "diagnostic" | "answer">;
-const retainedKeys = ["next", "outcome", "spawn", "tell", "kill", "frozenWorkdir", "reset"] as const satisfies
-  readonly FailureReceiptKey[];
-const ownerKeys = [
+const failureKeys = [
+  "next",
+  "outcome",
+  "spawn",
+  "tell",
+  "kill",
+  "frozenWorkdir",
+  "reset",
   "code",
   "id",
   "refusal",
@@ -532,7 +554,6 @@ const ownerKeys = [
   "path",
   "coordinate",
 ] as const satisfies readonly FailureReceiptKey[];
-type ProjectedFailureEvidence = Pick<KeiyakuError, (typeof retainedKeys | typeof ownerKeys)[number]>;
 export type FailureReceipt = Readonly<{
   category: KeiyakuErrorCategory;
   diagnostic: string;
@@ -540,7 +561,7 @@ export type FailureReceipt = Readonly<{
   causeDiagnostic?: string;
   disposition: ReturnType<typeof classifyThrown>;
 }> &
-  Pick<ProjectedFailureEvidence, FailureReceiptKey>;
+  Pick<KeiyakuError, FailureReceiptKey>;
 
 function presentEvidence<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
   return Object.fromEntries(keys.flatMap((key) => (source[key] === undefined ? [] : [[key, source[key]]]))) as Pick<
@@ -563,6 +584,6 @@ export function failureReceipt(error: unknown, verb?: string, signal?: AbortSign
     category: errorCategory(error, signal),
     diagnostic: errorDiagnostic(error),
     ...(cause instanceof Error ? { causeClass: cause.name, causeDiagnostic: cause.message } : {}),
-    ...(error instanceof KeiyakuError ? presentEvidence(error, [...retainedKeys, ...ownerKeys]) : {}),
+    ...(error instanceof KeiyakuError ? presentEvidence(error, failureKeys) : {}),
   };
 }

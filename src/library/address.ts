@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import { KeiyakuError, errorCategory } from "../errors.js";
 import { readAliases } from "../alias/index.js";
 import { readAkumaCompleteRoster } from "../akuma/akuma.js";
@@ -12,7 +11,7 @@ import {
   type AkumaGlob,
 } from "../identity/selector.js";
 import { World, type WorldRoot } from "../world.js";
-import { nonblank, requireInput } from "./input.js";
+import { nonblank } from "./input.js";
 import type { Repo } from "./repo.js";
 
 export type AkumaAddressInput = Readonly<{
@@ -25,7 +24,6 @@ export type AkumaSetAddressInput = Readonly<{
 }>;
 
 type UncheckedAkumaAddressInput = Readonly<{ path: unknown; akuma: unknown }>;
-type UncheckedAkumaSetAddressInput = UncheckedAkumaAddressInput;
 
 export type AkumaAddressRefusal =
   | Readonly<{ kind: "akuma-alias-not-found"; alias: AkumaAlias }>
@@ -65,35 +63,30 @@ function parseAddressId(selector: string): ReturnType<typeof parseAkumaId> {
   return parseAddress(selector, parseAkumaId);
 }
 
-async function directId(path: WorldRoot, selector: string): Promise<AkumaId> {
-  if (selector.startsWith("@")) {
-    const alias = parseAddressAlias(selector);
-    const resolved = (await readAliases(path)).find((binding) => binding.alias === alias)?.akumaId ?? null;
-    if (resolved === null) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
-    return resolved;
-  }
-  return parseAddressId(selector).id;
-}
-
 /** Resolve one Akuma alias against World-local Alias authority without proving birth. */
 export async function resolveAkumaAlias(world: WorldRoot | null, selector: string): Promise<AkumaId> {
-  const alias = parseAddressAlias(nonblank(selector, "selector"));
-  if (world === null) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
-  const resolved = (await readAliases(world)).find((binding) => binding.alias === alias)?.akumaId ?? null;
-  if (resolved === null) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
-  return resolved;
+  const alias = parseAddressAlias(selector);
+  const resolved = world === null ? undefined : (await readAliases(world)).find((binding) => binding.alias === alias);
+  return requireAlias(alias, resolved?.akumaId);
 }
 
-type AddressedAkuma = Readonly<{
-  path: WorldRoot;
-  id: AkumaId;
-}>;
+function requireAlias(alias: AkumaAlias, id: AkumaId | undefined): AkumaId {
+  if (id === undefined) throw akumaAddressError({ kind: "akuma-alias-not-found", alias });
+  return id;
+}
 
-/** Resolve one selector and prove its birth through the native addressability owner. */
-export async function addressAkuma(input: UncheckedAkumaAddressInput, _forWrite = false): Promise<AddressedAkuma> {
-  const values = requireInput(input, "Akuma address input", ["path", "akuma"]);
-  const path = await World.prove(nonblank(values.path, "path"));
-  const id = await directId(path, nonblank(values.akuma, "akuma"));
+export function selectAkuma(world: WorldRoot, selector: string): AkumaId | Promise<AkumaId> {
+  return selector.startsWith("@") ? resolveAkumaAlias(world, selector) : parseAddressId(selector).id;
+}
+
+/** Creation's input edge has an opaque coordinate until World proves it. */
+export async function addressAkuma({ path, akuma }: UncheckedAkumaAddressInput) {
+  return await bornAkumaAt(await World.prove(nonblank(path, "path")), nonblank(akuma, "akuma"));
+}
+
+/** Resolve a selector and prove its birth once before the requested operation. */
+export async function bornAkumaAt(path: WorldRoot, selector: string) {
+  const id = await selectAkuma(path, selector);
   await requireBornAkuma(path, id);
   return { path, id };
 }
@@ -110,34 +103,6 @@ function parseSetSelector(raw: string): ParsedSetSelector {
   return { kind: "direct", value: parseAddressId(selector).id };
 }
 
-function hasSelectorKind(selectors: readonly ParsedSetSelector[], kind: ParsedSetSelector["kind"]): boolean {
-  return selectors.some((selector) => selector.kind === kind);
-}
-
-function addSelectorIds(
-  selector: ParsedSetSelector,
-  sources: Readonly<{
-    rosterIds: readonly AkumaId[];
-    aliases: ReadonlyMap<AkumaAlias, AkumaId>;
-  }>,
-  selected: Set<AkumaId>,
-  explicit: Set<AkumaId>,
-): void {
-  if (selector.kind === "glob") {
-    for (const id of sources.rosterIds) if (matchesAkumaGlob(selector.value, id)) selected.add(id);
-    return;
-  }
-  if (selector.kind === "alias") {
-    const id = sources.aliases.get(selector.value);
-    if (id === undefined) throw akumaAddressError({ kind: "akuma-alias-not-found", alias: selector.value });
-    selected.add(id);
-    explicit.add(id);
-    return;
-  }
-  selected.add(selector.value);
-  explicit.add(selector.value);
-}
-
 type ResolvedAkumaSet = Readonly<{
   path: WorldRoot;
   /** The same set in the caller's selector order, for surfaces that name the selection as chosen. */
@@ -147,38 +112,27 @@ type ResolvedAkumaSet = Readonly<{
   explicit: ReadonlySet<AkumaId>;
 }>;
 
-type AkumaSetOptions = Readonly<{ forWrite?: boolean }>;
-
-export async function readAkumaSet(input: UncheckedAkumaSetAddressInput): Promise<ResolvedAkumaSet> {
-  const values = requireInput(input, "Akuma set address input", ["path", "akuma"]);
-  if (!Array.isArray(values.akuma) || values.akuma.length === 0)
-    throw new KeiyakuError("invalid-input", "akuma must be a nonempty selector array");
-  const path = await World.prove(nonblank(values.path, "path"));
-  const selectors = values.akuma.map(parseSetSelector);
-  const rosterIds = hasSelectorKind(selectors, "glob")
-    ? (await readAkumaCompleteRoster(path)).rows.map((row) => row.id)
-    : [];
-  const aliases = hasSelectorKind(selectors, "alias")
-    ? new Map((await readAliases(path)).map((binding) => [binding.alias, binding.akumaId]))
-    : new Map<AkumaAlias, AkumaId>();
-  const selected = new Set<AkumaId>();
+export async function readAkumaSet(path: WorldRoot, raw: readonly string[]): Promise<ResolvedAkumaSet> {
+  const selectors = raw.map(parseSetSelector);
+  const roster = selectors.some(({ kind }) => kind === "glob") ? (await readAkumaCompleteRoster(path)).rows : [];
+  const aliases = selectors.some(({ kind }) => kind === "alias")
+    ? new Map((await readAliases(path)).map(({ alias, akumaId }) => [alias, akumaId]))
+    : undefined;
   const explicit = new Set<AkumaId>();
-  const sources = { rosterIds, aliases };
   const selections = selectors.map((selector) => {
-    const members = new Set<AkumaId>();
-    addSelectorIds(selector, sources, members, explicit);
-    for (const id of members) selected.add(id);
-    return [...members];
+    if (selector.kind === "glob")
+      return [...new Set(roster.filter(({ id }) => matchesAkumaGlob(selector.value, id)).map(({ id }) => id))];
+    const id = selector.kind === "direct" ? selector.value : requireAlias(selector.value, aliases?.get(selector.value));
+    explicit.add(id);
+    return [id];
   });
-  if (selected.size === 0) throw new KeiyakuError("invalid-input", "Akuma selector snapshot is empty");
-  return { path, orderedIds: [...selected], selections, explicit };
+  const orderedIds = [...new Set(selections.flat())];
+  if (orderedIds.length === 0) throw new KeiyakuError("invalid-input", "Akuma selector snapshot is empty");
+  return { path, orderedIds, selections, explicit };
 }
 
-export async function addressAkumaSet(
-  input: UncheckedAkumaSetAddressInput,
-  _options: AkumaSetOptions = {},
-): Promise<ResolvedAkumaSet> {
-  const resolved = await readAkumaSet(input);
-  for (const id of resolved.explicit) await requireBornAkuma(resolved.path, id);
+export async function addressAkumaSet(path: WorldRoot, selectors: readonly string[]): Promise<ResolvedAkumaSet> {
+  const resolved = await readAkumaSet(path, selectors);
+  for (const id of resolved.explicit) await requireBornAkuma(path, id);
   return resolved;
 }

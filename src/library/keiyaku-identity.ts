@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import { akumaNotBornError } from "../akuma/akuma-errors.js";
 import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { decodeHarnessOwner, harnessOwner, type Owner } from "@astrosheep/square";
@@ -7,8 +6,8 @@ import { pathsForAkumaId, type AkumaId } from "../akuma/identity.js";
 import { readOrigin, type ExecutionAttribution } from "../attribution/index.js";
 import { boundedDiagnostic } from "../settings.js";
 import { readAliases } from "../alias/index.js";
-import { Keis } from "./contract-composition.js";
-import { Repo } from "./repo.js";
+import { resolveContractWorktree } from "./contract-address.js";
+import { Repo, scopeForRepo } from "./repo.js";
 import { dispatchAssociations } from "./selection.js";
 import { akumaCallerSchema, decodeAkumaCaller, type AkumaCaller } from "../akuma/caller.js";
 import { World, type WorldRoot } from "../world.js";
@@ -178,7 +177,7 @@ async function contextualContract(
 ): Promise<WhoamiFacts["contextContract"]> {
   if (world === null || coordinates.repo === undefined) return undefined;
   try {
-    const result = await Keis.of(coordinates.repo).resolve({ cwd: coordinates.cwd });
+    const result = await resolveContractWorktree(scopeForRepo(coordinates.repo), coordinates.cwd);
     if (result.kind === "resolved") return result.id;
     return result.refusal.kind === "ambiguous-selector" ? { kind: "ambiguous" } : undefined;
   } catch (error) {

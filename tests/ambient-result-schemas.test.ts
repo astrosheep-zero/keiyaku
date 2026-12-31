@@ -12,7 +12,7 @@ import {
   nuke as nukeWorld,
   Kanshi,
 } from "../src/index.js";
-import { debtListSchema, debtMutationNormalResultSchema } from "../src/debt/index.js";
+import { modelOutputSchemas } from "../src/library/model-tools.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
 import { makeGitRepository } from "./support/git.js";
 import { contractMarkdown } from "./support/markdown.js";
@@ -54,20 +54,18 @@ test("Debt, Settings, World, region and reset results remain plain runtime value
   const debts = DebtCollection.of(world);
   const emptyCatalogue = await debts.list();
   assert.deepEqual(emptyCatalogue, { kind: "debt-catalogue", rows: [] });
-  assertWireRoundTrip(debtListSchema, emptyCatalogue);
   const first = await debts.add({ title: "First" });
   assert.equal(first.kind, "accepted");
-  assertWireRoundTrip(debtMutationNormalResultSchema, first);
+  assertWireRoundTrip(modelOutputSchemas["debt.add"], first);
   if (first.kind !== "accepted") throw new Error("creation failed");
   const second = await debts.addDocument({ markdown: "---\ntitle: Second\n---\n" });
   assert.equal(second.kind, "accepted");
-  assertWireRoundTrip(debtMutationNormalResultSchema, second);
   if (second.kind !== "accepted") throw new Error("document creation failed");
   const refused = await debts.add({ title: "Blocked by absent debt", needs: ["debt/missing"] });
   assert.equal(refused.kind, "refused");
   const dependent = await debts.add({ title: "Dependent", needs: [first.id] });
   assert.equal(dependent.kind, "accepted");
-  assertWireRoundTrip(debtMutationNormalResultSchema, dependent);
+  assertWireRoundTrip(modelOutputSchemas["debt.add"], dependent);
   const debt = debts.debt(first.id);
   const missing = debts.debt("debt/missing");
   assert.deepEqual((await debt.read()).kind, "present");

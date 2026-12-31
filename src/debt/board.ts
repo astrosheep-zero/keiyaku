@@ -1,27 +1,10 @@
-import {
-  debtNonblankTextSchema,
-  debtPrioritySchema,
-  debtLifecycle,
-  type DebtPriority,
-  type DebtDocument,
-  type DebtState,
-} from "./document.js";
-import { debtIdSchema, type DebtId } from "./identity.js";
-import { z } from "zod";
+import { debtLifecycle, type DebtPriority, type DebtDocument, type DebtState } from "./document.js";
+import type { DebtId } from "./identity.js";
 import type { LifecycleSelection } from "../bounded-list.js";
 
 export type DebtRef = Readonly<{ id: DebtId; state: DebtState | "missing" }>;
-export const debtDispositionSchema = z.enum(["ready", "blocked", "done", "drop"]);
-export type DebtDisposition = z.output<typeof debtDispositionSchema>;
-export const debtSummarySchema = z
-  .strictObject({
-    id: debtIdSchema,
-    title: debtNonblankTextSchema,
-    priority: debtPrioritySchema,
-    disposition: debtDispositionSchema,
-  })
-  .readonly();
-export type DebtSummary = z.output<typeof debtSummarySchema>;
+export type DebtDisposition = "ready" | "blocked" | "done" | "drop";
+export type DebtSummary = Readonly<{ id: DebtId; title: string; priority: DebtPriority; disposition: DebtDisposition }>;
 export type DebtDetail = Readonly<{
   title: string;
   state: DebtState;

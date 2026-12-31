@@ -1,4 +1,3 @@
-/** @architectureCompositionRoot */
 import { authorityCorruptionError } from "../core/facts/errors.js";
 import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
 import type { ContractHead, ContractId, ContractState, JournalEntry } from "../core/facts/types.js";
@@ -19,12 +18,22 @@ import {
   type VerificationResidue,
 } from "../protocol/progress.js";
 import type { SettlementReport } from "../settlement/settle.js";
-import type { InvocationEffect, ReconciliationLag } from "./outcome.js";
-import { compactEffect, reconcileLagScope, reconcileLagIsFailure } from "./outcome.js";
+import { withGitDecodeChannel, type GitDecodeChannel } from "../git/read-observation.js";
+import type { RepositoryScope } from "../protocol/operations.js";
+import type { LocalContractCompositionCapture } from "./contract-settings.js";
+import {
+  classifyReconcileLag,
+  compactEffect,
+  finishInvocation,
+  witnessDecision,
+  type AdmissionWitness,
+  type ContractVerb,
+  type InvocationEffect,
+  type ReconciliationLag,
+} from "./outcome.js";
 
 type RecordedVerificationCheck = Parameters<ProtocolProgress["recordVerificationCheck"]>[2];
 
-type AdmissionWitness = Readonly<{ bytes: string; reused: boolean }>;
 export type InvocationSnapshot = Readonly<{
   facts: readonly JournalEntry[];
   reused?: string;
@@ -37,7 +46,6 @@ export type InvocationSnapshot = Readonly<{
 type ReconciliationRecord = Readonly<{
   effects?: ReconcileResult["effects"];
   lag?: readonly ReconciliationLag[];
-  settlement?: SettlementReport;
 }>;
 
 /**
@@ -57,11 +65,11 @@ export class InvocationAccumulator implements ProtocolProgress {
 
   constructor(private readonly observer?: ExecutionObserver) {}
 
-  firstFact<Kind extends JournalEntry["kind"]>(kind: Kind) {
+  binding() {
     for (const { bytes, reused } of this.entries.values()) {
       if (reused) continue;
       const fact = decodeJournal(bytes)[0]!;
-      if (fact.kind === kind) return fact as Extract<JournalEntry, { kind: Kind }>;
+      if (fact.kind === "bind") return fact;
     }
     return undefined;
   }
@@ -77,27 +85,22 @@ export class InvocationAccumulator implements ProtocolProgress {
   }
 
   private recordWitnesses(contract: ContractId, facts: readonly JournalEntry[], reused: boolean): boolean {
-    const incoming = new Map<string, Readonly<{ owner: ContractId; bytes: string }>>();
+    const incoming = new Map<string, AdmissionWitness & Readonly<{ owner: ContractId }>>();
     for (const fact of facts) {
       const key = publicationKey(fact);
-      const bytes = encodeEntry(fact);
-      const previous = incoming.get(key)?.bytes ?? this.entries.get(key)?.bytes;
-      if (previous !== undefined && previous !== bytes)
-        throw authorityCorruptionError("conflicting invocation receipt");
-      incoming.set(key, { owner: fact.contract, bytes });
+      const witness = { owner: fact.contract, bytes: encodeEntry(fact), reused };
+      const decision = witnessDecision(incoming.get(key) ?? this.entries.get(key), witness);
+      if (decision === "conflict") throw authorityCorruptionError("conflicting invocation receipt");
+      if (decision === "replace") incoming.set(key, witness);
     }
-    let fresh = false;
     for (const [key, { owner, bytes }] of incoming) {
-      const known = this.entries.get(key);
-      if (known !== undefined && (!known.reused || reused)) continue;
       this.entries.set(key, Object.freeze({ bytes, reused }));
       if (reused) continue;
       this.affectedContracts.add(owner);
       if (this.observer !== undefined)
         this.observe({ kind: "admitted", contractId: contract, fact: decodeJournal(bytes)[0]! });
-      fresh = true;
     }
-    return fresh;
+    return !reused && incoming.size > 0;
   }
 
   recordCheckpoint({ state, journal }: ContractCheckpoint): void {
@@ -183,10 +186,6 @@ export class InvocationAccumulator implements ProtocolProgress {
     this.recordDiagnostic(contract, "warning", diagnostic);
   }
 
-  recordPresentationDiagnostic(contract: ContractId, diagnostic: string): void {
-    this.recordWarning(contract, diagnostic);
-  }
-
   /** Physical residue a continuation's dependent reconciliation observed. */
   recordPhysical(contract: ContractId, physical: ReconcileResult): void {
     this.recordReconciliation(contract, physical);
@@ -203,8 +202,8 @@ export class InvocationAccumulator implements ProtocolProgress {
   }
 
   /** Physical reconciliation observations: effects, lags, settlement, and worktree topology. */
-  recordReconciliation(contract: ContractId, record: ReconcileResult | ReconciliationRecord): void {
-    for (const effect of "effects" in record ? (record.effects ?? []) : []) {
+  recordReconciliation(contract: ContractId, { effects = [], lag = [] }: ReconciliationRecord): void {
+    for (const effect of effects) {
       if (this.reportedResidue.has(effect)) continue;
       this.reportedResidue.add(effect);
       this.affectedContracts.add(contract);
@@ -215,13 +214,11 @@ export class InvocationAccumulator implements ProtocolProgress {
         if (movement !== undefined) this.records.push({ kind: "movement", contract, effect: movement });
       }
     }
-    for (const lag of "lag" in record ? (record.lag ?? []) : []) {
-      if (this.reportedResidue.has(lag)) continue;
-      this.reportedResidue.add(lag);
-      this.recordLag(contract, lag);
+    for (const issue of lag) {
+      if (this.reportedResidue.has(issue)) continue;
+      this.reportedResidue.add(issue);
+      this.recordLag(contract, issue);
     }
-    const settlement = "settlement" in record ? record.settlement : undefined;
-    if (settlement !== undefined) this.recordSettlement(contract, settlement);
   }
 
   recordSettlement(contract: ContractId, report: SettlementReport): void {
@@ -270,7 +267,8 @@ export class InvocationAccumulator implements ProtocolProgress {
   }
 
   private recordLag(contract: ContractId, lag: ReconciliationLag): void {
-    if (reconcileLagScope(lag) !== "none") this.affectedContracts.add(contract);
+    const { scope, failure } = classifyReconcileLag(lag);
+    if (scope !== "none") this.affectedContracts.add(contract);
     const diagnostic = [
       lag.kind,
       "path" in lag ? lag.path : undefined,
@@ -285,9 +283,58 @@ export class InvocationAccumulator implements ProtocolProgress {
       .join(": ");
     this.recordDiagnostic(
       contract,
-      reconcileLagIsFailure(lag) ? "error" : "warning",
+      failure ? "error" : "warning",
       diagnostic,
       "retryable" in lag && lag.retryable === true,
     );
   }
+}
+
+export type ContractInvocation = Readonly<{
+  scope: RepositoryScope;
+  channel: GitDecodeChannel;
+  progress: InvocationAccumulator;
+  signal?: AbortSignal;
+}>;
+export type AddressedInvocation = ContractInvocation & Readonly<{ contractId: ContractId }>;
+
+/** Retire the channel before finishing the answer with the invocation's confirmed evidence. */
+export async function invokeContract<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
+  operation: ContractVerb,
+  {
+    scope,
+    composition,
+    contractId,
+    observe,
+  }: Readonly<{
+    scope: RepositoryScope;
+    composition: LocalContractCompositionCapture;
+    contractId?: ContractId;
+    observe?: ExecutionObserver | undefined;
+  }>,
+  run: (context: ContractInvocation) => Promise<Answer>,
+): Promise<Answer> {
+  const progress = new InvocationAccumulator(observe);
+  let conclusion;
+  try {
+    conclusion = await withGitDecodeChannel(scope, async (channel) => {
+      const signal = scope.signal;
+      const answer = await run({ scope, channel, progress, ...(signal === undefined ? {} : { signal }) });
+      if (
+        answer.kind === "accepted" &&
+        (answer.contractId === undefined || (operation !== "verify" && progress.head(answer.contractId) === undefined))
+      )
+        throw new Error("missing leading admission receipt");
+      return answer;
+    });
+  } catch (error) {
+    const contract = contractId ?? progress.binding()?.contract;
+    conclusion = { error, ...(contract === undefined ? {} : { contract }) };
+  }
+  const snapshot = progress.snapshot();
+  if (composition.onAdmittedFacts !== undefined) {
+    const { facts } = snapshot;
+    if (facts.length > 0) await composition.onAdmittedFacts(operation, facts);
+  }
+  return finishInvocation<Answer>(snapshot, conclusion, scope.signal);
 }

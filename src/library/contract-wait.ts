@@ -52,7 +52,15 @@ export type ValidatedWait = Readonly<{
 
 export function validateContractWait(scope: RepositoryScope, input: unknown): ValidatedWait {
   const values = requireInput(input, "Contract wait input", ["contracts", "completion", "timeoutMs", "signal"]);
-  return validateContractWaitValues(values, scope);
+  if (!Array.isArray(values.contracts) || values.contracts.length === 0)
+    throw new KeiyakuError("invalid-input", "contracts must be a nonempty array");
+  const ids = new Set(
+    values.contracts.map((value: unknown) => {
+      if (typeof value !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
+      return callerContractId(value);
+    }),
+  );
+  return validateWaitOptions(scope, [...ids], values);
 }
 
 export function validateContractWaitHandle(
@@ -62,20 +70,14 @@ export function validateContractWaitHandle(
 ): ValidatedWait {
   const values =
     input === undefined ? {} : requireInput(input, "Contract wait options", ["completion", "timeoutMs", "signal"]);
-  return validateContractWaitValues({ ...values, contracts: [id] }, scope);
+  return validateWaitOptions(scope, [id], values);
 }
 
-function validateContractWaitValues(values: Record<string, unknown>, scope: RepositoryScope): ValidatedWait {
-  if (!Array.isArray(values.contracts) || values.contracts.length === 0)
-    throw new KeiyakuError("invalid-input", "contracts must be a nonempty array");
-  const ids = [
-    ...new Set(
-      values.contracts.map((value: unknown) => {
-        if (typeof value !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
-        return callerContractId(value);
-      }),
-    ),
-  ];
+function validateWaitOptions(
+  scope: RepositoryScope,
+  ids: readonly ContractId[],
+  values: Record<string, unknown>,
+): ValidatedWait {
   const completion = values.completion === undefined ? "any" : values.completion;
   if (completion !== "any" && completion !== "all")
     throw new KeiyakuError("invalid-input", "completion must be any or all");
@@ -106,21 +108,13 @@ function readiness(
   return undefined;
 }
 
-function waitResult(members: readonly WaitObservation[], reason: ContractWaitResult["reason"]): ContractWaitResult {
+function waitMember({ id, changed, present, terminal, summary }: WaitObservation): ContractWaitMember {
   return {
-    kind: "contract",
-    reason,
-    contracts: members.map((member) => ({
-      id: member.id,
-      ...(member.changed ? { changed: true } : {}),
-      ...(member.present === null
-        ? { presence: "unknown" as const }
-        : member.present === false
-          ? { presence: "missing" as const }
-          : {}),
-      ...(member.terminal === null ? {} : { terminal: member.terminal }),
-      ...(member.summary === undefined ? {} : { summary: member.summary }),
-    })),
+    id,
+    ...(changed ? { changed: true } : {}),
+    ...(present === true ? {} : { presence: present === null ? "unknown" : "missing" }),
+    ...(terminal === null ? {} : { terminal }),
+    ...(summary === undefined ? {} : { summary }),
   };
 }
 
@@ -136,7 +130,7 @@ export function createContractWaitObserver(scope: RepositoryScope, ids: readonly
     terminal: null,
   }));
   return {
-    members: (): readonly ContractWaitMember[] => waitResult(members, "deadline").contracts,
+    members: (): readonly ContractWaitMember[] => members.map(waitMember),
     reason: (completion: "any" | "all") => readiness(members, completion),
     satisfied: () => members.filter(satisfied).map((member) => member.id),
 

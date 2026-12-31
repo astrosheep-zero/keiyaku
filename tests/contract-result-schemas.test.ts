@@ -5,9 +5,6 @@ import { z } from "zod";
 import { Keis, Keiyaku, Repo } from "../src/index.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 import { describeModelTools, modelJsonSchema, modelOutputSchemas, modelToolOutput, projectModelOutput, hasOutputSchema } from "../src/library/model-tools.js";
-import { contractNormalStatusSchema } from "../src/kanshi/report.js";
-import { bindNormalOutcomeSchema, verifyNormalOutcomeSchema } from "../src/library/contract-outcomes.js";
-import { contractCatalogueSchema } from "../src/protocol/read/status.js";
 import { assertWireConformance, assertWireRoundTrip } from "./support/schema-parity.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 
@@ -313,7 +310,7 @@ test("publication removes output validator noise while keeping domain ranges, ma
   assert.equal(Keiyaku.verbs.history.input.safeParse({ ...input, limit: 5001 }).success, false);
 });
 
-test("bind and verify publish compact native normal answers", () => {
+test("bind and verify publish compact structured answers", () => {
   const bind = {
     kind: "accepted", contractId: "kei/example",
     warnings: ["/tmp/scratch: scratch cleanup failed"],
@@ -324,17 +321,13 @@ test("bind and verify publish compact native normal answers", () => {
     placement: { placed: false, reason: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check", state: "stale", staleReason: "snapshot-changed" }] },
     continuation: { stopped: [{ contractId: "kei/dependent", reason: "physical-lag" }] },
   };
-  for (const [name, schema, value] of [["bind", bindNormalOutcomeSchema, bind], ["verify", verifyNormalOutcomeSchema, verify]] as const) {
-    assertWireRoundTrip(schema, value);
-    assertPublishedOutput(name, value);
-  }
+  assertPublishedOutput("bind", bind);
+  assertPublishedOutput("verify", verify);
   const identical = { ...verify, placement: { placed: false, reason: "target-content-identical", target: "refs/heads/main", expected: "a".repeat(40), observed: "b".repeat(40) } };
-  assertWireRoundTrip(verifyNormalOutcomeSchema, identical);
   assertPublishedOutput("verify", identical);
-  assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, verdict: "incomplete" }).success, false);
-  assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, checks: [] }).success, false);
-  assert.equal(verifyNormalOutcomeSchema.safeParse({ ...verify, placement: { placed: true } }).success, false);
   const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", verify));
+  assert.equal(modelOutputSchemas.verify.safeParse({ ...projected, verdict: "incomplete" }).success, false);
+  assert.equal(modelOutputSchemas.verify.safeParse({ ...projected, checks: [] }).success, false);
   assert.deepEqual(projected.checks, verify.checks);
   assert.deepEqual(projected.unmet, verify.placement.unmet);
   assert.deepEqual(projected.continuation, verify.continuation);
@@ -344,7 +337,6 @@ test("bind and verify publish compact native normal answers", () => {
       { gate: "verified", requirement: `verification:sha256:${"c".repeat(64)}`, index: 2, state: "applicability-pending", priorVerdict: "satisfied" },
     ] },
   };
-  assertWireRoundTrip(verifyNormalOutcomeSchema, indexed);
   assert.deepEqual(
     modelOutputSchemas.verify.parse(assertPublishedOutput("verify", indexed)).unmet,
     [{ ...indexed.placement.unmet[0], requirement: "verification:ccccccc" }],
@@ -367,14 +359,13 @@ test("verify publishes typed dependent claims, stops, and undelivered observatio
   ];
   for (const continuation of [{ undelivered }, { claimed: ["kei/landed"], stopped, undelivered }]) {
     const result = { ...base, continuation };
-    assertWireRoundTrip(verifyNormalOutcomeSchema, result);
     assertPublishedOutput("verify", result);
     const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", result));
     assert.deepEqual(projected.continuation, continuation);
   }
   for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "execution-stopped"]) {
     const result = { ...base, continuation: { stopped: [{ contractId: "kei/child", reason }] } };
-    assert.equal(verifyNormalOutcomeSchema.safeParse(result).success, false);
+    assert.equal(modelOutputSchemas.verify.safeParse(projectModelOutput("verify", result)).success, false);
   }
 });
 
@@ -386,7 +377,6 @@ test("Contract catalogue and addressed status publish the native gate judgment",
   const kei = bound.kei;
   const state = present(await kei.state());
   const catalogue = await contracts.list();
-  assertWireRoundTrip(contractCatalogueSchema, catalogue);
   const observation = await contracts.kei(state.id).observe();
   assert.deepEqual(JSON.parse(JSON.stringify(observation)), observation);
   assert.ok(observation.kind === "contract");
@@ -403,7 +393,7 @@ test("Contract catalogue and addressed status publish the native gate judgment",
   assert.equal(Keiyaku.verbs.status.input.safeParse({}).success, true);
 });
 
-test("Contract status and catalogue flatten their wire leaves without losing valid values", () => {
+test("Contract status flattens its wire leaves without losing valid values", () => {
   const fields = statusFields("contract");
   assert.equal(node(fields.detail)?.type, "string");
   assert.deepEqual(node(fields.gates)?.additionalProperties, { enum: ["missing", "stale", "satisfied", "unsatisfied", "applicability-pending"] });
@@ -424,13 +414,9 @@ test("Contract status and catalogue flatten their wire leaves without losing val
     gateDetails: currents.map((current) => ({ gate: "verified", requirement: "check", current })),
     debt: "debt/example", akumas: [{ id: "aku/worker/feeda111", aliases: ["@worker"] }], warnings: ["holder unavailable: offline"],
   };
-  const list = { kind: "contract-catalogue", rows: [{ id: "kei/example", phase: "bound" }], skipped: 1 };
-  assertWireRoundTrip(contractNormalStatusSchema, value);
   assertPublishedOutput("status", value);
-  assertWireRoundTrip(contractCatalogueSchema, list);
   for (const worktreeState of ["unavailable", "unappointed"]) {
     const wire = { ...value, worktreeState, targetBehind: "unknown", warnings: ["checkout behind"] };
-    assertWireRoundTrip(contractNormalStatusSchema, wire);
     assertPublishedOutput("status", wire);
   }
 });

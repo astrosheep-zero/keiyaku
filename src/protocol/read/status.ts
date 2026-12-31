@@ -1,12 +1,7 @@
 import { errorCategory } from "../../errors.js";
 import { z } from "zod";
-import { contractIdSchema, contractJournalPaths, snapshotIdSchema } from "../../git/identity.js";
-import {
-  compactUnmetRequirements,
-  gateReportSchema,
-  gateCurrentSchema,
-  requirementReportSchema,
-} from "../result-leaves.js";
+import { contractIdSchema, contractJournalPaths } from "../../git/identity.js";
+import { compactUnmetRequirements, gateReportSchema, gateCurrentSchema } from "../result-leaves.js";
 import type { CompactUnmetRequirement } from "../result-leaves.js";
 import {
   contractJournal,
@@ -43,75 +38,57 @@ import {
   type ContractId,
   type ContractState,
   type JournalEntry,
+  type RequirementId,
   type SnapshotId,
 } from "../../core/facts/types.js";
 import { projectBoundedList, type LifecycleSelection } from "../../bounded-list.js";
 import { observeCurrentPhysicalIssue } from "./observation.js";
 
-const phaseSchema = z.enum(["bound", "claimed", "abandoned"]);
-export type ContractPhase = z.output<typeof phaseSchema>;
-
-export const contractJournalSummarySchema = z
-  .strictObject({
-    title: z.string().min(1).exactOptional(),
-    phase: phaseSchema,
-    gates: z.array(gateReportSchema).min(1).readonly().exactOptional(),
-  })
-  .readonly();
-export type ContractJournalSummary = z.output<typeof contractJournalSummarySchema>;
-
-export const contractSummarySchema = contractJournalSummarySchema
-  .unwrap()
-  .omit({ gates: true })
-  .extend({ id: contractIdSchema, delivered: z.literal(true).exactOptional() })
-  .readonly();
-export type ContractSummary = z.output<typeof contractSummarySchema>;
-
-export const contractCatalogueSchema = z
-  .strictObject({
-    kind: z.literal("contract-catalogue"),
-    rows: z.array(contractSummarySchema).min(1).readonly().exactOptional(),
-    more: z.literal(true).exactOptional(),
-    skipped: z.number().int().positive().exactOptional(),
-  })
-  .readonly();
-export type ContractCatalogue = z.output<typeof contractCatalogueSchema>;
-
-const statusGateSchema = requirementReportSchema
-  .unwrap()
-  .extend({ gate: gateReportSchema.unwrap().shape.gate, index: z.number().int().positive().exactOptional() })
-  .readonly();
+export type ContractPhase = "bound" | "claimed" | "abandoned";
+export type ContractGate = z.output<typeof gateReportSchema>;
+export type ContractGateCurrent = z.output<typeof gateCurrentSchema>;
+export type ContractGateReport = Readonly<{
+  gate: ContractGate["gate"];
+  requirement: RequirementId;
+  current: ContractGateCurrent;
+  index?: number;
+}>;
+export type ContractJournalSummary = Readonly<{
+  title?: string;
+  phase: ContractPhase;
+  gates?: readonly ContractGate[];
+}>;
+export type ContractSummary = Omit<ContractJournalSummary, "gates"> & Readonly<{ id: ContractId; delivered?: true }>;
+export type ContractCatalogue = Readonly<{
+  kind: "contract-catalogue";
+  rows?: readonly ContractSummary[];
+  more?: true;
+  skipped?: number;
+}>;
 
 export const contractAfterEdgeSchema = z
   .strictObject({ contractId: contractIdSchema, state: z.enum(["active", "abandoned", "missing"]) })
   .readonly();
-
-export const contractDetailSchema = contractJournalSummarySchema
-  .unwrap()
-  .extend({
-    kind: z.literal("contract"),
-    id: contractIdSchema,
-    worktree: z.string().min(1).exactOptional(),
-    worktreeState: z.enum(["clean", "dirty", "unavailable", "unappointed"]),
-    conflicts: z.array(z.string()).readonly().exactOptional(),
-    target: z.string().exactOptional(),
-    targetBehind: z.union([z.number().int().nonnegative(), z.literal("unknown")]).exactOptional(),
-    targetHead: snapshotIdSchema.exactOptional(),
-    expectedTargetHead: snapshotIdSchema.exactOptional(),
-    delivered: snapshotIdSchema.exactOptional(),
-    integration: snapshotIdSchema.exactOptional(),
-    gateDetails: z.array(statusGateSchema).min(1).readonly().exactOptional(),
-    blockedBy: z.array(contractAfterEdgeSchema).min(1).readonly().exactOptional(),
-    abandonNote: z.string().exactOptional(),
-    warnings: z.array(z.string()).min(1).readonly().exactOptional(),
-  })
-  .readonly();
-export type ContractDetail = z.output<typeof contractDetailSchema>;
-export type ContractGate = z.output<typeof gateReportSchema>;
-export type ContractGateCurrent = z.output<typeof gateCurrentSchema>;
-export type ContractGateReport = z.output<typeof statusGateSchema>;
+export type ContractAfterEdge = z.output<typeof contractAfterEdgeSchema>;
+export type ContractDetail = ContractJournalSummary &
+  Readonly<{
+    kind: "contract";
+    id: ContractId;
+    worktree?: string;
+    worktreeState: "clean" | "dirty" | "unavailable" | "unappointed";
+    conflicts?: readonly string[];
+    target?: string;
+    targetBehind?: number | "unknown";
+    targetHead?: SnapshotId;
+    expectedTargetHead?: SnapshotId;
+    delivered?: SnapshotId;
+    integration?: SnapshotId;
+    gateDetails?: readonly ContractGateReport[];
+    blockedBy?: readonly ContractAfterEdge[];
+    abandonNote?: string;
+    warnings?: readonly string[];
+  }>;
 export type { ContractWorkspaceObservation };
-export type ContractAfterEdge = NonNullable<ContractDetail["blockedBy"]>[number];
 export type ContractObservation = Readonly<{ kind: "missing"; id: ContractId }> | ContractDetail;
 
 export type ContractMembership = Readonly<{

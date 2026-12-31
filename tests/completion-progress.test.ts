@@ -10,7 +10,7 @@ import {
   type JournalEntry,
 } from "../src/core/facts/types.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
-import { project } from "../src/library/outcome.js";
+import { finishInvocation } from "../src/library/outcome.js";
 import type { AcceptedAdmission } from "../src/protocol/attempt.js";
 import { contractCheckpoint, type ContractCheckpoint } from "../src/protocol/progress.js";
 
@@ -64,13 +64,8 @@ test("an observed checkpoint cannot manufacture an invocation receipt", () => {
   assert.deepEqual(progress.snapshot().facts, []);
   assert.equal(progress.checkpoint(captured.state.id), undefined);
   const original = new DOMException("stopped", "AbortError");
-  const projected = project(progress.snapshot(), {
-    kind: "failed",
-    contract: captured.state.id,
-    error: original,
-  });
-  assert.ok(projected.kind === "failed");
-  assert.equal(projected.error, original);
+  assert.throws(() => finishInvocation(progress.snapshot(), { contract: captured.state.id, error: original }),
+    (error: unknown) => error === original);
 });
 
 test("conflicting identities reject an entire receipt before mutating progress", () => {

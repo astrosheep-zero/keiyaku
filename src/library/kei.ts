@@ -1,15 +1,11 @@
-/** @architectureCompositionRoot */
+import type { z } from "zod";
+import type { WorktreeHooks } from "../git/hooks.js";
 import { renderContractDocument } from "../contract-guidance.js";
 import { formatZodError } from "../errors.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
 import { observeDispatchesAt, type Dispatch } from "../dispatch/index.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
-import {
-  withGitDecodeChannel,
-  withGitReadObservation,
-  type GitDecodeChannel,
-  type GitReadObservation,
-} from "../git/read-observation.js";
+import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation } from "../git/read-observation.js";
 import {
   deliveryOperation,
   stateOperation,
@@ -22,9 +18,9 @@ import {
   readContractValue,
   validated,
   KeiyakuError,
-  project,
+  mutationStop,
+  refused,
   type ContractVerb,
-  type InvocationFailure,
 } from "./outcome.js";
 import {
   callerContractId,
@@ -33,7 +29,6 @@ import {
   amendInputSchema,
   contractTerms,
   documentDerivation,
-  normalizedList,
   optionalNonblank,
   optionalSignal,
 } from "./input.js";
@@ -55,7 +50,6 @@ import {
   derivedGates,
   derivedHooks,
   derivedVerificationMode,
-  gateNames,
 } from "./contract-settings.js";
 import {
   type AmendHistoryChanges,
@@ -96,10 +90,9 @@ import { admitReviewOperation } from "../protocol/review.js";
 import { verifyOperation } from "../protocol/verify.js";
 import { releaseDebtHolder, releaseDebtHolderWithFence, debtHolderObservationSelection } from "../settlement/holder.js";
 import { continueDeliveredDependents } from "./continuation.js";
-import { InvocationAccumulator } from "./invocation.js";
+import { invokeContract, type AddressedInvocation } from "./invocation.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
-import { broadRegionWarning, observeRegion } from "./region.js";
-import { compactReason, compactRetry } from "../protocol/result-reasons.js";
+import { observeRegion, warnBroadRegion } from "./region.js";
 import { readContractObservationAt, type ContractObservation } from "../protocol/read/status.js";
 import { VERIFIED, verificationPositions } from "../verification/declaration.js";
 
@@ -157,42 +150,11 @@ export class Kei {
   }
 
   async history(input?: ContractHistoryInput): Promise<ContractHistory> {
-    const request = historyRequest(input);
-    return await readContractValue(() =>
-      withGitDecodeChannel(this.#scope, (channel) =>
-        withGitReadObservation(this.#scope, channel, async (observation) => {
-          const record = contractJournal(await observeContractJournals(observation, [this.id]), this.id);
-          if (record.state === null) return { kind: "contract-missing", contractId: this.id };
-          const journal: ObservedJournal = {
-            entries: record.entries,
-            addresses: new Map(record.entries.map((entry, index) => [entry.entry, String(index + 1)])),
-          };
-          if ("item" in request) {
-            const position = Number(request.item);
-            if (position > journal.entries.length) return { kind: "contract-unknown-history", contractId: this.id };
-            const { event, previousDocument } = projectJournalRows(journal, [position])[0]!;
-            return {
-              kind: "contract-exact",
-              contractId: this.id,
-              event,
-              ...(previousDocument === undefined ? {} : { previousDocument }),
-            };
-          }
-          return await journalPage(observation, this.#scope, this.id, journal, request);
-        }),
-      ),
-    );
+    return readContractHistory(this.#scope, this.id, historyRequest(input));
   }
 
   async guidance(): Promise<Guidance> {
-    return await readContractValue(() =>
-      withGitDecodeChannel(this.#scope, async (channel) => {
-        const state = await stateOperation({ scope: this.#scope, channel, contractId: this.id });
-        return state === null
-          ? { kind: "missing", id: this.id }
-          : { kind: "present", guidance: renderContractDocument(state) };
-      }),
-    );
+    return readGuidance(this.#scope, this.id);
   }
 
   async delivery(): Promise<Delivery | null> {
@@ -204,185 +166,43 @@ export class Kei {
     return delivery === null ? null : compactDelivery(delivery);
   }
 
-  private amendInput(input: AmendInput) {
-    return validated(() => {
-      const parsed = amendInputSchema.safeParse(input);
-      if (!parsed.success)
-        throw new KeiyakuError("invalid-input", formatZodError(parsed.error), { cause: parsed.error });
-      const values = parsed.data;
-      const derived = values.gates === undefined ? undefined : derivedGates(this.#composition, gateNames(values.gates));
-      return {
-        edits: values.edits,
-        target: values.target,
-        gates: derived,
-        prerequisites: values.after === undefined ? undefined : normalizedList(values.after, "after", callerContractId),
-      };
-    });
+  get #access(): ContractAccess {
+    return { scope: this.#scope, contractId: this.id, composition: this.#composition };
   }
+
   async amend(input: AmendInput): Promise<AmendOutcome> {
-    const { edits, target, gates, prerequisites } = this.amendInput(input);
-    const hooks = derivedHooks(this.#composition);
-    const requestsChange =
-      edits !== undefined || target !== undefined || gates !== undefined || prerequisites !== undefined;
-    const amendmentPlan = edits === undefined ? undefined : validated(() => prepareAmendDocument(edits));
-    let changedSections: ReadonlySet<string> | undefined;
-    let amendedRegion: readonly string[] | undefined;
-    const concluded = await this.#local<AmendConclusion>("amend", async (accumulator, channel, scope) => {
-      const admission = await amendOperation({
-        scope,
-        channel,
-        contractId: this.id,
-        progress: accumulator,
-        ...(target === undefined ? {} : { target }),
-        ...(requestsChange
-          ? {
-              deriveAmendment: (source: ContractTerms) => {
-                const current = persistedDocument(source.document.bytes);
-                const amendment = amendmentPlan === undefined ? undefined : validated(() => amendmentPlan(current));
-                const amended = amendment === undefined ? current : amendment.document;
-                changedSections = amendment?.changedSections;
-                amendedRegion = changedSections?.has("region") ? amended.region : undefined;
-                const terms = contractTerms(amended, gates ?? source.gates, prerequisites ?? source.after);
-                return { terms, verification: documentDerivation(amended).verification };
-              },
-            }
-          : {}),
-      });
-      // No requested change is the same answer as before: an accepted amendment that changed nothing.
-      if (admission.kind === "unchanged") return { kind: "unchanged", contractId: this.id };
-      if (admission.kind === "refused") {
-        const { refusal } = admission;
-        return {
-          kind: "refused",
-          contractId: this.id,
-          reason: refusal.kind === "target-workspace-unavailable" ? compactReason(refusal) : refusal,
-        };
-      }
-      if (admission.kind !== "accepted") return { contractId: this.id, ...compactRetry(admission) };
-      const changes = [...(changedSections ?? []), ...changedAmendTerms(admission.value.source, admission.value.terms)];
-      const regionWarning = amendedRegion === undefined ? undefined : broadRegionWarning(amendedRegion);
-      if (regionWarning !== undefined) accumulator.recordWarning(this.id, regionWarning);
-      const { overlapError, ...region } =
-        amendedRegion === undefined ? {} : await observeRegion(scope, channel, this.id, amendedRegion);
-      if (overlapError !== undefined) accumulator.recordWarning(this.id, `Region overlap unavailable: ${overlapError}`);
-      await reconcileAffectedContracts(accumulator, this.id, scope, channel, hooks);
-      return {
-        kind: "accepted",
-        contractId: this.id,
-        ...(changes.length === 0 ? {} : { changes }),
-        ...(admission.value.target === undefined
-          ? {}
-          : { target: admission.value.target === null ? null : targetName(admission.value.target) }),
-        ...region,
-      };
+    const parsed = amendInputSchema.safeParse(input);
+    if (!parsed.success) throw new KeiyakuError("invalid-input", formatZodError(parsed.error), { cause: parsed.error });
+    const { after, ...fields } = parsed.data;
+    return amendContract(this.#access, {
+      ...fields,
+      ...(after === undefined ? {} : { after: after.map(callerContractId) }),
     });
-    return concluded.kind === "unchanged" ? { kind: "accepted", contractId: this.id } : concluded;
   }
 
   /** One promise with an optional observation callback; observation never delays custody. */
   async deliver(input?: DeliverInput, options?: MutationObservation): Promise<DeliverOutcome> {
-    const values = validated(() => normalizeDeliverInput(input));
-    const observer = validated(() => observationOptions(options));
-    const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(this.#composition);
-    return await this.#local(
-      "deliver",
-      async (accumulator, localChannel, scope): Promise<DeliverOutcome> => {
-        scope.signal?.throwIfAborted();
-        const outcome = await admitDeliveryOperation({
-          scope,
-          channel: localChannel,
-          contractId: this.id,
-          progress: accumulator,
-          ...(scope.signal === undefined ? {} : { signal: scope.signal }),
-          ...(values.message === undefined ? {} : { message: values.message }),
-          includeDirty: values.includeDirty,
-          materializeConflict: values.materializeConflict,
-          overwrite: values.overwrite,
-          requireBranchesToBeUpToDate,
-          deriveDocument: derivedDocument,
-        });
-        if (outcome.kind === "integration-conflict-materialized")
-          return {
-            kind: "handoff",
-            contractId: this.id,
-            worktreePath: outcome.workspace.path,
-            targetHead: outcome.targetHead,
-            conflictPaths: outcome.conflictPaths,
-            handoffBase: outcome.handoffBase,
-          };
-        if (outcome.kind === "refused") {
-          const { refusal } = outcome;
-          const reason =
-            refusal.kind === "target-workspace-unavailable" || refusal.kind === "integration-failed"
-              ? compactReason(refusal)
-              : refusal;
-          return { kind: "refused", contractId: this.id, reason };
-        }
-        if (outcome.kind !== "accepted") return { contractId: this.id, ...compactRetry(outcome.reason) };
-        const { value } = outcome;
-        const { integration, tail } = await advanceAndContinue(accumulator, scope, localChannel, outcome);
-        await reconcileAffectedContracts(accumulator, this.id, scope, localChannel, hooks);
-        return {
-          kind: "accepted",
-          contractId: this.id,
-          ...value,
-          integration: integration ?? value.integration,
-          ...tail,
-        };
-      },
-      values.signal,
-      observer,
+    return deliverContract(
+      this.#access,
+      validated(() => normalizeDeliverInput(input)),
+      validated(() => observationOptions(options)),
     );
   }
 
   async verify(input?: VerifyInput, options?: MutationObservation): Promise<VerifyOutcome> {
     const values = validated(() =>
-      input === undefined ? undefined : requireInput(input, "verify input", ["index", "includeDirty", "signal"]),
+      requireInput(input === undefined ? {} : input, "verify input", ["index", "includeDirty", "signal"]),
     );
-    const index = validated(() => {
-      if (values?.index === undefined) return undefined;
-      if (typeof values.index !== "number" || !Number.isSafeInteger(values.index) || values.index < 1)
-        throw new KeiyakuError("invalid-input", "verification index must be a positive safe integer");
-      return values.index;
-    });
-    const includeDirty = validated(() => optionalBoolean(values?.includeDirty, "includeDirty") ?? false);
-    const signal = validated(() => optionalSignal(values?.signal));
-    const observer = validated(() => observationOptions(options));
-    const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(this.#composition);
-    const verificationMode = derivedVerificationMode(this.#composition);
-    return await this.#local(
-      "verify",
-      async (accumulator, localChannel, scope): Promise<VerifyOutcome> => {
-        const outcome = await verifyOperation({
-          scope,
-          channel: localChannel,
-          contractId: this.id,
-          progress: accumulator,
-          deriveDocument: derivedDocument,
-          includeDirty,
-          requireBranchesToBeUpToDate,
-          verificationMode,
-          ...(index === undefined ? {} : { index }),
-          ...(scope.signal === undefined ? {} : { signal: scope.signal }),
-        });
-        if (outcome.kind === "refused") {
-          const { refusal } = outcome;
-          const reason =
-            refusal.kind === "target-workspace-unavailable" || refusal.kind === "integration-failed"
-              ? compactReason(refusal)
-              : refusal;
-          return { kind: "refused", contractId: this.id, reason };
-        }
-        const trailing =
-          scope.signal?.aborted || outcome.checkpoint === undefined
-            ? undefined
-            : await advanceAndContinue(accumulator, scope, localChannel, outcome.checkpoint);
-        if (outcome.checkpoint !== undefined)
-          await reconcileAffectedContracts(accumulator, this.id, scope, localChannel, hooks);
-        return { kind: "accepted", contractId: this.id, ...outcome.value, ...trailing?.tail };
+    const index = values.index;
+    if (index !== undefined && (typeof index !== "number" || !Number.isSafeInteger(index) || index < 1))
+      throw new KeiyakuError("invalid-input", "verification index must be a positive safe integer");
+    return verifyContract(
+      this.#access,
+      {
+        ...(index === undefined ? {} : { index }),
+        ...captureObservationInput(values),
       },
-      signal,
-      observer,
+      validated(() => observationOptions(options)),
     );
   }
 
@@ -393,36 +213,12 @@ export class Kei {
       throw new KeiyakuError("invalid-input", "verdict must be satisfied or unsatisfied", {
         cause: new TypeError("verdict must be satisfied or unsatisfied"),
       });
-    const summary = validated(() => {
-      const value = optionalNonblank(values.summary, "review summary");
-      if (value === undefined) throw new KeiyakuError("invalid-input", "review summary is required");
-      return value;
-    });
-    const signal = validated(() => optionalSignal(values.signal));
-    const observer = validated(() => observationOptions(options));
-    const hooks = derivedHooks(this.#composition);
-    return await this.#local(
-      "review",
-      async (accumulator, localChannel, scope): Promise<ReviewOutcome> => {
-        scope.signal?.throwIfAborted();
-        const outcome = await admitReviewOperation({
-          scope,
-          channel: localChannel,
-          contractId: this.id,
-          progress: accumulator,
-          ...(scope.signal === undefined ? {} : { signal: scope.signal }),
-          verdict,
-          summary,
-        });
-        if (outcome.kind === "refused") return { kind: "refused", contractId: this.id, reason: outcome.refusal };
-        if (outcome.kind !== "accepted") return { contractId: this.id, ...compactRetry(outcome.reason) };
-        const trailing =
-          verdict === "satisfied" ? await advanceAndContinue(accumulator, scope, localChannel, outcome) : undefined;
-        await reconcileAffectedContracts(accumulator, this.id, scope, localChannel, hooks);
-        return { kind: "accepted", contractId: this.id, ...outcome.value, ...trailing?.tail };
-      },
-      signal,
-      observer,
+    const summary = validated(() => optionalNonblank(values.summary, "review summary"));
+    if (summary === undefined) throw new KeiyakuError("invalid-input", "review summary is required");
+    return reviewContract(
+      this.#access,
+      { verdict, summary, ...signalFields(validated(() => optionalSignal(values.signal))) },
+      validated(() => observationOptions(options)),
     );
   }
 
@@ -431,114 +227,253 @@ export class Kei {
       const values = input === undefined ? undefined : requireInput(input, "abandon input", ["note"]);
       return optionalNonblank(values?.note, "abandon note");
     });
-    const hooks = derivedHooks(this.#composition);
-    return await this.#local("abandon", async (accumulator, channel, scope): Promise<AbandonOutcome> => {
-      const admission = await releaseDebtHolderWithFence(
-        scope,
-        channel,
-        this.id,
-        () =>
-          abandonOperation({
-            scope,
-            channel,
-            contractId: this.id,
-            ...(note === undefined ? {} : { note }),
-            observationSelection: debtHolderObservationSelection(),
-            progress: accumulator,
-            decorateOffer: async ({ observation, contractId: owner }) => {
-              const companion = await releaseDebtHolder(channel, observation.epoch, owner);
-              return companion === null ? [] : [companion];
-            },
-          }),
-        (diagnostic) => accumulator.recordWarning(this.id, diagnostic),
-      );
-      if (admission.kind !== "accepted")
-        return admission.kind === "refused"
-          ? { kind: "refused", contractId: this.id, reason: admission.refusal }
-          : { contractId: this.id, ...compactRetry(admission) };
-      await reconcileAffectedContracts(accumulator, this.id, scope, channel, hooks);
-      return { kind: "accepted", contractId: this.id };
-    });
+    return abandonContract(this.#access, note);
   }
 
   async previewDelivery(input?: DeliveryPreviewInput, options?: MutationObservation): Promise<DeliveryPreviewOutcome> {
     const values = validated(() =>
-      input === undefined
-        ? undefined
-        : requireInput(input, "delivery preview input", ["includeDirty", "showDiff", "signal"]),
+      requireInput(input === undefined ? {} : input, "delivery preview input", ["includeDirty", "showDiff", "signal"]),
     );
-    const includeDirty = validated(() => optionalBoolean(values?.includeDirty, "includeDirty") ?? false);
-    const showDiff = validated(() => optionalBoolean(values?.showDiff, "showDiff") ?? false);
-    const signal = validated(() => optionalSignal(values?.signal));
-    const observer = validated(() => observationOptions(options));
-    const requireBranchesToBeUpToDate = derivedFreshness(this.#composition);
-    return await this.#local(
-      "deliver-preview",
-      (_accumulator, channel, scope) =>
-        previewDeliveryOperation({
-          scope,
-          channel,
-          contractId: this.id,
-          deriveDocument: derivedDocument,
-          includeDirty,
-          showDiff,
-          requireBranchesToBeUpToDate,
-        }),
-      signal,
-      observer,
-    );
-  }
-
-  async #local<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
-    operation: ContractVerb,
-    run: (accumulator: InvocationAccumulator, channel: GitDecodeChannel, scope: RepositoryScope) => Promise<Answer>,
-    signal?: AbortSignal,
-    observer?: ExecutionObserver,
-  ): Promise<Answer> {
-    const accumulator = new InvocationAccumulator(observer);
-    const scope = withScopeAbortSignal(this.#scope, signal);
-    return await invokeContract(
-      operation,
-      scope,
-      accumulator,
-      { composition: this.#composition, id: this.id },
-      (channel) => run(accumulator, channel, scope),
+    const includeDirty = validated(() => optionalBoolean(values.includeDirty, "includeDirty") ?? false);
+    const showDiff = validated(() => optionalBoolean(values.showDiff, "showDiff") ?? false);
+    const signal = validated(() => optionalSignal(values.signal));
+    return previewContract(
+      this.#access,
+      { includeDirty, showDiff, ...signalFields(signal) },
+      validated(() => observationOptions(options)),
     );
   }
 }
 
-/** Finish the owned observation before returning the direct answer or attaching confirmed evidence. */
-export async function invokeContract<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
-  operation: ContractVerb,
-  scope: RepositoryScope,
-  accumulator: InvocationAccumulator,
-  { composition, id }: Readonly<{ composition: LocalContractCompositionCapture; id?: ContractId }>,
-  run: (channel: GitDecodeChannel) => Promise<Answer>,
-): Promise<Answer> {
-  let answer: Answer | InvocationFailure;
-  try {
-    answer = await withGitDecodeChannel(scope, async (channel) => {
-      const result = await run(channel);
-      if (
-        result.kind === "accepted" &&
-        (result.contractId === undefined ||
-          (operation !== "verify" && accumulator.head(result.contractId) === undefined))
-      )
-        throw new Error("missing leading admission receipt");
-      return result;
+type PreparedAmend = Omit<z.output<typeof amendInputSchema>, "after"> & Readonly<{ after?: readonly ContractId[] }>;
+const signalFields = (signal: AbortSignal | undefined) => (signal === undefined ? {} : { signal });
+function captureObservationInput(values: Record<string, unknown>) {
+  return validated(() => ({
+    includeDirty: optionalBoolean(values.includeDirty, "includeDirty") ?? false,
+    ...signalFields(optionalSignal(values.signal)),
+  }));
+}
+
+/** The resolved Contract and the local policy for this invocation. */
+export type ContractAccess = Readonly<{
+  scope: RepositoryScope;
+  contractId: ContractId;
+  composition: LocalContractCompositionCapture;
+}>;
+type Controls = Readonly<{ signal?: AbortSignal | undefined; observe?: ExecutionObserver | undefined }>;
+function runAddressed<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
+  { scope, contractId, composition }: ContractAccess,
+  verb: ContractVerb,
+  { signal, observe }: Controls,
+  run: (context: AddressedInvocation) => Promise<Answer>,
+) {
+  return invokeContract(
+    verb,
+    { scope: withScopeAbortSignal(scope, signal), composition, contractId, observe },
+    (context) => run({ ...context, contractId }),
+  );
+}
+
+export async function amendContract(
+  access: ContractAccess,
+  { edits, target, gates: names, after }: PreparedAmend,
+): Promise<AmendOutcome> {
+  const { composition, contractId } = access;
+  const gates = names === undefined ? undefined : derivedGates(composition, names);
+  const hooks = derivedHooks(composition);
+  const plan = edits === undefined ? undefined : validated(() => prepareAmendDocument(edits));
+  const answer = await runAddressed<AmendConclusion>(access, "amend", {}, async (context) => {
+    let changedSections: ReadonlySet<string> | undefined;
+    let region: readonly string[] | undefined;
+    const deriveAmendment = (source: ContractTerms) => {
+      const current = persistedDocument(source.document.bytes);
+      const amendment = plan === undefined ? undefined : validated(() => plan(current));
+      const amended = amendment?.document ?? current;
+      changedSections = amendment?.changedSections;
+      region = changedSections?.has("region") ? amended.region : undefined;
+      return {
+        terms: contractTerms(amended, gates ?? source.gates, after ?? source.after),
+        verification: documentDerivation(amended).verification,
+      };
+    };
+    const requested = edits !== undefined || target !== undefined || gates !== undefined || after !== undefined;
+    const admission = await amendOperation({
+      ...context,
+      ...(target === undefined ? {} : { target }),
+      ...(requested ? { deriveAmendment } : {}),
     });
-  } catch (error) {
-    const contract = id ?? accumulator.firstFact("bind")?.contract;
-    answer = { kind: "failed", ...(contract === undefined ? {} : { contract }), error };
-  }
-  const snapshot = accumulator.snapshot();
-  if (composition.onAdmittedFacts !== undefined) {
-    const { facts } = snapshot;
-    if (facts.length > 0) await composition.onAdmittedFacts(operation, facts);
-  }
-  const result = project(snapshot, answer, scope.signal);
-  if (result.kind === "failed") throw result.error;
-  return result.outcome;
+    if (admission.kind === "unchanged") return { kind: "unchanged", contractId };
+    if (admission.kind !== "accepted") return mutationStop(contractId, admission);
+    const { value } = admission;
+    const changes = [...(changedSections ?? []), ...changedAmendTerms(value.source, value.terms)];
+    warnBroadRegion(context, region);
+    const overlaps = await observeRegion(context, region);
+    await afterAdmission(context, hooks);
+    return {
+      kind: "accepted",
+      contractId,
+      ...(changes.length === 0 ? {} : { changes }),
+      ...(value.target === undefined ? {} : { target: value.target === null ? null : targetName(value.target) }),
+      ...overlaps,
+    };
+  });
+  return answer.kind === "unchanged" ? { kind: "accepted", contractId } : answer;
+}
+
+export async function deliverContract(
+  access: ContractAccess,
+  { signal, ...values }: DeliverValues,
+  observe?: ExecutionObserver,
+): Promise<DeliverOutcome> {
+  const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(access.composition);
+  return runAddressed<DeliverOutcome>(access, "deliver", { signal, observe }, async (context) => {
+    const { contractId } = context;
+    context.signal?.throwIfAborted();
+    const outcome = await admitDeliveryOperation({
+      ...context,
+      ...values,
+      deriveDocument: derivedDocument,
+      requireBranchesToBeUpToDate,
+    });
+    if (outcome.kind === "integration-conflict-materialized") {
+      const { workspace, targetHead, conflictPaths, handoffBase } = outcome;
+      return { kind: "handoff", contractId, worktreePath: workspace.path, targetHead, conflictPaths, handoffBase };
+    }
+    if (outcome.kind !== "accepted") return mutationStop(contractId, outcome);
+    const completed = await afterAdmission(context, hooks, outcome);
+    return {
+      kind: "accepted",
+      contractId,
+      ...outcome.value,
+      integration: completed?.integration ?? outcome.value.integration,
+      ...completed?.tail,
+    };
+  });
+}
+
+export async function verifyContract(
+  access: ContractAccess,
+  { signal, ...values }: VerifyInput,
+  observe?: ExecutionObserver,
+): Promise<VerifyOutcome> {
+  const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(access.composition);
+  const verificationMode = derivedVerificationMode(access.composition);
+  return runAddressed<VerifyOutcome>(access, "verify", { signal, observe }, async (context) => {
+    const { contractId } = context;
+    const outcome = await verifyOperation({
+      ...context,
+      ...values,
+      includeDirty: values.includeDirty ?? false,
+      deriveDocument: derivedDocument,
+      requireBranchesToBeUpToDate,
+      verificationMode,
+    });
+    if (outcome.kind === "refused") return { contractId, ...refused(outcome.refusal) };
+    const trailing =
+      outcome.checkpoint === undefined
+        ? undefined
+        : await afterAdmission(context, hooks, context.signal?.aborted ? undefined : outcome.checkpoint);
+    return { kind: "accepted", contractId, ...outcome.value, ...trailing?.tail };
+  });
+}
+
+export async function reviewContract(
+  access: ContractAccess,
+  { signal, ...values }: ReviewInput,
+  observe?: ExecutionObserver,
+): Promise<ReviewOutcome> {
+  const hooks = derivedHooks(access.composition);
+  return runAddressed<ReviewOutcome>(access, "review", { signal, observe }, async (context) => {
+    const { contractId } = context;
+    context.signal?.throwIfAborted();
+    const outcome = await admitReviewOperation({ ...context, ...values });
+    if (outcome.kind !== "accepted") return mutationStop(contractId, outcome);
+    const completed = await afterAdmission(context, hooks, values.verdict === "satisfied" ? outcome : undefined);
+    return { kind: "accepted", contractId, ...outcome.value, ...completed?.tail };
+  });
+}
+
+export async function abandonContract(access: ContractAccess, note?: string): Promise<AbandonOutcome> {
+  const hooks = derivedHooks(access.composition);
+  return runAddressed<AbandonOutcome>(access, "abandon", {}, async (context) => {
+    const { contractId, scope, channel, progress } = context;
+    const admission = await releaseDebtHolderWithFence(
+      scope,
+      channel,
+      contractId,
+      () =>
+        abandonOperation({
+          ...context,
+          ...(note === undefined ? {} : { note }),
+          observationSelection: debtHolderObservationSelection(),
+          decorateOffer: async ({ observation, contractId: owner }) => {
+            const companion = await releaseDebtHolder(channel, observation.epoch, owner);
+            return companion === null ? [] : [companion];
+          },
+        }),
+      (diagnostic) => progress.recordWarning(contractId, diagnostic),
+    );
+    if (admission.kind !== "accepted") return mutationStop(contractId, admission);
+    await afterAdmission(context, hooks);
+    return { kind: "accepted", contractId };
+  });
+}
+
+export async function previewContract(
+  access: ContractAccess,
+  { signal, includeDirty, showDiff }: DeliveryPreviewInput,
+  observe?: ExecutionObserver,
+): Promise<DeliveryPreviewOutcome> {
+  const requireBranchesToBeUpToDate = derivedFreshness(access.composition);
+  return runAddressed(access, "deliver-preview", { signal, observe }, (context) =>
+    previewDeliveryOperation({
+      ...context,
+      deriveDocument: derivedDocument,
+      requireBranchesToBeUpToDate,
+      includeDirty: includeDirty ?? false,
+      showDiff: showDiff ?? false,
+    }),
+  );
+}
+
+export function readContractHistory(
+  scope: RepositoryScope,
+  id: ContractId,
+  request: ReturnType<typeof historyRequest>,
+): Promise<ContractHistory> {
+  return readContractValue(() =>
+    withGitDecodeChannel(scope, (channel) =>
+      withGitReadObservation(scope, channel, async (observation) => {
+        const record = contractJournal(await observeContractJournals(observation, [id]), id);
+        if (record.state === null) return { kind: "contract-missing", contractId: id };
+        const journal: ObservedJournal = {
+          entries: record.entries,
+          addresses: new Map(record.entries.map((entry, index) => [entry.entry, String(index + 1)])),
+        };
+        if ("item" in request) {
+          const position = Number(request.item);
+          if (position > journal.entries.length) return { kind: "contract-unknown-history", contractId: id };
+          const { event, previousDocument } = projectJournalRows(journal, [position])[0]!;
+          return {
+            kind: "contract-exact",
+            contractId: id,
+            event,
+            ...(previousDocument === undefined ? {} : { previousDocument }),
+          };
+        }
+        return await journalPage(observation, scope, id, journal, request);
+      }),
+    ),
+  );
+}
+
+export function readGuidance(scope: RepositoryScope, id: ContractId): Promise<Guidance> {
+  return readContractValue(() =>
+    withGitDecodeChannel(scope, async (channel) => {
+      const state = await stateOperation({ scope, channel, contractId: id });
+      return state === null ? { kind: "missing", id } : { kind: "present", guidance: renderContractDocument(state) };
+    }),
+  );
 }
 
 function historyTarget(target: ContractState["coordinates"]["target"]) {
@@ -739,7 +674,8 @@ function attestationHistoryRecord(
       ? historyVerification(activeTerms.document, context.verificationByDocument)
       : null;
   const requirements = activeTerms?.requirements[gate] ?? [];
-  const position = verification === null ? requirements.indexOf(requirement) + 1 : verification.positions.get(requirement);
+  const position =
+    verification === null ? requirements.indexOf(requirement) + 1 : verification.positions.get(requirement);
   return {
     ...common,
     kind: "attestation",
@@ -968,14 +904,17 @@ function normalizeDeliverInput(input: DeliverInput | undefined): DeliverValues {
   };
 }
 
+async function afterAdmission(context: AddressedInvocation, hooks: WorktreeHooks, checkpoint?: ContractCheckpoint) {
+  const completion = checkpoint === undefined ? undefined : await advanceAndContinue(context, checkpoint);
+  await reconcileAffectedContracts(context, hooks);
+  return completion;
+}
+
 async function advanceAndContinue(
-  accumulator: InvocationAccumulator,
-  scope: RepositoryScope,
-  channel: GitDecodeChannel,
+  { progress: accumulator, scope, channel, contractId }: AddressedInvocation,
   checkpoint: ContractCheckpoint,
 ) {
   const { signal } = scope;
-  const contractId = checkpoint.state.id;
   const { checkpoint: completed, placement } = await completeCandidate({
     repository: scope,
     channel,
@@ -989,11 +928,10 @@ async function advanceAndContinue(
   try {
     const before = placement.before ?? completed.state.currentIntegration?.predecessor;
     const diff = before === undefined ? null : await readPlacementDiffStat(scope, before, placement.after);
-    if (diff === null)
-      accumulator.recordPresentationDiagnostic(contractId, "placement diffstat unavailable: snapshots missing");
+    if (diff === null) accumulator.recordWarning(contractId, "placement diffstat unavailable: snapshots missing");
     else resolvedPlacement = accumulator.enrichCompletion(contractId, diff);
   } catch (error) {
-    accumulator.recordPresentationDiagnostic(
+    accumulator.recordWarning(
       contractId,
       `placement diffstat unavailable: ${error instanceof Error ? error.message : String(error)}`,
     );

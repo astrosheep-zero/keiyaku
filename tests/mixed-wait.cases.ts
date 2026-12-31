@@ -17,6 +17,7 @@ import { withContractWaitBarrier, withContractWaitEpochs, withWaitClock } from "
 import { withGitShim } from "./support/git.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
+import { modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { assertWireConformance } from "./support/schema-parity.js";
 
 const AT = "2026-11-16T00:00:00.000Z";
@@ -187,7 +188,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
     assert.equal(terminal.turn, `turn/${turn.sequence}`);
     assert.equal(terminal.answer, "finished");
     assert.notEqual(completed.members[0]?.state, "changed");
-    assertWireConformance(Keiyaku.verbs.wait.normal, completed);
+    assertWireConformance(modelOutputSchemas.wait, projectModelOutput("wait", completed));
 
     const failed = await facet.wait(missingInput);
     assert.equal(failed.members[0]?.state, "missing");
@@ -214,7 +215,7 @@ test("mixed all waits for both members, freezing aliases/globs and first-seen or
     assert.deepEqual(subjects(result), [f.worker.allocated.id, f.bound.contractId]);
     assert.deepEqual(result.members.map(({ state }) => state), ["idle", "changed"]);
     assert.equal("akuma" in result.members[0]! ? result.members[0].alias : undefined, "@worker");
-    assertWireConformance(Keiyaku.verbs.wait.normal, result);
+    assertWireConformance(modelOutputSchemas.wait, projectModelOutput("wait", result));
   });
 });
 
@@ -252,7 +253,6 @@ test("a failed peer observation remains identified failure, not group completion
     assert.equal(peer.akuma, f.worker.allocated.id);
     assert.match(peer.reason ?? "", /not a database/u);
     assert.equal(classifyVerb("wait", { kind: "returned", value: result }), "failed");
-    assertWireConformance(Keiyaku.verbs.wait.normal, result);
   });
 });
 

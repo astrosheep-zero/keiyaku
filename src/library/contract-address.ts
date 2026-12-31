@@ -4,20 +4,10 @@ import { contractId } from "../core/facts/types.js";
 import { KeiyakuError } from "../errors.js";
 import { withGitDecodeChannel } from "../git/read-observation.js";
 import type { RepositoryScope } from "../protocol/operations.js";
-import { readContractMembershipAt, type ContractMembership } from "../protocol/read/status.js";
+import { readContractMembershipAt } from "../protocol/read/status.js";
 import type { ContractResolution, ContractResolveInput } from "./contract-types.js";
 import { requireInput } from "./input.js";
 import { readContractValue } from "./outcome.js";
-
-function matchContractWorktree(rows: readonly ContractMembership[], cwd: string): readonly ContractMembership[] {
-  return rows.filter(
-    (row) => row.phase === "bound" && "path" in row.workspace && normalize(row.workspace.path) === cwd,
-  );
-}
-
-function readContractCandidates(scope: RepositoryScope): Promise<readonly ContractMembership[]> {
-  return withGitDecodeChannel(scope, (channel) => readContractMembershipAt(scope, channel));
-}
 
 export async function resolveContract(
   scope: RepositoryScope,
@@ -53,8 +43,16 @@ export async function resolveContract(
       };
     }
   }
-  const rows = await readContractValue(() => readContractCandidates(scope));
-  const candidates = matchContractWorktree(rows, cwd);
+  return resolveContractWorktree(scope, cwd);
+}
+
+export async function resolveContractWorktree(scope: RepositoryScope, cwd: string): Promise<ContractResolution> {
+  const rows = await readContractValue(() =>
+    withGitDecodeChannel(scope, (channel) => readContractMembershipAt(scope, channel)),
+  );
+  const candidates = rows.filter(
+    ({ phase, workspace }) => phase === "bound" && workspace.kind === "present" && normalize(workspace.path) === cwd,
+  );
   if (candidates.length === 1) return { kind: "resolved", id: candidates[0]!.id };
   return {
     kind: "refused",

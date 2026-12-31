@@ -81,7 +81,7 @@ test("MCP publishes the facet without observing a World and preserves shared res
 
   const added = await client.callTool({ name: "debt_add", arguments: { title: "Fix the roof" } });
   assert.equal(added.isError, false);
-  assert.equal(Keiyaku.verbs["debt.add"].normal.parse(added.structuredContent).kind, "accepted");
+  assert.equal(modelOutputSchemas["debt.add"].parse(added.structuredContent).kind, "accepted");
   const selection = { selector: "debt/" };
   const listed = await client.callTool({ name: "ls", arguments: selection });
   assert.equal(listed.structuredContent, undefined);
