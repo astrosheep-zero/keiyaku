@@ -1,30 +1,21 @@
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import { readPlacementDiffStat } from "../src/git/integration.js";
 import { snapshotId } from "../src/core/facts/types.js";
 import { prepareDelivery } from "../src/protocol/deliver.js";
 import { Keis, Repo } from "../src/index.js";
-import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
+import { appointedWorktreePath, cachedRepositoryAt, commitCandidateFiles } from "./support/git.js";
 
 test("targeted integration refuses unrelated histories without invoking merge-tree", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
   const terms = document();
-  const bound = accepted(
-    await Keis.of(await Repo.at(repository.path)).bind({
-      terms,
-      target: "refs/heads/main",
-    }),
-  );
+  const bound = accepted(await Keis.of(await Repo.at(repository.path)).bind({ terms, target: "refs/heads/main" }));
   const state = present(await bound.kei.state());
   const worktree = await appointedWorktreePath(await cachedRepositoryAt(repository.path), state.id);
   repository.run(["-C", worktree, "checkout", "--orphan", "unrelated"]);
   repository.run(["-C", worktree, "rm", "--quiet", "-rf", "."]);
-  writeFileSync(join(worktree, "unrelated.txt"), "unrelated\n");
-  repository.run(["-C", worktree, "add", "unrelated.txt"]);
-  repository.run(["-C", worktree, "commit", "--quiet", "-m", "unrelated"]);
+  commitCandidateFiles(repository, worktree, { "unrelated.txt": "unrelated\n" });
   const targetHead = repository.run(["rev-parse", "refs/heads/main"]).trim();
   const prepared = await prepareDelivery(
     await cachedRepositoryAt(repository.path),
@@ -48,9 +39,7 @@ test("targeted integration refuses unrelated histories without invoking merge-tr
 test("placement stat preserves indentation, distinguishes empty and missing snapshots", async () => {
   const raw = repositoryWithMain();
   const before = snapshotId(raw.run(["rev-parse", "HEAD"]).trim());
-  writeFileSync(join(raw.path, "file.txt"), "hello\n");
-  raw.run(["add", "file.txt"]);
-  raw.run(["commit", "-qm", "change"]);
+  commitCandidateFiles(raw, raw.path, { "file.txt": "hello\n" });
   const after = snapshotId(raw.run(["rev-parse", "HEAD"]).trim());
   const repo = await cachedRepositoryAt(raw.path);
   const expected = raw

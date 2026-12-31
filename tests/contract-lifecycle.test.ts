@@ -1,75 +1,90 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { describe } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Keis, Keiyaku, Repo, type ReviewOutcome } from "../src/index.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
+import { foldJournal } from "../src/core/facts/fold.js";
+import { changeId, contractId, documentKey, journalEntry, snapshotId } from "../src/core/facts/types.js";
 import { contractJournalPath } from "../src/git/identity.js";
-import {
-  GIT_REF,
-  readGitPaths,
-  updateGitTree,
-  updateRefsAtomically,
-  writeBlob,
-  writeCommit,
-} from "../src/git/repository.js";
+import { GIT_REF } from "../src/git/repository.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { contractOutcomeDisposition } from "../src/library/outcome.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
+import { gateReportSchema } from "../src/protocol/result-leaves.js";
 import type { VerificationCheck } from "../src/protocol/verify.js";
 import { cliJson } from "./support/cli-fixtures.js";
-import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
+import { cachedRepositoryAt, commitCandidateFiles, replacePrivateStateLeaf } from "./support/git.js";
+import { uniqueEntryUlid } from "./support/journal.js";
 import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import { temporaryDirectory } from "./support/process.js";
 
-/** A committed candidate whose configured scratch setup always fails, producing a Verification runtime stop. */
-function runtimeStopSettings(): string {
-  return JSON.stringify({
-    worktree: {
-      create: [{ name: "reject-candidate", argv: [process.execPath, "-e", "process.exit(7)"], timeoutMs: 5_000 }],
-    },
-  });
-}
+const journalId = contractId("kei/lifecycle-cycle");
 
-async function bindAndCommit(options: {
-  gates: readonly string[];
-  verification: string;
-  runtimeStop?: boolean;
-  target?: string;
-}) {
-  const repository = repositoryWithMain();
-  const bound = accepted(
-    await Keis.of(await Repo.at(repository.path)).bind({
-      terms: document(options.verification),
-      gates: options.gates,
-      // These lifecycle fixtures are targetless unless a case names a target.
-      target: options.target ?? null,
-    }),
-  );
-  const state = present(await bound.kei.state());
-  const worktree = await appointedWorktreePath(await cachedRepositoryAt(repository.path), state.id);
-  writeFileSync(join(worktree, "candidate.txt"), "candidate\n");
-  const paths = ["candidate.txt"];
-  if (options.runtimeStop === true) {
-    mkdirSync(join(worktree, ".keiyaku"), { recursive: true });
-    writeFileSync(join(worktree, ".keiyaku", "settings.json"), runtimeStopSettings());
-    paths.push(".keiyaku/settings.json");
+const premise = { contractId: journalId, at: "2026-08-07T00:00:00Z" };
+
+const delivery = journalEntry("deliver", premise, uniqueEntryUlid(1), {
+  tenderSnapshot: snapshotId("tender"),
+  integration: { predecessor: snapshotId("start"), snapshot: snapshotId("candidate"), changeId: changeId("change") },
+  method: "squash",
+  policy: { requireBranchesToBeUpToDate: false },
+});
+
+test("delivery notes round-trip without changing note-free facts", () => {
+  const bytes = encodeEntry(delivery);
+  assert.deepEqual(decodeJournal(bytes), [delivery]);
+  assert.equal(encodeEntry(decodeJournal(bytes)[0]!), bytes);
+  const noted = { ...delivery, data: { ...delivery.data, note: "  exact caller note\nsecond line  " } };
+  assert.deepEqual(decodeJournal(encodeEntry(noted)), [noted]);
+  assert.throws(() => encodeEntry({ ...noted, data: { ...noted.data, note: " " } }), /data\.deliver\.note/u);
+});
+
+test("malformed records and impossible lifecycle histories refuse without inventing status", () => {
+  const bind = journalEntry("bind", premise, uniqueEntryUlid(0), {
+    coordinates: { start: snapshotId("start"), workspace: "worktree" },
+    terms: { document: { bytes: "# Lifecycle cycle\n", key: documentKey("cycle") }, segments: [], gates: [], requirements: {}, after: [] },
+  });
+  const reintegrated = journalEntry("reintegrated", premise, uniqueEntryUlid(2), {
+    predecessor: snapshotId("target"), snapshot: snapshotId("candidate"),
+  });
+  const claimed = journalEntry("claimed", premise, uniqueEntryUlid(3), { delivery: delivery.entry });
+  const abandoned = journalEntry("abandoned", premise, uniqueEntryUlid(4), {});
+  assert.throws(() => foldJournal(journalId, [bind, reintegrated]), /reintegrated requires a deliver/u);
+  assert.throws(() => foldJournal(journalId, [bind, claimed]), /claimed requires a deliver/u);
+  assert.throws(() => foldJournal(journalId, [bind, abandoned, delivery]), /terminal contract cannot accept deliver/u);
+  assert.throws(() => decodeJournal("not a journal\n"), /journal entry is not valid JSON/u);
+  assert.throws(() => decodeJournal(encodeEntry(bind).replace('"kind":"bind"', '"kind":"bound"')), /unknown journal entry kind: bound/u);
+  for (const [fact, diagnostic] of [
+    [delivery, /data\.deliver\.integration\.snapshot/u],
+    [reintegrated, /data\.reintegrated\.snapshot/u],
+  ] as const) {
+    assert.throws(() => decodeJournal(encodeEntry(fact).replace('"snapshot":"candidate"', '"snapshot":""')), diagnostic);
   }
-  repository.run(["-C", worktree, "add", ...paths]);
-  repository.run(["-C", worktree, "commit", "--quiet", "-m", "candidate"]);
-  return { repository, keiyaku: bound.kei, state };
+  assert.throws(() => gateReportSchema.parse({ gate: "reviewed", current: "passed" }));
+});
+
+async function bindAndCommit(gates: readonly string[], runtimeStop = false) {
+  const repository = repositoryWithMain();
+  const terms = process.platform === "win32" ? document("exit 0").replace("~~~bash ", "~~~pwsh ") : document("exit 0");
+  const bound = accepted(await Keis.of(await Repo.at(repository.path)).bind({ terms, gates, target: null }));
+  const worktree = bound.worktreePath;
+  assert.ok(worktree);
+  commitCandidateFiles(repository, worktree, {
+    "candidate.txt": "candidate\n",
+    ...(runtimeStop ? { ".keiyaku/settings.json": JSON.stringify({
+      worktree: { create: [{ name: "reject-candidate", argv: [process.execPath, "-e", "process.exit(7)"], timeoutMs: 5_000 }] },
+    }) } : {}),
+  });
+  return { repository, keiyaku: bound.kei, id: bound.contractId, worktree };
 }
 
 test("journal reads ignore unknown envelope and nested keys while append preserves original bytes", async () => {
-  const { repository, keiyaku, state } = await bindAndCommit({ gates: ["reviewed"], verification: "exit 0" });
+  const { repository, keiyaku, id } = await bindAndCommit(["reviewed"]);
   const git = await cachedRepositoryAt(repository.path);
-  const path = contractJournalPath(state.id);
-  const snapshot = await readGitPaths(git, [path]);
-  const oid = snapshot.paths.get(path)?.oid;
-  assert.ok(oid);
-  const original = repository.run(["cat-file", "-p", oid]);
+  const path = contractJournalPath(id);
+  const original = repository.run(["show", `${GIT_REF}:${path}`]);
   const history = await keiyaku.history({ item: "1" });
   const extended = `{"additional":{"opaque":true},${original.slice(1)}`
     .replace('"data":{', '"data":{"additional":null,')
@@ -78,15 +93,10 @@ test("journal reads ignore unknown envelope and nested keys while append preserv
   assert.equal(encodeEntry(decodeJournal(extended)[0]!), original);
   assert.throws(() => decodeJournal(extended.replace('{"additional":', '{ "additional":')), /not canonical/u);
 
-  const tree = await updateGitTree(git, snapshot.tree, new Map([[path, { oid: await writeBlob(git, extended) }]]));
-  const commit = await writeCommit({ repository: git, tree, parent: snapshot.commit });
-  assert.equal(
-    (await updateRefsAtomically(git, [{ ref: GIT_REF, newOid: commit, expectedOid: snapshot.commit }])).kind,
-    "published",
-  );
+  await replacePrivateStateLeaf(git, path, extended);
   assert.deepEqual(await keiyaku.history({ item: "1" }), history);
   const reviewed = await cliJson<ReviewOutcome>(
-    ["-C", repository.path, "review", state.id, "--satisfied", "--summary", "ordinary review"],
+    ["-C", repository.path, "review", id, "--satisfied", "--summary", "ordinary review"],
     { environment: { KEIYAKU_ACTOR_ID: "aku/worker/f0d0a002", KEIYAKU_ACTOR_WORLD: repository.path } },
   );
   assert.equal(reviewed.exit, 0, reviewed.stderr);
@@ -102,14 +112,14 @@ test("journal reads ignore unknown envelope and nested keys while append preserv
 
 describe("contract-lifecycle verification blocking", { concurrency: 3 }, () => {
   test("pre-delivery verification captures the snapshot the later delivery and review place", async () => {
-    const { keiyaku } = await bindAndCommit({ gates: ["reviewed", "verified"], verification: "exit 0" });
+    const { keiyaku } = await bindAndCommit(["reviewed", "verified"]);
     const verified = accepted(await keiyaku.verify());
-    const check = verified.checks[0];
-    assert.ok((check !== undefined && check.status !== "stopped"));
-    assert.equal(check.status, "satisfied");
+    const [check] = verified.checks;
+    assert.ok(check?.status === "satisfied");
     assert.equal(check.admission, "admitted");
-    assert.equal(present(await keiyaku.state()).attestations.length, 1);
-    assert.equal(present(await keiyaku.state()).delivery, null);
+    const state = present(await keiyaku.state());
+    assert.equal(state.attestations.length, 1);
+    assert.equal(state.delivery, null);
     assert.ok(verified.placement?.placed === false && verified.placement.reason === "delivery-missing");
     const delivered = accepted(await keiyaku.deliver());
 
@@ -125,18 +135,12 @@ describe("contract-lifecycle verification blocking", { concurrency: 3 }, () => {
   });
 
   test("unfinished candidate reuse refuses unauthorized dirty content", async () => {
-    const { repository, keiyaku, state } = await bindAndCommit({
-      gates: ["verified"],
-      verification: "exit 0",
-      runtimeStop: true,
-    });
+    const { keiyaku, worktree } = await bindAndCommit(["verified"], true);
     accepted(await keiyaku.deliver());
     const firstEntry = present(await keiyaku.state()).delivery!.entry;
-    const worktree = await appointedWorktreePath(await cachedRepositoryAt(repository.path), state.id);
     writeFileSync(join(worktree, "candidate.txt"), "dirty replacement\n");
 
     const refused = await keiyaku.deliver();
-    assert.equal(refused.kind, "refused");
     assert.ok(refused.kind === "refused");
     assert.equal(refused.reason.kind, "dirty-workspace");
     assert.equal(present(await keiyaku.state()).delivery?.entry, firstEntry);

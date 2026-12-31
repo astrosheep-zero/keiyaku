@@ -1,72 +1,43 @@
-import { managedCandidate, present, repositoryWithMain, TARGET_PLACEMENT_FILES } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import { singletonRequirement } from "../src/verification/declaration.js";
-import { gate, type ContractId } from "../src/core/facts/types.js";
+import { gate } from "../src/core/facts/types.js";
 import { decideAbandon } from "../src/core/verbs/abandon.js";
 import { decideAttestation } from "../src/core/verbs/attestation.js";
 import { withPrivateStatePublicationSeat } from "../src/git/private-state-seat.js";
 import { observeContractsAt } from "../src/git/observe.js";
-import type { GitRepository } from "../src/git/process.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { withGitDecodeChannel } from "../src/git/read-observation.js";
 import { admitDecidedOffer, mintAttempt } from "../src/protocol/attempt.js";
 import { admitIntent } from "../src/protocol/intent.js";
 import { admitPlacement } from "../src/protocol/placement.js";
 import { cachedRepositoryAt } from "./support/git.js";
+import { accepted, managedCandidate, present, repositoryWithMain, TARGET_PLACEMENT_FILES } from "./support/library-verbs.js";
 import { deferred } from "./support/process.js";
 
-async function readyPlacementFixture() {
-  const repository = repositoryWithMain({ files: { ...TARGET_PLACEMENT_FILES, ".gitignore": "collision.txt\n" } });
-  const value = { repository, ...(await managedCandidate(repository, ["reviewed"])) };
-  writeFileSync(resolve(value.path, "collision.txt"), "candidate\n");
-  repository.run(["-C", value.path, "add", "-f", "collision.txt"]);
-  repository.run(["-C", value.path, "commit", "--quiet", "-m", "add candidate path"]);
-  await value.contract.deliver();
-  await value.contract.review({ verdict: "unsatisfied", summary: "Placement review found an issue" });
-  const git = await cachedRepositoryAt(value.repository.path);
-  const subject = present(await value.contract.state()).attestations.at(-1)!.data.subject;
-  await withGitDecodeChannel(git, async (channel) => {
-    const result = await admitIntent(
-      channel,
-      git,
-      {
-        contractId: value.id,
-        at: new Date().toISOString(),
-        preparation: {
-          kind: "prepared" as const,
-          data: {
-            gate: gate("reviewed"),
-            requirement: singletonRequirement(gate("reviewed")),
-            subject,
-            verdict: "satisfied" as const,
-          },
-        },
-      },
-      decideAttestation<never>,
-      { attempt: mintAttempt() },
-    );
-    assert.equal(result.kind, "accepted");
-  });
-  return { ...value, git };
-}
-
-function place(git: GitRepository, contractId: ContractId, progress = new InvocationAccumulator()) {
-  return withGitDecodeChannel(git, (channel) =>
-    admitPlacement({
-      channel,
-      repository: git,
-      progress,
-      target: "refs/heads/main",
-      placement: { contractId, at: new Date().toISOString() },
-    }),
-  );
-}
-
 test("queued placement decides from the journal after an earlier terminal publication", async () => {
-  const { repository, git, id, contract } = await readyPlacementFixture();
+  const repository = repositoryWithMain({ files: TARGET_PLACEMENT_FILES });
+  const { contract, id } = await managedCandidate(repository, ["reviewed"]);
+  accepted(await contract.deliver());
+  const { subject } = accepted(await contract.review({ verdict: "unsatisfied", summary: "Placement review found an issue" }));
+  const git = await cachedRepositoryAt(repository.path);
+  const input = { contractId: id, at: new Date().toISOString() };
+  // Publish the gate evidence without triggering the library's automatic completion.
+  const reviewed = gate("reviewed");
+  const attestation = await withGitDecodeChannel(git, (channel) => admitIntent(
+    channel,
+    git,
+    {
+      ...input,
+      preparation: {
+        kind: "prepared" as const,
+        data: { gate: reviewed, requirement: singletonRequirement(reviewed), subject, verdict: "satisfied" as const },
+      },
+    },
+    decideAttestation<never>,
+    { attempt: mintAttempt() },
+  ));
+  assert.equal(attestation.kind, "accepted");
   const before = repository.run(["rev-parse", "refs/heads/main"]);
   const holding = deferred();
   const contended = deferred();
@@ -77,7 +48,7 @@ test("queued placement decides from the journal after an earlier terminal public
       const observation = await observeContractsAt(git, channel, [id]);
       const attempt = mintAttempt();
       const decision = decideAbandon({
-        input: { contractId: id, at: new Date().toISOString() },
+        input,
         attempt,
         observation: observation.decision,
       });
@@ -94,7 +65,13 @@ test("queued placement decides from the journal after an earlier terminal public
     });
   });
   await holding.promise;
-  const placing = place({ ...git, onPrivateStateSeatContention: contended.resolve }, id);
+  const placing = withGitDecodeChannel(git, (channel) => admitPlacement({
+    channel,
+    repository: { ...git, onPrivateStateSeatContention: contended.resolve },
+    progress: new InvocationAccumulator(),
+    target: "refs/heads/main",
+    placement: input,
+  }));
   void placing.finally(contended.resolve).catch(() => undefined);
   const [publication, result] = await Promise.all([writer, placing]);
   assert.equal(publication.value.kind, "accepted");

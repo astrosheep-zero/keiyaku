@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { Keis, Repo, type Kei as KeiyakuHandle } from "../../src/index.js";
 import type { KeiyakuRefusal } from "../../src/library/refusal.js";
+import { decodeContractDocument } from "../../src/document/decode.js";
+import { withGitDecodeChannel } from "../../src/git/read-observation.js";
+import { contractTerms, documentDerivation } from "../../src/library/input.js";
+import { bindOperation } from "../../src/protocol/bind.js";
 import {
   appointedWorktreePath,
   cachedRepoAt,
   cachedRepositoryAt,
+  commitCandidateFiles,
   makeGitRepository,
+  protocolContractId,
   snapshotGitRepository,
   type TestGitRepository,
 } from "./git.js";
@@ -103,9 +109,22 @@ export async function bind(repository: TestGitRepository, verification?: string)
 }
 
 export function commitCandidate(repository: TestGitRepository, worktreePath = repository.path): void {
-  writeFileSync(`${worktreePath}/candidate.txt`, "candidate\n");
-  repository.run(["-C", worktreePath, "add", "candidate.txt"]);
-  repository.run(["-C", worktreePath, "commit", "--quiet", "-m", "candidate"]);
+  commitCandidateFiles(repository, worktreePath);
+}
+
+export function bindProtocolFixture(
+  scope: Parameters<typeof bindOperation>[0]["scope"],
+  title: string,
+  options: Pick<Partial<Parameters<typeof bindOperation>[0]>, "decorateOffer" | "targetSelection"> = {},
+) {
+  const decoded = decodeContractDocument(document().replace("# Library verbs", `# ${title}`));
+  return withGitDecodeChannel(scope, (channel) => bindOperation({
+    scope, channel, contractId: protocolContractId(title),
+    terms: contractTerms(decoded, [], []),
+    verification: documentDerivation(decoded).verification,
+    targetSelection: { kind: "targetless" },
+    ...options,
+  }));
 }
 
 type AcceptedDelivery = Extract<Awaited<ReturnType<KeiyakuHandle["deliver"]>>, { kind: "accepted" }>;
@@ -135,8 +154,16 @@ export async function managedCandidate(repository: TestGitRepository, gates: rea
   const contract = accepted(bound).kei;
   const state = present(await contract.state());
   const path = await appointedWorktreePath(await cachedRepositoryAt(repository.path), state.id);
-  writeFileSync(resolve(path, "delivered.txt"), "candidate\n");
-  repository.run(["-C", path, "add", "delivered.txt"]);
-  repository.run(["-C", path, "commit", "--quiet", "-m", "candidate"]);
+  commitCandidateFiles(repository, path, { "delivered.txt": "candidate\n" });
   return { contract, id: state.id, path };
+}
+
+export function authoredContract(sections: Readonly<Record<string, string>> = {}): string {
+  return contractMarkdown("Current", {
+    Intent: "Lead prose.  \r\n\n> ## Quote decoy\n> quoted [link](target)\n\n- outer [link](target)\n  - inner **strong**\n  - ## List decoy\n\n### Detail\nBefore.\r\n",
+    Design: "design",
+    Region: "~~~\nsrc/**\n~~~",
+    Notes: "first",
+    ...sections,
+  });
 }

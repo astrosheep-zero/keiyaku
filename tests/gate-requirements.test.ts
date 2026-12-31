@@ -16,7 +16,12 @@ import {
   type JournalEntry,
 } from "../src/core/facts/types.js";
 import { dependencyKeySet } from "../src/core/subject.js";
-import { compactUnmetRequirements, gateCurrentSchema, requirementProblemSchema, unmetGateProblems } from "../src/protocol/result-leaves.js";
+import {
+  compactUnmetRequirements,
+  gateCurrentSchema,
+  requirementProblemSchema,
+  unmetGateProblems,
+} from "../src/protocol/result-leaves.js";
 import { decidePlacement } from "../src/core/verbs/placement.js";
 import { uniqueEntryUlid } from "./support/journal.js";
 
@@ -24,7 +29,10 @@ const id = contractId("kei/requirements");
 const selectedGate = gate("checks");
 const first = requirementId("first");
 const second = requirementId("second");
-const subject = dependencyKeySet([{ kind: "snapshot", value: snapshotId("candidate") }]);
+const candidate = snapshotId("candidate");
+const patch = changeId("patch");
+const document = documentKey("document");
+const subject = dependencyKeySet([{ kind: "snapshot", value: candidate }]);
 
 function entry<Kind extends JournalEntry["kind"]>(
   kind: Kind,
@@ -47,7 +55,7 @@ function bind() {
     {
       coordinates: { start: snapshotId("start"), workspace: "worktree" },
       terms: {
-        document: { bytes: "# Requirements\n", key: documentKey("document") },
+        document: { bytes: "# Requirements\n", key: document },
         segments: [],
         gates: [selectedGate],
         requirements: { [selectedGate]: [first, second] },
@@ -67,8 +75,8 @@ function delivered(...testimony: readonly AttestationData[]): ContractState {
         tenderSnapshot: snapshotId("tender"),
         integration: {
           predecessor: snapshotId("base"),
-          snapshot: snapshotId("candidate"),
-          changeId: changeId("patch"),
+          snapshot: candidate,
+          changeId: patch,
         },
         method: "squash",
         policy: { requireBranchesToBeUpToDate: false },
@@ -97,9 +105,10 @@ test("generic requirements accumulate independently and latest current failure s
   assert.equal(gateReports(complete).satisfied, true);
   const failed = delivered(attestation(first), attestation(second), attestation(first, "unsatisfied"));
   const failedReport = gateReports(failed);
-  assert.deepEqual(failedReport.reports[0]!.requirements.map(({ current }) => current.kind === "attested" && current.verdict), [
-    "unsatisfied", "satisfied",
-  ]);
+  assert.deepEqual(
+    failedReport.reports[0]!.requirements.map(({ current }) => current.kind === "attested" && current.verdict),
+    ["unsatisfied", "satisfied"],
+  );
   assert.equal(failedReport.satisfied, false);
   const placement = (state: ContractState) =>
     decidePlacement({
@@ -109,72 +118,122 @@ test("generic requirements accumulate independently and latest current failure s
     });
   assert.equal(placement(complete).kind, "offer");
   assert.equal(placement(failed).kind, "refused");
+
+  for (const [requirements, satisfied] of [
+    [[second, first], true],
+    [[first, requirementId("new")], false],
+    [[second], true],
+  ] as const) {
+    const current = gateReports({
+      ...complete,
+      terms: { ...complete.terms, requirements: { [selectedGate]: requirements } },
+    });
+    assert.equal(current.satisfied, satisfied);
+    assert.deepEqual(
+      current.reports[0]!.requirements.map(({ requirement }) => requirement),
+      requirements,
+    );
+  }
 });
 
-test("stale and missing requirements stay distinct and historical subjects cannot erase current testimony", () => {
-  const old = {
-    ...attestation(first, "unsatisfied"),
-    subject: dependencyKeySet([{ kind: "snapshot", value: snapshotId("older") }]),
-  };
-  const current = delivered(attestation(first), old);
-  assert.equal(gateReports(current).reports[0]!.requirements[0]!.current.kind, "attested");
-  const stale = gateReports(delivered(old)).reports[0]!.requirements;
+test("patch evidence survives clean reintegration; snapshot evidence survives unrelated document edits, not reintegration", () => {
+  const patchSubject = dependencyKeySet([
+    { kind: "change", value: patch },
+    { kind: "document", value: document },
+  ]);
+  const state = delivered({ ...attestation(first), subject: patchSubject }, attestation(second));
+  assert.equal(gateReports(state).satisfied, true);
+  const reintegrated = gateReports({
+    ...state,
+    currentIntegration: { predecessor: snapshotId("new-base"), snapshot: snapshotId("rebased"), changeId: patch },
+  }).reports[0]!;
   assert.deepEqual(
-    stale.map((report) => report.current.kind),
-    ["stale", "missing"],
+    reintegrated.requirements.map(({ current }) => current.kind),
+    ["attested", "stale"],
+  );
+  const amended = gateReports({
+    ...state,
+    terms: { ...state.terms, document: { bytes: "# Amended intent\n", key: documentKey("amended") } },
+  }).reports[0]!;
+  assert.deepEqual(
+    amended.requirements.map(({ current }) => current.kind),
+    ["stale", "attested"],
   );
 });
 
-test("stale explanations preserve currentness, content precedence, and unknown causes", () => {
+test("historical testimony cannot erase current testimony; stale explanations keep identities and precedence", () => {
   const previousSnapshot = snapshotId("older");
   const old = { ...attestation(first), subject: dependencyKeySet([{ kind: "snapshot", value: previousSnapshot }]) };
-  const state = delivered(old);
-  const report = gateReports(state);
-  const reason = { kind: "snapshot-changed", previousSnapshot, currentSnapshot: snapshotId("candidate") };
-  assert.equal(report.satisfied, false);
-  assert.deepEqual(report.reports[0]!.requirements[0]!.current, {
-    kind: "stale", priorVerdict: "satisfied", reason,
+  const oldFailure = { ...old, verdict: "unsatisfied" as const };
+  const current = (state: ContractState) => gateReports(state).reports[0]!.requirements[0]!.current;
+  const prior = attestation(first);
+  assert.deepEqual(current(delivered(prior, oldFailure)), {
+    kind: "attested",
+    verdict: "satisfied",
+    at: entry("attestation", prior, 2).at,
   });
-  const current = report.reports[0]!.requirements[0]!.current;
-  assert.deepEqual(gateCurrentSchema.parse(current), current);
-  const problem = unmetGateProblems(report.reports)[0]!;
-  assert.deepEqual(problem, { gate: selectedGate, requirement: first, state: "stale", staleReason: "snapshot-changed" });
-  assert.deepEqual(requirementProblemSchema.parse(problem), problem);
+  const stale = gateReports(delivered(old));
+  assert.equal(stale.satisfied, false);
+  const reason = { kind: "snapshot-changed", previousSnapshot, currentSnapshot: candidate };
+  const obsolete = { kind: "stale", priorVerdict: "satisfied", reason };
+  assert.deepEqual(stale.reports[0]!.requirements, [
+    { requirement: first, current: obsolete },
+    { requirement: second, current: { kind: "missing" } },
+  ]);
+  assert.deepEqual(gateCurrentSchema.parse(obsolete), obsolete);
 
-  const content = delivered({ ...old, subject: dependencyKeySet([
-    { kind: "snapshot", value: previousSnapshot }, { kind: "change", value: changeId("old-patch") },
-  ]) });
-  assert.deepEqual(gateReports(content).reports[0]!.requirements[0]!.current, {
-    kind: "stale", priorVerdict: "satisfied",
-    reason: { kind: "candidate-content-changed", previousChange: changeId("old-patch"), currentChange: changeId("patch") },
+  const previousChange = changeId("old-patch");
+  const content = delivered({
+    ...old,
+    subject: dependencyKeySet([
+      { kind: "snapshot", value: previousSnapshot },
+      { kind: "change", value: previousChange },
+    ]),
+  });
+  assert.deepEqual(current(content), {
+    kind: "stale",
+    priorVerdict: "satisfied",
+    reason: { kind: "candidate-content-changed", previousChange, currentChange: patch },
   });
   assert.deepEqual(unmetGateProblems(gateReports(content).reports)[0], {
-    gate: selectedGate, requirement: first, state: "stale", staleReason: "candidate-content-changed",
+    gate: selectedGate,
+    requirement: first,
+    state: "stale",
+    staleReason: "candidate-content-changed",
   });
-  const unrelated = delivered({ ...old, subject: dependencyKeySet([{ kind: "document", value: documentKey("old-document") }]) });
-  assert.deepEqual(gateReports(unrelated).reports[0]!.requirements[0]!.current, { kind: "stale", priorVerdict: "satisfied" });
-});
+  assert.deepEqual(
+    current(
+      delivered({ ...old, subject: dependencyKeySet([{ kind: "document", value: documentKey("old-document") }]) }),
+    ),
+    { kind: "stale", priorVerdict: "satisfied" },
+  );
 
-test("the shared unmet projection keeps board verdicts without copying testimony prose", () => {
-  const old = { ...attestation(first, "unsatisfied"), subject: dependencyKeySet([{ kind: "snapshot", value: snapshotId("previous") }]) };
   const summary = "Detailed failure evidence for the addressed receipt";
-  const { reports } = gateReports(delivered(old, { ...attestation(second, "unsatisfied"), summary }));
+  const { reports } = gateReports(delivered(oldFailure, { ...attestation(second, "unsatisfied"), summary }));
   assert.deepEqual(compactUnmetRequirements(reports[0]!), [
     { requirement: first, state: "stale", priorVerdict: "unsatisfied", staleReason: "snapshot-changed" },
     { requirement: second, state: "unsatisfied" },
   ]);
-  assert.deepEqual(unmetGateProblems(reports), [
+  const problems = [
     { gate: selectedGate, requirement: first, state: "stale", staleReason: "snapshot-changed" },
     { gate: selectedGate, requirement: second, state: "unsatisfied", summary },
-  ]);
+  ];
+  assert.deepEqual(unmetGateProblems(reports), problems);
+  assert.deepEqual(requirementProblemSchema.array().parse(problems), problems);
 });
 
 test("pending applicability neither satisfies a gate nor conceals stronger unmet requirements", () => {
-  const checks = (...others: AttestationData[]) => gateReports(foldJournal(id, [
-    bind(), entry("attestation", attestation(first), 1),
-    ...others.map((other, index) => entry("attestation", other, index + 2)),
-  ])).reports[0]!;
-  assert.equal(checks(attestation(second)).satisfied, false);
+  const checks = (...others: AttestationData[]) =>
+    gateReports(
+      foldJournal(id, [
+        bind(),
+        entry("attestation", attestation(first), 1),
+        ...others.map((other, index) => entry("attestation", other, index + 2)),
+      ]),
+    ).reports[0]!;
+  const pending = checks(attestation(second));
+  assert.equal(pending.satisfied, false);
+  assert.deepEqual(pending.current, { kind: "applicability-pending", priorVerdict: "satisfied" });
   assert.equal(checks().current.kind, "missing");
   const segmentMismatch = checks({
     ...attestation(second),
@@ -185,19 +244,10 @@ test("pending applicability neither satisfies a gate nor conceals stronger unmet
   });
   assert.equal(segmentMismatch.requirements[1]!.current.kind, "stale");
   assert.equal(segmentMismatch.current.kind, "stale");
-  assert.equal(checks({ ...attestation(second, "unsatisfied"), subject: dependencyKeySet([]) }).current.kind, "attested");
-});
-
-test("changing current obligations preserves matching evidence and removes only the removed obligation", () => {
-  const complete = delivered(attestation(first), attestation(second));
-  const withRequirements = (requirements: readonly (typeof first)[]) => ({
-    ...complete,
-    terms: { ...complete.terms, requirements: { [selectedGate]: requirements } },
-  });
-  assert.equal(gateReports(withRequirements([second, first])).satisfied, true);
-  assert.equal(gateReports(withRequirements([first, requirementId("new")])).satisfied, false);
-  assert.equal(gateReports(withRequirements([second])).satisfied, true);
-  assert.equal(gateReports(withRequirements([second])).reports[0]!.requirements.length, 1);
+  assert.equal(
+    checks({ ...attestation(second, "unsatisfied"), subject: dependencyKeySet([]) }).current.kind,
+    "attested",
+  );
 });
 
 test("durable terms require nonempty declared gate requirements and attestations require an opaque identity", () => {

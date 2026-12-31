@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import type { ContractId } from "../../src/core/facts/types.js";
 import { observeContractAt } from "../../src/git/observe.js";
 import { withGitDecodeChannel } from "../../src/git/read-observation.js";
 import type { GitRepository } from "../../src/git/process.js";
-import { repositoryAt as productionRepositoryAt } from "../../src/git/repository.js";
+import { GIT_REF, readGitPaths, repositoryAt as productionRepositoryAt, updateGitTree, updateRefsAtomically, writeBlob, writeStateCommit } from "../../src/git/repository.js";
 import { contractIdFromSegment } from "../../src/core/facts/types.js";
 import { fitIdentityStem, normalizeIdentityStem } from "../../src/identity/normalize.js";
 import {
@@ -212,6 +213,14 @@ export function repositoryWithCommit(): TestGitRepository {
   return repository;
 }
 
+export async function replacePrivateStateLeaf(git: GitRepository, path: string, bytes: string): Promise<void> {
+  const { tree, commit } = await readGitPaths(git, []);
+  const oid = await writeBlob(git, bytes);
+  const updated = await updateGitTree(git, tree, new Map([[path, { oid }]]));
+  const next = await writeStateCommit({ repository: git, tree: updated, parent: commit });
+  assert.equal((await updateRefsAtomically(git, [{ ref: GIT_REF, newOid: next, expectedOid: commit }])).kind, "published");
+}
+
 export function deliveryRefFor(contract: ContractId): string {
   return `refs/keiyaku/delivery/kei-${contract.slice("kei/".length)}`;
 }
@@ -257,4 +266,19 @@ export function restoreWorktreeFiles(worktree: string, files: readonly WorktreeF
     writeFileSync(path, generated.bytes);
     chmodSync(path, generated.mode);
   }
+}
+
+export function commitCandidateFiles(
+  repository: TestGitRepository,
+  path: string,
+  files: Readonly<Record<string, string>> = { "candidate.txt": "candidate\n" },
+  options: { readonly force?: boolean } = {},
+): void {
+  for (const [name, contents] of Object.entries(files)) {
+    const file = join(path, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+  }
+  repository.run(["-C", path, "add", ...(options.force ? ["-f"] : []), "--", ...Object.keys(files)]);
+  repository.run(["-C", path, "commit", "--quiet", "-m", "candidate"]);
 }

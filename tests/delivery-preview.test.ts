@@ -1,24 +1,11 @@
-import { accepted, present } from "./support/library-verbs.js";
-import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, lstatSync, readlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { Keis, Keiyaku, Repo, Settings, World, type ExecutionObservation } from "../src/index.js";
-import { decodeContractDocument } from "../src/document/decode.js";
-import { verificationRequirement } from "../src/verification/declaration.js";
-import type { DeliveryPreviewOutcome } from "../src/index.js";
+import { Keis, Keiyaku, Repo, Settings, type Kei, type ExecutionObservation } from "../src/index.js";
 import type { TestGitRepository } from "./support/git.js";
-import { repositoryWithMain } from "./support/library-verbs.js";
-
-function verificationBody(script: string | null = "exit 1"): string {
-  return contractMarkdown("Audit", {
-    Intent: "Exercise the audit reader and keep reports derived, compact, and faithful to the journal.",
-    Design: "Run the stored Verification.",
-    Region: "~~~\nsrc/**\n~~~",
-    ...(script === null ? {} : { Verification: ["~~~bash timeout=5m", script, "~~~", ""].join("\n") }),
-  });
-}
+import { cliJson } from "./support/cli-fixtures.js";
+import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 
 function workspaceBytes(directory: string): unknown {
   return readdirSync(directory)
@@ -27,113 +14,117 @@ function workspaceBytes(directory: string): unknown {
     .map((name) => {
       const path = join(directory, name);
       const stat = lstatSync(path);
-      return [
-        name,
-        stat.mode,
-        stat.isSymbolicLink()
-          ? readlinkSync(path)
-          : stat.isDirectory()
-            ? workspaceBytes(path)
-            : readFileSync(path).toString("base64"),
-      ];
+      const contents = stat.isSymbolicLink()
+        ? readlinkSync(path)
+        : stat.isDirectory()
+          ? workspaceBytes(path)
+          : readFileSync(path);
+      return { name, mode: stat.mode, contents };
     });
 }
 
-function custodySnapshot(repository: TestGitRepository, worktree: string): unknown {
-  const index = (path: string) =>
-    readFileSync(resolve(path, repository.run(["-C", path, "rev-parse", "--git-path", "index"]).trim())).toString(
-      "base64",
-    );
+async function custody(repository: TestGitRepository, worktree: string, contract: Kei) {
   return {
     refs: repository.run(["for-each-ref", "--format=%(refname) %(objectname)"]),
     registrations: repository.run(["worktree", "list", "--porcelain"]),
-    primaryIndex: index(repository.path),
-    candidateIndex: index(worktree),
-    primary: workspaceBytes(repository.path),
-    candidate: workspaceBytes(worktree),
+    history: await contract.history(),
+    checkouts: [repository.path, worktree].map((path) => ({
+      index: readFileSync(resolve(path, repository.run(["-C", path, "rev-parse", "--git-path", "index"]).trim())),
+      files: workspaceBytes(path),
+    })),
   };
 }
 
-test("native, invocation and CLI preview preserve authority, refs, real indexes and bytes without Verification or hooks", async () => {
-  const { cliJson } = await import("./support/cli-fixtures.js");
+test("native and adapted previews preserve journal, refs, indexes and bytes without Verification or hooks", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at(repository.path);
-  const verificationMarker = join(repository.path, "verification-ran");
-  const hookMarker = join(repository.path, "hook-ran");
-  const bound = accepted(
+  const root = repository.path;
+  const repo = await Repo.at(root);
+  const verification = join(root, "verification-ran");
+  const hookMarker = join(root, "hook-ran");
+  const { contractId, worktreePath: worktree } = accepted(
     await Keis.of(repo).bind({
-      terms: verificationBody(`touch '${verificationMarker}'`),
+      terms: document(`touch '${verification}'`),
       gates: ["reviewed", "verified"],
     }),
   );
-  assert.ok(bound.worktreePath);
-  const worktree = bound.worktreePath;
-  writeFileSync(join(worktree, "candidate.txt"), "staged version\n");
+  assert.ok(worktree);
+  const candidate = join(worktree, "candidate.txt");
+  writeFileSync(candidate, "staged version\n");
   repository.run(["-C", worktree, "add", "candidate.txt"]);
-  writeFileSync(join(worktree, "candidate.txt"), "final unstaged version\n");
+  writeFileSync(candidate, "final unstaged version\n");
   writeFileSync(join(worktree, "untracked.txt"), "untracked\n");
-  mkdirSync(join(repository.path, ".keiyaku"), { recursive: true });
-  const hook = { name: "marker", argv: ["bash", "-c", `touch '${hookMarker}'`], timeoutMs: 5000 };
-  const hookSettings = JSON.stringify({ worktree: { create: [hook], destroy: [hook] } });
-  writeFileSync(join(repository.path, ".keiyaku", "settings.json"), hookSettings);
-  mkdirSync(join(worktree, ".keiyaku"), { recursive: true });
-  writeFileSync(join(worktree, ".keiyaku", "settings.json"), hookSettings);
+  const hook = { name: "marker", argv: ["bash", "-c", `touch '${hookMarker}'`], timeoutMs: 5_000 };
+  for (const path of [root, worktree]) {
+    mkdirSync(join(path, ".keiyaku"), { recursive: true });
+    writeFileSync(
+      join(path, ".keiyaku", "settings.json"),
+      JSON.stringify({ worktree: { create: [hook], destroy: [hook] } }),
+    );
+  }
   repository.run(["-C", worktree, "add", ".keiyaku/settings.json"]);
-  const configured = await Settings.load({ cwd: await World.at(repository.path) });
-  const native = Keis.of(repo, { settings: configured }).kei(bound.contractId);
-  const before = custodySnapshot(repository, worktree);
-  const history = await native.history();
+  writeFileSync(join(root, "target-only.txt"), "moved\n");
+  repository.run(["add", "target-only.txt"]);
+  repository.run(["commit", "--quiet", "-m", "advance target"]);
+  const targetHead = repository.run(["rev-parse", "HEAD"]).trim();
+  const native = Keis.of(repo, { settings: await Settings.load({ cwd: root }) }).kei(contractId);
+  const before = await custody(repository, worktree, native);
   const blocked = await native.previewDelivery();
   assert.ok(blocked.kind === "blocked" && blocked.reason.kind === "dirty-workspace");
   const preview = await native.previewDelivery({ includeDirty: true, showDiff: true });
-  assert.ok(preview.kind === "ready");
-  assert.ok(preview.diff?.kind === "present");
+  assert.ok(preview.kind === "ready" && preview.diff?.kind === "present");
   assert.match(preview.diff.text, /final unstaged version/u);
   assert.match(preview.diff.text, /untracked/u);
   assert.doesNotMatch(preview.diff.text, /^\+staged version$/mu);
-  const requirement = verificationRequirement(
-    decodeContractDocument(present(await native.state()).terms.document.bytes).verification[0]!,
+  assert.deepEqual(
+    preview.unmetGates?.find(({ gate }) => gate === "verified"),
+    {
+      gate: "verified",
+      requirement: present(await native.state()).terms.requirements.verified?.[0],
+      state: "missing",
+    },
   );
-  assert.deepEqual(preview.unmetGates?.find((item) => item.gate === "verified"), {
-    gate: "verified", requirement, state: "missing",
-  });
-  assert.equal(preview.target?.kind, "placeable");
-  const plainPreview = await native.previewDelivery({ includeDirty: true });
-  const cli = await cliJson<DeliveryPreviewOutcome>(
-    ["-C", repository.path, "deliver", bound.contractId, "--dry-run", "--include-dirty"],
-    { environment: {} },
-  );
+  assert.ok(preview.target?.kind === "placeable");
+  assert.equal(preview.target.head, targetHead);
+  assert.equal(repository.run(["rev-parse", `${preview.integration}^`]).trim(), targetHead);
+
+  const plain = await native.previewDelivery({ includeDirty: true });
+  const cli = await cliJson(["-C", root, "deliver", contractId, "--dry-run", "--include-dirty"], { environment: {} });
   assert.equal(cli.exit, 0, cli.stderr);
-  assert.deepEqual(cli.value, plainPreview);
-  const facet = Keiyaku.for({ cwd: worktree, repo: repository.path, environment: {} });
-  const input = { selector: bound.contractId, dryRun: true as const, includeDirty: true };
+  assert.deepEqual(cli.value, plain);
+  const facet = Keiyaku.for({ cwd: worktree, repo: root, environment: {} });
   const observations: ExecutionObservation[] = [];
-  assert.deepEqual(await facet.deliver(input, { observe: (event) => { observations.push(event); } }), plainPreview);
+  assert.deepEqual(
+    await facet.deliver(
+      { selector: contractId, dryRun: true, includeDirty: true },
+      {
+        observe(event) {
+          observations.push(event);
+        },
+      },
+    ),
+    plain,
+  );
   assert.deepEqual(observations, [], "a preview emits no admission or mutation progress");
-  assert.deepEqual(await native.history(), history);
-  assert.deepEqual(custodySnapshot(repository, worktree), before);
-  assert.equal(existsSync(verificationMarker), false);
-  assert.equal(existsSync(hookMarker), false);
+  assert.deepEqual(await custody(repository, worktree, native), before);
+  assert.ok([verification, hookMarker].every((path) => !existsSync(path)));
 });
 
 test("preview reports integration conflicts without materializing a merge or changing custody", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
-  const repo = await Repo.at(repository.path);
-  const bound = accepted(await Keis.of(repo).bind({ terms: verificationBody(null), gates: [] }));
-  assert.ok(bound.worktreePath);
-  const worktree = bound.worktreePath;
-  writeFileSync(join(worktree, "shared.txt"), "candidate\n");
-  repository.run(["-C", worktree, "add", "shared.txt"]);
-  repository.run(["-C", worktree, "commit", "--quiet", "-m", "candidate"]);
-  writeFileSync(join(repository.path, "shared.txt"), "target\n");
-  repository.run(["add", "shared.txt"]);
-  repository.run(["commit", "--quiet", "-m", "target"]);
-  const before = custodySnapshot(repository, worktree);
-  const history = await bound.kei.history();
-  const result = await bound.kei.previewDelivery({ showDiff: true });
-  assert.ok(result.kind === "blocked");
-  assert.equal(result.reason.kind, "integration-conflict");
+  const { kei, worktreePath: worktree } = accepted(
+    await Keis.of(await Repo.at(repository.path)).bind({ terms: document(), gates: [] }),
+  );
+  assert.ok(worktree);
+  for (const [path, content] of [
+    [worktree, "candidate"],
+    [repository.path, "target"],
+  ] as const) {
+    writeFileSync(join(path, "shared.txt"), `${content}\n`);
+    repository.run(["-C", path, "commit", "-aqm", content]);
+  }
+  const before = await custody(repository, worktree, kei);
+  const result = await kei.previewDelivery({ showDiff: true });
+  assert.ok(result.kind === "blocked" && result.reason.kind === "integration-conflict");
   assert.equal(repository.run(["-C", worktree, "ls-files", "-u"]), "");
-  assert.deepEqual(custodySnapshot(repository, worktree), before);
-  assert.deepEqual(await bound.kei.history(), history);
+  assert.deepEqual(await custody(repository, worktree, kei), before);
 });

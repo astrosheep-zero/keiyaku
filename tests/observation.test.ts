@@ -6,158 +6,62 @@ import { decideAmend } from "../src/core/verbs/amend.js";
 import { decidePlacement } from "../src/core/verbs/placement.js";
 import { foldJournal } from "../src/core/facts/fold.js";
 import {
-  changeId,
-  contractId,
-  documentKey,
-  entryUlid,
-  snapshotId,
-  type ContractId,
-  type ContractState,
+  changeId, contractId, documentKey, entryUlid, journalEntry, snapshotId,
+  type ContractId, type ContractState, type JournalEntry,
 } from "../src/core/facts/types.js";
 
 const id = contractId("kei/observation-test");
 const dependency = contractId("kei/observation-dependency");
+const coordinates = { start: snapshotId("start"), workspace: "worktree" } as const;
+const at = "2026-08-07T00:00:00Z";
+const attempt = { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAZ")] };
 
-function terms(after: readonly ReturnType<typeof contractId>[] = []) {
-  return {
-    document: { bytes: "# Observation\n", key: documentKey("observation") },
-    segments: [],
-    gates: [],
-    requirements: {},
-    after,
-  };
+function terms(after: readonly ContractId[] = []) {
+  return { document: { bytes: "# Observation\n", key: documentKey("observation") }, segments: [], gates: [], requirements: {}, after };
 }
 
-function waitingState(contract: ReturnType<typeof contractId>, after: readonly ReturnType<typeof contractId>[] = []) {
-  return foldJournal(contract, [
-    {
-      v: 1,
-      kind: "bind",
-      contract,
-      entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-      at: "2026-08-07T00:00:00Z",
-      data: {
-        coordinates: { start: snapshotId("start"), workspace: "worktree" },
-        terms: terms(after),
-      },
-    },
-  ]);
+function state(contractId: ContractId, phase: "bound" | "delivered" | "claimed" | "abandoned", after: readonly ContractId[] = []) {
+  const input = { contractId, at };
+  const entries: JournalEntry[] = [journalEntry("bind", input, entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"), { coordinates, terms: terms(after) })];
+  if (phase !== "bound") {
+    const delivery = journalEntry("deliver", input, entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAX"), {
+      tenderSnapshot: snapshotId("tender"),
+      integration: { predecessor: snapshotId("predecessor"), snapshot: snapshotId("snapshot"), changeId: changeId("change") },
+      method: "squash",
+      policy: { requireBranchesToBeUpToDate: false },
+    });
+    entries.push(delivery);
+    const terminal = entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAY");
+    if (phase === "claimed") entries.push(journalEntry(phase, input, terminal, { delivery: delivery.entry }));
+    if (phase === "abandoned") entries.push(journalEntry(phase, input, terminal, {}));
+  }
+  return foldJournal(contractId, entries);
 }
 
-function deliveredState(contract: ReturnType<typeof contractId>, after: readonly ReturnType<typeof contractId>[] = []) {
-  return foldJournal(contract, [
-    {
-      v: 1,
-      kind: "bind",
-      contract,
-      entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-      at: "2026-08-07T00:00:00Z",
-      data: {
-        coordinates: { start: snapshotId("start"), workspace: "worktree" },
-        terms: terms(after),
-      },
-    },
-    {
-      v: 1,
-      kind: "deliver",
-      contract,
-      entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAX"),
-      at: "2026-08-07T00:00:02Z",
-      data: {
-        tenderSnapshot: snapshotId("tender"),
-        integration: {
-          predecessor: snapshotId("predecessor"),
-          snapshot: snapshotId("snapshot"),
-          changeId: changeId("change"),
-        },
-        method: "squash",
-        policy: { requireBranchesToBeUpToDate: false },
-      },
-    },
-  ]);
-}
-
-function terminalState(contract: ReturnType<typeof contractId>, terminal: "claimed" | "abandoned"): ContractState {
-  const delivered = deliveredState(contract);
-  return {
-    ...delivered,
-    terminal:
-      terminal === "claimed"
-        ? {
-            v: 1 as const,
-            kind: "claimed" as const,
-            contract,
-            entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAY"),
-            at: "2026-08-07T00:00:03Z",
-            data: { delivery: delivered.delivery!.entry },
-          }
-        : {
-            v: 1 as const,
-            kind: "abandoned" as const,
-            contract,
-            entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAY"),
-            at: "2026-08-07T00:00:03Z",
-            data: {},
-          },
-  };
-}
-
-test("decision accessor rejects a missing key, while explicit null is domain absence", () => {
-  assert.throws(
-    () => contractState(new Map(), id),
-    (error: unknown) =>
-      error instanceof Error &&
-      !(error instanceof TypeError) &&
-      error.message.includes("missing contract decision observation"),
-  );
-  assert.throws(
-    () =>
-      decideAmend({
-        input: {
-          contractId: id,
-          at: "2026-08-07T00:00:00Z",
-          edit: { source: terms(), preparation: { kind: "prepared", data: terms() } },
-        },
-        attempt: { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV")] },
-        observation: new Map([[dependency, null]]),
-      }),
-    (error: unknown) =>
-      error instanceof Error &&
-      !(error instanceof TypeError) &&
-      error.message.includes("missing contract decision observation"),
-  );
-
-  const observation = new Map<typeof id | typeof dependency, null>([
-    [id, null],
-    [dependency, null],
-  ]);
-  const amend = decideAmend({
-    input: {
-      contractId: id,
-      at: "2026-08-07T00:00:00Z",
-      edit: { source: terms(), preparation: { kind: "prepared", data: terms() } },
-    },
-    attempt: { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV")] },
+function amend(current: ContractState, observation: ReadonlyMap<ContractId, ContractState | null>, after: readonly ContractId[] = []) {
+  return decideAmend({
+    input: { contractId: current.id, at, edit: { source: current.terms, preparation: { kind: "prepared", data: terms(after) } } },
+    attempt,
     observation,
   });
-  assert.deepEqual(amend, { kind: "refused", refusal: { kind: "contract-missing" } });
+}
 
-  const bind = decideBind({
-    input: {
-      contractId: id,
-      at: "2026-08-07T00:00:00Z",
-      preparation: {
-        kind: "prepared",
-        data: {
-          coordinates: { start: snapshotId("start"), workspace: "worktree" },
-          terms: terms([dependency]),
-        },
-      },
-    },
-    attempt: { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV")] },
+test("decision observation rejects absent keys and mismatched identities, not explicit absence", () => {
+  const current = state(id, "bound");
+  const undeclared = new Map([[dependency, null]]);
+  const missingKey = (error: unknown) => error instanceof Error && !(error instanceof TypeError) && /missing contract decision observation/u.test(error.message);
+  assert.throws(() => contractState(undeclared, id), missingKey);
+  assert.throws(() => amend(current, undeclared), missingKey);
+  assert.throws(() => contractState(new Map([[id, state(dependency, "bound")]]), id),
+    (error: unknown) => error instanceof Error && !(error instanceof TypeError) && /disagrees with decision map/u.test(error.message));
+
+  const observation = new Map([[id, null], [dependency, null]]);
+  assert.deepEqual(amend(current, observation), { kind: "refused", refusal: { kind: "contract-missing" } });
+  assert.deepEqual(decideBind({
+    input: { contractId: id, at, preparation: { kind: "prepared", data: { coordinates, terms: terms([dependency]) } } },
+    attempt,
     observation,
-  });
-  assert.deepEqual(bind, { kind: "refused", refusal: { kind: "unknown-prerequisite" } });
+  }), { kind: "refused", refusal: { kind: "unknown-prerequisite" } });
 });
 
 test("placement projects every non-claimed prerequisite from its one observation", () => {
@@ -165,20 +69,17 @@ test("placement projects every non-claimed prerequisite from its one observation
   const abandoned = contractId("kei/abandoned-prerequisite");
   const claimed = contractId("kei/claimed-prerequisite");
   const missing = contractId("kei/missing-prerequisite");
-  const dependent = deliveredState(id, [active, abandoned, claimed, missing]);
-
   const decision = decidePlacement({
-    input: { contractId: id, at: "2026-08-07T00:00:04Z" },
-    attempt: { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAZ")] },
+    input: { contractId: id, at },
+    attempt,
     observation: new Map<ContractId, ContractState | null>([
-      [id, dependent],
-      [active, waitingState(active)],
-      [abandoned, terminalState(abandoned, "abandoned")],
-      [claimed, terminalState(claimed, "claimed")],
+      [id, state(id, "delivered", [active, abandoned, claimed, missing])],
+      [active, state(active, "bound")],
+      [abandoned, state(abandoned, "abandoned")],
+      [claimed, state(claimed, "claimed")],
       [missing, null],
     ]),
   });
-
   assert.deepEqual(decision, {
     kind: "refused",
     refusal: {
@@ -192,50 +93,13 @@ test("placement projects every non-claimed prerequisite from its one observation
   });
 });
 
-test("the decision map cannot carry a disagreeing state identity", () => {
-  const other = contractId("kei/other-observation");
-  const state = foldJournal(other, [
-    {
-      v: 1,
-      kind: "bind",
-      contract: other,
-      entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-      at: "2026-08-07T00:00:00Z",
-      data: {
-        coordinates: { start: snapshotId("start"), workspace: "worktree" },
-        terms: terms(),
-      },
-    },
-  ]);
-  assert.throws(
-    () => contractState(new Map([[id, state]]), id),
-    (error: unknown) =>
-      error instanceof Error && !(error instanceof TypeError) && error.message.includes("disagrees with decision map"),
-  );
-});
-
 test("amend refuses direct and transitive prerequisite cycles", () => {
   const a = contractId("kei/cycle-a");
   const b = contractId("kei/cycle-b");
   const c = contractId("kei/cycle-c");
-  const current = waitingState(a, [c]);
-  const attempt = { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAY")] };
-  const decide = (after: readonly ReturnType<typeof contractId>[]) =>
-    decideAmend({
-      input: {
-        contractId: a,
-        at: "2026-08-07T00:00:01Z",
-        edit: { source: current.terms, preparation: { kind: "prepared" as const, data: terms(after) } },
-      },
-      attempt,
-      observation: new Map([
-        [a, current],
-        [b, waitingState(b, [a])],
-        [c, waitingState(c)],
-      ]),
-    });
-
+  const current = state(a, "bound", [c]);
+  const observation = new Map([[a, current], [b, state(b, "bound", [a])], [c, state(c, "bound")]]);
   const refusal = { kind: "refused", refusal: { kind: "cyclic-prerequisite" } };
-  assert.deepEqual(decide([a]), refusal);
-  assert.deepEqual(decide([b]), refusal);
+  assert.deepEqual(amend(current, observation, [a]), refusal);
+  assert.deepEqual(amend(current, observation, [b]), refusal);
 });

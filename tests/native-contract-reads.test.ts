@@ -10,19 +10,11 @@ import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { publishDispatch } from "../src/dispatch/index.js";
 import { contractJournalPath } from "../src/git/identity.js";
-import {
-  GIT_REF,
-  readGitPaths,
-  repositoryAt,
-  updateGitTree,
-  updateRefsAtomically,
-  writeBlob,
-  writeStateCommit,
-} from "../src/git/repository.js";
+import { GIT_REF, repositoryAt } from "../src/git/repository.js";
 import { Keis, KeiyakuError, Repo } from "../src/index.js";
 import { type ContractHistory } from "../src/library/contract-types.js";
 import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
-import { withGitShim } from "./support/git.js";
+import { replacePrivateStateLeaf, withGitShim } from "./support/git.js";
 
 /** Address-bearing row labels: enough to prove order, stable addresses and enrichment placement. */
 function rowLabels(history: ContractHistory): readonly string[] {
@@ -157,20 +149,6 @@ test("Contract history numbers Verification testimony in its historical declarat
   assert.deepEqual(exact.event, row);
 });
 
-async function overwriteAuthority(path: string, changes: ReadonlyMap<string, string>): Promise<void> {
-  const git = await repositoryAt(path);
-  const snapshot = await readGitPaths(git, []);
-  const blobs = new Map(
-    await Promise.all([...changes].map(async ([key, bytes]) => [key, { oid: await writeBlob(git, bytes) }] as const)),
-  );
-  const tree = await updateGitTree(git, snapshot.tree, blobs);
-  const commit = await writeStateCommit({ repository: git, tree, parent: snapshot.commit });
-  assert.equal(
-    (await updateRefsAtomically(git, [{ ref: GIT_REF, newOid: commit, expectedOid: snapshot.commit }])).kind,
-    "published",
-  );
-}
-
 test("retired journal lines are ignored without rewriting them or blocking live appends", async () => {
   const raw = repositoryWithMain();
   const { kei, contractId } = accepted(await Keis.of(await Repo.at(raw.path)).bind({ terms: document(), target: null }));
@@ -184,7 +162,7 @@ test("retired journal lines are ignored without rewriting them or blocking live 
   const historical = readJournal()
     + retiredLine({ body: "Old body", seq: 2, title: "Second" }, "1") + "\n"
     + retiredLine({ brief: "Old brief", objective: "Old objective", seq: 1, title: "First" }, "2") + "\n";
-  await overwriteAuthority(raw.path, new Map([[path, historical]]));
+  await replacePrivateStateLeaf(await repositoryAt(raw.path), path, historical);
 
   const observed = present(await kei.state());
   assert.deepEqual({ ...observed, head: original.head }, original);
@@ -237,15 +215,9 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   );
 
   const badPath = dispatchPath(unrelated);
-  await overwriteAuthority(
-    raw.path,
-    new Map([
-      [
-        badPath,
-        `${JSON.stringify({ akuId: unrelated, contractId: "kei/unrelated", dispatchedAt: "2026-08-09T00:00:00.000Z" })}\n`,
-      ],
-    ]),
-  );
+  await replacePrivateStateLeaf(git, badPath, `${JSON.stringify({
+    akuId: unrelated, contractId: "kei/unrelated", dispatchedAt: "2026-08-09T00:00:00.000Z",
+  })}\n`);
   const history = await bound.kei.history();
   assert.deepEqual(rowLabels(history), rowLabels(enriched));
   assert.ok(history.kind === "contract");
@@ -262,7 +234,7 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   assert.ok(text.includes(`dispatched ${member}`));
   assert.match(text, /Dispatch history partial · 1 skipped · authority-corruption/u);
   assert.ok(text.includes(badPath));
-  await overwriteAuthority(raw.path, new Map([[contractJournalPath(bound.contractId), "not a journal\n"]]));
+  await replacePrivateStateLeaf(git, contractJournalPath(bound.contractId), "not a journal\n");
   for (const request of [undefined, { item: "1" }] as const) {
     await assert.rejects(bound.kei.history(request), (error: unknown) => {
       assert.ok(error instanceof KeiyakuError);

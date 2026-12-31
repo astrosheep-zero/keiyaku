@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Debts, Keis, Keiyaku, Repo, Settings, World, isKeiyakuError } from "../src/index.js";
 import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
+import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
+import { temporaryDirectory } from "./support/process.js";
 
 test("invocation reconciliation requires authority without creating a missing World", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "keiyaku-reconcile-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = temporaryDirectory(t, "keiyaku-reconcile-");
   const noAuthority = Keiyaku.for({ cwd: directory, environment: {} });
   await assert.rejects(noAuthority.reconcile(), (error) => isKeiyakuError(error, "no-git-world"));
   assert.equal(existsSync(join(directory, ".keiyaku")), false);
@@ -37,7 +37,7 @@ test("Akuma reconcile refuses globs, hook retry, and a Repo override before disc
   );
 });
 
-test("create hook receipts retain only completed commands from the current reconciliation", async () => {
+test("create hooks stop at the first failure and receipts only report completed commands in this invocation", async () => {
   const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);
   const terms = document().replace("src/**", "src/index.ts");
@@ -48,31 +48,51 @@ test("create hook receipts retain only completed commands from the current recon
   assert.equal("createHooks" in modelBind(plain), false);
 
   const blocker = join(repository.path, ".git", "block-hook");
-  const create = [
-    { name: "prepare", argv: [process.execPath, "-e", ""], timeoutMs: 10_000 },
-    {
-      name: "finish",
-      argv: [process.execPath, "-e", "if (require('node:fs').existsSync(process.argv[1])) process.exit(7)", blocker],
-      timeoutMs: 10_000,
-    },
-  ];
-  writeFileSync(join(repository.path, ".keiyaku", "settings.json"), JSON.stringify({ worktree: { create } }));
-  const settings = await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "isolated-home") });
-  const contracts = Keis.of(repo, { settings });
+  const trace = join(repository.path, ".git", "create-hooks");
+  const create = (failPrepare = false) => ["prepare", "finish"].map((name) => ({
+    name, timeoutMs: 10_000,
+    argv: [process.execPath, "-e", `
+      const fs = require('node:fs');
+      const [trace, blocker, name] = process.argv.slice(1);
+      fs.appendFileSync(trace, name + '\\n');
+      if (${failPrepare && name === "prepare"} || (fs.existsSync(blocker) && fs.readFileSync(blocker, 'utf8') === name)) {
+        console.error(name + ' failed');
+        process.exit(7);
+      }
+    `, trace, blocker, name],
+  }));
+  const withHooks = async (failPrepare = false) => {
+    writeFileSync(join(repository.path, ".keiyaku", "settings.json"), JSON.stringify({ worktree: { create: create(failPrepare) } }));
+    const settings = await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "isolated-home") });
+    return Keis.of(repo, { settings });
+  };
+  const failed = accepted(await (await withHooks(true)).bind({ terms }));
+  assert.ok(failed.worktreePath && existsSync(failed.worktreePath));
+  assert.equal(failed.worktreePath, await appointedWorktreePath(await cachedRepositoryAt(repository.path), failed.contractId));
+  const lag = failed.errors?.find((line) => line.includes("worktree-hook-failed"));
+  assert.ok(lag);
+  for (const evidence of ["create", failed.worktreePath, "prepare", "exit 7", "prepare failed"]) assert.ok(lag.includes(evidence), lag);
+  assert.equal(readFileSync(trace, "utf8"), "prepare\n");
+  const contracts = await withHooks();
+  const retried = await contracts.reconcile({ contract: failed.contractId, retryHooks: true });
+  assert.equal(retried.kind, "contract");
+  assert.equal(retried.errors, undefined);
+  assert.equal(readFileSync(trace, "utf8"), "prepare\nprepare\nfinish\n");
+
   const bound = accepted(await contracts.bind({ terms }));
   const { contractId, worktreePath } = bound;
   assert.ok(worktreePath);
   assert.deepEqual(bound.createHooks, ["prepare", "finish"]);
   assert.deepEqual(modelBind(bound).createHooks, bound.createHooks);
 
-  writeFileSync(blocker, "blocked");
+  writeFileSync(blocker, "finish");
   assert.deepEqual(await contracts.reconcile({ contract: contractId }), { kind: "contract", contractId });
   assert.deepEqual(await contracts.reconcile({}), { kind: "world" });
 
-  const retried = await contracts.reconcile({ contract: contractId, retryHooks: true });
-  assert.equal(retried.kind, "contract");
-  assert.deepEqual(retried.effects, [{ kind: "worktree-hooks", phase: "create", path: worktreePath, hooks: ["prepare"] }]);
-  assert.match(retried.errors?.[0] ?? "", /worktree-hook-failed: .*: create: finish: .*exit.*7/iu);
+  const partial = await contracts.reconcile({ contract: contractId, retryHooks: true });
+  assert.equal(partial.kind, "contract");
+  assert.deepEqual(partial.effects, [{ kind: "worktree-hooks", phase: "create", path: worktreePath, hooks: ["prepare"] }]);
+  assert.match(partial.errors?.[0] ?? "", /worktree-hook-failed: .*: create: finish: .*exit.*7/iu);
 });
 
 test("delivery from an appointed worktree reconciles accepted dependents after removing that worktree", async () => {

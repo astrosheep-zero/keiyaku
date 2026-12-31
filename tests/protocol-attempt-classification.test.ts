@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AttemptContext } from "../src/core/decide.js";
-import { entryUlid, journalEntry } from "../src/core/facts/types.js";
+import { journalEntry } from "../src/core/facts/types.js";
 import { gitObjectId } from "../src/git/identity.js";
 import { observeContractsAt } from "../src/git/observe.js";
 import type { GitRepository } from "../src/git/process.js";
@@ -14,11 +14,8 @@ import { bind, present, repositoryWithMain } from "./support/library-verbs.js";
 import { runBoundedAttempts, spentPreparation } from "../src/protocol/run.js";
 
 type Final = Readonly<{ kind: "accepted" }>;
-const contexts = (count: number): AttemptContext[] =>
-  Array.from({ length: count }, (_, index) => ({
-    entryUlids: [entryUlid(`01ARZ3NDEKTSV4RRFFQ69G5FA${index + 1}`)],
-  }));
-const prepared = async () => ({ kind: "prepared" as const, prepared: undefined });
+const contexts = (count: number): AttemptContext[] => Array.from({ length: count }, () => mintAttempt());
+const prepared = { kind: "prepared", prepared: undefined } as const;
 test("each spent premise consumes only its own fresh context", async () => {
   const budget = contexts(3);
   const preparedSeen: AttemptContext[] = [];
@@ -27,7 +24,7 @@ test("each spent premise consumes only its own fresh context", async () => {
     budget,
     async (context) => {
       preparedSeen.push(context);
-      return context === budget[0] ? spentPreparation : prepared();
+      return context === budget[0] ? spentPreparation : prepared;
     },
     async (_prepared, context) => {
       admittedSeen.push(context);
@@ -44,25 +41,21 @@ test("each spent premise consumes only its own fresh context", async () => {
 });
 
 test("spent preparation and identity collision have distinct budget terminals", async () => {
-  let spent = 0;
-  const exhausted = await runBoundedAttempts<undefined, Final, never>(
-    contexts(2),
-    async () => {
-      spent += 1;
-      return spentPreparation;
-    },
-    async () => assert.fail("a spent preparation never reaches admission"),
-  );
-  assert.deepEqual(exhausted, { kind: "exhausted" });
-  assert.equal(spent, 2);
-
-  let collisions = 0;
-  const collision = await runBoundedAttempts<undefined, Final, never>(contexts(2), prepared, async () => {
-    collisions += 1;
-    return { kind: "collision" };
-  });
-  assert.deepEqual(collision, { kind: "collision" });
-  assert.equal(collisions, 2, "a collision asks for a fresh attempt until the budget is spent");
+  for (const terminal of ["exhausted", "collision"] as const) {
+    const budget = contexts(2);
+    const preparedSeen: AttemptContext[] = [];
+    const admittedSeen: AttemptContext[] = [];
+    const result = await runBoundedAttempts<undefined, Final, never>(budget, async (context) => {
+      preparedSeen.push(context);
+      return terminal === "exhausted" ? spentPreparation : prepared;
+    }, async (_, context) => {
+      admittedSeen.push(context);
+      return { kind: "collision" };
+    });
+    assert.deepEqual(result, { kind: terminal });
+    assert.deepEqual(preparedSeen, budget);
+    assert.deepEqual(admittedSeen, terminal === "collision" ? budget : []);
+  }
 });
 
 test("a lost companion creation spends the offer, but rejection against stable absence does not", async () => {

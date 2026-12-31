@@ -1,6 +1,6 @@
 import { authorityCorruptionError } from "../src/core/facts/errors.js";
 import { isKeiyakuError } from "../src/errors.js";
-import { accepted, assertRefused, present } from "./support/library-verbs.js";
+import { accepted, assertRefused, bindProtocolFixture, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import test, { describe } from "node:test";
@@ -8,82 +8,17 @@ import { join } from "node:path";
 import { KeiyakuError, Keis, Repo } from "../src/index.js";
 import { SqliteTransactionLockError } from "../src/coordination/sqlite-transaction-lock.js";
 import { admit } from "../src/git/admission.js";
-import {
-  GIT_REF,
-  readBlob,
-  readGitPaths,
-  repositoryAt as productionRepositoryAt,
-  updateGitTree,
-  updateRefsAtomically,
-  writeBlob,
-  writeCommit,
-} from "../src/git/repository.js";
-import {
-  contractJournal,
-  observeContractsAt,
-} from "../src/git/observe.js";
+import { GIT_REF, readGitPaths } from "../src/git/repository.js";
+import { contractJournal, observeContractsAt } from "../src/git/observe.js";
 import { withGitDecodeChannel } from "../src/git/read-observation.js";
 import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
 import { contractJournalPath } from "../src/git/identity.js";
-import { bindOperation as rawBindOperation } from "../src/protocol/bind.js";
-import {
-  contractIdFromSegment,
-  documentKey,
-  entryUlid,
-  type ContractId,
-} from "../src/core/facts/types.js";
+import { entryUlid } from "../src/core/facts/types.js";
 import { decideAbandon } from "../src/core/verbs/abandon.js";
 import {
-  cachedRepoAt,
-  cachedRepositoryAt,
-  makeGitRepository,
-  observeContract,
-  protocolContractId,
-  snapshotGitRepository,
-  type TestGitRepository,
-  withGitShim,
-  withSqliteCloseFailure,
+  cachedRepoAt, cachedRepositoryAt as repositoryAt, observeContract, protocolContractId,
+  replacePrivateStateLeaf, withGitShim, withSqliteCloseFailure,
 } from "./support/git.js";
-
-const repositoryAt = cachedRepositoryAt;
-
-import { prepareVerificationDeclaration } from "../src/verification/declaration.js";
-
-let untitledBind = 0;
-
-function bindOperation(
-  input: Omit<Parameters<typeof rawBindOperation>[0], "channel" | "verification" | "contractId" | "targetSelection"> &
-    Readonly<{
-      title?: string;
-      contractId?: ContractId;
-      targetSelection?: Parameters<typeof rawBindOperation>[0]["targetSelection"];
-    }>,
-) {
-  const { title, contractId: id, targetSelection = { kind: "targetless" }, ...rest } = input;
-  return withGitDecodeChannel(input.scope, (channel) =>
-    rawBindOperation({
-      ...rest,
-      targetSelection,
-      channel,
-      contractId:
-        id ??
-        (title === undefined ? contractIdFromSegment(`protocol-bind-${untitledBind++}`) : protocolContractId(title)),
-      verification: prepareVerificationDeclaration(null),
-    }),
-  );
-}
-
-let repositoryWithHeadTemplate: TestGitRepository | undefined;
-
-function repositoryWithHead(): TestGitRepository {
-  if (repositoryWithHeadTemplate === undefined) {
-    repositoryWithHeadTemplate = makeGitRepository();
-    repositoryWithHeadTemplate.run(["config", "user.name", "Test User"]);
-    repositoryWithHeadTemplate.run(["config", "user.email", "test@example.com"]);
-    repositoryWithHeadTemplate.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  }
-  return snapshotGitRepository(repositoryWithHeadTemplate);
-}
 
 function contractBody(): string {
   return contractMarkdown("Targeted observation", {
@@ -93,29 +28,8 @@ function contractBody(): string {
   });
 }
 
-function terms(after: readonly ContractId[]) {
-  return {
-    document: { bytes: "# Targeted\n", key: documentKey("targeted") },
-    segments: [],
-    gates: [],
-    requirements: {},
-    after,
-  } as const;
-}
-
-async function boundObservedContract(repository: TestGitRepository) {
-  const bound = accepted(
-    await Keis.of(await cachedRepoAt(repository.path)).bind({
-      terms: contractBody(),
-    }),
-  );
-  const id = present(await bound.kei.state()).id;
-  const git = await repositoryAt(repository.path);
-  return { bound, id, git };
-}
-
 test("bind and Region amendments warn on broad declarations without blocking admission", async () => {
-  const contracts = Keis.of(await cachedRepoAt(repositoryWithHead().path));
+  const contracts = Keis.of(await cachedRepoAt(repositoryWithMain().path));
   const narrow = "src/akuma/providers/antigravity/**\ntests/example.test.ts";
   const broad = ["**", "*", "src/**", "./src/", "tests/", "*/**"].join("\n");
   const terms = contractBody().replace("src/**", narrow);
@@ -134,7 +48,7 @@ test("bind and Region amendments warn on broad declarations without blocking adm
 });
 
 test("bind and amend refuse a missing branch even when Git can resolve nearby names", async () => {
-  const repository = repositoryWithHead();
+  const repository = repositoryWithMain();
   repository.run(["branch", "release/next"]);
   repository.run(["tag", "refs/heads/release"]);
   const contracts = Keis.of(await cachedRepoAt(repository.path));
@@ -145,7 +59,7 @@ test("bind and amend refuse a missing branch even when Git can resolve nearby na
 });
 
 test("ordinary protocol bind preserves both admission and SQLite retirement failures", async () => {
-  const git = await repositoryAt(repositoryWithHead().path);
+  const git = await repositoryAt(repositoryWithMain().path);
   const lock = privateStatePublicationSeatPath(git);
   const primary = authorityCorruptionError("cannot decode bind companion", {
     cause: new SyntaxError("malformed companion bytes"),
@@ -154,11 +68,7 @@ test("ordinary protocol bind preserves both admission and SQLite retirement fail
   await withSqliteCloseFailure(
     (path) => (path === lock ? closeFailure : undefined),
     () => assert.rejects(
-      bindOperation({
-        scope: git,
-        terms: terms([]),
-        decorateOffer() { throw primary; },
-      }),
+      bindProtocolFixture(git, "Bind seat retirement", { decorateOffer() { throw primary; } }),
       (error: unknown) => {
         assert.ok(error instanceof KeiyakuError && error.category === primary.category);
         assert.equal(error.cause, primary);
@@ -173,8 +83,8 @@ test("ordinary protocol bind preserves both admission and SQLite retirement fail
 // Each concurrent case owns its repository, fault injector and cleanup.
 describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
   test("a failed Git CAS publishes neither its journal append nor its companion", async () => {
-    const repository = repositoryWithHead();
-    const { id, git } = await boundObservedContract(repository);
+    const git = await repositoryAt(repositoryWithMain().path);
+    const { state: { id } } = accepted(await bindProtocolFixture(git, "CAS loser"));
     const observation = await withGitDecodeChannel(git, (channel) =>
       observeContractsAt(git, channel, [id]),
     );
@@ -191,29 +101,8 @@ describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
     });
     assert.ok(decision.kind === "offer", 'expected decision.kind = "offer"');
 
-    const winnerBlob = await writeBlob(git, "winner\n");
-    const winnerTree = await updateGitTree(
-      git,
-      observation.epoch.tree,
-      new Map([["test/winner.txt", { oid: winnerBlob }]]),
-    );
-    const winnerCommit = await writeCommit({
-      repository: git,
-      tree: winnerTree,
-      parent: observation.epoch.commit,
-    });
-    assert.equal(
-      (
-        await updateRefsAtomically(git, [
-          {
-            ref: GIT_REF,
-            newOid: winnerCommit,
-            expectedOid: observation.epoch.commit,
-          },
-        ])
-      ).kind,
-      "published",
-    );
+    // Publish after observation but before attempting the stale offer.
+    await replacePrivateStateLeaf(git, "test/winner.txt", "winner\n");
 
     const result = await admit(
       git,
@@ -232,13 +121,15 @@ describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
   });
 
   test("bind's atomic target assertion spends its preparation and the fresh attempt admits the new target", async () => {
-    const repository = repositoryWithHead();
+    const repository = repositoryWithMain();
     repository.run(["branch", "release"]);
     const git = await repositoryAt(repository.path);
     const predecessor = repository.run(["rev-parse", "refs/heads/release"]).trim();
     const tree = repository.run(["rev-parse", `${predecessor}^{tree}`]).trim();
     const moved = repository.run(["commit-tree", tree, "-p", predecessor, "-m", "move target"]).trim();
     const marker = join(repository.path, "bind-target-observation.marker");
+    const title = "Moving target";
+    const selection = { targetSelection: { kind: "explicit", target: "refs/heads/release" } } as const;
     const bound = await withGitShim(
       [
         'if [ "$1 $2" = "update-ref --stdin" ] && [ ! -e "$KEIYAKU_BIND_MARKER" ]; then',
@@ -252,50 +143,24 @@ describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
         KEIYAKU_MOVED_TARGET: moved,
         KEIYAKU_OLD_TARGET: predecessor,
       },
-      async (gitPath) =>
-        bindOperation({
-          scope: await productionRepositoryAt(repository.path, gitPath),
-          title: "Moving target",
-          terms: terms([]),
-          targetSelection: { kind: "explicit", target: "refs/heads/release" },
-        }),
+      async (gitPath) => bindProtocolFixture(await repositoryAt(repository.path, gitPath), title, selection),
     );
 
-    const id = protocolContractId("Moving target");
-    assert.ok(bound.kind === "accepted", 'expected bound.kind = "accepted"');
-    assert.equal(bound.state.id, id);
+    const id = protocolContractId(title);
+    assert.equal(accepted(bound).state.id, id);
     assert.equal((await observeContract(git, id)).state?.coordinates.start, moved);
-    const repeated = await bindOperation({ scope: git, contractId: id, terms: terms([]),
-      targetSelection: { kind: "explicit", target: "refs/heads/release" } });
+    const repeated = await bindProtocolFixture(git, title, selection);
     assert.deepEqual(repeated, { kind: "refused", refusal: { kind: "contract-exists" } });
   });
 
   test("public reconcile and admission observation retain canonical journal validation", async () => {
-    const repository = repositoryWithHead();
+    const repository = repositoryWithMain();
     const repo = await Repo.at(repository.path);
-    const { id, git } = await boundObservedContract(repository);
-    const snapshot = await readGitPaths(git, [contractJournalPath(id)]);
+    const git = await repositoryAt(repository.path);
+    const { state: { id } } = accepted(await bindProtocolFixture(git, "Canonical journal"));
     const path = contractJournalPath(id);
-    const journal = snapshot.paths.get(path);
-    if (journal === undefined) throw new Error("bound journal was not observed");
-    const noncanonical = await writeBlob(
-      git,
-      Buffer.concat([(await readBlob(git, journal.oid)).subarray(0, -1), Buffer.from(" \n")]),
-    );
-    const tree = await updateGitTree(git, snapshot.tree, new Map([[path, { oid: noncanonical }]]));
-    const commit = await writeCommit({ repository: git, tree, parent: snapshot.commit });
-    assert.equal(
-      (
-        await updateRefsAtomically(git, [
-          {
-            ref: GIT_REF,
-            newOid: commit,
-            expectedOid: snapshot.commit,
-          },
-        ])
-      ).kind,
-      "published",
-    );
+    const journal = repository.run(["show", `${GIT_REF}:${path}`]);
+    await replacePrivateStateLeaf(git, path, `${journal.slice(0, -1)} \n`);
 
     await assert.rejects(
       () => withGitDecodeChannel(git, (channel) => observeContractsAt(git, channel, [id])),

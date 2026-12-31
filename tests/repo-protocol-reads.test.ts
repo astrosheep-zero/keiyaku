@@ -1,64 +1,22 @@
-import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { appointManagedWorktrees, readPlaceRegister } from "../src/workspace-place.js";
-import { appointedWorktreePath, waitForFile, withGitShim, type TestGitRepository } from "./support/git.js";
+import { appointedWorktreePath, protocolContractId, replacePrivateStateLeaf, waitForFile, withGitShim, type TestGitRepository } from "./support/git.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
-import { repositoryWithMain } from "./support/library-verbs.js";
-import {
-  GIT_FORMAT_PATH,
-  GIT_REF,
-  readBlob,
-  readGitPaths,
-  repositoryAt,
-  updateGitTree,
-  writeBlob,
-  writeCommit,
-} from "../src/git/repository.js";
+import { accepted, bindProtocolFixture, repositoryWithMain } from "./support/library-verbs.js";
+import { GIT_FORMAT_PATH, GIT_REF, repositoryAt, writeBlob } from "../src/git/repository.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
 import { readContractCount, readContractMembership } from "../src/protocol/read/status.js";
 import { Keis, KeiyakuError, Repo, Kanshi } from "../src/index.js";
-import { decodeContractDocument } from "../src/document/decode.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
-import { contractJournalPath, contractJournalPaths, contractLocator } from "../src/git/identity.js";
-import { prepareVerificationDeclaration } from "../src/verification/declaration.js";
-import { bindOperation } from "../src/protocol/bind.js";
-import { type ContractId } from "../src/core/facts/types.js";
+import { contractJournalPath, contractLocator } from "../src/git/identity.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { renderContractCatalogue } from "../src/cli/render/catalog.js";
-import { protocolContractId } from "./support/git.js";
 
-function terms(title: string, after: readonly ContractId[] = []) {
-  const document = decodeContractDocument(
-    contractMarkdown(title, {
-      Intent: "Expose one pinned scope and snapshot-backed status as plain data.",
-      Design: "The protocol owns git observation and effects.",
-      Region: "```\nsrc/**\n```",
-    }),
-  );
-  return { document: document.document, segments: document.segments, gates: [], requirements: {}, after };
-}
-
-async function bind(
-  repository: TestGitRepository,
-  title: string,
-  after: readonly ContractId[] = [],
-): Promise<ContractId> {
-  const scope = await repositoryAt(repository.path);
-  const result = await withGitDecodeChannel(scope, (channel) =>
-    bindOperation({
-      scope,
-      channel,
-      contractId: protocolContractId(title),
-      terms: terms(title, after),
-      targetSelection: { kind: "targetless" },
-      verification: prepareVerificationDeclaration(null),
-    }),
-  );
-  assert.ok(result.kind === "accepted", 'expected result.kind = "accepted"');
-  return result.state.id;
+async function bind(repository: TestGitRepository, title: string) {
+  return accepted(await bindProtocolFixture(await repositoryAt(repository.path), title)).state.id;
 }
 
 test("readable Contract catalogue skips one malformed journal while exact authority stays strict", async () => {
@@ -73,23 +31,10 @@ test("readable Contract catalogue skips one malformed journal while exact author
 
   const git = await repositoryAt(repository.path);
   const path = contractJournalPath(malformed);
-  const before = await readGitPaths(git, [path]);
-  const journal = before.paths.get(path);
-  if (journal?.type !== "blob") throw new Error(`missing active journal for ${malformed}`);
-  const bytes = `${(await readBlob(git, journal.oid))
-    .toString("utf8")
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => {
-      const entry = JSON.parse(line) as { kind: string; data: { terms?: { requirements?: unknown } } };
-      if (entry.kind === "bind") delete entry.data.terms!.requirements;
-      return JSON.stringify(entry);
-    })
-    .join("\n")}\n`;
-  const oid = await writeBlob(git, bytes);
-  const tree = await updateGitTree(git, before.tree, new Map([[path, { oid }]]));
-  const commit = await writeCommit({ repository: git, tree, parent: before.commit });
-  repository.run(["update-ref", GIT_REF, commit, before.commit!]);
+  const bindEntry = JSON.parse(repository.run(["show", `${GIT_REF}:${path}`]));
+  assert.equal(bindEntry.kind, "bind");
+  delete bindEntry.data.terms.requirements;
+  await replacePrivateStateLeaf(git, path, `${JSON.stringify(bindEntry)}\n`);
 
   const catalogue = await contracts.list();
   assert.deepEqual(new Set(catalogue.rows?.map((row) => row.id)), new Set([healthy, laterHealthy]));
@@ -100,14 +45,7 @@ test("readable Contract catalogue skips one malformed journal while exact author
   assert.equal(bounded.more, true);
   assert.equal(bounded.skipped, 1);
 
-  const twinPath = contractJournalPath(laterHealthy, "terminal");
-  const twinTree = await updateGitTree(
-    git,
-    tree,
-    new Map([[twinPath, { oid: await writeBlob(git, "corrupt twin\n") }]]),
-  );
-  const twinCommit = await writeCommit({ repository: git, tree: twinTree, parent: commit });
-  repository.run(["update-ref", GIT_REF, twinCommit, commit]);
+  await replacePrivateStateLeaf(git, contractJournalPath(laterHealthy, "terminal"), "corrupt twin\n");
   const twinned = await contracts.list();
   assert.deepEqual(
     twinned.rows?.map((row) => row.id),
@@ -149,16 +87,7 @@ test("counts and selection observe only their membership authority", async () =>
   const cwd = await appointedWorktreePath(scope, good);
   mkdirSync(cwd, { recursive: true });
   const badPath = contractJournalPath(bad);
-  const publish = async (path: string, bytes: string) => {
-    const before = await readGitPaths(scope, [path]);
-    const oid = await writeBlob(scope, bytes);
-    const tree = await updateGitTree(scope, before.tree, new Map([[path, { oid }]]));
-    const commit = await writeCommit({ repository: scope, tree, parent: before.commit });
-    repository.run(["update-ref", GIT_REF, commit, before.commit!]);
-  };
-  const original = await readGitPaths(scope, [badPath]);
-  const journal = original.paths.get(badPath)!;
-  const entries = decodeJournal((await readBlob(scope, journal.oid)).toString("utf8"));
+  const entries = decodeJournal(repository.run(["show", `${GIT_REF}:${badPath}`]));
   const brokenTarget = entries.map((entry) =>
     entry.kind === "bind"
       ? {
@@ -167,7 +96,7 @@ test("counts and selection observe only their membership authority", async () =>
         }
       : entry,
   );
-  await publish(badPath, brokenTarget.map(encodeEntry).join(""));
+  await replacePrivateStateLeaf(scope, badPath, brokenTarget.map(encodeEntry).join(""));
   await assert.rejects(library.kei(bad).observe(), /invalid Git ref/u);
   assert.equal((await Kanshi.of({ world: null, repo }).counts()).contracts, 2);
   assert.deepEqual(await library.resolve({ selector: good }), { kind: "resolved", id: good });
@@ -198,11 +127,11 @@ test("counts and selection observe only their membership authority", async () =>
       assert.deepEqual(reads, [goodBlob]);
     }),
   );
-  await publish(badPath, "corrupt journal\n");
+  await replacePrivateStateLeaf(scope, badPath, "corrupt journal\n");
   assert.equal((await Kanshi.of({ world: null, repo }).counts()).contracts, 2);
   assert.deepEqual(await library.resolve({ selector: good }), { kind: "resolved", id: good });
   await assert.rejects(library.resolve({ cwd }));
-  await publish(GIT_FORMAT_PATH, "corrupt membership format\n");
+  await replacePrivateStateLeaf(scope, GIT_FORMAT_PATH, "corrupt membership format\n");
   const { contracts: count } = await Kanshi.of({ world: null, repo }).counts();
   assert.ok(typeof count !== "number" && count.kind === "failed");
 });
@@ -229,11 +158,7 @@ test("world reconcile distinguishes empty from failed discovery and starts no re
   );
   assert.equal(unavailable.kind, "world-observation-failed");
   assert.match(unavailable.diagnostic, /discovery read unavailable/u);
-  const before = await readGitPaths(git, contractJournalPaths(second));
-  const corrupt = await writeBlob(git, "corrupt later journal\n");
-  const tree = await updateGitTree(git, before.tree, new Map([[contractJournalPath(second), { oid: corrupt }]]));
-  const commit = await writeCommit({ repository: git, tree, parent: before.commit });
-  repository.run(["update-ref", GIT_REF, commit, before.commit!]);
+  await replacePrivateStateLeaf(git, contractJournalPath(second), "corrupt later journal\n");
   await assert.rejects(contracts.reconcile({}), { category: "authority-corruption" });
   assert.equal((await readPlaceRegister(git)).has(first), false);
   assert.equal(existsSync(join(repository.path, ".keiyaku", "wt")), false);

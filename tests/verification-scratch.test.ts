@@ -1,55 +1,22 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { Keis, Repo } from "../src/index.js";
-import { contractId, snapshotId } from "../src/core/facts/types.js";
+import { snapshotId } from "../src/core/facts/types.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { materializeScratchCandidate, removeCollectableScratchWorktrees } from "../src/git/scratch.js";
 import { projectSettings } from "../src/settings.js";
 import { executeVerification } from "../src/verification/execution.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
-import { appointedWorktreePath } from "./support/git.js";
+import { waitForFile } from "./support/git.js";
 
 const SELECTED = { index: 1, total: 1, requirement: "fixture" } as const;
 
 function ownershipLockFor(scratch: string): string {
   return join(realpathSync(tmpdir()), `.${basename(scratch)}.owner.sqlite`);
 }
-
-test("destroy and disposal exceptions preserve a completed declaration verdict", async () => {
-  const raw = repositoryWithMain();
-  const cwd = raw.path;
-  mkdirSync(join(cwd, ".keiyaku"), { recursive: true });
-  writeFileSync(join(cwd, ".keiyaku", "settings.json"), JSON.stringify({
-    worktree: { destroy: [{ name: "broken", argv: ["bash", "\0"], timeoutMs: 1000 }] },
-  }));
-  const finished: (string | undefined)[] = [];
-  const result = await executeVerification({
-    ...SELECTED,
-    repository: await repositoryAt(cwd),
-    candidate: snapshotId(raw.run(["rev-parse", "HEAD"]).trim()),
-    contractId: contractId("kei/cleanup"),
-    declaration: { executor: "bash", script: "exit 0" },
-    materializeScratchCandidate: async () => ({
-      cwd,
-      async dispose() { throw new Error("disposal failed without a custody observation"); },
-    }),
-    projectSettings,
-    observe(event) {
-      if (event.kind === "phase" && event.phase === "cleanup" && event.state === "finished" && event.name === undefined)
-        finished.push(event.outcome);
-    },
-  });
-  assert.deepEqual(result.outcome, { kind: "terminal", verdict: "satisfied" });
-  assert.equal(result.cleanup?.name, "broken");
-  assert.match(result.cleanup?.diagnostic ?? "", /null bytes/u);
-  assert.match(result.leak?.diagnostic ?? "", /disposal failed without a custody observation/u);
-  assert.equal(result.leak?.path, undefined);
-  assert.deepEqual(finished, ["failed"]);
-});
 
 test("post-checkout cancellation physically retires the scratch and its custody", async () => {
   const raw = repositoryWithMain();
@@ -63,7 +30,9 @@ test("post-checkout cancellation physically retires the scratch and its custody"
       gates: ["verified", "reviewed"],
     }),
   );
-  const source = await appointedWorktreePath(await repositoryAt(raw.path), present(await bound.kei.state()).id);
+  const source = bound.worktreePath;
+  assert.ok(source);
+  const repository = await repositoryAt(raw.path);
   writeFileSync(
     hook,
     [
@@ -80,9 +49,9 @@ test("post-checkout cancellation physically retires the scratch and its custody"
   );
   const controller = new AbortController();
   const pending = executeVerification({
-    repository: { ...(await repositoryAt(raw.path)), signal: controller.signal },
+    repository: { ...repository, signal: controller.signal },
     candidate: snapshotId(raw.run(["-C", source, "rev-parse", "HEAD"]).trim()),
-    contractId: present(await bound.kei.state()).id,
+    contractId: bound.contractId,
     ...SELECTED,
     declaration: { executor: "bash", script: declarationCommand },
     materializeScratchCandidate,
@@ -90,11 +59,7 @@ test("post-checkout cancellation physically retires the scratch and its custody"
     signal: controller.signal,
   });
   try {
-    const deadline = AbortSignal.timeout(10_000);
-    while (!existsSync(marker)) {
-      deadline.throwIfAborted();
-      await setTimeout(10);
-    }
+    await waitForFile(marker, 10_000);
     const scratch = readFileSync(marker, "utf8");
     // The hook is still running: add has registered and populated the worktree before it throws.
     assert.equal(existsSync(join(scratch, ".git")), true);
@@ -117,7 +82,7 @@ test("post-checkout cancellation physically retires the scratch and its custody"
     if (existsSync(marker)) {
       const scratch = readFileSync(marker, "utf8");
       if (existsSync(scratch)) {
-        const removals = await removeCollectableScratchWorktrees(await repositoryAt(raw.path), new Set([scratch]));
+        const removals = await removeCollectableScratchWorktrees(repository, new Set([scratch]));
         assert.equal(removals[0]?.retained, false);
       }
     }

@@ -43,7 +43,7 @@ test("change identity streams a large binary patch without retaining the patch i
   }
 });
 
-test("a Git pipe rejects either failed command even if its sink emits an identity", async (t) => {
+test("Git pipe failure and cancellation retire commands without accepting invalid identities", async (t) => {
   const repository = repositoryWithCommit();
   t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   const git = { ...(await repositoryAt(repository.path)), gitPath: process.execPath };
@@ -80,21 +80,17 @@ test("a Git pipe rejects either failed command even if its sink emits an identit
   );
   const pid = Number(readFileSync(pidFile, "utf8"));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-});
 
-test("cancelling a Git pipe retires both live commands before rejection", async (t) => {
-  const repository = repositoryWithCommit();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
   const controller = new AbortController();
-  const git = { ...(await repositoryAt(repository.path)), gitPath: process.execPath, signal: controller.signal };
-  const files = [join(repository.path, "source-pid"), join(repository.path, "sink-pid")];
+  const cancellableGit = { ...git, signal: controller.signal };
+  const files = ["cancellable-source-pid", "cancellable-sink-pid"].map((name) => join(repository.path, name));
   const args = files.map((path) => [
     "-e",
     `const fs = require('node:fs'); const path = ${JSON.stringify(path)};
      fs.writeFileSync(path + '.pending', String(process.pid));
      fs.renameSync(path + '.pending', path); setInterval(() => {}, 1000)`,
   ]);
-  const pending = runGitPipe(git, args[0]!, args[1]!);
+  const pending = runGitPipe(cancellableGit, args[0]!, args[1]!);
   void pending.catch(() => undefined);
   let pids: number[] = [];
   try {

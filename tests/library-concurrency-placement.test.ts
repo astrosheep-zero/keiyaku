@@ -1,175 +1,94 @@
-import { bind, present, repositoryWithMain } from "./support/library-verbs.js";
-import { deferred as promiseBarrier } from "./support/process.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import test from "node:test";
+import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
+import type { ContractId, ContractTerms } from "../src/core/facts/types.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
-import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
 import { cachedRepositoryAt } from "./support/git.js";
+import { bind, present, repositoryWithMain } from "./support/library-verbs.js";
+import { deferred } from "./support/process.js";
+
+const childScript = String.raw`
+  import { amendOperation } from ${JSON.stringify(import.meta.resolve("../src/protocol/amend.js"))};
+  import { withGitDecodeChannel } from ${JSON.stringify(import.meta.resolve("../src/git/read-observation.js"))};
+  import { repositoryAt } from ${JSON.stringify(import.meta.resolve("../src/git/repository.js"))};
+  import { privateStatePublicationSeatPath } from ${JSON.stringify(import.meta.resolve("../src/git/private-state-seat.js"))};
+  import { tryAcquireSqliteTransactionLock } from ${JSON.stringify(import.meta.resolve("../src/coordination/sqlite-transaction-lock.js"))};
+  import { prepareAmendDocument } from ${JSON.stringify(import.meta.resolve("../src/document/amend.js"))};
+  import { decodeContractDocument } from ${JSON.stringify(import.meta.resolve("../src/document/decode.js"))};
+  import { contractTerms, documentDerivation } from ${JSON.stringify(import.meta.resolve("../src/library/input.js"))};
+  const [repository, contractId, sourceJson, old, replacement] = process.argv.slice(1);
+  const source = JSON.parse(sourceJson);
+  const scope = {
+    ...(await repositoryAt(repository)),
+    onPrivateStateSeatContention: () => console.log('contended'),
+  };
+  const probe = await tryAcquireSqliteTransactionLock({ path: privateStatePublicationSeatPath(scope), mode: 'immediate' });
+  if (probe !== null) {
+    probe.close();
+    throw new Error('shared seat was not held');
+  }
+  const { document } = prepareAmendDocument([{ old, new: replacement }])(decodeContractDocument(source.document.bytes));
+  const terms = contractTerms(document, source.gates, source.after);
+  console.log('ready:' + source.document.key);
+  const outcome = await withGitDecodeChannel(scope, (channel) => amendOperation({
+    scope, channel, contractId, source,
+    deriveAmendment: () => ({ terms, verification: documentDerivation(document).verification }),
+  }));
+  console.log(outcome.kind === 'accepted' ? 'accepted' : outcome.kind === 'refused' ? outcome.refusal.kind : outcome.reason.kind);
+`;
 
 function crossProcessAmend(
-  input: Readonly<{
-    repository: string;
-    contractId: string;
-    edits: readonly { old: string; new: string }[];
-    source?: unknown;
-    waitForRelease?: boolean;
-  }>,
+  repository: string, id: ContractId, source: ContractTerms, old: string, replacement: string, signal: AbortSignal,
 ) {
-  const source = [
-    "const { Keis, Repo } = await import(process.env.KEIYAKU_MODULE);",
-    "const { repositoryAt } = await import(process.env.KEIYAKU_REPOSITORY_MODULE);",
-    "const { privateStatePublicationSeatPath } = await import(process.env.KEIYAKU_SEAT_MODULE);",
-    "const { tryAcquireSqliteTransactionLock } = await import(process.env.KEIYAKU_LOCK_MODULE);",
-    "const { amendOperation } = await import(process.env.KEIYAKU_AMEND_MODULE);",
-    "const { withGitDecodeChannel } = await import(process.env.KEIYAKU_CHANNEL_MODULE);",
-    "const { prepareAmendDocument } = await import(process.env.KEIYAKU_BODY_AMEND_MODULE);",
-    "const { decodeContractDocument } = await import(process.env.KEIYAKU_BODY_DECODE_MODULE);",
-    "const { contractTerms, documentDerivation } = await import(process.env.KEIYAKU_INPUT_MODULE);",
-    "const capability = { ...(await repositoryAt(process.env.KEIYAKU_REPOSITORY)), onPrivateStateSeatContention: () => process.stdout.write('contended\\n') };",
-    "const probe = await tryAcquireSqliteTransactionLock({ path: privateStatePublicationSeatPath(capability), mode: 'immediate' });",
-    "if (probe !== null) { probe.close(); throw new Error('shared seat was not held'); }",
-    "const contractId = process.env.KEIYAKU_CONTRACT;",
-    "const sourceTerms = process.env.KEIYAKU_SOURCE === undefined ? undefined : JSON.parse(process.env.KEIYAKU_SOURCE);",
-    "const intent = sourceTerms === undefined ? undefined : (() => {",
-    "  const amended = prepareAmendDocument(JSON.parse(process.env.KEIYAKU_EDITS))(decodeContractDocument(sourceTerms.document.bytes));",
-    "  const document = amended.document;",
-    "  const terms = contractTerms(document, sourceTerms.gates, sourceTerms.after);",
-    "  return { source: sourceTerms, deriveAmendment: () => ({ terms, verification: documentDerivation(document).verification }) };",
-    "})();",
-    "process.stdout.write(`ready${intent === undefined ? '' : `:${intent.source.document.key}`}\\n`);",
-    "if (process.env.KEIYAKU_WAIT_FOR_RELEASE === '1') await new Promise((resolve) => process.stdin.once('data', resolve));",
-    "try {",
-    "  if (intent === undefined) {",
-    "    const contract = await Keis.of(await Repo.at(process.env.KEIYAKU_REPOSITORY)).kei(contractId);",
-    "    await contract.amend({ edits: JSON.parse(process.env.KEIYAKU_EDITS) });",
-    "    process.stdout.write('accepted\\n');",
-    "  } else {",
-    "    const outcome = await withGitDecodeChannel(capability, (channel) => amendOperation({ scope: capability, channel, contractId, ...intent }));",
-    "    process.stdout.write(outcome.kind === 'accepted' ? 'accepted\\n' : `failed:${outcome.kind === 'refused' ? outcome.refusal.kind : outcome.reason.kind}\\n`);",
-    "  }",
-    "} catch (error) { process.stdout.write(`failed:${error.reason?.kind ?? error.refusal?.kind ?? error.name}\\n`); }",
-  ].join("\n");
-  const child = spawn(
-    process.execPath,
-    [...(import.meta.url.endsWith(".js") ? [] : ["--import", import.meta.resolve("tsx")]), "--input-type=module", "-e", source],
-    {
-      env: {
-        ...process.env,
-        KEIYAKU_MODULE: new URL("../src/index.js", import.meta.url).href,
-        KEIYAKU_REPOSITORY_MODULE: new URL("../src/git/repository.js", import.meta.url).href,
-        KEIYAKU_SEAT_MODULE: new URL("../src/git/private-state-seat.js", import.meta.url).href,
-        KEIYAKU_LOCK_MODULE: new URL("../src/coordination/sqlite-transaction-lock.js", import.meta.url).href,
-        KEIYAKU_AMEND_MODULE: new URL("../src/protocol/amend.js", import.meta.url).href,
-        KEIYAKU_CHANNEL_MODULE: new URL("../src/git/read-observation.js", import.meta.url).href,
-        KEIYAKU_BODY_AMEND_MODULE: new URL("../src/document/amend.js", import.meta.url).href,
-        KEIYAKU_BODY_DECODE_MODULE: new URL("../src/document/decode.js", import.meta.url).href,
-        KEIYAKU_INPUT_MODULE: new URL("../src/library/input.js", import.meta.url).href,
-        KEIYAKU_REPOSITORY: input.repository,
-        KEIYAKU_CONTRACT: input.contractId,
-        KEIYAKU_EDITS: JSON.stringify(input.edits),
-        KEIYAKU_WAIT_FOR_RELEASE: input.waitForRelease === true ? "1" : "0",
-        ...(input.source === undefined ? {} : { KEIYAKU_SOURCE: JSON.stringify(input.source) }),
-      },
-      stdio: [input.waitForRelease === true ? "pipe" : "ignore", "pipe", "pipe"],
-    },
-  );
-  if (child.stdout === null || child.stderr === null) throw new Error("cross-process amend is missing output streams");
-  const stdout = child.stdout;
-  const stderr = child.stderr;
-  const { promise: ready, resolve: resolveReady, reject: rejectReady } = promiseBarrier<string>();
-  const { promise: contended, resolve: resolveContended } = promiseBarrier<void>();
-  const { promise: completed, resolve: resolveCompleted, reject: rejectCompleted } = promiseBarrier<string>();
+  const loader = import.meta.url.endsWith(".js") ? [] : ["--import", import.meta.resolve("tsx")];
+  const child = spawn(process.execPath, [
+    ...loader, "--input-type=module", "-e", childScript, "--", repository, id, JSON.stringify(source), old, replacement,
+  ], { signal, stdio: ["ignore", "pipe", "pipe"] });
+  const contended = deferred<string>();
+  const completed = deferred<string>();
   let diagnostic = "";
-  let output = "";
-  let lines = "";
-  let becameReady = false;
-  let becameContended = false;
-  stdout.on("data", (bytes) => {
-    const text = bytes.toString("utf8");
-    output += text;
-    lines += text;
-    for (;;) {
-      const newline = lines.indexOf("\n");
-      if (newline < 0) break;
-      const line = lines.slice(0, newline);
-      lines = lines.slice(newline + 1);
-      const match = /^ready(?::(.+))?$/.exec(line);
-      if (match !== null && !becameReady) {
-        becameReady = true;
-        resolveReady(match[1] ?? "");
-      }
-      if (line === "contended" && !becameContended) {
-        becameContended = true;
-        resolveContended();
-      }
-    }
+  let key = "";
+  let verdict = "";
+  child.stderr.setEncoding("utf8").on("data", (text: string) => { diagnostic += text; });
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    if (line.startsWith("ready:")) key = line.slice("ready:".length);
+    else if (line === "contended") contended.resolve(key);
+    else verdict = line;
   });
-  stderr.on("data", (bytes) => {
-    diagnostic += bytes.toString("utf8");
+  child.once("error", completed.reject);
+  child.once("close", (code) => {
+    if (code === 0) completed.resolve(verdict);
+    else completed.reject(new Error(`cross-process amend exited ${code}: ${diagnostic}`));
   });
-  child.once("error", (error) => {
-    rejectReady(error);
-    rejectCompleted(error);
-  });
-  child.once("exit", (code) => {
-    if (!becameReady) rejectReady(new Error("child did not become ready"));
-    code === 0
-      ? resolveCompleted(output)
-      : rejectCompleted(new Error(`cross-process amend exited ${code}: ${diagnostic}`));
-  });
-  let released = false;
-  return {
-    ready,
-    contended,
-    completed,
-    release: () => {
-      if (released) return;
-      released = true;
-      if (child.stdin === null) throw new Error("child does not have a release barrier");
-      child.stdin.end("release\n");
-    },
-  };
+  return { contended: contended.promise, completed: completed.promise };
 }
 
-test("same-Contract cross-process amends refuse the retired source after a fresh attempt", async () => {
+test("same-Contract cross-process amends refuse the retired source after a fresh attempt", async ({ signal }) => {
   const repository = repositoryWithMain();
   const contract = await bind(repository);
-  const source = present(await contract.state()).terms;
+  const { id, terms } = present(await contract.state());
   const capability = await cachedRepositoryAt(repository.path);
-  const held = await acquireSqliteTransactionLock({
-    path: privateStatePublicationSeatPath(capability),
-    mode: "immediate",
-  });
+  const held = await acquireSqliteTransactionLock({ path: privateStatePublicationSeatPath(capability), mode: "immediate" });
   const workers = [
-    crossProcessAmend({
-      repository: repository.path,
-      contractId: present(await contract.state()).id,
-      edits: [{ old: "Exercise the public domain objects.", new: "first source terms" }],
-      source,
-    }),
-    crossProcessAmend({
-      repository: repository.path,
-      contractId: present(await contract.state()).id,
-      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "second source terms" }],
-      source,
-    }),
+    crossProcessAmend(repository.path, id, terms, "Exercise the public domain objects.", "first source terms", signal),
+    crossProcessAmend(repository.path, id, terms, "Keep the CLI from owning a second lifecycle.", "second source terms", signal),
   ];
+  const outcomes = Promise.all(workers.map(({ completed }) => completed));
   try {
-    assert.deepEqual(await Promise.all(workers.map(({ ready }) => ready)), [source.document.key, source.document.key]);
-    await Promise.race([
-      Promise.all(workers.map(({ contended }) => contended)),
-      Promise.all(workers.map(({ completed }) => completed)).then(() => {
-        throw new Error("cross-process amends completed without private-state seat contention");
-      }),
-    ]);
+    const sourceKeys = await Promise.all(workers.map(({ contended, completed }) => Promise.race([
+      contended,
+      completed.then(() => assert.fail("child completed without private-state seat contention")),
+    ])));
+    assert.deepEqual(sourceKeys, [terms.document.key, terms.document.key]);
   } finally {
     held.close();
+    await outcomes.catch(() => undefined);
   }
-  const outcomes = await Promise.all(workers.map(({ completed }) => completed));
-  assert.equal(outcomes.filter((outcome) => outcome.includes("accepted")).length, 1);
-  assert.equal(outcomes.filter((outcome) => outcome.includes("failed:terms-moved")).length, 1);
+  const [first, second] = await outcomes;
+  assert.deepEqual([first, second].sort(), ["accepted", "terms-moved"]);
   const body = decodeContractDocument(present(await contract.state()).terms.document.bytes);
-  assert.ok(body.intent.includes("first source terms") || body.intent.includes("second source terms"));
+  assert.ok(body.intent.includes(first === "accepted" ? "first source terms" : "second source terms"));
 });
