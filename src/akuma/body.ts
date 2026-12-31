@@ -17,7 +17,7 @@ import {
   readHasPendingTell,
   readLatestBody,
   readPause,
-  readHeartSoul,
+  readSoul,
   readOpenBoundTurns,
   readTellAction,
   readTurn,
@@ -118,13 +118,13 @@ async function bornSoul(
   leash: HeldAkumaLeash,
   now: string,
 ): Promise<Readonly<{ soul: Soul; created: boolean }> | null> {
-  const before = await readHeartSoul(launch.paths);
+  const before = await readSoul(launch.paths, undefined, { allowAbsent: false });
   if (before !== null) return { soul: before, created: false };
   if (launch.seed === undefined) throw new Error("Akuma wake has no born soul");
   const candidate: Soul = { ...launch.seed, createdAt: now };
   const result = await leash.birth(launch.paths, candidate, launch.birthSession, launch.birthInitiator);
   if (result === "sealed") return null;
-  const born = await readHeartSoul(launch.paths);
+  const born = await readSoul(launch.paths, undefined, { allowAbsent: false });
   if (born === null || born.id !== candidate.id) {
     throw new Error("Akuma birth identity does not match its directory");
   }

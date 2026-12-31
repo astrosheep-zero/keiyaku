@@ -27,7 +27,7 @@ import {
   readStopEvidence,
   readSurveillants,
   readLastAnsweredTurn,
-  readHeartSoul,
+  readSoul,
   readTellAction,
   recordReport,
   recordSurveillance,
@@ -336,7 +336,7 @@ export class AkumaOwner {
     }> = {},
   ): Promise<InterruptTellAdmission & Readonly<{ workdirUnavailable?: true }>> {
     const { initiator, signal } = options;
-    const soul = await readHeartSoul(this.paths, signal);
+    const soul = await readSoul(this.paths, signal, { allowAbsent: false });
     if (soul === null) return { kind: "not-born" };
     if (soul.id !== this.id) throw heartCorruptionError("Akuma soul does not match its coordinate");
     const directory = await observeLaunchPath(soul.cwd);

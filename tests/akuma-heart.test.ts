@@ -10,7 +10,7 @@ import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
   activitySlice, appendActivity, beginTurn, bindTellsToTurn, BodyControlledError, breakBody, cancelBodyTurns,
   drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, HeldAkumaLeash, probeLeash, readForkPoint,
-  readHeart, readLatestTurnForBody, readSurveillants, readTell, readTellAction, readTurn, recordCurrentModel,
+  readHeart, readLatestTurnForBody, readSoul, readSurveillants, readTell, readTellAction, readTurn, recordCurrentModel,
   recordSession, recordSurveillance, recordTell, recordTellDeliveries, recordTellReceipt, requestStop,
 } from "../src/akuma/heart/index.js";
 import { isKeiyakuError } from "../src/errors.js";
@@ -51,10 +51,14 @@ async function running(t: TestContext, standing?: string) {
   return { ...value, leash, body, openTurn };
 }
 
-test("unreadable Heart custody is a failure, not absence", async (t) => {
+test("Soul distinguishes unborn, absent, and unreadable Heart custody", async (t) => {
   const { paths } = await fixture(t);
+  assert.equal(await readSoul(paths, undefined, { allowAbsent: false }), null);
   unlinkSync(paths.heart);
+  assert.equal(await readSoul(paths), null);
+  await assert.rejects(readSoul(paths, undefined, { allowAbsent: false }), HeartAbsentError);
   mkdirSync(paths.heart);
+  await assert.rejects(readSoul(paths), (error: unknown) => error instanceof Error && !(error instanceof HeartAbsentError));
   await assert.rejects(readHeart(paths), (error: unknown) => {
     assert.ok(error instanceof Error && !(error instanceof HeartAbsentError));
     assert.equal(typeof (error as { errcode?: unknown }).errcode, "number");
