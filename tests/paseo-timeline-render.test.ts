@@ -651,21 +651,21 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
     throw new Error(`Unexpected client runtime require: ${name}`);
   });
   const added: string[] = [], removed: string[] = [];
-  const register = (kind: string) => { added.push(kind); return () => { removed.push(kind); }; };
+  const track = (kind: string) => { added.push(kind); return () => { removed.push(kind); }; };
   const transformers: (typeof keiyakuToolTimelineTransformer)[] = [];
   const renderers: { Component(props: unknown): unknown }[] = [];
   const cleanup = mod.default({
     addTimelineTransformer(contribution: typeof keiyakuToolTimelineTransformer) {
       transformers.push(contribution);
-      return register("transformer");
+      return track("transformer");
     },
     addTimelineRenderer(contribution: (typeof renderers)[number]) {
       renderers.push(contribution);
-      return register("renderer");
+      return track("renderer");
     },
-    addComposerPillItem: () => register("pill"),
-    addWorkspacePanel: () => register("panel"),
-    addCommandCenterItem: () => register("command"),
+    addComposerPillItem: () => track("pill"),
+    addWorkspacePanel: () => track("panel"),
+    addCommandCenterItem: () => track("command"),
   });
   assert.deepEqual(added.sort(), ["command", "panel", "pill", "renderer", "transformer"]);
   const item = transformers[0]?.transform({ item: observedTell, phase: "complete" })?.items[0];
