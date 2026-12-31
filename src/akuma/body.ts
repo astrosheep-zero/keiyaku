@@ -371,7 +371,10 @@ async function finishBody(
   return { bodySequence, end: body.end, at: body.endedAt };
 }
 
-async function checkpointSettledBody(paths: AkumaPaths, abnormal: Awaited<ReturnType<BodySupervisor["close"]>>): Promise<void> {
+async function checkpointSettledBody(
+  paths: AkumaPaths,
+  abnormal: Awaited<ReturnType<BodySupervisor["close"]>>,
+): Promise<void> {
   if (abnormal?.end.end !== "hung") await checkpointHeartBestEffort(paths);
 }
 

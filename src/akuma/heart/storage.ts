@@ -239,7 +239,10 @@ export async function withHeartTransaction<T>(
 }
 
 async function heartWalSize(paths: AkumaPaths): Promise<number> {
-  return await lstat(`${paths.heart}-wal`).then((stat) => stat.size, () => 0);
+  return await lstat(`${paths.heart}-wal`).then(
+    (stat) => stat.size,
+    () => 0,
+  );
 }
 
 function checkpoint(database: DatabaseSync): void {
@@ -249,7 +252,7 @@ function checkpoint(database: DatabaseSync): void {
 /** Housekeeping must never disturb a settled Body outcome. */
 export async function checkpointHeartBestEffort(paths: AkumaPaths): Promise<void> {
   try {
-    if (await heartWalSize(paths) === 0) return;
+    if ((await heartWalSize(paths)) === 0) return;
     {
       using reader = await openExistingDatabase(paths.heart, 0, "ro");
       if (checkHeartSchema(reader, paths.heart, true) !== undefined) return;
@@ -270,7 +273,7 @@ export async function upgradeHeartIfNeeded(paths: AkumaPaths, signal?: AbortSign
     observed = await acquire(() => checkHeartSchema(reader, paths.heart, true), signal);
   }
   if (observed === undefined) {
-    if (await heartWalSize(paths) === 0) return "current";
+    if ((await heartWalSize(paths)) === 0) return "current";
     const claim = await HeldAkumaLeash.try(paths, "observe");
     if (claim === null) return "current";
     try {
