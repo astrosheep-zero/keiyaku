@@ -1,12 +1,11 @@
 import type { ContractId } from "../../index.js";
 import type { KeiyakuRefusal } from "../../library/refusal.js";
 import type { BindDraftReceipt } from "../draft.js";
-import { usageAcceptanceLines, type CliUsageGuide } from "../usage.js";
 import { reasonLines } from "./receipt.js";
 import { contractOperationName } from "./contract-observation.js";
-import { formatNextCall, safeText, type RecoveryCall } from "./terminal.js";
+import { formatNextCall, kindWords, safeText, type RecoveryCall } from "./terminal.js";
 
-export type RenderableRefusal = KeiyakuRefusal | Readonly<{ kind: "invalid-document"; diagnostic: string }>;
+type RenderableRefusal = KeiyakuRefusal | Readonly<{ kind: "invalid-document"; diagnostic: string }>;
 
 export function callLines(next: RecoveryCall | undefined): string[] {
   return next === undefined ? [] : [`  available  ${formatNextCall(next)}`];
@@ -31,18 +30,20 @@ export function refusalRecoveryLines(
   return [];
 }
 
-export function renderStructuredRefusal(
-  verb: string,
-  reason: string,
-  facts: readonly string[] = [],
-  guide?: CliUsageGuide,
-): string {
+export function renderStructuredRefusal(verb: string, reason: string, facts: readonly string[] = []): string {
+  return [`\u00d7 ${contractOperationName(verb)} refused`, ...refusalFacts(reason, facts)].join("\n");
+}
+
+function refusalFacts(reason: string, facts: readonly string[]): string[] {
+  return [`  reason  ${safeText(reason)}`, ...facts.map((value) => `  ${safeText(value)}`)];
+}
+
+export function nukeConfirmationFacts(world: string, confirmation: string | undefined): string[] {
   return [
-    `× ${contractOperationName(verb)} refused`,
-    `  reason  ${safeText(reason)}`,
-    ...facts.map((value) => `  ${safeText(value)}`),
-    ...(guide === undefined ? [] : usageAcceptanceLines(guide)),
-  ].join("\n");
+    `world  ${world}`,
+    ...(confirmation === undefined ? [] : [`confirmation  ${confirmation}`]),
+    `option  keiyaku nuke --confirm '${world.replaceAll("'", "'\"'\"'")}'`,
+  ];
 }
 
 /** Invocation assembly only; native stop selection belongs to receipt. */
@@ -55,10 +56,8 @@ export function renderRefusal(
   const identity = refused.contract === undefined ? "" : `  ${safeText(refused.contract)}`;
   const lines = [`× ${name} refused${identity}`];
   if (refusal.kind === "nuke-confirmation-required" || refusal.kind === "nuke-confirmation-mismatch") {
-    lines.push(`  reason  ${refusal.kind.replaceAll("-", " ")}`);
-    lines.push(`  world  ${safeText(refusal.world)}`);
-    if (refusal.kind === "nuke-confirmation-mismatch") lines.push(`  confirmation  ${safeText(refusal.confirmation)}`);
-    lines.push(`  option  keiyaku nuke --confirm '${safeText(refusal.world).replaceAll("'", "'\"'\"'")}'`);
+    const confirmation = refusal.kind === "nuke-confirmation-mismatch" ? refusal.confirmation : undefined;
+    lines.push(...refusalFacts(kindWords(refusal.kind), nukeConfirmationFacts(refusal.world, confirmation)));
   } else lines.push(...reasonLines(refusal, "reason"));
   if (draft !== undefined) lines.push(renderBindDraftReceipt(draft));
   return lines.join("\n");

@@ -6,7 +6,6 @@ import { classifyVerb, type VerbOutput } from "../src/library/keiyaku-verbs.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { modelToolOutput } from "../src/library/model-tools.js";
 import { failureReceipt, project } from "../src/library/outcome.js";
-import { contractWaitMemberText } from "../src/cli/render/contract-wait.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import type { RegionOverlap } from "../src/library/region.js";
 import { acceptedReceipt } from "./support/cli-fixtures.js";
@@ -17,7 +16,9 @@ const context = { columns: 120, color: false };
 
 test("Contract wait renders change, acceptance, waiting, unavailable and missing distinctly", () => {
   for (const state of ["changed", "accepted", "waiting", "unavailable", "missing"] as const) {
-    const text = contractWaitMemberText({ contract: id, state });
+    const text = renderVerb("wait", { selectors: [id] }, { kind: "returned", value: {
+      kind: "wait", members: [{ contract: id, state }],
+    } }, context);
     assert.ok(text.includes(id));
     assert.ok(text.endsWith(state));
   }

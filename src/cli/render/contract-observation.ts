@@ -16,10 +16,18 @@ export function contractOperationName(operation: string): string {
   return operation === "deliver-preview" ? "deliver (dry-run)" : operation;
 }
 
-export function gateDisplayName(gate: string): string {
-  if (gate === "reviewed") return "review";
-  if (gate === "verified") return "verification";
-  return gate;
+export function gateDisplayName(gate: string, verified: "verification" | "verify" = "verification"): string {
+  return gate === "reviewed" ? "review" : gate === "verified" ? verified : gate;
+}
+
+export function gateRejectionWord(gate: string): string {
+  return gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied";
+}
+
+export function staleReasonLabel(reason: string | undefined): string | undefined {
+  if (reason === "snapshot-changed") return "snapshot changed";
+  if (reason === "candidate-content-changed") return "candidate changed";
+  return undefined;
 }
 
 /**
@@ -55,20 +63,17 @@ export function shortRequirementId(
 
 type UnmetRequirement = Pick<RequirementProblem, "requirement" | "index" | "state" | "staleReason" | "priorVerdict">;
 
-const STALE_CAUSE: Readonly<Record<string, string>> = {
-  "snapshot-changed": " (snapshot changed)",
-  "candidate-content-changed": " (candidate changed)",
-};
-
 /** One unmet-state vocabulary shared by placement lines and unblocked rows. */
 export function unmetRequirementPhrase(gate: string, problem: UnmetRequirement): string {
   const name = shortRequirementId(gate, problem);
   if (problem.state === "missing") return `awaiting ${name}`;
-  if (problem.state === "stale")
-    return `${name} stale${problem.staleReason === undefined ? "" : (STALE_CAUSE[problem.staleReason] ?? "")}`;
+  if (problem.state === "stale") {
+    const cause = staleReasonLabel(problem.staleReason);
+    return `${name} stale${cause === undefined ? "" : ` (${cause})`}`;
+  }
   if (problem.state === "applicability-pending")
     return `${name} applicability pending${problem.priorVerdict === undefined ? "" : ` (recorded ${problem.priorVerdict})`}`;
-  return `${name} ${gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied"}`;
+  return `${name} ${gateRejectionWord(gate)}`;
 }
 
 export function staleReasonFact(reason: NonNullable<ContractGateReport["current"]["reason"]>): string {

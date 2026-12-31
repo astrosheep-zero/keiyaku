@@ -5,10 +5,9 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BindDraftError, preserveBindDraft } from "../src/cli/draft.js";
-import { acquireContractRequest, runContractRequest } from "../src/cli/commands/contract.js";
 import { resolveInvocationCoordinates } from "../src/cli/coordinates.js";
 import { parseArgv } from "../src/cli/parse.js";
-import { writeExecutionProgress, type CliRuntime } from "../src/cli/runtime.js";
+import { runCliRequest, writeExecutionProgress, type CliRuntime } from "../src/cli/runtime.js";
 import { cliExitCode } from "../src/cli/streams.js";
 import { captureOutput, runCli } from "./support/cli-fixtures.js";
 import { renderBindDraftReceipt } from "../src/cli/render/refusal.js";
@@ -173,7 +172,7 @@ test("BindDraftError keeps the original failure when draft custody is a warning"
       progress: writeExecutionProgress,
     };
     const result = await captureOutput(async () =>
-      cliExitCode(await runContractRequest(await acquireContractRequest(command, runtime), runtime)),
+      cliExitCode(await runCliRequest(command, runtime)),
     );
     assert.equal(result.exit, 1);
     if (output === "json") {

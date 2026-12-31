@@ -65,6 +65,18 @@ test("spawn rejects an invalid Alias without establishing a World", async (conte
   assert.equal(existsSync(join(root, ".keiyaku")), false);
 });
 
+test("only an owned --json flag frames a parse refusal as JSON", async () => {
+  const incompleteEdit = ["debt", "update", "debt/example", "--old", "--json"];
+  const text = await captureOutput(() => main(incompleteEdit));
+  assert.equal(text.exit, 64);
+  assert.equal(text.stdout, "");
+  assert.match(text.stderr, /--old and --new must be paired/u);
+  const json = await captureOutput(() => main([...incompleteEdit, "--json"]));
+  assert.equal(json.exit, 64);
+  assert.equal(json.stderr, "");
+  assert.match(JSON.parse(json.stdout).diagnostic, /--old and --new must be paired/u);
+});
+
 test("a closed stdout pipe during a blocked large write exits silently", async (context) => {
   const root = mkdtempSync(join(tmpdir(), "keiyaku-cli-pipe-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));

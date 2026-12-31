@@ -26,8 +26,8 @@ export function heartReconcileLines(report: Readonly<{ kind: string; upgradedHea
   return lines;
 }
 
-export function payload(lines: string[], label: string, value: string | undefined): void {
-  if (value !== undefined) lines.push(`  ${label}`, ...exactIndentedLines(value, "  "));
+export function receiptPayload(label: string, value: string | undefined, indent = "  "): string[] {
+  return value === undefined ? [] : [`${indent}${label}`, ...exactIndentedLines(value, indent)];
 }
 
 type PartialContract = Extract<PartialOutcomeEnvelope, { kind: "contract" }>;
@@ -90,7 +90,7 @@ export function detailLines(value: Evidence | Readonly<Record<string, unknown>>,
   if (typeof reason === "string") fact(lines, "detail", reasonWords(reason));
   else if (typeof reason === "object" && reason !== null)
     lines.push(`  cause  ${reasonWords((reason as { kind: string }).kind)}`, ...detailLines(reason as Evidence, ids));
-  if (typeof record.diagnostic === "string") payload(lines, "diagnostic", record.diagnostic);
+  if (typeof record.diagnostic === "string") lines.push(...receiptPayload("diagnostic", record.diagnostic));
   return lines;
 }
 
@@ -108,7 +108,7 @@ export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbrevi
         : [
             `  ${name} ${check.status} · ${typeof check.admission === "string" ? check.admission : kindWords(check.admission.kind)}`,
             ...(check.status === "unsatisfied"
-              ? [`  ${name} summary`, ...exactIndentedLines(check.summary ?? "", "  ")]
+              ? receiptPayload(`${name} summary`, check.summary ?? "")
               : []),
             ...(typeof check.admission === "string" ? [] : detailLines(check.admission, ids)),
           ];
@@ -118,11 +118,10 @@ export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbrevi
 }
 
 export function diagnosticReceipts(value: Diagnostics, rendered: readonly string[] = []): string[] {
-  const lines: string[] = [];
-  for (const warning of value.warnings ?? []) payload(lines, "warning", warning);
+  const lines = (value.warnings ?? []).flatMap((warning) => receiptPayload("warning", warning));
   const echoes = new Set(rendered);
   for (const error of value.errors ?? []) {
-    if (!echoes.delete(error)) payload(lines, "error", error);
+    if (!echoes.delete(error)) lines.push(...receiptPayload("error", error));
   }
   return lines;
 }
@@ -135,14 +134,7 @@ export function recoveryLines(recoveries: readonly RecoverySnapshot[] | undefine
 }
 
 function requirementSummaries(unmet: readonly RequirementProblem[], indent: string): string[] {
-  return unmet.flatMap((problem) =>
-    problem.summary === undefined
-      ? []
-      : [
-          `${indent}${shortRequirementId(problem.gate, problem)} summary`,
-          ...exactIndentedLines(problem.summary, indent),
-        ],
-  );
+  return unmet.flatMap((problem) => receiptPayload(`${shortRequirementId(problem.gate, problem)} summary`, problem.summary, indent));
 }
 
 export function unblockedGateLines(
@@ -155,7 +147,7 @@ export function unblockedGateLines(
   return [
     `    ${mark} ${contractId} · ${facts.join(" · ")}`,
     ...requirementSummaries(unmet, "      "),
-    ...(diagnostic === undefined ? [] : ["      diagnostic", ...exactIndentedLines(diagnostic, "      ")]),
+    ...receiptPayload("diagnostic", diagnostic, "      "),
   ];
 }
 
@@ -226,7 +218,7 @@ export function admissionLines(
 export function failureLines(failure: FailureReceipt): string[] {
   const lines: string[] = [];
   if (failure.category !== "invalid-input") fact(lines, "category", failure.category);
-  if (failure.diagnostic.includes("\n")) payload(lines, "diagnostic", failure.diagnostic);
+  if (failure.diagnostic.includes("\n")) lines.push(...receiptPayload("diagnostic", failure.diagnostic));
   else fact(lines, "reason", failure.diagnostic);
   if (
     failure.disposition === "usage" &&
@@ -235,6 +227,5 @@ export function failureLines(failure: FailureReceipt): string[] {
   )
     return lines;
   fact(lines, "cause", failure.causeClass);
-  payload(lines, "cause diagnostic", failure.causeDiagnostic);
-  return lines;
+  return [...lines, ...receiptPayload("cause diagnostic", failure.causeDiagnostic)];
 }

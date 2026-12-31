@@ -1,9 +1,10 @@
 import { normalizeCatalogueSelector } from "../../identity/selector.js";
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
+import { editPairs, repeatedFlag, scanArgs, type LeafToken } from "../scan.js";
 import { CliUsageError, commandGuide } from "../usage.js";
 import { CONTRACT_COMMAND_SPECS, type ContractCommand } from "./contract-help.js";
 
-export type ContractTokens = Readonly<{
+type ContractTokens = Readonly<{
   command: ContractCommand;
   flags: Readonly<Record<string, string | true | readonly string[]>>;
   positionals: readonly string[];
@@ -16,7 +17,7 @@ function optionalFlag(flags: ContractTokens["flags"], name: string): string | un
   return typeof value === "string" ? value : undefined;
 }
 
-export function refuse(command: ContractCommand, message: string): never {
+function refuse(command: ContractCommand, message: string): never {
   throw new CliUsageError(message, commandGuide(command, CONTRACT_COMMAND_SPECS[command].usage));
 }
 
@@ -58,21 +59,9 @@ function parseBind(parts: ContractTokens): VerbRequest<"bind"> | Extract<Pending
   return { name: "bind", input: common, acquire: { markdown: true }, output: parts.output };
 }
 
-function repeatedFlag(flags: ContractTokens["flags"], name: string): readonly string[] {
-  const value = flags[name];
-  if (value === undefined || value === true) return [];
-  return typeof value === "string" ? [value] : value;
-}
-
 function parseAmend(parts: ContractTokens): CliRequest {
   const selector = parts.positionals[0];
-  const olds = repeatedFlag(parts.flags, "old");
-  const news = repeatedFlag(parts.flags, "new");
-  if (parts.stdin && (olds.length > 0 || news.length > 0))
-    refuse("amend", "stdin '-' cannot be combined with --old or --new");
-  if (olds.length !== news.length) refuse("amend", "--old and --new must be paired");
-  if (olds.some((item) => item.length === 0)) refuse("amend", "--old requires a nonempty value");
-  const edits = olds.length === 0 ? undefined : olds.map((old, index) => ({ old, new: news[index]! }));
+  const edits = editPairs(parts.flags, parts.stdin, (message) => refuse("amend", message));
   const after = repeatedFlag(parts.flags, "after");
   if (parts.flags["clear-after"] === true && after.length > 0)
     refuse("amend", "--clear-after and --after are mutually exclusive");
@@ -209,11 +198,23 @@ function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
   };
 }
 
-export function parseContractCommand(parts: ContractTokens): CliRequest {
-  const selector = parts.positionals[0];
+export function parseContractCommand(command: ContractCommand, args: readonly LeafToken[]): CliRequest {
+  const spec = CONTRACT_COMMAND_SPECS[command];
+  const { flags, positionals, stdin: reader } = scanArgs(args, {
+    subject: command,
+    flags: spec.flags,
+    ...(spec.stdin === "none" ? {} : { stdin: "input" }),
+    stdinRefusal: `${command} reads no stdin`,
+  }, (message) => refuse(command, message));
+  const stdin = reader !== undefined;
+  if (spec.positional === "none" && positionals.length > 0) refuse(command, `${command} accepts no contract`);
+  if (spec.positional === "optional" && positionals.length > 1 && command !== "status" && command !== "show")
+    refuse(command, `${command} accepts at most one contract`);
+  const output = flags.json === true ? "json" : "text";
+  const parts: ContractTokens = { command, flags, positionals, stdin, output };
+  const selector = positionals[0];
   const selected = selector === undefined ? {} : { selector };
-  const output = parts.output;
-  switch (parts.command) {
+  switch (command) {
     case "bind":
       return parseBind(parts);
     case "amend":

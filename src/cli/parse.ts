@@ -1,20 +1,17 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
 import { repoUse } from "../library/keiyaku-coordinates.js";
 import {
-  debtFlags,
+  DEBT_COMMAND_SPECS,
   isDebtAction,
   parseDebtCommand,
   renderDebtHelp,
-  debtUsageGuide,
   type DebtAction,
 } from "./commands/debt-grammar.js";
 import {
-  akumaFlags,
-  akumaUsageGuide,
+  AKUMA_COMMAND_SPECS,
   isAkumaAction,
   parseAkumaCommand,
   renderAkumaHelp,
-  renderAkumaRootRows,
   type AkumaAction,
   type AkumaPromptSource,
 } from "./commands/akuma-grammar.js";
@@ -25,58 +22,55 @@ import {
   renderInstallHelp,
   type ParsedInstallCommand,
 } from "./commands/install.js";
-import { parseContractCommand, refuse, type ContractTokens } from "./commands/contract-grammar.js";
-import {
-  CONTRACT_COMMAND_SPECS,
-  renderContractHelp as renderContractHelpForOwner,
-  type ContractCommand as Command,
-  type ContractCommandSpec as CommandSpec,
-} from "./commands/contract-help.js";
-import { scanArgs, type ScanFlagKind, type ScanSpec } from "./scan.js";
+import { parseContractCommand } from "./commands/contract-grammar.js";
+import { CONTRACT_COMMAND_SPECS, renderContractHelp, type ContractCommand } from "./commands/contract-help.js";
+import { longOption, ownOption, scanArgs, type LeafSpec, type LeafToken } from "./scan.js";
 import {
   CliUsageError,
   commandGuide,
+  DEBT_FAMILY_USAGE_GUIDE,
   isBlankInput,
+  renderLeafHelp,
   ROOT_USAGE_GUIDE,
   unknownCommandGuide,
-  usageLine,
-  type CliUsageGuide,
 } from "./usage.js";
+
 export { CliUsageError } from "./usage.js";
-export type { CliUsageGuide } from "./usage.js";
 
-export type { Command };
+const WHOAMI = {
+  usage: "whoami [--repo <path>] [--json]",
+  purpose: "Observe self, current Turn initiator, and Akuma profile.",
+  details:
+    "Read-only. For an Akuma, who started its current turn is shown apart from who spawned it. Missing or unreadable facts stay explicit.",
+  flags: { json: "boolean" },
+} as const satisfies LeafSpec;
 
-const ROOT_USAGE = [
-  "usage  keiyaku <command> [options]",
-  "      keiyaku <command> --help   shows that command's complete usage",
-].join("\n");
-
-const INVOCATION_PATH_OPTIONS = new Set(["-C", "--cwd", "--repo"]);
-const WHOAMI_USAGE = "whoami [--repo <path>] [--json]";
-const WHOAMI_PURPOSE = "Observe self, current Turn initiator, and Akuma profile.";
+function rootRows(entries: readonly (readonly [string, { purpose: string }])[]): string[] {
+  return entries.map(([name, spec]) => `  ${name.padEnd(10)} ${spec.purpose}`);
+}
 
 export function renderRootHelp(): string {
   return [
-    "keiyaku — Contract, Debt, and Akuma control for one repository",
+    "keiyaku \u2014 Contract, Debt, and Akuma control for one repository",
     "",
-    ROOT_USAGE,
+    "usage  keiyaku <command> [options]",
+    "      keiyaku <command> --help   shows that command's complete usage",
     "",
-    "Contract — standing acceptance",
-    ...Object.entries(CONTRACT_COMMAND_SPECS)
-      .filter(([command]) => command !== "settings")
-      .map(([command, spec]) => `  ${command.padEnd(10)} ${spec.purpose}`),
+    "Contract \u2014 standing acceptance",
+    ...rootRows(Object.entries(CONTRACT_COMMAND_SPECS).filter(([command]) => command !== "settings")),
     "",
-    "Debt — unresolved-work ledger",
+    "Debt \u2014 unresolved-work ledger",
     "  debt       Debt coordination; see `keiyaku debt --help`.",
     "",
-    "Akuma — contracted demons",
-    ...renderAkumaRootRows(),
+    "Akuma \u2014 contracted demons",
+    ...rootRows(Object.entries(AKUMA_COMMAND_SPECS)),
     "",
     "Workspace",
-    `  ${"install".padEnd(10)} ${INSTALL_ROOT_PURPOSE}`,
-    `  ${"settings".padEnd(10)} ${CONTRACT_COMMAND_SPECS.settings.purpose}`,
-    `  ${"whoami".padEnd(10)} ${WHOAMI_PURPOSE}`,
+    ...rootRows([
+      ["install", { purpose: INSTALL_ROOT_PURPOSE }],
+      ["settings", CONTRACT_COMMAND_SPECS.settings],
+      ["whoami", WHOAMI],
+    ]),
     "",
     "Package",
     "  --version  Print the running package version.",
@@ -85,35 +79,8 @@ export function renderRootHelp(): string {
     "  -C, --cwd <path>    Set the invocation working directory.",
     "  --repo <path>       Select the Git repository coordinate where applicable.",
     "",
-    "Outcomes:  exit 0 accepted · 1 refused · 2 retryable · 3 failed · 4 unsatisfied · 64 usage · 75 incomplete",
+    "Outcomes:  exit 0 accepted \u00b7 1 refused \u00b7 2 retryable \u00b7 3 failed \u00b7 4 unsatisfied \u00b7 64 usage \u00b7 75 incomplete",
   ].join("\n");
-}
-
-export function usageGuideForCommand(command: ParsedCommand): CliUsageGuide {
-  const name = commandName(command);
-  if (name === "whoami") return commandGuide("whoami", WHOAMI_USAGE);
-  if (name === "install") return commandGuide("install", INSTALL_USAGE);
-  if ("name" in command && command.name.startsWith("debt."))
-    return debtUsageGuide(command.name === "debt.addDocument" ? "add" : (command.name.slice(5) as DebtAction));
-  if (isAkumaAction(name)) return akumaUsageGuide(name);
-  return commandGuide(name, CONTRACT_COMMAND_SPECS[name as Command].usage);
-}
-
-export function renderHelp(coordinate: CliHelpCoordinate): string {
-  switch (coordinate.kind) {
-    case "root":
-      return renderRootHelp();
-    case "contract":
-      return renderContractHelpForOwner(coordinate.command);
-    case "debt":
-      return renderDebtHelp(coordinate.action);
-    case "install":
-      return renderInstallHelp();
-    case "whoami":
-      return `${WHOAMI_PURPOSE}\n\n${usageLine(WHOAMI_USAGE)}\n\nRead-only. For an Akuma, who started its current turn is shown apart from who spawned it. Missing or unreadable facts stay explicit.`;
-    case "akuma":
-      return renderAkumaHelp(coordinate.action);
-  }
 }
 
 type RequestOutput = Readonly<{ output: "text" | "json" }>;
@@ -125,240 +92,206 @@ type Acquisitions = {
   bind: { input: Omit<DocumentBind, "terms">; acquire: { markdown: true } };
   amend: { input: Omit<VerbInput<"amend">, "edits">; acquire: { edits: true } };
   review: { input: Omit<VerbInput<"review">, "summary">; acquire: { summary: true } };
-  spawn: {
-    input: Omit<VerbInput<"spawn">, "prompt">;
-    acquire: { prompt?: AkumaPromptSource };
-  };
-  fork: {
-    input: Omit<VerbInput<"fork">, "prompt">;
-    acquire: { prompt?: AkumaPromptSource };
-  };
+  spawn: { input: Omit<VerbInput<"spawn">, "prompt">; acquire: { prompt?: AkumaPromptSource } };
+  fork: { input: Omit<VerbInput<"fork">, "prompt">; acquire: { prompt?: AkumaPromptSource } };
   tell: { input: Omit<VerbInput<"tell">, "prompt">; acquire: { prompt: AkumaPromptSource } };
   report: { input: {}; acquire: { prompt: AkumaPromptSource } };
+  "debt.addDocument": { input: {}; acquire: { markdown: true } };
+  "debt.add": { input: Omit<VerbInput<"debt.add">, "body">; acquire: { body: true } };
+  "debt.update":
+    | { input: Omit<VerbInput<"debt.update">, "body">; acquire: { body: true } }
+    | { input: Omit<VerbInput<"debt.update">, "edits">; acquire: { edits: true } };
 };
 export type PendingRequest = {
   [K in keyof Acquisitions]: RequestOutput & Readonly<{ name: K }> & Readonly<Acquisitions[K]>;
 }[keyof Acquisitions];
-export type DebtPendingRequest =
-  | (RequestOutput & Readonly<{ name: "debt.addDocument"; input: {}; acquire: { markdown: true } }>)
-  | (RequestOutput &
-      Readonly<{ name: "debt.add"; input: Omit<VerbInput<"debt.add">, "body">; acquire: { body: true } }>)
-  | (RequestOutput &
-      Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "body">; acquire: { body: true } }>)
-  | (RequestOutput &
-      Readonly<{ name: "debt.update"; input: Omit<VerbInput<"debt.update">, "edits">; acquire: { edits: true } }>);
-export type CliRequest = VerbRequest | PendingRequest | DebtPendingRequest;
-
+export type CliRequest = VerbRequest | PendingRequest;
 export type ParsedCommand = CliRequest | ParsedInstallCommand;
 
-export function commandName(command: ParsedCommand) {
-  if (!("name" in command)) return command.command;
-  if (command.name.startsWith("debt.")) return "debt";
-  return command.name === "surveil" && command.input.off === true ? "unsurveil" : command.name;
-}
-
 type CliHelpCoordinate =
-  | Readonly<{ kind: "root" }>
-  | Readonly<{ kind: "contract"; command: Command }>
-  | Readonly<{ kind: "debt"; action?: DebtAction }>
-  | Readonly<{ kind: "install" }>
-  | Readonly<{ kind: "whoami" }>
-  | Readonly<{ kind: "akuma"; action: AkumaAction }>;
+  | Readonly<{ kind: "root" | "install" | "whoami" }>
+  | Readonly<{ kind: "contract"; command: ContractCommand }>
+  | Readonly<{ kind: "akuma"; action: AkumaAction }>
+  | Readonly<{ kind: "debt"; action?: DebtAction }>;
 
 export type ParsedInvocation =
   | Readonly<{ cwd?: string; repo?: string; command: ParsedCommand }>
   | Readonly<{ help: CliHelpCoordinate }>
   | Readonly<{ version: true }>;
 
+function commandCoordinate(root: string | undefined, subcommand?: string): CliHelpCoordinate {
+  if (root === "debt") return isDebtAction(subcommand) ? { kind: "debt", action: subcommand } : { kind: "debt" };
+  if (root === "install" || root === "whoami") return { kind: root };
+  if (isAkumaAction(root)) return { kind: "akuma", action: root };
+  if (root !== undefined && Object.hasOwn(CONTRACT_COMMAND_SPECS, root))
+    return { kind: "contract", command: root as ContractCommand };
+  return { kind: "root" };
+}
+
+function leaf(coordinate: CliHelpCoordinate): LeafSpec | undefined {
+  switch (coordinate.kind) {
+    case "contract":
+      return CONTRACT_COMMAND_SPECS[coordinate.command];
+    case "akuma":
+      return AKUMA_COMMAND_SPECS[coordinate.action];
+    case "debt":
+      return coordinate.action === undefined ? undefined : DEBT_COMMAND_SPECS[coordinate.action];
+    case "whoami":
+      return WHOAMI;
+    default:
+      return undefined;
+  }
+}
+
+export function renderHelp(coordinate: CliHelpCoordinate): string {
+  switch (coordinate.kind) {
+    case "root":
+      return renderRootHelp();
+    case "contract":
+      return renderContractHelp(coordinate.command);
+    case "akuma":
+      return renderAkumaHelp(coordinate.action);
+    case "debt":
+      return renderDebtHelp(coordinate.action);
+    case "install":
+      return renderInstallHelp();
+    case "whoami":
+      return renderLeafHelp("whoami", WHOAMI);
+  }
+}
+
+function commandName(command: ParsedCommand): string {
+  if (!("name" in command)) return command.command;
+  if (command.name.startsWith("debt.")) return "debt";
+  return command.name === "surveil" && command.input.off === true ? "unsurveil" : command.name;
+}
+
+export function usageGuideForCommand(command: ParsedCommand) {
+  const name = commandName(command);
+  const subcommand =
+    name === "debt" && "name" in command
+      ? command.name === "debt.addDocument"
+        ? "add"
+        : command.name.slice(5)
+      : undefined;
+  const path = subcommand === undefined ? name : `${name} ${subcommand}`;
+  return commandGuide(path, name === "install" ? INSTALL_USAGE : leaf(commandCoordinate(name, subcommand))!.usage);
+}
+
 export function commandRepoUse(command: ParsedCommand) {
   return "name" in command ? repoUse(command.name, command.input) : "none";
 }
 
-function refuseUnusedRepo(command: ParsedCommand): never {
-  if (commandName(command) === "spawn") throw new CliUsageError("--repo has no consumer without --contract");
-  throw new CliUsageError(`--repo has no consumer for ${commandName(command)}`);
-}
-
 export function assertExplicitRepoUse(command: ParsedCommand, repo: string | undefined): void {
-  if (repo !== undefined && commandRepoUse(command) === "none") refuseUnusedRepo(command);
+  if (repo === undefined || commandRepoUse(command) !== "none") return;
+  const name = commandName(command);
+  throw new CliUsageError(
+    name === "spawn" ? "--repo has no consumer without --contract" : `--repo has no consumer for ${name}`,
+  );
 }
 
-/** The contract surfaces' one scan spec: `-` carries the edge's own stdin input. */
-function contractScanSpec(command: Command, spec: CommandSpec): ScanSpec {
-  return {
-    subject: command,
-    flags: spec.flags,
-    ...(spec.stdin === "none" ? {} : { stdin: "input" }),
-    stdinRefusal: `${command} reads no stdin`,
-  };
-}
+type InvocationPaths = { cwd?: string; repo?: string };
 
-function scanArgv(argv: readonly string[]): ContractTokens {
-  const candidate = argv[0];
-  if (!candidate || !Object.prototype.hasOwnProperty.call(CONTRACT_COMMAND_SPECS, candidate)) {
-    throw new CliUsageError(
-      `unknown command: ${candidate ?? ""}`,
-      unknownCommandGuide(ROOT_USAGE_GUIDE, candidate ?? ""),
-    );
-  }
-  const command = candidate as Command;
-  const spec: CommandSpec = CONTRACT_COMMAND_SPECS[command];
-  const scanned = scanArgs(argv, contractScanSpec(command, spec), (message) => refuse(command, message));
-  const stdin = scanned.stdin !== undefined;
+const HELP_FLAGS: readonly string[] = ["--help", "-h"];
 
-  if (spec.positional === "none" && scanned.positionals.length > 0) {
-    refuse(command, `${command} accepts no contract`);
-  }
-  if (spec.positional === "optional" && scanned.positionals.length > 1 && command !== "status" && command !== "show") {
-    refuse(command, `${command} accepts at most one contract`);
-  }
-  if (spec.stdin === "required" && !stdin) {
-    refuse(command, `${command} requires stdin`);
-  }
-
-  const output = scanned.flags.json === true ? ("json" as const) : ("text" as const);
-  return {
-    command,
-    flags: scanned.flags,
-    positionals: scanned.positionals,
-    stdin,
-    output,
-  };
-}
-
-function commandFlags(words: readonly string[]): Readonly<Record<string, ScanFlagKind>> | undefined {
-  const root = words[0];
-  if (root === undefined) return undefined;
-  if (root === "debt") return isDebtAction(words[1]) ? debtFlags(words[1]) : undefined;
-  if (isAkumaAction(root)) return akumaFlags(root);
-  if (Object.hasOwn(CONTRACT_COMMAND_SPECS, root)) return CONTRACT_COMMAND_SPECS[root as Command].flags;
+function pathRefusal(
+  paths: InvocationPaths,
+  name: keyof InvocationPaths,
+  flag: string,
+  value: string | undefined,
+): string | undefined {
+  if (paths[name] !== undefined) return `${name === "cwd" ? "-C/--cwd" : "--repo"} may appear only once`;
+  if (value === undefined || value.startsWith("-") || isBlankInput(value)) return `${flag} requires a path`;
+  paths[name] = value;
   return undefined;
 }
 
-function takesSeparateValue(token: string, flags: Readonly<Record<string, ScanFlagKind>> | undefined): boolean {
-  if (flags === undefined || !token.startsWith("--") || token.includes("=")) return false;
-  const kind = flags[token.slice(2)];
-  return kind !== undefined && kind !== "boolean";
-}
-
-function matchGlobalPathOption(
-  token: string,
-  next: string | undefined,
-): Readonly<{ kind: "cwd" | "repo"; flag: string; value: string | undefined; consumed: number }> | undefined {
-  if (INVOCATION_PATH_OPTIONS.has(token)) {
-    return { kind: token === "--repo" ? "repo" : "cwd", flag: token, value: next, consumed: 1 };
-  }
-  if (token.startsWith("--cwd=")) return { kind: "cwd", flag: "--cwd", value: token.slice(6), consumed: 0 };
-  if (token.startsWith("--repo=")) return { kind: "repo", flag: "--repo", value: token.slice(7), consumed: 0 };
-  return undefined;
-}
-
-function invocationOptions(
-  argv: readonly string[],
-): Readonly<{ cwd?: string; repo?: string; commandArgv: readonly string[] }> {
-  let cwd: string | undefined;
-  let repo: string | undefined;
-  const commandArgv: string[] = [];
-  let positionalOnly = false;
-  for (let index = 0; index < argv.length; index += 1) {
+export function invocationTokens(argv: readonly string[]) {
+  const paths: InvocationPaths = {};
+  const words: LeafToken[] = [];
+  let pathError: string | undefined;
+  let help: CliHelpCoordinate | undefined;
+  let coordinate: CliHelpCoordinate = { kind: "root" };
+  let literal = false;
+  for (let index = 0; index < argv.length; index++) {
     const token = argv[index]!;
-    if (!positionalOnly && token === "--") {
-      positionalOnly = true;
-      commandArgv.push(token);
+    if (literal) {
+      words.push({ token, literal: true });
       continue;
     }
-    if (!positionalOnly) {
-      const globalOption = matchGlobalPathOption(token, argv[index + 1]);
-      if (globalOption !== undefined) {
-        if (globalOption.kind === "repo" && repo !== undefined)
-          throw new CliUsageError("--repo may appear only once", ROOT_USAGE_GUIDE);
-        if (globalOption.kind === "cwd" && cwd !== undefined)
-          throw new CliUsageError("-C/--cwd may appear only once", ROOT_USAGE_GUIDE);
-        if (invalidInvocationPath(globalOption.value))
-          throw new CliUsageError(`${globalOption.flag} requires a path`, ROOT_USAGE_GUIDE);
-        if (globalOption.kind === "repo") repo = globalOption.value;
-        else cwd = globalOption.value;
-        index += globalOption.consumed;
-        continue;
-      }
-      if (takesSeparateValue(token, commandFlags(commandArgv)) && index + 1 < argv.length) {
-        commandArgv.push(token, argv[index + 1]!);
-        index += 1;
-        continue;
-      }
+    if (token === "--") literal = true;
+    const option = longOption(token);
+    const name = token === "-C" ? "cwd" : option?.name;
+    if (name === "cwd" || name === "repo") {
+      const refusal = pathRefusal(paths, name, token === "-C" ? token : `--${name}`, option?.inline ?? argv[index + 1]);
+      if (refusal === undefined && option?.inline === undefined) index++;
+      pathError ??= refusal;
+      continue;
     }
-    commandArgv.push(token);
+    if (HELP_FLAGS.includes(token)) help ??= coordinate;
+    words.push({ token, option: ownOption(option, leaf(coordinate), () => argv[++index]) });
+    if (words.length <= 2) coordinate = commandCoordinate(words[0]!.token, words[1]?.token);
   }
   return {
-    ...(cwd === undefined ? {} : { cwd }),
-    ...(repo === undefined ? {} : { repo }),
-    commandArgv,
+    paths,
+    words,
+    help,
+    coordinate,
+    pathError,
+    json: words.some(({ token, literal }) => token === "--json" && !literal),
   };
 }
 
-function invalidInvocationPath(value: string | undefined): boolean {
-  return value === undefined || value === "-" || value.startsWith("-") || isBlankInput(value);
-}
-
-function helpCoordinate(argv: readonly string[]): CliHelpCoordinate | null {
-  const endOptions = argv.indexOf("--");
-  const optionEnd = endOptions < 0 ? argv.length : endOptions;
-  const flags = commandFlags(argv);
-  let help = -1;
-  for (let index = 0; index < optionEnd; index += 1) {
-    const token = argv[index]!;
-    if (token === "--help" || token === "-h") {
-      help = index;
-      break;
-    }
-    if (takesSeparateValue(token, flags)) index += 1;
-  }
-  if (help < 0) return null;
-  const words = argv.slice(0, help);
-  const root = words[0];
-  if (root === "debt") {
-    const action = isDebtAction(words[1]) ? words[1] : undefined;
-    return { kind: "debt", ...(action === undefined ? {} : { action }) };
-  }
-  if (root === "install") return { kind: "install" };
-  if (root === "whoami") return { kind: "whoami" };
-  if (isAkumaAction(root)) return { kind: "akuma", action: root };
-  if (root !== undefined && Object.hasOwn(CONTRACT_COMMAND_SPECS, root)) {
-    return { kind: "contract", command: root as Command };
-  }
-  return { kind: "root" };
-}
-
-function parseWhoami(argv: readonly string[]): VerbRequest<"whoami"> {
+function parseWhoami(args: readonly LeafToken[]): VerbRequest<"whoami"> {
   const fail = (message: string): never => {
-    throw new CliUsageError(message, commandGuide("whoami", WHOAMI_USAGE));
+    throw new CliUsageError(message, commandGuide("whoami", WHOAMI.usage));
   };
-  const scanned = scanArgs(
-    argv,
-    { subject: "whoami", flags: { json: "boolean" }, stdinRefusal: "whoami reads no stdin" },
+  const { flags, positionals } = scanArgs(
+    args,
+    { subject: "whoami", flags: WHOAMI.flags, stdinRefusal: "whoami reads no stdin" },
     fail,
   );
-  if (scanned.positionals.length > 0) fail("whoami accepts no arguments");
-  return { name: "whoami", input: {}, output: scanned.flags.json === true ? "json" : "text" };
+  if (positionals.length > 0) fail("whoami accepts no arguments");
+  return { name: "whoami", input: {}, output: flags.json === true ? "json" : "text" };
+}
+
+function unknownCommand(candidate: string, debt = false): never {
+  throw new CliUsageError(
+    `unknown ${debt ? "debt " : ""}command: ${candidate}`,
+    unknownCommandGuide(debt ? DEBT_FAMILY_USAGE_GUIDE : ROOT_USAGE_GUIDE, candidate),
+  );
 }
 
 export function parseArgv(argv: readonly string[]): ParsedInvocation {
-  const invocation = invocationOptions(argv);
-  const help = helpCoordinate(invocation.commandArgv);
-  if (help !== null) return { help };
-  // A bare invocation asks for orientation: the root help index, not a refusal.
-  if (invocation.commandArgv.length === 0) return { help: { kind: "root" } };
-  if (invocation.commandArgv.length === 1 && invocation.commandArgv[0] === "debt") return { help: { kind: "debt" } };
-  if (invocation.commandArgv.length === 1 && invocation.commandArgv[0] === "--version") return { version: true };
-  const whoami = invocation.commandArgv[0] === "whoami" ? parseWhoami(invocation.commandArgv) : undefined;
-  const debt = invocation.commandArgv[0] === "debt" ? parseDebtCommand(invocation.commandArgv.slice(1)) : undefined;
-  const install =
-    invocation.commandArgv[0] === "install" ? parseInstallCommand(invocation.commandArgv.slice(1)) : undefined;
-  const akuma = isAkumaAction(invocation.commandArgv[0]) ? parseAkumaCommand(invocation.commandArgv) : undefined;
-  const command = whoami ?? debt ?? akuma ?? install ?? parseContractCommand(scanArgv(invocation.commandArgv));
-  return {
-    ...(invocation.cwd === undefined ? {} : { cwd: invocation.cwd }),
-    ...(invocation.repo === undefined ? {} : { repo: invocation.repo }),
-    command,
-  };
+  return parseInvocation(invocationTokens(argv));
+}
+
+export function parseInvocation({
+  words: [root, ...args],
+  help,
+  coordinate,
+  paths,
+  pathError,
+}: ReturnType<typeof invocationTokens>): ParsedInvocation {
+  if (pathError !== undefined) throw new CliUsageError(pathError, ROOT_USAGE_GUIDE);
+  if (help !== undefined) return { help };
+  if (root === undefined) return { help: { kind: "root" } };
+  if (root.token === "--version" && args.length === 0) return { version: true };
+  switch (coordinate.kind) {
+    case "contract":
+      return { ...paths, command: parseContractCommand(coordinate.command, args) };
+    case "akuma":
+      return { ...paths, command: parseAkumaCommand(coordinate.action, args) };
+    case "whoami":
+      return { ...paths, command: parseWhoami(args) };
+    case "install":
+      return { ...paths, command: parseInstallCommand(args.map(({ token }) => token)) };
+    case "debt": {
+      if (args.length === 0) return { help: coordinate };
+      if (coordinate.action === undefined) return unknownCommand(args[0]!.token, true);
+      return { ...paths, command: parseDebtCommand(coordinate.action, args.slice(1)) };
+    }
+    case "root":
+      return unknownCommand(root.token);
+  }
 }

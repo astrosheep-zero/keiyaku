@@ -8,7 +8,7 @@ import { main } from "../src/cli/main.js";
 import { captureOutput } from "./support/cli-fixtures.js";
 import { renderRootHelp } from "../src/cli/parse.js";
 import { renderContractHelp } from "../src/cli/commands/contract-help.js";
-import { renderAkumaHelp } from "../src/cli/commands/akuma.js";
+import { renderAkumaHelp } from "../src/cli/commands/akuma-grammar.js";
 import { renderDebtHelp } from "../src/cli/commands/debt-grammar.js";
 
 test("the runtime maps the six process outcomes", () => {
@@ -21,7 +21,11 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.doesNotMatch(renderRootHelp(), /--workdir <path>/u);
   assert.match(renderRootHelp(), /75 incomplete/u);
   assert.match(renderRootHelp(), /--version/u);
-  assert.match(renderDebtHelp("add"), /usage  keiyaku debt add/u);
+  const addHelp = renderDebtHelp("add");
+  assert.match(addHelp, /^usage  keiyaku debt add <TITLE>.*\n {6}keiyaku debt add -\n {6}common options:/mu);
+  const updateHelp = renderDebtHelp("update");
+  assert.match(updateHelp, /^usage  keiyaku debt update .*\n {6}\[--note .*\n {6}\[--priority .*\n {6}common options:/mu);
+  assert.equal(updateHelp.match(/common options:/gu)?.length, 1);
   assert.match(renderAkumaHelp("tell"), /usage  keiyaku tell/u);
   assert.match(renderAkumaHelp("tell"), /--wait <duration>/u);
   assert.match(renderAkumaHelp("wait"), /\[--duration <duration>\]/u);

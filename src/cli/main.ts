@@ -1,6 +1,6 @@
-import { CliUsageError, parseArgv, renderHelp } from "./parse.js";
-import { renderUsageMessage } from "./usage.js";
-import { cliExitCode } from "./streams.js";
+import { invocationTokens, parseInvocation, renderHelp } from "./parse.js";
+import { CliUsageError, renderUsageMessage } from "./usage.js";
+import { cliExitCode, writeJson, writeStderr, writeStdout } from "./streams.js";
 import { installedPackageVersion } from "./version.js";
 
 function handleBrokenPipe(stream: NodeJS.WriteStream): void {
@@ -13,33 +13,29 @@ function handleBrokenPipe(stream: NodeJS.WriteStream): void {
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
   handleBrokenPipe(process.stdout);
   handleBrokenPipe(process.stderr);
-  let parsed: ReturnType<typeof parseArgv>;
+  const tokens = invocationTokens(argv);
+  let parsed: ReturnType<typeof parseInvocation>;
   try {
-    parsed = parseArgv(argv);
+    parsed = parseInvocation(tokens);
     if ("help" in parsed) {
-      const help = renderHelp(parsed.help);
-      process.stdout.write(help.endsWith("\n") ? help : `${help}\n`);
+      writeStdout(renderHelp(parsed.help));
       return cliExitCode("accepted");
     }
     if ("version" in parsed) {
-      process.stdout.write(`${await installedPackageVersion()}\n`);
+      writeStdout(await installedPackageVersion());
       return cliExitCode("accepted");
     }
   } catch (error) {
-    const endOptions = argv.indexOf("--");
-    if (argv.slice(0, endOptions < 0 ? argv.length : endOptions).includes("--json")) {
+    const outcome = error instanceof CliUsageError ? "usage" : "failed";
+    if (tokens.json) {
       const { failureReceipt } = await import("../library/outcome.js");
-      process.stdout.write(`${JSON.stringify(failureReceipt(error))}\n`);
-      return cliExitCode(error instanceof CliUsageError ? "usage" : "failed");
-    }
-    const diagnostic =
-      error instanceof CliUsageError
+      writeJson(failureReceipt(error));
+    } else {
+      writeStderr(error instanceof CliUsageError
         ? renderUsageMessage(error.diagnostic, error.guide)
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    process.stderr.write(diagnostic.endsWith("\n") ? diagnostic : `${diagnostic}\n`);
-    return cliExitCode(error instanceof CliUsageError ? "usage" : "failed");
+        : error instanceof Error ? error.message : String(error));
+    }
+    return cliExitCode(outcome);
   }
   return await (await import("./runtime.js")).runCliCommand(parsed);
 }

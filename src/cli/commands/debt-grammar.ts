@@ -1,33 +1,16 @@
-import {
-  CliUsageError,
-  commonInvocationOptions,
-  DEBT_FAMILY_USAGE_GUIDE,
-  unknownCommandGuide,
-  type CliUsageGuide,
-} from "../usage.js";
-import { scanArgs, type ScanFlagKind, type ScanSpec, type ScannedArgs } from "../scan.js";
+import { CliUsageError, commandGuide, renderLeafHelp } from "../usage.js";
+import { editPairs, scanArgs, type LeafSpec, type LeafToken, type ScannedArgs } from "../scan.js";
 import type { DebtId, DebtPriority, DebtState } from "../../debt/index.js";
 import type { CliRequest } from "../parse.js";
 
 export type DebtAction = "add" | "doctor" | "update";
 type DebtStdin = "document" | "body" | "edits";
 
-type DebtCommandSpec = Readonly<{
-  arity: readonly [minimum: number, maximum: number];
-  flags: Readonly<Record<string, ScanFlagKind>>;
-  stdin?: "document" | "edits";
-  usage: string;
-  purpose: string;
-  details?: string;
-}>;
-
-const COMMON = { json: "boolean" } as const;
-const DEBT_COMMAND_SPECS: Readonly<Record<DebtAction, DebtCommandSpec>> = {
+export const DEBT_COMMAND_SPECS = {
   add: {
-    arity: [0, 1],
     stdin: "document",
     flags: {
-      ...COMMON,
+      json: "boolean",
       priority: "value",
       needs: "raw-value",
       body: "raw-value",
@@ -39,16 +22,15 @@ debt add -`,
       "The stdin document is Markdown starting with '# <title>' or YAML front matter (title, priority, needs) followed by a body. --body - reads the body from stdin. --needs takes one comma-separated value.",
   },
   doctor: {
-    arity: [0, 0],
-    flags: COMMON,
+    stdin: undefined,
+    flags: { json: "boolean" },
     usage: "debt doctor",
     purpose: "Check Debts for inconsistencies without changing them.",
   },
   update: {
-    arity: [1, 1],
     stdin: "edits",
     flags: {
-      ...COMMON,
+      json: "boolean",
       title: "value",
       body: "raw-value",
       old: "raw-repeat",
@@ -69,21 +51,14 @@ debt add -`,
       'or pass - to read a JSON array of {"old":"...","new":"..."} objects from stdin.',
     ].join("\n"),
   },
-};
+} as const satisfies Readonly<Record<DebtAction, LeafSpec & { stdin: DebtStdin | undefined }>>;
 
 export function isDebtAction(value: string | undefined): value is DebtAction {
   return value !== undefined && Object.hasOwn(DEBT_COMMAND_SPECS, value);
 }
 
-export function debtFlags(action: DebtAction): Readonly<Record<string, ScanFlagKind>> {
-  return DEBT_COMMAND_SPECS[action].flags;
-}
-
 export function renderDebtHelp(action?: DebtAction): string {
-  if (action !== undefined) {
-    const spec = DEBT_COMMAND_SPECS[action];
-    return `${spec.purpose}\n\n${renderDebtUsage(action)}${spec.details === undefined ? "" : `\n\n${spec.details}`}`;
-  }
+  if (action !== undefined) return renderLeafHelp(`debt ${action}`, DEBT_COMMAND_SPECS[action]);
   const nameWidth = Math.max(...Object.keys(DEBT_COMMAND_SPECS).map((name) => name.length));
   return [
     "usage  keiyaku debt <command> ...",
@@ -93,82 +68,7 @@ export function renderDebtHelp(action?: DebtAction): string {
   ].join("\n");
 }
 
-function renderDebtUsage(action: DebtAction): string {
-  return debtUsage(action)
-    .split("\n")
-    .map((line, index) => `${index === 0 ? "usage  " : "      "}${line.trimStart()}`)
-    .join("\n");
-}
-
-function debtUsage(action: DebtAction): string {
-  const usage = DEBT_COMMAND_SPECS[action].usage;
-  const lines = usage.split("\n").map((line, index) => {
-    if (index === 0 || line.trimStart().startsWith("debt ")) return `keiyaku ${line.trim()}`;
-    return line.trim();
-  });
-  return [...lines, commonInvocationOptions(usage)].join("\n");
-}
-
-export function debtUsageGuide(action: DebtAction): CliUsageGuide {
-  return {
-    scope: `keiyaku debt ${action}`,
-    accepts: debtUsage(action),
-    help: `keiyaku debt ${action} --help`,
-  };
-}
-
 type ScannedDebt = ScannedArgs<DebtStdin>;
-
-/** One scan spec per Debt action: `-` reads document or JSON edits, and `--body -` reads body text. */
-function scanSpec(action: DebtAction, spec: DebtCommandSpec): ScanSpec<DebtStdin> {
-  return {
-    subject: `debt ${action}`,
-    flags: spec.flags,
-    ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
-    stdinRefusal: "stdin marker '-' is not valid here",
-    ...(action === "update" || action === "add" ? { stdinValue: "body" } : {}),
-  };
-}
-
-function repeatedFlag(flags: ScannedDebt["flags"], name: string): readonly string[] {
-  const value = flags[name];
-  if (value === undefined || value === true) return [];
-  return typeof value === "string" ? [value] : value;
-}
-
-function validateUpdate(scanned: ScannedDebt, fail: (message: string) => never): void {
-  const { flags, stdin } = scanned;
-  const olds = repeatedFlag(flags, "old");
-  const news = repeatedFlag(flags, "new");
-  if (stdin === "edits" && (olds.length > 0 || news.length > 0))
-    fail("stdin '-' cannot be combined with --old or --new");
-  if (olds.length !== news.length) fail("--old and --new must be paired");
-  if (olds.some((item) => item.length === 0)) fail("--old requires a nonempty value");
-  if ((flags.body !== undefined || stdin === "body") && (olds.length > 0 || stdin === "edits"))
-    fail("--body cannot be combined with --old/--new or stdin '-' edits");
-  if (stdin === undefined && Object.keys(flags).every((name) => name === "json"))
-    fail("debt update requires at least one update option");
-}
-
-function validateDebtScan(action: DebtAction, scanned: ScannedDebt, fail: (message: string) => never): void {
-  const spec = DEBT_COMMAND_SPECS[action],
-    { positionals, flags, stdin } = scanned;
-  if (positionals.length < spec.arity[0])
-    fail(spec.arity[1] === 1 ? `debt ${action} requires a DebtId` : `debt ${action} requires at least one DebtId`);
-  if (positionals.length > spec.arity[1])
-    fail(
-      spec.arity[1] === 0
-        ? `debt ${action} accepts no positional arguments`
-        : `debt ${action} accepts at most ${spec.arity[1]} positional argument${spec.arity[1] === 1 ? "" : "s"}`,
-    );
-  if (action === "add" && (stdin === "document") === (positionals.length === 1))
-    fail("debt add requires either TITLE or '-' input");
-  if (action === "add" && stdin === "document" && Object.keys(flags).some((name) => name !== "json"))
-    fail("debt add document input owns its creation fields");
-  if (action === "update") {
-    validateUpdate(scanned, fail);
-  }
-}
 
 function debtCommonFields(flags: ScannedDebt["flags"], fail: (message: string) => never) {
   const value = (name: string): string | undefined =>
@@ -189,14 +89,16 @@ function debtCommonFields(flags: ScannedDebt["flags"], fail: (message: string) =
 
 function parseDebtUpdate(scanned: ScannedDebt, output: "json" | "text", fail: (message: string) => never): CliRequest {
   const { flags, positionals, stdin } = scanned;
+  const edits = editPairs(flags, stdin === "edits", fail);
+  if (flags.body !== undefined && (edits !== undefined || stdin === "edits"))
+    fail("--body cannot be combined with --old/--new or stdin '-' edits");
+  if (stdin === undefined && Object.keys(flags).every((name) => name === "json"))
+    fail("debt update requires at least one update option");
   const { value, fields } = debtCommonFields(flags, fail);
-  const title = value("title"),
-    body = value("body"),
-    note = value("note"),
-    state = value("state") as DebtState | undefined;
-  const olds = repeatedFlag(flags, "old");
-  const news = repeatedFlag(flags, "new");
-  const edits = olds.length === 0 ? undefined : olds.map((old, index) => ({ old, new: news[index]! }));
+  const title = value("title");
+  const body = value("body");
+  const note = value("note");
+  const state = value("state") as DebtState | undefined;
   const input = {
     debt: positionals[0]!,
     ...fields,
@@ -211,25 +113,32 @@ function parseDebtUpdate(scanned: ScannedDebt, output: "json" | "text", fail: (m
   return { name: "debt.update", input, output };
 }
 
-export function parseDebtCommand(argv: readonly string[]): CliRequest {
-  const candidate = argv[0];
-  if (!isDebtAction(candidate)) {
-    throw new CliUsageError(
-      `unknown debt command: ${candidate ?? ""}`,
-      unknownCommandGuide(DEBT_FAMILY_USAGE_GUIDE, candidate ?? ""),
-    );
-  }
-  const action = candidate;
-  const fail = (message: string): never => {
-    throw new CliUsageError(message, debtUsageGuide(action));
-  };
-  const scanned = scanArgs(argv, scanSpec(action, DEBT_COMMAND_SPECS[action]), fail);
-  validateDebtScan(action, scanned, fail);
+export function parseDebtCommand(action: DebtAction, args: readonly LeafToken[]): CliRequest {
+  const path = `debt ${action}`;
+  const spec = DEBT_COMMAND_SPECS[action];
+  const fail = (message: string): never => { throw new CliUsageError(message, commandGuide(path, spec.usage)); };
+  const scanned = scanArgs<DebtStdin>(args, {
+    subject: path,
+    flags: spec.flags,
+    ...(spec.stdin === undefined ? {} : { stdin: spec.stdin, stdinValue: "body" }),
+    stdinRefusal: "stdin marker '-' is not valid here",
+  }, fail);
   const { flags, positionals, stdin } = scanned;
   const output = flags.json === true ? "json" : "text";
-  if (action === "doctor") return { name: "debt.doctor", input: {}, output };
-  if (action === "update") return parseDebtUpdate(scanned, output, fail);
-  if (stdin === "document") return { name: "debt.addDocument", input: {}, acquire: { markdown: true }, output };
+  if (action === "doctor") {
+    if (positionals.length > 0) fail("debt doctor accepts no positional arguments");
+    return { name: "debt.doctor", input: {}, output };
+  }
+  if (positionals.length > 1) fail(`${path} accepts at most 1 positional argument`);
+  if (action === "update") {
+    if (positionals.length === 0) fail("debt update requires a DebtId");
+    return parseDebtUpdate(scanned, output, fail);
+  }
+  if ((stdin === "document") === (positionals.length === 1)) fail("debt add requires either TITLE or '-' input");
+  if (stdin === "document") {
+    if (Object.keys(flags).some((name) => name !== "json")) fail("debt add document input owns its creation fields");
+    return { name: "debt.addDocument", input: {}, acquire: { markdown: true }, output };
+  }
   const { value, fields } = debtCommonFields(flags, fail);
   const body = value("body");
   const base = { title: positionals[0]!, ...fields };

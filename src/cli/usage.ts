@@ -20,25 +20,17 @@ export const DEBT_FAMILY_USAGE_GUIDE: CliUsageGuide = {
   help: "keiyaku debt --help",
 };
 
-export function acceptsFromUsage(usage: string): string {
-  return usage
-    .split("\n")
-    .map((line) => {
-      const continuation = line.trimStart();
-      const body = continuation.startsWith("keiyaku ") ? continuation.slice("keiyaku ".length) : continuation;
-      return `keiyaku ${body}`;
-    })
-    .join("\n");
-}
-
-export function commonInvocationOptions(usage: string): string {
-  return `common options: ${usage.includes("[--json]") ? "" : "[--json] "}[-C <path> | --cwd <path>]`;
+function usageForms(commandPath: string, usage: string): string {
+  return usage.split("\n").map((line) => {
+    if (line.startsWith("keiyaku ")) return line;
+    return line.startsWith(commandPath) ? `keiyaku ${line}` : line.trimStart();
+  }).join("\n") + `\ncommon options: ${usage.includes("[--json]") ? "" : "[--json] "}[-C <path> | --cwd <path>]`;
 }
 
 export function commandGuide(commandPath: string, usage: string): CliUsageGuide {
   return {
     scope: `keiyaku ${commandPath}`,
-    accepts: `${acceptsFromUsage(usage)}\n${commonInvocationOptions(usage)}`,
+    accepts: usageForms(commandPath, usage),
     help: `keiyaku ${commandPath} --help`,
   };
 }
@@ -94,11 +86,10 @@ export function isBlankInput(value: string): boolean {
   return value.trim().length === 0;
 }
 
-export function usageLine(usage: string): string {
-  const lines = usage.split("\n").map((line, index) => {
-    if (index === 0) return `usage  keiyaku ${line}`;
-    const continuation = line.trimStart();
-    return `      keiyaku ${continuation.startsWith("keiyaku ") ? continuation.slice("keiyaku ".length) : continuation}`;
-  });
-  return [...lines, `      ${commonInvocationOptions(usage)}`].join("\n");
+export type LeafHelp = Readonly<{ usage: string; purpose: string; details?: string }>;
+
+export function renderLeafHelp(path: string, { usage, purpose, details }: LeafHelp): string {
+  const lines = usageForms(path, usage).split("\n");
+  const forms = lines.map((line, index) => `${index === 0 ? "usage  " : "      "}${line}`);
+  return [purpose, forms.join("\n"), details].filter((part) => part !== undefined).join("\n\n");
 }

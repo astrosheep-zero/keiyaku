@@ -46,21 +46,11 @@ export type { KanshiCountsOptions, KanshiCountsReport } from "./counts.js";
 export type { KanshiBoardOptions, KanshiScopeInput } from "./read.js";
 export type {
   AkumaKanshiRow,
+  ContractKanshiDetail,
   ContractStatus,
   RegionResult,
-  AkumaKanshiWorld,
-  BoardSection,
-  Unavailable,
-  ContractKanshiRow,
-  ContractKanshiDetail,
   KanshiContractReport,
-  KanshiResult,
   KanshiReport,
-  ObservationSection,
-  Section,
-  DebtKanshiRow,
   KanshiRegionSelection,
-  RegionDeclaration,
-  RegionOverlap,
   RegionRead,
 } from "./report.js";

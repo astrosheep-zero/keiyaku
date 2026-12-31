@@ -16,7 +16,9 @@ import { executeGit, withPrivateGitIndex } from "../src/git/process.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
 import { GIT_FORMAT_PATH, repositoryAt, updateRefsAtomically, writeBlob, writeStateCommit } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { Kanshi, type ContractKanshiDetail, type KanshiReport } from "../src/kanshi/index.js";
+import { renderKanshiText } from "../src/cli/render/kanshi.js";
+import type { ContractKanshiDetail, KanshiReport } from "../src/kanshi/report.js";
+import { Kanshi } from "../src/kanshi/index.js";
 import type { WorldRoot } from "../src/world.js";
 import { allocatedHeart, bornBody } from "./support/akuma-fixtures.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
@@ -212,8 +214,18 @@ test("World ranks Akumas by recency across lifecycles and retains proven links t
   assert.equal(limited.akumas.total, 4);
   assert.equal(limited.akumas.more, true);
   assert.deepEqual(limited.contracts.rows?.[0]?.akumas, [
-    { id: faultedId, life: "stranded" }, { id, aliases: ["@watch"] },
+    { id: faultedId, life: "stranded" }, { id, aliases: ["@watch"], life: "running" },
   ]);
+
+  const unreadable = await allocatedHeart(world, "worker", "cafe0015");
+  writeFileSync(unreadable.paths.heart, "not a Heart database");
+  const paged = await view.board({ akumaLimit: 1 });
+  assert.ok(!("kind" in paged.akumas) && !("kind" in paged.contracts));
+  assert.deepEqual(paged.akumas.rows?.map((row) => row.id), [settledId]);
+  assert.equal(paged.akumas.skipped, 1);
+  assert.deepEqual(paged.contracts.rows?.[0]?.akumas, limited.contracts.rows?.[0]?.akumas);
+  assert.match(renderKanshiText(paged), /^  \u25cf  Assigned$/mu);
+  assert.match(renderKanshiText(paged), /@watch/u);
 
   const broken = `dispatch/${createHash("sha256").update(peerId).digest("hex")}.json`;
   await replacePrivateState(repository, { [broken]: "invalid Dispatch\n" });

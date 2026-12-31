@@ -51,7 +51,7 @@ test("World preserves section and owner order, links, live work and bounded tota
         {
           ...second,
           debt: "debt/held",
-          akumas: [{ id: child.id, aliases: [alias] }],
+          akumas: [{ id: child.id, aliases: [alias], life: "running" }],
           prerequisites: [{ contractId: contractId("kei/prerequisite"), state: "active" }],
         },
       ],
@@ -170,6 +170,21 @@ test("undelivered rows distinguish observed fault, hung, idle, and structural wa
   assert.match(text, /kei\/stranded · @stranded \(stranded\)/u);
   assert.match(text, /‖ +First[\s\S]*kei\/first · needs second/u);
   assert.match(text, /kei\/stranded\n\n  \? +@hung/u);
+});
+
+test("Contract liveness is carried by its links, even off-page during partial coverage", () => {
+  const active = { id: parseAkumaId("aku/worker/00000001").id, aliases: [parseAkumaAlias("@off-page")] };
+  const peer: AkumaKanshiRow = { id: parseAkumaId("aku/worker/00000002").id, life: "running" };
+  const text = render({
+    akumas: { rows: [peer], total: 3, more: true, skipped: 1 },
+    contracts: { counts: { ...counts, undelivered: 2 }, rows: [
+      { ...first, akumas: [{ ...active, life: "running" }] },
+      { ...second, akumas: [{ id: peer.id }] },
+    ] },
+  });
+  assert.match(text, /^  \u25cf  First$/mu);
+  assert.match(text, /kei\/first \u00b7 @off-page/u);
+  assert.match(text, /^  \?  Second$/mu);
 });
 
 test("World open-Turn clocks render nearby activity and skew as immediate", () => {

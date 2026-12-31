@@ -9,44 +9,37 @@ import type {
 } from "../../kanshi/report.js";
 import {
   displayGitId,
+  gateDisplayName,
+  gateRejectionWord,
   gateRequirementFacts,
   lifecycleWord,
   mergeSummary,
   requirementPosition,
   shortRequirementId,
   receiptAbbreviations,
+  staleReasonLabel,
   targetFacts,
 } from "./contract-observation.js";
 import {
   agoText,
   BOARD_ROW_INDENT,
   boardMoreLine,
-  boardRowPrefix,
-  boardSectionHeader,
+  boardSection,
   DEFAULT_CLI_COLUMNS,
+  plainBoardLine,
   previewLines,
   safeText,
+  skippedText,
+  type KanshiBoardLine,
+  type KanshiSpan,
+  type MarkTone,
   type TextRenderContext,
 } from "./terminal.js";
-import { akumaLabel, worldAkumaRowLines } from "./kanshi-akuma.js";
+import { akumaLabel, worldAkumaRowLines } from "./akuma.js";
 import { warningLines } from "./akuma-activity.js";
-import { akumaMark, contractBoardMark, type BoardAkumaLiveness } from "./marks.js";
+import { akumaMark, contractBoardMark } from "./marks.js";
 import { akumaLifecycle } from "../../akuma/heart/facts.js";
 import { worldDebtRowLines } from "./debt.js";
-
-export type KanshiSpan = Readonly<{
-  text: string;
-  tone?: "normal" | "muted" | "accent" | "success" | "warning" | "error";
-}>;
-
-type MarkTone = "success" | "warning" | "error" | "muted";
-export type KanshiBoardLine =
-  | Readonly<{ kind: "blank" }>
-  | Readonly<{ kind: "section"; label: string; tail: string; state: "ok" | "absent" | "unavailable" }>
-  | Readonly<{ kind: "row"; mark: string; markTone: MarkTone; spans: readonly KanshiSpan[] }>
-  | Readonly<{ kind: "continuation"; extraIndent: number; spans: readonly KanshiSpan[] }>
-  | Readonly<{ kind: "diagnostic"; indent: number; text: string }>
-  | Readonly<{ kind: "muted"; indent: number; text: string }>;
 
 const blank = { kind: "blank" } as const;
 
@@ -139,7 +132,7 @@ function unavailableBoardBlock(
 }
 
 function skippedLine(count: number, subject: string): KanshiBoardLine {
-  return { kind: "diagnostic", indent: 2, text: `! ${count} ${subject}${count === 1 ? "" : "s"} skipped` };
+  return { kind: "diagnostic", indent: 2, text: skippedText(count, subject) };
 }
 
 function catalogueBoardBlock<Row>(
@@ -154,24 +147,17 @@ function catalogueBoardBlock<Row>(
   if ("kind" in section) return unavailableBoardBlock(label, section, warnings);
   const { rows = [], skipped, more, total } = section;
   if (rows.length === 0 && more === undefined && skipped === undefined && warnings.length === 0) return [];
-  const diagnostics = skipped === undefined
-    ? warnings
-    : akuma ? [...warnings, skippedLine(skipped, "unreadable heart")] : [skippedLine(skipped, "journal"), ...warnings];
+  const omissions = skipped === undefined ? [] : [skippedLine(skipped, akuma ? "unreadable heart" : "journal")];
   return [
-    { kind: "section", label, tail: boardSectionHeader("", rows.length, more, skipped, total), state: "ok" },
+    boardSection(label, rows.length, section),
     ...rows.flatMap((row) => [blank, ...rowLines(row)]),
-    ...diagnostics,
+    ...(akuma ? [...warnings, ...omissions] : [...omissions, ...warnings]),
     ...(more ? [{ kind: "muted", indent: 2, text: boardMoreLine(rows.length, total) } as const] : []),
   ];
 }
 
 type BoardGate = NonNullable<ContractKanshiRow["gates"]>[number];
 type BoardUnmet = NonNullable<BoardGate["unmet"]>[number];
-
-const BOARD_STALE_REASON: Readonly<Record<string, string>> = {
-  "snapshot-changed": "snapshot changed",
-  "candidate-content-changed": "candidate changed",
-};
 
 const UNMET_PRIORITY: Readonly<Record<BoardUnmet["state"], number>> = {
   unsatisfied: 0,
@@ -180,23 +166,17 @@ const UNMET_PRIORITY: Readonly<Record<BoardUnmet["state"], number>> = {
   missing: 3,
 };
 
-function boardGateName(gate: string): string {
-  if (gate === "reviewed") return "review";
-  if (gate === "verified") return "verify";
-  return gate;
-}
-
 function gateStateDetail(gate: string, problem: BoardUnmet, positions: readonly string[]): string {
   const prefix = positions.length === 0 ? "" : `${positions.join(", ")} `;
   switch (problem.state) {
     case "missing":
       return `${prefix}missing`;
     case "unsatisfied":
-      return `${prefix}${gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied"}`;
+      return `${prefix}${gateRejectionWord(gate)}`;
     case "applicability-pending":
       return `${prefix}pending: ${problem.priorVerdict}`;
     case "stale": {
-      const reason = problem.staleReason === undefined ? undefined : BOARD_STALE_REASON[problem.staleReason];
+      const reason = staleReasonLabel(problem.staleReason);
       return `${prefix}stale${reason === undefined ? "" : `: ${reason}`}`;
     }
   }
@@ -240,7 +220,7 @@ function boardGateDetail(gate: string, requirementCount: number, unmet: readonly
 }
 
 function contractChecklistItem({ gate, requirementCount, unmet }: BoardGate): KanshiSpan {
-  const name = boardGateName(gate);
+  const name = gateDisplayName(gate, "verify");
   if (unmet === undefined || unmet.length === 0) return { text: `[x] ${safeText(name)}`, tone: "success" };
   const [box, tone] = boardGateBox(unmet);
   const detail = boardGateDetail(gate, requirementCount, unmet);
@@ -267,22 +247,12 @@ function contractStatusSpans(row: ContractKanshiRow, observedAt: string): readon
   return spans;
 }
 
-function visibleContractAkumas(row: ContractKanshiRow, akumas: BoardAkumaLiveness): readonly string[] {
-  const attached = row.akumas ?? [];
-  if (attached.length === 0) return [];
-  const items: string[] = [];
-  for (const link of attached) {
-    const life = link.life ?? akumas.lifeById.get(link.id);
-    const keep =
-      akumas.unavailable ||
-      akumas.pagedComplete ||
-      (life !== undefined && life !== "asleep" && life !== "killed" && life !== "stillborn");
-    if (!keep) continue;
-    const names = link.aliases ?? [link.id];
-    const suffix = life !== undefined && life !== "running" ? ` (${life})` : "";
-    for (const name of names) items.push(`${name}${suffix}`);
-  }
-  return items;
+function visibleContractAkumas(row: ContractKanshiRow): string[] {
+  return (row.akumas ?? []).flatMap(({ id, aliases, life }) => {
+    if (life !== undefined && akumaLifecycle(life) === "settled") return [];
+    const suffix = life === undefined || life === "running" ? "" : ` (${life})`;
+    return (aliases ?? [id]).map((name) => name + suffix);
+  });
 }
 
 const CONTRACT_MARK_TONES: Readonly<Partial<Record<string, MarkTone>>> = {
@@ -293,17 +263,16 @@ function contractBoardRowLines(
   row: ContractKanshiRow,
   dispatchIncomplete: boolean,
   observedAt: string,
-  akumas: BoardAkumaLiveness,
 ): readonly KanshiBoardLine[] {
   const facts: string[] = [row.id];
-  const links = visibleContractAkumas(row, akumas);
+  const links = visibleContractAkumas(row);
   if (links.length > 0) facts.push(links.join(", "));
   const needs = row.prerequisites?.map(({ contractId, state }) => {
     const id = contractId.slice("kei/".length);
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const mark = contractBoardMark(row, dispatchIncomplete, akumas);
+  const mark = contractBoardMark(row, dispatchIncomplete);
   const title = safeText(row.title ?? "title unavailable");
   return [
     { kind: "row", mark, markTone: CONTRACT_MARK_TONES[mark] ?? "muted", spans: [{ text: title, tone: "normal" }] },
@@ -312,25 +281,7 @@ function contractBoardRowLines(
   ];
 }
 
-function boardAkumaLiveness(section: KanshiReport["akumas"]): BoardAkumaLiveness {
-  if ("kind" in section) {
-    return { lifeById: new Map(), unavailable: true, incomplete: true, pagedComplete: false };
-  }
-  const rows = section.rows ?? [];
-  const pagedComplete = section.more === true && section.total !== undefined && section.skipped === undefined;
-  return {
-    lifeById: new Map(rows.map((row) => [row.id, row.life])),
-    unavailable: false,
-    incomplete: section.skipped !== undefined || (section.more === true && section.total === undefined),
-    pagedComplete,
-  };
-}
-
-function contractBoardBlock(
-  section: ContractBoardSection,
-  observedAt: string,
-  akumas: BoardAkumaLiveness,
-): readonly KanshiBoardLine[] {
+function contractBoardBlock(section: ContractBoardSection, observedAt: string): readonly KanshiBoardLine[] {
   const warnings = boardWarnings(section);
   const label = "CONTRACTS";
   if ("kind" in section) return unavailableBoardBlock(label, section, warnings);
@@ -342,11 +293,8 @@ function contractBoardBlock(
   const rows = section.rows ?? [];
   const dispatchIncomplete = partial || section.dispatchUnavailable === true;
   return [
-    {
-      kind: "section", label, state: "ok",
-      tail: boardSectionHeader("", total, undefined, skipped) + (partial ? " · Dispatch partial" : ""),
-    },
-    ...rows.flatMap((row) => [blank, ...contractBoardRowLines(row, dispatchIncomplete, observedAt, akumas)]),
+    boardSection(label, total, section, partial ? " \u00b7 Dispatch partial" : ""),
+    ...rows.flatMap((row) => [blank, ...contractBoardRowLines(row, dispatchIncomplete, observedAt)]),
     ...(skipped === undefined ? [] : [skippedLine(skipped, "journal")]),
     ...warnings,
   ];
@@ -354,27 +302,13 @@ function contractBoardBlock(
 
 export function projectKanshiBoard(report: KanshiReport, context: TextRenderContext): readonly KanshiBoardLine[] {
   const blocks = [
-    contractBoardBlock(report.contracts, report.observedAt, boardAkumaLiveness(report.akumas)),
+    contractBoardBlock(report.contracts, report.observedAt),
     catalogueBoardBlock("AKUMA", report.akumas, (row) => worldAkumaRowLines(row, report.observedAt, context)),
     catalogueBoardBlock("DEBTS", report.debts, worldDebtRowLines),
   ].filter((block) => block.length > 0);
   return blocks.length === 0
     ? [{ kind: "muted", indent: 0, text: "○ world empty" }]
     : blocks.flatMap((block, index) => index === 0 ? block : [blank, ...block]);
-}
-
-function plainBoardLine(line: KanshiBoardLine): string {
-  switch (line.kind) {
-    case "blank": return "";
-    case "section": return line.label + line.tail;
-    case "row":
-    case "continuation": {
-      const prefix = line.kind === "row" ? boardRowPrefix(line.mark) : BOARD_ROW_INDENT + " ".repeat(line.extraIndent);
-      return prefix + line.spans.map(({ text }) => text).join("");
-    }
-    case "diagnostic":
-    case "muted": return " ".repeat(line.indent) + line.text;
-  }
 }
 
 export function renderKanshiText(

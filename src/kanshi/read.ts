@@ -286,8 +286,7 @@ function projectContractBoard(
         ? associated.akumas
         : associated.akumas?.flatMap((link) => {
             const observed = activeAkumas.get(link.id);
-            if (observed === undefined) return [];
-            return observed.life === "running" ? [link] : [{ ...link, life: observed.life }];
+            return observed === undefined ? [] : [{ ...link, life: observed.life }];
           });
     let lastActivityAt = row.lastActivityAt;
     if (activeAkumas !== undefined && akumas !== undefined) {

@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { World } from "../src/index.js";
+import { Debts, Keis, Repo, World } from "../src/index.js";
+import type { KeiyakuFor } from "../src/library/keiyaku.js";
 import { contractId } from "../src/core/facts/types.js";
-import { parseAkumaId } from "../src/akuma/identity.js";
+import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { contractSummary, kanshiReport } from "./support/cli-fixtures.js";
 import { harnessOwner } from "@astrosheep/square";
 import { boardOverlay, registerKeiyakuStatus } from "../src/pi/status.js";
@@ -15,7 +16,7 @@ type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 type Readers = NonNullable<Parameters<typeof registerKeiyakuStatus>[2]>;
 const flush = async () => await new Promise<void>((resolve) => setImmediate(resolve));
 
-function fixture(readers?: Readers, onStatus?: (text: string | undefined) => void) {
+function fixture(readers?: Readers, onStatus?: (text: string | undefined) => void, coordinates?: Partial<KeiyakuFor>) {
   const handlers = new Map<string, Handler[]>();
   const writes: Array<[string, string | undefined]> = [];
   const commands = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
@@ -33,6 +34,7 @@ function fixture(readers?: Readers, onStatus?: (text: string | undefined) => voi
   registerKeiyakuStatus(pi, (ctx) => ({
     cwd: ctx.cwd, environment: {},
     identity: { owner: harnessOwner({ channel: "pi", session: ctx.sessionManager.getSessionId() }) },
+    ...coordinates,
   }), readers);
   return { writes, commands, context, emit };
 }
@@ -83,39 +85,25 @@ test("World overlay keeps hanging indent on wrapped rows and separates header an
   assert.ok(rendered[idRow + 1]!.startsWith("      "), "overlay wraps continuation lines with pad + 5-space hanging indent");
 });
 
-test("/keiyaku uses the typed board reader and never presents a failed read as empty", async () => {
-  const scopes: unknown[] = [];
-  const repo = { root: "/primary" };
-  let readFails = false;
-  const readers = {
-    repo: async () => repo,
-    world: async () => ({ root: "/primary" }),
-    board: async (scope: unknown) => {
-      scopes.push(scope);
-      if (readFails) throw new Error("read failed");
-      const owner = harnessOwner({ channel: "pi", session: "session" });
-      return kanshiReport({ kind: "absent" }, {
-        akumas: { rows: [{ id: parseAkumaId("aku/worker/00000001").id, life: "asleep", surveillants: [owner] }] },
-      });
-    },
-  } as unknown as Readers;
-  const f = fixture(readers);
+test("/keiyaku observes the captured World and Repo independently", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "pi-board-world-"));
+  const repo = await Repo.at(repositoryWithMain().path);
+  const contract = accepted(await Keis.of(repo).bind({ terms: document(), target: "main", gates: [] }));
+  const debt = accepted(await Debts.of(world).add({ title: "World-local Debt" }));
+  const f = fixture(undefined, undefined, { repo: repo.root });
   let rendered: string[] = [];
   const ctx = {
-    ...f.context("tui", "/worktree"), hasUI: true,
+    ...f.context("tui", world), hasUI: true,
     ui: {
       custom: async (create: (...args: unknown[]) => { render(width: number): string[] }) => {
-        rendered = create(tui, theme, undefined, () => {}).render(80);
+        rendered = create(tui, theme, undefined, () => {}).render(100);
       },
     },
   } as unknown as ExtensionCommandContext;
-  const command = f.commands.get("keiyaku")!;
-  await command.handler("", ctx);
-  assert.deepEqual(scopes, [{ world: "/primary", repo }]);
-  assert.match(rendered.join("\n"), /aku\/worker\/00000001[^]*watching/u);
-  readFails = true;
-  await command.handler("", ctx);
-  assert.match(rendered.join("\n"), /status unavailable/u);
+  await f.commands.get("keiyaku")!.handler("", ctx);
+  const text = rendered.join("\n");
+  assert.ok(text.includes(contract.contractId));
+  assert.ok(text.includes(debt.id));
 });
 
 test("only TUI starts asynchronous observations; scope and section availability stay honest", async (t) => {

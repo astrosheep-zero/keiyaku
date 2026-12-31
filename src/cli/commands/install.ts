@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ProcessInput, ProcessOutcome } from "../../runtime/proc/run.js";
-import { CliUsageError, commandGuide, usageLine } from "../usage.js";
+import { CliUsageError, commandGuide, renderLeafHelp } from "../usage.js";
 
 const HARNESS_NAMES = ["codex", "claude", "opencode", "pi", "antigravity"] as const;
 type HarnessName = (typeof HARNESS_NAMES)[number];
@@ -67,7 +67,11 @@ export function parseInstallCommand(argv: readonly string[]): ParsedInstallComma
 }
 
 export function renderInstallHelp(): string {
-  return `${INSTALL_ROOT_PURPOSE}\n\n${usageLine(INSTALL_USAGE)}\n\n--all continues past failures and fails if any harness failed.`;
+  return renderLeafHelp("install", {
+    usage: INSTALL_USAGE,
+    purpose: INSTALL_ROOT_PURPOSE,
+    details: "--all continues past failures and fails if any harness failed.",
+  });
 }
 
 const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;

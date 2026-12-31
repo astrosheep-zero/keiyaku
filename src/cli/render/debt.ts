@@ -7,55 +7,40 @@ import type {
   DebtDoctorReport,
   DebtMutationResult,
   DebtRef,
-  DebtRefusal,
   DebtShowResult,
   DebtUpdateResult,
   DebtWarning,
 } from "../../debt/index.js";
 import type { DebtKanshiRow } from "../../kanshi/report.js";
-import type { KanshiBoardLine } from "./kanshi.js";
 import { debtMark } from "./marks.js";
 import { renderStructuredRefusal } from "./refusal.js";
-import { BOARD_ROW_INDENT, boardRowPrefix, emptyCatalogue, exactIndentedLines, safeText } from "./terminal.js";
-
-export { debtMark } from "./marks.js";
+import { BOARD_ROW_INDENT, exactIndentedLines, kindWords, plainBoardLine, plainCatalogue, safeText, type KanshiBoardLine } from "./terminal.js";
 
 type DebtFailure = Extract<DebtMutationResult | DebtUpdateResult, { kind: "refused" | "retry" }>;
-type RefusalProjection = Readonly<{ diagnostic: string; facts?: readonly string[] }>;
 
-export function dispositionText(word: string): string {
+function dispositionText(word: string): string {
   return word === "drop" ? "dropped" : word.replaceAll("_", " ");
-}
-
-function projectRefusal(refusal: DebtRefusal): RefusalProjection {
-  const diagnostic = refusal.reason.replaceAll("-", " ");
-  if (refusal.reason === "debt-missing") return { diagnostic };
-  return { diagnostic, facts: [`detail  ${refusal.diagnostic}`] };
 }
 
 function renderFailure(verb: string, result: DebtFailure, id?: string): string {
   if (result.kind === "retry")
     return [`? ${verb} retry${id === undefined ? "" : `  ${safeText(id)}`}`, result.reason].join("\n");
-  const facts = projectRefusal(result);
-  return renderStructuredRefusal(verb, facts.diagnostic, [
+  return renderStructuredRefusal(verb, kindWords(result.reason), [
     ...(id === undefined ? [] : [`debt  ${id}`]),
-    ...(facts.facts ?? []),
+    ...(result.reason === "debt-missing" ? [] : [`detail  ${result.diagnostic}`]),
   ]);
 }
 
 /** A cleanup problem cannot reverse the confirmed write. */
-function warningLines(warning: DebtWarning): readonly string[] {
-  return ["  ! warning", ...exactIndentedLines(warning, "    ")];
+function mutationReceipt(head: string, warnings: readonly DebtWarning[] = []): string {
+  return [head, ...warnings.flatMap((warning) => ["  ! warning", ...exactIndentedLines(warning, "    ")])].join("\n");
 }
 
 function edge(label: string, ref: DebtRef): string {
   return `  ${label} ${ref.id} · ${dispositionText(ref.state)}`;
 }
 
-export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly [
-  Extract<KanshiBoardLine, { kind: "row" }>,
-  Extract<KanshiBoardLine, { kind: "muted" }>,
-] {
+export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly KanshiBoardLine[] {
   const meta = [
     row.id,
     ...(row.disposition === "ready" ? [] : [dispositionText(row.disposition)]),
@@ -80,19 +65,8 @@ export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contra
 
 export function renderDebtList(result: DebtCatalogue): string {
   if ("absent" in result) return "debt world absent";
-  if (result.rows.length === 0) return emptyCatalogue("debts");
-  return [
-    "DEBTS",
-    ...result.rows.flatMap((row) => {
-      const [head, meta] = worldDebtRowLines(row);
-      return [
-        "",
-        boardRowPrefix(head.mark) + head.spans.map(({ text }) => text).join(""),
-        " ".repeat(meta.indent) + meta.text,
-      ];
-    }),
-    ...(result.more === true ? ["  …"] : []),
-  ].join("\n");
+  return plainCatalogue("DEBTS", "debts", result.rows, (row) => worldDebtRowLines(row).map(plainBoardLine),
+    { more: result.rows.length > 0 && result.more === true }).join("\n");
 }
 
 function textTimestamp(timestamp: string): string {
@@ -135,23 +109,18 @@ export function renderDoctor(report: DebtDoctorReport | DebtAbsent): string {
   return ["! doctor", ...report.issues.map(doctorIssue)].join("\n");
 }
 
-const PAST_VERBS: Readonly<Record<string, string>> = { add: "added", update: "updated" };
-
 export function renderDebtUpdate(id: string | undefined, result: DebtUpdateResult): string {
   if (result.kind !== "accepted") return renderFailure("update", result, id);
   const changes = result.changes ?? [];
-  const suffix = changes.length === 0 ? "" : ` · ${changes.join(", ")}`;
-  const lines = [
-    `✓ ${changes.length === 0 ? "unchanged" : PAST_VERBS.update!}${id === undefined ? "" : `  ${safeText(id)}`}${suffix}`,
-  ];
-  for (const warning of result.warnings ?? []) lines.push(...warningLines(warning));
-  return lines.join("\n");
+  const suffix = changes.length === 0 ? "" : ` \u00b7 ${changes.join(", ")}`;
+  return mutationReceipt(
+    `\u2713 ${changes.length === 0 ? "unchanged" : "updated"}${id === undefined ? "" : `  ${safeText(id)}`}${suffix}`,
+    result.warnings,
+  );
 }
 
-/** Creation retains its minted identity in the native answer. */
-export function renderDebtMutation(verb: string, result: DebtMutationResult): string {
-  if (result.kind !== "accepted") return renderFailure(verb, result);
-  const lines = [`✓ ${PAST_VERBS[verb] ?? verb}  ${safeText(result.id)}`];
-  for (const warning of result.warnings ?? []) lines.push(...warningLines(warning));
-  return lines.join("\n");
+export function renderDebtAdd(result: DebtMutationResult): string {
+  return result.kind === "accepted"
+    ? mutationReceipt(`\u2713 added  ${safeText(result.id)}`, result.warnings)
+    : renderFailure("add", result);
 }

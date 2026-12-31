@@ -12,7 +12,7 @@ import {
   heartReconcileLines,
   diagnosticReceipts,
   recoveryLines,
-  payload,
+  receiptPayload,
   placementLines,
   reasonLines,
   unblockedGateLines,
@@ -25,7 +25,7 @@ import {
   shortBranchRef,
   type GitAbbreviations,
 } from "./contract-observation.js";
-import { exactIndentedLines, gitShortStat, kindWords, safeText } from "./terminal.js";
+import { gitShortStat, kindWords, safeText } from "./terminal.js";
 
 export type ContractResultName = "bind" | "amend" | "abandon" | "deliver" | "review" | "verify" | "reconcile";
 type Answer = VerbOutput<ContractResultName>;
@@ -51,7 +51,6 @@ const PAST: Readonly<Record<ContractResultName, string>> = {
   verify: "verified",
   reconcile: "reconciled",
 };
-const diagnosticLines = (text: string): string[] => ["  diagnostic", ...exactIndentedLines(text, "  ")];
 
 /** One normal admitted satisfied run summarizes itself; anything else keeps per-check evidence. */
 function inlineChecks(value: ContractEvidence): string | undefined {
@@ -122,7 +121,7 @@ function previewTargetLines(target: PreviewTarget, ids: GitAbbreviations): strin
       `  target  placeable · ${shortBranchRef(target.ref)} · ${displayGitId(target.head, ids)}${behind}`,
       ...(target.checkouts ?? []).flatMap((checkout) => [
         `  checkout cannot follow  ${safeText(checkout.path)}`,
-        ...diagnosticLines(checkout.diagnostic),
+        ...receiptPayload("diagnostic", checkout.diagnostic),
       ]),
     ];
   }
@@ -130,7 +129,7 @@ function previewTargetLines(target: PreviewTarget, ids: GitAbbreviations): strin
     const observed = target.observed === null ? "absent" : displayGitId(target.observed, ids);
     return [`  target  moved · ${shortBranchRef(target.ref)} · ${displayGitId(target.expected, ids)} -> ${observed}`];
   }
-  if (target.kind === "failed") return ["  target  failed", ...diagnosticLines(target.diagnostic)];
+  if (target.kind === "failed") return ["  target  failed", ...receiptPayload("diagnostic", target.diagnostic)];
   return ["  target  refused", ...detailLines(target.reason, ids)];
 }
 
@@ -159,8 +158,8 @@ function reachedLines(head: HeadInput & { value: ContractEvidence }, showAdmissi
     }
   } else if (showAdmission && value.kind === "accepted") lines.push(`  admitted  ${operation}`);
   if (operation === "deliver" && value.kind === "accepted" && !("admission" in value) && "message" in input)
-    payload(lines, "note", input.message);
-  if (operation === "abandon" && value.kind === "accepted" && "note" in input) payload(lines, "note", input.note);
+    lines.push(...receiptPayload("note", input.message));
+  if (operation === "abandon" && value.kind === "accepted" && "note" in input) lines.push(...receiptPayload("note", input.note));
   if ("worktreeChanges" in value) lines.push(...dirtyLines(value.worktreeChanges));
   return lines;
 }
@@ -235,7 +234,7 @@ function diffLines(value: ContractEvidence): string[] {
   if (!("diff" in value) || value.diff === undefined) return lines;
   if (value.diff.kind === "unavailable") fact(lines, "diff", "unavailable");
   else if (value.diff.text.length === 0) fact(lines, "diff", "empty");
-  else lines.push("  diff", ...exactIndentedLines(value.diff.text, "  "));
+  else lines.push(...receiptPayload("diff", value.diff.text));
   return lines;
 }
 
@@ -246,7 +245,7 @@ function conclusionLines(value: ContractEvidence, ids: GitAbbreviations): string
   if (value.kind === "missing") return ["  reason  contract missing"];
   if (value.kind === "akuma") return heartReconcileLines(value);
   if (value.kind === "world-observation-failed")
-    return [...diagnosticLines(value.diagnostic), ...heartReconcileLines(value)];
+    return [...receiptPayload("diagnostic", value.diagnostic), ...heartReconcileLines(value)];
   if (value.kind !== "handoff") return [];
   const lines = [
     `  workspace  ${safeText(value.worktreePath)}`,

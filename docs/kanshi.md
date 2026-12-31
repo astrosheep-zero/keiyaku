@@ -90,7 +90,9 @@ in attached Akuma activity so each active Contract carries compact change
 volume and last activity without failing the board when a workspace is missing
 or unreadable. When Akuma observation is available, World Contract rows keep
 only non-settled Akuma associations, including running and faulted Akumas beyond
-the Akuma section's bound. Addressed Contract status retains complete historical
+the Akuma section's bound. An attached Akuma carries its witnessed lifecycle
+independently of roster pagination. An attachment without lifecycle does not
+establish running. Addressed Contract status retains complete historical
 Dispatch links and the exact owner observation across every phase. It enriches
 only those linked identities with readable born lifecycle evidence when a World
 is present, without enumerating the World roster. Missing or unreadable Hearts

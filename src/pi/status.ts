@@ -7,7 +7,7 @@ import { Kanshi } from "../kanshi/index.js";
 import { Repo } from "../library/repo.js";
 import { World } from "../world.js";
 import { akumaCallerFromEnvironment } from "../library/keiyaku-identity.js";
-import type { KeiyakuFor } from "../library/keiyaku.js";
+import { Keiyaku, type KeiyakuFor } from "../library/keiyaku.js";
 import { renderKanshiBoard } from "./presentation.js";
 
 type Board = KanshiReport | Readonly<{ error: string }>;
@@ -17,7 +17,7 @@ export function boardOverlay(
   tui: Pick<TUI, "terminal" | "requestRender">,
   theme: Theme,
   done: () => void,
-  options?: Readonly<{ owner?: string }>,
+  options?: Readonly<{ owner?: string | undefined }>,
 ) {
   let cachedWidth = -1;
   let cachedBody: string[] = [];
@@ -70,31 +70,25 @@ export function boardOverlay(
 const countValue = (section: number | { kind: "absent" | "failed" }, label: string): string =>
   typeof section === "number" ? `${section} ${label}` : section.kind === "absent" ? "-" : "?";
 
-type StatusReaders = {
+type CountReaders = {
   repo: typeof Repo.at;
   world: typeof World.resolve;
-  board: (scope: Parameters<typeof Kanshi.of>[0]) => ReturnType<Kanshi["board"]>;
   counts: (
     scope: Parameters<typeof Kanshi.of>[0],
     options: Parameters<Kanshi["counts"]>[0],
   ) => ReturnType<Kanshi["counts"]>;
 };
 
-const defaultReaders: StatusReaders = {
+const defaultReaders: CountReaders = {
   repo: Repo.at,
   world: World.resolve,
-  board: (scope) => Kanshi.of(scope).board(),
   counts: (scope, options) => Kanshi.of(scope).counts(options),
 };
 
-async function resolveScope(
-  cwd: string,
-  readers: StatusReaders,
-  gitPath?: string,
-): Promise<Parameters<typeof Kanshi.of>[0]> {
+async function resolveScope(cwd: string, readers: CountReaders): Promise<Parameters<typeof Kanshi.of>[0]> {
   let repo: Repo | undefined;
   try {
-    repo = gitPath === undefined ? await readers.repo(cwd) : await readers.repo(cwd, { gitPath });
+    repo = await readers.repo(cwd);
   } catch (error) {
     if (!isKeiyakuError(error, "no-git-world")) throw error;
   }
@@ -105,7 +99,7 @@ async function resolveScope(
 export function registerKeiyakuStatus(
   pi: ExtensionAPI,
   capture: (ctx: ExtensionContext) => KeiyakuFor,
-  readers: StatusReaders = defaultReaders,
+  readers: CountReaders = defaultReaders,
 ): void {
   let close: (() => void) | undefined;
   let refresh: (() => void) | undefined;
@@ -171,14 +165,10 @@ export function registerKeiyakuStatus(
     close = undefined;
     refresh = undefined;
   });
-  registerBoardCommand(pi, capture, readers);
+  registerBoardCommand(pi, capture);
 }
 
-function registerBoardCommand(
-  pi: ExtensionAPI,
-  capture: (ctx: ExtensionContext) => KeiyakuFor,
-  readers: StatusReaders,
-): void {
+function registerBoardCommand(pi: ExtensionAPI, capture: (ctx: ExtensionContext) => KeiyakuFor): void {
   pi.registerCommand("keiyaku", {
     description: "Open the Kanshi world status",
     handler: async (_args, ctx) => {
@@ -188,13 +178,12 @@ function registerBoardCommand(
       try {
         const context = capture(ctx);
         owner = deliveryOwner(context.environment, context.identity?.owner);
-        const scope = await resolveScope(context.cwd, readers, context.environment.KEIYAKU_GIT_PATH);
-        board = await readers.board(scope);
+        board = await Keiyaku.for(context).kanshi();
       } catch {
         board = { error: "status unavailable" };
       }
       await ctx.ui.custom<void>(
-        (tui, theme, _keybindings, done) => boardOverlay(board, tui, theme, done, owner === undefined ? {} : { owner }),
+        (tui, theme, _keybindings, done) => boardOverlay(board, tui, theme, done, { owner }),
         { overlay: true, overlayOptions: { anchor: "center", width: "95%" } },
       );
     },

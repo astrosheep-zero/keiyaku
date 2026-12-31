@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
 import { formatZodError } from "../errors.js";
-import { deliveryOwner } from "../library/keiyaku-attribution.js";
 import { usageError } from "../library/keiyaku-coordinates.js";
 import { Keiyaku, type KeiyakuFor } from "../library/keiyaku.js";
 import {
@@ -12,7 +11,7 @@ import {
 } from "../library/keiyaku-verbs.js";
 import { modelCoordinates, modelToolOutput } from "../library/model-tools.js";
 import { failureReceipt } from "../library/outcome.js";
-import { renderVerb } from "../cli/render/verbs.js";
+import { invocationAudience, renderVerb } from "../cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../cli/render/terminal.js";
 
 /** Execute one model-facing tool call and project its answer exactly once for MCP and Pi. */
@@ -43,25 +42,16 @@ export async function callModelTool(
   }
   const disposition = classifyVerb(name, completion);
   const failure = completion.kind === "threw" ? failureReceipt(completion.error, name, signal) : undefined;
-  const actor = invocation.environment.KEIYAKU_ACTOR_ID;
-  const owner =
-    name === "ls" || name === "kanshi" || name === "status"
-      ? deliveryOwner(invocation.environment, invocation.identity?.owner)
-      : undefined;
+  const audience = invocationAudience(name, invocation);
   const text = renderVerb(name, input, completion, {
-    disposition,
-    ...(failure === undefined ? {} : { failure }),
-    columns: DEFAULT_CLI_COLUMNS,
-    color: false,
-    ...(owner === undefined ? {} : { owner }),
-    ...(actor === undefined ? {} : { actor }),
+    ...audience, disposition, failure, columns: DEFAULT_CLI_COLUMNS, color: false,
   });
-  const output = modelToolOutput(name, completion, disposition, failure?.spawn, owner);
+  const output = modelToolOutput(name, completion, disposition, failure?.spawn, audience.owner);
   return {
     content: [{ type: "text" as const, text }],
     ...output,
     disposition,
     value: completion.kind === "returned" ? completion.value : undefined,
-    owner,
+    owner: audience.owner,
   };
 }

@@ -1,5 +1,7 @@
 import { isKeiyakuError } from "../../errors.js";
 import type { ContractId, Guidance } from "../../index.js";
+import { deliveryOwner } from "../../library/keiyaku-attribution.js";
+import type { KeiyakuFor } from "../../library/keiyaku.js";
 import {
   classifyVerb,
   type VerbCompletion,
@@ -9,24 +11,26 @@ import {
   type VerbOutput,
 } from "../../library/keiyaku-verbs.js";
 import { KeiyakuError, failureReceipt, type FailureReceipt } from "../../library/outcome.js";
-import { akumaWaitMemberText, historyText, killResultText, snapshotText, tellText } from "./akuma-activity.js";
-import { renderCallText, renderForkText, renderKillText } from "./akuma.js";
+import { akumaWaitMemberText, historyText, killResultText, snapshotText, tellText, waitStateMark } from "./akuma-activity.js";
+import { renderAkumaBoard, renderCallText, renderForkText, renderKillText } from "./akuma.js";
 import { renderAkumaNameCatalogue, renderContractCatalogue } from "./catalog.js";
-import { renderAkumaBoard } from "./kanshi-akuma.js";
 import { renderContractResult, type ContractResultName } from "./contract.js";
 import { renderContractHistory } from "./contract-history.js";
-import { contractWaitMemberText } from "./contract-wait.js";
-import { renderDebtList, renderDebtMutation, renderDebtShow, renderDebtUpdate, renderDoctor } from "./debt.js";
+import { gateDisplayName } from "./contract-observation.js";
+import { renderDebtAdd, renderDebtList, renderDebtShow, renderDebtUpdate, renderDoctor } from "./debt.js";
 import { renderKanshiText } from "./kanshi.js";
-import { renderNukeText } from "./nuke.js";
-import { renderRefusal, renderStructuredRefusal } from "./refusal.js";
+import { nukeConfirmationFacts, renderRefusal, renderStructuredRefusal } from "./refusal.js";
 import { renderRegionText } from "./region.js";
 import { renderSettingsText } from "./settings.js";
-import { exactIndentedLines, formatNextCall, safeText, type TextRenderContext } from "./terminal.js";
+import { exactIndentedLines, formatNextCall, kindWords, safeText, type TextRenderContext } from "./terminal.js";
 import { renderWhoami } from "./whoami.js";
 
-export type RenderVerbContext = TextRenderContext &
-  Readonly<{ alias?: string; disposition?: VerbDisposition; failure?: FailureReceipt }>;
+type RenderVerbContext = TextRenderContext & Readonly<{ disposition?: VerbDisposition; failure?: FailureReceipt | undefined }>;
+
+export function invocationAudience(name: VerbName, { environment, identity }: Pick<KeiyakuFor, "environment" | "identity">) {
+  const owner = name === "ls" || name === "kanshi" || name === "status" ? deliveryOwner(environment, identity?.owner) : undefined;
+  return { owner, actor: environment.KEIYAKU_ACTOR_ID };
+}
 
 function aliasSelector(selector: string | undefined): string | undefined {
   return selector?.startsWith("@") === true ? selector : undefined;
@@ -99,6 +103,14 @@ function renderRegion(result: VerbOutput<"region">): string {
   return renderRegionText(result);
 }
 
+function contractWaitMemberText(member: Extract<VerbOutput<"wait">["members"][number], { contract: string }>): string {
+  const { contract, state, title, gates } = member;
+  const head = `${waitStateMark(state)} ${contract}  ${state}${title === undefined ? "" : ` \u00b7 ${safeText(title)}`}`;
+  if (gates === undefined) return head;
+  const verdicts = gates.map(({ gate, current }) => `${gateDisplayName(gate)} ${kindWords(current)}`);
+  return `${head}\n  ${verdicts.join(" \u00b7 ")}`;
+}
+
 function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, context: RenderVerbContext): string {
   const selectedAlias = input.selectors.length === 1 ? aliasSelector(input.selectors[0]) : undefined;
   const incomplete =
@@ -157,6 +169,20 @@ function renderKill(input: VerbInput<"kill">, value: VerbOutput<"kill">): string
 
 function spawnPresentation(input: VerbInput<"spawn">) {
   return { showCwd: input.workdir !== undefined || input.contract !== undefined };
+}
+
+function renderNukeText(result: VerbOutput<"nuke">, { confirm }: VerbInput<"nuke"> = {}): string {
+  if (result.kind === "refused") return renderStructuredRefusal("nuke",
+    confirm === undefined ? "confirmation required" : "confirmation mismatch",
+    nukeConfirmationFacts(result.world, confirm));
+  const verdict = result.kind === "reset" ? "\u2713 nuke" : result.retryable ? "? nuke retry" : "! nuke failed";
+  return [
+    confirm === undefined ? verdict : `${verdict}  ${confirm}`,
+    ...(["refs", "worktrees", "debts", "akumas"] as const).flatMap((key) =>
+      result[key] === undefined ? [] : [`  ${key} removed  ${result[key]}`]),
+    ...(result.kind === "failed" ? result.errors.map((error) => `  error  ${error}`) : []),
+    ...(result.warnings ?? []).map((warning) => `  warning  ${warning}`),
+  ].join("\n");
 }
 
 function renderReport(result: VerbOutput<"report">, context: TextRenderContext): string {
@@ -261,7 +287,7 @@ export function renderVerb<K extends VerbName>(
       return renderSurveil(input as VerbInput<"surveil">, value as VerbOutput<"surveil">);
     case "debt.add":
     case "debt.addDocument":
-      return renderDebtMutation("add", value as VerbOutput<"debt.add" | "debt.addDocument">);
+      return renderDebtAdd(value as VerbOutput<"debt.add" | "debt.addDocument">);
     case "debt.update": {
       const query = input as VerbInput<"debt.update">;
       return renderDebtUpdate(query.debt, value as VerbOutput<"debt.update">);

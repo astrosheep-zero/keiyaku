@@ -259,4 +259,14 @@ test("Pi board uses the current session for surveillance and skips non-UI calls"
   assert.equal(displays.length, 2);
   assert.match(displays[0]!, /running\n\s+watching\b/u);
   assert.doesNotMatch(displays[1]!, /watching/u);
+
+  const gitPath = process.env.KEIYAKU_GIT_PATH;
+  process.env.KEIYAKU_GIT_PATH = join(cwd, "missing-git");
+  try {
+    await command("", ctx);
+    assert.match(displays[2]!, /status unavailable/u);
+  } finally {
+    if (gitPath === undefined) delete process.env.KEIYAKU_GIT_PATH;
+    else process.env.KEIYAKU_GIT_PATH = gitPath;
+  }
 });

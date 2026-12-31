@@ -1,5 +1,5 @@
 import { emptyCatalogue, opaqueCoordinate } from "./terminal.js";
-import type { RegionOverlap, RegionRead } from "../../kanshi/index.js";
+import type { RegionOverlap, RegionRead } from "../../kanshi/report.js";
 import type { RegionDeclaration, RegionSharedGroup, RegionSharedRelation } from "../../kanshi/report.js";
 
 function sharedRelationText(relation: RegionSharedRelation): string {

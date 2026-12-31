@@ -1,6 +1,5 @@
 import type { NextCall } from "../../errors.js";
 import type { VerbInput } from "../../library/keiyaku-verbs.js";
-import { safeText } from "../../text-preview.js";
 export { exactIndentedLines, opaqueCoordinate, previewLines, quotedText, safeText } from "../../text-preview.js";
 
 export function localDay(at: string): string {
@@ -26,17 +25,57 @@ export function boardRowPrefix(mark: string): string {
   return `  ${mark}  `;
 }
 
-export function boardSectionHeader(
+export type KanshiSpan = Readonly<{
+  text: string;
+  tone?: "normal" | "muted" | "accent" | "success" | "warning" | "error";
+}>;
+export type MarkTone = "success" | "warning" | "error" | "muted";
+export type KanshiBoardLine =
+  | Readonly<{ kind: "blank" }>
+  | Readonly<{ kind: "section"; label: string; tail: string; state: "ok" | "absent" | "unavailable" }>
+  | Readonly<{ kind: "row"; mark: string; markTone: MarkTone; spans: readonly KanshiSpan[] }>
+  | Readonly<{ kind: "continuation"; extraIndent: number; spans: readonly KanshiSpan[] }>
+  | Readonly<{ kind: "diagnostic" | "muted"; indent: number; text: string }>;
+
+export function plainBoardLine(line: KanshiBoardLine): string {
+  switch (line.kind) {
+    case "blank": return "";
+    case "section": return line.label + line.tail;
+    case "row":
+    case "continuation": {
+      const prefix = line.kind === "row" ? boardRowPrefix(line.mark) : BOARD_ROW_INDENT + " ".repeat(line.extraIndent);
+      return prefix + line.spans.map(({ text }) => text).join("");
+    }
+    default: return " ".repeat(line.indent) + line.text;
+  }
+}
+
+export function boardSection(
   label: string,
   count: number,
-  more?: boolean,
-  skipped?: number,
-  total?: number,
-): string {
+  options: Readonly<{ more?: boolean; skipped?: number; total?: number }> = {},
+  note = "",
+): KanshiBoardLine {
+  const { more, skipped, total } = options;
   const shown = total ?? count;
-  if (shown === 0) return label;
   const suffix = total === undefined && more === true ? "+" : "";
-  return `${label}  ${shown}${suffix}${skipped === undefined ? "" : " readable"}`;
+  const tail = shown === 0 ? "" : `  ${shown}${suffix}${skipped === undefined ? "" : " readable"}`;
+  return { kind: "section", label, state: "ok", tail: tail + note };
+}
+
+export function skippedText(count: number, subject: string): string {
+  return `! ${count} ${subject}${count === 1 ? "" : "s"} skipped`;
+}
+
+export function plainCatalogue<Row>(
+  label: string,
+  empty: string,
+  rows: readonly Row[],
+  paint: (row: Row) => readonly string[],
+  { diagnostics = [], more = false }: Readonly<{ diagnostics?: readonly string[]; more?: boolean | undefined }> = {},
+): readonly string[] {
+  if (rows.length === 0 && diagnostics.length === 0 && !more) return [emptyCatalogue(empty)];
+  return [label, ...rows.flatMap((row) => ["", ...paint(row)]), ...diagnostics, ...(more ? [`  ${omissionText()}`] : [])];
 }
 
 export function boardMoreLine(shown: number, total?: number): string {
@@ -58,8 +97,8 @@ export type RecoveryCoordinates = Readonly<{ cwd: string; repo?: string }>;
 export type TextRenderContext = Readonly<{
   columns: number;
   color: boolean;
-  actor?: string;
-  owner?: string;
+  actor?: string | undefined;
+  owner?: string | undefined;
   now?: number;
   recoveryCoordinates?: RecoveryCoordinates;
 }>;
@@ -122,8 +161,4 @@ export function agoText(source: string | undefined, observedAt: string): string 
 /** One machine kind as words; every receipt vocabulary spells kinds through this one rule. */
 export function kindWords(kind: string): string {
   return kind.replaceAll("-", " ");
-}
-
-export function identityLine(mark: string, identity: string, extra = ""): string {
-  return extra.length === 0 ? `${mark} ${safeText(identity)}` : `${mark} ${safeText(identity)} ${safeText(extra)}`;
 }

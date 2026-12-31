@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { namedValueLines } from "../src/cli/render/value.js";
+import { namedValueLines } from "../src/cli/render/settings.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import { placementLines } from "../src/cli/render/receipt.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";

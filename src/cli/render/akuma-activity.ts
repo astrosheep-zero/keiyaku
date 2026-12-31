@@ -9,6 +9,7 @@ import type { AkumaHistoryResult } from "../../library/selection.js";
 import { fitsColumns, wrapProse } from "../../text-preview.js";
 import {
   ageText,
+  agoText,
   exactIndentedLines,
   localClock,
   localDay,
@@ -88,30 +89,19 @@ function akumaFactLines(head: string, facts: readonly string[], columns: number)
   return [...lines, line];
 }
 
-function workerAge(at: string | undefined, now: string): string | undefined {
-  if (at === undefined || !Number.isFinite(Date.parse(at))) return undefined;
-  const age = ageText(at, now);
-  return age === "0s" ? "now" : age;
-}
-
-function ago(age: string): string {
-  return age === "now" ? age : `${age} ago`;
-}
-
 export function turnClocks(
   timing: AkumaObservation["turnTiming"],
   now: string,
-  activityLabel: "last activity" | "active" = "last activity",
+  surface: "wait" | "status" | "board" = "wait",
 ): string[] {
-  const elapsed = workerAge(timing?.startedAt, now);
-  const activity = workerAge(timing?.lastActivityAt ?? undefined, now);
+  const start = timing?.startedAt;
+  const elapsed = start !== undefined && Number.isFinite(Date.parse(start)) ? ageText(start, now) : undefined;
+  const activity = agoText(timing?.lastActivityAt ?? undefined, now);
   return [
-    ...(elapsed === undefined ? [] : [elapsed === "now" ? "just started" : `${elapsed} elapsed`]),
-    ...(timing?.lastActivityAt === null
-      ? ["no activity yet"]
-      : activity === undefined
-        ? []
-        : [`${activityLabel} ${ago(activity)}`]),
+    ...(elapsed === undefined ? [] : [elapsed === "now" || elapsed === "0s"
+      ? "just started" : `${elapsed}${surface === "board" ? "" : " elapsed"}`]),
+    ...(timing?.lastActivityAt === null ? ["no activity yet"]
+      : activity === undefined ? [] : [`${surface === "wait" ? "last activity" : "active"} ${activity}`]),
   ];
 }
 
@@ -235,10 +225,10 @@ export function snapshotText(
   const running = life === "running";
   const conclusion = lifeConclusion(life, pending !== undefined);
   const coordinate = running ? turn : life === "asleep" && pending !== undefined ? undefined : outcome?.turn;
-  const age = workerAge(view.lastActivityAt, now);
+  const age = agoText(view.lastActivityAt, now);
   const facts = [
     `${conclusion.verb}${coordinate === undefined ? "" : ` ${coordinate}`}`,
-    ...(running ? turnClocks(view.turnTiming, now, "active") : age === undefined ? [] : [`active ${ago(age)}`]),
+    ...(running ? turnClocks(view.turnTiming, now, "status") : age === undefined ? [] : [`active ${age}`]),
   ];
   const surveillance = surveillanceSummary(view.surveillants, context.owner, "watching");
   if (surveillance !== undefined) facts.push(surveillance);

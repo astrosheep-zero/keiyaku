@@ -1,5 +1,5 @@
-import { CliUsageError, commandGuide, usageLine, type CliUsageGuide } from "../usage.js";
-import { scanArgs, type ScanFlagKind, type ScanSpec } from "../scan.js";
+import { CliUsageError, commandGuide, renderLeafHelp } from "../usage.js";
+import { scanArgs, type LeafSpec, type LeafToken } from "../scan.js";
 
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
 
@@ -7,22 +7,12 @@ export type AkumaPromptSource = Readonly<{ kind: "argument"; value: string }> | 
 
 export type AkumaAction = keyof typeof AKUMA_COMMAND_SPECS;
 type FlagValue = string | true | readonly string[];
-type AkumaCommandSpec = Readonly<{
-  arity: number | "optional" | "one-or-more";
-  stdin: boolean;
-  flags: Readonly<Record<string, ScanFlagKind>>;
-  usage: string;
-  purpose: string;
-  details?: string;
-}>;
-
 const SET_SELECTORS = '(<aku/...> | @name | <kei/...> | "aku/<name-pattern>/<hex-pattern>")...';
 const SET_DETAILS =
   "Globs contain * and use lowercase hex digits or * in the suffix. --repo requires at least one Contract (kei/...) selector.";
 
-const AKUMA_COMMAND_SPECS = {
+export const AKUMA_COMMAND_SPECS = {
   report: {
-    arity: 1,
     stdin: true,
     flags: { json: "boolean" },
     usage: "report (<text> | -) [--json]",
@@ -31,7 +21,6 @@ const AKUMA_COMMAND_SPECS = {
       "Give <text> as one argument, or - to read stdin. Works only from inside a running Akuma. It does not end your turn or replace your final answer.",
   },
   spawn: {
-    arity: 1,
     stdin: true,
     flags: {
       contract: "value",
@@ -55,7 +44,6 @@ const AKUMA_COMMAND_SPECS = {
     ].join("\n"),
   },
   wait: {
-    arity: "one-or-more",
     stdin: false,
     flags: { any: "boolean", all: "boolean", duration: "value", json: "boolean" },
     usage: `wait ${SET_SELECTORS} [--any | --all] [--duration <duration>] [--repo <path>]`,
@@ -70,7 +58,6 @@ const AKUMA_COMMAND_SPECS = {
     ].join("\n"),
   },
   tell: {
-    arity: 1,
     stdin: true,
     flags: { interrupt: "boolean", wait: "value", json: "boolean" },
     usage: "tell <aku/...|@name> [--interrupt] [--wait <duration>] (<prompt> | -)",
@@ -82,7 +69,6 @@ const AKUMA_COMMAND_SPECS = {
     ].join("\n"),
   },
   history: {
-    arity: "optional",
     stdin: false,
     flags: {
       id: "value",
@@ -107,7 +93,6 @@ const AKUMA_COMMAND_SPECS = {
     ].join("\n"),
   },
   fork: {
-    arity: 1,
     stdin: true,
     flags: { at: "value", alias: "value", bare: "boolean", json: "boolean" },
     usage: "fork <aku/...|@name> [--at <historyId>] [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",
@@ -119,7 +104,6 @@ const AKUMA_COMMAND_SPECS = {
     ].join("\n"),
   },
   surveil: {
-    arity: 1,
     stdin: false,
     flags: { json: "boolean" },
     usage: "surveil <aku/...|@name> [--json]",
@@ -128,14 +112,12 @@ const AKUMA_COMMAND_SPECS = {
       "Spawn, fork and tell subscribe you automatically across turns. Check status or kanshi; use unsurveil to unsubscribe.",
   },
   unsurveil: {
-    arity: 1,
     stdin: false,
     flags: { json: "boolean" },
     usage: "unsurveil <aku/...|@name> [--json]",
     purpose: "Unsubscribe from notifications until your next tell or surveil. Work continues.",
   },
   kill: {
-    arity: 1,
     stdin: false,
     flags: { json: "boolean" },
     usage: 'kill (<aku/...> | @name | "aku/<name-pattern>/<hex-pattern>")',
@@ -143,38 +125,14 @@ const AKUMA_COMMAND_SPECS = {
     details:
       "Local closure after untidy or hung execution does not confirm provider shutdown. Hung custody still blocks wake. A glob returns each member's own evidence; use lowercase hex digits or * in the suffix.",
   },
-} as const satisfies Readonly<Record<string, AkumaCommandSpec>>;
+} as const satisfies Readonly<Record<string, LeafSpec & { stdin: boolean }>>;
 
 export function isAkumaAction(value: string | undefined): value is AkumaAction {
   return value !== undefined && Object.hasOwn(AKUMA_COMMAND_SPECS, value);
 }
 
-export function akumaFlags(action: AkumaAction): Readonly<Record<string, ScanFlagKind>> {
-  return AKUMA_COMMAND_SPECS[action].flags;
-}
-
-export function renderAkumaRootRows(): readonly string[] {
-  return Object.entries(AKUMA_COMMAND_SPECS).map(([action, spec]) => `  ${action.padEnd(10)} ${spec.purpose}`);
-}
-
 export function renderAkumaHelp(action: AkumaAction): string {
-  const spec: AkumaCommandSpec = AKUMA_COMMAND_SPECS[action];
-  return `${spec.purpose}\n\n${usageLine(spec.usage)}${spec.details === undefined ? "" : `\n\n${spec.details}`}`;
-}
-
-export function akumaUsageGuide(action: AkumaAction): CliUsageGuide {
-  return commandGuide(action, AKUMA_COMMAND_SPECS[action].usage);
-}
-
-/** The prompt is the only stdin reader. */
-function scanSpec(action: AkumaAction, spec: AkumaCommandSpec): ScanSpec {
-  return {
-    subject: action,
-    flags: spec.flags,
-    ...(spec.stdin ? { stdin: "prompt" } : {}),
-    stdinRefusal: `stdin marker '-' is not valid for ${action}`,
-    refused: { "-d": `option -d is not valid for ${action}` },
-  };
+  return renderLeafHelp(action, AKUMA_COMMAND_SPECS[action]);
 }
 
 function stringFlag(value: FlagValue | undefined, diagnostic: string, fail: (message: string) => never): string {
@@ -270,20 +228,6 @@ function parseHistory(
     },
     output,
   };
-}
-
-function parseAddressed(
-  action: Exclude<AkumaAction, "spawn" | "tell" | "report" | "fork">,
-  rawSelectors: readonly string[],
-  flags: Readonly<Record<string, FlagValue>>,
-  output: "text" | "json",
-  fail: (message: string) => never,
-): CliRequest {
-  if (action === "kill") return { name: action, input: { selector: rawSelectors[0]! }, output };
-  if (action === "wait") return parseWait(rawSelectors, flags, output, fail);
-  if (action === "history") return parseHistory(rawSelectors, flags, output, fail);
-  const selector = rawSelectors[0]!;
-  return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
 }
 
 function parsePrompted(
@@ -383,15 +327,18 @@ function parseReport(
   };
 }
 
-export function parseAkumaCommand(argv: readonly string[]): CliRequest {
-  const candidate = argv[0];
-  if (!isAkumaAction(candidate)) throw new CliUsageError(`unknown command: ${candidate ?? ""}`);
-  const action = candidate;
+export function parseAkumaCommand(action: AkumaAction, args: readonly LeafToken[]): CliRequest {
   const spec = AKUMA_COMMAND_SPECS[action];
   const fail = (message: string): never => {
-    throw new CliUsageError(message, akumaUsageGuide(action));
+    throw new CliUsageError(message, commandGuide(action, spec.usage));
   };
-  const { flags, positionals, stdin } = scanArgs(argv, scanSpec(action, spec), fail);
+  const { flags, positionals, stdin } = scanArgs(args, {
+    subject: action,
+    flags: spec.flags,
+    ...(spec.stdin ? { stdin: "prompt" } : {}),
+    stdinRefusal: `stdin marker '-' is not valid for ${action}`,
+    refused: { "-d": `option -d is not valid for ${action}` },
+  }, fail);
   const output = flags.json === true ? ("json" as const) : ("text" as const);
   if (action === "report") return parseReport(positionals, stdin !== undefined, output, fail);
   if (action === "spawn" || action === "tell" || action === "fork") {
@@ -400,31 +347,13 @@ export function parseAkumaCommand(argv: readonly string[]): CliRequest {
     if (action === "fork") return parseFork(flags, parsed.subject, parsed.prompt, output, fail);
     return parseTell(flags, parsed.subject, parsed.prompt!, output);
   }
-  if (action === "history") {
-    if (stdin !== undefined) fail("history reads no stdin");
-    return parseHistory(positionals, flags, output, fail);
-  }
-  if (
-    spec.arity === "optional"
-      ? positionals.length > 1
-      : spec.arity === "one-or-more"
-        ? positionals.length === 0
-        : positionals.length !== spec.arity
-  ) {
-    if (spec.arity === "optional") fail(`${action} accepts at most one Contract or Akuma selector`);
-    if (positionals.length === 0)
-      fail(
-        spec.arity === "one-or-more"
-          ? `${action} requires at least one Contract or Akuma selector`
-          : `${action} requires an Akuma selector`,
-      );
-    else
-      fail(
-        spec.arity === 1
-          ? `${action} accepts one Akuma selector`
-          : `${action} accepts exactly ${spec.arity} Akuma selectors`,
-      );
-  }
-  if (stdin !== undefined) fail(`${action} reads no stdin`);
-  return parseAddressed(action, positionals, flags, output, fail);
+  if (action === "history") return parseHistory(positionals, flags, output, fail);
+  if (positionals.length === 0) fail(action === "wait"
+    ? "wait requires at least one Contract or Akuma selector"
+    : `${action} requires an Akuma selector`);
+  if (action === "wait") return parseWait(positionals, flags, output, fail);
+  if (positionals.length > 1) fail(`${action} accepts one Akuma selector`);
+  const selector = positionals[0]!;
+  if (action === "kill") return { name: action, input: { selector }, output };
+  return { name: "surveil", input: { selector, ...(action === "unsurveil" ? { off: true } : {}) }, output };
 }

@@ -17,12 +17,13 @@ export function cliExitCode(outcome: CliOutcome): number {
 }
 
 /** Append one complete line to a process stream unless the body already ends with a newline. */
-export function writeCliStream(stream: NodeJS.WritableStream, body: string): void {
+function writeCliStream(stream: NodeJS.WritableStream, body: string): void {
   stream.write(body.endsWith("\n") ? body : `${body}\n`);
 }
 
-export function writeStdout(body: string): void {
-  writeCliStream(process.stdout, body);
+export function writeStdout(body: string, exact = false): void {
+  if (exact) process.stdout.write(body);
+  else writeCliStream(process.stdout, body);
 }
 
 export function writeStderr(body: string): void {
@@ -53,8 +54,9 @@ export function emit<Result>(
   result: Result,
   text: () => string,
   outcome: CliOutcome,
+  exact = false,
 ): CliOutcome {
   if (output === "json") writeJson(result);
-  else writeStdout(text());
+  else writeStdout(text(), exact);
   return outcome;
 }

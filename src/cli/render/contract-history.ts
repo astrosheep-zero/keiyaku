@@ -3,7 +3,8 @@ import { unifiedLineDiff } from "../../history.js";
 import type { AmendHistoryChanges, ContractDispatchRow, ContractHistoryEvent } from "../../library/contract-types.js";
 import { clipPreviewToColumns } from "../../text-preview.js";
 import { gateDisplayName, lifecycleWord, requirementText, shortGitId } from "./contract-observation.js";
-import { exactIndentedLines, localClock, localDay, omissionText, safeText } from "./terminal.js";
+import { receiptPayload } from "./receipt.js";
+import { localClock, localDay, omissionText, safeText } from "./terminal.js";
 
 const DOCUMENT_DIGEST = /^document:sha256:([0-9a-f]{64})$/u;
 const INLINE_PREVIEW_COLUMNS = 110;
@@ -15,18 +16,10 @@ function shortHistoryDigest(value: string): string {
   return shortGitId(value);
 }
 
-function compactGateName(gate: string): string {
-  if (gate === "reviewed") return "review";
-  if (gate === "verified") return "verify";
-  return gate;
-}
+const compactGateName = (gate: string): string => gateDisplayName(gate, "verify");
 
 function listFact(label: string, values: readonly string[] | undefined): readonly string[] {
   return values === undefined ? [] : [`  ${label}  ${values.length === 0 ? "none" : values.map(safeText).join(" · ")}`];
-}
-
-function historicalPayload(label: string, payload: string): readonly string[] {
-  return [`  ${label}`, ...exactIndentedLines(payload, "  ")];
 }
 
 function inlineSummary(text: string | undefined): string | undefined {
@@ -185,67 +178,52 @@ function dispatchGroupLine(batch: readonly ContractDispatchRow[]): string {
   return `dispatched ${shown} (+${labels.length - MAX_GROUPED_DISPATCH_LABELS} more)`;
 }
 
+function termFacts(event: Extract<ContractHistoryEvent, { kind: "bind" | "amend" }>): readonly string[] {
+  return [
+    ...(event.target === undefined ? [] : [`  target  ${targetName(event.target)}`]),
+    ...listFact("gates", event.gates),
+    ...Object.entries(event.requirements).flatMap(([gate, ids]) => listFact(`${gateDisplayName(gate)} requirements`, ids)),
+    ...listFact("after", event.after),
+  ];
+}
+
 function semanticBody(
   event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>,
   showAmendDiff: boolean,
 ): readonly string[] {
   switch (event.kind) {
     case "bind":
-      return [
-        `  start commit  ${shortGitId(event.start)}`,
-        `  target  ${targetName(event.target)}`,
-        ...listFact("gates", event.gates),
-        ...Object.entries(event.requirements).flatMap(([gate, ids]) =>
-          listFact(`${gateDisplayName(gate)} requirements`, ids),
-        ),
-        ...listFact("after", event.after),
-      ];
+      return [`  start commit  ${shortGitId(event.start)}`, ...termFacts(event)];
     case "amend": {
-      if (showAmendDiff) {
-        const parts = amendSummaryParts(event.changes, event.target);
-        return parts.length === 0 ? [] : [`  changed  ${parts.join(" · ")}`];
-      }
-      return [
-        ...(event.target === undefined ? [] : [`  target  ${targetName(event.target)}`]),
-        ...listFact("gates", event.gates),
-        ...Object.entries(event.requirements).flatMap(([gate, ids]) =>
-          listFact(`${gateDisplayName(gate)} requirements`, ids),
-        ),
-        ...listFact("after", event.after),
-      ];
+      if (!showAmendDiff) return termFacts(event);
+      const parts = amendSummaryParts(event.changes, event.target);
+      return parts.length === 0 ? [] : [`  changed  ${parts.join(" \u00b7 ")}`];
     }
-    case "deliver": {
-      const lines = [
+    case "deliver":
+      return [
         `  candidate  ${shortGitId(event.candidate)}`,
         `  predecessor commit  ${shortGitId(event.predecessor)}`,
         `  integration result  ${shortGitId(event.integration)}`,
         `  content identity  ${shortHistoryDigest(event.contentId)}`,
+        ...receiptPayload("note", event.note),
       ];
-      if (event.note !== undefined) lines.push(...historicalPayload("note", event.note));
-      return lines;
-    }
     case "reintegrated":
       return [
         `  predecessor commit  ${shortGitId(event.predecessor)}`,
         `  integration result  ${shortGitId(event.integration)}`,
       ];
-    case "attestation": {
-      const lines = [
+    case "attestation":
+      return [
         `  gate  ${event.gate}`,
         `  requirement  ${requirementText(event.requirement)}`,
         `  verdict  ${event.verdict}`,
         `  subject  ${parseSubject(event.subject).formatted}`,
+        ...receiptPayload("summary", event.summary),
       ];
-      if (event.summary !== undefined) lines.push(...historicalPayload("summary", event.summary));
-      return lines;
-    }
     case "claimed":
       return [`  delivery  #${event.deliveryId}`];
-    case "abandoned": {
-      const lines: string[] = [];
-      if (event.note !== undefined) lines.push(...historicalPayload("note", event.note));
-      return lines;
-    }
+    case "abandoned":
+      return receiptPayload("note", event.note);
   }
 }
 
@@ -265,10 +243,10 @@ function exactEventLines(
     ...(showAmendDiff
       ? diff.length === 0
         ? []
-        : ["  diff", ...exactIndentedLines(diff.join("\n"), "  ")]
+        : receiptPayload("diff", diff.join("\n"))
       : event.kind === "bind" || event.kind === "amend"
         ? [
-            ...(event.document === undefined ? [] : historicalPayload("document", event.document)),
+            ...receiptPayload("document", event.document),
             ...(event.targetIncarnation === undefined
               ? []
               : [

@@ -15,7 +15,7 @@ import { translatePiEvent } from "../src/akuma/providers/pi/events.js";
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
-import { renderAkumaHelp } from "../src/cli/commands/akuma.js";
+import { renderAkumaHelp } from "../src/cli/commands/akuma-grammar.js";
 import { renderContractHelp } from "../src/cli/commands/contract-help.js";
 import { historyText } from "../src/cli/render/akuma-activity.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
@@ -23,7 +23,7 @@ import { renderDebtShow, renderDebtUpdate, renderDoctor } from "../src/cli/rende
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { changeId, contractId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
 import { dependencyKeySet } from "../src/core/subject.js";
-import type { DeliverOutcome } from "../src/index.js";
+import { Keiyaku, type DeliverOutcome } from "../src/index.js";
 import type { ContractHistoryEvent } from "../src/library/contract-types.js";
 import type { RequirementProblem } from "../src/protocol/result-leaves.js";
 import type { Settings } from "../src/settings.js";
@@ -449,6 +449,10 @@ test("paged CLI history distinguishes authored ellipsis from display omission", 
     const exact = await runCli(["history", allocated.id, "--id", String(ids[1])], runtime);
     assert.equal(exact.exit, 0, exact.stderr);
     assert.equal(exact.stdout, `said: ${stored[1]}`);
+    const native = await Keiyaku.for(runtime).history({ selector: allocated.id, item: String(ids[1]) });
+    const json = await runCli(["history", allocated.id, "--id", String(ids[1]), "--json"], runtime);
+    assert.equal(json.exit, 0, json.stderr);
+    assert.equal(json.stdout, `${JSON.stringify(native)}\n`);
   } finally {
     holder.release();
   }

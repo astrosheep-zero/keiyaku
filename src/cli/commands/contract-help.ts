@@ -1,13 +1,9 @@
-import { usageLine } from "../usage.js";
-import type { ScanFlagKind } from "../scan.js";
+import { renderLeafHelp } from "../usage.js";
+import type { LeafSpec } from "../scan.js";
 
-export type ContractCommandSpec = Readonly<{
+export type ContractCommandSpec = LeafSpec & Readonly<{
   positional: "none" | "optional";
-  stdin: "none" | "optional" | "required";
-  flags: Readonly<Record<string, ScanFlagKind>>;
-  usage: string;
-  purpose: string;
-  details?: string;
+  stdin: "none" | "optional";
 }>;
 
 export const CONTRACT_COMMAND_SPECS = {
@@ -322,31 +318,32 @@ export type ContractCommand = keyof typeof CONTRACT_COMMAND_SPECS;
 export function renderContractHelp(command: ContractCommand): string {
   const spec: ContractCommandSpec = CONTRACT_COMMAND_SPECS[command];
   if (command === "settings") {
-    return [
-      "Show effective Settings (read-only), merged from:",
-      "  user      ~/.keiyaku/settings.json",
-      "  project   <WorldRoot>/.keiyaku/settings.json",
-      "A project record wholly shadows the same-name user record. Edit the files",
-      "directly; there is no write command.",
-      "",
-      usageLine(spec.usage),
-      "",
-      "Recognized settings:",
-      "  gates                            named gate groups and gates.default for bind/amend --gates",
-      "  verification.mode                optimistic (default, survives clean target moves) or strict (exact snapshot)",
-      "  worktree                         create/destroy hooks run for Contract worktrees and verify scratch",
-      "  git.requireBranchesToBeUpToDate  whether delivery and preview require an up-to-date target",
-      "  providers                        Akuma providers and how each is run",
-      "  plugins                          observer plugins (default: shipped Square notifier when omitted)",
-      "",
-      "Akuma definitions are Markdown files, one per name:",
-      "  user      ~/.keiyaku/akumas/<name>.md",
-      "  project   <WorldRoot>/.keiyaku/akumas/<name>.md",
-      "Project wins. Frontmatter: provider, base, model, effort, network,",
-      "systemPromptMode, description. The body is an optional system prompt.",
-      "Provider setup: see README Configuration.",
-    ].join("\n");
+    return renderLeafHelp(command, {
+      usage: spec.usage,
+      purpose: [
+        "Show effective Settings (read-only), merged from:",
+        "  user      ~/.keiyaku/settings.json",
+        "  project   <WorldRoot>/.keiyaku/settings.json",
+        "A project record wholly shadows the same-name user record. Edit the files",
+        "directly; there is no write command.",
+      ].join("\n"),
+      details: [
+        "Recognized settings:",
+        "  gates                            named gate groups and gates.default for bind/amend --gates",
+        "  verification.mode                optimistic (default, survives clean target moves) or strict (exact snapshot)",
+        "  worktree                         create/destroy hooks run for Contract worktrees and verify scratch",
+        "  git.requireBranchesToBeUpToDate  whether delivery and preview require an up-to-date target",
+        "  providers                        Akuma providers and how each is run",
+        "  plugins                          observer plugins (default: shipped Square notifier when omitted)",
+        "",
+        "Akuma definitions are Markdown files, one per name:",
+        "  user      ~/.keiyaku/akumas/<name>.md",
+        "  project   <WorldRoot>/.keiyaku/akumas/<name>.md",
+        "Project wins. Frontmatter: provider, base, model, effort, network,",
+        "systemPromptMode, description. The body is an optional system prompt.",
+        "Provider setup: see README Configuration.",
+      ].join("\n"),
+    });
   }
-  const help = `${spec.purpose}\n\n${usageLine(spec.usage)}`;
-  return spec.details === undefined ? help : `${help}\n\n${spec.details}`;
+  return renderLeafHelp(command, spec);
 }
