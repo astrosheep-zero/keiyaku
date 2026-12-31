@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { lstat, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import type { AkumaCaller } from "../src/akuma/caller.js";
 import { akumaId } from "../src/akuma/identity.js";
@@ -290,6 +291,23 @@ test("refuses symlink custody without touching its target", { skip: process.plat
   await assert.rejects(nukeAttribution(world), corrupt);
   assert.ok((await lstat(path)).isSymbolicLink());
   assert.equal(await readFile(target, "utf8"), "foreign");
+});
+
+test("attribution reads retry through an exclusive SQLite lock", async (t) => {
+  const world = await scratch(t);
+  await recordAction(world, mutation);
+  using held = new DatabaseSync(attributionDbPath(world));
+  held.exec("PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE");
+  assert.throws(() => {
+    using probe = new DatabaseSync(attributionDbPath(world), { readOnly: true, timeout: 0 });
+    probe.prepare("SELECT * FROM sqlite_schema").all();
+  }, { errcode: 5 });
+  const unlock = delay(100).then(() => held.exec("ROLLBACK"));
+  try {
+    assert.deepEqual(await listActions(world), [{ ...mutation, sequence: 1 }]);
+  } finally {
+    await unlock;
+  }
 });
 
 test("WAL observation proceeds while a contending writer waits for admission", async (t) => {

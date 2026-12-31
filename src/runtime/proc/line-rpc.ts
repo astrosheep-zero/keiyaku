@@ -47,10 +47,10 @@ export class LineRpcProcess {
     this.process = spawnStdioProcess(input);
     this.process.output.setEncoding("utf8");
     this.process.output.on("data", (chunk: string) => this.consume(chunk));
-    void this.process.exited.then((exit) => {
-      this.state = "closed";
-      this.fail(new Error(`line RPC process exited${exit.code === null ? "" : ` with code ${exit.code}`}`));
-    });
+    void this.exited.then(
+      (exit) => this.processEnded(new Error(`line RPC process exited${exit.code === null ? "" : ` with code ${exit.code}`}`)),
+      (error: unknown) => this.processEnded(error),
+    );
   }
 
   onNotification(listener: (value: LineRpcNotification) => void): void {
@@ -59,8 +59,13 @@ export class LineRpcProcess {
   onServerRequest(listener: (value: LineRpcServerRequest) => void): void {
     this.serverRequests.add(listener);
   }
-  onExit(listener: (value: LineRpcExit) => void): void {
-    void this.process.exited.then(listener);
+  get exited(): Promise<LineRpcExit> {
+    return this.process.exited;
+  }
+
+  private processEnded(error: unknown): void {
+    this.state = "closed";
+    this.fail(error);
   }
 
   private consume(chunk: string): void {

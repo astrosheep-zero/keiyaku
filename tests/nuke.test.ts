@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { KeiyakuError, nuke, World } from "../src/index.js";
@@ -15,7 +15,7 @@ import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { nukeWithGit } from "../src/library/nuke.js";
 import { appointManagedWorktrees } from "../src/workspace-place.js";
 import { makeGitRepository, withGitShim } from "./support/git.js";
-import { bornBody, driveWithTell } from "./support/akuma-fixtures.js";
+import { bornBody, bornDirectAkuma, driveWithTell } from "./support/akuma-fixtures.js";
 import { bornWorld, fixtureAdapter } from "./support/akuma-tell.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
 import { captureOutput } from "./support/cli-fixtures.js";
@@ -94,6 +94,8 @@ test("confirmed reset stops live writers and removes only owned state", { timeou
   const foreign = join(temporaryDirectory(t, "foreign-checkout-"), "checkout");
   raw.run(["worktree", "add", "--detach", foreign, "HEAD"]);
   const { paths, body } = await runningAkuma(t, world);
+  const idle = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000001", createdAt: AT });
+  idle.leash.release();
   const settings = join(world, ".keiyaku", "settings.json");
   const unmanaged = [join(paths.directory, "unknown.bin"), join(foreign, "keep.txt")];
   writeFileSync(settings, '{"project":true}\n');
@@ -104,10 +106,10 @@ test("confirmed reset stops live writers and removes only owned state", { timeou
   for (const path of companions) writeFileSync(path, "retained SQLite companion");
 
   assert.deepEqual(await nuke({ world, confirm: world }), {
-    kind: "reset", refs: 2, worktrees: 1, debts: 1, akumas: 1,
+    kind: "reset", refs: 2, worktrees: 1, debts: 1, akumas: 2,
   });
   await body;
-  for (const path of [paths.heart, paths.leash, managedPath, attribution, ...companions]) {
+  for (const path of [paths.heart, paths.leash, idle.paths.directory, managedPath, attribution, ...companions]) {
     assert.equal(existsSync(path), false, path);
   }
   assert.equal((await debt.read()).kind, "missing");
@@ -143,6 +145,41 @@ test("failure to stop a live writer leaves all owners' state untouched", async (
   assert.ok(existsSync(allocated.paths.heart));
   assert.ok(existsSync(attribution));
   assert.equal((await debt.read()).kind, "present");
+});
+
+test("reset with missing Akuma leash refuses before deleting any prepared custody", async () => {
+  const { world, debt } = await resetFixture();
+  const first = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000001", createdAt: AT });
+  first.leash.release();
+  const second = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000002", createdAt: AT });
+  second.leash.release();
+  const moved = `${second.paths.leash}.old`;
+  renameSync(second.paths.leash, moved);
+  const failed = await nuke({ world, confirm: world });
+  assert.ok(failed.kind === "failed");
+  assert.match(failed.errors[0], /has no leash/u);
+  assert.ok(existsSync(first.paths.heart) && existsSync(second.paths.heart));
+  assert.equal((await debt.read()).kind, "present");
+  renameSync(moved, second.paths.leash);
+  const retried = await nuke({ world, confirm: world });
+  assert.ok(retried.kind === "reset");
+  assert.equal(retried.akumas, 2, "the refusal must release earlier leashes");
+});
+
+test("reset needs the remaining leash even when the Heart is absent", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "missing-heart-reset-"));
+  const { paths, leash } = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000001", createdAt: AT });
+  try {
+    unlinkSync(paths.heart);
+    const failed = await nuke({ world, confirm: world });
+    assert.ok(failed.kind === "failed");
+    assert.match(failed.errors[0], /could not be verified stopped/u);
+    assert.ok(existsSync(paths.leash));
+  } finally {
+    leash.release();
+  }
+  assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset", akumas: 1 });
+  assert.equal(existsSync(paths.directory), false);
 });
 
 test("reset retains foreign custody at an appointed path and reports independent removals", async () => {

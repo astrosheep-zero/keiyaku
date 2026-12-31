@@ -365,9 +365,9 @@ export type WaitFacts = LifeSnapshot &
     activityDiagnostic: string | undefined;
   }>;
 
-function lifecycle(heart: DatabaseSync) {
+function lifecycle(heart: DatabaseSync, id?: Soul["id"]) {
   return {
-    soul: soulFact(heart),
+    soul: id === undefined ? soulFact(heart) : soulAt(heart, id),
     latestBody: latestBodyFact(heart),
     latestKill: latestKillFact(heart),
   };
@@ -383,8 +383,8 @@ function lifeSnapshot(heart: DatabaseSync): LifeSnapshot {
 }
 
 /** Lifecycle probes do not load narration, Tell bodies, or delivery histories. */
-export function readLifeSnapshot(paths: AkumaPaths) {
-  return withReadOnlyHeart(paths, lifecycle);
+export function readLifeSnapshot(paths: AkumaPaths, id?: Soul["id"]) {
+  return withReadOnlyHeart(paths, (heart) => lifecycle(heart, id));
 }
 
 export type InterruptTellAdmission =

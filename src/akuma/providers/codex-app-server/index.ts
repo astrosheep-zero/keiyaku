@@ -249,7 +249,6 @@ async function startCodex(execution: ProviderExecution, input: StartInput, custo
   const retired = new Promise<void>((resolve) => {
     retainRetirement = resolve;
   });
-  const exited = new Promise<void>((resolve) => server.onExit(() => resolve()));
   const state: CodexTurnState = {
     get settled() {
       return turn.terminal;
@@ -266,7 +265,7 @@ async function startCodex(execution: ProviderExecution, input: StartInput, custo
     return closing;
   };
   custody.own({
-    closed: retired.finally(() => exited),
+    closed: retired.finally(() => server.exited),
     abort: () => stop("codex app-server interrupted"),
     forceDispose: () => stop("codex app-server force-disposed"),
   });
@@ -279,11 +278,12 @@ async function startCodex(execution: ProviderExecution, input: StartInput, custo
       if (turn.fail(error)) retainRetirement(server.endInputAndDrain());
     }
   });
-  server.onExit(({ code, signal, stderr }) =>
-    finish({
+  void server.exited.then(
+    ({ code, signal, stderr }) => finish({
       kind: "failed",
       diagnostic: stderr || `codex app-server exited before completion (${code ?? signal ?? "unknown"})`,
     }),
+    (error: unknown) => finish({ kind: "failed", diagnostic: diagnostic(error) }),
   );
   server.onServerRequest((request) =>
     finish({

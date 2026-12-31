@@ -301,6 +301,22 @@ test("terminal receipts fold only their exact delivery mapping and keep the firs
   assert.deepEqual(await pending(), []);
 });
 
+test("an answered Turn belongs only to the Tells delivered to it", async (t) => {
+  const { paths, at, owner, openTurn } = await running(t);
+  const turn = await openTurn();
+  const ids = ["submitted", "only-bound"];
+  for (const id of ids) await recordTell(paths, { kind: "tell", id, body: id, recordedAt: at });
+  await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: ids, boundAt: at });
+  await recordTellDeliveries(paths, [{
+    tellId: "submitted", turnSequence: turn.sequence, route: "launch", fence: "native", deliveredAt: at,
+  }]);
+  const outcome = { kind: "answered", answer: "done", session: { sessionId: "native" } } as const;
+  await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome });
+  assert.deepEqual((await owner.tellOutcome("submitted", { timeoutMs: 0 })).outcome, outcome);
+  assert.equal((await owner.tellOutcome("only-bound", { timeoutMs: 0 })).outcome, null);
+  assert.equal((await readTell(paths, "only-bound"))?.state, "pending");
+});
+
 test("a missing frozen directory refuses new input but not an exact Tell replay", async (t) => {
   const { paths, root, at, owner, soul, takeLeash } = await fixture(t);
   const cwd = join(root, "retired-worktree");
@@ -449,6 +465,31 @@ test("kill of a free put-down Body witnesses the stop left by its prior caller",
   const heart = await readHeart(paths);
   assert.equal(heart.stop, null);
   assert.equal(heart.latestKill?.bodySequence, body.sequence);
+});
+
+test("successor admission settles a predecessor stop or rolls back both changes", async (t) => {
+  const { paths, body, leash, at, takeLeash } = await running(t);
+  assert.equal((await requestStop(paths, at)).kind, "requested");
+  await cancelBodyTurns(paths, { bodySequence: body.sequence, at });
+  leash.release();
+
+  const successor = await takeLeash();
+  await withHeartTransaction(paths, (db) => db.exec(`
+    CREATE TRIGGER refuse_body BEFORE INSERT ON bodies
+    BEGIN SELECT RAISE(ABORT, 'successor denied'); END
+  `));
+  await assert.rejects(successor.recordBody(paths, { leashTakenAt: at }), /successor denied/u);
+  let heart = await readHeart(paths);
+  assert.equal(heart.stop?.bodySequence, body.sequence);
+  assert.equal(heart.latestKill, null);
+  assert.equal(heart.latestBody?.sequence, body.sequence);
+
+  await withHeartTransaction(paths, (db) => db.exec("DROP TRIGGER refuse_body"));
+  const next = await successor.recordBody(paths, { leashTakenAt: at });
+  heart = await readHeart(paths);
+  assert.equal(heart.stop, null);
+  assert.equal(heart.latestKill?.bodySequence, body.sequence);
+  assert.equal(heart.latestBody?.sequence, next.sequence);
 });
 
 test("kill of a stranded dead Body is idempotent and projects killed life", async (t) => {

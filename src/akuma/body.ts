@@ -162,7 +162,7 @@ async function prepareBodyExecution(
   runtime.signal?.throwIfAborted();
   if (birth === null) return null;
   const { soul } = birth;
-  if (!(await prepareBodyStart(launch.paths, leash))) return null;
+  if ((await leash.completeInterruptBarrier(launch.paths)).kind === "unavailable") return null;
   if (launch.seed === undefined) {
     if ((await readHeart(launch.paths)).pending.length === 0) return null;
   }
@@ -187,19 +187,6 @@ async function preserveBodyFailure(
   } catch {
     /* the original Body failure remains authoritative */
   }
-}
-
-async function prepareBodyStart(paths: AkumaPaths, leash: HeldAkumaLeash): Promise<boolean> {
-  const completion = await leash.completeInterruptBarrier(paths);
-  if (completion.kind === "unavailable") return false;
-  const before = await readHeart(paths);
-  if (before.stop === null) return true;
-  if (before.latestBody?.sequence === before.stop.bodySequence && before.latestBody.end === "put-down") {
-    await leash.settleStop(paths);
-  } else {
-    await leash.clearStop(paths);
-  }
-  return true;
 }
 
 type TurnOutcomeEmitter = Readonly<{ emit(terminal: ObservedTurnEnd, caller?: AbortSignal): Promise<void> }>;
@@ -354,28 +341,30 @@ async function runBodyTurns(input: BodyExecution): Promise<void> {
 async function finishBody(
   paths: AkumaPaths,
   bodySequence: number | undefined,
-  abnormal: Awaited<ReturnType<BodySupervisor["close"]>>,
+  supervisor: BodySupervisor | undefined,
   failedTurns: ObservedTurnEnd[],
-  now: () => string,
+  settlement: Readonly<{ now(): string; controlled: boolean; emitTurnOutcome: TurnOutcomeEmitter | undefined }>,
 ): Promise<BodyEndObservation | null> {
+  const { now, controlled, emitTurnOutcome } = settlement;
+  const abnormal = await supervisor?.close();
   if (abnormal !== undefined) {
-    const { end, cleanupDiagnostic } = abnormal;
-    if (cleanupDiagnostic !== undefined)
-      await failRemainingTurns(paths, end.bodySequence, cleanupDiagnostic, now, failedTurns);
-    return end;
+    if (abnormal.cleanupDiagnostic !== undefined)
+      await failRemainingTurns(paths, abnormal.end.bodySequence, abnormal.cleanupDiagnostic, now, failedTurns);
+    if (abnormal.end.end !== "hung") await checkpointHeartBestEffort(paths);
+    return abnormal.end;
   }
-  if (bodySequence === undefined || !(await heartExists(paths))) return null;
+  if (bodySequence !== undefined && controlled) await putDownBody(paths, bodySequence, now, emitTurnOutcome);
+  const finished = bodySequence === undefined ? null : await readCleanBodyEnd(paths, bodySequence);
+  await checkpointHeartBestEffort(paths);
+  return finished;
+}
+
+async function readCleanBodyEnd(paths: AkumaPaths, bodySequence: number): Promise<BodyEndObservation | null> {
+  if (!(await heartExists(paths))) return null;
   const body = (await readHeart(paths)).latestBody;
   if (body?.sequence !== bodySequence || body.hung !== undefined || (body.end !== "exited" && body.end !== "put-down"))
     return null;
   return { bodySequence, end: body.end, at: body.endedAt };
-}
-
-async function checkpointSettledBody(
-  paths: AkumaPaths,
-  abnormal: Awaited<ReturnType<BodySupervisor["close"]>>,
-): Promise<void> {
-  if (abnormal?.end.end !== "hung") await checkpointHeartBestEffort(paths);
 }
 
 export async function driveAkumaBody(
@@ -396,6 +385,7 @@ export async function driveAkumaBody(
   const failedTurns: ObservedTurnEnd[] = [];
   let supervisor: BodySupervisor | undefined;
   let hung = false;
+  let controlled = false;
   try {
     const prepared = await prepareBodyExecution(launch, leash, runtime, adapter);
     if (prepared === null) {
@@ -424,18 +414,17 @@ export async function driveAkumaBody(
       failedTurns,
     });
   } catch (error) {
-    if (error instanceof BodyControlledError) {
-      if (bodySequence !== undefined) await putDownBody(launch.paths, bodySequence, runtime.now, emitTurnOutcome);
-      return "held";
+    if (!(error instanceof BodyControlledError)) {
+      await preserveBodyFailure(launch.paths, leash, error, runtime.now());
+      throw error;
     }
-    await preserveBodyFailure(launch.paths, leash, error, runtime.now());
-    throw error;
+    controlled = true;
   } finally {
     let finished: BodyEndObservation | null;
     try {
-      const abnormal = await supervisor?.close();
-      finished = await finishBody(launch.paths, bodySequence, abnormal, failedTurns, runtime.now);
-      await checkpointSettledBody(launch.paths, abnormal);
+      finished = await finishBody(launch.paths, bodySequence, supervisor, failedTurns, {
+        now: runtime.now, controlled, emitTurnOutcome,
+      });
     } finally {
       leash.release();
       for (const terminal of failedTurns) await emitTurnOutcome?.emit(terminal);
@@ -444,6 +433,7 @@ export async function driveAkumaBody(
     hung = finished?.end === "hung";
   }
   if (hung) return "hung";
+  if (controlled) return "held";
 }
 
 function diagnostic(error: unknown): string {

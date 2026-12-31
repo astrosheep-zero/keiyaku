@@ -6,14 +6,14 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
-import { activitySlice, HeldAkumaLeash, readHeart, readTell, readTurn, recordTell, recordTellReceipt } from "../src/akuma/heart/index.js";
+import { activitySlice, classifyHeartSchema, HeldAkumaLeash, readHeart, readTell, readTurn, recordTell, recordTellReceipt } from "../src/akuma/heart/index.js";
 import { HeartNeedsUpgradeError, LEASH_SCHEMA, UnsupportedHistoricalHeartError } from "../src/akuma/heart/schema.js";
 import { encodeSoulRow } from "../src/akuma/heart/soul.js";
 import { createHeartReader, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
 import { allocateAkumaDirectory } from "../src/akuma/identity.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { Akumas, Keis, Keiyaku, Repo, World } from "../src/index.js";
+import { Akumas, Debts, Keis, Keiyaku, nuke, Repo, World } from "../src/index.js";
 import type { WorldRoot } from "../src/world.js";
 import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.js";
 import { runCli } from "./support/cli-fixtures.js";
@@ -185,6 +185,37 @@ test("a supported predecessor converts atomically on its first real write", asyn
       });
     });
   }
+});
+
+test("reset refuses a supported predecessor without changing or deleting any custody", async (t) => {
+  const { paths, root } = await legacyFixture(t, 32);
+  const before = retainedBytes(paths.heart);
+  const added = accepted(await Debts.of(root).add({ title: "Keep until reset is safe" }));
+  assert.equal(await classifyHeartSchema(paths), "supported");
+  const result = await nuke({ world: root, confirm: root });
+  assert.ok(result.kind === "failed");
+  assert.equal(result.retryable, true);
+  assert.match(result.errors[0], /Upgrade requires a Heart write/u);
+  assert.deepEqual(retainedBytes(paths.heart), before);
+  assert.equal((await Debts.of(root).debt(added.id).read()).kind, "present");
+});
+
+test("unsupported Heart reset retains exclusive leash custody without interpreting Heart facts", async (t) => {
+  const { paths, root } = await legacyFixture(t, 29);
+  const before = retainedBytes(paths.heart);
+  assert.equal(await classifyHeartSchema(paths), "unsupported");
+  const held = await HeldAkumaLeash.try(paths);
+  assert.ok(held);
+  try {
+    const result = await nuke({ world: root, confirm: root });
+    assert.ok(result.kind === "failed");
+    assert.match(result.errors[0], /could not be verified stopped/u);
+    assert.deepEqual(retainedBytes(paths.heart), before);
+  } finally {
+    held.release();
+  }
+  assert.deepEqual(await nuke({ world: root, confirm: root }), { kind: "reset", akumas: 1 });
+  assert.equal(await classifyHeartSchema(paths), "absent");
 });
 
 test("addressed reconcile upgrades a retained v32 Heart by identity or alias without admitting facts", async (t) => {

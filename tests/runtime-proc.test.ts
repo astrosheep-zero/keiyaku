@@ -125,19 +125,13 @@ test("runProcess retains truncated output at its exact timeout", { timeout: 60_0
   }
 });
 
-test("runProcess natural exit retires a live descendant with inherited pipes before returning", { timeout: 60_000 }, async (t) => {
-  if (process.platform === "win32") {
-    t.skip("POSIX process groups only");
-    return;
-  }
-  const root = temporaryDirectory(t, "keiyaku-v4-runtime-natural-descendant-");
-  const descendantPidPath = join(root, "descendant-pid");
+function naturalExitProducer(descendantPidPath: string): string {
   const descendant = [
     'process.on("SIGTERM", () => {});',
     "setInterval(() => {}, 1_000);",
     'process.send("ready");',
   ].join(" ");
-  const parent = [
+  return [
     'const { spawn } = require("node:child_process");',
     'const { writeFileSync, writeSync } = require("node:fs");',
     `const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", "inherit", "inherit", "ipc"] });`,
@@ -146,9 +140,18 @@ test("runProcess natural exit retires a live descendant with inherited pipes bef
     'writeSync(1, "leader/out"); writeSync(2, "leader/err");',
     "process.exit(0); });",
   ].join(" ");
+}
+
+test("runProcess natural exit retires a live descendant with inherited pipes before returning", { timeout: 60_000 }, async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX process groups only");
+    return;
+  }
+  const root = temporaryDirectory(t, "keiyaku-v4-runtime-natural-descendant-");
+  const descendantPidPath = join(root, "descendant-pid");
   const controller = new AbortController();
   t.signal.addEventListener("abort", () => controller.abort(), { once: true });
-  const pending = runProcess({ argv: [process.execPath, "-e", parent], signal: controller.signal });
+  const pending = runProcess({ argv: [process.execPath, "-e", naturalExitProducer(descendantPidPath)], signal: controller.signal });
   let descendantPid: number | undefined;
   try {
     await waitForFixtureFile(descendantPidPath);
@@ -163,6 +166,38 @@ test("runProcess natural exit retires a live descendant with inherited pipes bef
     killFixtureProcess(descendantPid);
     if (descendantPid !== undefined) await waitForProcessExit(descendantPid);
     await pending.catch(() => undefined);
+  }
+});
+
+test("stdio exposes natural exit only after retiring descendants and their pipes", { timeout: 10_000 }, async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX process groups only");
+    return;
+  }
+  const root = temporaryDirectory(t, "keiyaku-v4-stdio-natural-descendant-");
+  const descendantPidPath = join(root, "descendant-pid");
+  const stdio = spawnStdioProcess({ argv: [process.execPath, "-e", naturalExitProducer(descendantPidPath)], cwd: root });
+  let output = "";
+  stdio.output.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+  let descendantPid: number | undefined;
+  const abort = () => { void stdio.close(true).catch(() => {}); };
+  t.signal.addEventListener("abort", abort, { once: true });
+  try {
+    await waitForFixtureFile(descendantPidPath);
+    descendantPid = Number(readFileSync(descendantPidPath, "utf8"));
+    assert.ok(Number.isSafeInteger(descendantPid) && descendantPid > 0);
+    assert.deepEqual(await stdio.exited, { code: 0, signal: null, stderr: "leader/err" });
+    assert.equal(output, "leader/out");
+    assert.equal(processExists(descendantPid), false);
+    assert.ok(stdio.input.closed && stdio.output.closed);
+    t.mock.method(process, "kill", () => assert.fail("close signaled after natural retirement"));
+    await stdio.close(true);
+  } finally {
+    t.signal.removeEventListener("abort", abort);
+    t.mock.restoreAll();
+    killFixtureProcess(descendantPid);
+    if (descendantPid !== undefined) await waitForProcessExit(descendantPid);
+    await stdio.close(true);
   }
 });
 
@@ -237,6 +272,24 @@ test("LineRpcProcess frames a large response and refuses malformed JSON", async 
   } finally {
     await rpc.close(true);
   }
+});
+
+test("LineRpcProcess does not mistake failed cleanup for process retirement", {
+  timeout: 10_000, skip: process.platform === "win32",
+}, async (t) => {
+  const failure = new Error("owned process group cleanup failed");
+  const kill = process.kill;
+  t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
+    if (pid < 0 && signal === "SIGTERM") throw failure;
+    return kill(pid, signal);
+  });
+  const rpc = new LineRpcProcess({
+    argv: [process.execPath, "-e", 'process.stdin.once("data", () => process.exit(0))'],
+    cwd: process.cwd(),
+  });
+  await assert.rejects(rpc.request("unanswered"), (error) => error === failure);
+  await assert.rejects(rpc.exited, (error) => error === failure);
+  await assert.rejects(rpc.close(true), (error) => error === failure);
 });
 
 test("StdioProcess drains the producer's final output after EOF on input", async () => {

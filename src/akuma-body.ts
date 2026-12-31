@@ -10,9 +10,9 @@ async function runBodyEntrypoint(): Promise<void> {
   if (encoded === undefined) throw new TypeError("Akuma body launch payload is missing");
   const launch = bodyLaunchSchema.parse(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")));
   const context = await bodyExecutionContext(launch);
-  if ((await driveAkumaBody(launch, undefined, context)) === "held") {
-    process.exitCode = LEASH_HELD_EXIT;
-  }
+  const result = await driveAkumaBody(launch, undefined, context);
+  if (result === "held") process.exitCode = LEASH_HELD_EXIT;
+  if (result === "hung") process.exitCode = 1;
 }
 
 /** Only the spawned entrypoint launches a Body; importing this module composes commands without side effects. */

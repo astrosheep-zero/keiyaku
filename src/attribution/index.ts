@@ -287,7 +287,7 @@ function read<T>(world: WorldRoot, absent: T, body: (database: DatabaseSync) => 
   return withCorruptionDiagnosis(path, async () => {
     if (!(await custody(path)).includes(path)) return absent;
     using database = new DatabaseSync(path, { readOnly: true, timeout: 0 });
-    return acquire(() => {
+    return await acquire(() => {
       database.exec("BEGIN DEFERRED");
       return finish(database, () => {
         verifySchema(database, path);

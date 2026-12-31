@@ -462,7 +462,11 @@ export function terminalTurnForTell(database: DatabaseSync, tellId: string): Tur
     .prepare(
       `SELECT t.sequence FROM tell_bindings b
     JOIN turns t ON t.sequence = b.turn_sequence
-    WHERE b.tell_id = ? AND t.end_sequence IS NOT NULL ORDER BY b.sequence LIMIT 1`,
+    WHERE b.tell_id = ? AND t.end_sequence IS NOT NULL
+      AND (t.outcome <> 'answered' OR EXISTS (
+        SELECT 1 FROM tell_deliveries d WHERE d.tell_id = b.tell_id AND d.turn_sequence = t.sequence
+      ))
+    ORDER BY b.sequence LIMIT 1`,
     )
     .get(tellId);
   return row === undefined ? null : turnFact(database, Number(row.sequence));

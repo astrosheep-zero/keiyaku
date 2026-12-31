@@ -83,13 +83,14 @@ async function openExistingDatabase(path: string, timeout?: number, mode: "rw" |
   }
 }
 
-export async function classifyHeartSchema(paths: AkumaPaths): Promise<"supported" | "unsupported"> {
+export async function classifyHeartSchema(paths: AkumaPaths): Promise<"supported" | "unsupported" | "absent"> {
   try {
     using database = await openExistingDatabase(paths.heart, 0, "ro");
     await acquire(() => checkHeartSchema(database, paths.heart, true));
     return "supported";
   } catch (error) {
-    if (isHeartAbsent(error) || error instanceof UnsupportedHeartSchemaError) return "unsupported";
+    if (isHeartAbsent(error)) return "absent";
+    if (error instanceof UnsupportedHeartSchemaError) return "unsupported";
     throw error;
   }
 }
@@ -418,10 +419,6 @@ export class HeldAkumaLeash {
     return sealFact(this.database);
   }
 
-  async clearStop(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
-    await withHeartTransaction(paths, deleteStopControl, signal);
-  }
-
   async completeInterruptBarrier(
     paths: AkumaPaths,
     expected?: PauseFact,
@@ -453,6 +450,14 @@ export class HeldAkumaLeash {
     const sequence = await withHeartTransaction(paths, (heart) => {
       const completion = judgeInterruptBarrier(heart);
       if (completion.kind === "unavailable") throw new BodyControlledError();
+      const stop = stopFact(heart);
+      if (stop !== null) {
+        const predecessor = latestBodyFact(heart);
+        if (predecessor?.sequence === stop.bodySequence && predecessor.end === "put-down") {
+          insertKillFact(heart, stop.bodySequence, stop.requestedAt);
+        }
+        deleteStopControl(heart);
+      }
       return insertBodyFact(heart, input);
     });
     this.bodySequence = sequence;
@@ -468,7 +473,7 @@ export class HeldAkumaLeash {
 
   async settleStop(
     paths: AkumaPaths,
-    expectedBodySequence?: number,
+    expectedBodySequence: number,
     signal?: AbortSignal,
   ): Promise<Readonly<{ target: StopFact; result: "recorded" | "already-killed" }> | null> {
     return await withHeartTransaction(
@@ -476,19 +481,17 @@ export class HeldAkumaLeash {
       (heart) => {
         const target = stopFact(heart);
         if (target === null) {
-          if (expectedBodySequence === undefined) return null;
           const existing = killFactForBody(heart, expectedBodySequence);
           return existing === null
             ? null
             : { target: { bodySequence: expectedBodySequence, requestedAt: existing.at }, result: "already-killed" };
         }
-        if (expectedBodySequence !== undefined && target.bodySequence !== expectedBodySequence) {
+        if (target.bodySequence !== expectedBodySequence) {
           throw new Error("Akuma stop target changed while kill was in progress");
         }
         const latest = latestBodyFact(heart);
         if (latest?.sequence !== target.bodySequence) throw new Error("Akuma stop target is not the latest Body");
         if (latest.hung || latest.end === "exited") return null;
-        if (expectedBodySequence === undefined && latest.end !== "put-down") return null;
         const result =
           latestKillFact(heart)?.bodySequence === target.bodySequence
             ? ("already-killed" as const)

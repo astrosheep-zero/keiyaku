@@ -6,18 +6,19 @@ import { knownAkuma, type KnownAkuma } from "./akuma.js";
 import { settleAkumaKill } from "./akuma-owner.js";
 import { acquireLeash } from "./control.js";
 import { AkumaResetStopError, removeAkumaCustody, removeEmptyDirectory, removeKnownRegularFile } from "./custody.js";
-import { classifyHeartSchema, readHeart, type HeldAkumaLeash } from "./heart/index.js";
-import { akumaRunRoot, type AkumaPaths } from "./identity.js";
+import { classifyHeartSchema, isHeartAbsent, readLifeSnapshot, type HeldAkumaLeash } from "./heart/index.js";
+import { HeartNeedsUpgradeError } from "./heart/schema.js";
+import { akumaRunRoot } from "./identity.js";
 
 /** Retired caller-lineage record bytes remain known reset custody, never adoption. */
 const LEGACY_LINEAGE_FILES = ["lineage-cache.sqlite", "lineage-cache.sqlite-wal", "lineage-cache.sqlite-shm"];
 
 export { AkumaResetStopError } from "./custody.js";
 
-async function hasAkumaCustody(paths: AkumaPaths): Promise<boolean> {
+async function hasRegularCustody(path: string): Promise<boolean> {
   try {
-    const value = await lstat(paths.heart);
-    return value.isFile() && !value.isSymbolicLink();
+    if (!(await lstat(path)).isFile()) throw new AkumaResetStopError(`Akuma custody is not a regular file: ${path}`);
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return false;
@@ -46,55 +47,57 @@ async function removeEmptyAkumaRunRoot(world: WorldRoot): Promise<void> {
   await removeEmptyDirectory(dirname(runRoot));
 }
 
-async function nukeAkumaEntries(world: WorldRoot): Promise<readonly KnownAkuma[]> {
-  const entries: KnownAkuma[] = [];
-  for (const entry of (await knownAkuma(world)).rows) {
-    if (await hasAkumaCustody(entry.paths)) entries.push(entry);
+type PreparedReset = Readonly<{ entry: KnownAkuma; leash: HeldAkumaLeash }>;
+
+async function prepareReset(entry: KnownAkuma): Promise<PreparedReset | null> {
+  const { paths, id } = entry;
+  const schema = (await hasRegularCustody(paths.heart)) ? await classifyHeartSchema(paths) : "absent";
+  if (!(await hasRegularCustody(paths.leash))) {
+    if (schema === "absent") return null;
+    throw new AkumaResetStopError(`Akuma ${id} has no leash`);
   }
-  return entries;
+  let leash: HeldAkumaLeash | null = null;
+  try {
+    const body = schema === "supported" ? (await readLifeSnapshot(paths, id)).latestBody : null;
+    leash = body !== null && body.end === undefined ? await stopRunningAkuma(entry) : await acquireLeash(paths);
+    if (leash === null) throw new AkumaResetStopError(`Akuma ${id} could not be verified stopped`);
+    if (schema !== "supported") return { entry, leash };
+    const { latestBody } = await readLifeSnapshot(paths, id);
+    if (latestBody === null || (latestBody.end !== undefined && !latestBody.hung)) return { entry, leash };
+    throw new AkumaResetStopError(`Akuma ${id} lacks proven provider retirement`);
+  } catch (error) {
+    leash?.release();
+    if (error instanceof HeartNeedsUpgradeError || isHeartAbsent(error)) {
+      throw new AkumaResetStopError(`Akuma ${id} could not be verified stopped: ${error.message}`);
+    }
+    throw error;
+  }
 }
 
 export async function stopAkuma(world: WorldRoot, onRemoved?: (count: number) => void): Promise<() => Promise<void>> {
-  const entries = await nukeAkumaEntries(world);
-  const held: HeldAkumaLeash[] = [];
-  let prepared = false;
+  const prepared: PreparedReset[] = [];
+  const release = () => {
+    for (const { leash } of prepared.reverse()) leash.release();
+  };
   try {
-    for (const entry of entries) {
-      if ((await classifyHeartSchema(entry.paths)) === "unsupported") continue;
-      const snapshot = await readHeart(entry.paths);
-      const leash =
-        snapshot.soul !== null && snapshot.latestBody?.end === undefined
-          ? await stopRunningAkuma(entry)
-          : await acquireLeash(entry.paths);
-      if (leash === null) throw new AkumaResetStopError(`Akuma ${entry.id} could not be verified stopped`);
-      try {
-        const after = await readHeart(entry.paths);
-        if (after.soul === null || (after.latestBody?.end !== undefined && !after.latestBody.hung)) {
-          held.push(leash);
-          continue;
-        }
-        throw new AkumaResetStopError(`Akuma ${entry.id} lacks proven provider retirement`);
-      } catch (error) {
-        leash.release();
-        throw error;
-      }
+    for (const entry of (await knownAkuma(world)).rows) {
+      const custody = await prepareReset(entry);
+      if (custody !== null) prepared.push(custody);
     }
-    prepared = true;
-    return async () => {
-      try {
-        await nukeAliases(world);
-        for (const entry of entries) {
-          await removeAkumaCustody(entry);
-          onRemoved?.(1);
-        }
-        await removeEmptyAkumaRunRoot(world);
-      } finally {
-        for (const leash of held.reverse()) leash.release();
-      }
-    };
-  } finally {
-    if (!prepared) {
-      for (const leash of held.reverse()) leash.release();
-    }
+  } catch (error) {
+    release();
+    throw error;
   }
+  return async () => {
+    try {
+      await nukeAliases(world);
+      for (const { entry } of prepared) {
+        await removeAkumaCustody(entry);
+        onRemoved?.(1);
+      }
+      await removeEmptyAkumaRunRoot(world);
+    } finally {
+      release();
+    }
+  };
 }

@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
+import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
   activitySlice, probeLeash, readHeart, readLatestTurnForBody, readTell, requestStop,
 } from "../src/akuma/heart/index.js";
@@ -509,6 +510,28 @@ test("a native answer survives failed provider retirement", { timeout: 20_000 },
   assert.equal(await probeLeash(paths), "free");
   assert.deepEqual((await terminals(paths)).map(({ outcome }) => outcome), [answer]);
   assert.deepEqual(committed, [{ kind: "answered", text: answer.answer }]);
+
+  const detached = await allocatedHeart(world, "claude", "ca1ce106");
+  assert.ok(launch.seed);
+  const birth = await spawnAkumaBody({
+    paths: detached.paths,
+    seed: { ...launch.seed, id: detached.id, provider: { ...launch.seed.provider, executable } },
+  });
+  try {
+    assert.equal((await birth.completed).failed, false);
+  } finally {
+    birth.release();
+  }
+  await recordTell(detached.paths, { id: "detached", body: "work", recordedAt: AT });
+  const child = await spawnAkumaBody({ paths: detached.paths });
+  try {
+    const ended = await child.completed;
+    assert.equal(ended.failed, true);
+    assert.equal(ended.held, false);
+    assert.match((await readHeart(detached.paths)).latestBody?.hung?.diagnostic ?? "", /native teardown failed/u);
+  } finally {
+    child.release();
+  }
 });
 
 test("ordinary wake recovers an interrupt after its admitting caller disappears", { timeout: 10_000 }, async (t) => {
