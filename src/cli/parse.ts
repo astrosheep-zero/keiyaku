@@ -1,5 +1,5 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
-import { repoUse } from "../library/keiyaku-coordinates.js";
+import { repoUse } from "../library/repo-policy.js";
 import {
   DEBT_COMMAND_SPECS,
   isDebtAction,
@@ -21,7 +21,7 @@ import {
   parseInstallCommand,
   renderInstallHelp,
   type ParsedInstallCommand,
-} from "./commands/install.js";
+} from "./commands/install-grammar.js";
 import { parseContractCommand } from "./commands/contract-grammar.js";
 import { CONTRACT_COMMAND_SPECS, renderContractHelp, type ContractCommand } from "./commands/contract-help.js";
 import { longOption, ownOption, scanArgs, type LeafSpec, type LeafToken } from "./scan.js";

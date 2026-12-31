@@ -1,4 +1,14 @@
-import { copyFileSync, cpSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  globSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -70,7 +80,7 @@ for (const file of globSync([
   "scripts/**/*.mjs",
   "plugins/paseo/plugin/**/*.ts",
 ])) {
-  if (file.replaceAll("\\", "/").startsWith("tests/fixtures/consumers/")) continue;
+  if (file.endsWith(".d.ts") || file.replaceAll("\\", "/").startsWith("tests/fixtures/consumers/")) continue;
   const output = ".test-build/" + file.replace(/\.ts$/u, ".js");
   mkdirSync(dirname(output), { recursive: true });
   if (!file.endsWith(".ts")) {

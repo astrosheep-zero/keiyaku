@@ -1,4 +1,4 @@
-import { normalizeCatalogueSelector } from "../../identity/selector.js";
+import { normalizeCatalogueSelector } from "../../identity/catalogue.js";
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
 import { editPairs, repeatedFlag, scanArgs, type LeafToken } from "../scan.js";
 import { CliUsageError, commandGuide } from "../usage.js";
@@ -200,12 +200,20 @@ function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
 
 export function parseContractCommand(command: ContractCommand, args: readonly LeafToken[]): CliRequest {
   const spec = CONTRACT_COMMAND_SPECS[command];
-  const { flags, positionals, stdin: reader } = scanArgs(args, {
-    subject: command,
-    flags: spec.flags,
-    ...(spec.stdin === "none" ? {} : { stdin: "input" }),
-    stdinRefusal: `${command} reads no stdin`,
-  }, (message) => refuse(command, message));
+  const {
+    flags,
+    positionals,
+    stdin: reader,
+  } = scanArgs(
+    args,
+    {
+      subject: command,
+      flags: spec.flags,
+      ...(spec.stdin === "none" ? {} : { stdin: "input" }),
+      stdinRefusal: `${command} reads no stdin`,
+    },
+    (message) => refuse(command, message),
+  );
   const stdin = reader !== undefined;
   if (spec.positional === "none" && positionals.length > 0) refuse(command, `${command} accepts no contract`);
   if (spec.positional === "optional" && positionals.length > 1 && command !== "status" && command !== "show")

@@ -4,6 +4,8 @@ import {
   stripToolPrefix,
 } from "@astrosheep/paseo-ui/envelope";
 import { extractCommandHeadline, extractCommandInvocations } from "@astrosheep/paseo-ui/shell-command";
+import { assertExplicitRepoUse, parseArgv } from "./cli-parse.js";
+import type { ParsedInvocation } from "./cli-parse.d.ts";
 
 export const KEIYAKU_TOOL_KIND = "keiyaku-tool";
 export const KEIYAKU_TOOL_VERSION = 1;
@@ -80,7 +82,7 @@ const families = {
 type Verb = keyof typeof families;
 const ID_PATTERN = /^(?:kei|aku|debt)\/[A-Za-z0-9._/-]+$/u;
 
-/** Normalize Pi (`keiyaku_spawn`), Claude (`mcp__keiyaku__spawn`), Antigravity (`keiyaku_tools.spawn`), or Codex (`keiyaku.spawn`) names. */
+/** Normalize Pi (`keiyaku_spawn`), Claude (`mcp__keiyaku__spawn`), Antigravity (`mcp_keiyaku_tools_spawn`), or Codex (`keiyaku.spawn`) names. */
 export function normalizeKeiyakuToolName(rawName: string): Verb | null {
   return keiyakuVerb(stripToolPrefix(rawName, "keiyaku_tools")) ?? keiyakuVerb(stripToolPrefix(rawName, "keiyaku"));
 }
@@ -107,7 +109,7 @@ const shortPath = (p: string | undefined) => {
 };
 const explicitId = (s: string | undefined) => (s && ID_PATTERN.test(s) ? s : undefined);
 const firstLine = (s: string | undefined) => s?.split(/\r?\n/u).find((line) => line.trim())?.trim();
-const heading = (s: unknown) => firstLine(asString(s))?.replace(/^#+\s*/u, "");
+const heading = (s: unknown) => /^#[ \t]+(.+)$/u.exec(firstLine(asString(s)) ?? "")?.[1];
 
 const stateTones: Readonly<Record<string, KeiyakuTone>> = {
   satisfied: "success", accepted: "success", done: "success",
@@ -441,112 +443,53 @@ function extractDispatchAnswer(verb: Verb, structured: Record<string, unknown> |
   return undefined;
 }
 
-const SHELL_BOOL_FLAGS = new Set([
-  "--json", "--dry-run", "--include-dirty", "--materialize-conflict", "--overwrite",
-  "--bare", "--interrupt", "--any", "--all", "--full", "--answer", "--mine", "--settled",
-  "--no-target", "--clear-after", "--shared", "--satisfied", "--unsatisfied", "--retry-hooks",
-]);
-const SHELL_VALUE_FLAGS = new Set([
-  "-C", "--cwd", "--repo", "--world", "--alias", "--contract", "--workdir", "--wait", "--duration",
-  "--at", "--id", "--before", "--since", "--limit", "--debt", "--target", "--gates", "--fork-of",
-  "--message", "--index", "--summary", "--note", "--title", "--body", "--state", "--priority", "--needs", "--confirm",
-]);
-const SHELL_REPEAT_FLAGS = new Set(["--after", "--path", "--old", "--new"]);
-const SHELL_GLOBAL_FLAGS = new Set(["-C", "--cwd", "--repo", "--world"]);
-const HISTORY_ITEM_PATTERN = /^(?:[1-9][0-9]*|(?:turn|report)\/[1-9][0-9]*)$/u;
+const capturedEditsSchema = z.array(z.strictObject({ old: z.string().min(1), new: z.string() })).nonempty();
 
-// Preview only the literal operands and known flags we can identify without duplicating CLI validation.
+function capturedEdits(text: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  return capturedEditsSchema.safeParse(value).data;
+}
+
 function shellInvocation(command: unknown) {
   if (typeof command !== "string") return null;
   const [inv, ...rest] = extractCommandInvocations(command);
   if (!inv || rest.length || (inv.program !== "keiyaku" && inv.program !== "kei")) return null;
+  if (inv.args.some((arg) => !arg.literal)) return null;
 
-  const words: (string | undefined)[] = [];
-  const flags: Record<string, true> = Object.create(null);
-  const values: Record<string, string> = Object.create(null);
-  const repeats: Record<string, string[]> = Object.create(null);
-  let options = true, collect = true, stdin = false;
-  for (let i = 0; i < inv.args.length; i++) {
-    const { value, literal } = inv.args[i]!;
-    if (options && literal) {
-      if (value === "--help" || value === "-h") return null;
-      if (value === "--") { options = false; continue; }
-      if (value === "-") { stdin ||= collect; continue; }
-      if (value.startsWith("-")) {
-        const eq = value.indexOf("=");
-        const flag = eq >= 0 ? value.slice(0, eq) : value;
-        if (eq < 0 && SHELL_BOOL_FLAGS.has(flag)) { flags[flag] = true; continue; }
-        if (SHELL_VALUE_FLAGS.has(flag) || SHELL_REPEAT_FLAGS.has(flag)) {
-          const inline = eq >= 0 ? value.slice(eq + 1) : undefined;
-          const next = inline === undefined ? inv.args[++i] : undefined;
-          if (inline === undefined && (!next || (SHELL_GLOBAL_FLAGS.has(flag) && next.value.startsWith("-")))) return null;
-          if (flag === "--body" && next?.literal && next.value === "-") { stdin = true; continue; }
-          const resolved = inline ?? (next?.literal ? next.value : undefined);
-          if (resolved !== undefined) {
-            if (SHELL_REPEAT_FLAGS.has(flag)) (repeats[flag] ??= []).push(resolved);
-            else values[flag] = resolved;
-          }
-          continue;
-        }
-        // An unmodeled option may consume the next word; don't guess at operands beyond it.
-        collect = false;
-        continue;
-      }
-    }
-    if (collect) words.push(literal ? value : undefined);
+  let parsed: ParsedInvocation;
+  try {
+    parsed = parseArgv(inv.argv.slice(1));
+    if ("command" in parsed) assertExplicitRepoUse(parsed.command, parsed.repo);
+  } catch {
+    return null;
   }
-  const [sub, action] = words;
-  const unsurveil = sub === "unsurveil";
-  const verb = unsurveil ? "surveil" : keiyakuVerb(sub === "debt" ? `debt.${action}` : sub ?? null);
+  if (!("command" in parsed) || !("name" in parsed.command)) return null;
+  const { name, input, acquire, output } = parsed.command;
+  const verb = keiyakuVerb(name === "debt.addDocument" ? "debt.add" : name);
   if (!verb) return null;
-  const [first, ...tail] = words.slice(sub === "debt" ? 2 : 1);
-  const text = stdin ? inv.stdinText : undefined;
-  const olds = repeats["--old"] ?? [];
-  const news = repeats["--new"] ?? [];
-  const edits = olds.length > 0 && olds.length === news.length ? olds.map((old, i) => ({ old, new: news[i]! })) : undefined;
-  const index = values["--index"] && /^[1-9][0-9]*$/u.test(values["--index"]) ? Number(values["--index"]) : undefined;
-  const priority = values["--priority"] && /^[0-3]$/u.test(values["--priority"]) ? Number(values["--priority"]) : undefined;
-  const gates = values["--gates"] !== undefined ? (values["--gates"] ? values["--gates"].split(",").map((g) => g.trim()).filter(Boolean) : []) : undefined;
-  const historyImplicit = verb === "history" && first !== undefined && tail.length === 0 && HISTORY_ITEM_PATTERN.test(first);
-  const input: Record<string, unknown> = {
-    dryRun: Boolean(flags["--dry-run"]),
-    ...(flags["--include-dirty"] ? { includeDirty: true } : {}),
-    ...(flags["--bare"] ? { bare: true } : {}),
-    ...(flags["--interrupt"] ? { interrupt: true } : {}),
-    ...(flags["--full"] ? { full: true } : {}),
-    ...(flags["--mine"] ? { mine: true } : {}),
-    ...(flags["--shared"] ? { shared: true } : {}),
-    ...(unsurveil ? { off: true } : {}),
-    ...(values["--alias"] ? { alias: values["--alias"] } : {}),
-    ...(values["--contract"] ? { contract: values["--contract"] } : {}),
-    ...(values["--at"] ? { at: values["--at"] } : {}),
-    ...(values["--wait"] ? { wait: values["--wait"] } : {}),
-    ...(values["--duration"] ? { duration: values["--duration"] } : {}),
-    ...(values["--fork-of"] ? { forkOf: values["--fork-of"] } : {}),
-    ...(values["--message"] ? { message: values["--message"] } : {}),
-    ...(values["--note"] ? { note: values["--note"] } : {}),
-    ...(values["--state"] ? { state: values["--state"] } : {}),
-    ...(flags["--no-target"] ? { target: null } : values["--target"] ? { target: values["--target"] } : {}),
-    ...(gates !== undefined ? { gates } : {}),
-    ...(flags["--clear-after"] ? { after: [] } : repeats["--after"] ? { after: repeats["--after"] } : {}),
-    ...(repeats["--path"] ? { paths: repeats["--path"] } : {}),
-    ...(flags["--all"] ? { completion: "all", lifecycle: "all" } : flags["--any"] ? { completion: "any" } : flags["--settled"] ? { lifecycle: "settled" } : {}),
-    ...(flags["--satisfied"] ? { verdict: "satisfied" } : flags["--unsatisfied"] ? { verdict: "unsatisfied" } : {}),
-    ...(flags["--answer"] ? { item: "answer" } : values["--id"] ? { item: values["--id"] } : verb === "history" && (historyImplicit ? first : tail[0]) ? { item: historyImplicit ? first : tail[0] } : {}),
-    ...(index !== undefined ? { index } : {}),
-    ...(priority !== undefined ? { priority } : {}),
-    ...(edits ? { edits } : {}),
-  };
-  if (verb === "bind") input.terms = text;
-  else if (verb === "debt.add") input.title = first ?? heading(text);
-  else if (verb === "debt.update") input.debt = first;
-  else if (verb === "spawn") input.akumaName = first;
-  else if (verb === "report") input.text = text ?? first;
-  else if (verb === "wait") input.selectors = [first, ...tail].filter((s): s is string => s !== undefined);
-  else if (!historyImplicit) input.selector = first;
-  if (isDispatch(verb)) input.prompt = text ?? tail[0];
-  if (verb === "review") input.summary = values["--summary"] ?? text;
-  return { verb, input, json: Boolean(flags["--json"]), command };
+
+  // Uncaptured stdin (e.g. a redirected file) supplies no authored fields.
+  const text = inv.stdinText;
+  const fields: Record<string, unknown> = {};
+  const prompt = acquire?.prompt;
+  const promptText = prompt?.kind === "argument" ? prompt.value : prompt?.kind === "stdin" ? text : undefined;
+  if (promptText !== undefined) fields[verb === "report" ? "text" : "prompt"] = promptText;
+  if (text !== undefined) {
+    if (acquire?.markdown) {
+      if (name === "debt.addDocument") fields.title = heading(text);
+      else fields.terms = text;
+    }
+    if (acquire?.summary) fields.summary = text;
+    if (acquire?.body) fields.body = text;
+    const edits = acquire?.edits ? capturedEdits(text) : undefined;
+    if (edits !== undefined) fields.edits = edits;
+  }
+  return { verb, input: { ...input, ...fields }, json: output === "json", command };
 }
 
 function normalizeCapture(item: TimelineToolCallLike) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { modelOutputSchemas } from "../src/library/model-tools.js";
 import { buildKeiyakuToolCard, keiyakuToolCardSchema } from "../plugins/paseo/plugin/shared/timeline-tool.js";
@@ -21,22 +22,74 @@ function shell(command: string, output: string, exitCode = 0) {
 
 test("shell receipts keep literal text and native exit evidence; only exact invocations are enriched", () => {
   const output = "delivered kei/unrelated-4321\n  placed -> main";
-  const command = `keiyaku -C /repo --repo=/checkout deliver ${contractId} --dry-run`;
+  const command = `keiyaku -C /repo --repo=/checkout deliver ${contractId} --dry-run --include-dirty`;
   const receipt = shell(command, output, 19);
   assert.equal(receipt?.title, "deliver (dry-run)");
   assert.equal(receipt.copyId, contractId);
+  assert.equal(receipt.subtitle, "include dirty");
   assert.equal(receipt.body, output);
   assert.equal(receipt.status, "failed");
   assert.equal(shell(command, output, 0)?.status, "completed");
   const json = JSON.stringify({ kind: "accepted", contractId, snapshot: "a".repeat(40), verdict: "satisfied",
     checks: [{ index: 1, requirement: "npm test", admission: "admitted", status: "satisfied" }] });
   assert.equal(shell(`kei verify --json ${contractId}`, json)?.summary, "1/1 passed");
-  for (const unrelated of ["npm test && keiyaku status", "keiyaku status --help", "kei debt doctor"]) {
-    assert.equal(shell(unrelated, ""), null);
-  }
+  assert.equal(shell(`kei verify ${contractId}`, json)?.summary, null);
   const heredoc = shell("cd /repo && env MODE=quiet kei tell @worker - <<'EOF'\nCheck it\n\n- run tests\nEOF", "told @worker");
   assert.equal(heredoc?.target, "@worker");
   assert.equal(heredoc.prompt, "Check it\n\n- run tests");
+});
+
+test("shell cards use native command input and captured stdin", () => {
+  const spawn = shell(`TARGET=${contractId}; kei spawn coder --alias worker --contract "$TARGET" - <<'EOF'
+Check it
+EOF`, "");
+  assert.equal(spawn?.target, "@worker (coder)");
+  assert.equal(spawn.subtitle, contractId);
+  assert.equal(spawn.prompt, "Check it");
+
+  const bind = shell("kei bind --target main --gates=reviewed,verified - <<'EOF'\n# Shared parser\n\n## Intent\nOne grammar.\nEOF", "");
+  assert.equal(bind?.target, "Shared parser");
+  assert.match(bind.subtitle ?? "", /main.*gates: reviewed, verified/u);
+  assert.equal(bind.prompt, "# Shared parser\n\n## Intent\nOne grammar.");
+
+  const review = shell(`kei review ${contractId} --satisfied --summary 'Checks passed'`, "");
+  assert.equal(review?.subtitle, "satisfied");
+  assert.equal(review.prompt, "Checks passed");
+  assert.equal(shell("kei unsurveil @worker", "")?.title, "unsurveil");
+  assert.equal(shell("kei history @worker --answer", "answer")?.bodyKind, "answer");
+  const wait = shell(`kei wait --all --duration 2m @worker ${contractId}`, "");
+  assert.equal(wait?.target, `@worker, ${contractId}`);
+  assert.match(wait.subtitle ?? "", /all.*2m/u);
+
+  const debt = shell("kei debt add - <<'EOF'\n# New work\n\nDetails\nEOF", "");
+  assert.equal(debt?.verb, "debt.add");
+  assert.equal(debt.target, "New work");
+  assert.equal(shell("kei debt add - <<'EOF'\n---\ntitle: New work\n---\nDetails\nEOF", "")?.target, null);
+  const edits = shell(`kei amend - <<'EOF'\n[{"old":"A","new":"B"}]\nEOF`, "");
+  assert.equal(edits?.prompt, "- A\n+ B");
+  assert.equal(shell("kei report 'One check left'", "")?.prompt, "One check left");
+});
+
+test("unresolved or unsupported shell calls keep the native shell block", () => {
+  for (const command of [
+    "npm test && keiyaku status", "kei status $UNKNOWN", 'kei tell @worker "$UNKNOWN"',
+    "keiyaku status --help", "kei --version", "kei install pi", "kei debt doctor", "kei not-a-verb",
+    "kei status --not-a-flag", "kei deliver --dry-run --message nope", "kei --repo=/other kill @worker",
+  ]) {
+    assert.equal(shell(command, ""), null, command);
+  }
+});
+
+test("the checked-in Paseo CLI parser matches the generated bundle", () => {
+  const check = spawnSync(process.execPath, ["scripts/build-paseo-cli-parse.mjs", "--check"], { encoding: "utf8" });
+  if (check.error) throw check.error;
+  assert.equal(check.status, 0, check.stderr);
+});
+
+test("Antigravity eager MCP names retain the canonical tool and request", () => {
+  assert.equal(card("mcp_keiyaku_tools_kanshi", {}, "board")?.verb, "kanshi");
+  assert.equal(card("mcp_keiyaku_tools_tell", { selector: "@worker", prompt: "Check it" }, null)?.prompt, "Check it");
+  assert.equal(card("mcp_keiyaku_tools_debt_add", { title: "New work" }, null)?.target, "New work");
 });
 
 test("provider inputs preserve structure and never turn unrelated tools into Keiyaku cards", () => {
