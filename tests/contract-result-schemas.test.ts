@@ -3,6 +3,7 @@ import test from "node:test";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { z } from "zod";
 import { Keis, Keiyaku, Repo } from "../src/index.js";
+import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 import { describeModelTools, modelJsonSchema, modelOutputSchemas, modelToolOutput, projectModelOutput, hasOutputSchema } from "../src/library/model-tools.js";
 import { contractNormalStatusSchema } from "../src/kanshi/report.js";
 import { bindNormalOutcomeSchema, verifyNormalOutcomeSchema } from "../src/library/contract-outcomes.js";
@@ -106,11 +107,17 @@ test("compact status and wait preserve readable operational details", () => {
     gateDetails: [{ gate: "verified", index: 1, requirement: "check", current: { kind: "stale", priorVerdict: "satisfied", reason: { kind: "snapshot-changed", previousSnapshot: hash, currentSnapshot: otherHash } } }],
     blockedBy: [{ contractId: "kei/other", state: "active" }], akumas: [{ id: "aku/worker/feeda111", aliases: ["@worker"] }],
   };
+  const at = "2026-10-30T00:00:00.000Z";
   const akuma = {
     kind: "akuma", id: "aku/worker/feeda111", life: "running", cwd: "/tmp", provider: "pi", model: "model",
     pending: [{ id: 7 }], awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
     activity: "building", activityId: 3, lastActivityAt: "now", outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
-    recent: [{ kind: "running", id: 2, text: "working" }, { kind: "done", id: 7, address: "turn/1", text: "done" }, { kind: "note", id: 9, text: "" }], warnings: ["warn"],
+    recent: [
+      compactTimelineItem({ kind: "tool", sequence: 2, turnSequence: 2, at, toolId: "t1", name: "bash", phase: "started", call: { kind: "run", command: "working" } }),
+      compactTimelineItem({ kind: "outcome", sequence: 7, turnSequence: 1, at, outcome: { kind: "answered", answer: "done" } }),
+      compactTimelineItem({ kind: "note", sequence: 9, turnSequence: 2, at, text: "" }),
+    ],
+    warnings: ["warn"],
   };
   for (const value of [contract, akuma]) assertPublishedOutput("status", value);
   const c = modelOutputSchemas.status.parse(projectModelOutput("status", contract));
@@ -137,12 +144,22 @@ test("compact status and wait preserve readable operational details", () => {
   assert.equal(a.answer, "done");
   assert.equal(a.pending, 1);
   assert.deepEqual(a.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
-  assert.deepEqual(a.recent, ["#2: ? working", "turn/1: ✓ done"]);
+  assert.deepEqual(a.recent, ["#2: ? $ working", "turn/1: ✓ done"]);
   for (const fact of ["provider: pi (model)", "activity: building", "activity id: 3", "last activity at: now", "outcome turn/1: done at then", "warning: warn"]) assert.ok(a.detail?.includes(fact), fact);
-  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [{ kind: "said", id: 3, text: "building" }] }));
+  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" })] }));
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity: "), false);
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity id:"), false);
-  const wait = { kind: "wait", elapsedMs: 10, members: [{ akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome, report: { report: "report/3", text: "working" }, events: [{ kind: "report", id: 3, address: "report/3", text: "working" }, { kind: "thought", id: 5, text: "step" }] }] };
+  const wait = {
+    kind: "wait", elapsedMs: 10,
+    members: [{
+      akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome,
+      report: { report: "report/3", text: "working" },
+      events: [
+        compactTimelineItem({ kind: "report", sequence: 3, bodySequence: 1, turnSequence: 2, at, text: "working" }),
+        compactTimelineItem({ kind: "thought", sequence: 5, turnSequence: 2, at, text: "step" }),
+      ],
+    }],
+  };
   assertPublishedOutput("wait", wait);
   const projected = modelOutputSchemas.wait.parse(projectModelOutput("wait", wait));
   assert.equal("elapsedMs" in projected, false);
@@ -152,7 +169,7 @@ test("compact status and wait preserve readable operational details", () => {
   assert.equal(member.report, "report/3: working");
   assert.deepEqual(member.recent, ["report/3: working", "#5: think  step"]);
   assert.equal(member.detail, "last turn/1 (done) at then");
-  const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [{ kind: "note", id: 1, text: "" }] }] }));
+  const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [compactTimelineItem({ kind: "note", sequence: 1, turnSequence: 1, at, text: "" })] }] }));
   const quietMember = quiet.members[0]!;
   assert.ok(quietMember.kind === "akuma");
   assert.equal("recent" in quietMember, false);
