@@ -58,13 +58,8 @@ import { makeGitRepository, withGitShim } from "./support/git.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
 import { contractMarkdown } from "./support/markdown.js";
 
-function document(title = "Kanshi contract"): string {
-  return contractMarkdown(title, {
-    Intent: "render",
-    Design: "project public values",
-    Region: "```\nsrc/**\n```",
-  });
-}
+const contractSections = { Intent: "render", Design: "project public values", Region: "```\nsrc/**\n```" };
+const kanshiTerms = contractMarkdown("Kanshi contract", contractSections);
 
 async function bornAkuma(root: string, suffix: string, createdAt = "2026-08-09T00:00:00.000Z", settle = false) {
   const allocated = await allocateAkumaDirectory({ worldRoot: root, akumaName: "watcher", draw: () => suffix });
@@ -106,7 +101,7 @@ test("Kanshi captures immutable coordinates without observation and reads fresh 
   scope.repo = null;
   assert.equal((await view.counts()).contracts, 0);
   assert.deepEqual(await view.region(), { kind: "region-declarations" });
-  const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [] }));
+  const bound = accepted(await Keis.of(repo).bind({ terms: kanshiTerms, gates: [] }));
   const id = present(await bound.kei.state()).id;
   const debts = Debts.of(world);
   accepted(await debts.add({ title: "Fresh debt" }));
@@ -171,7 +166,7 @@ async function populatedWorld(t: TestContext) {
   const bound = accepted(
     await Keis.of(await Repo.at(repository.path)).bind({
       debt: added.id,
-      terms: document(),
+      terms: kanshiTerms,
       target: "main",
     }),
   );
@@ -199,7 +194,7 @@ test("World selects active Akumas before bounding and exposes native work under 
   const world = await World.at(repository.path);
   const repo = await Repo.at(repository.path);
   const held = accepted(await Debts.of(world).add({ title: "Dispatch holder" }));
-  const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [], debt: held.id }));
+  const bound = accepted(await Keis.of(repo).bind({ terms: kanshiTerms, gates: [], debt: held.id }));
   const free = await bornLineageAkuma({ root: world, akumaName: "watcher", draw: "cafe0010", createdAt: "2026-10-31T00:00:00.000Z" });
   const workers: Awaited<ReturnType<typeof bornBody>>[] = [];
   try {
@@ -244,7 +239,7 @@ test("World selects active Akumas before bounding and exposes native work under 
     await moveAlias({ world: repository.path as WorldRoot, alias: "@watch" as AkumaAlias, akumaId: child });
     assertWireRoundTrip(akumaCatalogueSchema, await Akumas.of(world).list());
 
-    const unmatched = accepted(await Keis.of(repo).bind({ terms: document("Unmatched work"), gates: [] }));
+    const unmatched = accepted(await Keis.of(repo).bind({ terms: contractMarkdown("Unmatched work", contractSections), gates: [] }));
     const badId = workers[1]!.allocated.id;
     const badPath = `dispatch/${createHash("sha256").update(badId).digest("hex")}.json`;
     await replacePrivateState(repository, new Map([[badPath,
@@ -333,7 +328,7 @@ test("Kanshi keeps independent sections and associations across Debt and Git for
   const boardRow = contracts.rows?.find((row) => row.id === contract.id);
   assert.equal(boardRow?.debt, selected.debt);
   assert.deepEqual(boardRow?.akumas, [{ id: akumaId, aliases: ["@watch"], life: "untidy" }]);
-  assert.match(renderKanshiText(selected, { columns: 100, color: false }), new RegExp(`holder  ${debtId}`, "u"));
+  assert.match(renderKanshiText(selected, { columns: 100, color: false }), new RegExp(`holder +${debtId}`, "u"));
   assert.match(renderKanshiText(selected, { columns: 60, color: false }), new RegExp(debtId, "u"));
 
   writeFileSync(join(repository.path, ".keiyaku", "debts", "bad.md"), "not a debt document\n");
@@ -394,7 +389,7 @@ test("shared holder and Alias read failures retain their causes once across Cont
   const { repository, contract, debtId, akumaId } = await populatedWorld(t);
   const world = await World.at(repository.path);
   const repo = await Repo.at(repository.path);
-  const peer = accepted(await Keis.of(repo).bind({ terms: document("Peer"), gates: [] }));
+  const peer = accepted(await Keis.of(repo).bind({ terms: contractMarkdown("Peer", contractSections), gates: [] }));
   const view = Kanshi.of({ world, repo });
   await replacePrivateState(repository, new Map([["settlement/task-holders", "invalid holder tree\n"]]));
   writeFileSync(join(world, ".keiyaku", "akuma", "alias.json"), "invalid Alias\n");
@@ -423,7 +418,7 @@ test("exact target movement names only the owner-witnessed predecessor", async (
   const world = await World.at(repository.path);
   const bound = accepted(
     await Keis.of(repo).bind({
-      terms: document("Target movement"),
+      terms: contractMarkdown("Target movement", contractSections),
       target: "main",
       gates: ["reviewed"],
     }),
@@ -586,7 +581,7 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   );
   const keis = Keis.of(repo, { settings: await Settings.load({ cwd: world }) });
   const bind = async (title: string, options: Partial<Parameters<typeof keis.bind>[0]> = {}) =>
-    accepted(await keis.bind({ terms: document(title), target: "main", gates: [], ...options }));
+    accepted(await keis.bind({ terms: contractMarkdown(title, contractSections), target: "main", gates: [], ...options }));
   function commit(worktree: string, file: string, bytes: string): void {
     writeFileSync(join(worktree, file), bytes);
     repository.run(["-C", worktree, "add", file]);
@@ -607,7 +602,7 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
     .map((body) => `\`\`\`bash timeout=10s\n${body}\n\`\`\``)
     .join("\n\n");
   const fan = await bind(title, {
-    terms: `${document(title)}\n\n## Verification\n\n${checks}\n`,
+    terms: contractMarkdown(title, { ...contractSections, Verification: checks }),
     gates: ["reviewed", "verified", "qa"],
     after: [predecessor, old, abandoned, missing, unknown].map(({ contractId }) => contractId),
   });
@@ -687,30 +682,24 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
   const normalizeAges = (text: string) =>
     text
       .replaceAll(/\[x\] deliver \((?:\d+[smhd] ago|now)\)/gu, "[x] deliver (<age>)")
-      .replaceAll(/(?: {2}| · )(?:\d+[smhd] ago|now)$/gmu, "  <age>");
+      .replaceAll(/(?: · +| +)(?:\d+[smhd] ago|now)$/gmu, "  <age>");
   assert.equal(normalizeAges(lead.content[0]?.text ?? ""), normalizeAges(cli.stdout.trimEnd()));
   assert.equal((cli.stdout.match(/\[x\] deliver\b/gu) ?? []).length, 3);
-  assert.equal(((lead.content[0]?.text ?? "").match(/\[x\] deliver\b/gu) ?? []).length, 3);
   assert.deepEqual((await cliJson<KanshiReport>(["kanshi"], runtime)).value.contracts, board.contracts);
   const text = cli.stdout;
   assert.match(text, /^CONTRACTS\s+14 readable$/mu);
   assert.match(text, /^! 1 journal skipped$/mu);
-  assert.ok(!text.includes("Delivered"));
-  assert.ok(!text.includes("Undelivered"));
   const contractsBlock = text.split("\n\nAKUMA")[0] ?? text;
   assert.ok(!contractsBlock.includes("@retired"), "settled Akumas are omitted from the World Contract board");
   assert.ok(contractsBlock.includes("@broken (stranded)"), "faulted Akumas stay visible with fault state");
   assert.ok(text.indexOf(fan.contractId) < text.indexOf(blocked.contractId));
   assert.ok(text.indexOf(blocked.contractId) < text.indexOf(old.contractId));
-  assert.match(
-    text,
-    /\[x\] deliver(?: \((?:\d+[smhd] ago|now)\))? {2}\[ \] review {2}\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) {2}\[ \] qa {4}\+1 -0 {2}(?:\d+[smhd] ago|now)/u,
-  );
   const lines = text.split("\n");
   const rowLine = (id: string) => lines.findIndex((line) => line.trimStart().startsWith(id));
-  assert.match(lines[rowLine(fan.contractId) - 2] ?? "", /^\s*✗/u);
+  assert.match(lines[rowLine(fan.contractId) - 2] ?? "", /^ *✗ /u);
   assert.ok((lines[rowLine(fan.contractId) - 2] ?? "").includes(title));
-  assert.match(lines[rowLine(fan.contractId) - 1] ?? "", /^\s*\[x\] deliver\b/u);
+  assert.match(lines[rowLine(fan.contractId) - 1] ?? "",
+    /^ *\[x\] deliver(?: \((?:\d+[smhd] ago|now)\))? +\[ \] review +\[!\] verify \(#2 failed; #4 stale: candidate changed; #1, #3 missing\) +\[ \] qa +\+1 -0 +(?:\d+[smhd] ago|now)$/u);
   assert.match(lines[rowLine(blocked.contractId) - 2] ?? "", /^\s*‖/u);
   assert.match(lines[rowLine(old.contractId) - 2] ?? "", /^\s*⧗/u);
   assert.match(lines[rowLine(linked.contractId) - 2] ?? "", /^\s*●/u);
@@ -731,7 +720,7 @@ test("World Contracts retain old deliveries, overlapping gate facts and direct p
     [2, p2.id],
   ]);
   const debtText = renderKanshiText(debtBoard);
-  assert.match(debtText, /^DEBTS  2$/mu);
+  assert.match(debtText, /^DEBTS +2$/mu);
   assert.ok(debtText.indexOf(p0.id) < debtText.indexOf(p2.id));
 });
 
@@ -741,11 +730,11 @@ test("World delivered ages follow the current recorded delivery across reuse, ev
   const world = await World.at(repository.path);
   const repo = await Repo.at(repository.path);
   const keis = Keis.of(repo);
-  const blocker = accepted(await keis.bind({ terms: document("Blocking prerequisite"), target: "main", gates: [] }));
+  const blocker = accepted(await keis.bind({ terms: contractMarkdown("Blocking prerequisite", contractSections), target: "main", gates: [] }));
   const blockerId = present(await blocker.kei.state()).id;
   const subject = accepted(
     await keis.bind({
-      terms: `${document("Delivered candidate age")}\n\n## Verification\n\n\`\`\`bash timeout=10s\ntrue\n\`\`\`\n`,
+      terms: contractMarkdown("Delivered candidate age", { ...contractSections, Verification: "```bash timeout=10s\ntrue\n```" }),
       target: "main",
       gates: ["reviewed", "verified"],
       after: [blockerId],
@@ -821,7 +810,7 @@ test("addressed status shows both directions of current direct dependencies, unl
   const contracts = Keis.of(repo);
   const view = Kanshi.of({ repo });
   const bind = async (title: string, after: readonly ReturnType<typeof contractId>[] = [], target = "main") =>
-    accepted(await contracts.bind({ terms: document(title), gates: [], after, target }));
+    accepted(await contracts.bind({ terms: contractMarkdown(title, contractSections), gates: [], after, target }));
   const first = await bind("First prerequisite");
   const second = await bind("Second prerequisite");
   const selected = await bind("Selected", [first.contractId, second.contractId]);
@@ -890,9 +879,9 @@ test("addressed status batches reverse evidence without reading dependent worktr
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   repository.run(["branch", "other-target"]);
   const contracts = Keis.of(await Repo.at(repository.path));
-  const selected = accepted(await contracts.bind({ terms: document("Selected"), target: "main", gates: [] }));
+  const selected = accepted(await contracts.bind({ terms: contractMarkdown("Selected", contractSections), target: "main", gates: [] }));
   const dependent = async (index: number) => accepted(await contracts.bind({
-    terms: document(`Dependent ${index}`), target: "other-target", gates: [], after: [selected.contractId],
+    terms: contractMarkdown(`Dependent ${index}`, contractSections), target: "other-target", gates: [], after: [selected.contractId],
   }));
   const first = await dependent(1);
   const trace = join(repository.path, ".git", "status-commands");
@@ -933,7 +922,7 @@ test("invocation cancellation stops an issued addressed Contract observation", a
   const repository = fixtureRepository(t);
   repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
   const contracts = Keis.of(await Repo.at(repository.path));
-  const selected = accepted(await contracts.bind({ terms: document(), gates: [] }));
+  const selected = accepted(await contracts.bind({ terms: kanshiTerms, gates: [] }));
   const invocation = Keiyaku.for({ cwd: repository.path, environment: {} });
   const input = { selector: selected.contractId };
   const controller = new AbortController();

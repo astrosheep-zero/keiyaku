@@ -15,6 +15,15 @@ import { keiyakuToolTimelineTransformer } from "../plugins/paseo/plugin/client/t
 const nodeRequire = createRequire(import.meta.url);
 const PLUGIN_DIRECTORY = resolve("plugins/paseo/plugin");
 
+function completedTool(name: string, input: Record<string, unknown>, output: unknown) {
+  return { type: "tool_call" as const, callId: name, name, status: "completed" as const, error: null,
+    detail: { type: "unknown" as const, input, output } };
+}
+
+function completedCard(name: string, input: Record<string, unknown>, output: unknown) {
+  return buildKeiyakuToolCard(completedTool(name, input, output), "complete");
+}
+
 async function loadPaseoCompiler(): Promise<
   | Readonly<{
       compilePlugin(entries: { client: string | null; server: string | null }): Promise<{
@@ -409,24 +418,6 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.equal(exactHistoryCard?.title, "history #3");
   assert.equal(exactHistoryCard?.summary, null);
 
-  const plainTell = buildKeiyakuToolCard(
-    {
-      type: "tool_call",
-      callId: "p-1e",
-      name: "keiyaku_tools.tell",
-      status: "completed",
-      error: null,
-      detail: {
-        type: "unknown",
-        input: { selector: "@clean-k", prompt: "Re-run verify now." },
-        output: "✓ told aku/elite/0449fc1d (@clean-k)",
-      },
-    },
-    "complete",
-  );
-  assert.ok(plainTell?.badges.some((b) => b.label === "told" && b.tone === "success"));
-  assert.equal(plainTell?.summary, "Re-run verify now.");
-
   const plainAmend = buildKeiyakuToolCard(
     {
       type: "tool_call",
@@ -553,232 +544,136 @@ test("cards retain warnings beside placement and label omitted evidence", () => 
   assert.match(card?.body ?? "", /truncated/u);
 });
 
-test("Paseo compiler bundles both client and server entries of keiyaku-paseo cleanly", async (t) => {
+test("plain wait keeps completed Markdown and running activity in separate member rows", () => {
+  const card = completedCard("keiyaku_tools.wait", {
+    completion: "any", duration: "2m", selectors: ["@reviewer", "@worker"],
+  }, [
+    "⧗ 1 done · 1 running after 110s",
+    "✓ aku/reviewer/801122da (@reviewer)  done turn/4519",
+    "  **Satisfied.** Merged to `main`.",
+    "⧗ aku/worker/3af4bd5b (@worker)  running turn/3",
+    "? run (bash) 366",
+    "  $ keiyaku verify kei/demo",
+  ].join("\n"));
+  assert.ok(card);
+  assert.equal(card.rows.length, 2);
+  const [done, running] = card.rows;
+  assert.equal(done?.label, "@reviewer");
+  assert.equal(done?.id, "aku/reviewer/801122da");
+  assert.equal(done?.markdown, "**Satisfied.** Merged to `main`.");
+  assert.equal(running?.label, "@worker");
+  assert.deepEqual(running?.activity, ["? run (bash) 366 · $ keiyaku verify kei/demo"]);
+  assert.equal(card.body, null);
+});
+
+test("structured v4 wait uses the member's copyable identity, turn and report", () => {
+  const card = completedCard("keiyaku_wait", { selectors: ["@worker"] }, { structuredContent: {
+    kind: "wait",
+    members: [{ akuma: "aku/worker/1234abcd", alias: "@worker", state: "done", turn: "turn/4",
+      report: { report: "report/1", text: "Finished **all** checks." } }],
+  } });
+  assert.ok(card);
+  assert.equal(card.copyId, "aku/worker/1234abcd");
+  assert.equal(card.rows[0]?.label, "@worker");
+  assert.equal(card.rows[0]?.state, "done · turn/4");
+  assert.equal(card.rows[0]?.markdown, "Finished **all** checks.");
+  assert.equal(card.body, null);
+});
+
+test("plain tell separates the admission receipt from the full prompt and its compact summary", () => {
+  const prompt = "`live-a100` is online.\n\n1. **Run burst**";
+  const receipt = "✓ told aku/legend/ef12df95 (@scout)";
+  const card = completedCard("keiyaku_tools.tell", { selector: "@scout", prompt }, receipt);
+  assert.ok(card);
+  assert.equal(card.copyId, "aku/legend/ef12df95");
+  assert.ok(card.badges.some(b => b.label === "told" && b.tone === "success"));
+  assert.equal(card.summary, "`live-a100` is online. 1. **Run burst**");
+  assert.equal(card.prompt, prompt);
+  assert.equal(card.body, receipt);
+});
+
+const observedTell = completedTool("keiyaku_tools.tell", { selector: "@scout", prompt: "Summarize", wait: "2m" },
+  "✓ told aku/worker/abcd1234 (@scout) · turn/4\n  done\n  **All green.**\n  - checked 2 files");
+
+test("plain tell with wait extracts the answer without receipt or output indentation", () => {
+  const card = buildKeiyakuToolCard(observedTell, "complete");
+  assert.equal(card?.bodyKind, "answer");
+  assert.equal(card.body, "**All green.**\n- checked 2 files");
+});
+
+test("plain bind retains its short receipt separately from the authored terms", () => {
+  const terms = "# Fix bug\n\nDetails";
+  const receipt = "✓ bound kei/fix/1234 -> main";
+  const card = completedCard("keiyaku_bind", { terms }, receipt);
+  assert.equal(card?.prompt, terms);
+  assert.equal(card.body, receipt);
+  assert.equal(card.bodyKind, "receipt");
+});
+
+test("structured Contract status preserves an accepted state alongside its warning", () => {
+  const card = completedCard("keiyaku_status", { selector: "kei/demo" }, { structuredContent: {
+    kind: "contract", id: "kei/demo", phase: "accepted", detail: "warning: checkout retained: edits",
+  } });
+  assert.ok(card?.badges.some(b => b.label === "accepted"));
+  assert.match(card?.summary ?? "", /checkout retained: edits/u);
+});
+
+test("Paseo bundles both entries and registers a renderable timeline contribution", async (t) => {
   const compiler = await loadPaseoCompiler();
-  if (compiler === undefined) {
-    t.skip("@getpaseo/server plugin compiler is not installed in this environment");
-    return;
-  }
+  if (compiler === undefined) return t.skip("@getpaseo/server plugin compiler is not installed in this environment");
   const { clientBundle, serverBundle } = await compiler.compilePlugin({
     client: join(PLUGIN_DIRECTORY, "index.client.tsx"),
     server: join(PLUGIN_DIRECTORY, "index.server.ts"),
   });
-  assert.equal(typeof clientBundle, "string");
-  assert.equal(typeof serverBundle, "string");
-  assert.ok(clientBundle!.includes("keiyaku-tool"));
-  assert.ok(serverBundle!.length > 0);
+  assert.ok(typeof clientBundle === "string" && clientBundle.includes("keiyaku-tool"));
+  assert.ok(typeof serverBundle === "string" && serverBundle.length > 0);
 
-  const evaluateGlobal = (globalThis as unknown as { eval(code: string): unknown }).eval;
-  const factory = evaluateGlobal(clientBundle!) as (require: (name: string) => unknown) => {
+  const factory = globalThis.eval(clientBundle) as (require: (name: string) => unknown) => {
     default: (client: unknown) => () => void;
   };
   const zod = await import("zod");
   const mod = factory((name) => {
     if (name === "zod") return zod;
     if (name === "@getpaseo/plugin") return { defineRpc: (def: unknown) => def };
-    if (name === "@getpaseo/plugin/client") {
-      return {
-        useAgent: () => null,
-        useRpc: () => async () => ({ present: false, contracts: 0, runningAkumas: 0, debts: 0 }),
-        useWorkspace: () => null,
-        useWorkspaceLayout: () => ({ open() {} }),
-      };
-    }
-    if (name === "react") {
-      return {
-        useCallback: (fn: unknown) => fn,
-        useEffect: () => {},
-        useMemo: (fn: () => unknown) => fn(),
-        useRef: (initial: unknown) => ({ current: initial }),
-        useState: (initial: unknown) => [initial, () => {}],
-      };
-    }
+    if (name === "@getpaseo/plugin/client") return {};
+    if (name === "react") return {
+      useMemo: (fn: () => unknown) => fn(),
+      useState: (initial: unknown) => [initial, () => {}],
+    };
     if (name === "react/jsx-runtime") {
-      const expand = new Set([
-        "KanshiBoardView",
-        "SectionHeader",
-        "ContractRowView",
-        "AkumaRowView",
-        "DebtRowView",
-        "DrawerRow",
-        "GatePill",
-        "NeedsPill",
-        "PriorityBadge",
-        "CopyableId",
-        "StatusMark",
-      ]);
-      const jsx = (type: unknown, props: { children?: unknown; header?: unknown; text?: unknown; expanded?: boolean }) =>
-        typeof type === "function" && expand.has(type.name)
-          ? (type as (value: unknown) => unknown)(props)
-          : props.expanded === true && props.header !== undefined
-            ? [props.header, props.children]
-            : (props.header ?? props.children ?? props.text);
+      const jsx = (_type: unknown, { children, header, text, expanded }: {
+        children?: unknown; header?: unknown; text?: unknown; expanded?: boolean;
+      }) => header === undefined ? (children ?? text) : expanded ? [header, children] : header;
       return { jsx, jsxs: jsx, Fragment: Symbol("Fragment") };
     }
     if (name === "react-native") return { View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView" };
-    if (name === "@getpaseo/plugin/client/ui") {
-      return {
-        ComposerPill: "ComposerPill",
-        Icon: "Icon",
-        Markdown: "Markdown",
-        ScrollView: "ScrollView",
-        copyText: async () => {},
-        useToast: () => ({ show() {}, error() {} }),
-      };
-    }
+    if (name === "@getpaseo/plugin/client/ui") return { ComposerPill: "ComposerPill", Icon: "Icon", ScrollView: "ScrollView" };
     throw new Error(`Unexpected client runtime require: ${name}`);
   });
-  const transformers: unknown[] = [];
-  const renderers: unknown[] = [];
-  const pills: unknown[] = [];
-  const panels: unknown[] = [];
-  const commands: unknown[] = [];
-  let removed = 0;
+  const added: string[] = [], removed: string[] = [];
+  const register = (kind: string) => { added.push(kind); return () => { removed.push(kind); }; };
+  const transformers: (typeof keiyakuToolTimelineTransformer)[] = [];
+  const renderers: { Component(props: unknown): unknown }[] = [];
   const cleanup = mod.default({
-    addTimelineTransformer(contribution: unknown) {
+    addTimelineTransformer(contribution: typeof keiyakuToolTimelineTransformer) {
       transformers.push(contribution);
-      return () => { removed += 1; };
+      return register("transformer");
     },
-    addTimelineRenderer(contribution: unknown) {
+    addTimelineRenderer(contribution: (typeof renderers)[number]) {
       renderers.push(contribution);
-      return () => { removed += 1; };
+      return register("renderer");
     },
-    addComposerPillItem(contribution: unknown) {
-      pills.push(contribution);
-      return () => { removed += 1; };
-    },
-    addWorkspacePanel(contribution: unknown) {
-      panels.push(contribution);
-      return () => { removed += 1; };
-    },
-    addCommandCenterItem(contribution: unknown) {
-      commands.push(contribution);
-      return () => { removed += 1; };
-    },
+    addComposerPillItem: () => register("pill"),
+    addWorkspacePanel: () => register("panel"),
+    addCommandCenterItem: () => register("command"),
   });
-  assert.equal(transformers.length, 1);
-  assert.equal(renderers.length, 1);
-  assert.equal(pills.length, 1);
-  assert.equal(panels.length, 1);
-  assert.equal(commands.length, 1);
-  const data = buildKeiyakuToolCard({
-    type: "tool_call", callId: "card", name: "keiyaku_status", status: "completed", error: null,
-    detail: { type: "unknown", input: { selector: "kei/demo" }, output: { structuredContent: {
-      kind: "contract", id: "kei/demo", phase: "accepted", detail: "warning: checkout retained: edits",
-    } } },
-  }, "complete");
-  const renderer = renderers[0] as { Component(props: unknown): unknown };
-  const header = renderer.Component({ item: { data }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: true } });
-  assert.match(JSON.stringify(header), /accepted.*checkout retained: edits/u);
-  const kanshiCard = buildKeiyakuToolCard({
-    type: "tool_call", callId: "board", name: "keiyaku_kanshi", status: "completed", error: null,
-    detail: { type: "unknown", input: {}, output: "CONTRACTS  1\n  ●  Demo\n     kei/demo" },
-  }, "complete");
-  const expandedKanshi = JSON.stringify(renderer.Component({
-    item: { data: kanshiCard }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: false }, defaultExpanded: true,
-  }));
-  assert.match(expandedKanshi, /CONTRACTS  1.*kei\/demo/u);
-  const plainTellData = buildKeiyakuToolCard({
-    type: "tool_call", callId: "tell-plain", name: "keiyaku_tools.tell", status: "completed", error: null,
-    detail: {
-      type: "unknown",
-      input: { selector: "aku/legend/ef12df95", prompt: "`live-a100` is online.\n\n1. **Run burst**" },
-      output: "✓ told aku/legend/ef12df95",
-    },
-  }, "complete");
-  assert.ok(plainTellData?.badges.some((b) => b.label === "told" && b.tone === "success"));
-  assert.equal(plainTellData?.summary, "`live-a100` is online. 1. **Run burst**");
-  const expandedTell = JSON.stringify(renderer.Component({
-    item: { data: plainTellData }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: true }, defaultExpanded: true,
-  }));
-  assert.match(expandedTell, /Prompt.*live-a100.*✓ told aku\/legend\/ef12df95/u);
-  assert.doesNotMatch(expandedTell, /"Receipt"/u);
-
-  const plainWaitData = buildKeiyakuToolCard({
-    type: "tool_call", callId: "wait-plain", name: "keiyaku_tools.wait", status: "completed", error: null,
-    detail: {
-      type: "unknown",
-      input: { completion: "any", duration: "2m", selectors: ["@legend-review-h", "@clean-n2"] },
-      output: [
-        "⧗ 1 done · 1 running after 110s",
-        "✓ aku/legend/801122da (@legend-review-h)  done turn/4519",
-        "  **CLEAN-N1 — SATISFIED.** Merged to `main`.",
-        "⧗ aku/elite/3af4bd5b (@clean-n2)  running turn/3",
-        "? run (bash) 366",
-        "  $ keiyaku verify kei/clean-n2",
-      ].join("\n"),
-    },
-  }, "complete");
-  assert.equal(plainWaitData?.rows.length, 2);
-  assert.equal(plainWaitData?.rows[0]?.label, "@legend-review-h");
-  assert.equal(plainWaitData?.rows[0]?.id, "aku/legend/801122da");
-  assert.match(plainWaitData?.rows[0]?.markdown ?? "", /\*\*CLEAN-N1 — SATISFIED\.\*\*/u);
-  assert.equal(plainWaitData?.rows[1]?.label, "@clean-n2");
-  assert.deepEqual(plainWaitData?.rows[1]?.activity, ["? run (bash) 366 · $ keiyaku verify kei/clean-n2"]);
-  assert.equal(plainWaitData?.body, null);
-  const expandedWait = JSON.stringify(renderer.Component({
-    item: { data: plainWaitData }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: false }, defaultExpanded: true,
-  }));
-  assert.match(expandedWait, /@legend-review-h.*CLEAN-N1.*@clean-n2.*keiyaku verify kei\/clean-n2/u);
-  assert.doesNotMatch(expandedWait, /"Receipt"/u);
-
-  const structuredWaitV4 = buildKeiyakuToolCard({
-    type: "tool_call", callId: "wait-v4", name: "keiyaku_wait", status: "completed", error: null,
-    detail: {
-      type: "unknown",
-      input: { selectors: ["@worker"] },
-      output: {
-        structuredContent: {
-          kind: "wait",
-          members: [
-            { akuma: "aku/worker/1234abcd", alias: "@worker", state: "done", turn: "turn/4", report: { report: "report/1", text: "Finished **all** checks." } },
-          ],
-        },
-      },
-    },
-  }, "complete");
-  assert.equal(structuredWaitV4?.copyId, "aku/worker/1234abcd");
-  assert.equal(structuredWaitV4?.rows[0]?.label, "@worker");
-  assert.equal(structuredWaitV4?.rows[0]?.state, "done · turn/4");
-  assert.equal(structuredWaitV4?.rows[0]?.markdown, "Finished **all** checks.");
-  assert.equal(structuredWaitV4?.body, null);
-
-  const tellWaitPlain = buildKeiyakuToolCard({
-    type: "tool_call", callId: "tell-wait-plain", name: "keiyaku_tools.tell", status: "completed", error: null,
-    detail: {
-      type: "unknown",
-      input: { selector: "@scout", prompt: "Summarize", wait: "2m" },
-      output: "✓ told aku/worker/abcd1234 (@scout) · turn/4\n  done\n  **All green.**\n  - checked 2 files",
-    },
-  }, "complete");
-  assert.equal(tellWaitPlain?.bodyKind, "answer");
-  assert.equal(tellWaitPlain?.body, "**All green.**\n- checked 2 files");
-  const expandedTellWait = JSON.stringify(renderer.Component({
-    item: { data: tellWaitPlain }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: false }, defaultExpanded: true,
-  }));
-  assert.match(expandedTellWait, /"Answer".*\*\*All green\.\*\*/u);
-  assert.doesNotMatch(expandedTellWait, /"Receipt"/u);
-
-  const bindShort = buildKeiyakuToolCard({
-    type: "tool_call", callId: "bind-short", name: "keiyaku_bind", status: "completed", error: null,
-    detail: {
-      type: "unknown",
-      input: { terms: "# Fix bug\n\nDetails" },
-      output: "✓ bound kei/fix/1234 -> main",
-    },
-  }, "complete");
-  const expandedBind = JSON.stringify(renderer.Component({
-    item: { data: bindShort }, theme: { colors: { background: "#fff" } },
-    layout: { platform: "web", compact: false }, defaultExpanded: true,
-  }));
-  assert.match(expandedBind, /✓ bound kei\/fix\/1234 -> main/u);
-  assert.doesNotMatch(expandedBind, /"Receipt"/u);
-
+  assert.deepEqual(added.sort(), ["command", "panel", "pill", "renderer", "transformer"]);
+  const item = transformers[0]?.transform({ item: observedTell, phase: "complete" })?.items[0];
+  assert.ok(item);
+  const expanded = renderers[0]!.Component({
+    item, theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: false }, defaultExpanded: true,
+  });
+  assert.match(JSON.stringify(expanded), /"Prompt".*Summarize.*"Answer".*\*\*All green\.\*\*/u);
   cleanup();
-  assert.equal(removed, 5);
+  assert.deepEqual(removed.sort(), added);
 });

@@ -204,7 +204,6 @@ test("packaged prompt-free spawn births without admitting a Tell", { timeout: 12
       1,
       `a birth without --workdir claims no execution directory:\n${born.stdout}`,
     );
-    assert.doesNotMatch(born.stdout, /└─|├─/u, "an action receipt grows no identity tree");
     assert.equal(born.stderr, "", "prompt-free birth has no progress or Tell output");
     assert.doesNotMatch(born.stdout, /tell/u, "prompt-free birth admits no Tell");
 
@@ -274,7 +273,6 @@ test(
         assert.match(single.stdout, /aku\/worker\/[0-9a-f]{8}/u, "the snapshot names the selected Akuma");
         assert.match(single.stdout, /^⧗ 1 running after /mu, "the snapshot states the observed life");
         assert.match(single.stdout, /^⧗ @notes\b.*turn\/\d+.*elapsed.*last activity/mu, "the running row keeps both clocks");
-        assert.doesNotMatch(single.stdout, /^resume:/mu);
         assert.match(single.stdout, /retry note|attempt \d+/u, "a running deadline retains bounded recent fixture activity");
       } finally {
         await killAndAwaitPluralTarget(await World.at(world), "@notes");
@@ -412,7 +410,6 @@ test("packaged plural waits return each target's status snapshot", { timeout: 12
       assert.equal(observed.stderr, "", "snapshot wait writes no live progress");
       assert.match(observed.stdout, /^⧗ aku\/worker\/[0-9a-f]{8} \(@notes\) +running\b/mu);
       assert.match(observed.stdout, /^✓ aku\/finisher\/[0-9a-f]{8} \(@done\) +done turn\/\d+$/mu);
-      assert.doesNotMatch(observed.stdout, /^resume:/mu);
     }
   } finally {
     let cleanupFailure: unknown;

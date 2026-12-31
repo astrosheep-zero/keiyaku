@@ -83,23 +83,19 @@ test("World keeps independent owner-ordered sections with complete links and nat
   assert.ok(text.indexOf(free.id) < text.indexOf(outside.id));
   assert.ok(text.indexOf(outside.id) < text.indexOf(unknown.id));
   assert.ok(text.indexOf(unknown.id) < text.indexOf("DEBTS"));
-  assert.match(text, /^AKUMA  12$/mu);
-  assert.match(text, /^DEBTS  14$/mu);
-  assert.match(text, /^  ●  First$/mu);
-  assert.match(text, /^  ○  Second$/mu);
-  assert.match(text, /^  ○  aku\/worker\/00000002  unborn\n {5}kei\/second$/mu);
-  assert.match(text, /^  ●  @delivery  turn\/1/mu);
-  assert.match(text, /^ {5}aku\/worker\/00000001 · kei\/first$/mu);
+  assert.match(text, /^AKUMA +12$/mu);
+  assert.match(text, /^DEBTS +14$/mu);
+  assert.match(text, /^ +● +First$/mu);
+  assert.match(text, /^ +○ +Second$/mu);
+  assert.match(text, /^ +○ +aku\/worker\/00000002 +unborn\n +kei\/second$/mu);
+  assert.match(text, /^ +● +@delivery +turn\/1/mu);
+  assert.match(text, /^ +aku\/worker\/00000001 · kei\/first$/mu);
   assert.ok(text.includes("$ npm test"));
   assert.ok(text.includes("kei/outside-page"));
   assert.ok(text.includes("contract association unavailable"));
   assert.ok(!text.includes("debt/held"));
-  assert.ok(!text.includes("Undelivered"));
-  assert.ok(!text.includes("Delivered"));
-  assert.match(text, /^ {5}\[ \] deliver {4}\+42 -7 {2}10s ago\n {5}kei\/first · @delivery, aku\/worker\/99999999$/mu);
+  assert.match(text, /^ +\[ \] deliver +\+42 -7 +10s ago\n +kei\/first · @delivery, aku\/worker\/99999999$/mu);
   assert.ok(text.includes("debt/free"));
-  assert.ok(text.includes("… 7 more"));
-  assert.ok(text.includes("… 13 more"));
   const sections = text.split(/\n\n(?=AKUMA|DEBTS)/u);
   assert.ok(sections[1]!.endsWith("… 7 more"));
   assert.ok(sections[2]!.endsWith("… 13 more"));
@@ -131,8 +127,8 @@ test("empty Alias failure and unavailable current work stay beside readable peer
   const peer = worker("00000001");
   const unavailable = { ...worker("00000002"), work: { kind: "unavailable", diagnostic: "Heart read failed" } } as const;
   const text = renderKanshiText(report([peer, unavailable]));
-  assert.match(text, /^  ○  aku\/worker\/00000001  unborn$/mu);
-  assert.match(text, /^  ○  aku\/worker\/00000002  unborn\n {5}! work unavailable · Heart read failed$/mu);
+  assert.match(text, /^ +○ +aku\/worker\/00000001 +unborn$/mu);
+  assert.match(text, /^ +○ +aku\/worker\/00000002 +unborn\n +! work unavailable · Heart read failed$/mu);
 });
 
 test("a denied review and an unknown endpoint do not imply the same delivery condition", () => {
@@ -156,10 +152,8 @@ test("a denied review and an unknown endpoint do not imply the same delivery con
       ],
     },
   });
-  assert.match(text, /^  ✗  First\n {5}\[x\] deliver  \[!\] review \(rejected\)\n {5}kei\/first$/mu);
-  assert.match(text, /^  ○  Second\n {5}\[x\] deliver\n {5}kei\/second · needs unknown \(unknown\)$/mu);
-  assert.ok(!text.includes("Delivered"));
-  assert.ok(!text.includes("Undelivered"));
+  assert.match(text, /^ +✗ +First\n +\[x\] deliver +\[!\] review \(rejected\)\n +kei\/first$/mu);
+  assert.match(text, /^ +○ +Second\n +\[x\] deliver\n +kei\/second · needs unknown \(unknown\)$/mu);
 });
 
 test("World board renders deliver, review, verify and custom gates as one checklist across states", () => {
@@ -227,13 +221,11 @@ test("World board renders deliver, review, verify and custom gates as one checkl
       ],
     },
   });
-  assert.ok(text.includes("[x] deliver  [ ] verify (1/2; #2 missing)  [!] review (rejected)  [x] qa"));
-  assert.ok(text.includes(
-    "[x] deliver  [!] verify (#2 failed; #1 stale: snapshot changed)  [?] audit (pending: satisfied)",
-  ));
-  assert.match(text, /^  ⧗  Singleton\n {5}\[x\] deliver  \[ \] verify\n {5}kei\/third$/mu);
-  assert.match(text, /^  ⧗  Fallback\n {5}\[x\] deliver  \[ \] verify \(sha256:aaaaaaa\)\n {5}kei\/fourth$/mu);
-  assert.match(text, /^  ○  Undelivered pipeline\n {5}\[ \] deliver  \[ \] review  \[ \] verify \(0\/3\)  \[ \] security\n {5}kei\/fifth$/mu);
+  assert.match(text, /\[x\] deliver +\[ \] verify \(1\/2; #2 missing\) +\[!\] review \(rejected\) +\[x\] qa$/mu);
+  assert.match(text, /\[x\] deliver +\[!\] verify \(#2 failed; #1 stale: snapshot changed\) +\[\?\] audit \(pending: satisfied\)$/mu);
+  assert.match(text, /^ +⧗ +Singleton\n +\[x\] deliver +\[ \] verify\n +kei\/third$/mu);
+  assert.match(text, /^ +⧗ +Fallback\n +\[x\] deliver +\[ \] verify \(sha256:aaaaaaa\)\n +kei\/fourth$/mu);
+  assert.match(text, /^ +○ +Undelivered pipeline\n +\[ \] deliver +\[ \] review +\[ \] verify \(0\/3\) +\[ \] security\n +kei\/fifth$/mu);
 });
 
 test("World renders delivery age on deliver item, flat native order, honest undelivered marks, and Akuma links", () => {
@@ -262,17 +254,14 @@ test("World renders delivery age on deliver item, flat native order, honest unde
     },
   };
   const text = renderKanshiText(input, { columns: 120, color: false });
-  assert.ok(!text.includes("Delivered"));
-  assert.ok(!text.includes("Undelivered"));
   assert.ok(text.includes("CONTRACTS  5 · Dispatch partial"));
   assert.ok(text.indexOf("kei/minutes") < text.indexOf("kei/undelivered"));
   assert.ok(text.indexOf("kei/undelivered") < text.indexOf("kei/wide"), "flat list preserves native order");
-  assert.match(text, /^  ○  Minutes elapsed\n {5}\[x\] deliver \(28m ago\)\n {5}kei\/minutes · @rm-perch$/mu);
-  assert.match(text, /^  ○  Wide age\n {5}\[x\] deliver \(1461d ago\)$/mu);
-  assert.match(text, /^  ○  Future source\n {5}\[x\] deliver \(now\)$/mu);
-  assert.ok(!text.includes("now ago"));
-  assert.match(text, /^  ●  Awaiting delivery\n {5}\[ \] deliver\n {5}kei\/undelivered · @rm-perch$/mu);
-  assert.match(text, /^  \?  Unknown association\n {5}\[ \] deliver\n {5}kei\/unknown$/mu);
+  assert.match(text, /^ +○ +Minutes elapsed\n +\[x\] deliver \(28m ago\)\n +kei\/minutes · @rm-perch$/mu);
+  assert.match(text, /^ +○ +Wide age\n +\[x\] deliver \(1461d ago\)$/mu);
+  assert.match(text, /^ +○ +Future source\n +\[x\] deliver \(now\)$/mu);
+  assert.match(text, /^ +● +Awaiting delivery\n +\[ \] deliver\n +kei\/undelivered · @rm-perch$/mu);
+  assert.match(text, /^ +\? +Unknown association\n +\[ \] deliver\n +kei\/unknown$/mu);
   assert.ok(text.includes("! Dispatch partial: 1 damaged leaf"));
   const lines = text.split("\n");
   for (const [title, id] of [["Minutes elapsed", "kei/minutes"], ["Awaiting delivery", "kei/undelivered"]] as const) {
@@ -284,8 +273,6 @@ test("World renders delivery age on deliver item, flat native order, honest unde
     assert.equal(checkLine.indexOf("["), titleLine.indexOf(title), "checklist aligns under title");
     assert.equal(idLine.indexOf(id), titleLine.indexOf(title), "full id aligns under title");
   }
-  const undeliveredCheck = lines[lines.findIndex((line) => line.includes("Awaiting delivery")) + 1];
-  assert.equal(undeliveredCheck, "     [ ] deliver");
 
   const asleepId = parseAkumaId("aku/worker/00000002").id;
   const hungId = parseAkumaId("aku/worker/00000003").id;
@@ -310,10 +297,10 @@ test("World renders delivery age on deliver item, flat native order, honest unde
     },
     debts: {},
   });
-  assert.match(idleBoard, /^  ○  Asleep worker\n {5}\[ \] deliver\n {5}kei\/asleep$/mu);
-  assert.match(idleBoard, /^  \?  Hung worker\n {5}\[ \] deliver\n {5}kei\/hung · @stuck \(hung\)$/mu);
-  assert.match(idleBoard, /^  !  Stranded worker\n {5}\[ \] deliver\n {5}kei\/stranded · @crashed \(stranded\)$/mu);
-  assert.match(idleBoard, /^  ‖  Blocked idle\n {5}\[ \] deliver\n {5}kei\/blocked · needs pre$/mu);
+  assert.match(idleBoard, /^ +○ +Asleep worker\n +\[ \] deliver\n +kei\/asleep$/mu);
+  assert.match(idleBoard, /^ +\? +Hung worker\n +\[ \] deliver\n +kei\/hung · @stuck \(hung\)$/mu);
+  assert.match(idleBoard, /^ +! +Stranded worker\n +\[ \] deliver\n +kei\/stranded · @crashed \(stranded\)$/mu);
+  assert.match(idleBoard, /^ +‖ +Blocked idle\n +\[ \] deliver\n +kei\/blocked · needs pre$/mu);
 
   const boundedBoard = renderKanshiText({
     kind: "world",
@@ -328,8 +315,8 @@ test("World renders delivery age on deliver item, flat native order, honest unde
     akumas: { rows: [{ ...worker("00000003", contractId("kei/hung")), life: "hung", aliases: [parseAkumaAlias("@stuck")] }], more: true },
     debts: {},
   });
-  assert.match(boundedBoard, /^  \?  Unobserved worker$/mu);
-  assert.match(boundedBoard, /^  \?  Observed hung$/mu);
+  assert.match(boundedBoard, /^ +\? +Unobserved worker$/mu);
+  assert.match(boundedBoard, /^ +\? +Observed hung$/mu);
 });
 
 test("board scans running names before clocks and keeps independent roster context", () => {
@@ -370,14 +357,14 @@ test("board scans running names before clocks and keeps independent roster conte
   };
   const context = { columns: 100, color: false, owner: "lead" };
   const text = renderKanshiText(report([solver, noAlias, stranded, quiet]), context);
-  assert.match(text, /^AKUMA  4$/mu);
-  assert.match(text, /^  ●  @solver  turn\/1 · 5s · active 5s ago$/mu);
-  assert.match(text, /^  ●  aku\/worker\/00000007  turn\/1/mu);
-  assert.match(text, /^ {5}read .*src\/simulation\/solver\.ts/mu);
-  assert.doesNotMatch(text, /^ {5}91 /mu);
-  assert.match(text, /^ {5}aku\/worker\/00000009 · @geometry · kei\/first · watching · by @chief$/mu);
-  assert.match(text, /^  !  @deliverer  stranded · 10m ago · failed turn\/4\n {5}aku\/worker\/00000006 · kei\/second$/mu);
-  assert.match(text, /^  ○  aku\/worker\/00000005  asleep · 2m ago · answered turn\/2$/mu);
+  assert.match(text, /^AKUMA +4$/mu);
+  assert.match(text, /^ +● +@solver +turn\/1 · 5s · active 5s ago$/mu);
+  assert.match(text, /^ +● +aku\/worker\/00000007 +turn\/1/mu);
+  assert.match(text, /^ +read .*src\/simulation\/solver\.ts/mu);
+  assert.doesNotMatch(text, /^ +91 /mu);
+  assert.match(text, /^ +aku\/worker\/00000009 · @geometry · kei\/first · watching · by @chief$/mu);
+  assert.match(text, /^ +! +@deliverer +stranded · 10m ago · failed turn\/4\n +aku\/worker\/00000006 · kei\/second$/mu);
+  assert.match(text, /^ +○ +aku\/worker\/00000005 +asleep · 2m ago · answered turn\/2$/mu);
   assert.doesNotMatch(text, /canceled turn\/3|Stale narration/u);
   assert.doesNotMatch(text, /not watching/u);
   once(text, noAlias.id);

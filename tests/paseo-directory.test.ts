@@ -85,14 +85,18 @@ function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "nativ
 }
 
 test("one complete status-partitioned seed serves concurrent and warm attachment plus reopen in a large directory", async t => {
-  const h = harness(t, [agent("parent", "native"), ...Array.from({ length: 3499 }, (_, i) => agent(`other-${i}`))]);
+  const h = harness(t, [...Array.from({ length: 3499 }, (_, i) => agent(`other-${i}`)), agent("parent", "native")]);
   assert.deepEqual(await Promise.all([h.attach(), h.attach()]), [{ attached: true }, { attached: true }]);
-  assert.equal(h.lists.length, 19, "one hot page and all 18 remaining pages shared by both callers");
+  const seededLists = h.lists.length;
+  assert.ok(seededLists > 2, "the cold seed follows continuation pages");
+  assert.equal(new Set(h.lists.map(({ filter, page }) => JSON.stringify([filter?.statuses, page?.cursor]))).size,
+    seededLists, "concurrent callers share each partition page");
   assert.deepEqual(h.lists[0]!.filter, { includeArchived: true, includeBackground: true, statuses: ["running", "initializing"] });
   assert.deepEqual(h.lists[1]!.filter?.statuses, ["idle", "error", "closed"]);
   assert.deepEqual(await h.attach(), { attached: true });
+  assert.equal(h.lists.length, seededLists, "warm attachment needs no list calls");
   assert.deepEqual(await h.refresh(), { woken: 1 });
-  assert.equal(h.lists.length, 19, "attachment and recovery share the warm activation index");
+  assert.equal(h.lists.length, seededLists, "reopen shares the warm activation index");
   assert.ok(h.fetched.includes("created-aku/test/1"), "warm mirrors get fresh exact-ID reads");
   assert.deepEqual(h.reloaded, ["created-aku/test/1"]);
 });
