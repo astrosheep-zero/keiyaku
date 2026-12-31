@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createEventBus, type CreateAgentSessionOptions, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createPiProvider, type PiSdk } from "../src/akuma/providers/pi/index.js";
 import { registerKeiyakuTools } from "../src/pi/index.js";
+import { Keiyaku, type KeiyakuFor } from "../src/library/keiyaku.js";
 import { restoreEnvironmentValues, temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -123,6 +124,27 @@ test("Pi Bash preserves native session identity and the current execution coordi
     else process.env[PI_SESSION_VARIABLE] = previousSession;
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("registered Pi tools capture live execution on each invocation", async (t) => {
+  const cwd = temporaryDirectory(t, "keiyaku-pi-execution-");
+  const captured: KeiyakuFor[] = [];
+  const original = Keiyaku.for.bind(Keiyaku);
+  t.mock.method(Keiyaku, "for", (input: KeiyakuFor) => { captured.push(input); return original(input); });
+  const tools = new Map<string, ToolDefinition>();
+  let fallback = "low";
+  registerKeiyakuTools({ registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool), on() {}, getThinkingLevel: () => fallback } as unknown as ExtensionAPI);
+  const whoami = tools.get("keiyaku_whoami")!;
+  const context = { ...nativeSessionContext("session"), cwd };
+  await whoami.execute("one", {}, t.signal, undefined, { ...context, model: { id: " model-a ", provider: " api " }, thinkingLevel: "high" } as never);
+  fallback = "medium";
+  await whoami.execute("two", {}, t.signal, undefined, { ...context, model: { id: "model-b" } } as never);
+  await whoami.execute("three", {}, t.signal, undefined, context);
+  assert.deepEqual(captured.map((input) => input.identity?.execution), [
+    { provider: "pi", model: "api/model-a", effort: "high" },
+    { provider: "pi", model: "model-b", effort: "medium" },
+    { provider: "pi", effort: "medium" },
+  ]);
 });
 
 test("registered Pi tools capture the current Owner on each invocation", async (t) => {

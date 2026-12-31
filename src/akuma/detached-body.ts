@@ -21,6 +21,9 @@ export async function bodyProcessInput(launch: BodyLaunch, bodyModuleUrl = impor
     env: akumaExecutionEnvironment(process.env, {
       KEIYAKU_ACTOR_ID: soul.id,
       KEIYAKU_ACTOR_WORLD: worldRootForAkumaPaths(launch.paths),
+      KEIYAKU_ACTOR_PROVIDER: soul.provider.name,
+      KEIYAKU_ACTOR_MODEL: soul.options.model,
+      KEIYAKU_ACTOR_EFFORT: soul.options.effort,
     }),
     log: launch.paths.log,
   };

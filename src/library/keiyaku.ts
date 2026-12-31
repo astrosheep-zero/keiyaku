@@ -28,8 +28,13 @@ import { resolveAkumaAlias } from "./address.js";
 import { waitInvocation } from "./keiyaku-wait.js";
 import { deliveryOwner } from "./keiyaku-attribution.js";
 import { surveilAkuma } from "./selection.js";
-import { akumaCallerFromEnvironment } from "./keiyaku-identity.js";
-import { whoami } from "./keiyaku-identity.js";
+import {
+  akumaCallerFromEnvironment,
+  executionAttributionFromEnvironment,
+  validateInvocationExecution,
+  whoami,
+  type InvocationExecution,
+} from "./keiyaku-identity.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import { Settings } from "../settings.js";
 import { World } from "../world.js";
@@ -50,7 +55,7 @@ export type KeiyakuFor = Readonly<{
   environment: Readonly<Record<string, string | undefined>>;
   home?: string;
   repo?: string;
-  identity?: Readonly<{ owner: Owner }>;
+  identity?: Readonly<{ owner: Owner; execution?: InvocationExecution }>;
 }>;
 
 type ParsedInput<K extends VerbName> = z.output<(typeof verbs)[K]["input"]>;
@@ -82,6 +87,7 @@ export class Keiyaku {
 
   private constructor(input: KeiyakuFor) {
     let owner: Owner | undefined;
+    let execution: InvocationExecution | undefined;
     const identity = input.identity;
     if (identity !== undefined) {
       try {
@@ -89,6 +95,7 @@ export class Keiyaku {
           throw new Error("identity must be an object");
         owner = requireOwner(identity.owner);
         if (!owner.trim()) throw new Error("owner must be nonblank");
+        if (identity.execution !== undefined) execution = validateInvocationExecution(identity.execution);
       } catch (error) {
         throw usageError(`invalid identity: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -96,8 +103,12 @@ export class Keiyaku {
     this.#input = {
       ...input,
       environment: { ...input.environment },
-      ...(owner === undefined ? {} : { identity: { owner } }),
+      ...(owner === undefined ? {} : { identity: { owner, ...(execution === undefined ? {} : { execution }) } }),
     };
+  }
+
+  get execution(): InvocationExecution {
+    return executionAttributionFromEnvironment(this.#input.environment, this.#input.identity?.execution);
   }
 
   static for(input: KeiyakuFor): Keiyaku {

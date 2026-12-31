@@ -348,6 +348,9 @@ async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typ
     execution: {
       akumaId: input.soul.id,
       world: input.world,
+      provider: input.soul.provider.name,
+      ...(recipe.options.model === undefined ? {} : { model: recipe.options.model }),
+      ...(recipe.options.effort === undefined ? {} : { effort: recipe.options.effort }),
     },
     ...(runtimeInstructions === undefined ? {} : { runtimeInstructions }),
   };

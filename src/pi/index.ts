@@ -13,13 +13,24 @@ const namespace = {
   instructions: serverInstructions(),
 };
 
-function invocationContext(ctx: ExtensionContext) {
+function invocationContext(ctx: ExtensionContext, pi: ExtensionAPI) {
   const environment = Object.freeze({ ...process.env });
   const home = environment.KEIYAKU_HOME?.trim() || undefined;
+  const id = ctx.model?.id?.trim();
+  const modelProvider = ctx.model?.provider?.trim();
+  const model = id ? (modelProvider ? `${modelProvider}/${id}` : id) : undefined;
+  const effort = ctx.thinkingLevel?.trim() || pi.getThinkingLevel?.()?.trim() || undefined;
   return {
     cwd: ctx.cwd,
     environment,
-    identity: { owner: harnessOwner({ channel: "pi", session: ctx.sessionManager.getSessionId() }) },
+    identity: {
+      owner: harnessOwner({ channel: "pi", session: ctx.sessionManager.getSessionId() }),
+      execution: {
+        provider: "pi",
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+      },
+    },
     ...(home === undefined ? {} : { home }),
   };
 }
@@ -27,7 +38,7 @@ function invocationContext(ctx: ExtensionContext) {
 /** Register the shipped presentation and native tools without exposing execution internals. */
 export function registerKeiyakuExtension(pi: ExtensionAPI): void {
   registerKeiyakuTools(pi);
-  registerKeiyakuStatus(pi, invocationContext);
+  registerKeiyakuStatus(pi, (ctx) => invocationContext(ctx, pi));
 }
 
 /** Register the native codemode integration; execution remains on the invocation facet. */
@@ -45,7 +56,7 @@ export function registerKeiyakuTools(pi: ExtensionAPI): void {
       ...(entry.outputSchema === undefined ? {} : { outputSchema: entry.outputSchema }),
       async execute(_id, args, signal, _onUpdate, ctx) {
         const recordArgs = args as Record<string, unknown>;
-        const { disposition, ...result } = await callModelTool(name, recordArgs, invocationContext(ctx), signal);
+        const { disposition, ...result } = await callModelTool(name, recordArgs, invocationContext(ctx, pi), signal);
         return { ...result, details: { disposition } };
       },
       renderCall(args, theme) {

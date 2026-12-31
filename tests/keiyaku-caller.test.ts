@@ -7,6 +7,7 @@ import { harnessOwner, requireOwner } from "@astrosheep/square";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { readHeart, readLatestTurnForBody } from "../src/akuma/heart/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
+import { executionAttributionFromEnvironment } from "../src/library/keiyaku-identity.js";
 import { isolateUserHome } from "./support/user-home.js";
 import {
   cleanupSpawnCapableFixtureForTest,
@@ -22,6 +23,28 @@ test("host identity admission is synchronous and preserves Square Owner limits",
     assert.throws(() => Keiyaku.for({ ...context, identity: { owner } } as never), (error: unknown) => isKeiyakuError(error, "usage"));
   }
   assert.throws(() => Keiyaku.for({ ...context, identity: {} } as never), (error: unknown) => isKeiyakuError(error, "usage"));
+});
+
+test("execution identity is validated and frozen at invocation construction", () => {
+  const owner = harnessOwner({ channel: "pi", session: "session" });
+  const context = { cwd: "/missing", environment: {}, identity: { owner, execution: { provider: " pi ", model: "first", effort: "high" } } };
+  const facet = Keiyaku.for(context);
+  context.identity.execution.model = "second";
+  assert.deepEqual(facet.execution, { provider: "pi", model: "first", effort: "high" });
+  assert.ok(Object.isFrozen(facet.execution));
+  for (const execution of [null, [], "pi", { extra: "x" }, { model: " " }, { effort: 1 }, { provider: "bad\nvalue" }, { model: undefined }]) {
+    assert.throws(() => Keiyaku.for({ ...context, identity: { owner, execution } } as never), (error: unknown) => isKeiyakuError(error, "usage"));
+  }
+});
+
+test("execution attribution respects host, actor and external boundaries", () => {
+  const external = { KEIYAKU_CALLER_PROVIDER: "external", KEIYAKU_CALLER_MODEL: "host", KEIYAKU_CALLER_EFFORT: "low" };
+  const actor = { ...external, KEIYAKU_ACTOR_ID: "aku/x/1234abcd", KEIYAKU_ACTOR_WORLD: "/world", KEIYAKU_ACTOR_PROVIDER: "pi", KEIYAKU_ACTOR_MODEL: "old", KEIYAKU_ACTOR_EFFORT: "high" };
+  assert.deepEqual(executionAttributionFromEnvironment(external), { provider: "external", model: "host", effort: "low" });
+  assert.deepEqual(executionAttributionFromEnvironment(external, { provider: "pi" }), { provider: "pi" });
+  assert.deepEqual(executionAttributionFromEnvironment(actor, { model: "live", effort: "medium" }), { provider: "pi", model: "live", effort: "medium" });
+  assert.deepEqual(executionAttributionFromEnvironment({ ...actor, KEIYAKU_ACTOR_MODEL: " \n", KEIYAKU_ACTOR_EFFORT: " " }), { provider: "pi" });
+  assert.deepEqual(executionAttributionFromEnvironment({ ...external, KEIYAKU_ACTOR_MODEL: "ignored" }), { provider: "external", model: "host", effort: "low" });
 });
 
 test("session lineage stays native while opaque and agent Owners retain their whole identity", async (t) => {

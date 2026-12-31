@@ -1,6 +1,9 @@
 export type ExecutionCoordinate = Readonly<{
   akumaId: string;
   world: string;
+  provider?: string;
+  model?: string;
+  effort?: string;
 }>;
 
 const PARENT_HARNESS_IDENTITY_KEYS = [
@@ -18,12 +21,21 @@ const PARENT_HARNESS_IDENTITY_KEYS = [
   "KEIYAKU_INITIATOR",
   "KEIYAKU_EXTERNAL_CALLER",
   "KEIYAKU_CLAUDE_ACTOR_SESSION",
+  "KEIYAKU_CALLER_PROVIDER",
+  "KEIYAKU_CALLER_MODEL",
+  "KEIYAKU_CALLER_EFFORT",
 ] as const;
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
 export function akumaActorEnvironment(execution: ExecutionCoordinate) {
-  return { KEIYAKU_ACTOR_ID: execution.akumaId, KEIYAKU_ACTOR_WORLD: execution.world };
+  return {
+    KEIYAKU_ACTOR_ID: execution.akumaId,
+    KEIYAKU_ACTOR_WORLD: execution.world,
+    ...(execution.provider?.trim() ? { KEIYAKU_ACTOR_PROVIDER: execution.provider } : {}),
+    ...(execution.model?.trim() ? { KEIYAKU_ACTOR_MODEL: execution.model } : {}),
+    ...(execution.effort?.trim() ? { KEIYAKU_ACTOR_EFFORT: execution.effort } : {}),
+  };
 }
 
 /** Construct the environment for one isolated Akuma execution or native child. */
@@ -36,7 +48,14 @@ export function akumaExecutionEnvironment(
   const preserved = Object.fromEntries(
     nativeIdentity.flatMap((key) => (inherited[key] === undefined ? [] : [[key, inherited[key]] as const])),
   );
-  const { KEIYAKU_ACTOR_ID: _id, KEIYAKU_ACTOR_WORLD: _world, ...base } = inherited;
+  const {
+    KEIYAKU_ACTOR_ID: _id,
+    KEIYAKU_ACTOR_WORLD: _world,
+    KEIYAKU_ACTOR_PROVIDER: _provider,
+    KEIYAKU_ACTOR_MODEL: _model,
+    KEIYAKU_ACTOR_EFFORT: _effort,
+    ...base
+  } = inherited;
   const environment = Object.fromEntries(
     Object.entries({ ...base, ...overrides }).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
   ) as Record<string, string>;

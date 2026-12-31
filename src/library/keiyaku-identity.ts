@@ -12,6 +12,54 @@ import { akumaCallerSchema, decodeAkumaCaller, projectAkumaBirth, type AkumaCall
 import { World, type WorldRoot } from "../world.js";
 import type { ContractId } from "../core/facts/types.js";
 
+export type InvocationExecution = Readonly<{ provider?: string; model?: string; effort?: string }>;
+
+const executionFields = ["provider", "model", "effort"] as const;
+
+function cleanExecutionValue(value: unknown): string | undefined {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f-\u009f]/u.test(value)) return undefined;
+  return value.trim() || undefined;
+}
+
+export function validateInvocationExecution(value: unknown): InvocationExecution {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("execution must be an object");
+  const record = value as Record<string, unknown>;
+  if (
+    Reflect.ownKeys(record).some(
+      (key) => typeof key !== "string" || !executionFields.includes(key as (typeof executionFields)[number]),
+    )
+  )
+    throw new Error("execution contains an unknown field");
+  const result: { provider?: string; model?: string; effort?: string } = {};
+  for (const field of executionFields) {
+    if (!Object.hasOwn(record, field)) continue;
+    const cleaned = cleanExecutionValue(record[field]);
+    if (cleaned === undefined)
+      throw new Error(`execution ${field} must be a nonblank string without control characters`);
+    result[field] = cleaned;
+  }
+  return Object.freeze(result);
+}
+
+export function executionAttributionFromEnvironment(
+  environment: NodeJS.ProcessEnv,
+  explicit?: InvocationExecution,
+): InvocationExecution {
+  const actor = environment.KEIYAKU_ACTOR_ID !== undefined && environment.KEIYAKU_ACTOR_WORLD !== undefined;
+  const result: { provider?: string; model?: string; effort?: string } = {};
+  for (const field of executionFields) {
+    const prefix = actor ? "ACTOR" : "CALLER";
+    const inherited =
+      actor || explicit === undefined
+        ? cleanExecutionValue(environment[`KEIYAKU_${prefix}_${field.toUpperCase()}`])
+        : undefined;
+    const value = explicit?.[field] ?? inherited;
+    if (value !== undefined) result[field] = value;
+  }
+  return Object.freeze(result);
+}
+
 function callerFromOwner(owner: Owner): AkumaCaller {
   const coordinate = decodeHarnessOwner(owner);
   // Only session-only native coordinates have an existing lineage representation.

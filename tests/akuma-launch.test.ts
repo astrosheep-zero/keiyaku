@@ -5,7 +5,8 @@ import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
-import { spawnAkumaBody } from "../src/akuma/detached-body.js";
+import { bodyProcessInput, spawnAkumaBody } from "../src/akuma/detached-body.js";
+import { akumaExecutionEnvironment } from "../src/akuma/providers/execution-environment.js";
 import { readHeart, readTell, readTurn } from "../src/akuma/heart/index.js";
 import { createProviderAttempt, type DriveInput } from "../src/akuma/provider.js";
 import { Akumas } from "../src/index.js";
@@ -38,18 +39,41 @@ function interceptBody(t: TestContext, root: string, code: string) {
   });
 }
 
+test("child execution metadata replaces inherited parent attribution", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-launch-execution-");
+  const allocated = await allocatedHeart(root, "claude", "b0000002");
+  const keys = ["KEIYAKU_ACTOR_ID", "KEIYAKU_ACTOR_WORLD", "KEIYAKU_ACTOR_PROVIDER", "KEIYAKU_ACTOR_MODEL", "KEIYAKU_ACTOR_EFFORT", "KEIYAKU_CALLER_PROVIDER", "KEIYAKU_CALLER_MODEL", "KEIYAKU_CALLER_EFFORT"] as const;
+  const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  t.after(() => { for (const key of keys) { if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key]; } });
+  for (const key of keys) process.env[key] = "parent";
+  const launch = claudeBodyLaunch(allocated, root, {}, { options: { model: "sonnet", effort: "high" } });
+  const { env } = await bodyProcessInput(launch);
+  assert.equal(env.KEIYAKU_ACTOR_ID, allocated.id);
+  assert.equal(env.KEIYAKU_ACTOR_WORLD, root);
+  assert.equal(env.KEIYAKU_ACTOR_PROVIDER, "claude");
+  assert.equal(env.KEIYAKU_ACTOR_MODEL, "sonnet");
+  assert.equal(env.KEIYAKU_ACTOR_EFFORT, "high");
+  for (const key of keys.slice(5)) assert.equal(env[key], undefined);
+  const child = akumaExecutionEnvironment(env, {}, [], { akumaId: "child", world: root, provider: "pi", model: "new", effort: "low" });
+  assert.deepEqual(keys.map((key) => child[key]), ["child", root, "pi", "new", "low", undefined, undefined, undefined]);
+  const stripped = akumaExecutionEnvironment(env, {}, [], { akumaId: "child", world: root });
+  assert.deepEqual(keys.slice(2).map((key) => stripped[key]), Array(6).fill(undefined));
+});
+
 test("a public spawn admits its first Turn and queues more input until provider closure", { timeout: 10_000 }, async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-launch-queue-"));
   mkdirSync(join(world, ".keiyaku", "akumas"), { recursive: true });
-  writeFileSync(join(world, ".keiyaku", "akumas", "worker.md"), "---\nprovider: claude\n---\nWork.\n");
+  writeFileSync(join(world, ".keiyaku", "akumas", "worker.md"), "---\nprovider: claude\nmodel: sonnet\neffort: high\n---\nWork.\n");
   writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false } } }));
   const answer = deferred<void>();
   const closed = deferred<void>();
   const inputs: string[][] = [];
+  const executions: DriveInput["execution"][] = [];
   const bodies: ReturnType<typeof driveAkumaBody>[] = [];
   const drive = (input: DriveInput) => createProviderAttempt(input.signal, async (custody) => {
     const texts = input.launchTells.map(({ text }) => text);
     inputs.push(texts);
+    executions.push(input.execution);
     const first = inputs.length === 1;
     if (first) custody.own({ closed: closed.promise, forceDispose: async () => closed.resolve() });
     return {
@@ -104,6 +128,10 @@ test("a public spawn admits its first Turn and queues more input until provider 
     await Promise.all(bodies);
 
     assert.deepEqual(inputs, [["first"], ["second", "third"]]);
+    assert.deepEqual(executions, [
+      { akumaId: spawned.akumaId, world, provider: "claude", model: "sonnet", effort: "high" },
+      { akumaId: spawned.akumaId, world, provider: "claude", model: "sonnet", effort: "high" },
+    ]);
     const settled = await readHeart(paths);
     assert.equal(settled.latestBody?.sequence, bodySequence);
     assert.equal(settled.latestBody?.end, "exited");
