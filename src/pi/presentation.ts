@@ -1,11 +1,14 @@
-import type { Theme, ThemeColor, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
+import type { Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { projectKanshiBoard, type KanshiBoardLine, type KanshiSpan } from "../cli/render/kanshi.js";
+import type { KanshiReport } from "../kanshi/report.js";
 import type { describeModelTools } from "../library/model-tools.js";
 
 type ModelToolVerb = ReturnType<typeof describeModelTools>[number]["verb"];
 type ToolResultLike = Readonly<{
   content?: readonly { type: string; text?: string }[];
   isError?: boolean;
+  details?: unknown;
 }>;
 
 const clean = (s: string) => s.replaceAll(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/gu, " ");
@@ -158,179 +161,71 @@ export function renderKeiyakuCall(
   };
 }
 
-function boardMarkColor(mark: string): ThemeColor {
-  if (mark === "●" || mark === "✓") return "success";
-  if (mark === "⧗" || mark === "‖" || mark === "?") return "warning";
-  if (mark === "✗" || mark === "!") return "error";
-  return "muted";
-}
+const BOARD_INDENT = "     ";
 
-function wrapBoardSegment(
-  body: string,
-  width: number,
-  prefix: Readonly<{ first: string; rest: string; columns: number }>,
-  paint?: (text: string) => string,
-): string[] {
-  const styled = paint ? paint(body) : body;
-  if (width <= prefix.columns + 6) return wrapTextWithAnsi(`${prefix.first}${styled}`, Math.max(1, width));
-  return wrapTextWithAnsi(body, width - prefix.columns).map(
-    (segment, index) => `${index === 0 ? prefix.first : prefix.rest}${paint ? paint(segment) : segment}`,
-  );
-}
-
-const CHECKLIST_LINE = /^\[[ x!~?]\] /u;
-const DIFFSTAT_PART = /^(\+\d+) (-\d+)$/u;
-const OMISSION_LINE = /^…(?: \d+ more)?$/u;
-const DEBT_PRIORITY_HEAD = /^(P[0-3])( {2}| · )(.*)$/u;
-const AKUMA_ROW_HEAD = /^(@\S+|aku\/\S+) {2}(.+)$/u;
-const BOARD_META_LINE = /^(?:(?:kei|aku|debt)\/|(?:not )?watching(?:\s*\(\d+\))?|\d+ watchers?\b|by (?:@|aku\/))/u;
-
-function checklistColor(item: string): ThemeColor {
-  if (item.startsWith("[x] ")) return "success";
-  if (item.startsWith("[!] ")) return "error";
-  if (item.startsWith("[~] ") || item.startsWith("[?] ")) return "warning";
-  return "muted";
-}
-
-function styleMetricPart(part: string, theme: Theme): string {
-  const diff = DIFFSTAT_PART.exec(part);
-  if (diff !== null) return `${theme.fg("success", diff[1]!)} ${theme.fg("error", diff[2]!)}`;
-  return theme.fg("muted", part);
-}
-
-function styleChecklist(content: string, theme: Theme): string {
-  const gapIndex = content.indexOf("    ");
-  if (gapIndex >= 0) {
-    const checklist = content
-      .slice(0, gapIndex)
-      .split("  ")
-      .map((item) => theme.fg(checklistColor(item), item))
-      .join("  ");
-    const metrics = content
-      .slice(gapIndex + 4)
-      .split("  ")
-      .map((part) => styleMetricPart(part, theme))
-      .join("  ");
-    return `${checklist}    ${metrics}`;
-  }
-  const separator = theme.fg("muted", " · ");
-  return content
-    .split(" · ")
-    .map((part, index) => {
-      if (index === 0 && CHECKLIST_LINE.test(part)) {
-        return part
-          .split("  ")
-          .map((item) => theme.fg(checklistColor(item), item))
-          .join("  ");
-      }
-      return styleMetricPart(part, theme);
-    })
-    .join(separator);
-}
-
-function styleAkumaFact(fact: string, theme: Theme): string {
-  if (/^\d+ pending$/u.test(fact) || fact === "hung") return theme.fg("warning", fact);
-  if (fact === "stranded" || fact === "untidy" || fact.startsWith("failed ")) return theme.fg("error", fact);
-  return theme.fg("muted", fact);
-}
-
-function styleBoardRowHead(body: string, theme: Theme): string {
-  const debt = DEBT_PRIORITY_HEAD.exec(body);
-  if (debt !== null) {
-    const priority = debt[1]!;
-    const color: ThemeColor = priority === "P0" ? "error" : priority === "P1" ? "warning" : "muted";
-    return `${theme.fg(color, priority)}${theme.fg("muted", debt[2]!)}${debt[3]!}`;
-  }
-  const akuma = AKUMA_ROW_HEAD.exec(body);
-  if (akuma !== null) {
-    const sep = theme.fg("muted", " · ");
-    const styledFacts = akuma[2]!
-      .split(" · ")
-      .map((fact) => styleAkumaFact(fact, theme))
-      .join(sep);
-    return `${akuma[1]!}  ${styledFacts}`;
-  }
-  return body;
-}
-
-function formatBoardSectionHeader(label: string, tail: string, width: number, theme: Theme): string[] {
-  const raw = `${label}${tail}`;
-  if (tail.includes("// unavailable"))
-    return wrapTextWithAnsi(raw, Math.max(1, width)).map((row) => theme.fg("error", row));
-  if (tail.includes("// absent")) return wrapTextWithAnsi(raw, Math.max(1, width)).map((row) => theme.fg("muted", row));
-  const head = tail ? `${theme.fg("accent", label)}${theme.fg("muted", tail)}` : theme.fg("accent", label);
-  const ruleRoom = Math.min(width, 72) - raw.length - 2;
-  if (ruleRoom >= 4) return [`${head}  ${theme.fg("muted", "─".repeat(ruleRoom))}`];
-  return wrapTextWithAnsi(head, Math.max(1, width));
-}
-
-function formatBoardLine(raw: string, width: number, theme: Theme): string[] {
-  const line = clean(raw);
-  if (line === "") return [""];
-  const section = /^(CONTRACTS|AKUMA|DEBTS)(.*)$/u.exec(line);
-  if (section !== null) return formatBoardSectionHeader(section[1]!, section[2]!, width, theme);
-  const row = /^ {2}([●○⧗‖✗×✓!?]) {2}(.*)$/u.exec(line);
-  if (row !== null) {
-    return wrapBoardSegment(styleBoardRowHead(row[2]!, theme), width, {
-      first: `  ${theme.fg(boardMarkColor(row[1]!), row[1]!)}  `,
-      rest: "     ",
-      columns: 5,
-    });
-  }
-  const cont = /^ {5}(.*)$/u.exec(line);
-  if (cont !== null) {
-    const content = cont[1]!;
-    const extra = /^( +)/u.exec(content)?.[1]?.length ?? 0;
-    const indent = " ".repeat(5 + extra);
-    const trimmed = content.slice(extra);
-    if (extra === 0 && CHECKLIST_LINE.test(trimmed)) {
-      return wrapBoardSegment(styleChecklist(trimmed, theme), width, {
-        first: indent,
-        rest: indent,
-        columns: 5,
-      });
+function paintBoardLine(line: KanshiBoardLine, width: number, theme: Theme, collapsed: boolean): string[] {
+  const wrap = (body: string, indent = "", first = indent): string[] => {
+    if (collapsed) return [truncateToWidth(first + body, width)];
+    if (width <= indent.length + 6) return wrapTextWithAnsi(first + body, width);
+    return wrapTextWithAnsi(body, width - indent.length).map((part, index) => (index === 0 ? first : indent) + part);
+  };
+  const paintSpans = (spans: readonly KanshiSpan[]) => spans
+    .map(({ text, tone }) => tone === undefined ? text : theme.fg(tone === "normal" ? "text" : tone, text))
+    .join("");
+  switch (line.kind) {
+    case "blank": return [""];
+    case "section": {
+      const { label, tail, state } = line;
+      if (state !== "ok") return wrap(theme.fg(state === "absent" ? "muted" : "error", label + tail));
+      const head = theme.fg("accent", label) + (tail === "" ? "" : theme.fg("muted", tail));
+      const ruleRoom = Math.min(width, 72) - label.length - tail.length - 2;
+      return ruleRoom < 4 ? wrap(head) : [`${head}  ${theme.fg("muted", "\u2500".repeat(ruleRoom))}`];
     }
-    const paint = trimmed.startsWith("! ")
-      ? (segment: string) => theme.fg("error", segment)
-      : BOARD_META_LINE.test(trimmed)
-        ? (segment: string) => theme.fg("muted", segment)
-        : undefined;
-    return wrapBoardSegment(trimmed, width, { first: indent, rest: indent, columns: 5 + extra }, paint);
+    case "row": return wrap(paintSpans(line.spans), BOARD_INDENT, `  ${theme.fg(line.markTone, line.mark)}  `);
+    case "continuation": return wrap(paintSpans(line.spans), BOARD_INDENT + " ".repeat(line.extraIndent));
+    case "diagnostic":
+    case "muted": return wrap(theme.fg(line.kind === "diagnostic" ? "error" : "muted", line.text), " ".repeat(line.indent));
   }
-  if (line.startsWith("! "))
-    return wrapBoardSegment(
-      line.slice(2),
-      width,
-      { first: theme.fg("error", "! "), rest: "  ", columns: 2 },
-      (segment) => theme.fg("error", segment),
-    );
-  if (OMISSION_LINE.test(line) || line === "○ world empty") return [theme.fg("muted", truncateToWidth(line, width))];
-  return wrapTextWithAnsi(line, Math.max(1, width));
 }
 
-export function formatKanshiLines(lines: readonly string[], width: number, theme: Theme): string[] {
-  return lines.flatMap((line) => formatBoardLine(line, width, theme));
-}
-
-function kanshiCollapsedRows(lines: readonly string[], width: number, theme: Theme): string[] {
-  const content = lines.filter((line) => line.trim());
-  const issue = content.findIndex((line) => /^\s*!\s+/u.test(line) || /\/\/ unavailable$/u.test(line));
-  let preview = content.slice(0, 4);
-  if (issue >= 4) {
-    const owner = content
-      .slice(0, issue + 1)
-      .reverse()
-      .find((line) => /^(?:CONTRACTS|AKUMA|DEBTS)\b/u.test(line));
-    const head = content[0]!;
-    const detail = content[issue + 1]?.startsWith("     ") ? [content[issue + 1]!] : [];
-    preview = [head, ...(owner !== undefined && owner !== head ? [owner] : []), content[issue]!, ...detail].slice(0, 4);
-  }
-  const rows = preview.map((line) =>
-    truncateToWidth(formatBoardLine(line, width + line.length + 16, theme)[0] ?? "", width),
-  );
-  if (content.length > preview.length)
-    rows.push(theme.fg("muted", truncateToWidth("... expand for full receipt", width)));
+function withExpansionHint(rows: string[], hidden: boolean, width: number, theme: Theme): string[] {
+  if (hidden) rows.push(theme.fg("muted", truncateToWidth("... expand for full receipt", width)));
   return rows;
+}
+
+export function renderKanshiBoard(
+  board: KanshiReport | Readonly<{ error: string }>,
+  width: number,
+  theme: Theme,
+  { owner, collapsed = false }: Readonly<{ owner?: string; collapsed?: boolean }> = {},
+): string[] {
+  width = Math.max(1, width);
+  const lines: readonly KanshiBoardLine[] = "error" in board
+    ? [{ kind: "diagnostic", indent: 0, text: clean(board.error) }]
+    : projectKanshiBoard(board, { columns: width, color: false, ...(owner === undefined ? {} : { owner }) });
+  const paint = (line: KanshiBoardLine) => paintBoardLine(line, width, theme, collapsed);
+  if (!collapsed) return lines.flatMap(paint);
+  const content = lines.filter((line) => line.kind !== "blank");
+  const sections = content.filter((line) => line.kind === "section");
+  const diagnostics = content.filter((line) => line.kind === "diagnostic");
+  const preview = new Set<KanshiBoardLine>([...sections, ...diagnostics].slice(0, 4));
+  for (const line of content) {
+    if (preview.size === 4) break;
+    preview.add(line);
+  }
+  const rows = content.filter((line) => preview.has(line)).flatMap(paint);
+  return withExpansionHint(rows, content.length > preview.size, width, theme);
+}
+
+function isKanshiReport(value: unknown): value is KanshiReport {
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "world";
+}
+
+function kanshiDetails(details: unknown) {
+  if (typeof details !== "object" || details === null || !("board" in details) || !isKanshiReport(details.board))
+    return undefined;
+  const owner = "owner" in details && typeof details.owner === "string" ? details.owner : undefined;
+  return { board: details.board, ...(owner === undefined ? {} : { owner }) };
 }
 
 // Direct tool hosts get the same receipt as MCP. Codemode owns its own nested rows.
@@ -340,27 +235,30 @@ export function renderKeiyakuResult(
   options: ToolRenderResultOptions,
   theme: Theme,
 ): Component {
-  const text = (result.content ?? [])
+  const native = verb === "kanshi" && !result.isError ? kanshiDetails(result.details) : undefined;
+  const text = native === undefined ? (result.content ?? [])
     .flatMap((block) => (block.type === "text" && block.text !== undefined ? [block.text] : []))
-    .join("\n");
+    .join("\n") : "";
   const lines = clean(text.replaceAll("\r\n", "\n")).split("\n");
   const tone = result.isError ? "error" : "toolOutput";
   return {
     invalidate() {},
     render(width) {
       if (options.isPartial) return [theme.fg("muted", truncateToWidth(`${verb} running...`, width))];
-      if (verb === "kanshi" && !result.isError)
-        return options.expanded ? formatKanshiLines(lines, width, theme) : kanshiCollapsedRows(lines, width, theme);
-      if (options.expanded)
-        return lines.flatMap((line) => wrapTextWithAnsi(line, width).map((row) => theme.fg(tone, row)));
+      if (native !== undefined) {
+        const { board, ...context } = native;
+        return renderKanshiBoard(board, width, theme, { ...context, collapsed: !options.expanded });
+      }
+      if (options.expanded || verb === "kanshi") {
+        const wrapped = lines.flatMap((line) => wrapTextWithAnsi(line, width).map((row) => theme.fg(tone, row)));
+        return options.expanded ? wrapped : withExpansionHint(wrapped.slice(0, 4), wrapped.length > 4, width, theme);
+      }
       const content = lines.filter((line) => line.trim());
       const preview = content.slice(0, 4);
       const issue = content.findIndex((line) => /^\s*(?:! |warning$|error$|diagnostic$)/u.test(line));
       if (issue >= 3) preview.splice(2, 2, ...content.slice(issue, issue + 2));
       const rows = preview.map((line) => theme.fg(tone, truncateToWidth(line, width)));
-      if (content.length > preview.length)
-        rows.push(theme.fg("muted", truncateToWidth("... expand for full receipt", width)));
-      return rows;
+      return withExpansionHint(rows, content.length > preview.length, width, theme);
     },
   };
 }

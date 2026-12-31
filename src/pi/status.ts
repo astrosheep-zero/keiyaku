@@ -1,5 +1,6 @@
 import { matchesKey, ScrollView, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
-import { callModelTool } from "../mcp/call.js";
+import type { KanshiReport } from "../kanshi/report.js";
+import { deliveryOwner } from "../library/keiyaku-attribution.js";
 import { isKeiyakuError } from "../errors.js";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Kanshi } from "../kanshi/index.js";
@@ -7,13 +8,16 @@ import { Repo } from "../library/repo.js";
 import { World } from "../world.js";
 import { akumaCallerFromEnvironment } from "../library/keiyaku-identity.js";
 import type { KeiyakuFor } from "../library/keiyaku.js";
-import { formatKanshiLines } from "./presentation.js";
+import { renderKanshiBoard } from "./presentation.js";
+
+type Board = KanshiReport | Readonly<{ error: string }>;
 
 export function boardOverlay(
-  lines: readonly string[],
+  board: Board,
   tui: Pick<TUI, "terminal" | "requestRender">,
   theme: Theme,
   done: () => void,
+  options?: Readonly<{ owner?: string }>,
 ) {
   let cachedWidth = -1;
   let cachedBody: string[] = [];
@@ -24,7 +28,7 @@ export function boardOverlay(
     render(width: number): string[] {
       if (width === cachedWidth) return cachedBody;
       const pad = width >= 20 ? 1 : 0;
-      const formatted = formatKanshiLines(lines, Math.max(1, width - pad * 2), theme);
+      const formatted = renderKanshiBoard(board, Math.max(1, width - pad * 2), theme, options);
       cachedBody = pad === 0 ? formatted : formatted.map((line) => (line === "" ? "" : ` ${line}`));
       cachedWidth = width;
       return cachedBody;
@@ -69,6 +73,7 @@ const countValue = (section: number | { kind: "absent" | "failed" }, label: stri
 type StatusReaders = {
   repo: typeof Repo.at;
   world: typeof World.resolve;
+  board: (scope: Parameters<typeof Kanshi.of>[0]) => ReturnType<Kanshi["board"]>;
   counts: (
     scope: Parameters<typeof Kanshi.of>[0],
     options: Parameters<Kanshi["counts"]>[0],
@@ -78,8 +83,24 @@ type StatusReaders = {
 const defaultReaders: StatusReaders = {
   repo: Repo.at,
   world: World.resolve,
+  board: (scope) => Kanshi.of(scope).board(),
   counts: (scope, options) => Kanshi.of(scope).counts(options),
 };
+
+async function resolveScope(
+  cwd: string,
+  readers: StatusReaders,
+  gitPath?: string,
+): Promise<Parameters<typeof Kanshi.of>[0]> {
+  let repo: Repo | undefined;
+  try {
+    repo = gitPath === undefined ? await readers.repo(cwd) : await readers.repo(cwd, { gitPath });
+  } catch (error) {
+    if (!isKeiyakuError(error, "no-git-world")) throw error;
+  }
+  const world = await readers.world(repo === undefined ? { cwd } : { cwd, repositoryRoot: repo.root });
+  return { world: world.root, ...(repo === undefined ? {} : { repo }) };
+}
 
 export function registerKeiyakuStatus(
   pi: ExtensionAPI,
@@ -106,17 +127,8 @@ export function registerKeiyakuStatus(
     const unknown = "aku ? · kei ? · debt ?";
     const show = (text: string | undefined): void => ui.setStatus("keiyaku", text);
     const sample = async (): Promise<string> => {
-      let repo: Repo | undefined;
-      try {
-        repo = await readers.repo(cwd);
-      } catch (error) {
-        if (!isKeiyakuError(error, "no-git-world")) throw error;
-      }
-      const world = await readers.world(repo === undefined ? { cwd } : { cwd, repositoryRoot: repo.root });
-      const report = await readers.counts(
-        { world: world.root, ...(repo === undefined ? {} : { repo }) },
-        { akumaCaller: (await caller) ?? null },
-      );
+      const scope = await resolveScope(cwd, readers);
+      const report = await readers.counts(scope, { akumaCaller: (await caller) ?? null });
       return `aku ${countValue(report.akuma, "running")} · kei ${countValue(report.contracts, "active")} · debt ${countValue(report.debts, "open")}`;
     };
     const request = (): void => {
@@ -159,25 +171,32 @@ export function registerKeiyakuStatus(
     close = undefined;
     refresh = undefined;
   });
-  registerBoardCommand(pi, capture);
+  registerBoardCommand(pi, capture, readers);
 }
 
-function registerBoardCommand(pi: ExtensionAPI, capture: (ctx: ExtensionContext) => KeiyakuFor): void {
+function registerBoardCommand(
+  pi: ExtensionAPI,
+  capture: (ctx: ExtensionContext) => KeiyakuFor,
+  readers: StatusReaders,
+): void {
   pi.registerCommand("keiyaku", {
     description: "Open the Kanshi world status",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;
-      let body: string[];
+      let board: Board;
+      let owner: string | undefined;
       try {
-        const result = await callModelTool("kanshi", {}, capture(ctx));
-        body = result.content.flatMap(({ text }) => text.trimEnd().split("\n"));
+        const context = capture(ctx);
+        owner = deliveryOwner(context.environment, context.identity?.owner);
+        const scope = await resolveScope(context.cwd, readers, context.environment.KEIYAKU_GIT_PATH);
+        board = await readers.board(scope);
       } catch {
-        body = ["status unavailable"];
+        board = { error: "status unavailable" };
       }
-      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => boardOverlay(body, tui, theme, done), {
-        overlay: true,
-        overlayOptions: { anchor: "center", width: "95%" },
-      });
+      await ctx.ui.custom<void>(
+        (tui, theme, _keybindings, done) => boardOverlay(board, tui, theme, done, owner === undefined ? {} : { owner }),
+        { overlay: true, overlayOptions: { anchor: "center", width: "95%" } },
+      );
     },
   });
 }

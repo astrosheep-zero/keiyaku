@@ -1,9 +1,12 @@
 import { noGitWorldError } from "../src/git/repository.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { World } from "../src/index.js";
+import { contractId } from "../src/core/facts/types.js";
+import { parseAkumaId } from "../src/akuma/identity.js";
+import { contractSummary, kanshiReport } from "./support/cli-fixtures.js";
 import { harnessOwner } from "@astrosheep/square";
 import { boardOverlay, registerKeiyakuStatus } from "../src/pi/status.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
@@ -15,10 +18,10 @@ const flush = async () => await new Promise<void>((resolve) => setImmediate(reso
 function fixture(readers?: Readers, onStatus?: (text: string | undefined) => void) {
   const handlers = new Map<string, Handler[]>();
   const writes: Array<[string, string | undefined]> = [];
-  const commands: string[] = [];
+  const commands = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
   const pi = {
     on(name: string, handler: Handler) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
-    registerCommand(name: string) { commands.push(name); },
+    registerCommand(name: string, command: Parameters<ExtensionAPI["registerCommand"]>[1]) { commands.set(name, command); },
   } as unknown as ExtensionAPI;
   const context = (mode: string, cwd = "/fixture", session = "session") => ({
     mode, cwd, sessionManager: { getSessionId: () => session },
@@ -39,12 +42,21 @@ const report = (akuma: unknown, contracts: unknown, debts: unknown) => ({
 });
 const absent = { kind: "absent" };
 const failed = { kind: "failed", failure: { message: "unavailable" } };
+const counts = {
+  delivered: 0, undelivered: 1, awaitingReview: 0, awaitingVerification: 0,
+  negativeEvidence: 0, blockedOnPrerequisites: 0,
+};
+const tui = { terminal: { rows: 20 }, requestRender() {} } as unknown as TUI;
+const theme = { fg: (_color: string, text: string) => text } as Theme;
 
 test("a small World overlay can reach the last wrapped row and return to the first", () => {
   let closed = false, rendered = false;
   const tui = { terminal: { rows: 8 }, requestRender() { rendered = true; } } as unknown as TUI;
-  const theme = { fg: (_color: string, text: string) => text } as Theme;
-  const board = boardOverlay(["CONTRACTS", "契約".repeat(50), "debt/last-item"], tui, theme, () => { closed = true; });
+  const report = kanshiReport(
+    { counts, rows: [contractSummary({ title: "契約".repeat(50) })] },
+    { akumas: {}, debts: { rows: [{ id: "debt/last-item", priority: 1, title: "Last item", disposition: "ready" }] } },
+  );
+  const board = boardOverlay(report, tui, theme, () => { closed = true; });
   assert.match(board.render(24).join("\n"), /CONTRACTS/u);
   board.handleInput("\u001b[F");
   assert.ok(rendered);
@@ -56,20 +68,54 @@ test("a small World overlay can reach the last wrapped row and return to the fir
 });
 
 test("World overlay keeps hanging indent on wrapped rows and separates header and footer", () => {
-  const tui = { terminal: { rows: 20 }, requestRender() {} } as unknown as TUI;
-  const theme = { fg: (_color: string, text: string) => text } as Theme;
-  const lines = [
-    "CONTRACTS  1",
-    "  ✗  Browser playthrough",
-    "     [x] deliver (30m ago)  [!] review (rejected)  [!] verify (#2 failed; #1 missing)",
-    "     kei/browser-d912 · @deliverer · needs hud-b711, engine-a102, physics-b203",
-  ];
-  const rendered = boardOverlay(lines, tui, theme, () => {}).render(48);
+  const row = {
+    ...contractSummary({ id: contractId("kei/browser-d912"), title: "Browser playthrough" }),
+    prerequisites: ["hud-b711", "engine-a102", "physics-b203"].map((id) => ({
+      contractId: contractId(`kei/${id}`), state: "active" as const,
+    })),
+  };
+  const report = kanshiReport({ counts, rows: [row] }, { akumas: {}, debts: {} });
+  const rendered = boardOverlay(report, tui, theme, () => {}).render(48);
   assert.equal(rendered[1], "");
   assert.equal(rendered.at(-2), "");
   const idRow = rendered.findIndex((line) => line.includes("kei/browser-d912"));
   assert.ok(idRow >= 0 && idRow + 1 < rendered.length);
   assert.ok(rendered[idRow + 1]!.startsWith("      "), "overlay wraps continuation lines with pad + 5-space hanging indent");
+});
+
+test("/keiyaku uses the typed board reader and never presents a failed read as empty", async () => {
+  const scopes: unknown[] = [];
+  const repo = { root: "/primary" };
+  let readFails = false;
+  const readers = {
+    repo: async () => repo,
+    world: async () => ({ root: "/primary" }),
+    board: async (scope: unknown) => {
+      scopes.push(scope);
+      if (readFails) throw new Error("read failed");
+      const owner = harnessOwner({ channel: "pi", session: "session" });
+      return kanshiReport({ kind: "absent" }, {
+        akumas: { rows: [{ id: parseAkumaId("aku/worker/00000001").id, life: "asleep", surveillants: [owner] }] },
+      });
+    },
+  } as unknown as Readers;
+  const f = fixture(readers);
+  let rendered: string[] = [];
+  const ctx = {
+    ...f.context("tui", "/worktree"), hasUI: true,
+    ui: {
+      custom: async (create: (...args: unknown[]) => { render(width: number): string[] }) => {
+        rendered = create(tui, theme, undefined, () => {}).render(80);
+      },
+    },
+  } as unknown as ExtensionCommandContext;
+  const command = f.commands.get("keiyaku")!;
+  await command.handler("", ctx);
+  assert.deepEqual(scopes, [{ world: "/primary", repo }]);
+  assert.match(rendered.join("\n"), /aku\/worker\/00000001[^]*watching/u);
+  readFails = true;
+  await command.handler("", ctx);
+  assert.match(rendered.join("\n"), /status unavailable/u);
 });
 
 test("only TUI starts asynchronous observations; scope and section availability stay honest", async (t) => {
@@ -85,7 +131,7 @@ test("only TUI starts asynchronous observations; scope and section availability 
   const f = fixture(readers);
   assert.deepEqual(calls, []);
   assert.deepEqual(f.writes, []);
-  assert.deepEqual(f.commands, ["keiyaku"]);
+  assert.deepEqual([...f.commands.keys()], ["keiyaku"]);
   for (const mode of ["rpc", "json", "print"]) {
     const ctx = f.context(mode);
     f.emit("session_start", ctx); f.emit("agent_settled", ctx); f.emit("session_shutdown", ctx);

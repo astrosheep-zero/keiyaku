@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
+import { harnessOwner } from "@astrosheep/square";
 import test from "node:test";
-import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, Theme } from "@earendil-works/pi-coding-agent";
 import { describeModelTools } from "../src/library/model-tools.js";
 import { registerKeiyakuTools } from "../src/pi/index.js";
 import { renderKeiyakuCall, renderKeiyakuResult } from "../src/pi/presentation.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
-import { contractId } from "../src/core/facts/types.js";
+import { contractId, gate, requirementId } from "../src/core/facts/types.js";
+import { parseAkumaId } from "../src/akuma/identity.js";
+import { World } from "../src/index.js";
+import { contractSummary, kanshiReport } from "./support/cli-fixtures.js";
+import { temporaryDirectory } from "./support/process.js";
 
 const plainTheme = {
   fg: (_token: string, text: string) => text,
@@ -15,20 +20,16 @@ const plainTheme = {
   strikethrough: (text: string) => text,
 } as unknown as Theme;
 
-test("every registered Pi Keiyaku tool installs renderCall and renderResult", () => {
-  const registered: Array<{
-    name: string;
-    renderCall?: unknown;
-    renderResult?: unknown;
-  }> = [];
-  const pi = {
-    registerTool(tool: { name: string; renderCall?: unknown; renderResult?: unknown }) {
-      registered.push(tool);
-    },
-    on() {},
-  } as unknown as ExtensionAPI;
+type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
 
-  registerKeiyakuTools(pi);
+function registerTools(): Tool[] {
+  const tools: Tool[] = [];
+  registerKeiyakuTools({ registerTool(tool: Tool) { tools.push(tool); }, on() {} } as unknown as ExtensionAPI);
+  return tools;
+}
+
+test("every registered Pi Keiyaku tool installs renderCall and renderResult", () => {
+  const registered = registerTools();
   const catalogue = describeModelTools();
   assert.equal(registered.length, catalogue.length);
   for (const tool of registered) {
@@ -137,32 +138,70 @@ test("compact receipts keep the diagnostic and expansion reaches the entire wrap
   assert.match(view(true), /last-file/u);
 });
 
-test("kanshi previews keep section ownership for faults and wrap expanded rows with hanging indent", () => {
-  const board = [
-    "CONTRACTS  2",
-    "  ⧗  First contract",
-    "     [x] deliver (3m ago)  [ ] review",
-    "     kei/first-1111",
-    "  ✗  Second contract",
-    "     [x] deliver (5m ago)  [!] review (rejected)  [!] verify (#2 failed; #1 missing)",
-    "     kei/second-2222 · @deliverer · needs hud-b711, engine-a102",
-    "",
-    "AKUMA  1",
-    "  !  @deliverer · stranded · 28d ago · failed turn/489",
-    "     aku/elite/56476b82 · kei/remove-a7e4",
-  ].join("\n");
-  const collapsed = renderKeiyakuResult("kanshi", { content: [{ type: "text", text: board }] },
-    { expanded: false, isPartial: false }, plainTheme).render(80);
-  assert.ok(collapsed.some((line) => line.startsWith("CONTRACTS  2")));
-  assert.ok(collapsed.some((line) => line.startsWith("AKUMA  1")));
-  assert.ok(collapsed.some((line) => line.includes("stranded")));
+const counts = {
+  delivered: 1, undelivered: 0, awaitingReview: 1, awaitingVerification: 1,
+  negativeEvidence: 1, blockedOnPrerequisites: 0,
+};
 
-  const expanded = renderKeiyakuResult("kanshi", { content: [{ type: "text", text: board }] },
-    { expanded: true, isPartial: false }, plainTheme).render(50);
+const renderBoard = (details: { board?: unknown }, expanded: boolean, theme = plainTheme, text = "Unused CLI text") =>
+  renderKeiyakuResult("kanshi", { content: [{ type: "text", text }], details }, { expanded, isPartial: false }, theme);
+
+test("typed kanshi previews retain a later diagnostic and expand with hanging indent", () => {
+  const row = {
+    ...contractSummary({ id: contractId("kei/browser-d912"), title: "Browser playthrough" }),
+    delivered: true as const,
+    deliveredAt: "2026-08-11T23:55:00.000Z",
+    gates: ["reviewed", "verified"].map((name) => ({
+      gate: gate(name), requirementCount: 1,
+      unmet: [{ requirement: requirementId(`gate:${name}`), state: "unsatisfied" as const }],
+    })),
+  };
+  const board = kanshiReport({ counts, rows: [row] }, {
+    akumas: { rows: [{
+      id: parseAkumaId("aku/worker/00000001").id, life: "running",
+      work: { kind: "unavailable", diagnostic: "Heart is unreadable" },
+    }] },
+    debts: {},
+  });
+  const collapsed = renderBoard({ board }, false).render(80).join("\n");
+  assert.match(collapsed, /CONTRACTS  1[^]*AKUMA  1[^]*! work unavailable · Heart is unreadable/u);
+  assert.match(collapsed, /expand for full receipt/u);
+
+  const expanded = renderBoard({ board }, true).render(42);
   const checklist = expanded.findIndex((line) => line.includes("[x] deliver (5m ago)"));
-  assert.ok(checklist >= 0 && checklist + 1 < expanded.length);
-  assert.ok(expanded[checklist + 1]!.startsWith("     "), "wrapped checklist keeps hanging indent");
-  const continuation = expanded.findIndex((line) => line.includes("kei/second-2222"));
-  assert.ok(continuation >= 0 && continuation + 1 < expanded.length);
-  assert.ok(expanded[continuation + 1]!.startsWith("     "), "wrapped continuation keeps hanging indent");
+  assert.ok(checklist >= 0);
+  assert.match(expanded[checklist + 1]!, /^ {5}\S/u);
+  assert.match(expanded.slice(checklist).join(" "), /\[!\] verify/u);
+  assert.ok(expanded.some((line) => line.includes(row.id)));
+});
+
+test("Kanshi paints P0 Debt priority, not a Contract title that begins with P0", () => {
+  const row = contractSummary({ title: "P0 · Fix login" });
+  const board = kanshiReport({ counts: { ...counts, delivered: 0, undelivered: 1 }, rows: [row] }, {
+    akumas: {}, debts: { rows: [{ id: "debt/outage", title: "Outage", disposition: "ready", priority: 0 }] },
+  });
+  const painted: Array<[string, string]> = [];
+  const theme = { fg: (tone: string, text: string) => { painted.push([tone, text]); return text; } } as Theme;
+  renderBoard({ board }, true, theme).render(80);
+  assert.ok(painted.some(([tone, text]) => tone === "text" && text === row.title));
+  assert.deepEqual(painted.filter(([tone]) => tone === "error"), [["error", "P0"]]);
+
+  const fallback = `  ○  ${row.title}`;
+  painted.length = 0;
+  assert.deepEqual(renderBoard({}, true, theme, fallback).render(80), [fallback]);
+  assert.deepEqual(painted, [["toolOutput", fallback]]);
+});
+
+test("registered Kanshi carries the native board and owner only in Pi details", async (t) => {
+  const tool = registerTools().find(({ name }) => name === "keiyaku_kanshi");
+  assert.ok(tool);
+  const cwd = await World.at(temporaryDirectory(t, "pi-kanshi-tool-"));
+  const ctx = { cwd, sessionManager: { getSessionId: () => "kanshi-tool" } } as unknown as ExtensionToolContext;
+  const result = await tool.execute("kanshi", {}, undefined, undefined, ctx);
+  assert.ok(!("value" in result) && !("owner" in result));
+  assert.equal(result.structuredContent, undefined);
+  const details = result.details as { disposition: string; owner: string; board: { kind: string } };
+  assert.equal(details.disposition, "accepted");
+  assert.equal(details.owner, harnessOwner({ channel: "pi", session: "kanshi-tool" }));
+  assert.equal(details.board.kind, "world");
 });

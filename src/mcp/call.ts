@@ -61,5 +61,7 @@ export async function callModelTool(
     content: [{ type: "text" as const, text }],
     ...output,
     disposition,
+    value: completion.kind === "returned" ? completion.value : undefined,
+    owner,
   };
 }

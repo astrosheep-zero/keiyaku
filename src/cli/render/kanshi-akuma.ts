@@ -1,4 +1,5 @@
-import type { AkumaKanshiRow, KanshiReport } from "../../kanshi/report.js";
+import type { AkumaKanshiRow } from "../../kanshi/report.js";
+import type { KanshiBoardLine, KanshiSpan } from "./kanshi.js";
 import type { AkumaList } from "../../index.js";
 import { approvalLines } from "../../akuma/timeline-text.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
@@ -8,9 +9,7 @@ import {
   ageText,
   agoText,
   BOARD_ROW_INDENT,
-  boardMoreLine,
   boardRowPrefix,
-  boardSectionHeader,
   emptyCatalogue,
   safeText,
   type TextRenderContext,
@@ -32,7 +31,7 @@ function openWork(row: AkumaKanshiRow) {
   return work?.kind === "open" && work.turn !== undefined ? { ...work, turn: work.turn } : undefined;
 }
 
-function worldAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
+function lifeAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
   const life = agoText(lifeAt, observedAt);
   const activity = agoText(lastActivityAt, observedAt);
   return [
@@ -64,60 +63,90 @@ function boardActivityText(text: string): string {
   return safeText(compact);
 }
 
-function worldWorkLines(row: AkumaKanshiRow, open: ReturnType<typeof openWork>): readonly string[] {
-  if (open !== undefined) {
-    if (open.awaiting !== undefined)
-      return ["! approval", ...approvalLines(open.awaiting.requests, open.awaiting.clipped).map((line) => `  ${line}`)];
-    return open.summary?.text === undefined ? [] : [boardActivityText(open.summary.text)];
+function worldWorkLines(row: AkumaKanshiRow, open: ReturnType<typeof openWork>): readonly KanshiBoardLine[] {
+  if (open?.awaiting !== undefined) {
+    const { requests, clipped } = open.awaiting;
+    return [
+      { kind: "diagnostic", indent: BOARD_ROW_INDENT.length, text: "! approval" },
+      ...approvalLines(requests, clipped).map((text) => ({
+        kind: "continuation" as const,
+        extraIndent: 2,
+        spans: [{ text }],
+      })),
+    ];
   }
-  if (row.work?.kind === "unavailable") return [`! work unavailable · ${safeText(row.work.diagnostic)}`];
+  if (open?.summary?.text !== undefined)
+    return [{ kind: "continuation", extraIndent: 0, spans: [{ text: boardActivityText(open.summary.text) }] }];
+  if (row.work?.kind === "unavailable") {
+    const text = `! work unavailable · ${safeText(row.work.diagnostic)}`;
+    return [{ kind: "diagnostic", indent: BOARD_ROW_INDENT.length, text }];
+  }
   return [];
 }
 
-function worldAkumaRowLines(
+function lifeFactTone(life: AkumaKanshiRow["life"]): "warning" | "error" | "muted" {
+  if (life === "hung") return "warning";
+  return life === "stranded" || life === "untidy" ? "error" : "muted";
+}
+
+function worldAkumaFacts(row: AkumaKanshiRow, open: ReturnType<typeof openWork>, observedAt: string): KanshiSpan[] {
+  const facts: KanshiSpan[] = [];
+  if (open !== undefined) {
+    facts.push({ text: `turn/${open.turn.sequence}`, tone: "muted" });
+    facts.push(...worldTurnClocks(open.turnTiming, observedAt).map((text) => ({ text, tone: "muted" } as const)));
+  } else {
+    facts.push({ text: row.life, tone: lifeFactTone(row.life) });
+    if (row.life !== "running")
+      facts.push(...lifeAges(row, observedAt).map((text) => ({ text, tone: "muted" } as const)));
+    const outcome = row.work?.kind === "idle" ? row.work.outcome : undefined;
+    if (outcome !== undefined) facts.push({
+      text: `${outcome.verdict} ${safeText(outcome.historyId)}`,
+      tone: outcome.verdict === "failed" ? "error" : "muted",
+    });
+  }
+  const pending = worldPendingCount(row, open);
+  if (pending > 0) facts.push({ text: `${pending} pending`, tone: "warning" });
+  return facts;
+}
+
+export function worldAkumaRowLines(
   row: AkumaKanshiRow,
   observedAt: string,
   { owner }: Pick<TextRenderContext, "owner">,
-): readonly string[] {
-  const [alias, ...others] = row.aliases ?? [];
+): readonly KanshiBoardLine[] {
+  const alias = row.aliases?.[0];
   const open = openWork(row);
-  const pending = worldPendingCount(row, open);
-  const idleOutcome = open === undefined && row.work?.kind === "idle" ? row.work.outcome : undefined;
-  const facts =
-    open !== undefined
-      ? [
-          `turn/${open.turn.sequence}`,
-          ...worldTurnClocks(open.turnTiming, observedAt),
-          ...(pending > 0 ? [`${pending} pending`] : []),
-        ]
-      : [
-          row.life,
-          ...(row.life === "running" ? [] : worldAges(row, observedAt)),
-          ...(idleOutcome === undefined ? [] : [`${idleOutcome.verdict} ${idleOutcome.historyId}`]),
-          ...(pending > 0 ? [`${pending} pending`] : []),
-        ];
+  const facts = worldAkumaFacts(row, open, observedAt);
+  const markTone = row.life === "running" ? "success" : row.life === "stillborn" ? "error" : lifeFactTone(row.life);
+  const parent = row.parentAkumaId === undefined ? undefined : row.parentAlias ?? row.parentAkumaId;
+  const meta = akumaMeta(row, owner, parent);
+  const indent = BOARD_ROW_INDENT.length;
+  return [
+    {
+      kind: "row", mark: akumaMark(row.life), markTone,
+      spans: [
+        { text: safeText(alias ?? row.id), tone: "normal" },
+        { text: "  " },
+        ...facts.flatMap((fact, index): KanshiSpan[] => index === 0 ? [fact] : [{ text: " · ", tone: "muted" }, fact]),
+      ],
+    },
+    ...worldWorkLines(row, open),
+    ...warningLines(row.warnings).map((text) => ({ kind: "diagnostic" as const, indent, text })),
+    ...(meta === undefined ? [] : [{ kind: "muted", indent, text: meta } as const]),
+  ];
+}
+
+function akumaMeta(row: AkumaKanshiRow, owner: string | undefined, parent: string | undefined): string | undefined {
+  const [alias, ...others] = row.aliases ?? [];
   const surveillance = surveillanceSummary(row.surveillants, owner, "watching");
   const meta = [
     ...(alias === undefined ? [] : [row.id]),
     ...others.filter((name) => name !== alias),
     ...(row.contract === undefined ? [] : [row.contract]),
     ...(surveillance === undefined ? [] : [surveillance]),
-    ...(row.parentAkumaId === undefined ? [] : [`by ${row.parentAlias ?? row.parentAkumaId}`]),
+    ...(parent === undefined ? [] : [`by ${parent}`]),
   ];
-  const body = [...worldWorkLines(row, open), ...warningLines(row.warnings)];
-  return [
-    `${boardRowPrefix(akumaMark(row.life))}${safeText(alias ?? row.id)}  ${facts.map(safeText).join(" · ")}`,
-    ...body.map((line) => `${BOARD_ROW_INDENT}${line}`),
-    ...(meta.length === 0 ? [] : [`${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`]),
-  ];
-}
-
-function worldAkumaRowBlocks(
-  rows: readonly AkumaKanshiRow[],
-  observedAt: string,
-  context: Pick<TextRenderContext, "owner">,
-): readonly string[] {
-  return rows.flatMap((row) => ["", ...worldAkumaRowLines(row, observedAt, context)]);
+  return meta.length === 0 ? undefined : meta.map(safeText).join(" · ");
 }
 
 function standaloneAkumaRowLines(
@@ -125,69 +154,31 @@ function standaloneAkumaRowLines(
   observedAt: string,
   { caller, owner }: Pick<TextRenderContext, "owner"> & { caller?: string },
 ): readonly string[] {
-  const [alias, ...others] = row.aliases ?? [];
   const facts = [
     row.life,
-    ...worldAges(row, observedAt),
+    ...lifeAges(row, observedAt),
     ...(row.pending === undefined ? [] : [`${row.pending} pending`]),
   ];
-  const surveillance = surveillanceSummary(row.surveillants, owner, "watching");
-  const meta = [
-    ...(alias === undefined ? [] : [row.id]),
-    ...others.filter((name) => name !== alias),
-    ...(row.contract === undefined ? [] : [row.contract]),
-    ...(surveillance === undefined ? [] : [surveillance]),
-    ...(row.parentAkumaId === undefined || row.parentAkumaId === caller ? [] : [`by ${row.parentAkumaId}`]),
-  ];
+  const meta = akumaMeta(row, owner, row.parentAkumaId === caller ? undefined : row.parentAkumaId);
   return [
-    `${boardRowPrefix(akumaMark(row.life))}${safeText(alias ?? row.id)}  ${facts.map(safeText).join(" · ")}`,
-    ...(meta.length === 0 ? [] : [`${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`]),
+    `${boardRowPrefix(akumaMark(row.life))}${safeText(row.aliases?.[0] ?? row.id)}  ${facts.map(safeText).join(" · ")}`,
+    ...(meta === undefined ? [] : [`${BOARD_ROW_INDENT}${meta}`]),
     ...warningLines(row.warnings).map((line) => `${BOARD_ROW_INDENT}${line}`),
   ];
 }
 
-function akumaBoardTail(
-  rowsCount: number,
-  more: true | undefined,
-  skipped: number | undefined,
-  total: number | undefined,
-  standalone: boolean,
-): readonly string[] {
-  return [
-    ...(skipped === undefined ? [] : [`! ${skipped} unreadable heart${skipped === 1 ? "" : "s"} skipped`]),
-    ...(more === true ? [standalone ? "…" : boardMoreLine(rowsCount, total)] : []),
-  ];
-}
-
-/** World omits empty sections; standalone catalogues name their surface. */
 export function renderAkumaBoard(
-  section: KanshiReport["akumas"] | AkumaList,
+  section: AkumaList,
   observedAt: string,
   context: TextRenderContext & Readonly<{ caller?: string }>,
-  standalone = true,
 ): readonly string[] {
-  const indent = standalone ? "" : "  ";
-  const diagnostics = warningLines(section.warnings).map((line) => `${indent}${line}`);
-  if ("kind" in section && section.kind === "absent") return ["AKUMA // absent", ...diagnostics];
-  if ("kind" in section && section.kind === "failed") {
-    const diagnostic =
-      section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
-    return standalone
-      ? ["AKUMA // unavailable", "", `! ${safeText(diagnostic)}`, ...diagnostics]
-      : ["AKUMA // unavailable", `  ! ${safeText(diagnostic)}`, ...diagnostics];
-  }
   const rows = section.rows ?? [];
-  const skipped = "skipped" in section ? section.skipped : undefined;
-  const total = "total" in section ? section.total : undefined;
-  if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
-    return standalone ? [emptyCatalogue("akuma")] : [];
-  const body = standalone
-    ? rows.flatMap((row) => ["", ...standaloneAkumaRowLines(row, observedAt, context)])
-    : worldAkumaRowBlocks(rows, observedAt, context);
+  const diagnostics = warningLines(section.warnings);
+  if (rows.length === 0 && diagnostics.length === 0 && section.more !== true) return [emptyCatalogue("akuma")];
   return [
-    standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped, total),
-    ...body,
+    "AKUMA",
+    ...rows.flatMap((row) => ["", ...standaloneAkumaRowLines(row, observedAt, context)]),
     ...diagnostics,
-    ...akumaBoardTail(rows.length, section.more, skipped, total, standalone).map((line) => `  ${line}`),
+    ...(section.more === true ? ["  …"] : []),
   ];
 }

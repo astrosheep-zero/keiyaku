@@ -28,10 +28,27 @@ import {
   safeText,
   type TextRenderContext,
 } from "./terminal.js";
-import { akumaLabel, renderAkumaBoard } from "./kanshi-akuma.js";
+import { akumaLabel, worldAkumaRowLines } from "./kanshi-akuma.js";
+import { warningLines } from "./akuma-activity.js";
 import { akumaMark, contractBoardMark, type BoardAkumaLiveness } from "./marks.js";
 import { akumaLifecycle } from "../../akuma/heart/facts.js";
 import { worldDebtRowLines } from "./debt.js";
+
+export type KanshiSpan = Readonly<{
+  text: string;
+  tone?: "normal" | "muted" | "accent" | "success" | "warning" | "error";
+}>;
+
+type MarkTone = "success" | "warning" | "error" | "muted";
+export type KanshiBoardLine =
+  | Readonly<{ kind: "blank" }>
+  | Readonly<{ kind: "section"; label: string; tail: string; state: "ok" | "absent" | "unavailable" }>
+  | Readonly<{ kind: "row"; mark: string; markTone: MarkTone; spans: readonly KanshiSpan[] }>
+  | Readonly<{ kind: "continuation"; extraIndent: number; spans: readonly KanshiSpan[] }>
+  | Readonly<{ kind: "diagnostic"; indent: number; text: string }>
+  | Readonly<{ kind: "muted"; indent: number; text: string }>;
+
+const blank = { kind: "blank" } as const;
 
 function payload(label: string, text: string): readonly string[] {
   return [`  ${label}`, ...previewLines(text, "    ")];
@@ -102,36 +119,50 @@ function renderSelectedContract(report: KanshiContractReport): readonly string[]
   return renderSelectedContractRow(report);
 }
 
-function boardWarnings(section: Readonly<{ warnings?: readonly string[] }>): readonly string[] {
-  return (section.warnings ?? []).map((warning) => `  ! ${safeText(warning)}`);
+function boardWarnings(section: Readonly<{ warnings?: readonly string[] }>): readonly KanshiBoardLine[] {
+  return (section.warnings ?? []).map((warning) => ({ kind: "diagnostic", indent: 2, text: `! ${safeText(warning)}` }));
 }
 
-function unavailableBoardBlock(label: string, section: Unavailable, warnings: readonly string[]): readonly string[] {
-  if (section.kind === "absent") return [`${label} // absent`, ...warnings];
+function unavailableBoardBlock(
+  label: string,
+  section: Unavailable,
+  warnings: readonly KanshiBoardLine[],
+): readonly KanshiBoardLine[] {
+  if (section.kind === "absent") return [{ kind: "section", label, tail: " // absent", state: "absent" }, ...warnings];
   const diagnostic =
     section.coordinate === undefined ? section.diagnostic : `${section.coordinate} · ${section.diagnostic}`;
-  return [`${label} // unavailable`, `  ! ${safeText(diagnostic)}`, ...warnings];
+  return [
+    { kind: "section", label, tail: " // unavailable", state: "unavailable" },
+    { kind: "diagnostic", indent: 2, text: `! ${safeText(diagnostic)}` },
+    ...warnings,
+  ];
 }
 
-function boardBlock<Row>(
-  label: string,
+function skippedLine(count: number, subject: string): KanshiBoardLine {
+  return { kind: "diagnostic", indent: 2, text: `! ${count} ${subject}${count === 1 ? "" : "s"} skipped` };
+}
+
+function catalogueBoardBlock<Row>(
+  label: "AKUMA" | "DEBTS",
   section: BoardSection<Row>,
-  rowLines: (row: Row) => readonly string[],
-): readonly string[] {
-  const warnings = boardWarnings(section);
+  rowLines: (row: Row) => readonly KanshiBoardLine[],
+): readonly KanshiBoardLine[] {
+  const akuma = label === "AKUMA";
+  const warnings: readonly KanshiBoardLine[] = akuma
+    ? warningLines(section.warnings).map((text) => ({ kind: "diagnostic", indent: 2, text }))
+    : boardWarnings(section);
   if ("kind" in section) return unavailableBoardBlock(label, section, warnings);
-  const rows = section.rows ?? [];
-  const skipped =
-    section.skipped === undefined ? [] : [`  ! ${section.skipped} journal${section.skipped === 1 ? "" : "s"} skipped`];
-  return rows.length === 0 && section.more === undefined && skipped.length === 0 && warnings.length === 0
-    ? []
-    : [
-        boardSectionHeader(label, rows.length, section.more, section.skipped, section.total),
-        ...rows.flatMap((row) => ["", ...rowLines(row)]),
-        ...skipped,
-        ...warnings,
-        ...(section.more ? [`  ${boardMoreLine(rows.length, section.total)}`] : []),
-      ];
+  const { rows = [], skipped, more, total } = section;
+  if (rows.length === 0 && more === undefined && skipped === undefined && warnings.length === 0) return [];
+  const diagnostics = skipped === undefined
+    ? warnings
+    : akuma ? [...warnings, skippedLine(skipped, "unreadable heart")] : [skippedLine(skipped, "journal"), ...warnings];
+  return [
+    { kind: "section", label, tail: boardSectionHeader("", rows.length, more, skipped, total), state: "ok" },
+    ...rows.flatMap((row) => [blank, ...rowLines(row)]),
+    ...diagnostics,
+    ...(more ? [{ kind: "muted", indent: 2, text: boardMoreLine(rows.length, total) } as const] : []),
+  ];
 }
 
 type BoardGate = NonNullable<ContractKanshiRow["gates"]>[number];
@@ -171,11 +202,11 @@ function gateStateDetail(gate: string, problem: BoardUnmet, positions: readonly 
   }
 }
 
-function boardGateBox(unmet: readonly BoardUnmet[]): string {
-  if (unmet.some(({ state }) => state === "unsatisfied")) return "!";
-  if (unmet.some(({ state }) => state === "stale")) return "~";
-  if (unmet.some(({ state }) => state === "applicability-pending")) return "?";
-  return " ";
+function boardGateBox(unmet: readonly BoardUnmet[]): readonly [string, MarkTone] {
+  if (unmet.some(({ state }) => state === "unsatisfied")) return ["!", "error"];
+  if (unmet.some(({ state }) => state === "stale")) return ["~", "warning"];
+  if (unmet.some(({ state }) => state === "applicability-pending")) return ["?", "warning"];
+  return [" ", "muted"];
 }
 
 function boardGateDetail(gate: string, requirementCount: number, unmet: readonly BoardUnmet[]): string | undefined {
@@ -208,23 +239,32 @@ function boardGateDetail(gate: string, requirementCount: number, unmet: readonly
   return parts.join("; ");
 }
 
-function contractChecklistItem({ gate, requirementCount, unmet }: BoardGate): string {
+function contractChecklistItem({ gate, requirementCount, unmet }: BoardGate): KanshiSpan {
   const name = boardGateName(gate);
-  if (unmet === undefined || unmet.length === 0) return `[x] ${name}`;
+  if (unmet === undefined || unmet.length === 0) return { text: `[x] ${safeText(name)}`, tone: "success" };
+  const [box, tone] = boardGateBox(unmet);
   const detail = boardGateDetail(gate, requirementCount, unmet);
-  return `[${boardGateBox(unmet)}] ${name}${detail === undefined ? "" : ` (${detail})`}`;
+  return { text: safeText(`[${box}] ${name}${detail === undefined ? "" : ` (${detail})`}`), tone };
 }
 
-function contractChecklist(row: ContractKanshiRow, observedAt: string, activityAge: string | undefined): string {
+function contractStatusSpans(row: ContractKanshiRow, observedAt: string): readonly KanshiSpan[] {
+  const activity = agoText(row.lastActivityAt, observedAt);
   const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
-  const showAge = age !== undefined && age !== activityAge;
-  const deliver = row.delivered ? `[x] deliver${showAge ? ` (${age})` : ""}` : "[ ] deliver";
-  return [deliver, ...(row.gates ?? []).map(contractChecklistItem)].join("  ");
-}
-
-function contractDiffText(diffStat: ContractKanshiRow["diffStat"]): string | undefined {
-  if (diffStat === undefined || (diffStat.insertions === 0 && diffStat.deletions === 0)) return undefined;
-  return `+${diffStat.insertions} -${diffStat.deletions}`;
+  const showAge = age !== undefined && age !== activity;
+  const diff = row.diffStat;
+  const hasDiff = diff !== undefined && (diff.insertions !== 0 || diff.deletions !== 0);
+  const gap = { text: "  " };
+  const spans: KanshiSpan[] = [row.delivered
+    ? { text: `[x] deliver${showAge ? ` (${age})` : ""}`, tone: "success" }
+    : { text: "[ ] deliver", tone: "muted" }];
+  for (const gate of row.gates ?? []) spans.push(gap, contractChecklistItem(gate));
+  if (hasDiff || activity !== undefined) spans.push({ text: "    " });
+  if (hasDiff) {
+    spans.push({ text: `+${diff.insertions}`, tone: "success" }, { text: " " }, { text: `-${diff.deletions}`, tone: "error" });
+    if (activity !== undefined) spans.push(gap);
+  }
+  if (activity !== undefined) spans.push({ text: activity, tone: "muted" });
+  return spans;
 }
 
 function visibleContractAkumas(row: ContractKanshiRow, akumas: BoardAkumaLiveness): readonly string[] {
@@ -245,12 +285,16 @@ function visibleContractAkumas(row: ContractKanshiRow, akumas: BoardAkumaLivenes
   return items;
 }
 
+const CONTRACT_MARK_TONES: Readonly<Partial<Record<string, MarkTone>>> = {
+  "●": "success", "✗": "error", "!": "error", "?": "warning", "‖": "warning", "⧗": "warning",
+};
+
 function contractBoardRowLines(
   row: ContractKanshiRow,
   dispatchIncomplete: boolean,
   observedAt: string,
   akumas: BoardAkumaLiveness,
-): readonly string[] {
+): readonly KanshiBoardLine[] {
   const facts: string[] = [row.id];
   const links = visibleContractAkumas(row, akumas);
   if (links.length > 0) facts.push(links.join(", "));
@@ -259,16 +303,12 @@ function contractBoardRowLines(
     return state === "active" ? id : `${id} (${state})`;
   });
   if (needs !== undefined) facts.push(`needs ${needs.join(", ")}`);
-  const activityAge = agoText(row.lastActivityAt, observedAt);
-  const checklist = contractChecklist(row, observedAt, activityAge);
-  const metrics = [contractDiffText(row.diffStat), activityAge]
-    .filter((part): part is string => part !== undefined)
-    .join("  ");
-  const statusLine = metrics.length === 0 ? checklist : `${checklist}    ${metrics}`;
+  const mark = contractBoardMark(row, dispatchIncomplete, akumas);
+  const title = safeText(row.title ?? "title unavailable");
   return [
-    `${boardRowPrefix(contractBoardMark(row, dispatchIncomplete, akumas))}${safeText(row.title ?? "title unavailable")}`,
-    `${BOARD_ROW_INDENT}${safeText(statusLine)}`,
-    `${BOARD_ROW_INDENT}${facts.map(safeText).join(" · ")}`,
+    { kind: "row", mark, markTone: CONTRACT_MARK_TONES[mark] ?? "muted", spans: [{ text: title, tone: "normal" }] },
+    { kind: "continuation", extraIndent: 0, spans: contractStatusSpans(row, observedAt) },
+    { kind: "muted", indent: BOARD_ROW_INDENT.length, text: facts.map(safeText).join(" · ") },
   ];
 }
 
@@ -290,9 +330,10 @@ function contractBoardBlock(
   section: ContractBoardSection,
   observedAt: string,
   akumas: BoardAkumaLiveness,
-): readonly string[] {
+): readonly KanshiBoardLine[] {
   const warnings = boardWarnings(section);
-  if ("kind" in section) return unavailableBoardBlock("CONTRACTS", section, warnings);
+  const label = "CONTRACTS";
+  if ("kind" in section) return unavailableBoardBlock(label, section, warnings);
   const { delivered, undelivered } = section.counts;
   const total = delivered + undelivered;
   const skipped = section.skipped;
@@ -300,13 +341,40 @@ function contractBoardBlock(
   if (total === 0 && skipped === undefined && !partial && warnings.length === 0) return [];
   const rows = section.rows ?? [];
   const dispatchIncomplete = partial || section.dispatchUnavailable === true;
-  const rowBlocks = rows.flatMap((row) => ["", ...contractBoardRowLines(row, dispatchIncomplete, observedAt, akumas)]);
   return [
-    `${boardSectionHeader("CONTRACTS", total, undefined, skipped)}${partial ? " · Dispatch partial" : ""}`,
-    ...rowBlocks,
-    ...(skipped === undefined ? [] : [`  ! ${skipped} journal${skipped === 1 ? "" : "s"} skipped`]),
+    {
+      kind: "section", label, state: "ok",
+      tail: boardSectionHeader("", total, undefined, skipped) + (partial ? " · Dispatch partial" : ""),
+    },
+    ...rows.flatMap((row) => [blank, ...contractBoardRowLines(row, dispatchIncomplete, observedAt, akumas)]),
+    ...(skipped === undefined ? [] : [skippedLine(skipped, "journal")]),
     ...warnings,
   ];
+}
+
+export function projectKanshiBoard(report: KanshiReport, context: TextRenderContext): readonly KanshiBoardLine[] {
+  const blocks = [
+    contractBoardBlock(report.contracts, report.observedAt, boardAkumaLiveness(report.akumas)),
+    catalogueBoardBlock("AKUMA", report.akumas, (row) => worldAkumaRowLines(row, report.observedAt, context)),
+    catalogueBoardBlock("DEBTS", report.debts, worldDebtRowLines),
+  ].filter((block) => block.length > 0);
+  return blocks.length === 0
+    ? [{ kind: "muted", indent: 0, text: "○ world empty" }]
+    : blocks.flatMap((block, index) => index === 0 ? block : [blank, ...block]);
+}
+
+function plainBoardLine(line: KanshiBoardLine): string {
+  switch (line.kind) {
+    case "blank": return "";
+    case "section": return line.label + line.tail;
+    case "row":
+    case "continuation": {
+      const prefix = line.kind === "row" ? boardRowPrefix(line.mark) : BOARD_ROW_INDENT + " ".repeat(line.extraIndent);
+      return prefix + line.spans.map(({ text }) => text).join("");
+    }
+    case "diagnostic":
+    case "muted": return " ".repeat(line.indent) + line.text;
+  }
 }
 
 export function renderKanshiText(
@@ -314,10 +382,5 @@ export function renderKanshiText(
   context: TextRenderContext = { columns: DEFAULT_CLI_COLUMNS, color: false },
 ): string {
   if (!("contracts" in report)) return renderSelectedContract(report).join("\n");
-  const blocks = [
-    contractBoardBlock(report.contracts, report.observedAt, boardAkumaLiveness(report.akumas)),
-    renderAkumaBoard(report.akumas, report.observedAt, context, false),
-    boardBlock("DEBTS", report.debts, worldDebtRowLines),
-  ].filter((block) => block.length > 0);
-  return blocks.length === 0 ? "○ world empty" : blocks.map((block) => block.join("\n")).join("\n\n");
+  return projectKanshiBoard(report, context).map(plainBoardLine).join("\n");
 }

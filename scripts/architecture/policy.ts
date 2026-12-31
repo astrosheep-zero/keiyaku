@@ -254,8 +254,11 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [
         errorBase,
         any("pi/**"),
+        any("cli/render/kanshi.ts", ["projectKanshiBoard", "KanshiBoardLine", "KanshiSpan"]),
         types("library/keiyaku.ts", ["KeiyakuFor"]),
         any("kanshi/index.ts", ["Kanshi"]),
+        types("kanshi/report.ts", ["KanshiReport"]),
+        runtime("library/keiyaku-attribution.ts", ["deliveryOwner"]),
         any("library/repo.ts", ["Repo"]),
         any("world.ts", ["World"]),
         runtime("library/keiyaku-identity.ts", ["akumaCallerFromEnvironment"]),

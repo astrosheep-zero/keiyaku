@@ -56,8 +56,16 @@ export function registerKeiyakuTools(pi: ExtensionAPI): void {
       ...(entry.outputSchema === undefined ? {} : { outputSchema: entry.outputSchema }),
       async execute(_id, args, signal, _onUpdate, ctx) {
         const recordArgs = args as Record<string, unknown>;
-        const { disposition, ...result } = await callModelTool(name, recordArgs, invocationContext(ctx, pi), signal);
-        return { ...result, details: { disposition } };
+        const { disposition, value, owner, ...result } = await callModelTool(
+          name,
+          recordArgs,
+          invocationContext(ctx, pi),
+          signal,
+        );
+        const details = name === "kanshi" && !result.isError && value !== undefined
+          ? { disposition, board: value, ...(owner === undefined ? {} : { owner }) }
+          : { disposition };
+        return { ...result, details };
       },
       renderCall(args, theme) {
         return renderKeiyakuCall(name, args as Record<string, unknown> | undefined, theme);

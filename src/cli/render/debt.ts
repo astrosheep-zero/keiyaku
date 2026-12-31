@@ -13,6 +13,7 @@ import type {
   DebtWarning,
 } from "../../debt/index.js";
 import type { DebtKanshiRow } from "../../kanshi/report.js";
+import type { KanshiBoardLine } from "./kanshi.js";
 import { debtMark } from "./marks.js";
 import { renderStructuredRefusal } from "./refusal.js";
 import { BOARD_ROW_INDENT, boardRowPrefix, emptyCatalogue, exactIndentedLines, safeText } from "./terminal.js";
@@ -51,7 +52,10 @@ function edge(label: string, ref: DebtRef): string {
   return `  ${label} ${ref.id} · ${dispositionText(ref.state)}`;
 }
 
-export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly string[] {
+export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly [
+  Extract<KanshiBoardLine, { kind: "row" }>,
+  Extract<KanshiBoardLine, { kind: "muted" }>,
+] {
   const meta = [
     row.id,
     ...(row.disposition === "ready" ? [] : [dispositionText(row.disposition)]),
@@ -60,8 +64,17 @@ export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contra
       : [row.contract.kind === "unavailable" ? "contract association unavailable" : row.contract.contractId]),
   ];
   return [
-    `${boardRowPrefix(debtMark(row.disposition))}P${row.priority}  ${safeText(row.title)}`,
-    `${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`,
+    {
+      kind: "row",
+      mark: debtMark(row.disposition),
+      markTone: row.disposition === "blocked" ? "warning" : row.disposition === "done" ? "success" : "muted",
+      spans: [
+        { text: `P${row.priority}`, tone: row.priority === 0 ? "error" : row.priority === 1 ? "warning" : "muted" },
+        { text: "  ", tone: "muted" },
+        { text: safeText(row.title), tone: "normal" },
+      ],
+    },
+    { kind: "muted", indent: BOARD_ROW_INDENT.length, text: meta.map(safeText).join(" · ") },
   ];
 }
 
@@ -70,7 +83,14 @@ export function renderDebtList(result: DebtCatalogue): string {
   if (result.rows.length === 0) return emptyCatalogue("debts");
   return [
     "DEBTS",
-    ...result.rows.flatMap((row) => ["", ...worldDebtRowLines(row)]),
+    ...result.rows.flatMap((row) => {
+      const [head, meta] = worldDebtRowLines(row);
+      return [
+        "",
+        boardRowPrefix(head.mark) + head.spans.map(({ text }) => text).join(""),
+        " ".repeat(meta.indent) + meta.text,
+      ];
+    }),
     ...(result.more === true ? ["  …"] : []),
   ].join("\n");
 }
