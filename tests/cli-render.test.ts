@@ -398,11 +398,45 @@ test("settings scope coordinates containing controls round-trip to the actual fi
   const text = await runCli(["settings"], runtime);
   assert.equal(json.exit, 0, json.stderr);
   assert.equal(text.exit, 0, text.stderr);
-  const encoded = /^  project  read  (.+)$/mu.exec(text.stdout)?.[1];
+  const encoded = /^  project  read · (.+)$/mu.exec(text.stdout)?.[1];
   assert.ok(encoded);
   assert.doesNotMatch(encoded, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
   assert.equal(JSON.parse(encoded), realpathSync.native(project));
   assert.equal(json.value.scopes.project.path, realpathSync.native(project));
+});
+
+test("standalone Contract and Debt catalogues put titles first and keep native status", () => {
+  const text = renderVerb("ls", { selector: "kei/" }, {
+    kind: "returned",
+    value: { kind: "contract-catalogue", rows: [
+      { id: contract, title: "Awaiting evidence", phase: "bound", delivered: true },
+      { id: contractId("kei/new"), phase: "bound" },
+      { id: contractId("kei/landed"), title: "Landed", phase: "claimed", delivered: true },
+      { id: contractId("kei/stopped"), title: "Stopped", phase: "abandoned", delivered: true },
+    ], skipped: 1, more: true },
+  }, context);
+  assert.equal(text, [
+    "CONTRACTS", "",
+    "  ⧗  Awaiting evidence", `     ${contract} · bound · delivered`, "",
+    "  ○  title unavailable", "     kei/new · bound · undelivered", "",
+    "  ✓  Landed", "     kei/landed · accepted", "",
+    "  ×  Stopped", "     kei/stopped · abandoned · delivered",
+    "  ! 1 journal skipped", "  …",
+  ].join("\n"));
+
+  const debts = renderVerb("ls", { selector: "debt/" }, {
+    kind: "returned",
+    value: { kind: "debt-catalogue", rows: [
+      { id: "debt/ready", title: "Ready for work", priority: 1, disposition: "ready" },
+      { id: "debt/blocked", title: "Waiting to start", priority: 2, disposition: "blocked" },
+    ], more: true },
+  }, context);
+  assert.equal(debts, [
+    "DEBTS", "",
+    "  ○  P1  Ready for work", "     debt/ready", "",
+    "  ‖  P2  Waiting to start", "     debt/blocked · blocked",
+    "  …",
+  ].join("\n"));
 });
 
 test("leaf help surfaces recognized settings and clean target movement", () => {

@@ -1,28 +1,29 @@
 import type { AkumaNameCatalog } from "../../index.js";
 import type { ContractCatalogue, ContractSummary } from "../../protocol/read/status.js";
 import { lifecycleWord } from "./contract-observation.js";
-import { emptyCatalogue, safeText } from "./terminal.js";
+import { BOARD_ROW_INDENT, boardRowPrefix, emptyCatalogue, safeText } from "./terminal.js";
 
 function contractRowLines(row: ContractSummary): readonly string[] {
+  const active = row.phase === "bound";
+  const delivered = row.delivered === true;
+  const mark = row.phase === "claimed" ? "✓" : row.phase === "abandoned" ? "×" : delivered ? "⧗" : "○";
+  const delivery = delivered && row.phase !== "claimed" ? " · delivered" : active ? " · undelivered" : "";
   return [
-    `${safeText(row.id)} · ${lifecycleWord(row.phase)} · ${safeText(row.title ?? "title unavailable")}`,
-    `  delivery ${row.delivered === true ? "present" : "absent"}`,
+    `${boardRowPrefix(mark)}${safeText(row.title ?? "title unavailable")}`,
+    `${BOARD_ROW_INDENT}${safeText(row.id)} · ${lifecycleWord(row.phase)}${delivery}`,
   ];
 }
 
 export function renderContractCatalogue(list: ContractCatalogue): string {
   const rows = list.rows ?? [];
   const skipped =
-    list.skipped === undefined ? [] : [`! ${list.skipped} journal${list.skipped === 1 ? "" : "s"} skipped`];
-  if (rows.length === 0) {
-    return skipped.length === 0 ? emptyCatalogue("contracts") : ["CONTRACTS", "", ...skipped].join("\n");
-  }
+    list.skipped === undefined ? [] : [`  ! ${list.skipped} journal${list.skipped === 1 ? "" : "s"} skipped`];
+  if (rows.length === 0 && skipped.length === 0 && list.more !== true) return emptyCatalogue("contracts");
   return [
     "CONTRACTS",
-    ...(skipped.length === 0 ? [] : ["", ...skipped]),
-    "",
-    ...rows.flatMap(contractRowLines),
-    ...(list.more === true ? ["…"] : []),
+    ...rows.flatMap((row) => ["", ...contractRowLines(row)]),
+    ...skipped,
+    ...(list.more === true ? ["  …"] : []),
   ].join("\n");
 }
 

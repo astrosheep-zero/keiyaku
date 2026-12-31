@@ -33,13 +33,11 @@ test("opaque fields preserve type and structure and escape unsafe keys and strin
   assert.deepEqual(namedValueLines("value", {
     camelCase: "false", camel_case: false, empty: [], rows: [1, "1"], [unsafe]: "a\n\tb",
   }), [
-    "value  object (5)",
+    "value",
     '  camelCase  "false"',
     "  camel_case  false",
-    "  empty  list (0)",
-    "  rows  list (2)",
-    '    "0"  1',
-    '    "1"  "1"',
+    "  empty  []",
+    '  rows  [1, "1"]',
     '  "a\\u200db"  "a\\n\\tb"',
   ]);
   for (const value of [unsafe, "a\ufffdb", "\u2028\u2029", "\u007f", "\n\t"]) {

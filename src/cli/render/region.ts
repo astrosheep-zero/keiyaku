@@ -1,6 +1,6 @@
 import { emptyCatalogue, opaqueCoordinate } from "./terminal.js";
 import type { RegionOverlap, RegionRead } from "../../kanshi/index.js";
-import type { RegionSharedGroup, RegionSharedRelation } from "../../kanshi/report.js";
+import type { RegionDeclaration, RegionSharedGroup, RegionSharedRelation } from "../../kanshi/report.js";
 
 function sharedRelationText(relation: RegionSharedRelation): string {
   if (relation === "mine-within-theirs") return "left within right";
@@ -25,12 +25,19 @@ function sharedGroupBlock(group: RegionSharedGroup): string {
   ].join("\n");
 }
 
-function overlapBlocks(overlaps: readonly RegionOverlap[]): readonly string[] {
+function declarationLines({ id, patterns }: RegionDeclaration): readonly string[] {
+  return [
+    id,
+    ...(patterns.length === 0 ? ["  (no patterns)"] : patterns.map((pattern) => `  ${opaqueCoordinate(pattern)}`)),
+  ];
+}
+
+function overlapBlocks(overlaps: readonly RegionOverlap[], indent = ""): readonly string[] {
   return overlaps.flatMap(({ contractId, patterns }) => [
-    `overlap  ${contractId}`,
+    `${indent}overlap  ${contractId}`,
     ...patterns.map(
       ({ mine, theirs, relation }) =>
-        `  ${mine} ~ ${theirs}${relation === undefined ? " (exact match)" : ` (${relation})`}`,
+        `${indent}  ${mine} ~ ${theirs}${relation === undefined ? " (exact match)" : ` (${relation})`}`,
     ),
   ]);
 }
@@ -42,10 +49,11 @@ export function renderRegionText(result: RegionObservation): string {
   if (result.kind === "absent") return emptyCatalogue("region");
   if (result.kind === "failed") return [`× region`, `  reason  ${result.diagnostic}`].join("\n");
   if (result.kind === "contract-region") {
-    const header = `region  ${result.id}  ${result.patterns.join(" ")}`;
-    return [header, ...(result.overlaps === undefined ? ["  overlap  none"] : overlapBlocks(result.overlaps))].join(
-      "\n",
-    );
+    const overlaps = result.overlaps ?? [];
+    return [
+      ...declarationLines(result),
+      ...(overlaps.length === 0 ? ["  overlap  none"] : overlapBlocks(overlaps, "  ")),
+    ].join("\n");
   }
   if (result.kind === "region-overlaps") {
     const overlaps = result.overlaps;
@@ -60,5 +68,5 @@ export function renderRegionText(result: RegionObservation): string {
   const declarations = result.declarations ?? [];
   return declarations.length === 0
     ? emptyCatalogue("region")
-    : declarations.map((declaration) => `region  ${declaration.id}  ${declaration.patterns.join(" ")}`).join("\n");
+    : declarations.map((declaration) => declarationLines(declaration).join("\n")).join("\n\n");
 }

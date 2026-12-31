@@ -51,20 +51,6 @@ function edge(label: string, ref: DebtRef): string {
   return `  ${label} ${ref.id} · ${dispositionText(ref.state)}`;
 }
 
-export function debtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly string[] {
-  const meta = [
-    row.id,
-    dispositionText(row.disposition),
-    ...(row.contract === undefined
-      ? []
-      : [row.contract.kind === "unavailable" ? "contract association unavailable" : row.contract.contractId]),
-  ];
-  return [
-    `${boardRowPrefix(debtMark(row.disposition))}P${row.priority} · ${safeText(row.title)}`,
-    `${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`,
-  ];
-}
-
 export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly string[] {
   const meta = [
     row.id,
@@ -82,7 +68,11 @@ export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contra
 export function renderDebtList(result: DebtCatalogue): string {
   if ("absent" in result) return "debt world absent";
   if (result.rows.length === 0) return emptyCatalogue("debts");
-  return ["DEBTS", ...result.rows.flatMap(debtRowLines), ...(result.more === true ? ["…"] : [])].join("\n");
+  return [
+    "DEBTS",
+    ...result.rows.flatMap((row) => ["", ...worldDebtRowLines(row)]),
+    ...(result.more === true ? ["  …"] : []),
+  ].join("\n");
 }
 
 function textTimestamp(timestamp: string): string {

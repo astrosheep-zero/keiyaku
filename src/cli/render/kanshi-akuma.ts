@@ -12,7 +12,6 @@ import {
   boardRowPrefix,
   boardSectionHeader,
   emptyCatalogue,
-  identityLine,
   safeText,
   type TextRenderContext,
 } from "./terminal.js";
@@ -121,34 +120,29 @@ function worldAkumaRowBlocks(
   return rows.flatMap((row) => ["", ...worldAkumaRowLines(row, observedAt, context)]);
 }
 
-function rosterAges({ lifeAt, lastActivityAt }: AkumaKanshiRow, observedAt: string): string[] {
-  const life = lifeAt === undefined ? undefined : ageText(lifeAt, observedAt);
-  const activity = lastActivityAt === undefined ? undefined : ageText(lastActivityAt, observedAt);
-  return [
-    ...(life === undefined ? [] : [life]),
-    ...(activity === undefined || activity === life ? [] : [`activity ${activity}`]),
-  ];
-}
-
 function standaloneAkumaRowLines(
   row: AkumaKanshiRow,
   observedAt: string,
   { caller, owner }: Pick<TextRenderContext, "owner"> & { caller?: string },
 ): readonly string[] {
-  const surveillance = surveillanceSummary(row.surveillants, owner);
+  const [alias, ...others] = row.aliases ?? [];
   const facts = [
     row.life,
-    ...rosterAges(row, observedAt),
-    ...(row.pending === undefined ? [] : [`pending input ${row.pending}`]),
-    ...(surveillance === undefined ? [] : [surveillance]),
+    ...worldAges(row, observedAt),
+    ...(row.pending === undefined ? [] : [`${row.pending} pending`]),
+  ];
+  const surveillance = surveillanceSummary(row.surveillants, owner, "watching");
+  const meta = [
+    ...(alias === undefined ? [] : [row.id]),
+    ...others.filter((name) => name !== alias),
     ...(row.contract === undefined ? [] : [row.contract]),
-    ...(caller !== undefined && row.parentAkumaId !== undefined && row.parentAkumaId !== caller
-      ? [`by ${row.parentAkumaId}`]
-      : []),
+    ...(surveillance === undefined ? [] : [surveillance]),
+    ...(row.parentAkumaId === undefined || row.parentAkumaId === caller ? [] : [`by ${row.parentAkumaId}`]),
   ];
   return [
-    identityLine(akumaMark(row.life), row.id, `${akumaLabel(row)} · ${facts.join(" · ")}`.trim()),
-    ...warningLines(row.warnings).map((line) => `  ${line}`),
+    `${boardRowPrefix(akumaMark(row.life))}${safeText(alias ?? row.id)}  ${facts.map(safeText).join(" · ")}`,
+    ...(meta.length === 0 ? [] : [`${BOARD_ROW_INDENT}${meta.map(safeText).join(" · ")}`]),
+    ...warningLines(row.warnings).map((line) => `${BOARD_ROW_INDENT}${line}`),
   ];
 }
 
@@ -188,12 +182,12 @@ export function renderAkumaBoard(
   if (rows.length === 0 && diagnostics.length === 0 && section.more !== true && skipped === undefined)
     return standalone ? [emptyCatalogue("akuma")] : [];
   const body = standalone
-    ? ["", ...rows.flatMap((row) => standaloneAkumaRowLines(row, observedAt, context))]
+    ? rows.flatMap((row) => ["", ...standaloneAkumaRowLines(row, observedAt, context)])
     : worldAkumaRowBlocks(rows, observedAt, context);
   return [
     standalone ? "AKUMA" : boardSectionHeader("AKUMA", rows.length, section.more, skipped, total),
     ...body,
     ...diagnostics,
-    ...akumaBoardTail(rows.length, section.more, skipped, total, standalone).map((line) => `${indent}${line}`),
+    ...akumaBoardTail(rows.length, section.more, skipped, total, standalone).map((line) => `  ${line}`),
   ];
 }

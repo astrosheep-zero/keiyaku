@@ -55,6 +55,21 @@ test("Kanshi Region reads own declarations, grouped contract overlaps, and query
     ],
   });
 
+  assert.ok(own.kind === "contract-region");
+  assert.equal(renderRegionText(own), [
+    first.contractId,
+    "  src/**",
+    "  docs/guide/**",
+    `  overlap  ${second.contractId}`,
+    "    src/** ~ src/cli/** (theirs-within-mine)",
+  ].join("\n"));
+  const declarations = await Kanshi.of({ world: await World.at(repository.path), repo: await Repo.at(repository.path) }).region();
+  assert.ok(declarations.kind === "region-declarations");
+  assert.deepEqual(renderRegionText(declarations).split("\n\n").sort(), [
+    `${first.contractId}\n  src/**\n  docs/guide/**`,
+    `${second.contractId}\n  src/cli/**\n  tests/**`,
+  ].sort());
+
   const path = await read(repository, { kind: "path", patterns: ["src/cli/invoke.ts"] });
   assert.deepEqual(path, {
     kind: "region-overlaps",

@@ -113,11 +113,13 @@ test("ls --mine selects this process caller's World-local descendants", async (t
 
   const text = await runCli(["-C", root, "ls", "aku/*/*", "--mine", "--settled"], { environment });
   assert.equal(text.exit, 0, text.stderr);
-  const descendantLine = text.stdout.split("\n").find((line) => line.includes(grandchild.id));
-  assert.ok(descendantLine, "the descendant remains in the filtered catalogue");
-  assert.ok(descendantLine.includes(`by ${direct.id}`), "the descendant names its immediate parent");
-  const directLine = text.stdout.split("\n").find((line) => line.includes(`${direct.id} ·`));
-  assert.equal(directLine?.includes("· by"), false, "a direct child names no calling Akuma");
+  const blocks = text.stdout.split("\n\n");
+  const descendantBlock = blocks.find((block) => block.includes(`${grandchild.id}  `));
+  assert.ok(descendantBlock, "the descendant remains in the filtered catalogue");
+  assert.ok(descendantBlock.includes(`by ${direct.id}`), "the descendant names its immediate parent");
+  const directBlock = blocks.find((block) => block.includes(`${direct.id}  `));
+  assert.ok(directBlock, "the direct child remains in the filtered catalogue");
+  assert.doesNotMatch(directBlock, /\bby aku\//u, "a direct child names no calling Akuma");
   assert.doesNotMatch(text.stdout, /dddd0004/u);
 
   const childListCli = await cliJson<AkumaList>(["-C", root, "ls", "aku/*/*", "--mine", "--settled"], {

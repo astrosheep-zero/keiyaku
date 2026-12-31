@@ -9,12 +9,36 @@ import { parseAkumaId } from "../src/akuma/identity.js";
 import type { AkumaObservation, AkumaWaitItem } from "../src/akuma/selection-observation.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
+import { parseAkumaAlias } from "../src/identity/selector.js";
 import { modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { answeredOutcome, completedTool, startedTool, turnStarted, AKUMA_ACTIVITY_AT } from "./support/kanshi-activity.js";
 
 const context = { columns: 100, color: false };
 const id = parseAkumaId("aku/worker/1234abcd").id;
 const at = new Date(2026, 0, 1, 23, 59).toISOString();
+
+test("standalone Akuma catalogue foregrounds aliases and shows only caller watching state", () => {
+  const other = parseAkumaId("aku/worker/5678abcd").id;
+  const parent = parseAkumaId("aku/worker/abcd5678").id;
+  const observedAt = "2026-01-02T00:10:00.000Z";
+  const text = renderVerb("ls", { selector: "aku/*/*" }, {
+    kind: "returned",
+    value: { kind: "akuma-catalogue", observedAt, rows: [
+      { id, life: "running", lifeAt: "2026-01-02T00:00:00.000Z", lastActivityAt: "2026-01-02T00:08:00.000Z",
+        pending: 2, aliases: [parseAkumaAlias("@lead"), parseAkumaAlias("@backup")], surveillants: ["watcher"],
+        parentAkumaId: parent, warnings: ["partial observation"] },
+      { id: other, life: "asleep", lifeAt: observedAt, surveillants: ["someone else"] },
+    ], more: true },
+  }, { ...context, owner: "watcher" });
+  assert.equal(text, [
+    "AKUMA", "",
+    "  ●  @lead  running · 10m ago · active 2m ago · 2 pending",
+    `     ${id} · @backup · watching · by ${parent}`,
+    "     ! partial observation", "",
+    `  ○  ${other}  asleep · now`,
+    "  …",
+  ].join("\n"));
+});
 
 function observation(life: AkumaObservation["life"], rows: readonly ActivityRow[], driving?: number): AkumaObservation {
   const { birth: _birth, ...facts } = akumaStatusSchema.parse({

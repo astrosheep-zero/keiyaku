@@ -165,10 +165,9 @@ test("settings CLI retains scoped failures and available opaque observations", a
     assert.equal(text.exit, 0, text.stderr);
     assert.equal(text.stderr, "");
     assert.match(text.stdout, /  user  read/u);
-    assert.match(text.stdout, /  project  failed[\s\S]*settings root must be an object\n  namespace/u);
-    assert.match(text.stdout, /  namespace  future  failed\n    failure  project\n/u);
+    assert.match(text.stdout, /  project  failed[\s\S]*settings root must be an object\n\n  future  failed\n    ! project\n/u);
     assert.equal(text.stdout.match(/settings root must be an object/gu)?.length, 1);
-    assert.match(text.stdout, /    entry  local · user\n      value  object \(1\)\n        token  "synthetic"/u);
+    assert.match(text.stdout, /    local  \(user\)\n      token  "synthetic"/u);
     assert.doesNotMatch(text.stdout, /shadows user|redacted/u);
     const json = await cliJson<Pick<Settings, "scopes" | "namespaces">>(["-C", value.project, "settings"], runtime);
     assert.equal(json.exit, 0, json.stderr);
@@ -184,6 +183,53 @@ test("settings CLI retains scoped failures and available opaque observations", a
   } finally {
     value.close();
   }
+});
+
+test("settings text shows environment keys only and renders other values as a tree", async (t) => {
+  const value = fixture();
+  t.after(value.close);
+  const long = "x".repeat(80);
+  const provider = {
+    env: { Z: "provider-secret", A: { token: "nested-secret" } },
+    argv: ["node", "scripts/worker.js"],
+    pipeline: [{ args: [long, "serve"], enabled: true }],
+    config: { env: { ordinary: "opaque" }, empty: {}, args: [] },
+  };
+  const user = { env: { HOME: "user-secret", "odd key": false }, providers: { worker: provider, empty: { env: {} } } };
+  writeFileSync(join(value.home, "settings.json"), JSON.stringify(user));
+  const project = { env: { HOME: { token: "project-secret" } } };
+  writeProjectSettings(value.project, project);
+
+  const runtime = { cwd: value.project, environment: { KEIYAKU_HOME: value.home } };
+  const text = await runCli(["settings"], runtime);
+  assert.equal(text.exit, 0, text.stderr);
+  assert.equal(text.stdout.split("\n\n").slice(1).join("\n\n").trimEnd(), [
+    "  env",
+    "    HOME  (project · shadows user)",
+    '    "odd key"  (user)',
+    "",
+    "  providers",
+    "    empty  (user)",
+    "      env  {}",
+    "    worker  (user)",
+    "      env  [A, Z]",
+    '      argv  ["node", "scripts/worker.js"]',
+    "      pipeline",
+    "        - args",
+    `            - "${long}"`,
+    '            - "serve"',
+    "          enabled  true",
+    "      config",
+    "        env",
+    '          ordinary  "opaque"',
+    "        empty  {}",
+    "        args  []",
+  ].join("\n"));
+
+  const json = await cliJson<Pick<Settings, "namespaces">>(["settings"], runtime);
+  assert.equal(json.exit, 0, json.stderr);
+  assert.deepEqual(json.value.namespaces?.env?.entries?.HOME?.value, project.env.HOME);
+  assert.deepEqual(json.value.namespaces?.providers?.entries?.worker?.value, provider);
 });
 
 function writeProjectSettings(root: string, value: unknown): void {

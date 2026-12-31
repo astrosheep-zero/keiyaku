@@ -104,8 +104,13 @@ and underlying causes.
   past-tense titles with changed fields (or unchanged on no-op); Debt show omits
   millisecond precision in text and keeps full precision in JSON. Region overlap
   and shared-region views present patterns, directional relations, and complete
-  declarers without asserting severity or code conflicts. Opaque Settings values
-  use reversible terminal-safe escaping with exact names, types, and provenance.
+  declarers without asserting severity or code conflicts. Declarations group
+  individual patterns beneath their Contract identity so each remains scannable.
+  Settings text shows a readable hierarchy without synthetic type counts, using
+  reversible terminal-safe escaping with exact names, types, and provenance.
+  At declared environment-variable locations, text shows names and available
+  provenance only, regardless of their values; JSON preserves the exact Settings
+  observation.
   `whoami` leads with self, names requested absence/unknowns explicitly, omits
   Akuma-only detail for non-Akumas, and avoids repeating context matching
   Dispatch. Reset receipts list confirmed removals and retained residue without
@@ -150,12 +155,16 @@ failures appear once for the section.
   `ready` on open ready rows, and keep `blocked` and Contract associations
   visible.
 
-**Standalone catalogues (`ls`).** Keep thin owner rows without width-dependent
-variants; bounded catalogues mark truncation without inventing counts or
-continuation commands. Empty catalogues name their surface once. Caller-scoped
-Akuma lists label indirect descendants with their immediate calling Akuma when
-known. Akuma status and standalone rosters show standing audience size and
-caller membership.
+**Standalone catalogues (`ls`).** Share the World board's scan-first hierarchy:
+lead with a marked title or primary Akuma alias, subordinate complete identity
+and supporting facts, and separate row blocks consistently. Contracts present
+only journal lifecycle and relevant delivery facts, and Debts use the same row
+as the World board. Akuma rosters show caller watching membership when present
+rather than non-watching counts. Caller-scoped Akuma lists label indirect
+descendants with their immediate calling Akuma when known. Addressed Akuma
+status retains standing audience size and caller membership. Bounded catalogues
+mark truncation without inventing counts or continuation commands, keep skipped
+records distinct, and name empty surfaces once.
 
 **Addressed status (`status`).** Reads one Contract or Akuma with full ordered
 facts. Contract status covers active and terminal phases uniformly: identity,
