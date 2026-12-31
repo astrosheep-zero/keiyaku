@@ -17,7 +17,7 @@ const turn = { sequence, at: timestamp, turnSequence: count };
 const diffstat = z.strictObject({ added: count.safe(), removed: count.safe() });
 const change = z.strictObject({
   op: z.enum(["add", "update", "delete", "unspecified"]), path: text,
-  diffstat: diffstat.exactOptional(), patch: text.exactOptional(),
+  diffstat: diffstat.exactOptional(), patch: text.exactOptional(), content: text.exactOptional(),
 });
 const call = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), command: text }),
@@ -48,6 +48,9 @@ const supportedRow = z.discriminatedUnion("kind", [
     })) }),
   z.strictObject({ kind: z.literal("tool"), ...turn, name: nonblank, toolId: text, call,
     phase: z.enum(["started", "completed"]), result: result.exactOptional(), truncated }),
+  z.strictObject({ kind: z.literal("permission"), ...turn, requests: z.array(z.strictObject({
+    id: text, action: text, resources: z.array(text), tool: text.exactOptional(),
+  })), truncated }),
   z.strictObject({ kind: z.literal("outcome"), ...turn, outcome }),
 ]);
 

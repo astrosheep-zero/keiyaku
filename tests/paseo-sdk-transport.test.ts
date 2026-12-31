@@ -472,6 +472,23 @@ test("SDK isolates bad records within trusted windows and continues to a real ou
   }
 });
 
+test("an SDK write with observed content becomes a native write preview", async (t) => {
+  const { transport, set } = await fakeTransport(t);
+  const content = "export const answer = 42;\n";
+  await set({ streamHistory: { ...frame(1), highest: 2, rows: [...frame(1).rows, {
+    kind: "tool", name: "write", toolId: "write-1", phase: "completed", sequence: 2, turnSequence: 1, at,
+    call: { kind: "fileChange", changes: [{ op: "add", path: "answer.ts", content }] }, result: { status: "ok" },
+  }] } });
+  const stream = transport.stream("/world", "aku/test/1", new AbortController().signal)[Symbol.asyncIterator]();
+  const result = await stream.next();
+  assert.ok(!result.done);
+  const events: ProviderEvent[] = [];
+  createMirror("session", (event) => { ProviderEventSchema.parse(event); events.push(event); }).publish(result.value);
+  const call = events.flatMap((event) => event.type === "timeline.item" && event.item.type === "tool_call" ? [event.item] : []);
+  assert.deepEqual(call.map(({ detail }) => detail), [{ type: "write", filePath: "answer.ts", content }]);
+  await stream.return?.();
+});
+
 const AKU = "aku/test/11111111";
 const RECEIPT = { kind: "told", akumaId: AKU, tellId: "tell/7" } as const;
 
@@ -542,9 +559,9 @@ test("a subscription pulls one window at a time, opens on the current frame, and
   assert.equal(streams[0]?.signal.aborted, true);
   assert.equal(streams[0]?.returned, true);
   assert.equal(streams[1]?.signal.aborted, false, "the sibling SDK subscription is not cancelled");
-  await set({ status: { provider: "pi" } });
-  assert.deepEqual(await transport.status("/world", "aku/test/1", new AbortController().signal), { provider: "pi" },
-    "ordinary requests proceed while an observation waits");
+  await set({ status: { provider: "pi", cwd: "/akuma/worktree" } });
+  assert.deepEqual(await transport.status("/world", "aku/test/1", new AbortController().signal),
+    { provider: "pi", cwd: "/akuma/worktree" }, "ordinary requests proceed while an observation waits");
   await set({ streamHistory: frame(5) });
   assert.deepEqual(pulled(await other.next()), [5],
     "the unrelated subscription keeps pulling after its neighbour is released");
@@ -736,17 +753,18 @@ test("the evaluated bundle mirrors a real Akuma through the public streaming sur
   assert.deepEqual(tools(), [[callId, "running"], [callId, "completed"]],
     "the completion updates that one item rather than pairing by names, arguments or timestamps");
 
-  // Narration and final answer retain independent durable identities.
+  // The producer keeps separate rows; the bundle only deduplicates their presentation.
   await appendActivity(consumer.paths, { turnSequence, at, event: { type: "assistant", text: "the final line" } });
   const spoken = () => items().filter((item) => item.type === "assistant_message" && item.text === "the final line");
   await until(() => spoken().length > 0);
-  const live = spoken()[0];
-  assert.ok(live?.id !== undefined, "intermediate speech arrives as its own native message");
+  const liveId = spoken()[0]?.id;
+  assert.match(liveId ?? "", /^keiyaku:said\//u, "speech arrives under its own identity");
+  const settled = () => events.filter((event) => event.type === "session.turn" && event.state === "completed").length;
   await endTurn(consumer.paths, { turnSequence, completedAt: at,
     outcome: { kind: "answered", answer: "the final line", session: { sessionId: "paseo-sdk-evaluated" } } });
-  await until(() => spoken().length > 1);
-  assert.deepEqual(spoken().map((item) => item.id), [live.id, `keiyaku:turn/${turnSequence}`],
-    "the final answer keeps its Turn identity beside the independent narration");
+  await until(() => settled() === 1);
+  assert.equal(settled(), 1);
+  assert.deepEqual(spoken().map((item) => item.id), [liveId], "identical final speech is displayed only once");
 
   // One observation for the session's whole life, idle included: sealing this
   // Turn and starting a later one must arrive through that same subscription,
@@ -768,11 +786,24 @@ test("the evaluated bundle mirrors a real Akuma through the public streaming sur
       ],
       truncated: true,
     } });
+    const notice = () => items().find((item) => item.id?.startsWith("keiyaku:permission/"));
+    await until(() => notice() !== undefined);
+    assert.equal(notice()?.level, "warning");
+    assert.match(notice()?.message ?? "", /^Awaiting approval: edit files \u00b7 write \u00b7 src\/one\.ts/u);
+    assert.ok(!items().some((item) => item.message?.startsWith("Observation incomplete")));
     const board = await consumer.readBoard(consumer.root);
     assert.deepEqual(board.akumas.rows.find(({ id }) => id === consumer.akuId)?.awaitingApproval, [
       "write: edit files (src/one.ts, src/two.ts)", "read secret (config.env)", "bash: run tests (clipped)",
     ]);
   });
+
+  await appendActivity(consumer.paths, { turnSequence: later.sequence, at, event: { type: "assistant", text: "progress" } });
+  await endTurn(consumer.paths, { turnSequence: later.sequence, completedAt: at,
+    outcome: { kind: "answered", answer: "distinct answer", session: { sessionId: "paseo-sdk-evaluated" } } });
+  await until(() => settled() === 2);
+  assert.equal(settled(), 2);
+  assert.deepEqual(items().filter((item) => item.type === "assistant_message").map(({ text }) => text),
+    ["the final line", "progress", "distinct answer"]);
 
   await t.test("the Kanshi board keeps non-active prerequisites copyable as canonical IDs", async () => {
     const repository = repositoryWithMain();

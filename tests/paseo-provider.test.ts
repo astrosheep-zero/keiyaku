@@ -157,6 +157,18 @@ test("lost execution fails once, before a successor, even when the start left th
   assert.deepEqual(turns(replay.events).map(e => e.state), ["started", "failed"]);
 });
 
+test("relative image reads prefer the Akuma's execution directory before replay", async (t) => {
+  const h = await harness(t, {
+    status: async () => ({ cwd: "/akuma/worktree" }),
+    window: async () => [turn(1), { kind: "tool", sequence: 2, turnSequence: 1, at, name: "read",
+      toolId: "diagram", call: { kind: "read", path: "images/diagram.png" }, phase: "completed", result: { status: "ok" } }],
+  });
+  await h.open({ config: { ...h.config, cwd: "/parent/workspace" } });
+  const preview = items(h.events).find(({ item }) => item.type === "assistant_message");
+  assert.deepEqual(preview?.item, { type: "assistant_message", id: "keiyaku:tool-image/1/diagram",
+    text: "\n\n![diagram.png](file:///akuma/worktree/images/diagram.png)\n\n" });
+});
+
 test("Stop closing local loss acknowledges the request without inventing cancellation", async (t) => {
   let window = page([turn(2)]);
   const h = await harness(t, { window: async () => window, stop: async () => {

@@ -326,6 +326,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
     return {
       ...(typeof fields?.provider === "string" ? { provider: fields.provider } : {}),
       ...(typeof fields?.model === "string" ? { model: fields.model } : {}),
+      ...(typeof fields?.cwd === "string" ? { cwd: fields.cwd } : {}),
       ...(activeTurn ? { activeTurnSequence: Number(activeTurn[1]) } : {}),
     };
   };

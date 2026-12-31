@@ -133,13 +133,21 @@ without blocking creation) and locates the installed Keiyaku SDK once via
   explicit refresh, Tell, and proven Stop coalesce onto that observation. Failed
   or ended streams retain prior display, surface an unavailable notice, and
   reopen only on the next explicit refresh.
-- **Timeline mapping**: reports and surveillance changes map to informational
-  notifications; thoughts to reasoning; speech to assistant messages (reusing
-  producer `foldedSaidSequence` so answered outcomes do not duplicate final
-  narration); tools to native `tool_call` items keyed by Turn-scoped `toolId`
-  (single-file `fileChange` with observed `patch` renders as native edit diff;
-  unwitnessed results end only that tool item as canceled); canceled outcomes
+- **Timeline mapping**: reports and surveillance changes are informational
+  notifications. Approval waits are warnings; clearance is informational.
+  Thoughts appear as reasoning. The mirror suppresses a final answer that
+  repeats trailing speech after the last tool in the same Turn, and publishes a
+  matching clipped answer's continuation under the speech's existing identity.
+  Distinct answers and the underlying SDK history stay intact. Canceled outcomes
   close the Turn without an error item.
+- **Tool details**: native tool items use Turn-scoped tool identities. A
+  successful whole-image read adds an inline preview, resolving relative paths
+  against the Akuma's execution directory when known (SVG only for `imageView`).
+  Observed file patches become single- or multi-file edit diffs; observed text
+  writes become write previews. In-flight single-file changes show a header;
+  unsupported or incomplete change details keep their original evidence.
+  Search scope selects grep, glob, or web search. Unwitnessed results end only
+  the associated tool item as canceled.
 - **Steer & prompt**: nonblank plain text only; ordinary Steer calls SDK `tell`
   without interrupting (holding racing history publication until correlated via
   `clientMessageId` and admitted `tellId`). Auto prompts correlate only their

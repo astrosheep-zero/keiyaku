@@ -28,7 +28,7 @@ export function raceAbort<T>(
 }
 
 /** The public Akuma configuration one read-only observation reports, when it is known. */
-export type StatusObservation = Readonly<{ provider?: string; model?: string; activeTurnSequence?: number }>;
+export type StatusObservation = Readonly<{ provider?: string; model?: string; cwd?: string; activeTurnSequence?: number }>;
 /** Read one Akuma's public status projection for display; failure rejects. */
 export type StatusReader = (world: string, akuId: string, signal: AbortSignal) => Promise<StatusObservation>;
 export type CallerReader = (world: string, akuId: string, signal: AbortSignal) => Promise<

@@ -1,3 +1,5 @@
+import { posix, win32 } from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { ProviderEvent, ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 import type { History, Row } from "./keiyaku.js";
@@ -5,6 +7,72 @@ import type { AdmittedMessage } from "./message.js";
 
 type Emit = (event: ProviderEvent) => void;
 type Turn = { sequence: number; closed: boolean };
+type ToolRow = Extract<Row, { kind: "tool" }>;
+type ToolDetail = Extract<ProviderTimelineItem, { type: "tool_call" }>["detail"];
+type FileChanges = Extract<ToolRow["call"], { kind: "fileChange" }>["changes"];
+type SaidRow = Extract<Row, { kind: "said" }>;
+
+function fileChangeDetail(changes: FileChanges, phase: ToolRow["phase"]): ToolDetail | undefined {
+  const [first] = changes;
+  if (!first) return undefined;
+  const filePath = first.path;
+  if (changes.length === 1) {
+    if (first.patch !== undefined) return { type: "edit", filePath, unifiedDiff: first.patch };
+    if (first.content !== undefined) return { type: "write", filePath, content: first.content };
+    if (phase === "started") return { type: first.op === "add" ? "write" : "edit", filePath };
+    return undefined;
+  }
+  const sections: string[] = [];
+  for (const { path, op, patch } of changes) {
+    if (patch === undefined) return undefined;
+    const body = patch.replace(/\r?\n$/u, "");
+    const before = op === "add" ? "/dev/null" : `a/${path}`;
+    const after = op === "delete" ? "/dev/null" : `b/${path}`;
+    const header = `diff --git a/${path} b/${path}`;
+    sections.push(body.startsWith("diff --git ") ? body : [header,
+      ...(body.startsWith("--- ") ? [] : [`--- ${before}`, `+++ ${after}`]),
+      ...(body ? [body] : []),
+    ].join("\n"));
+  }
+  return { type: "edit", filePath, unifiedDiff: sections.join("\n\n") };
+}
+
+const searchToolNames = { content: "grep", files: "glob", web: "web_search" } as const;
+const windowsAbsolute = /^(?:[a-z]:[\\/]|\\\\)/iu;
+
+function imagePreview(row: ToolRow, cwd?: string): string | undefined {
+  const { call } = row;
+  if (call.kind !== "read" || row.phase !== "completed" || row.result?.status !== "ok" ||
+    call.offset !== undefined || call.limit !== undefined) return undefined;
+  let { path } = call;
+  let uri: string | undefined;
+  try {
+    if (/^file:/iu.test(path)) {
+      const url = new URL(path);
+      path = decodeURIComponent(url.pathname);
+      uri = url.href;
+    } else {
+      let windows = windowsAbsolute.test(path);
+      if (!windows && !posix.isAbsolute(path)) {
+        // Do not treat an external URI as a path under the Akuma's directory.
+        if (/^[a-z][a-z\d+.-]*:/iu.test(path)) return undefined;
+        if (cwd && windowsAbsolute.test(cwd)) {
+          path = win32.resolve(cwd, path);
+          windows = true;
+        } else if (cwd && posix.isAbsolute(cwd)) path = posix.resolve(cwd, path);
+      }
+      if (windows || posix.isAbsolute(path)) uri = pathToFileURL(path, { windows }).href;
+    }
+  } catch { return undefined; }
+  if (!/\.(?:png|jpe?g|gif|webp)$/iu.test(path) && !(row.name === "imageView" && /\.svg$/iu.test(path))) return undefined;
+  const basename = (windowsAbsolute.test(path) ? win32 : posix).basename(path);
+  const alt = (basename || "Image").replace(/[\\\[\]]/gu, "\\$&").replace(/[\r\n]/gu, " ");
+  // Node escapes file-URL path bytes, but parentheses are Markdown delimiters.
+  if (uri === undefined && /[\r\n]/u.test(path)) return undefined;
+  const destination = uri === undefined ? `<${path.replace(/[\\<>]/gu, "\\$&")}>`
+    : uri.replace(/\(/gu, "%28").replace(/\)/gu, "%29");
+  return `\n\n![${alt}](${destination})\n\n`;
+}
 
 function ended(history: History, sequence: number): boolean {
   return history.rows.some((row) => row.kind === "outcome" && row.turnSequence === sequence) ||
@@ -20,7 +88,7 @@ function latestTurn(history: History, hint = 0): number {
   return (history.lostTurns ?? []).reduce((sequence, lost) => Math.max(sequence, lost.turnSequence), latest);
 }
 
-export function createMirror(sessionId: string, emit: Emit) {
+export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
   let covered: { high: number; signatures: Map<number, string> } | undefined;
   let turn: Turn | undefined;
   const openTurns = new Map<number, Turn>();
@@ -31,6 +99,16 @@ export function createMirror(sessionId: string, emit: Emit) {
   let deferredReannounce = false;
   let deferredActiveTurnSequence: number | undefined;
   const displayedTells = new Map<string, number | undefined>();
+  const trailingSaid = new Map<number, Readonly<{ row: SaidRow; seeded: boolean }>>();
+  function trackSaid(row: Row, seeded = false) {
+    if (row.kind === "said") trailingSaid.set(row.turnSequence, { row, seeded });
+    if (row.kind === "tool" || row.kind === "outcome") {
+      const previous = trailingSaid.get(row.turnSequence);
+      trailingSaid.delete(row.turnSequence);
+      return previous;
+    }
+    return undefined;
+  }
   // Scope Paseo's transient turnId to this provider session so a reopened mirror
   // never collides with a prior connection's turn_failed/turn_canceled closedTurnId.
   const turnId = (sequence: number) => `${sessionId}:turn/${sequence}`;
@@ -50,6 +128,7 @@ export function createMirror(sessionId: string, emit: Emit) {
   };
   const failLost = (history: History) => {
     for (const { turnSequence, reason } of history.lostTurns ?? []) {
+      trailingSaid.delete(turnSequence);
       const target = openTurns.get(turnSequence);
       if (!target || history.rows.some((row) => row.kind === "outcome" && row.turnSequence === turnSequence)) continue;
       const message = `Keiyaku lost local execution of turn/${turnSequence} (${reason}); no outcome was recorded.`;
@@ -75,11 +154,14 @@ export function createMirror(sessionId: string, emit: Emit) {
       ...(clientMessageId === undefined ? {} : { clientMessageId }) }, row.at);
   };
   const mirror = {
+    setCwd(path: string) { cwd = path; },
     seed(history: History, activeTurnSequence?: number) {
-      const { rows } = history;
+      const rows = [...history.rows].sort((a, b) => a.sequence - b.sequence);
       covered = { high: history.highest ?? 0,
         signatures: new Map(rows.map((row) => [row.sequence, JSON.stringify(row)])) };
+      trailingSaid.clear();
       for (const row of rows) {
+        trackSaid(row, true);
         if (row.kind === "tell") displayedTells.set(row.tellId, row.sequence);
         else if (row.kind === "adapter-diagnostic") observationWarning(row);
       }
@@ -161,9 +243,12 @@ export function createMirror(sessionId: string, emit: Emit) {
             : "Earlier retained history is outside this bounded mirror read. Execution state is unchanged." });
       }
       coverageNotice = noticeKey;
+      if (covered && (input.hasEarlier || input.historyLost) &&
+        (lowest === undefined || lowest > covered.high + 1)) trailingSaid.clear();
       for (const row of rows) {
         if (latestStartMissing && !latestEnded && rowTurn(row) === latest) advance(input, latest);
         if (covered?.signatures.get(row.sequence) === JSON.stringify(row)) continue;
+        const said = trackSaid(row);
         if (row.kind === "tell") {
           userMessage(row);
         } else if (row.kind === "call") {
@@ -179,8 +264,7 @@ export function createMirror(sessionId: string, emit: Emit) {
           // only the stand-in an older producer wrote instead, so an honestly empty
           // output is never replaced by its diagnostic.
           const output = result === undefined ? undefined : result.output === undefined ? result.message : result.output;
-          const single = row.call.kind === "fileChange" && row.call.changes.length === 1 ? row.call.changes[0] : undefined;
-          const detail: Extract<ProviderTimelineItem, { type: "tool_call" }>["detail"] = row.call.kind === "run"
+          const detail: ToolDetail = (row.call.kind === "run"
             ? { type: "shell", command: row.call.command,
               ...(output === undefined ? {} : { output }),
               ...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }) }
@@ -191,13 +275,11 @@ export function createMirror(sessionId: string, emit: Emit) {
                 ...(output === undefined ? {} : { content: output }) }
               : row.call.kind === "search"
                 ? { type: "search", query: row.call.query,
+                  ...(row.call.scope === undefined ? {} : { toolName: searchToolNames[row.call.scope] }),
                   ...(output === undefined ? {} : { content: output }),
                   ...(row.truncated === undefined ? {} : { truncated: row.truncated }) }
-                // One observed file patch is the whole operation; anything else keeps
-                // the complete change list so no single file stands in for the rest.
-                : row.call.kind === "fileChange" && single?.patch !== undefined
-                  ? { type: "edit", filePath: single.path, unifiedDiff: single.patch }
-                  : { type: "unknown", input: z.json().parse(row.call), output: result === undefined ? null : z.json().parse(result) };
+                : row.call.kind === "fileChange" ? fileChangeDetail(row.call.changes, row.phase) : undefined)
+            ?? { type: "unknown", input: z.json().parse(row.call), output: result === undefined ? null : z.json().parse(result) };
           item({ type: "tool_call", id: `keiyaku:tool/${toolIdentity}`, callId: `tool/${toolIdentity}`, name: row.name,
             detail, metadata: { turnSequence: row.turnSequence, sequence: row.sequence,
               ...(row.truncated === undefined ? {} : { truncated: row.truncated }),
@@ -206,6 +288,9 @@ export function createMirror(sessionId: string, emit: Emit) {
             ...(result?.status === "error"
               ? { status: "failed", error: z.json().parse(result) }
               : { status: row.phase === "started" ? "running" : "completed", error: null }) }, row.at);
+          const preview = imagePreview(row, cwd);
+          if (preview !== undefined)
+            item({ type: "assistant_message", id: `keiyaku:tool-image/${toolIdentity}`, text: preview }, row.at);
         } else if (row.kind === "said") {
           item({ type: "assistant_message", id: `keiyaku:said/${row.sequence}`, text: row.text }, row.at);
         } else if (row.kind === "thought") {
@@ -221,10 +306,24 @@ export function createMirror(sessionId: string, emit: Emit) {
             message: `Progress report: ${row.text}` }, row.at);
         } else if (row.kind === "note") {
           item({ type: "notification", id: `keiyaku:note/${row.sequence}`, level: "info", message: row.text }, row.at);
+        } else if (row.kind === "permission") {
+          const requests = row.requests.map(({ action, tool, resources }) =>
+            [action, ...(tool ? [tool] : []), ...resources].join(" \u00b7 "));
+          item({ type: "notification", id: `keiyaku:permission/${row.sequence}`, ...(requests.length === 0
+            ? { level: "info", message: "Approval wait cleared" }
+            : { level: "warning", message: `Awaiting approval: ${requests.join("; ")}${row.truncated ? " (clipped)" : ""}` }) }, row.at);
         } else if (row.kind === "outcome") {
-          if (row.outcome.kind !== "canceled") item(row.outcome.kind === "answered"
-            ? { type: "assistant_message", id: `keiyaku:turn/${row.turnSequence}`, text: row.outcome.answer }
-            : { type: "error", id: `keiyaku:turn/${row.turnSequence}`, message: row.outcome.diagnostic }, row.at);
+          const id = `keiyaku:turn/${row.turnSequence}`;
+          if (row.outcome.kind === "answered") {
+            const answer = row.outcome.answer;
+            if (said?.row.truncated && answer.startsWith(said.row.text)) {
+              // A new host session has no text snapshot for history it skipped.
+              const text = said.seeded ? answer.slice(said.row.text.length) : answer;
+              if (text) item({ type: "assistant_message", id: `keiyaku:said/${said.row.sequence}`, text }, row.at);
+            } else if (said?.row.text !== answer) item({ type: "assistant_message", id, text: answer }, row.at);
+          } else if (row.outcome.kind === "failed") {
+            item({ type: "error", id, message: row.outcome.diagnostic }, row.at);
+          }
           finish(openTurns.get(row.turnSequence), row.outcome.kind === "answered" ? "completed" : row.outcome.kind,
             row.outcome.kind === "failed" ? row.outcome.diagnostic : undefined);
         }

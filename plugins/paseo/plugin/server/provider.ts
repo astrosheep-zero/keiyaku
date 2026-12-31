@@ -38,7 +38,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             if (input.persistence && input.persistence.version !== 1) throw new Error("Unsupported persistence version");
             const target = await mirrorTarget(input.persistence?.data ?? input.config.providerOptions);
             const world = target.world;
-            const mirror = createMirror(input.sessionId, emit);
+            const mirror = createMirror(input.sessionId, emit, input.config.cwd);
             const cancellation = new AbortController();
             const agentId = input.config.env.PASEO_AGENT_ID;
             // The opening window seeds retained state instead of announcing it.
@@ -230,6 +230,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
               try {
                 const observed = await transport.status(world, target.akuId, cancellation.signal);
                 initialTurnSequence = observed.activeTurnSequence;
+                if (observed.cwd) mirror.setCwd(observed.cwd);
                 if (!cancellation.signal.aborted) emit({ type: "session.config", sessionId: input.sessionId, config: modelConfig(observed) });
               } catch (error) {
                 if (!cancellation.signal.aborted) emit({ type: "session.notice", sessionId: input.sessionId, notice: {
