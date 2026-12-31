@@ -75,6 +75,27 @@ async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestB
   return bornObservation(paths, expected, () => read(paths), snapshot);
 }
 
+export async function isCoordinateRunning(paths: AkumaPaths, expected: AkumaId): Promise<boolean> {
+  let claim: Pick<HeldAkumaLeash, "release"> | null;
+  try {
+    claim = await HeldAkumaLeash.try(paths, "observe");
+  } catch (error) {
+    if (isHeartAbsent(error) && !(await heartExists(paths))) return false;
+    throw error;
+  }
+  if (claim !== null) {
+    claim.release();
+    return false;
+  }
+  const snapshot = await readLifeSnapshot(paths).catch((error: unknown) => {
+    if (isHeartAbsent(error)) return null;
+    throw error;
+  });
+  if (!snapshot?.soul) return false;
+  const observed = await bornObservation(paths, expected, () => readLifeSnapshot(paths), snapshot);
+  return observed.currentLife === "running";
+}
+
 export async function readCoordinateLife(paths: AkumaPaths, expected: AkumaId) {
   const observed = await observeCoordinate(paths, expected, readLifeSnapshot);
   return "currentLife" in observed ? observed.currentLife : observed.life;

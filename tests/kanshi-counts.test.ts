@@ -45,14 +45,13 @@ async function traceGit<T>(path: string, action: () => Promise<T>) {
   }
 }
 
-test("settled counting reads lifecycle once, tolerates broken detail, and requires lifecycle authority", async t => {
+test("running counts probe the leash before narrow lifecycle evidence", async t => {
   const root = await World.at(temporaryDirectory(t, "kei-count-life-"));
   const createdAt = "2026-08-09T00:00:00.000Z";
-  const { paths, leash } = await bornDirectAkuma({ root, akumaName: "worker", draw: "abcd1234", createdAt });
-  try {
-    const { sequence } = await leash.recordBody(paths, { leashTakenAt: createdAt });
-    await finishBodyIfIdle(paths, { sequence, at: createdAt });
-  } finally { leash.release(); }
+  const settled = await bornDirectAkuma({ root, akumaName: "worker", draw: "abcd1234", createdAt });
+  const finished = await settled.leash.recordBody(settled.paths, { leashTakenAt: createdAt });
+  await finishBodyIfIdle(settled.paths, { sequence: finished.sequence, at: createdAt });
+  settled.leash.release();
   const prepare = DatabaseSync.prototype.prepare;
   let reads = 0;
   t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
@@ -60,14 +59,39 @@ test("settled counting reads lifecycle once, tolerates broken detail, and requir
     return prepare.call(this, sql);
   });
   assert.equal(await countRunningAkuma(root), 0);
+  assert.equal(reads, 0);
+  writeFileSync(settled.paths.heart, "corrupt");
+  assert.equal(await countRunningAkuma(root), 0);
+  assert.equal(reads, 0);
+  renameSync(settled.paths.leash, `${settled.paths.leash}.saved`);
+  await assert.rejects(countRunningAkuma(root), /Cannot classify/);
+  writeFileSync(settled.paths.leash, "corrupt");
+  await assert.rejects(countRunningAkuma(root), /Cannot classify/);
+  rmSync(settled.paths.leash);
+  renameSync(`${settled.paths.leash}.saved`, settled.paths.leash);
+
+  const running = await bornDirectAkuma({ root, akumaName: "worker", draw: "abcd1235", createdAt });
+  t.after(() => running.leash.release());
+  const body = await running.leash.recordBody(running.paths, { leashTakenAt: createdAt });
+  reads = 0;
+  assert.equal(await countRunningAkuma(root), 1);
   assert.equal(reads, 1);
-  const db = new DatabaseSync(paths.heart);
+  const db = new DatabaseSync(running.paths.heart);
   try {
     db.exec("DROP TABLE activity; DROP TABLE sessions; DROP TABLE tells; DROP TABLE surveillance");
+    reads = 0;
+    assert.equal(await countRunningAkuma(root), 1);
+    assert.equal(reads, 1);
+    db.prepare("INSERT INTO kills(body_sequence, evidence, at) VALUES (?, 'killed', ?)").run(body.sequence, createdAt);
+    assert.equal(await countRunningAkuma(root), 0);
+    db.exec("DELETE FROM kills");
+    await running.leash.recordBodyHung(running.paths, { sequence: body.sequence, diagnostic: "cannot retire", at: createdAt });
     assert.equal(await countRunningAkuma(root), 0);
     db.exec("DROP TABLE bodies");
     await assert.rejects(countRunningAkuma(root), /Cannot classify/);
   } finally { db.close(); }
+  writeFileSync(running.paths.heart, "corrupt");
+  await assert.rejects(countRunningAkuma(root), /Cannot classify/);
 });
 
 test("a large synchronous read pool yields between completed batches", async () => {
@@ -115,9 +139,11 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     Intent: "Observe counts accurately.", Design: "owner", Region: "src/**",
   }), gates: [] }));
   await terminal.kei.abandon();
+  let runningHeart = "";
   for (let i = 1; i <= 11; i++) {
     const running = await bornDirectAkuma({ root: world, akumaName: "worker", draw: i.toString(16).padStart(8, "0"), createdAt: "2026-08-09T00:00:00.000Z" });
     context.after(() => running.leash.release());
+    runningHeart = running.paths.heart;
     await running.leash.recordBody(running.paths, { leashTakenAt: running.soul.createdAt });
   }
   const stopped = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "000000ff", createdAt: "2026-08-09T00:00:00.000Z" });
@@ -186,10 +212,20 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
   });
 
   writeFileSync(stopped.paths.heart, "corrupt");
-  const broken = await Kanshi.of({ world, repo }).counts();
-  assert.ok(typeof broken.akuma !== "number" && broken.akuma.kind === "failed");
-  assert.deepEqual(broken.contracts, report.contracts);
-  assert.deepEqual(broken.debts, report.debts);
+  const intact = await Kanshi.of({ world, repo }).counts();
+  assert.deepEqual([intact.akuma, intact.contracts, intact.debts], [report.akuma, report.contracts, report.debts]);
+  const assertOnlyAkumaFailed = async () => {
+    const broken = await Kanshi.of({ world, repo }).counts();
+    assert.ok(typeof broken.akuma !== "number" && broken.akuma.kind === "failed");
+    assert.deepEqual(broken.contracts, report.contracts);
+    assert.deepEqual(broken.debts, report.debts);
+  };
+  const leashBytes = readFileSync(stopped.paths.leash);
+  writeFileSync(stopped.paths.leash, "corrupt");
+  await assertOnlyAkumaFailed();
+  writeFileSync(stopped.paths.leash, leashBytes);
+  writeFileSync(runningHeart, "corrupt");
+  await assertOnlyAkumaFailed();
 });
 
 test("absence, explicit Repo and crossing validation remain independent", async (context) => {
@@ -330,8 +366,7 @@ test("caller running count preserves readable ancestry beyond the display bound"
   }
   assert.equal((await readSoul(ancestor.paths))?.id, ancestor.id);
   assert.equal((await selected()).akuma, 11);
-  const total = (await kanshi.counts()).akuma;
-  assert.ok(typeof total !== "number" && total.kind === "failed");
+  assert.equal((await kanshi.counts()).akuma, 12);
   writeFileSync(ancestor.paths.heart, "corrupt");
   unrelated.leash.release();
   writeFileSync(unrelated.paths.heart, "corrupt");

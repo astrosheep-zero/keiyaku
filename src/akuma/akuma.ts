@@ -5,7 +5,7 @@ import { z } from "zod";
 import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
 import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
-import { readCoordinateLife, rosterListRow } from "./akuma-observe.js";
+import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
 import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, readSoul, upgradeHeartIfNeeded } from "./heart/index.js";
 import {
@@ -285,16 +285,16 @@ export async function countRunningAkuma(path: WorldRoot): Promise<number> {
   const { rows } = await knownAkuma(path);
   const observations = await boundedMap(rows, async ({ id, paths }) => {
     try {
-      return await readCoordinateLife(paths, id);
+      return await isCoordinateRunning(paths, id);
     } catch (error) {
       return { error };
     }
   });
   let running = 0;
   for (const observed of observations) {
-    if (typeof observed !== "string")
+    if (typeof observed !== "boolean")
       throw new Error("Cannot classify every recognized Akuma", { cause: observed.error });
-    if (observed === "running") running++;
+    if (observed) running++;
   }
   return running;
 }
@@ -308,7 +308,7 @@ export async function countCallerRunningAkuma(path: WorldRoot, caller: AkumaCall
     known.rows.filter(({ id }) => members.has(id)),
     async ({ id, paths }) => {
       try {
-        return (await readCoordinateLife(paths, id)) === "running" ? 1 : 0;
+        return (await isCoordinateRunning(paths, id)) ? 1 : 0;
       } catch {
         // Failed life does not erase the already proven Soul edge for descendants.
         return 0;

@@ -121,7 +121,11 @@ tree. Contract counting does not decode journals or observe prerequisites,
 workspaces, targets, or gates. It never uses bounded catalogue rows as totals;
 unrelated detail failures cannot prevent a count. An incomplete membership
 observation fails only that count; absence and a complete empty authority remain
-distinct. Repo
+distinct. Running counts judge execution seats from each recognized coordinate's
+leash first. A free leash proves non-running without reading Heart; a held leash
+requires Heart lifecycle evidence to establish birth and exclude killed or hung
+Bodies. An unreadable leash or unreadable Heart behind a held leash fails only
+the Akuma count. Repo
 and World availability are independent, and the aggregate is one read-time
 observation rather than a cross-product transaction.
 
