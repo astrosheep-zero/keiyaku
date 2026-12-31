@@ -107,6 +107,7 @@ export {
   HeartAbsentError,
   HeldAkumaLeash,
   classifyHeartSchema,
+  checkpointHeartBestEffort,
   initializeHeart,
   isHeartAbsent,
   probeLeash,

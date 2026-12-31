@@ -30,9 +30,11 @@ versions. Current-format observation stays read-only. Reading a directly
 supported predecessor reports that an upgrade is required without changing its
 retained history or checkpointing its transaction log. Only an explicit Heart
 write transaction can convert that predecessor. Explicit Heart reconciliation
-commits only that conversion, without admitting any new facts, and does not
-acquire a writer for a Heart already observed in the current format. Ordinary
-writes commit conversion only with an actual admitted fact change. Both paths
+converts supported predecessors without admitting new facts. For current-format
+Hearts it acquires a writer only to checkpoint a non-empty transaction log while
+execution custody is free, leaving logical facts unchanged. Settling a Body may
+also checkpoint its current-format transaction log before releasing execution
+custody. Ordinary writes commit conversion only with an actual admitted fact change. Both paths
 preserve retained facts, their relationships, and allocation high-water marks.
 Refusal, failure, and an ordinary operation that changes no facts leave the
 predecessor and its retained history intact. Tell admission may observe the unchanged frozen Soul coordinate

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
-import { activitySlice, readHeart, readTell, readTurn, recordTellReceipt } from "../src/akuma/heart/index.js";
+import { driveAkumaBody } from "../src/akuma/body.js";
+import { activitySlice, HeldAkumaLeash, readHeart, readTell, readTurn, recordTell, recordTellReceipt } from "../src/akuma/heart/index.js";
 import { HeartNeedsUpgradeError, LEASH_SCHEMA, UnsupportedHistoricalHeartError } from "../src/akuma/heart/schema.js";
 import { encodeSoulRow } from "../src/akuma/heart/soul.js";
-import { withReadOnlyHeart } from "../src/akuma/heart/storage.js";
+import { createHeartReader, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
 import { allocateAkumaDirectory } from "../src/akuma/identity.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
@@ -18,6 +19,7 @@ import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.
 import { runCli } from "./support/cli-fixtures.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { soulFixture } from "./support/akuma-fixtures.js";
+import { answering } from "./support/akuma-tell.js";
 
 const AT = "2026-10-29T00:00:00.000Z";
 const HIGH_WATER = 9000;
@@ -203,6 +205,7 @@ test("addressed reconcile upgrades a retained v32 Heart by identity or alias wit
       } else {
         assert.deepEqual(await invocation.reconcile({ selector: id }), { kind: "akuma", akumaId: id, upgradedHearts: 1 });
       }
+      assert.equal(walSize(paths.heart), 0);
       await withReadOnlyHeart(paths, (db) => {
         assert.equal(db.prepare("SELECT version FROM akuma_schema").get()?.version, 33);
         assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -272,6 +275,125 @@ test("World reconcile keeps both Contract and Heart progress beside per-Heart fa
   assert.deepEqual(retainedBytes(unsupported.paths.heart), before);
   assert.equal(readFileSync(corrupt.paths.heart, "utf8"), "not a database");
   assert.equal((await invocation.status({ selector: id })).kind, "akuma");
+});
+
+async function bornCurrent(t: TestContext) {
+  const fixture = await soulFixture("keiyaku-checkpoint-");
+  t.after(fixture.close);
+  const { paths } = fixture.allocated;
+  const leash = (await HeldAkumaLeash.try(paths))!;
+  try {
+    await leash.birth(paths, fixture.soul);
+  } finally {
+    leash.release();
+  }
+  return fixture;
+}
+
+function walSize(heart: string): number {
+  return existsSync(`${heart}-wal`) ? statSync(`${heart}-wal`).size : 0;
+}
+
+test("Body completion checkpoints with and without an idle external reader", async (t) => {
+  for (const external of [false, true]) {
+    await t.test(external ? "reader retained" : "no reader", async (t) => {
+      const { root, allocated: { paths } } = await bornCurrent(t);
+      await recordTell(paths, { kind: "tell", id: "input", body: "hello", recordedAt: AT });
+      const reader = external ? createHeartReader(paths) : undefined;
+      await reader?.read((db) => db.prepare("SELECT * FROM soul").get());
+      try {
+        await driveAkumaBody({ paths }, answering("done"), { world: root, now: () => AT });
+        assert.equal(walSize(paths.heart), 0);
+        if (external) assert.ok(existsSync(`${paths.heart}-wal`));
+        else assert.equal(existsSync(`${paths.heart}-wal`), false);
+        assert.equal((await readTell(paths, "input"))?.state, "told");
+      } finally {
+        reader?.clear();
+      }
+    });
+  }
+});
+
+test("current Heart reconcile checkpoints only orphaned WAL under free custody", async (t) => {
+  const { root, allocated: { id, paths } } = await bornCurrent(t);
+  const invocation = Keiyaku.for({ cwd: root, environment: {} });
+  const result = { kind: "akuma", akumaId: id };
+  const reader = createHeartReader(paths);
+  await reader.read((db) => db.prepare("SELECT * FROM soul").get());
+  await recordTell(paths, { kind: "tell", id: "retained", body: "retained", recordedAt: AT });
+  assert.ok(walSize(paths.heart) > 0);
+  const before = await reader.read(retainedFacts);
+  const held = (await HeldAkumaLeash.try(paths))!;
+  try {
+    assert.deepEqual(await invocation.reconcile({ selector: id }), result);
+    assert.ok(walSize(paths.heart) > 0);
+  } finally {
+    held.release();
+  }
+  using writer = new DatabaseSync(paths.heart);
+  writer.exec("BEGIN IMMEDIATE");
+  const locked = await runCli(["reconcile", id], { cwd: root, environment: {} });
+  assert.equal(locked.exit, 0);
+  assert.equal(locked.stdout.trimEnd(), `✓ reconciled  ${id}\n  unchanged`);
+  assert.ok(walSize(paths.heart) > 0);
+  writer.exec("ROLLBACK");
+  writer.close();
+  reader.clear();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(walSize(paths.heart) > 0, "last reader leaves an orphaned WAL");
+  assert.deepEqual(await invocation.reconcile({ selector: id }), result);
+  assert.equal(walSize(paths.heart), 0);
+  assert.deepEqual(await withReadOnlyHeart(paths, retainedFacts), before);
+});
+
+test("clean current reconcile opens no Heart writer or leash", async (t) => {
+  const { root, allocated: { id, paths } } = await bornCurrent(t);
+  const invocation = Keiyaku.for({ cwd: root, environment: {} });
+  assert.equal(walSize(paths.heart), 0);
+  const close = DatabaseSync.prototype.close;
+  let writers = 0;
+  const probe = t.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
+    const files = this.prepare("PRAGMA database_list").all();
+    if (files.some((file) => file.file === paths.heart)) {
+      this.exec("SAVEPOINT writer_probe");
+      try {
+        this.exec("PRAGMA user_version = 0");
+        writers++;
+      } catch (error) {
+        assert.match(String(error), /readonly/u);
+      } finally {
+        this.exec("ROLLBACK TO writer_probe; RELEASE writer_probe");
+      }
+    }
+    return close.call(this);
+  });
+  const leash = t.mock.method(HeldAkumaLeash, "try", async () => { throw new Error("unexpected leash probe"); });
+  try {
+    assert.deepEqual(await invocation.reconcile({ selector: id }), { kind: "akuma", akumaId: id });
+    const reader = createHeartReader(paths);
+    await reader.read((db) => db.prepare("SELECT * FROM soul").get());
+    try {
+      assert.ok(existsSync(`${paths.heart}-wal`));
+      assert.equal(walSize(paths.heart), 0);
+      assert.deepEqual(await invocation.reconcile({ selector: id }), { kind: "akuma", akumaId: id });
+    } finally {
+      reader.clear();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    assert.equal(writers, 0);
+  } finally {
+    probe.mock.restore();
+    leash.mock.restore();
+  }
+});
+
+test("unsupported Hearts remain byte-identical on explicit reconcile", async (t) => {
+  for (const version of [29, 30] as const) {
+    const { root, id, paths } = await legacyFixture(t, version);
+    const before = retainedBytes(paths.heart);
+    await assert.rejects(Keiyaku.for({ cwd: root, environment: {} }).reconcile({ selector: id }), UnsupportedHistoricalHeartError);
+    assert.deepEqual(retainedBytes(paths.heart), before);
+  }
 });
 
 test("current Heart stays physically read-only during observation", async (t) => {

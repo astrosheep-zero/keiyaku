@@ -238,22 +238,68 @@ export async function withHeartTransaction<T>(
   return finishTransaction(database, body, upgrade);
 }
 
-/** Reconcile only the schema, never admitting an execution or surveillance fact. */
+async function heartWalSize(paths: AkumaPaths): Promise<number> {
+  return await lstat(`${paths.heart}-wal`).then((stat) => stat.size, () => 0);
+}
+
+function checkpoint(database: DatabaseSync): void {
+  database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+}
+
+/** Housekeeping must never disturb a settled Body outcome. */
+export async function checkpointHeartBestEffort(paths: AkumaPaths): Promise<void> {
+  try {
+    if (await heartWalSize(paths) === 0) return;
+    {
+      using reader = await openExistingDatabase(paths.heart, 0, "ro");
+      if (checkHeartSchema(reader, paths.heart, true) !== undefined) return;
+    }
+    using database = await openExistingDatabase(paths.heart, 0, "rw");
+    checkpoint(database);
+  } catch {
+    // A busy, absent, or otherwise unavailable Heart does not alter settlement.
+  }
+}
+
+/** Reconcile without admitting an execution or surveillance fact. */
 export async function upgradeHeartIfNeeded(paths: AkumaPaths, signal?: AbortSignal): Promise<"upgraded" | "current"> {
   signal?.throwIfAborted();
-  using reader = await openExistingDatabase(paths.heart, 0, "ro");
-  if ((await acquire(() => checkHeartSchema(reader, paths.heart, true), signal)) === undefined) return "current";
+  let observed: ReturnType<typeof checkHeartSchema>;
+  {
+    using reader = await openExistingDatabase(paths.heart, 0, "ro");
+    observed = await acquire(() => checkHeartSchema(reader, paths.heart, true), signal);
+  }
+  if (observed === undefined) {
+    if (await heartWalSize(paths) === 0) return "current";
+    const claim = await HeldAkumaLeash.try(paths, "observe");
+    if (claim === null) return "current";
+    try {
+      using database = await openExistingDatabase(paths.heart, 0, "rw");
+      checkpoint(database);
+      return "current";
+    } finally {
+      claim.release();
+    }
+  }
 
   signal?.throwIfAborted();
-  using database = await openExistingDatabase(paths.heart, 0);
+  using database = await openExistingDatabase(paths.heart, 0, "rw");
   const upgrade = await beginTransaction(database, paths.heart, "write", signal);
-  return finishTransaction(database, () => {
+  const result = finishTransaction(database, () => {
     // Another writer may have converted it while this operation waited.
     if (upgrade === undefined) return "current";
     database.exec("PRAGMA cache_spill=OFF");
     upgradeHeartSchema(database, upgrade);
     return "upgraded";
   });
+  if (result === "upgraded") {
+    try {
+      checkpoint(database);
+    } catch {
+      // Conversion is already committed.
+    }
+  }
+  return result;
 }
 
 function rollbackTransaction(database: DatabaseSync): void {

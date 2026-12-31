@@ -8,6 +8,7 @@ import {
   HeldAkumaLeash,
   BodyControlledError,
   cancelBodyTurns,
+  checkpointHeartBestEffort,
   drainPendingTells,
   failOpenBoundTurns,
   finishBodyIfIdle,
@@ -370,6 +371,10 @@ async function finishBody(
   return { bodySequence, end: body.end, at: body.endedAt };
 }
 
+async function checkpointSettledBody(paths: AkumaPaths, abnormal: Awaited<ReturnType<BodySupervisor["close"]>>): Promise<void> {
+  if (abnormal?.end.end !== "hung") await checkpointHeartBestEffort(paths);
+}
+
 export async function driveAkumaBody(
   launch: BodyLaunch,
   adapter: ProviderAdapter | undefined,
@@ -427,6 +432,7 @@ export async function driveAkumaBody(
     try {
       const abnormal = await supervisor?.close();
       finished = await finishBody(launch.paths, bodySequence, abnormal, failedTurns, runtime.now);
+      await checkpointSettledBody(launch.paths, abnormal);
     } finally {
       leash.release();
       for (const terminal of failedTurns) await emitTurnOutcome?.emit(terminal);
