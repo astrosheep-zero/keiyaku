@@ -99,6 +99,10 @@ const akumaStatus = z
     turn: akumaShape.shape.turn,
     turnTiming: akumaShape.shape.turnTiming,
     latestReport: akumaShape.shape.latestReport,
+    latestSaid: z.string().exactOptional(),
+    omittedBeforeReport: akumaShape.shape.omittedBeforeReport,
+    omittedBeforeSaid: akumaShape.shape.omittedBeforeSaid,
+    omitted: akumaShape.shape.omitted,
     pending: z.number().int().positive().exactOptional(),
     awaiting: strings,
     recent: strings,
@@ -286,18 +290,64 @@ export function surveillanceSummary(
   return owners.length === 0 ? "not watching" : `not watching (${owners.length})`;
 }
 
+const recentPrefix: Record<NonNullable<AkumaStatus["recent"]>[number]["kind"], string> = {
+  report: "",
+  said: "▎ ",
+  thought: "think  ",
+  canceled: "○ ",
+  tool: "",
+  note: "note  ",
+  surveillance: "",
+  running: "? ",
+  failed: "! ",
+  done: "✓ ",
+  input: "▸ ",
+  pending: "⧗ ",
+};
+
 function formatRecent(item: NonNullable<AkumaStatus["recent"]>[number]): string {
-  return `${item.address ?? `#${item.id}`}: ${item.text}`;
+  return `${item.address ?? `#${item.id}`}: ${recentPrefix[item.kind]}${item.text}`;
+}
+
+function akumaStatusDetail(input: AkumaStatus, represented: boolean, owner?: string) {
+  const { turnTiming, outcome, warnings } = input;
+  return presentDetail([
+    ...field("surveillance", surveillanceSummary(input.surveillants, owner)),
+    ...field("provider", input.model === undefined ? input.provider : `${input.provider} (${input.model})`),
+    ...(represented ? [] : field("activity", input.activity)),
+    ...(represented ? [] : field("activity id", input.activityId)),
+    ...(turnTiming === undefined ? field("last activity at", input.lastActivityAt) : []),
+    ...(outcome === undefined
+      ? []
+      : [
+          `outcome ${outcome.turn}: ${outcome.state} at ${outcome.at}${"reason" in outcome ? ` - ${outcome.reason}` : ""}`,
+        ]),
+    ...(warnings?.map((warning) => `warning: ${warning}`) ?? []),
+  ]);
+}
+
+function akumaStatusTimeline(input: AkumaStatus) {
+  const { awaiting, latestReport, latestSaid, omittedBeforeReport, omittedBeforeSaid, omitted } = input;
+  const recent = (input.recent ?? []).filter(
+    ({ id, text, address }) => text !== "" && id !== awaiting?.id && (!latestReport || address !== latestReport.id),
+  );
+  return {
+    ...(omittedBeforeReport === undefined ? {} : { omittedBeforeReport }),
+    ...(latestReport === undefined ? {} : { latestReport }),
+    ...(omittedBeforeSaid === undefined ? {} : { omittedBeforeSaid }),
+    ...(latestSaid === undefined || recent.some(({ id }) => id === latestSaid.id)
+      ? {}
+      : { latestSaid: formatRecent(latestSaid) }),
+    ...(omitted === undefined ? {} : { omitted }),
+    ...(recent.length === 0 ? {} : { recent: recent.map(formatRecent) }),
+  };
 }
 
 function formatAkumaStatus(input: AkumaStatus, owner?: string) {
-  const { kind, id, life, cwd, awaiting, recent, warnings, turnTiming, latestReport } = input;
-  const outcome = input.outcome;
-  const recentRows = (recent ?? []).filter(
-    ({ id, text }) => text !== "" && id !== awaiting?.id && `report/${id}` !== latestReport?.id,
-  );
-  const recentLines = recentRows.map(formatRecent);
-  const represented = recentRows.some((item) => item.id === input.activityId);
+  const { kind, id, life, cwd, awaiting, turnTiming, outcome, activityId } = input;
+  const represented =
+    activityId !== undefined &&
+    (input.latestSaid?.id === activityId || input.recent?.some((item) => item.id === activityId) === true);
   return {
     kind,
     id,
@@ -306,26 +356,13 @@ function formatAkumaStatus(input: AkumaStatus, owner?: string) {
     ...(input.contract === undefined ? {} : { contract: input.contract }),
     ...(input.turn === undefined ? {} : { turn: input.turn }),
     ...(turnTiming === undefined ? {} : { turnTiming }),
-    ...(latestReport === undefined ? {} : { latestReport }),
     ...(input.pending === undefined ? {} : { pending: input.pending.length }),
     ...(awaiting === undefined
       ? {}
       : { awaiting: awaiting.requests.map((request) => permissionLine(awaiting, request)) }),
-    ...(recentLines.length === 0 ? {} : { recent: recentLines }),
+    ...akumaStatusTimeline(input),
     ...(outcome !== undefined && "answer" in outcome ? { answer: outcome.answer } : {}),
-    ...presentDetail([
-      ...field("surveillance", surveillanceSummary(input.surveillants, owner)),
-      ...field("provider", input.model === undefined ? input.provider : `${input.provider} (${input.model})`),
-      ...(input.activity === undefined || represented ? [] : field("activity", input.activity)),
-      ...(represented ? [] : field("activity id", input.activityId)),
-      ...(turnTiming === undefined ? field("last activity at", input.lastActivityAt) : []),
-      ...(outcome === undefined
-        ? []
-        : [
-            `outcome ${outcome.turn}: ${outcome.state} at ${outcome.at}${"reason" in outcome ? ` - ${outcome.reason}` : ""}`,
-          ]),
-      ...(warnings?.map((warning) => `warning: ${warning}`) ?? []),
-    ]),
+    ...akumaStatusDetail(input, represented, owner),
   };
 }
 

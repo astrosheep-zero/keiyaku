@@ -44,8 +44,8 @@ Page limits and omissions count these logical events. A cursor cannot split
 a known pair or turn a hidden start into evidence of retention loss. Exact
 reads and typed stream windows preserve the independent retained facts.
 Status and running wait share the latest six logical events of the current
-Turn. Each preview keeps the event time and copyable address separate from
-its content, signals clipping and implies no duration. Current work derives
+Turn. Each preview keeps its semantic role, time and copyable address separate
+from its content, signals clipping and implies no duration. Current work derives
 from retained evidence without interpreting preview text.
 A born status reports its frozen execution directory and provider, and the
 Akuma's one current model. The model is the selection its birth admitted until
@@ -73,8 +73,12 @@ unmatched tool start on an open Turn, then retained speech. Input never stands
 in for worker action. The open Turn's start and latest worker activity come
 from the same observation as its work, without borrowing from its Body or
 prior Turns. Addressed status also keeps that Turn's latest report address,
-time and bounded preview, independently of the recent detail window. Recent
-detail does not decide current work, timing, approvals or input custody.
+time and bounded preview, independently of the recent detail window. If that
+report precedes the window, status pins it in place. It also pins the last
+narration before the window that follows any such pin. Only open Turns pin
+events. Each remaining interval before the window counts exactly the retained
+logical events it omits, even when nothing is pinned. Recent detail does not
+decide current work, timing, approvals or input custody.
 Status never proves native liveness. Roster activity and Turn-local activity
 use the same Heart-owned evidence ([akuma-heart.md](akuma-heart.md)), scoped
 to their respective observations.

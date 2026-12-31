@@ -211,7 +211,8 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
     const terminal = page.events.at(-1);
     assert.equal(terminal?.address, status.turn);
     assert.equal(terminal?.at, status.at);
-    assert.equal(terminal?.text, "✓ fixture answer");
+    assert.equal(terminal?.kind, "done");
+    assert.equal(terminal?.text, "fixture answer");
     operationFailed = false;
   } finally {
     try {

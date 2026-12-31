@@ -105,7 +105,7 @@ test("native report is a distinct durable history/stream row and does not comple
       assert.equal(changed.value.rows.some(row => row.kind === "outcome"), false);
       const history = await akuma.history();
       const item = history.events.find(row => row.id === report.sequence);
-      assert.deepEqual(item, { id: report.sequence, address: recorded.reportId, at: report.at, text });
+      assert.deepEqual(item, { kind: "report", id: report.sequence, address: recorded.reportId, at: report.at, text });
       const status = await akuma.status();
       assert.equal(status.life, "running");
       assert.ok(status.turn);
@@ -314,13 +314,17 @@ test("current Turn timing and report follow retained worker evidence, not Tell r
   const admission = await recordReport(paths, { text, at: reportAt });
   assert.ok(admission.kind === "recorded");
   const reportId = `report/${admission.report.sequence}`;
-  assert.equal((await status()).turnTiming?.lastActivityAt, reportAt);
+  const inTail = await status();
+  assert.equal(inTail.turnTiming?.lastActivityAt, reportAt);
+  assert.equal(inTail.recent?.at(-1)?.kind, "report");
   const lastActivityAt = "2026-10-30T00:03:00.000Z";
   for (const step of ["reread", "compare", "retest", "edit", "build", "verify"])
     await appendActivity(paths, { turnSequence: turn.sequence, at: lastActivityAt, event: { type: "note", text: step } });
   const before = await status();
   assert.equal(before.turnTiming?.lastActivityAt, lastActivityAt, "latest means durable order, not greatest timestamp");
   assert.ok(!before.recent?.some(({ id }) => id === admission.report.sequence));
+  assert.deepEqual(before.latestReport, inTail.latestReport, "the report preview is independent of tail membership");
+  assert.equal(before.omitted, undefined, "nothing lies between the report and the tail");
   assert.equal(before.latestReport?.id, reportId);
   assert.equal(before.latestReport?.at, reportAt);
   assert.equal(before.latestReport?.text, `Geometry integrated! ${"👩‍💻".repeat(179)}…`);

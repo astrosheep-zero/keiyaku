@@ -6,6 +6,7 @@ import {
   publicPermissionRequestSchema,
   retainedTurnOutcome,
   settledTurnSchema,
+  timelineItemSchema,
   turnHistoryIdSchema,
   type SettledTurn,
   type PermissionRow,
@@ -70,10 +71,15 @@ export const currentWorkSchema = z
   })
   .readonly();
 export type CurrentWork = z.output<typeof currentWorkSchema>;
+const omittedCount = z.number().int().positive().exactOptional();
 export const statusWorkFields = {
   turn: turnHistoryIdSchema.exactOptional(),
   turnTiming: turnTimingSchema,
   latestReport: latestReportSchema,
+  latestSaid: timelineItemSchema.exactOptional(),
+  omittedBeforeReport: omittedCount,
+  omittedBeforeSaid: omittedCount,
+  omitted: omittedCount,
   pending: currentWorkSchema.unwrap().shape.pending,
   awaiting: currentWorkSchema.unwrap().shape.awaiting,
   activity: z.string().exactOptional(),
@@ -109,9 +115,25 @@ export function compactTimelineTail(
   return collapseCompactTimeline(rows).slice(-limit).map(compactTimelineItem);
 }
 
-/** Turn membership follows retained coordinates, including delivered Tells. */
-function frontierTail(rows: readonly ActivityRow[], turn: number | undefined) {
-  return compactTimelineTail(rows.filter((row) => belongsToTurn(row, turn)));
+/** Partition the retained prefix around the open Turn's pins, before clipping their text. */
+function statusWindow(turnRows: readonly ActivityRow[], open: boolean, report: ReportRow | undefined) {
+  const rows = collapseCompactTimeline(turnRows);
+  const tailStart = Math.max(0, rows.length - CURRENT_TURN_TAIL_LIMIT);
+  const recent = rows.slice(tailStart).map(compactTimelineItem);
+  const reportIndex = report === undefined ? -1 : rows.indexOf(report);
+  const pinnedReport = reportIndex >= 0 && reportIndex < tailStart;
+  const afterReport = pinnedReport ? reportIndex + 1 : 0;
+  const saidIndex = open
+    ? rows.findLastIndex((row, i) => i >= afterReport && i < tailStart && row.kind === "said")
+    : -1;
+  const omitted = tailStart - (saidIndex < 0 ? afterReport : saidIndex + 1);
+  return {
+    ...(pinnedReport && reportIndex > 0 ? { omittedBeforeReport: reportIndex } : {}),
+    ...(saidIndex > afterReport ? { omittedBeforeSaid: saidIndex - afterReport } : {}),
+    ...(saidIndex < 0 ? {} : { latestSaid: compactTimelineItem(rows[saidIndex]!) }),
+    ...(omitted > 0 ? { omitted } : {}),
+    ...(recent.length === 0 ? {} : { recent }),
+  };
 }
 
 function latestUnmatchedTool(rows: readonly ActivityRow[], turnSequence: number): ToolRow | undefined {
@@ -175,7 +197,7 @@ export function summarizeFrontier(rows: readonly ActivityRow[], driving: number 
     work.kind === "open"
       ? rows.findLast((row): row is ReportRow => row.kind === "report" && row.turnSequence === turn?.sequence)
       : undefined;
-  const recent = frontierTail(rows, turn?.sequence);
+  const turnRows = rows.filter((row) => belongsToTurn(row, turn?.sequence));
   return {
     ...(work.kind !== "open" || turn === undefined ? {} : { turn: `turn/${turn.sequence}` as const }),
     ...(work.turnTiming === undefined ? {} : { turnTiming: work.turnTiming }),
@@ -192,6 +214,6 @@ export function summarizeFrontier(rows: readonly ActivityRow[], driving: number 
     ...(work.awaiting === undefined ? {} : { awaiting: work.awaiting }),
     ...(work.summary === undefined ? {} : { activity: work.summary.text, activityId: work.summary.id }),
     ...(outcome === undefined ? {} : { outcome: retainedTurnOutcome(outcome) }),
-    ...(recent.length === 0 ? {} : { recent }),
+    ...statusWindow(turnRows, work.kind === "open", report),
   };
 }

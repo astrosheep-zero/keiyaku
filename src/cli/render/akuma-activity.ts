@@ -6,6 +6,7 @@ import type { AkumaTellResult, AkumaWaitItem } from "../../akuma/selection-obser
 import type { AkumaObservation } from "../../index.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
 import type { AkumaHistoryResult } from "../../library/selection.js";
+import { fitsColumns, wrapProse } from "../../text-preview.js";
 import {
   ageText,
   exactIndentedLines,
@@ -128,27 +129,82 @@ function turnScanLines(
   return akumaFactLines(head, [...turnClocks(timing, observedAt), ...(suffix === undefined ? [] : [suffix])], columns);
 }
 
-function timelineRowLines(item: TimelineItem): readonly string[] {
-  const address = item.address ?? `#${item.id}`;
-  const clock = item.at === undefined ? "" : `${localClock(item.at)}  `;
-  const [first, ...rest] = item.text.split("\n");
-  return [
-    `  ${clock}${address}${first ? `  ${first}` : ""}`,
-    ...rest.map((line) => (line === "" ? "" : `    ${line}`)),
-  ];
+type RenderEntry = TimelineItem | { kind: "gap"; count?: number };
+const PROSE_WRAP_COLUMNS = 76;
+const RAIL = "       ";
+const glyphs: Record<TimelineItem["kind"], string> = {
+  report: "◆",
+  said: "●",
+  thought: "○",
+  canceled: "○",
+  tool: "·",
+  note: "·",
+  surveillance: "·",
+  running: "?",
+  failed: "!",
+  done: "✓",
+  input: "▸",
+  pending: "⧗",
+};
+
+function timelineLines(item: TimelineItem, clock: string, indent: string): string[] {
+  const { kind, text } = item;
+  const head = `${indent}${clock}  ${glyphs[kind]} ${item.address ?? `#${item.id}`}`;
+  const rail = `${indent}${RAIL}│`;
+  if (kind === "report" || (kind === "said" && (text.includes("\n") || !fitsColumns(text, PROSE_WRAP_COLUMNS)))) {
+    return [head, ...wrapProse(text, PROSE_WRAP_COLUMNS).map((line) => (line ? `${rail} ${line}` : rail))];
+  }
+  const [first, ...rest] = text.split("\n");
+  const label = kind === "thought" ? "  think" : kind === "note" ? "  note" : "";
+  return [`${head}${label}${first ? `  ${first}` : ""}`, ...rest.map((line) => (line ? `${rail}      ${line}` : rail))];
+}
+
+function renderTimeline(entries: readonly RenderEntry[], indent = "", groupDays = false): readonly string[] {
+  const lines: string[] = [];
+  let lastDay: string | undefined;
+  let lastMinute: string | undefined;
+  for (const entry of entries) {
+    if (entry.kind === "gap") {
+      lines.push(`${indent}${RAIL}${omissionText(entry.count, undefined, "⋮")}`);
+      lastMinute = undefined;
+      continue;
+    }
+    const day = entry.at && localDay(entry.at);
+    const minute = entry.at && localClock(entry.at);
+    if (day !== lastDay) {
+      lastMinute = undefined;
+      if (groupDays && day) {
+        if (lastDay) lines.push("");
+        lines.push(day);
+      }
+      lastDay = day;
+    }
+    const clock = minute && minute !== lastMinute ? minute : "     ";
+    lines.push(...timelineLines(entry, clock, indent));
+    lastMinute = minute;
+  }
+  return lines;
 }
 
 function statusTimeline(view: AkumaObservation, recent: readonly TimelineItem[]): readonly string[] {
-  const { awaiting, activity, activityId, latestReport } = view;
-  const showAction = awaiting === undefined && activity !== undefined && recent.length === 0;
-  const timeline: string[] = [];
-  if (latestReport !== undefined && !recent.some(({ id }) => `report/${id}` === latestReport.id)) {
-    timeline.push(`  ${localClock(latestReport.at)}  ${latestReport.id}  ${safeText(latestReport.text)}`);
-    if (showAction || recent.length) timeline.push("  …");
+  const { awaiting, activity, activityId, latestReport, latestSaid, omittedBeforeReport, omittedBeforeSaid, omitted } =
+    view;
+  const entries: RenderEntry[] = [];
+  if (latestReport && !recent.some(({ address }) => address === latestReport.id)) {
+    if (omittedBeforeReport) entries.push({ kind: "gap", count: omittedBeforeReport });
+    const { id: address, at, text } = latestReport;
+    entries.push({ kind: "report", id: Number(address.slice("report/".length)), address, at, text });
   }
-  if (showAction) timeline.push(`  ${activityId === undefined ? "" : `#${activityId}  `}${safeText(activity)}`);
-  timeline.push(...recent.flatMap(timelineRowLines));
-  return timeline;
+  if (latestSaid && !recent.some(({ id }) => id === latestSaid.id)) {
+    if (omittedBeforeSaid) entries.push({ kind: "gap", count: omittedBeforeSaid });
+    entries.push(latestSaid);
+  }
+  if (recent.length && omitted) entries.push({ kind: "gap", count: omitted });
+  if (!recent.length && !awaiting && activity !== undefined && activityId !== undefined) {
+    if (entries.length) entries.push({ kind: "gap" });
+    entries.push({ kind: "tool", id: activityId, text: safeText(activity) });
+  }
+  return renderTimeline([...entries, ...recent]);
 }
 
 function statusFooter(view: AkumaObservation, recent: readonly TimelineItem[]): readonly string[] {
@@ -157,7 +213,7 @@ function statusFooter(view: AkumaObservation, recent: readonly TimelineItem[]): 
   if (pending !== undefined) footer.push(`pending input ${pending.map(({ id }) => id).join(" ")}`);
   if (
     outcome !== undefined &&
-    (view.life === "running" || outcome.state === "failed") &&
+    (view.life !== "running" || outcome.state === "failed") &&
     !recent.some(({ address }) => address === outcome.turn)
   ) {
     footer.push(...turnOutcomeLines(outcome, ""));
@@ -195,14 +251,11 @@ export function snapshotText(
   if (awaiting !== undefined)
     lines.push(`! approval #${awaiting.id}`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped)));
 
-  const recent = (view.recent ?? []).filter(({ id, text }) => text !== "" && id !== awaiting?.id);
+  const recent = (view.recent ?? []).filter(({ id }) => id !== awaiting?.id);
   const timeline = statusTimeline(view, recent);
   const footer = statusFooter(view, recent);
   if (timeline.length) lines.push("", ...timeline);
-  if (timeline.length && footer.length) {
-    while (lines.at(-1) === "") lines.pop();
-    lines.push("");
-  }
+  if (timeline.length && footer.length) lines.push("");
   return [...lines, ...footer].join("\n");
 }
 
@@ -254,7 +307,7 @@ function waitEventLines(events: Extract<AkumaWaitItem, { state: "running" }>["ev
   if (events === undefined) return [];
   return "reason" in events
     ? subordinateLines(diagnosticLines("recent activity", events.reason))
-    : events.flatMap(timelineRowLines);
+    : renderTimeline(events, SUBORDINATE_INDENT);
 }
 
 export function akumaWaitMemberText(
@@ -294,21 +347,6 @@ export function akumaWaitMemberText(
   ].join("\n");
 }
 
-function historyDayLines(events: readonly TimelineItem[]): readonly string[] {
-  const lines: string[] = [];
-  let day: string | undefined;
-  for (const item of events) {
-    const nextDay = item.at === undefined ? undefined : localDay(item.at);
-    if (nextDay !== undefined && nextDay !== day) {
-      if (day !== undefined) lines.push("");
-      lines.push(nextDay);
-      day = nextDay;
-    }
-    lines.push(...timelineRowLines(item));
-  }
-  return lines;
-}
-
 export function historyText(
   result: AkumaHistoryResult,
   presentation: AkumaPresentation & Readonly<{ id?: string; since?: number }>,
@@ -323,12 +361,12 @@ export function historyText(
   if (result.kind === "akuma-no-answer") return "no answer retained";
   if (result.kind === "akuma-unknown-history") return `${presentation.id} has no matching retained history`;
   const omitted = [
-    ...(result.omitted === undefined ? [] : [`  ${omissionText(result.omitted)}`]),
-    ...(result.retentionLost === true ? ["  earlier history lost to retention"] : []),
+    ...(result.omitted ? renderTimeline([{ kind: "gap", count: result.omitted }]) : []),
+    ...(result.retentionLost === true ? [`${RAIL}earlier history lost to retention`] : []),
   ];
   const lines = [identity(result.akumaId, presentation.alias)];
   if (presentation.since === undefined && omitted.length) lines.push("", ...omitted);
-  if (result.events.length) lines.push("", ...historyDayLines(result.events));
+  if (result.events.length) lines.push("", ...renderTimeline(result.events, "", true));
   if (presentation.since !== undefined && omitted.length) lines.push("", ...omitted);
   return lines.join("\n");
 }

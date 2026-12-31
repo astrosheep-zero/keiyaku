@@ -107,8 +107,23 @@ export type TellRow = Readonly<{
 export type ExactActivityRow = PermissionRow | CallRow | ReportRow | SurveillanceFact | TextRow | TellRow | ToolRow;
 export type ActivityRow = TurnStartRow | ExactActivityRow | OutcomeRow;
 
+const timelineItemKindSchema = z.enum([
+  "report",
+  "said",
+  "thought",
+  "tool",
+  "running",
+  "failed",
+  "done",
+  "canceled",
+  "input",
+  "pending",
+  "note",
+  "surveillance",
+]);
 export const timelineItemSchema = z
   .strictObject({
+    kind: timelineItemKindSchema,
     id: countSchema,
     at: timestampSchema.exactOptional(),
     address: z.string().min(1).exactOptional(),

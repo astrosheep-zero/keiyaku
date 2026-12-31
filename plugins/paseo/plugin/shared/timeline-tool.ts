@@ -605,7 +605,7 @@ function receiptPreview(verb: Verb, text?: string, detail?: string, input?: Reco
 
 const WAIT_HEAD_RE = /^(?:⧗\s+)?(\d+\s+[a-z]+(?:\s+·\s+\d+\s+[a-z]+)*(?:\s+after\s+\S+)?)$/iu;
 const WAIT_MEMBER_RE = /^([✓⧗×!])\s+(.+)$/u;
-const WAIT_ACTIVITY_LINE_RE = /^(?:  )?(?:(?:\d{2}:\d{2}  )?(?:#|report\/|turn\/)\d+\b|[?!▎▸⧗]\s+\S|  (?:\$ |detail |(?:think|run|read|write|edit|mcp|tool|call)\b|\S+(?: \(.+\))? \d+$))/u;
+const WAIT_ACTIVITY_LINE_RE = /^(?: *(?:(?:\d{2}:\d{2}  )?(?:[◆●○·?!✓▸⧗] )?(?:#|report\/|turn\/)\d+\b|[⋮│](?: |$))|(?:  )?(?:[?!▎▸⧗]\s+\S|  (?:\$ |detail |(?:think|run|read|write|edit|mcp|tool|call)\b|\S+(?: \(.+\))? \d+$)))/u;
 
 function isWaitMemberHeader(line: string): boolean {
   const match = WAIT_MEMBER_RE.exec(line);

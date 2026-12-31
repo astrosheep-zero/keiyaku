@@ -72,7 +72,7 @@ test("Akuma wait, status and catalogue keep compact native wire evidence", () =>
   assert.doesNotMatch(JSON.stringify(view), /private-owner/u);
   const last = { turn: "turn/1", at: "2026-11-16T00:00:00.000Z", state: "done", answer: "ok" };
   const values = [
-    ["wait", { kind: "wait", members: [{ akuma: id, state: "running", turn: "turn/2", last, events: [{ id: 1, text: "working" }] }] }],
+    ["wait", { kind: "wait", members: [{ akuma: id, state: "running", turn: "turn/2", last, events: [{ kind: "said", id: 1, text: "working" }] }] }],
     ["wait", { kind: "wait", members: [{ akuma: id, state: "running", events: { reason: "unavailable" } }] }],
     ["status", { kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", turn: "turn/2", outcome: last, warnings: ["Contract association unavailable: offline"]  }],
   ] as const;

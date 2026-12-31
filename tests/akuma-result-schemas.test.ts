@@ -30,11 +30,11 @@ test("compact pages and running waits collapse tools by Turn before selecting th
   const finish = await appendActivity(paths, { turnSequence: first.sequence, at: finished,
     event: { ...tool, phase: "completed", result: { status: "ok", exitCode: 0, output: "passed" } } });
   const page = await aku.history({ since: first.sequence, limit: 1 });
-  assert.deepEqual(page.events, [{ id: thought, at, text: "think  A / B" }]);
+  assert.deepEqual(page.events, [{ id: thought, at, kind: "thought", text: "A / B" }]);
   assert.equal(page.retentionLost, undefined);
   assert.equal(page.omitted, 1);
   assert.deepEqual((await aku.history({ before: finish })).events, page.events, "older pages cannot revive the start");
-  assert.deepEqual((await aku.history({ since: thought })).events, [{ id: finish, at: finished, text: "$ npm test" }]);
+  assert.deepEqual((await aku.history({ since: thought })).events, [{ id: finish, at: finished, kind: "tool", text: "$ npm test" }]);
   const exact = await aku.history({ id: String(start) });
   assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
   assert.deepEqual(exact.row.call, tool.call);
@@ -53,6 +53,7 @@ test("compact pages and running waits collapse tools by Turn before selecting th
   const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: finished });
   const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
     appendActivity(paths, { turnSequence: turn.sequence, at: finished, event });
+  const said = await append({ type: "assistant", text: "checking" });
   const active = await append({ ...tool, phase: "started" });
   for (let i = 0; i < 5; i++) {
     const call = { ...tool, id: String(i), call: { kind: "run" as const, command: `check ${i}` } };
@@ -62,7 +63,12 @@ test("compact pages and running waits collapse tools by Turn before selecting th
   const status = await aku.status();
   assert.equal(status.activityId, active);
   assert.equal(status.activity, "run $ npm test");
-  assert.deepEqual(status.recent?.map(row => row.text), ["? $ npm test", "$ check 0", "$ check 1", "$ check 2", "$ check 3", "! $ check 4 — exit 2\nfailed"]);
+  assertWireRoundTrip(akumaStatusSchema, status);
+  assert.deepEqual(status.latestSaid, { id: said, at: finished, kind: "said", text: "checking" });
+  assert.equal(status.omittedBeforeSaid, undefined);
+  assert.equal(status.omitted, undefined, "paired starts are not omitted items");
+  assert.deepEqual(status.recent?.map(row => row.kind), ["running", "tool", "tool", "tool", "tool", "failed"]);
+  assert.deepEqual(status.recent?.map(row => row.text), ["$ npm test", "$ check 0", "$ check 1", "$ check 2", "$ check 3", "$ check 4 — exit 2\nfailed"]);
   assert.deepEqual((await aku.history({ limit: 6 })).events, status.recent);
   const invocation = root.Keiyaku.for({ cwd: world, environment: {}, home: join(directory, "home") });
   const [member] = (await invocation.wait({ selectors: [id], duration: "0ms" })).members;
@@ -90,6 +96,7 @@ test("standalone public status shares one direct current-work observation and ke
     assert.deepEqual(active, native, "the standalone face serves the owner's one native observation");
     assertWireRoundTrip(akumaStatusSchema, active);
     assert.deepEqual(active.recent, (await aku.history({ limit: 6 })).events);
+    assert.equal(active.omitted, 7);
     assert.ok(active.activityId === activeId);
     assert.match(active.activity!, /^run \$ npm test 🙂+…$/u);
     assert.equal(Array.from(active.activity!).length, 120);
@@ -111,6 +118,7 @@ test("standalone public status shares one direct current-work observation and ke
     assert.deepEqual(pending.awaiting?.requests, [request]);
     const preview = pending.recent?.at(-1);
     assert.ok(preview?.id === approval);
+    assert.equal(preview.kind, "pending");
     assert.match(preview.text, /Awaiting approval:.*external_directory.*read.*…$/u);
     assert.ok(!preview.text.includes(resource));
     const exactApproval = await root.Akumas.of(world).history({ akuma: aku.id, id: String(approval) });

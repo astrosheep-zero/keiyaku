@@ -285,7 +285,8 @@ test("wait returns stranded failure without consuming pending input", async () =
     assert.deepEqual(status.outcome, item.last);
     assert.equal(status.pending?.[0]?.id, (await readTell(paths, "undelivered"))?.sequence);
     assert.equal(status.recent?.at(-1)?.address, item.last.turn);
-    assert.equal(status.recent?.at(-1)?.text, "! session creation: 405");
+    assert.equal(status.recent?.at(-1)?.kind, "failed");
+    assert.equal(status.recent?.at(-1)?.text, "session creation: 405");
   } finally {
     leash.release();
     value.close();

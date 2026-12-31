@@ -268,7 +268,7 @@ test("observed Tell retains its exact cancellation even after the same input bin
       assert.deepEqual(observed, [[`turn/${turn.sequence}`]]);
       assert.equal((await readTurn(paths, next.sequence))?.end, undefined);
       const page = await value.akuma.history();
-      assert.ok(page.events.some(row => row.address === `turn/${turn.sequence}` && row.text === "○ canceled"));
+      assert.ok(page.events.some(row => row.address === `turn/${turn.sequence}` && row.kind === "canceled" && row.text === "canceled"));
       const stream = value.akuma.stream()[Symbol.asyncIterator]();
       try {
         const first = await stream.next();
@@ -461,7 +461,7 @@ test("live reads follow Tell binding, delivery, and receipt without timeline gro
   assert.notDeepEqual(delivered, bound);
   const delivery = await readTell(member.paths, "steer");
   assert.equal(delivery?.deliveries.length, 1);
-  assert.ok(delivered.status.recent?.some(row => row.id === delivery?.sequence && row.text.startsWith("⧗")));
+  assert.ok(delivered.status.recent?.some(row => row.id === delivery?.sequence && row.kind === "pending"));
   await recordTellReceipt(member.paths, {
     evidence: "fence",
     turnSequence: member.turn.sequence,
@@ -471,7 +471,7 @@ test("live reads follow Tell binding, delivery, and receipt without timeline gro
   });
   const settled = await reader.read();
   assert.notDeepEqual(settled, delivered);
-  assert.ok(settled.rows.some(row => row.id === delivery?.sequence && row.text.startsWith("▸")));
+  assert.ok(settled.rows.some(row => row.id === delivery?.sequence && row.kind === "input"));
   assert.deepEqual(await reader.read(), settled);
   const after = new DatabaseSync(member.paths.heart);
   assert.equal(after.prepare("SELECT MAX(sequence) AS value FROM timeline").get()?.value, highest);

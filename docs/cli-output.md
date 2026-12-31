@@ -165,17 +165,22 @@ input, failures/warnings, and the chronological timeline.
 ## Timelines, History, And Wait
 
 **Chronological Akuma timeline.** Shared by addressed status, running wait, and
-paged history. Each entry leads with its local wall-clock minute and copyable
-activity, report, or Turn address; equal text at distinct identities stays
-distinct, and no view infers tool durations from wall clocks. History groups by
-local calendar day with boundary omissions. Addressed status shows the bounded
-recent tail, marks each omitted current-turn interval with its retained count,
-and keeps an older latest report visible (falling back to the current-work
-summary only when the tail is empty). Compact tool summaries occupy one primary
-line favoring the command over shell setup and keeping copyable paths/counts,
-quiet success, and bounded failure diagnostics. Bounded previews preserve
-source punctuation and relative indentation; exact activity, Turn answers, and
-reports return full retained bytes without preview clipping.
+paged history. A common rail distinguishes event roles beside copyable activity,
+report and Turn addresses. Consecutive entries share their local wall-clock
+minute until a gap or day change. History groups by local day with boundary
+omissions. Equal text at different identities stays distinct; clocks imply no
+duration. Reports and longer narration wrap predictably along the rail, never
+breaking indivisible tokens. Diagnostics hang beneath their event.
+
+Addressed status keeps pinned reports and narration in sequence with the
+recent tail and marks only actual omissions with their retained counts. The
+current action is a fallback for an empty tail. A running Turn never ends its
+panel with an earlier success or cancellation; failures remain explicit.
+Compact tool previews look through shell launchers and leading setup to the
+command, favor readable arguments over JSON, preserve copyable file coordinates
+and keep success quiet. Bounded prose preserves punctuation and relative
+indentation. Exact activity, answers and reports retain full recovery without
+preview clipping.
 
 **Contract history.** Immutable journal pages in append order with local
 timestamps, optional Dispatch rows with resolved aliases (collapsing same-minute

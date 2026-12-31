@@ -1,15 +1,18 @@
 import { opaqueCoordinate, previewLines, safeText } from "../text-preview.js";
 import type { ActivityRow, ExactActivityRow, PermissionRow, TimelineItem, ToolRow } from "./projection.js";
 
+type CompactRow = Exclude<ActivityRow, { kind: "turn" }>;
+
 /** Filter in durable order, before applying any page cursor or tail limit. */
-export function collapseCompactTimeline(rows: readonly ActivityRow[]): readonly ActivityRow[] {
+export function collapseCompactTimeline(rows: readonly ActivityRow[]): readonly CompactRow[] {
   const completed = new Set<string>();
   const key = (row: ToolRow) => `${row.turnSequence}:${row.toolId}`;
   for (const row of rows) {
     if (row.kind === "tool" && row.phase === "completed") completed.add(key(row));
   }
   return rows.filter(
-    (row) => row.kind !== "turn" && !(row.kind === "tool" && row.phase === "started" && completed.has(key(row))),
+    (row): row is CompactRow =>
+      row.kind !== "turn" && !(row.kind === "tool" && row.phase === "started" && completed.has(key(row))),
   );
 }
 
@@ -49,7 +52,64 @@ export function clipActionText(
 
 const SHELL_ASSIGNMENTS = /^(?:export\s+)?(?:[A-Za-z_]\w*=(?:"[^";&|]*"|'[^';&|]*'|[^\s"';&|]*)(?:\s+|$))+$/u;
 
+function unwrapShellCommand(command: string): string {
+  const script = command.trim();
+  const launcher = /^(?:\/[^\s'"]+\/)?(?:zsh|bash|sh)\s+-[a-zA-Z]*c\s+/u.exec(script);
+  if (!launcher) return script;
+  const body = script.slice(launcher[0].length);
+  if (body[0] !== "'" && body[0] !== '"') return body;
+  // Adjacent quoted fragments form one shell word, possibly cut short by provider capture.
+  let quote: "" | "'" | '"' = body[0];
+  let word = "";
+  for (let i = 1; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === quote) quote = "";
+    else if (!quote && (c === "'" || c === '"')) quote = c;
+    else if (!quote && /\s/u.test(c)) return word + body.slice(i);
+    else if (c === "\\" && (!quote || (quote === '"' && /["\\$`]/u.test(body[i + 1] ?? "")))) {
+      word += body[++i] ?? "";
+    } else word += c;
+  }
+  return word;
+}
+
+/** Ignore quoted content and comments when classifying setup; show the original script, not this mask. */
+function shellSegment(script: string, start: number) {
+  let segment = "";
+  let quote = "";
+  let i = start;
+  for (; i < script.length; i++) {
+    const c = script[i]!;
+    if (c === "\\" && quote !== "'") {
+      segment += "_";
+      i++;
+    } else if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") {
+      segment += "_";
+      quote = c;
+    } else if (c === "#" && (i === start || /\s/u.test(script[i - 1]!))) {
+      const newline = script.indexOf("\n", i);
+      i = newline < 0 ? script.length : newline;
+      break;
+    } else if (c === "\n" || c === ";" || script.startsWith("&&", i)) break;
+    else segment += c;
+  }
+  return { segment: segment.trim(), next: i + (script.startsWith("&&", i) ? 2 : 1) };
+}
+
 function extractBashHeadline(command: string): string {
+  const script = unwrapShellCommand(command);
+  for (let start = 0; start < script.length; ) {
+    const { segment, next } = shellSegment(script, start);
+    const setup = /^(?:set\s+[-+]|(?:source|\.|cd)(?:\s|$))/u.test(segment) || SHELL_ASSIGNMENTS.test(segment);
+    if (segment && (!setup || /\||\s&/u.test(segment))) return oneLine(script.slice(start));
+    start = next;
+  }
+  return oneLine(script);
+}
+
+function actionHeadline(command: string): string {
   for (const source of command.split(/\r?\n/u)) {
     const line = source.trim();
     if (!line || line.startsWith("#") || /^set\s+[-+][^\s;|&]*$/u.test(line) || /^cd\s+[^;&|]+$/u.test(line)) continue;
@@ -76,7 +136,12 @@ function formatThoughtPreview(text: string, truncated = false): string {
 
 const TEXT_KEYS = new Set(["code", "prompt", "body", "text", "command", "query"]);
 
-function extractToolInputPreview(json: string, truncated = false, exact = false): string {
+function compactValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(compactValue).join(",")}]`;
+  return typeof value === "string" && value.trim() ? value : JSON.stringify(value);
+}
+
+function extractToolInputPreview(json: string, truncated: boolean | undefined, mode: ToolSummaryMode): string {
   // Finish only a cut string value, discarding an incomplete escape. Parse the
   // enclosing object too: another business argument must not silently disappear.
   const source = truncated
@@ -84,14 +149,18 @@ function extractToolInputPreview(json: string, truncated = false, exact = false)
     : json;
   try {
     const input: unknown = JSON.parse(source);
-    if (input === null || typeof input !== "object") return json;
+    if (input === null || typeof input !== "object" || Array.isArray(input)) return json;
     const entries = Object.entries(input).filter(([key]) => key !== "__meantime__");
-    if (!entries[0]) return json;
+    if (!entries[0]) return mode === "compact" ? "{}" : json;
     const [key, value] = entries[0];
-    if (exact ? !/^\{\s*"code"\s*:/u.test(json) : entries.length !== 1 || !TEXT_KEYS.has(key)) return json;
-    if (typeof value !== "string") return json;
-    const text = safeText(oneLine(value));
-    return text || json;
+    const unwrap = mode === "exact" ? /^\{\s*"code"\s*:/u.test(json) : entries.length === 1 && TEXT_KEYS.has(key);
+    if (unwrap && typeof value === "string" && value.trim()) return safeText(oneLine(value));
+    if (mode !== "compact") return json;
+    const primary = ([key, value]: [string, unknown]) => Number(TEXT_KEYS.has(key) && typeof value === "string");
+    return entries
+      .sort((a, b) => primary(b) - primary(a))
+      .map(([k, v]) => `${k}=${compactValue(v)}`)
+      .join(" ");
   } catch {
     return json;
   }
@@ -137,14 +206,19 @@ function searchText(
   return `${label} ${path === undefined ? terms : `${terms} · ${safeText(path)}`}`;
 }
 
-export function toolSummary(row: ToolRow, mode: "compact" | "action" | "exact" = "action"): string {
+const COMPACT_TOOL_PREVIEW_GRAPHEMES = 80;
+type ToolSummaryMode = "compact" | "action" | "exact";
+
+export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): string {
   const { call } = row;
   const exact = mode === "exact";
   const compact = mode === "compact";
-  const preview = (text: string, partial = row.truncated) => (compact ? previewLines(text, "", 1, partial)[0]! : text);
+  const preview = (text: string, partial = row.truncated) =>
+    compact ? previewLines(text, "", 1, partial, COMPACT_TOOL_PREVIEW_GRAPHEMES)[0]! : text;
   switch (call.kind) {
     case "run":
-      return `${compact ? "" : "run "}$ ${exact ? oneLine(call.command) : preview(extractBashHeadline(call.command))}`;
+      if (compact) return `$ ${preview(extractBashHeadline(call.command))}`;
+      return `run $ ${exact ? oneLine(call.command) : actionHeadline(call.command)}`;
     case "read":
       return `read ${exact ? oneLine(call.path) : safeText(call.path)}${readRange(call)}`;
     case "fileChange":
@@ -154,20 +228,21 @@ export function toolSummary(row: ToolRow, mode: "compact" | "action" | "exact" =
     case "other": {
       const { input } = call;
       const name = exact ? row.name : safeText(row.name);
-      const value = input === undefined ? "" : extractToolInputPreview(input.json, input.truncated, exact);
+      const value = input === undefined ? "" : extractToolInputPreview(input.json, input.truncated, mode);
       const arg = preview(value, row.truncated || input?.truncated);
       return `${name}${arg || exact ? ` ${arg}` : ""}${exact && input?.truncated && !arg.endsWith("…") ? "…" : ""}`;
     }
   }
 }
 
-function compactTool(row: ToolRow): string {
+function compactTool(row: ToolRow): Pick<TimelineItem, "kind" | "text"> {
   const body = toolSummary(row, "compact");
-  if (row.phase === "started") return `? ${body}`;
-  if (row.result?.status !== "error") return body;
+  if (row.phase === "started") return { kind: "running", text: body };
+  if (row.result?.status !== "error") return { kind: "tool", text: body };
   const { exitCode, message } = row.result;
   const failure = exitCode ? `exit ${exitCode}` : "error";
-  return [`! ${body} — ${failure}`, ...(message ? previewLines(message, "", 3) : [])].join("\n");
+  const text = [`${body} — ${failure}`, ...(message ? previewLines(message, "", 3) : [])].join("\n");
+  return { kind: "failed", text };
 }
 
 function approvalRequests(requests: PermissionRow["requests"], escape = (value: string) => value): string[] {
@@ -188,45 +263,44 @@ export function approvalLines(requests: PermissionRow["requests"], clipped?: tru
   return clipped ? [...lines, "…"] : lines;
 }
 
-function marked(mark: string, text: string, separator = " "): string {
-  return text === "" ? mark : `${mark}${separator}${text}`;
-}
-
-function compactText(row: ActivityRow): string {
+export function compactTimelineItem(row: CompactRow): TimelineItem {
+  const item = { id: row.sequence, at: row.at };
   switch (row.kind) {
-    case "turn":
-      return "";
     case "tool":
-      return compactTool(row);
-    case "permission":
-      return previewLines(approvalRequests(row.requests, safeText).join("\n"), "", 3, row.truncated).join("\n");
+      return { ...item, ...compactTool(row) };
+    case "permission": {
+      const text = previewLines(approvalRequests(row.requests, safeText).join("\n"), "", 3, row.truncated).join("\n");
+      return { ...item, kind: "pending", text };
+    }
     case "outcome": {
+      const address = `turn/${row.turnSequence}`;
       const { outcome } = row;
-      if (outcome.kind === "canceled") return "○ canceled";
+      if (outcome.kind === "canceled") return { ...item, address, kind: "canceled", text: "canceled" };
       const answered = outcome.kind === "answered";
-      return marked(answered ? "✓" : "!", previewLines(answered ? outcome.answer : outcome.diagnostic, "").join("\n"));
+      const text = previewLines(answered ? outcome.answer : outcome.diagnostic, "").join("\n");
+      return { ...item, address, kind: answered ? "done" : "failed", text };
     }
     case "surveillance":
-      return `${row.off ? "unsurveilled" : "surveilled"} ${opaqueCoordinate(row.owner)}`;
+      return { ...item, kind: row.kind, text: exactActivityText(row) };
     case "report":
-      return previewLines(row.text, "", 3, false, REPORT_PREVIEW_GRAPHEMES).join("\n");
+      return {
+        ...item,
+        kind: row.kind,
+        address: `report/${row.sequence}`,
+        text: previewLines(row.text, "", 3, false, REPORT_PREVIEW_GRAPHEMES).join("\n"),
+      };
     case "said":
-      return marked("▎", previewLines(row.text, "", 3, row.truncated).join("\n"));
+      return { ...item, kind: row.kind, text: previewLines(row.text, "", 3, row.truncated).join("\n") };
     case "tell":
-    case "call":
-      return marked(row.kind === "tell" && row.state === "pending" ? "⧗" : "▸", previewLines(row.text, "", 1)[0]!);
+    case "call": {
+      const kind = row.kind === "tell" && row.state === "pending" ? "pending" : "input";
+      return { ...item, kind, text: previewLines(row.text, "", 1)[0]! };
+    }
     case "thought":
-      return marked("think", formatThoughtPreview(row.text, row.truncated), "  ");
+      return { ...item, kind: row.kind, text: formatThoughtPreview(row.text, row.truncated) };
     case "note":
-      return marked("note", previewLines(row.text, "", 1, row.truncated)[0]!, "  ");
+      return { ...item, kind: row.kind, text: previewLines(row.text, "", 1, row.truncated)[0]! };
   }
-}
-
-export function compactTimelineItem(row: ActivityRow): TimelineItem {
-  const item = { id: row.sequence, at: row.at, text: compactText(row) };
-  if (row.kind === "report") return { ...item, address: `report/${row.sequence}` };
-  if (row.kind === "outcome") return { ...item, address: `turn/${row.turnSequence}` };
-  return item;
 }
 
 export function exactActivityText(row: ExactActivityRow): string {
@@ -240,7 +314,7 @@ export function exactActivityText(row: ExactActivityRow): string {
     case "permission":
       return `permission: ${permissionText(row)}`;
     case "surveillance":
-      return compactText(row);
+      return `${row.off ? "unsurveilled" : "surveilled"} ${opaqueCoordinate(row.owner)}`;
     default:
       return `${row.kind === "tell" && row.state === "pending" ? "pending-tell" : row.kind}: ${row.text}`;
   }

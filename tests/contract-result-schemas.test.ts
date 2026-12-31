@@ -55,7 +55,7 @@ test("all routing projections validate and retain selected diagnostic facts", ()
     verify: { kind: "accepted", contractId: "kei/example", snapshot: hash, verdict: "satisfied", checks: [{ index: 1, requirement, admission: "admitted", status: "satisfied" }], placement: { placed: false, reason: "prerequisites-unsatisfied", expected: hash, observed: null, blockedBy: [{ contractId: "kei/other", state: "active" }] }, continuation: { stopped: [{ contractId: "kei/other", reason: "physical-lag", diagnostic: "offline" }] } },
     spawn: { kind: "spawned", akumaId: id, cwd: "/tmp", tellId: "tell/1", answerState: "answered", answer: "unused", completedAt: "now", previousAkumaId: "aku/worker/beef0000", warnings: ["alias replaced"] },
     fork: { kind: "forked", childAkumaId: id },
-    wait: { kind: "wait", members: [{ contract: "kei/example", state: "waiting", phase: "claimed", gates: [{ gate: "reviewed", current: "missing" }] }, { akuma: id, state: "running", events: [{ id: 2, text: "working" }, { id: 3, text: "" }] }, { akuma: "aku/worker/deadbeef", state: "running", events: { reason: "offline" } }] },
+    wait: { kind: "wait", members: [{ contract: "kei/example", state: "waiting", phase: "claimed", gates: [{ gate: "reviewed", current: "missing" }] }, { akuma: id, state: "running", events: [{ kind: "said", id: 2, text: "working" }, { kind: "note", id: 3, text: "" }] }, { akuma: "aku/worker/deadbeef", state: "running", events: { reason: "offline" } }] },
     status: { kind: "contract", id: "kei/example", phase: "claimed", worktreeState: "clean", gates: [{ gate: "reviewed", current: "missing" }], gateDetails: [{ gate: "reviewed", requirement: "gate:reviewed", current: { kind: "missing" } }], blockedBy: [{ contractId: "kei/other", state: "active" }], akumas: [{ id, aliases: ["@worker"] }] },
     "debt.add": { kind: "accepted", id: "debt/example-12345678" },
   } as const;
@@ -78,7 +78,7 @@ test("all routing projections validate and retain selected diagnostic facts", ()
   const akumaMember = wait.members[1]!;
   assert.ok(akumaMember.kind === "akuma");
   assert.equal(akumaMember.id, id);
-  assert.deepEqual(akumaMember.recent, ["#2: working"]);
+  assert.deepEqual(akumaMember.recent, ["#2: ▎ working"]);
   const unavailable = wait.members[2]!;
   assert.ok(unavailable.kind === "akuma");
   assert.equal(unavailable.detail, "unavailable: offline");
@@ -110,7 +110,7 @@ test("compact status and wait preserve readable operational details", () => {
     kind: "akuma", id: "aku/worker/feeda111", life: "running", cwd: "/tmp", provider: "pi", model: "model",
     pending: [{ id: 7 }], awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
     activity: "building", activityId: 3, lastActivityAt: "now", outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
-    recent: [{ id: 2, text: "working" }, { id: 7, address: "turn/1", text: "✓ done" }, { id: 9, text: "" }], warnings: ["warn"],
+    recent: [{ kind: "running", id: 2, text: "working" }, { kind: "done", id: 7, address: "turn/1", text: "done" }, { kind: "note", id: 9, text: "" }], warnings: ["warn"],
   };
   for (const value of [contract, akuma]) assertPublishedOutput("status", value);
   const c = modelOutputSchemas.status.parse(projectModelOutput("status", contract));
@@ -137,12 +137,12 @@ test("compact status and wait preserve readable operational details", () => {
   assert.equal(a.answer, "done");
   assert.equal(a.pending, 1);
   assert.deepEqual(a.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
-  assert.deepEqual(a.recent, ["#2: working", "turn/1: ✓ done"]);
+  assert.deepEqual(a.recent, ["#2: ? working", "turn/1: ✓ done"]);
   for (const fact of ["provider: pi (model)", "activity: building", "activity id: 3", "last activity at: now", "outcome turn/1: done at then", "warning: warn"]) assert.ok(a.detail?.includes(fact), fact);
-  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [{ id: 3, text: "building" }] }));
+  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [{ kind: "said", id: 3, text: "building" }] }));
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity: "), false);
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity id:"), false);
-  const wait = { kind: "wait", elapsedMs: 10, members: [{ akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome, report: { report: "report/3", text: "working" }, events: [{ id: 3, address: "report/3", text: "working" }, { id: 5, text: "step" }] }] };
+  const wait = { kind: "wait", elapsedMs: 10, members: [{ akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome, report: { report: "report/3", text: "working" }, events: [{ kind: "report", id: 3, address: "report/3", text: "working" }, { kind: "thought", id: 5, text: "step" }] }] };
   assertPublishedOutput("wait", wait);
   const projected = modelOutputSchemas.wait.parse(projectModelOutput("wait", wait));
   assert.equal("elapsedMs" in projected, false);
@@ -150,9 +150,9 @@ test("compact status and wait preserve readable operational details", () => {
   assert.ok(member.kind === "akuma");
   assert.equal(member.id, akuma.id);
   assert.equal(member.report, "report/3: working");
-  assert.deepEqual(member.recent, ["report/3: working", "#5: step"]);
+  assert.deepEqual(member.recent, ["report/3: working", "#5: think  step"]);
   assert.equal(member.detail, "last turn/1 (done) at then");
-  const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [{ id: 1, text: "" }] }] }));
+  const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [{ kind: "note", id: 1, text: "" }] }] }));
   const quietMember = quiet.members[0]!;
   assert.ok(quietMember.kind === "akuma");
   assert.equal("recent" in quietMember, false);
