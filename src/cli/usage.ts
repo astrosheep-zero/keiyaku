@@ -90,11 +90,3 @@ export class CliUsageError extends KeiyakuError {
 export function isBlankInput(value: string): boolean {
   return value.trim().length === 0;
 }
-
-export type LeafHelp = Readonly<{ usage: string; purpose: string; details?: string }>;
-
-export function renderLeafHelp(path: string, { usage, purpose, details }: LeafHelp): string {
-  const lines = usageForms(path, usage).split("\n");
-  const forms = lines.map((line, index) => `${index === 0 ? "usage  " : "      "}${line}`);
-  return [purpose, forms.join("\n"), details].filter((part) => part !== undefined).join("\n\n");
-}

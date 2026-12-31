@@ -1,9 +1,9 @@
-import { isBlankInput, type LeafHelp } from "./usage.js";
+import { isBlankInput } from "./usage.js";
 
 export type ScanFlagKind = "boolean" | "value" | "raw-value" | "repeat" | "raw-repeat";
 type Flags = Record<string, string | true | readonly string[]>;
 type Refuse = (message: string) => never;
-export type LeafSpec = LeafHelp & Readonly<{ flags: Readonly<Record<string, ScanFlagKind>> }>;
+export type LeafSpec = Readonly<{ usage: string; flags: Readonly<Record<string, ScanFlagKind>> }>;
 export type ScanSpec<Reader extends string = string> = Readonly<{
   subject: string;
   flags: LeafSpec["flags"];

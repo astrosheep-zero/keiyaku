@@ -1,12 +1,12 @@
-import type { AkumaLife } from "../../akuma/heart/index.js";
+import type { AkumaLife } from "../../akuma/heart/lifecycle.js";
 import type { DebtDisposition } from "../../debt/board.js";
 import type { DebtState } from "../../debt/document.js";
 import {
   hasKnownContractBlocker,
   hasNegativeContractEvidence,
   hasUnmetContractGate,
-  type ContractKanshiRow,
-} from "../../kanshi/report.js";
+  type ContractBoardEvidence,
+} from "../../kanshi/board-facts.js";
 
 export type DebtMarkWord = DebtDisposition | DebtState | "missing";
 
@@ -35,7 +35,11 @@ export function akumaMark(life: AkumaLife | "unborn" | "stillborn"): string {
   }
 }
 
-export function contractBoardMark(row: ContractKanshiRow, dispatchIncomplete: boolean): string {
+export function contractBoardMark(
+  row: ContractBoardEvidence &
+    Readonly<{ delivered?: true; akumas?: readonly Readonly<{ life?: AkumaLife | "unborn" | "stillborn" }>[] }>,
+  dispatchIncomplete: boolean,
+): string {
   if (!row.delivered) {
     const lives = row.akumas?.map(({ life }) => life) ?? [];
     if (lives.includes("running")) return "\u25cf";

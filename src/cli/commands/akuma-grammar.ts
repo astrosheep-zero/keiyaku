@@ -1,4 +1,4 @@
-import { CliUsageError, commandGuide, renderLeafHelp } from "../usage.js";
+import { CliUsageError, commandGuide } from "../usage.js";
 import { scanArgs, type LeafSpec, type LeafToken } from "../scan.js";
 
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
@@ -8,131 +8,56 @@ export type AkumaPromptSource = Readonly<{ kind: "argument"; value: string }> | 
 export type AkumaAction = keyof typeof AKUMA_COMMAND_SPECS;
 type FlagValue = string | true | readonly string[];
 const SET_SELECTORS = '(<aku/...> | @name | <kei/...> | "aku/<name-pattern>/<hex-pattern>")...';
-const SET_DETAILS =
-  "Globs contain * and use lowercase hex digits or * in the suffix. --repo requires at least one Contract (kei/...) selector.";
+
+function akumaSpec(usage: string, flags: LeafSpec["flags"] = {}, stdin = false): LeafSpec & { stdin: boolean } {
+  return { usage, flags: { ...flags, json: "boolean" }, stdin };
+}
 
 export const AKUMA_COMMAND_SPECS = {
-  report: {
-    stdin: true,
-    flags: { json: "boolean" },
-    usage: "report (<text> | -) [--json]",
-    purpose: "Report progress to the current surveillance audience and keep working.",
-    details:
-      "Give <text> as one argument, or - to read stdin. Works only from inside a running Akuma. It does not end your turn or replace your final answer.",
-  },
-  spawn: {
-    stdin: true,
-    flags: {
+  report: akumaSpec("report (<text> | -) [--json]", {}, true),
+  spawn: akumaSpec(
+    "spawn <akuma-name> [--contract <kei/...>] [--repo <path>] [--workdir <path>] [--alias <name>] [--bare] [<prompt> | -]",
+    {
       contract: "value",
       alias: "value",
       workdir: "value",
       bare: "boolean",
-      json: "boolean",
     },
-    usage:
-      "spawn <akuma-name> [--contract <kei/...>] [--repo <path>] [--workdir <path>] [--alias <name>] [--bare] [<prompt> | -]",
-    purpose: "Spawn a new Akuma and subscribe to its notifications.",
-    details: [
-      "Use keiyaku ls aku/ to list available Akuma names.",
-      "Omit the prompt to birth without a Tell; otherwise give <prompt> as one argument, or use - to read stdin.",
-      "--bare omits Keiyaku's runtime instruction section for this birth and its later execution; personality, tools, permissions, and report remain unchanged.",
-      "Generic ACP needs --bare: it has no verified native runtime-instruction channel. Existing sessions without the section are not retrofitted; ordinary resume retains existing native instructions.",
-      "Returns clean birth and, with a prompt, confirmed submission to its exact Turn. Does not wait for an answer.",
-      "--contract records an association and defaults --workdir to that Contract's appointed worktree (pass --workdir explicitly to override). --repo requires --contract.",
-      "--workdir selects where the Akuma works; relative paths resolve from the invocation directory selected by -C/--cwd, or the process cwd when omitted. Without --workdir, a --contract spawn uses the Contract's worktree and a contract-free spawn uses the invocation directory.",
-      "--alias <name> gives the new Akuma the selector @name instead of aku/<id>; an existing @name is reassigned to this Akuma.",
-    ].join("\n"),
-  },
-  wait: {
-    stdin: false,
-    flags: { any: "boolean", all: "boolean", duration: "value", json: "boolean" },
-    usage: `wait ${SET_SELECTORS} [--any | --all] [--duration <duration>] [--repo <path>]`,
-    purpose: "Wait for Contract changes, Akuma completion, or new Akuma progress reports.",
-    details: [
-      "Select Contracts and Akumas together or separately. Contract IDs wait for their next journal change or terminal state, not associated Akumas. One optional bound and any/all mode cover the whole selection.",
-      "The default mode is any; --all waits for every selected member. Each Contract starts from its current journal head; already accepted or abandoned Contracts complete immediately.",
-      SET_DETAILS,
-      "Already completed Akumas count immediately. Omit --duration to wait without a time limit; --duration 0ms takes one initial snapshot. The bound never stops work.",
-      "A new progress report can interrupt either mode without satisfying any member. The reporting member carries its report/<n> address; history reads the full report.",
-      "With --json stdout carries the native result document.",
-    ].join("\n"),
-  },
-  tell: {
-    stdin: true,
-    flags: { interrupt: "boolean", wait: "value", json: "boolean" },
-    usage: "tell <aku/...|@name> [--interrupt] [--wait <duration>] (<prompt> | -)",
-    purpose: "Submit new orders and subscribe to future notifications, even after unsurveil.",
-    details: [
-      "Give <prompt> as one argument, or use - to read stdin.",
-      "--interrupt admits the Tell and asks current work to yield; the Tell remains admitted even if yielding cannot be confirmed.",
-      "Returns durable admission without waiting for provider submission. --wait observes this Tell's exact outcome up to the supplied bound; use wait for unbounded observation.",
-    ].join("\n"),
-  },
-  history: {
-    stdin: false,
-    flags: {
+    true,
+  ),
+  wait: akumaSpec(`wait ${SET_SELECTORS} [--any | --all] [--duration <duration>] [--repo <path>]`, {
+    any: "boolean",
+    all: "boolean",
+    duration: "value",
+  }),
+  tell: akumaSpec(
+    "tell <aku/...|@name> [--interrupt] [--wait <duration>] (<prompt> | -)",
+    { interrupt: "boolean", wait: "value" },
+    true,
+  ),
+  history: akumaSpec(
+    "history [<kei/...|aku/...|@name>] [--before <index> | --since <index>] [--limit <count>]\nhistory [<kei/...|aku/...|@name>] (<historyId> | --id <historyId>) [--full]\nhistory <aku/...|@name> --answer",
+    {
       id: "value",
       full: "boolean",
       before: "value",
       since: "value",
       limit: "value",
       answer: "boolean",
-      json: "boolean",
     },
-    usage:
-      "history [<kei/...|aku/...|@name>] [--before <index> | --since <index>] [--limit <count>]\nhistory [<kei/...|aku/...|@name>] (<historyId> | --id <historyId>) [--full]\nhistory <aku/...|@name> --answer",
-    purpose: "Read an Akuma's answers and activity, or a Contract's history of changes and assigned work.",
-    details: [
-      "Omitting the selector resolves the current appointed Contract worktree.",
-      "Passing a history ID (positionally or via --id) opens one Contract record by its decimal address (showing a diff for amends unless --full is set), or retained Akuma activity by a decimal address, turn/<number>, or report/<number>.",
-      "--before <index> pages older entries before that sequence; --since <index> pages newer entries after it.",
-      "--limit bounds page size (1..5000, default 12); without --since, the latest entries are shown.",
-      "With --since, paging starts at the earliest newer entries.",
-      "--answer returns the latest retained answered Turn, even after later failed or cancelled work; it is not a history page.",
-      "Exact reads cannot be combined with paging. --repo selects the repository for Contract history.",
-    ].join("\n"),
-  },
-  fork: {
-    stdin: true,
-    flags: { at: "value", alias: "value", bare: "boolean", json: "boolean" },
-    usage: "fork <aku/...|@name> [--at <historyId>] [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",
-    purpose: "Create a new Akuma from an answered turn and subscribe to it.",
-    details: [
-      "--at takes a retained answered turn id (turn/<n>); omit to fork from the latest retained answered turn. Fork also requires a retained provider fork point.",
-      "--alias <name> gives the forked Akuma the selector @name (an existing @name is reassigned). Omit the prompt to fork idle, or give <prompt> / - to submit an initial Tell.",
-      "A fork inherits bare; --bare additionally omits only the child's Keiyaku runtime instructions.",
-    ].join("\n"),
-  },
-  surveil: {
-    stdin: false,
-    flags: { json: "boolean" },
-    usage: "surveil <aku/...|@name> [--json]",
-    purpose: "Watch any born Akuma as the invoking delivery owner.",
-    details:
-      "Spawn, fork and tell subscribe you automatically across turns. Check status or kanshi; use unsurveil to unsubscribe.",
-  },
-  unsurveil: {
-    stdin: false,
-    flags: { json: "boolean" },
-    usage: "unsurveil <aku/...|@name> [--json]",
-    purpose: "Unsubscribe from notifications until your next tell or surveil. Work continues.",
-  },
-  kill: {
-    stdin: false,
-    flags: { json: "boolean" },
-    usage: 'kill (<aku/...> | @name | "aku/<name-pattern>/<hex-pattern>")',
-    purpose: "Stop current work or close a lost local execution.",
-    details:
-      "Local closure after untidy or hung execution does not confirm provider shutdown. Hung custody still blocks wake. A glob returns each member's own evidence; use lowercase hex digits or * in the suffix.",
-  },
-} as const satisfies Readonly<Record<string, LeafSpec & { stdin: boolean }>>;
+  ),
+  fork: akumaSpec(
+    "fork <aku/...|@name> [--at <historyId>] [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",
+    { at: "value", alias: "value", bare: "boolean" },
+    true,
+  ),
+  surveil: akumaSpec("surveil <aku/...|@name> [--json]"),
+  unsurveil: akumaSpec("unsurveil <aku/...|@name> [--json]"),
+  kill: akumaSpec('kill (<aku/...> | @name | "aku/<name-pattern>/<hex-pattern>")'),
+};
 
 export function isAkumaAction(value: string | undefined): value is AkumaAction {
   return value !== undefined && Object.hasOwn(AKUMA_COMMAND_SPECS, value);
-}
-
-export function renderAkumaHelp(action: AkumaAction): string {
-  return renderLeafHelp(action, AKUMA_COMMAND_SPECS[action]);
 }
 
 function stringFlag(value: FlagValue | undefined, diagnostic: string, fail: (message: string) => never): string {
@@ -253,6 +178,12 @@ function parsePrompted(
   };
 }
 
+function aliasFlag(value: FlagValue | undefined, fail: (message: string) => never): string | undefined {
+  if (value === undefined) return undefined;
+  const alias = stringFlag(value, "--alias requires a name", fail);
+  return alias.startsWith("@") ? alias : `@${alias}`;
+}
+
 function parseFork(
   flags: Readonly<Record<string, FlagValue>>,
   selector: string,
@@ -261,8 +192,7 @@ function parseFork(
   fail: (message: string) => never,
 ): VerbRequest<"fork"> | Extract<PendingRequest, { name: "fork" }> {
   const at = flags.at === undefined ? undefined : stringFlag(flags.at, "--at requires a historyId", fail);
-  const name = flags.alias === undefined ? undefined : stringFlag(flags.alias, "--alias requires a name", fail);
-  const alias = name === undefined ? undefined : name.startsWith("@") ? name : `@${name}`;
+  const alias = aliasFlag(flags.alias, fail);
   const input = {
     selector,
     ...(at === undefined ? {} : { at }),
@@ -293,8 +223,7 @@ function parseSpawn(
   output: "text" | "json",
   fail: (message: string) => never,
 ): Extract<PendingRequest, { name: "spawn" }> {
-  const name = flags.alias === undefined ? undefined : stringFlag(flags.alias, "--alias requires a name", fail);
-  const alias = name === undefined ? undefined : name.startsWith("@") ? name : `@${name}`;
+  const alias = aliasFlag(flags.alias, fail);
   return {
     name: "spawn",
     input: {

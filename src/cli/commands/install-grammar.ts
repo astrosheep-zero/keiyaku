@@ -1,4 +1,4 @@
-import { CliUsageError, commandGuide, renderLeafHelp } from "../usage.js";
+import { CliUsageError, commandGuide } from "../usage.js";
 
 const HARNESS_NAMES = ["codex", "claude", "opencode", "pi", "antigravity"] as const;
 export type HarnessName = (typeof HARNESS_NAMES)[number];
@@ -10,7 +10,6 @@ export type ParsedInstallCommand = Readonly<{
 }>;
 
 export const INSTALL_USAGE = `install <${HARNESS_NAMES.join("|")}>\ninstall --all`;
-export const INSTALL_ROOT_PURPOSE = "Install the Keiyaku plugin into a supported coding harness.";
 
 function isHarness(value: string | undefined): value is HarnessName {
   return value !== undefined && (HARNESS_NAMES as readonly string[]).includes(value);
@@ -45,12 +44,4 @@ export function parseInstallCommand(argv: readonly string[]): ParsedInstallComma
     harnesses: all ? HARNESS_NAMES : [harness as HarnessName],
     output: json ? "json" : "text",
   };
-}
-
-export function renderInstallHelp(): string {
-  return renderLeafHelp("install", {
-    usage: INSTALL_USAGE,
-    purpose: INSTALL_ROOT_PURPOSE,
-    details: "--all continues past failures and fails if any harness failed.",
-  });
 }

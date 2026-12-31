@@ -7,6 +7,7 @@ import type { ContractBoardRow, ContractDetail } from "../protocol/read/status.j
 import type { RegionOverlap } from "../library/region.js";
 import type { ContractId } from "../core/facts/types.js";
 export type { CurrentPhysicalIssue } from "../protocol/read/observation.js";
+export { hasKnownContractBlocker, hasNegativeContractEvidence } from "./board-facts.js";
 
 // Native count and association producers retain their own observation boundary.
 export type ObservationSection<Value> =
@@ -43,18 +44,6 @@ export type ContractStatus =
 // Standalone Kanshi can be constructed without a Repo; the invocation Contract read requires one.
 export type KanshiContractReport = ContractStatus | Readonly<{ kind: "contract-absent"; id: ContractId }>;
 export type ContractKanshiRow = ContractBoardRow & Pick<ContractKanshiDetail, "debt" | "akumas">;
-
-export function hasNegativeContractEvidence(row: ContractKanshiRow): boolean {
-  return row.gates?.some(({ unmet }) => unmet?.some(({ state }) => state === "unsatisfied")) === true;
-}
-
-export function hasUnmetContractGate(row: ContractKanshiRow): boolean {
-  return row.gates?.some(({ unmet }) => unmet !== undefined && unmet.length > 0) === true;
-}
-
-export function hasKnownContractBlocker(row: ContractKanshiRow): boolean {
-  return row.prerequisites?.some(({ state }) => state !== "unknown") === true;
-}
 
 export type ContractBoardCounts = Readonly<{
   delivered: number;

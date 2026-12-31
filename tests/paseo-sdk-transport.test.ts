@@ -15,6 +15,8 @@ import { accepted, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
 import { createCountsHub, readKanshiBoard, readKanshiCounts } from "../plugins/paseo/plugin/server/kanshi.js";
+import type { projectKanshiBoardData as bundledProjector } from "../plugins/paseo/plugin/server/kanshi-board.d.ts";
+import type { projectKanshiBoardData as sourceProjector } from "../src/cli/render/kanshi-board-data.js";
 import { kanshiBoardOutputSchema, type CountsEvent, type KanshiBoardData } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import { tellSchema, type History } from "../plugins/paseo/plugin/server/keiyaku.js";
 import { Keis, Repo, type AkumaTellResult, type KanshiCountsReport, type KanshiReport } from "../src/index.js";
@@ -173,18 +175,28 @@ test("Kanshi keeps missing workspaces subscribed and reports discovery failures 
     const linked = "aku/test/12345678", unknown = "aku/test/11111111";
     set({ board: {
       kind: "world", observedAt: at,
-      contracts: { counts: { delivered: 0, undelivered: 2 }, rows: [
+      contracts: { counts: { delivered: 1, undelivered: 2 }, rows: [
         { id: "kei/linked", akumas: [{ id: linked, life: "running" }] },
         { id: "kei/unknown", akumas: [{ id: unknown }] },
+        { id: "kei/checks", delivered: true, gates: [{ gate: "verified", requirementCount: 5, unmet: [
+          { index: 1, state: "missing" },
+          { index: 2, state: "stale", priorVerdict: "satisfied", staleReason: "snapshot-changed" },
+          { index: 3, state: "unsatisfied" },
+          { index: 4, state: "stale", priorVerdict: "satisfied", staleReason: "snapshot-changed" },
+        ] }] },
       ] },
-      akumas: { rows: [{ id: unknown, life: "running" }], more: true, total: 2 },
+      akumas: { rows: [{ id: unknown, life: "running" }, { id: "aku/test/22222222", life: "asleep" }], more: true, total: 3 },
       debts: { kind: "absent" },
     } });
     const board = kanshiBoardOutputSchema.parse(await readKanshiBoard(cwd));
-    assert.deepEqual(board.contracts.rows.map(({ mark, akumas }) => ({ mark, akumas })), [
+    assert.deepEqual(board.contracts.rows.slice(0, 2).map(({ mark, akumas }) => ({ mark, akumas })), [
       { mark: "\u25cf", akumas: [{ label: linked, life: "running" }] },
       { mark: "?", akumas: [{ label: unknown }] },
     ]);
+    assert.equal(board.akumas.rows.find(({ life }) => life === "asleep")?.mark, "\u25cb");
+    assert.deepEqual(board.contracts.rows.find(({ id }) => id === "kei/checks")?.gates[1], {
+      box: "!", label: "verify", detail: "1/5; #3 failed; #2, #4 stale: snapshot changed; #1 missing",
+    });
   });
 });
 
@@ -451,7 +463,7 @@ test("each SDK pull has its own custody and outlives the ordinary request timeou
 
 // Check the native producer types in the SDK-to-bridge direction.
 function assertSdkTypes<_Counts extends PaseoCountsReport, _Board extends PaseoBoardReport, _Repo extends KeiyakuRepo,
-  _Tell extends zod.output<typeof tellSchema>>(): void {}
+  _Tell extends zod.output<typeof tellSchema>, _Projector extends typeof bundledProjector>(): void {}
 
 async function checkClientRegistration(contribute: PluginClientContribution) {
   const added: string[] = [], removed: string[] = [];
@@ -485,7 +497,7 @@ async function checkClientRegistration(contribute: PluginClientContribution) {
 }
 
 test("Paseo compiles and registers both entries; the real public SDK feeds the registered mirror", { timeout: 90_000 }, async (t) => {
-  assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, AkumaTellResult>();
+  assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, AkumaTellResult, typeof sourceProjector>();
   const bundle = await compilePaseo();
   await t.test("client registers a renderable timeline card and Kanshi surfaces", () => checkClientRegistration(bundle.client));
   let provider!: ProviderRegistration;

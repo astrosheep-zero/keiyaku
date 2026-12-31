@@ -80,8 +80,8 @@ test("unresolved or unsupported shell calls keep the native shell block", () => 
   }
 });
 
-test("the checked-in Paseo CLI parser matches the generated bundle", () => {
-  const check = spawnSync(process.execPath, ["scripts/build-paseo-cli-parse.mjs", "--check"], { encoding: "utf8" });
+test("the checked-in Paseo parser and board bundles match their sources", () => {
+  const check = spawnSync(process.execPath, ["scripts/build-paseo-bundles.mjs", "--check"], { encoding: "utf8" });
   if (check.error) throw check.error;
   assert.equal(check.status, 0, check.stderr);
 });

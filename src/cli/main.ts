@@ -1,4 +1,5 @@
-import { invocationTokens, parseInvocation, renderHelp } from "./parse.js";
+import { invocationTokens, parseInvocation } from "./parse.js";
+import { renderHelp } from "./help.js";
 import { CliUsageError, renderUsageMessage } from "./usage.js";
 import { cliExitCode, writeJson, writeStderr, writeStdout } from "./streams.js";
 import { installedPackageVersion } from "./version.js";

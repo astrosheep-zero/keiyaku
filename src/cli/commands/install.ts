@@ -6,14 +6,6 @@ import { fileURLToPath } from "node:url";
 import type { ProcessInput, ProcessOutcome } from "../../runtime/proc/run.js";
 import type { HarnessName } from "./install-grammar.js";
 
-export {
-  INSTALL_ROOT_PURPOSE,
-  INSTALL_USAGE,
-  parseInstallCommand,
-  renderInstallHelp,
-  type ParsedInstallCommand,
-} from "./install-grammar.js";
-
 type HarnessInstallResult = Readonly<{
   harness: HarnessName;
   status: "installed" | "failed";

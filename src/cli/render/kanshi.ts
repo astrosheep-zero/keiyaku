@@ -9,19 +9,14 @@ import type {
 } from "../../kanshi/report.js";
 import {
   displayGitId,
-  gateDisplayName,
-  gateRejectionWord,
   gateRequirementFacts,
   lifecycleWord,
   mergeSummary,
-  requirementPosition,
   shortRequirementId,
   receiptAbbreviations,
-  staleReasonLabel,
   targetFacts,
 } from "./contract-observation.js";
 import {
-  agoText,
   BOARD_ROW_INDENT,
   boardMoreLine,
   boardSection,
@@ -38,8 +33,9 @@ import {
 import { akumaLabel, worldAkumaRowLines } from "./akuma.js";
 import { warningLines } from "./akuma-activity.js";
 import { akumaMark, contractBoardMark } from "./marks.js";
-import { akumaLifecycle } from "../../akuma/heart/facts.js";
+import { akumaLifecycle } from "../../akuma/heart/lifecycle.js";
 import { worldDebtRowLines } from "./debt.js";
+import { contractBoardChecklist, contractBoardLinks } from "./kanshi-board-data.js";
 
 const blank = { kind: "blank" } as const;
 
@@ -156,109 +152,24 @@ function catalogueBoardBlock<Row>(
   ];
 }
 
-type BoardGate = NonNullable<ContractKanshiRow["gates"]>[number];
-type BoardUnmet = NonNullable<BoardGate["unmet"]>[number];
-
-const UNMET_PRIORITY: Readonly<Record<BoardUnmet["state"], number>> = {
-  unsatisfied: 0,
-  stale: 1,
-  "applicability-pending": 2,
-  missing: 3,
-};
-
-function gateStateDetail(gate: string, problem: BoardUnmet, positions: readonly string[]): string {
-  const prefix = positions.length === 0 ? "" : `${positions.join(", ")} `;
-  switch (problem.state) {
-    case "missing":
-      return `${prefix}missing`;
-    case "unsatisfied":
-      return `${prefix}${gateRejectionWord(gate)}`;
-    case "applicability-pending":
-      return `${prefix}pending: ${problem.priorVerdict}`;
-    case "stale": {
-      const reason = staleReasonLabel(problem.staleReason);
-      return `${prefix}stale${reason === undefined ? "" : `: ${reason}`}`;
-    }
-  }
-}
-
-function boardGateBox(unmet: readonly BoardUnmet[]): readonly [string, MarkTone] {
-  if (unmet.some(({ state }) => state === "unsatisfied")) return ["!", "error"];
-  if (unmet.some(({ state }) => state === "stale")) return ["~", "warning"];
-  if (unmet.some(({ state }) => state === "applicability-pending")) return ["?", "warning"];
-  return [" ", "muted"];
-}
-
-function boardGateDetail(gate: string, requirementCount: number, unmet: readonly BoardUnmet[]): string | undefined {
-  if (requirementCount <= 1 && unmet.length === 1) {
-    const only = unmet[0]!;
-    const position = requirementPosition(gate, only, requirementCount);
-    if (only.state === "missing") return position;
-    return gateStateDetail(gate, only, position === undefined ? [] : [position]);
-  }
-  const passed = requirementCount - unmet.length;
-  if (passed === 0 && unmet.every(({ state }) => state === "missing")) return `0/${requirementCount}`;
-  const groups = new Map<string, { problem: BoardUnmet; positions: string[] }>();
-  const ordered = [...unmet].sort((left, right) => UNMET_PRIORITY[left.state] - UNMET_PRIORITY[right.state]);
-  for (const problem of ordered) {
-    const key =
-      problem.state === "stale"
-        ? `stale:${problem.staleReason ?? ""}`
-        : problem.state === "applicability-pending"
-          ? `pending:${problem.priorVerdict}`
-          : problem.state;
-    const position = requirementPosition(gate, problem, requirementCount);
-    const group = groups.get(key);
-    if (group === undefined) groups.set(key, { problem, positions: position === undefined ? [] : [position] });
-    else if (position !== undefined) group.positions.push(position);
-  }
-  const parts = [
-    ...(passed > 0 ? [`${passed}/${requirementCount}`] : []),
-    ...[...groups.values()].map(({ problem, positions }) => gateStateDetail(gate, problem, positions)),
-  ];
-  return parts.join("; ");
-}
-
-function contractChecklistItem({ gate, requirementCount, unmet }: BoardGate): KanshiSpan {
-  const name = gateDisplayName(gate, "verify");
-  if (unmet === undefined || unmet.length === 0) return { text: `[x] ${safeText(name)}`, tone: "success" };
-  const [box, tone] = boardGateBox(unmet);
-  const detail = boardGateDetail(gate, requirementCount, unmet);
-  return { text: safeText(`[${box}] ${name}${detail === undefined ? "" : ` (${detail})`}`), tone };
-}
-
 function contractStatusSpans(row: ContractKanshiRow, observedAt: string): readonly KanshiSpan[] {
-  const activity = agoText(row.lastActivityAt, observedAt);
-  const age = row.delivered ? agoText(row.deliveredAt, observedAt) : undefined;
-  const showAge = age !== undefined && age !== activity;
-  const diff = row.diffStat;
-  const hasDiff = diff !== undefined && (diff.insertions !== 0 || diff.deletions !== 0);
+  const { activityAge, diffStat, gates } = contractBoardChecklist(row, observedAt);
   const gap = { text: "  " };
-  const spans: KanshiSpan[] = [
-    row.delivered
-      ? { text: `[x] deliver${showAge ? ` (${age})` : ""}`, tone: "success" }
-      : { text: "[ ] deliver", tone: "muted" },
-  ];
-  for (const gate of row.gates ?? []) spans.push(gap, contractChecklistItem(gate));
-  if (hasDiff || activity !== undefined) spans.push({ text: "    " });
-  if (hasDiff) {
-    spans.push(
-      { text: `+${diff.insertions}`, tone: "success" },
-      { text: " " },
-      { text: `-${diff.deletions}`, tone: "error" },
-    );
-    if (activity !== undefined) spans.push(gap);
-  }
-  if (activity !== undefined) spans.push({ text: activity, tone: "muted" });
-  return spans;
-}
-
-function visibleContractAkumas(row: ContractKanshiRow): string[] {
-  return (row.akumas ?? []).flatMap(({ id, aliases, life }) => {
-    if (life !== undefined && akumaLifecycle(life) === "settled") return [];
-    const suffix = life === undefined || life === "running" ? "" : ` (${life})`;
-    return (aliases ?? [id]).map((name) => name + suffix);
+  const spans: KanshiSpan[] = gates.flatMap(({ box, label, detail, tone }, index) => {
+    const item = { text: safeText(`[${box}] ${label}${detail === undefined ? "" : ` (${detail})`}`), tone };
+    return index === 0 ? [item] : [gap, item];
   });
+  if (diffStat !== undefined || activityAge !== undefined) spans.push({ text: "    " });
+  if (diffStat !== undefined) {
+    spans.push(
+      { text: `+${diffStat.insertions}`, tone: "success" },
+      { text: " " },
+      { text: `-${diffStat.deletions}`, tone: "error" },
+    );
+    if (activityAge !== undefined) spans.push(gap);
+  }
+  if (activityAge !== undefined) spans.push({ text: activityAge, tone: "muted" });
+  return spans;
 }
 
 const CONTRACT_MARK_TONES: Readonly<Partial<Record<string, MarkTone>>> = {
@@ -276,7 +187,9 @@ function contractBoardRowLines(
   observedAt: string,
 ): readonly KanshiBoardLine[] {
   const facts: string[] = [row.id];
-  const links = visibleContractAkumas(row);
+  const links = contractBoardLinks(row.akumas).map(({ label, life }) =>
+    life === undefined || life === "running" ? label : `${label} (${life})`,
+  );
   if (links.length > 0) facts.push(links.join(", "));
   const needs = row.prerequisites?.map(({ contractId, state }) => {
     const id = contractId.slice("kei/".length);

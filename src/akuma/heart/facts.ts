@@ -16,7 +16,9 @@ import {
   type ProviderExecution,
   type ProviderOptions,
 } from "../provider-recipe.js";
+import type { AkumaLife } from "./lifecycle.js";
 export type { ResumeCoordinate } from "../coordinate.js";
+export { akumaLifecycle, type AkumaLife } from "./lifecycle.js";
 
 export function heartCorruptionError(message: string, options?: ErrorOptions): KeiyakuError {
   return new KeiyakuError("authority-corruption", message, { ...options, code: "heart-authority-corruption" });
@@ -210,24 +212,6 @@ export class BodyControlledError extends Error {
 }
 export type SealFact = Readonly<{ evidence: string; at: string }>;
 export type LeashProbe = "held" | "free";
-
-export type AkumaLife = "running" | "asleep" | "stranded" | "hung" | "untidy" | "killed";
-
-export function akumaLifecycle(life: AkumaLife | "unborn" | "stillborn"): "active" | "faulted" | "settled" {
-  switch (life) {
-    case "running":
-    case "unborn":
-      return "active";
-    case "stranded":
-    case "hung":
-    case "untidy":
-      return "faulted";
-    case "asleep":
-    case "killed":
-    case "stillborn":
-      return "settled";
-  }
-}
 
 export type HeartSnapshot = Readonly<{
   soul: Soul | null;

@@ -6,10 +6,7 @@ import test from "node:test";
 import { cliExitCode } from "../src/cli/streams.js";
 import { main } from "../src/cli/main.js";
 import { captureOutput } from "./support/cli-fixtures.js";
-import { renderRootHelp } from "../src/cli/parse.js";
-import { renderContractHelp } from "../src/cli/commands/contract-help.js";
-import { renderAkumaHelp } from "../src/cli/commands/akuma-grammar.js";
-import { renderDebtHelp } from "../src/cli/commands/debt-grammar.js";
+import { renderAkumaHelp, renderContractHelp, renderDebtHelp, renderRootHelp } from "../src/cli/help.js";
 
 test("the runtime maps the six process outcomes", () => {
   assert.deepEqual((["accepted", "refused", "retryable", "failed", "unsatisfied", "usage"] as const).map(cliExitCode), [0, 1, 2, 3, 4, 64]);

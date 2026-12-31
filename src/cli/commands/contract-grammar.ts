@@ -1,13 +1,98 @@
 import { normalizeCatalogueSelector } from "../../identity/catalogue.js";
 import type { CliRequest, PendingRequest, VerbRequest } from "../parse.js";
-import { editPairs, repeatedFlag, scanArgs, type LeafToken } from "../scan.js";
+import { editPairs, repeatedFlag, scanArgs, type LeafSpec, type LeafToken } from "../scan.js";
 import { CliUsageError, commandGuide } from "../usage.js";
-import { CONTRACT_COMMAND_SPECS, type ContractCommand } from "./contract-help.js";
+
+type ContractOperands = Readonly<{ positional: "none" | "optional"; stdin: "none" | "optional" }>;
+
+function contractSpec(
+  usage: string,
+  flags: LeafSpec["flags"] = {},
+  { positional = "optional", stdin = "none" }: Partial<ContractOperands> = {},
+): LeafSpec & ContractOperands {
+  return { usage, flags: { ...flags, json: "boolean" }, positional, stdin };
+}
+
+const BIND_OPTIONS =
+  "[--debt <debt/...>] [--target <branch|kei/...> | --no-target] [--after <kei/...>]... [--gates <name,...>] [--repo <path>]";
+const LIST_LIMIT = "[--limit <count>]";
+const LIST_FILTERS = `[--settled | --all] ${LIST_LIMIT}`;
+
+export const CONTRACT_COMMAND_SPECS = {
+  bind: contractSpec(
+    `bind ${BIND_OPTIONS} -\nbind --fork-of <kei/...> ${BIND_OPTIONS}`,
+    {
+      debt: "value",
+      target: "value",
+      "no-target": "boolean",
+      after: "repeat",
+      gates: "raw-value",
+      "fork-of": "value",
+    },
+    { positional: "none", stdin: "optional" },
+  ),
+  amend: contractSpec(
+    "amend [<kei/...>] [--old <text> --new <text>]... [--after <kei/...> [--after <kei/...>]... | --clear-after] [--gates <name,...>] [--target <branch|kei/...> | --no-target] [--repo <path>] [-]",
+    {
+      old: "raw-repeat",
+      new: "raw-repeat",
+      after: "repeat",
+      "clear-after": "boolean",
+      gates: "raw-value",
+      target: "value",
+      "no-target": "boolean",
+    },
+    { stdin: "optional" },
+  ),
+  deliver: contractSpec(
+    "deliver [<kei/...>] [--message <text>] [--include-dirty] [--materialize-conflict] [--overwrite] [--repo <path>]\ndeliver [<kei/...>] --dry-run [--include-dirty] [--repo <path>]",
+    {
+      message: "value",
+      "dry-run": "boolean",
+      "include-dirty": "boolean",
+      "materialize-conflict": "boolean",
+      overwrite: "boolean",
+    },
+  ),
+  verify: contractSpec("verify [<kei/...>] [--index <n>] [--include-dirty] [--repo <path>]", {
+    index: "value",
+    "include-dirty": "boolean",
+  }),
+  review: contractSpec(
+    "review [<kei/...>] (--satisfied | --unsatisfied) (--summary <text> | -) [--repo <path>]",
+    { satisfied: "boolean", unsatisfied: "boolean", summary: "value" },
+    { stdin: "optional" },
+  ),
+  abandon: contractSpec("abandon [<kei/...>] [--note <text>] [--repo <path>]", { note: "value" }),
+  show: contractSpec("show [<kei/...>] [--repo <path>]\nshow <debt/...>"),
+  kanshi: contractSpec("kanshi [--repo <path>]", {}, { positional: "none" }),
+  status: contractSpec("status [<kei/...|aku/...|@alias>] [--repo <path>]"),
+  ls: contractSpec(
+    `ls debt[/] [--mine] ${LIST_FILTERS}
+ls kei[/] [--mine] ${LIST_FILTERS}
+ls aku[/] ${LIST_LIMIT}
+ls aku/<name>[/] ${LIST_FILTERS}
+ls "aku/<name>/*" ${LIST_FILTERS}
+ls "aku/*/*" ${LIST_FILTERS}
+ls [aku/<name>[/] | "aku/<name>/*" | "aku/*/*"] --mine ${LIST_FILTERS}`,
+    { limit: "value", mine: "boolean", settled: "boolean", all: "boolean" },
+  ),
+  reconcile: contractSpec("reconcile [<kei/...|aku/...|@alias>] [--retry-hooks] [--repo <path>]", {
+    "retry-hooks": "boolean",
+  }),
+  nuke: contractSpec("nuke [--confirm <world-directory>]", { confirm: "value" }, { positional: "none" }),
+  settings: contractSpec("settings", {}, { positional: "none" }),
+  region: contractSpec(
+    "region [<kei/...>] [--repo <path>]\nregion --path <pattern> [--path <pattern>]... [--repo <path>]\nregion --shared [--repo <path>]",
+    { path: "repeat", shared: "boolean" },
+  ),
+};
+
+export type ContractCommand = keyof typeof CONTRACT_COMMAND_SPECS;
 
 type ContractTokens = Readonly<{
-  command: ContractCommand;
   flags: Readonly<Record<string, string | true | readonly string[]>>;
-  positionals: readonly string[];
+  selected: Readonly<{ selector?: string }>;
   stdin: boolean;
   output: "text" | "json";
 }>;
@@ -60,7 +145,6 @@ function parseBind(parts: ContractTokens): VerbRequest<"bind"> | Extract<Pending
 }
 
 function parseAmend(parts: ContractTokens): CliRequest {
-  const selector = parts.positionals[0];
   const edits = editPairs(parts.flags, parts.stdin, (message) => refuse("amend", message));
   const after = repeatedFlag(parts.flags, "after");
   if (parts.flags["clear-after"] === true && after.length > 0)
@@ -69,7 +153,7 @@ function parseAmend(parts: ContractTokens): CliRequest {
   const target = parseTargetOption(parts, "amend");
   // Omitted fields stay omitted: only an explicit empty selection clears anything.
   const base = {
-    ...(selector === undefined ? {} : { selector }),
+    ...parts.selected,
     ...(parts.flags["clear-after"] === true ? { after: [] } : parts.flags.after === undefined ? {} : { after }),
     ...(gates === undefined ? {} : { gates }),
     ...(target === undefined ? {} : { target }),
@@ -80,7 +164,6 @@ function parseAmend(parts: ContractTokens): CliRequest {
 }
 
 function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
-  const selector = parts.positionals[0];
   const message = optionalFlag(parts.flags, "message");
   const dryRun = parts.flags["dry-run"] === true;
   if (dryRun) {
@@ -89,7 +172,7 @@ function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
     }
   }
   const selected = {
-    ...(selector === undefined ? {} : { selector }),
+    ...parts.selected,
     includeDirty: parts.flags["include-dirty"] === true,
   };
   return {
@@ -107,14 +190,13 @@ function parseDeliver(parts: ContractTokens): VerbRequest<"deliver"> {
 }
 
 function parseVerify(parts: ContractTokens): VerbRequest<"verify"> {
-  const selector = parts.positionals[0];
   const index = optionalFlag(parts.flags, "index");
   if (index !== undefined && (!/^[1-9][0-9]*$/u.test(index) || !Number.isSafeInteger(Number(index))))
     refuse("verify", "--index requires a positive safe integer");
   return {
     name: "verify",
     input: {
-      ...(selector === undefined ? {} : { selector }),
+      ...parts.selected,
       ...(index === undefined ? {} : { index: Number(index) }),
       includeDirty: parts.flags["include-dirty"] === true,
     },
@@ -130,9 +212,8 @@ function parseReview(parts: ContractTokens): CliRequest {
   if (parts.stdin === (summary !== undefined)) {
     refuse("review", "review requires exactly one of --summary <text> or stdin '-'");
   }
-  const selector = parts.positionals[0];
   const input = {
-    ...(selector === undefined ? {} : { selector }),
+    ...parts.selected,
     verdict: parts.flags.satisfied === true ? ("satisfied" as const) : ("unsatisfied" as const),
   };
   return summary === undefined
@@ -140,19 +221,8 @@ function parseReview(parts: ContractTokens): CliRequest {
     : { name: "review", input: { ...input, summary }, output: parts.output };
 }
 
-function showSelector(parts: ContractTokens): string | undefined {
-  if (parts.positionals.length > 1) refuse("show", "show accepts at most one selector");
-  return parts.positionals[0];
-}
-
-function parseStatus(parts: ContractTokens): VerbRequest<"status"> {
-  if (parts.positionals.length > 1) refuse("status", "status accepts at most one complete identity or Akuma @alias");
-  const selector = parts.positionals[0];
-  return { name: "status", input: selector === undefined ? {} : { selector }, output: parts.output };
-}
-
 function parseRegion(parts: ContractTokens): VerbRequest<"region"> {
-  const selector = parts.positionals[0];
+  const selector = parts.selected.selector;
   const pathFlag = parts.flags.path;
   const paths = pathFlag === undefined ? undefined : Array.isArray(pathFlag) ? pathFlag : [pathFlag];
   const shared = parts.flags.shared === true;
@@ -161,7 +231,7 @@ function parseRegion(parts: ContractTokens): VerbRequest<"region"> {
   if (paths !== undefined && selector !== undefined) refuse("region", "--path cannot combine with a contract");
   return {
     name: "region",
-    input: shared ? { shared: true } : paths !== undefined ? { paths } : selector === undefined ? {} : { selector },
+    input: shared ? { shared: true } : paths !== undefined ? { paths } : parts.selected,
     output: parts.output,
   };
 }
@@ -174,7 +244,7 @@ function listLimit(parts: ContractTokens): number | undefined {
 }
 
 function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
-  const selector = parts.positionals[0] ?? (parts.flags.mine === true ? "aku/*/*" : undefined);
+  const selector = parts.selected.selector ?? (parts.flags.mine === true ? "aku/*/*" : undefined);
   if (selector === undefined) refuse("ls", "ls requires a selector");
   const limit = listLimit(parts);
   const bound = limit === undefined ? {} : { limit };
@@ -219,9 +289,9 @@ export function parseContractCommand(command: ContractCommand, args: readonly Le
   if (spec.positional === "optional" && positionals.length > 1 && command !== "status" && command !== "show")
     refuse(command, `${command} accepts at most one contract`);
   const output = flags.json === true ? "json" : "text";
-  const parts: ContractTokens = { command, flags, positionals, stdin, output };
   const selector = positionals[0];
   const selected = selector === undefined ? {} : { selector };
+  const parts: ContractTokens = { flags, selected, stdin, output };
   switch (command) {
     case "bind":
       return parseBind(parts);
@@ -237,14 +307,14 @@ export function parseContractCommand(command: ContractCommand, args: readonly Le
       const note = optionalFlag(parts.flags, "note");
       return { name: "abandon", input: { ...selected, ...(note === undefined ? {} : { note }) }, output };
     }
-    case "show": {
-      const selector = showSelector(parts);
-      return { name: "show", input: selector === undefined ? {} : { selector }, output };
-    }
+    case "show":
+      if (positionals.length > 1) refuse("show", "show accepts at most one selector");
+      return { name: command, input: selected, output };
     case "kanshi":
       return { name: "kanshi", input: {}, output };
     case "status":
-      return parseStatus(parts);
+      if (positionals.length > 1) refuse("status", "status accepts at most one complete identity or Akuma @alias");
+      return { name: command, input: selected, output };
     case "ls":
       return parseLs(parts);
     case "reconcile":

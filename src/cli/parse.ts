@@ -1,87 +1,31 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
 import { repoUse } from "../library/repo-policy.js";
-import {
-  DEBT_COMMAND_SPECS,
-  isDebtAction,
-  parseDebtCommand,
-  renderDebtHelp,
-  type DebtAction,
-} from "./commands/debt-grammar.js";
+import { DEBT_COMMAND_SPECS, isDebtAction, parseDebtCommand, type DebtAction } from "./commands/debt-grammar.js";
 import {
   AKUMA_COMMAND_SPECS,
   isAkumaAction,
   parseAkumaCommand,
-  renderAkumaHelp,
   type AkumaAction,
   type AkumaPromptSource,
 } from "./commands/akuma-grammar.js";
-import {
-  INSTALL_ROOT_PURPOSE,
-  INSTALL_USAGE,
-  parseInstallCommand,
-  renderInstallHelp,
-  type ParsedInstallCommand,
-} from "./commands/install-grammar.js";
-import { parseContractCommand } from "./commands/contract-grammar.js";
-import { CONTRACT_COMMAND_SPECS, renderContractHelp, type ContractCommand } from "./commands/contract-help.js";
+import { INSTALL_USAGE, parseInstallCommand, type ParsedInstallCommand } from "./commands/install-grammar.js";
+import { CONTRACT_COMMAND_SPECS, parseContractCommand, type ContractCommand } from "./commands/contract-grammar.js";
 import { longOption, ownOption, scanArgs, type LeafSpec, type LeafToken } from "./scan.js";
 import {
   CliUsageError,
   commandGuide,
   DEBT_FAMILY_USAGE_GUIDE,
   isBlankInput,
-  renderLeafHelp,
   ROOT_USAGE_GUIDE,
   unknownCommandGuide,
 } from "./usage.js";
 
 export { CliUsageError } from "./usage.js";
 
-const WHOAMI = {
+export const WHOAMI = {
   usage: "whoami [--repo <path>] [--json]",
-  purpose: "Observe self, current Turn initiator, and Akuma profile.",
-  details:
-    "Read-only. For an Akuma, who started its current turn is shown apart from who spawned it. Missing or unreadable facts stay explicit.",
   flags: { json: "boolean" },
 } as const satisfies LeafSpec;
-
-function rootRows(entries: readonly (readonly [string, { purpose: string }])[]): string[] {
-  return entries.map(([name, spec]) => `  ${name.padEnd(10)} ${spec.purpose}`);
-}
-
-export function renderRootHelp(): string {
-  return [
-    "keiyaku \u2014 Contract, Debt, and Akuma control for one repository",
-    "",
-    "usage  keiyaku <command> [options]",
-    "      keiyaku <command> --help   shows that command's complete usage",
-    "",
-    "Contract \u2014 standing acceptance",
-    ...rootRows(Object.entries(CONTRACT_COMMAND_SPECS).filter(([command]) => command !== "settings")),
-    "",
-    "Debt \u2014 unresolved-work ledger",
-    "  debt       Debt coordination; see `keiyaku debt --help`.",
-    "",
-    "Akuma \u2014 contracted demons",
-    ...rootRows(Object.entries(AKUMA_COMMAND_SPECS)),
-    "",
-    "Workspace",
-    ...rootRows([
-      ["install", { purpose: INSTALL_ROOT_PURPOSE }],
-      ["settings", CONTRACT_COMMAND_SPECS.settings],
-      ["whoami", WHOAMI],
-    ]),
-    "",
-    "Package",
-    "  --version  Print the running package version.",
-    "",
-    "Global options:",
-    "  -C, --cwd <path>    Set the invocation working directory.",
-    "  --repo <path>       Select the Git repository coordinate where applicable.",
-    "",
-    "Outcomes:  exit 0 accepted \u00b7 1 refused \u00b7 2 retryable \u00b7 3 failed \u00b7 4 unsatisfied \u00b7 64 usage \u00b7 75 incomplete",
-  ].join("\n");
-}
 
 type RequestOutput = Readonly<{ output: "text" | "json" }>;
 export type VerbRequest<K extends VerbName = VerbName> = {
@@ -108,7 +52,7 @@ export type PendingRequest = {
 export type CliRequest = VerbRequest | PendingRequest;
 export type ParsedCommand = CliRequest | ParsedInstallCommand;
 
-type CliHelpCoordinate =
+export type CliHelpCoordinate =
   | Readonly<{ kind: "root" | "install" | "whoami" }>
   | Readonly<{ kind: "contract"; command: ContractCommand }>
   | Readonly<{ kind: "akuma"; action: AkumaAction }>
@@ -140,23 +84,6 @@ function leaf(coordinate: CliHelpCoordinate): LeafSpec | undefined {
       return WHOAMI;
     default:
       return undefined;
-  }
-}
-
-export function renderHelp(coordinate: CliHelpCoordinate): string {
-  switch (coordinate.kind) {
-    case "root":
-      return renderRootHelp();
-    case "contract":
-      return renderContractHelp(coordinate.command);
-    case "akuma":
-      return renderAkumaHelp(coordinate.action);
-    case "debt":
-      return renderDebtHelp(coordinate.action);
-    case "install":
-      return renderInstallHelp();
-    case "whoami":
-      return renderLeafHelp("whoami", WHOAMI);
   }
 }
 

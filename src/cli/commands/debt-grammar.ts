@@ -1,4 +1,4 @@
-import { CliUsageError, commandGuide, renderLeafHelp } from "../usage.js";
+import { CliUsageError, commandGuide } from "../usage.js";
 import { editPairs, scanArgs, type LeafSpec, type LeafToken, type ScannedArgs } from "../scan.js";
 import type { DebtId, DebtPriority, DebtState } from "../../debt/index.js";
 import type { CliRequest } from "../parse.js";
@@ -15,17 +15,12 @@ export const DEBT_COMMAND_SPECS = {
       needs: "raw-value",
       body: "raw-value",
     },
-    usage: `debt add <TITLE> [--priority 0..3] [--needs <debt/...,debt/...>] [--body <text>|-]
-debt add -`,
-    purpose: "Create open work from flags or a Debt document on stdin.",
-    details:
-      "The stdin document is Markdown starting with '# <title>' or YAML front matter (title, priority, needs) followed by a body. --body - reads the body from stdin. --needs takes one comma-separated value.",
+    usage: `debt add <TITLE> [--priority 0..3] [--needs <debt/...,debt/...>] [--body <text>|-]\ndebt add -`,
   },
   doctor: {
     stdin: undefined,
     flags: { json: "boolean" },
     usage: "debt doctor",
-    purpose: "Check Debts for inconsistencies without changing them.",
   },
   update: {
     stdin: "edits",
@@ -40,32 +35,12 @@ debt add -`,
       priority: "value",
       needs: "raw-value",
     },
-    usage: `debt update <debt/...> [--title <text>] [--body <text>|- | (--old <text> --new <text>)... | -]
-  [--note <text>] [--state open|done|drop]
-  [--priority 0..3] [--needs <debt/...,debt/...>]`,
-    purpose: "Replace a Debt's fields, apply exact body edits, or change its disposition.",
-    details: [
-      "Omitted fields are preserved. --needs replaces prerequisites with one comma-separated value.",
-      '--body "", --note "", and --needs "" clear their fields; --body - reads replacement text from stdin.',
-      "For targeted body edits (mutually exclusive with --body), pass repeatable --old <text> --new <text> pairs,",
-      'or pass - to read a JSON array of {"old":"...","new":"..."} objects from stdin.',
-    ].join("\n"),
+    usage: `debt update <debt/...> [--title <text>] [--body <text>|- | (--old <text> --new <text>)... | -]\n  [--note <text>] [--state open|done|drop]\n  [--priority 0..3] [--needs <debt/...,debt/...>]`,
   },
 } as const satisfies Readonly<Record<DebtAction, LeafSpec & { stdin: DebtStdin | undefined }>>;
 
 export function isDebtAction(value: string | undefined): value is DebtAction {
   return value !== undefined && Object.hasOwn(DEBT_COMMAND_SPECS, value);
-}
-
-export function renderDebtHelp(action?: DebtAction): string {
-  if (action !== undefined) return renderLeafHelp(`debt ${action}`, DEBT_COMMAND_SPECS[action]);
-  const nameWidth = Math.max(...Object.keys(DEBT_COMMAND_SPECS).map((name) => name.length));
-  return [
-    "usage  keiyaku debt <command> ...",
-    "      keiyaku debt <command> --help   shows that command's complete usage",
-    "",
-    ...Object.entries(DEBT_COMMAND_SPECS).map(([name, spec]) => `  ${name.padEnd(nameWidth)}  ${spec.purpose}`),
-  ].join("\n");
 }
 
 type ScannedDebt = ScannedArgs<DebtStdin>;
