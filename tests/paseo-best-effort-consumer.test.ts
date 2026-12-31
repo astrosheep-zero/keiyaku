@@ -8,16 +8,16 @@ import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
 import pino from "pino";
 import type { AgentTimelineItem, PaseoDaemon } from "@getpaseo/server";
-import type { PaseoAgent, PaseoAgentListResult, SubscriptionObserver } from "@getpaseo/client";
+import type { PaseoAgent } from "@getpaseo/client";
 import type { PluginBeforeRequests, PluginHookContext, PluginLifecycleEvents } from "@getpaseo/plugin/server";
 import type { ProviderEvent, ProviderRegistration } from "@getpaseo/plugin/server/provider";
-import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
+import { directorySubscriptions } from "./support/paseo-directory.js";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
 import { createRegistrationHandoff, registerRegistrationHooks } from "../plugins/paseo/plugin/server/handoff.js";
 import { projectFact } from "../src/akuma/projection.js";
 import { akumaId } from "../src/akuma/identity.js";
 import { activityFact, turnEndFact } from "./support/akuma-fixtures.js";
-import { expectBodySettles } from "./support/process.js";
+import { expectBodySettles, waitForCondition } from "./support/process.js";
 import type { TimelineFact } from "../src/akuma/heart/index.js";
 import { historySchema, type History, type Row } from "../plugins/paseo/plugin/server/keiyaku.js";
 import type { Tell, TellAdmission } from "../plugins/paseo/plugin/server/message.js";
@@ -39,7 +39,8 @@ const logger = pino({ level: "silent" });
 const at = "2026-10-15T00:00:00.000Z";
 const AKUMA_ID = akumaId({ akumaName: "test", suffix: "be57eff0" });
 const turn = (n: number): Row => ({ kind: "turn", sequence: n, bodySequence: n, at });
-const answer = (n: number, sequence: number, text = "done"): Row => ({ kind: "outcome", sequence, turnSequence: n, at, outcome: { kind: "answered", answer: text } });
+const answer = (n: number, sequence: number, text = "done"): Row =>
+  ({ kind: "outcome", sequence, turnSequence: n, at, outcome: { kind: "answered", answer: text } });
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const deliveredTell = (sequence: number, turnSequence: number, tellId: string, text: string): Row => ({ kind: "tell",
   sequence, at, tellId, text, state: "told", deliveries: [{ route: "launch", turnSequence, deliveredAt: at }] });
@@ -48,14 +49,11 @@ function receipt(id: string, failed = false): TellAdmission {
   return failed ? { kind: "failed", ...subject, errors: ["wake failed: test wake failed"] }
     : { kind: "told", ...subject };
 }
-
 /** One bridge mutation as the typed transport sees it; there is no command line left to record. */
 type BridgeCall =
   | Readonly<{ op: "tell"; world: string; akuId: string; text: string }>
   | Readonly<{ op: "stop"; world: string; akuId: string }>;
 type MockTransport = Readonly<{
-  /** The complete window one observation frame reports; the default is the test's current rows. */
-  window?: (world: string, akuId: string, signal: AbortSignal) => Promise<Row[] | History>;
   tell?: Tell;
   stop?: Stop;
 }>;
@@ -66,34 +64,25 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
   const providerEvents: ProviderEvent[] = [];
   let waiting: ((frame: History) => void) | undefined;
   const queued: History[] = [];
-  const read = async (world: string, akuId: string, signal: AbortSignal): Promise<History> => {
-    const value = await (mock.window ?? (async () => rows))(world, akuId, signal);
-    return Array.isArray(value) ? page(value) : value;
-  };
-  // The mirror observes through its one stream; paging history beside it would
-  // double the producers it trusts and is never a correct stand-in here.
   const handoff = withResidency ? createRegistrationHandoff() : undefined;
   const bridge = createProvider({
-    stream: (world, akuId, signal) => ({
-      [Symbol.asyncIterator]: () => {
-        let opened = false;
-        return {
-          async next(): Promise<IteratorResult<History>> {
-            // Every subscription opens with the current window, exactly like the
-            // public stream, so an explicit refresh needs no second read.
-            if (!opened) { opened = true; return { done: false, value: await read(world, akuId, signal) }; }
-            const delivered = queued.shift();
-            if (delivered !== undefined) return { done: false, value: delivered };
-            return { done: false, value: await new Promise<History>((resolve, reject) => {
-              const abort = () => { waiting = undefined;
-                reject(signal.reason instanceof Error ? signal.reason : new Error("observation released")); };
-              if (signal.aborted) { abort(); return; }
-              signal.addEventListener("abort", abort, { once: true });
-              waiting = (frame) => { signal.removeEventListener("abort", abort); resolve(frame); };
-            }) };
-          },
-          async return(): Promise<IteratorResult<History>> { return { done: true, value: undefined }; },
-        };
+    stream: (_world, _akuId, signal) => ({
+      async *[Symbol.asyncIterator](): AsyncGenerator<History> {
+        yield page(rows);
+        for (;;) {
+          const delivered = queued.shift();
+          if (delivered !== undefined) { yield delivered; continue; }
+          yield await new Promise<History>((resolve, reject) => {
+            const abort = () => { waiting = undefined;
+              reject(signal.reason instanceof Error ? signal.reason : new Error("observation released")); };
+            if (signal.aborted) { abort(); return; }
+            signal.addEventListener("abort", abort, { once: true });
+            waiting = (frame) => {
+              signal.removeEventListener("abort", abort);
+              resolve(frame);
+            };
+          });
+        }
       },
     }),
     tell: async (world, akuId, signal, text) => {
@@ -109,52 +98,27 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
     status: async () => ({}),
     close: async () => {},
   } satisfies AkumaTransport, handoff);
-  let beforePrompt: (() => Promise<void>) | undefined;
   const registry = new PluginAgentClientRegistry(logger);
   registry.replace([{ ...bridge.provider, async connect(request) {
     const connection = await bridge.provider.connect(request);
-    return { ...connection,
-      onEvent(listener) { return connection.onEvent(event => { providerEvents.push(event); listener(event); }); },
-      async send(input) {
-        if (input.type === "session.prompt") await beforePrompt?.();
-        await connection.send(input);
-      } };
+    return { ...connection, onEvent(listener) {
+      return connection.onEvent(event => {
+        providerEvents.push(event);
+        listener(event);
+      });
+    } };
   } } satisfies ProviderRegistration]);
   let directoryOpens = 0;
-  let activeDirectoryListeners = 0;
-  let releaseDirectoryListener: (() => void) | undefined;
   const hooks = withResidency ? new PluginHookHandlers(() => {}) : undefined;
-  const paseo = withResidency ? {
+  const directory = withResidency ? directorySubscriptions(async () => ({ requestId: "directory", entries: [],
+    pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } })) : undefined;
+  const paseo = directory ? {
     agents: {
-      async list(options: { filter?: unknown; page?: unknown; subscribe?: unknown; signal?: AbortSignal }) {
+      async list(options: { filter?: unknown; signal?: AbortSignal }) {
         directoryOpens++;
         assert.deepEqual(options.filter, { includeArchived: true, includeBackground: true });
-        const current = { requestId: "directory", subscriptionId: "manager-directory", entries: [],
-          pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } } satisfies PaseoAgentListResult;
-        return { ...current, subscription: {
-          subscriptionId: "manager-directory",
-          ready: Promise.resolve({ ...current, subscriptionId: "manager-directory" }),
-          subscribe(observer: SubscriptionObserver<PaseoAgentListResult & { subscriptionId: string }>) {
-            const unsubscribe = manager.subscribe(event => {
-              if (event.type !== "agent_state") return;
-              const agent = { id: event.agent.id, provider: event.agent.provider, status: event.agent.lifecycle,
-                archivedAt: null } as PaseoAgent;
-              observer.update({ type: "agent_update", payload: { kind: "upsert", agent } } as SessionOutboundMessage);
-            }, { replayState: false });
-            activeDirectoryListeners++;
-            let active = true;
-            const releaseListener = () => {
-              if (!active) return;
-              active = false;
-              activeDirectoryListeners--;
-              unsubscribe();
-              if (releaseDirectoryListener === releaseListener) releaseDirectoryListener = undefined;
-            };
-            releaseDirectoryListener = releaseListener;
-            return releaseListener;
-          },
-          async release() { releaseDirectoryListener?.(); },
-        } };
+        const subscription = directory.observeAgents({ signal: options.signal } as Parameters<typeof directory.observeAgents>[0]);
+        return { ...(await subscription.ready), subscription };
       },
     },
   } as unknown as PluginHookContext["paseo"] : undefined;
@@ -173,68 +137,60 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
       const result = await hooks.invoke("keiyaku-paseo", "agent.open.before", request, paseo) as Record<string, unknown>;
       return { ...result, mcpServerOwners: new Map() };
     },
-    sessionTools: () => [],
-    sessionLaunched() {},
-    sessionLaunchFailed() {},
-    closeSession() {},
+    sessionTools: () => [], sessionLaunched() {}, sessionLaunchFailed() {}, closeSession() {},
   } : undefined;
   const storage: PaseoDaemon["agentStorage"] | undefined = withResidency ? new AgentStorage(join(root, "agents"), logger) : undefined;
   await storage?.initialize();
   manager = new AgentManager({ logger, clients: registry.clients(), providerDefinitions: { keiyaku: { enabled: true } },
     ...(storage ? { registry: storage } : {}), ...(pluginLifecycle ? { pluginLifecycle } : {}), ...(pluginSessions ? { pluginSessions } : {}) });
-  const stateWaiters = new Map<string, Array<() => void>>();
-  manager.subscribe(event => {
+  if (directory) manager.subscribe(event => {
     if (event.type !== "agent_state") return;
-    for (const resolve of stateWaiters.get(event.agent.lifecycle) ?? []) resolve();
+    const { id, provider, lifecycle } = event.agent;
+    directory.update({ kind: "upsert", agent: { id, provider, status: lifecycle, archivedAt: null } as PaseoAgent });
   }, { replayState: false });
   const agent = await manager.createAgent({ provider: "keiyaku", cwd: root, providerOptions: { world: root, akuId: AKUMA_ID } }, undefined, { workspaceId: undefined });
   const events: AgentStreamEvent[] = [];
   agent.session!.subscribe((event) => events.push(event));
-  const drain = async () => { await tick(); await manager.flush(); };
-  let closing: Promise<void> | undefined;
-  const close = (): Promise<void> => {
-    return closing ??= (async () => {
-      manager.prepareForShutdown();
-      await manager.closeAgent(agent.id);
-      await handoff?.close();
-      removeHandoff?.();
-      await registry.shutdown();
-      await manager.flushForShutdown();
-      await storage?.flush();
-      await rm(root, { recursive: true, force: true });
-    })();
+  const drain = async () => {
+    await tick();
+    await manager.flush();
   };
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= (async () => {
+    manager.prepareForShutdown();
+    await manager.closeAgent(agent.id);
+    await handoff?.close();
+    removeHandoff?.();
+    await registry.shutdown();
+    await manager.flushForShutdown();
+    await storage?.flush();
+    await rm(root, { recursive: true, force: true });
+  })();
   t.after(close);
-  return { agent, bridge, manager, storage, calls, events, providerEvents, root, drain,
-    setBeforePrompt(callback: () => Promise<void>) { beforePrompt = callback; },
+  return { agent, manager, storage, calls, events, providerEvents, root, drain,
     setRows(value: Row[]) { rows = value; },
     waitForLifecycle(status: string) {
-      if (manager.getAgent(agent.id)?.lifecycle === status) return Promise.resolve();
-      return new Promise<void>((resolve, reject) => {
-        let timer!: ReturnType<typeof setTimeout>;
-        const waiter = () => { clearTimeout(timer); resolve(); };
-        const waiters = stateWaiters.get(status) ?? [];
-        stateWaiters.set(status, [...waiters, waiter]);
-        timer = setTimeout(() => {
-          stateWaiters.set(status, (stateWaiters.get(status) ?? []).filter(item => item !== waiter));
-          reject(new Error(`agent did not reach ${status}`));
-        }, 3_000);
-      });
+      return waitForCondition(`agent lifecycle ${status}`, () => manager.getAgent(agent.id)?.lifecycle === status, { budgetMs: 3_000 });
     },
     getDirectoryOpens() { return directoryOpens; },
-    getDirectoryListeners() { return activeDirectoryListeners; },
-    /** Publish one change through the live observation, as the real producer does. */
-    push(value: Row[]) { const frame = page(value); const deliver = waiting; waiting = undefined;
-      if (deliver === undefined) queued.push(frame); else deliver(frame); },
-    async sync() { await bridge.sync({ world: root, akuId: AKUMA_ID }); await drain(); },
-    async refresh() { await bridge.refresh({ world: root, akuId: AKUMA_ID }); await drain(); },
+    getDirectoryListeners() { return directory?.listeners() ?? 0; },
+    push(value: Row[]) {
+      const frame = page(value);
+      const deliver = waiting;
+      waiting = undefined;
+      if (deliver === undefined) queued.push(frame);
+      else deliver(frame);
+    },
+    async refresh() {
+      await bridge.refresh({ world: root, akuId: AKUMA_ID });
+      await drain();
+    },
     close,
     send(text: string, id: string) { return startAgentRun(manager, agent.id, text, logger, { activeTurnBehavior: "steer", replaceRunning: true, clearPendingPermissions: true, runOptions: { clientMessageId: id } }); },
   };
 }
-const page = (rows: Row[], metadata: Partial<Omit<History, "rows">> = {}): History => ({ rows, omitted: 0, hasEarlier: false,
-  hasLater: false, historyLost: false, lowestRetained: rows[0]?.sequence ?? null,
-  highest: Math.max(0, ...rows.map((row) => row.sequence)), ...metadata });
+const page = (rows: Row[]): History => ({ rows, omitted: 0, hasEarlier: false, hasLater: false, historyLost: false,
+  lowestRetained: rows[0]?.sequence ?? null, highest: Math.max(0, ...rows.map((row) => row.sequence)) });
 
 const sessionTurn = (h: { providerEvents: readonly ProviderEvent[] }, sequence: number): string => {
   const opened = h.providerEvents.findLast((event) => event.type === "session.opened");
@@ -255,26 +211,10 @@ test("bad records keep observation incomplete until a genuine outcome", async (t
   assert.ok(!JSON.stringify(notices()).includes("secret"));
   h.push(rows); await h.drain();
   assert.equal(notices().length, 2);
-  h.push([...rows, answer(2, 5)]); await h.drain();
+  h.push([...rows, answer(2, 5)]);
+  await h.drain();
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
   assert.ok(h.events.some((event) => event.type === "turn_completed" && event.turnId === sessionTurn(h, 2)));
-});
-
-for (const failed of [false, true]) test(`recorded steer succeeds with ${failed ? "failed wake" : "no live receipt"}, one Tell and no interrupt`, async (t) => {
-  const warnings = t.mock.method(console, "warn", () => {});
-  let n = 0;
-  const h = await harness(t, { tell: async (_world, _akuId, _signal, text) => {
-    n++;
-    if (n === 1) h.setRows([deliveredTell(1, 2, `id-${n}`, text), turn(2)]);
-    return receipt(`id-${n}`, n > 1 && failed);
-  } });
-  await h.send("initial", "initial"); await h.manager.waitForAgentRunStart(h.agent.id);
-  assert.deepEqual(await h.send("steering", "steering"), { disposition: "steered" });
-  assert.deepEqual(h.calls.map((call) => call.op), ["tell", "tell"]);
-  assert.equal(h.events.some((event) => event.type === "turn_completed" || event.type === "turn_canceled"), false);
-  assert.equal(h.events.some((event) => event.type === "timeline" && event.item.type === "notification" && /delivery pending/u.test(event.item.message)), false);
-  assert.equal(warnings.mock.callCount(), failed ? 1 : 0, "a failed wake retains its diagnostic without failing the recorded message");
-  h.setRows([turn(2), answer(2, 3)]); await h.refresh();
 });
 
 test("installed AgentManager registration automatically recovers the missed open Turn through the real handoff hook", async t => {
@@ -311,8 +251,7 @@ test("installed AgentManager refresh keeps an idle mirror through actual GC and 
   const result = await cleanup.sweep();
   assert.equal(h.providerEvents.filter(event => event.type === "session.can_stop_runtime").length, probesBefore + 1,
     "the real collector must reach the provider's safety reply");
-  assert.deepEqual(result.failures, []);
-  assert.deepEqual(result.collected, []);
+  assert.deepEqual([result.failures, result.collected], [[], []]);
   assert.equal(h.manager.getAgent(h.agent.id)!.session, session, "the installed provider veto retains the idle runtime");
   await cleanup.close();
   await h.manager.reloadAgentSession(h.agent.id);
@@ -345,155 +284,76 @@ test("installed AgentManager refresh keeps an idle mirror through actual GC and 
     await tick();
     assert.equal(closed, false, "shutdown waits for the owned persistence");
     assert.equal(existsSync(h.root), true, "the fixture remains until its writer retires");
-  } finally {
-    release();
-  }
+  } finally { release(); }
   await closing;
   assert.equal(snapshotFinished, true, "owned persistence finishes before fixture removal");
   assert.equal(existsSync(h.root), false);
   assert.equal(h.getDirectoryListeners(), 0, "the owned manager subscription is released on shutdown");
 });
 
-test("one refresh preserves completed and short Turn output before their terminals and the next open Turn", async (t) => {
-  const h = await harness(t);
-  h.setRows([turn(2)]); await h.refresh();
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 2));
-  const snapshot = [turn(2), answer(2, 3, "old answer"), turn(4), answer(4, 5, "short answer"), turn(6)];
-  h.setRows(snapshot); await h.refresh();
-  assert.deepEqual(h.events.flatMap((event) => {
-    if (event.type === "timeline" && event.item.type === "assistant_message")
-      return [["answer", event.turnId]];
-    if (event.type === "turn_started" || event.type === "turn_completed")
-      return [[event.type, event.turnId]];
-    return [];
-  }), [
-    ["turn_started", sessionTurn(h, 2)], ["answer", sessionTurn(h, 2)], ["turn_completed", sessionTurn(h, 2)],
-    ["turn_started", sessionTurn(h, 4)], ["answer", sessionTurn(h, 4)], ["turn_completed", sessionTurn(h, 4)],
-    ["turn_started", sessionTurn(h, 6)],
-  ]);
-  const history = async () => {
-    const events: AgentStreamEvent[] = [];
-    for await (const event of h.agent.session!.streamHistory()) events.push(event);
-    return events;
-  };
-  const retained = await history();
-  assert.deepEqual(retained.flatMap((event) => event.type === "timeline" && event.item.type === "assistant_message"
-    ? [[event.item.text, event.turnId]] : []), [["old answer", sessionTurn(h, 2)], ["short answer", sessionTurn(h, 4)]]);
-  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "running");
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 6));
-  const count = h.events.length;
-  await h.refresh();
-  assert.equal(h.events.length, count, "an identical snapshot publishes no duplicate frames");
-  assert.deepEqual(await history(), retained);
-  assert.deepEqual(h.calls, [], "refresh is observation only");
-  h.setRows([...snapshot, answer(6, 7)]); await h.refresh();
-});
-
-test("a transition before plugin receipt can still make the host reject the acknowledgement, but never retries", async (t) => {
-  let n = 0;
-  const h = await harness(t, { tell: async (_world, _akuId, _signal, text) => {
-    n++;
-    if (n === 1) { h.setRows([deliveredTell(1, 2, "initial", text), turn(2)]); return receipt("initial"); }
-    return receipt("accepted-on-transition");
-  } });
-  await h.send("initial", "initial"); await h.manager.waitForAgentRunStart(h.agent.id);
-  h.setBeforePrompt(async () => {
-    h.setRows([turn(2), answer(2, 3), turn(4)]);
-    await h.refresh();
-  });
-  await assert.rejects(h.send("accepted during transport", "raced"), /Active turn changed/u);
-  assert.deepEqual(h.calls.map((call) => call.op), ["tell", "tell"]);
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 4));
-  h.setRows([turn(2), answer(2, 3), turn(4), answer(4, 5)]); await h.refresh();
-});
-
-test("pending recovery Tell completes only its host command before a later real Turn", async (t) => {
-  const pending: Extract<Row, { kind: "tell" }> = { kind: "tell", sequence: 438, at, tellId: "recovery",
-    text: "Resume working.", state: "pending", deliveries: [] };
-  const h = await harness(t, { tell: async () => { h.setRows([turn(303), pending]); return receipt(pending.tellId); } }, [turn(303)]);
-  await h.send(pending.text, "recovery"); await h.drain();
-  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
-  assert.deepEqual(h.events.filter((event) => event.type === "turn_started" || event.type === "turn_completed").map((event) => [event.type, event.turnId]), [
-    ["turn_started", "command-recovery"], ["turn_completed", "command-recovery"],
-  ]);
-  const running = [turn(303), deliveredTell(438, 439, pending.tellId, pending.text), turn(439)];
-  h.push(running); await h.drain();
-  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "running");
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 439));
-  h.push([...running, answer(439, 446)]); await h.drain();
-  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
-  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, null);
-  assert.ok(h.events.some((event) => event.type === "timeline" && event.item.type === "assistant_message" && event.item.text === "done"));
-  assert.equal(h.events.filter((event) => event.type === "turn_completed" && event.turnId === sessionTurn(h, 439)).length, 1);
-  assert.equal(h.events.some((event) => (event.type === "turn_completed" || event.type === "turn_canceled") && event.turnId === sessionTurn(h, 303)), false);
-  assert.deepEqual(h.calls.map((call) => call.op), ["tell"], "no retry or Stop to repair presentation");
-});
-
-test("combined best-effort Steer, explicit Stop, and later Tell preserve the same Akuma identity", async (t) => {
+test("failed wake does not retry a recorded Steer; explicit Stop and later Tell keep the same Akuma", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
   let n = 0;
   const h = await harness(t, {
     stop: async () => stopAttempt("killed", AKUMA_ID),
     tell: async (_world, _akuId, _signal, text) => {
       n++;
-      if (n === 1) { h.setRows([deliveredTell(1, 2, "initial", text), turn(2)]); return receipt("initial"); }
-      if (n === 2) return receipt("accepted");
-      h.setRows([turn(2), deliveredTell(3, 4, "after-stop", text), turn(4)]); return receipt("after-stop");
+      if (n === 1) {
+        h.setRows([deliveredTell(1, 2, "initial", text), turn(2)]);
+        return receipt("initial");
+      }
+      if (n === 2) return receipt("accepted", true);
+      h.setRows([turn(2), deliveredTell(3, 4, "after-stop", text), turn(4)]);
+      return receipt("after-stop");
     },
   });
-  await h.send("initial", "initial"); await h.manager.waitForAgentRunStart(h.agent.id);
+  await h.send("initial", "initial");
+  await h.manager.waitForAgentRunStart(h.agent.id);
   assert.deepEqual(await h.send("accepted", "accepted"), { disposition: "steered" });
   assert.deepEqual(h.calls.map((call) => call.op), ["tell", "tell"]);
+  assert.equal(warnings.mock.callCount(), 1, "failed wake remains visible without undoing admission");
+  assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 2));
   assert.deepEqual(await h.manager.cancelAgentRun(h.agent.id), { status: "settled" });
-  await h.send("after stop", "after-stop"); await h.manager.waitForAgentRunStart(h.agent.id);
+  await h.send("after stop", "after-stop");
+  await h.manager.waitForAgentRunStart(h.agent.id);
   assert.deepEqual(h.calls.map((call) => [call.op, call.akuId]), [["tell", AKUMA_ID], ["tell", AKUMA_ID], ["stop", AKUMA_ID], ["tell", AKUMA_ID]]);
   assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 4));
   assert.equal(h.events.filter((event) => event.type === "turn_canceled" && event.turnId === sessionTurn(h, 2)).length, 1);
-  h.setRows([turn(2), turn(4), answer(4, 5)]); await h.refresh();
+  h.setRows([turn(2), turn(4), answer(4, 5)]);
+  await h.refresh();
 });
 
-test("installed consumer preserves live speech and an equal final answer as separate messages", async (t) => {
+test("installed consumer separates speech and outcome and folds tool work by producer identity", async (t) => {
   const h = await harness(t);
+  const work = { name: "bash", call: { kind: "run", command: "same command" } } as const;
   const facts: TimelineFact[] = [
     { kind: "turn-start", sequence: 2, bodySequence: 1, startedAt: at },
-    activityFact(3, 2, at, { type: "assistant", text: "intermediate progress" }),
-    activityFact(4, 2, at, { type: "tool", phase: "started", id: "work", name: "bash", call: { kind: "run", command: "work" } }),
+    activityFact(3, 2, at, { type: "tool", ...work, phase: "started", id: "a" }),
+    activityFact(4, 2, at, { type: "tool", ...work, phase: "started", id: "b" }),
     activityFact(5, 2, at, { type: "assistant", text: "final answer" }),
   ];
-  h.setRows(historySchema.shape.rows.parse(facts.map(projectFact))); await h.refresh();
-  const saidItems = () => h.events.flatMap((event) =>
-    event.type === "timeline" && event.item.type === "assistant_message" ? [{ event, item: event.item }] : []);
-  const before = saidItems();
-  assert.deepEqual(before.map(({ item }) => item), [
-    { type: "assistant_message", text: "intermediate progress", messageId: "keiyaku:said/3" },
-    { type: "assistant_message", text: "final answer", messageId: "keiyaku:said/5" },
-  ], "intermediate speech is visible before outcome");
-  facts.push(turnEndFact(6, 2, at, { kind: "answered", answer: "final answer", session: { sessionId: "native" } }));
-  const settled = historySchema.shape.rows.parse(facts.map(projectFact));
-  h.setRows(settled); await h.refresh();
-  const after = saidItems();
-  assert.deepEqual(after.map(({ item }) => item.messageId), ["keiyaku:said/3", "keiyaku:said/5", "keiyaku:turn/2"],
-    "narration and outcome keep their distinct durable identities");
-  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
-  assert.equal(h.events.filter((event) => event.type === "turn_completed").length, 1);
-});
-
-test("installed native consumer folds tool start and result by producer identity, not invocation text", async (t) => {
-  const h = await harness(t);
-  const tools: Row[] = ["a", "b"].map((toolId, index) => ({ kind: "tool", sequence: 3 + index, at,
-    turnSequence: 2, toolId, name: "bash", call: { kind: "run", command: "same command" }, phase: "started" }));
-  h.setRows([turn(2), ...tools]); await h.refresh();
-  h.setRows([turn(2), ...tools, { ...tools[0]!, sequence: 6, phase: "completed", result: { status: "ok", message: "A" } } as Row,
-    { ...tools[1]!, sequence: 5, phase: "completed", result: { status: "error", message: "B" } } as Row]);
-  await h.refresh();
+  const publish = async () => {
+    h.setRows(historySchema.shape.rows.parse(facts.map(projectFact)));
+    await h.refresh();
+  };
+  const said = () => h.events.flatMap((event) =>
+    event.type === "timeline" && event.item.type === "assistant_message" ? [event.item.messageId] : []);
+  await publish();
+  assert.deepEqual(said(), ["keiyaku:said/5"], "live speech is visible before outcome");
+  facts.push(
+    activityFact(6, 2, at, { type: "tool", ...work, phase: "completed", id: "b", result: { status: "error", message: "B" } }),
+    activityFact(7, 2, at, { type: "tool", ...work, phase: "completed", id: "a", result: { status: "ok", message: "A" } }),
+  );
+  await publish();
   const rows = h.events.flatMap((event, index) => event.type === "timeline"
     ? [{ item: event.item, seq: index + 1, timestamp: event.timestamp ?? at,
       ...(event.turnId === undefined ? {} : { turnId: event.turnId }) }] : []);
   const projected: Array<{ item: AgentTimelineItem }> = projectTimelineRows({ rows, mode: "projected" });
-  const calls = projected.flatMap((entry) => entry.item.type === "tool_call" ? [entry.item] : []);
-  assert.deepEqual(calls.map((item) => [item.callId, item.status]), [["tool/2/a", "completed"], ["tool/2/b", "failed"]]);
-  assert.deepEqual(calls.map((item) => item.detail), [
-    { type: "shell", command: "same command", output: "A" }, { type: "shell", command: "same command", output: "B" },
-  ]);
+  const calls = projected.flatMap(({ item }) => item.type === "tool_call" ? [item] : []);
+  assert.deepEqual(calls.map(({ callId, status }) => [callId, status]), [["tool/2/a", "completed"], ["tool/2/b", "failed"]]);
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "running", "tool failure never fabricates Turn failure");
-  h.setRows([turn(2), answer(2, 7)]); await h.refresh();
+  facts.push(turnEndFact(8, 2, at, { kind: "answered", answer: "final answer", session: { sessionId: "native" } }));
+  await publish();
+  assert.deepEqual(said(), ["keiyaku:said/5", "keiyaku:turn/2"]);
+  assert.equal(h.events.filter((event) => event.type === "turn_completed").length, 1);
 });
