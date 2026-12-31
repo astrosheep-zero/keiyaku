@@ -134,7 +134,7 @@ const commonBind = {
     .nullable()
     .exactOptional()
     .describe(
-      "Branch, active kei/... (stacks onto its worktree), or null (none); defaults to current branch (or source's target on forkOf).",
+      "Branch, active kei/... (child starts from parent committed HEAD; warns if dirty; lands back into parent worktree), or null (none); defaults to current branch (or source's target on forkOf).",
     ),
 };
 const historySelectorDescription = "kei/..., aku/..., or @alias; omit inside an appointed Contract worktree.";
@@ -200,7 +200,9 @@ export const verbs = Object.freeze({
         ...commonBind,
         after: contractIds
           .exactOptional()
-          .describe("Prerequisite kei/... IDs; ready dependents auto-land when prerequisites accept."),
+          .describe(
+            "Parallel peer landing order only (cuts worktree immediately from target without copying prerequisite code; use debt needs for unstarted prerequisites). Ready dependents auto-land when prerequisites accept.",
+          ),
         gates: gates.exactOptional().describe("Override gates; [] disables."),
       })
       .refine(
@@ -221,10 +223,12 @@ export const verbs = Object.freeze({
         ),
         after: contractIds
           .exactOptional()
-          .describe("Replace prerequisites; [] clears. Ready dependents auto-land when prerequisites accept."),
+          .describe(
+            "Replace placement-order prerequisites ([] clears); does not change worktree base. Ready dependents auto-land when prerequisites accept.",
+          ),
         gates: gates.exactOptional().describe("Replace gates; [] clears."),
         target: amendInputSchema.shape.target.describe(
-          "Branch, active kei/... (stacks onto its worktree), or null (clear to targetless); omit keeps current.",
+          "Branch, active kei/... (child lands into parent worktree), or null (clear to targetless); omit keeps current.",
         ),
       })
       .extend(workingContract)

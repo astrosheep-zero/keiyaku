@@ -22,7 +22,9 @@ plans stay in session notes.
 ## 2. Relationships And Readiness
 
 Only `needs` orders work: a `Debt` with unresolved `needs` is `blocked`, and becomes `ready` once every
-prerequisite is `done` or `drop`. Two `Debts` sharing a `Region`, or merely related, are no reason to add `needs`.
+prerequisite is `done` or `drop`. Use `debt --needs` for work that should wait for prerequisites before binding a
+`Contract`, rather than pre-binding an idle `Contract --after` on a stale base. Two `Debts` sharing a `Region`, or
+merely related, are no reason to add `needs`.
 
 `keiyaku show <debt/...>` takes an explicit selector and displays current prerequisites with their availability;
 native readiness and blocked views interpret unresolved `needs`. Creation starts `open` (use `debt add -` or

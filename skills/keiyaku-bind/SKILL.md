@@ -48,13 +48,25 @@ without each making the decision.
 
 **Where should the changes land, and in what order?**
 
-- **Landing order - `after`.** Work can start now; placement waits for the
-  prerequisite to be accepted. Ready dependents land automatically. This
-  orders placement without supplying code.
-- **Shared starting point - `--target kei/...`.** If B needs A's unlanded
-  code, target A. B starts from the committed `HEAD` of A's appointed
-  worktree and lands back into it. A must stay active. Targeting does not
-  imply `after`.
+Choose the right primitive for the dependency shape:
+
+- **Not starting yet - `debt --needs`.** If B should wait until A lands (for
+  example because B needs A's landed code without joining A's review scope),
+  record B as a `Debt` with `--needs` and `bind` B after A settles. Do not
+  pre-bind an idle `Contract` with `--after` on a stale base.
+- **Child-into-parent composition - `--target kei/...`.** B is part of A's
+  combined delivery. B starts from the committed `HEAD` of A's active
+  worktree (uncommitted edits in A are not included and trigger a bind warning;
+  commit A first if B needs them), lands back into A's worktree first, and
+  becomes part of A's diff, `verify`, and `review`. A must stay active until
+  intended children land. Targeting does not imply `after`.
+- **Parallel peer landing order - `--after <kei/...>`.** A and B are
+  independent peer deliveries that work and review in parallel, each landing
+  into its own destination (`main` or the same parent), where A must settle
+  before B (for example cross-file cleanup or landing priority on shared
+  files). `--after` creates B's worktree immediately from `--target` without
+  copying A's code; it only holds placement and auto-lands ready dependents
+  when A is accepted.
 - **Combined delivery:** `@aki` holds the parent Contract to kill the Chewing
   Gum Devil without civilian casualties. Both child Contracts target it:
   `@power` rescues the civilians trapped in the gum, and `@denji` kills the

@@ -190,7 +190,10 @@ worktree. Git proves its registration, reverse association, detached committed
 head, and stable physical identity rather than trusting a path or creating a
 marker. Replacement, an attached head, or an unsupported operation is not the
 admitted destination. Its logical identity is the Contract, not a branch or
-private Git path.
+private Git path. A fresh child bind starts from that worktree's committed head
+rather than uncommitted bytes and checks for uncommitted parent workspace state
+outside the publication seat as a nonblocking advisory warning that never fails
+an accepted bind.
 
 Targeted placement is serialized per target and claims only when its persisted
 predecessor still matches. Once the destination is proved, checkout followability

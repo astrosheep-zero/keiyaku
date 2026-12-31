@@ -26,17 +26,24 @@ former destination automatically: an active child may explicitly leave either an
 accepted or abandoned destination for an existing branch, an active Contract, or
 targetless. Self-targeting and cycles through Contract destinations are refused.
 
-`after` is an explicit, acyclic relation for work that must build on another
-Contract's settled outcome or needs deliberate sequencing. It is not a Region
-lock, queue, ownership claim, or general-overlap remedy. Its targets must exist;
-v4 does not admit an unfulfillable forward dependency. Placement judges only the
-current direct prerequisites: every one must be accepted. A prerequisite that
-later abandons remains visible as an unsatisfied dependency, not an unknown one.
+`after` is an explicit, acyclic relation for independent peer Contracts that can
+proceed in parallel while requiring settled placement order. It does not delay
+worktree creation or supply prerequisite code, and is not a Region lock, queue,
+ownership claim, general-overlap remedy, or substitute for `Debt` prerequisites
+on unstarted work. Its targets must exist; v4 does not admit an unfulfillable
+forward dependency. Placement judges only the current direct prerequisites:
+every one must be accepted. A prerequisite that later abandons remains visible
+as an unsatisfied dependency, not an unknown one.
 
-A Contract-addressed destination must exist and remain active for new binding,
-preparation, reintegration, and placement. It is not a prerequisite or a parent
-lifecycle: landing changes the child's authority and the destination worktree,
-not the destination Contract's terms, candidate, testimony, or terminal state.
+A Contract-addressed destination composes child work into an active parent
+Contract's appointed worktree and must exist and remain active for new binding,
+preparation, reintegration, and placement. A fresh child starts from the
+parent's committed head and lands back into that worktree before the parent
+settles; when the parent's appointed worktree has uncommitted changes at fresh
+binding, binding still succeeds from the parent's committed head and emits a
+nonblocking warning. It is not a prerequisite or a parent lifecycle: landing
+changes the child's authority and the destination worktree, not the destination
+Contract's terms, candidate, testimony, or terminal state.
 Concurrent terminal admission and child landing are ordered by journal admission.
 Once destination legality is proved, checkout followability does not govern
 placement eligibility. An accepted movement may leave its checkout behind,

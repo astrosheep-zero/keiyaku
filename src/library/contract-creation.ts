@@ -135,6 +135,7 @@ async function bindAnswer(
       coordinates: { target },
     },
   } = bind;
+  if (leading.targetWarning !== undefined) accumulator.recordWarning(id, leading.targetWarning);
   const worktreePath = await reconcileAffectedContracts(accumulator, id, scope, channel, hooks);
   const { overlapError, ...overlaps } = await observeRegion(scope, channel, id, region);
   if (overlapError !== undefined) accumulator.recordWarning(id, `Region overlap unavailable: ${overlapError}`);
