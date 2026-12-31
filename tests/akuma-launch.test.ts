@@ -61,17 +61,20 @@ test("child execution metadata replaces inherited parent attribution", async (t)
   assert.deepEqual(keys.slice(2).map((key) => stripped[key]), Array(6).fill(undefined));
 });
 
-test("the detached entrypoint refuses missing and incompatible launch versions before birth", async (t) => {
+test("the detached entrypoint refuses incompatible launch versions and legacy birth seed fields before birth", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-launch-protocol-");
   const allocated = await allocatedHeart(root, "claude", "b0000003");
   const { argv, cwd, env } = await bodyProcessInput(claudeBodyLaunch(allocated, root));
   const { protocolVersion, ...body } = JSON.parse(Buffer.from(argv.at(-1)!, "base64url").toString("utf8"));
   assert.equal(protocolVersion, BODY_LAUNCH_PROTOCOL_VERSION);
-  for (const incompatible of [undefined, protocolVersion - 1]) {
-    const payload = Buffer.from(JSON.stringify({ ...body, protocolVersion: incompatible })).toString("base64url");
+  for (const [invalid, pattern] of [
+    [{ ...body, protocolVersion: protocolVersion - 1 }, /protocolVersion/u],
+    [{ ...body, seed: { ...body.seed, caller: { kind: "akuma", id: "aku/lead/1", world: root } } }, /caller/u],
+  ] as const) {
+    const payload = Buffer.from(JSON.stringify(invalid)).toString("base64url");
     const result = await runProcess({ argv: [...argv.slice(0, -1), payload], cwd, env, timeoutMs: 10_000 });
     assert.ok(result.kind === "terminal" && result.code !== 0, JSON.stringify(result));
-    assert.match(result.stderr, /protocolVersion/u);
+    assert.match(result.stderr, pattern);
   }
   assert.equal((await readHeart(allocated.paths)).soul, null);
 });

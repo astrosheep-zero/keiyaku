@@ -9,8 +9,16 @@ import { decodeSoulSeed } from "./heart/soul.js";
 import { sessionAdmissionSchema } from "./heart/rows.js";
 
 export const BODY_LAUNCH_PROTOCOL_VERSION = 2;
+const LAUNCH_SEED_KEYS = new Set(["id", "akumaName", "description", "provider", "options", "cwd", "origin", "bare"]);
 
 const launchSeedSchema = z.unknown().transform((value, context) => {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const unknown = Object.keys(value).filter((key) => !LAUNCH_SEED_KEYS.has(key));
+    if (unknown.length > 0) {
+      context.addIssue({ code: "custom", message: `unsupported Body birth seed fields: ${unknown.join(", ")}` });
+      return z.NEVER;
+    }
+  }
   try {
     return decodeSoulSeed(value);
   } catch {
@@ -20,7 +28,7 @@ const launchSeedSchema = z.unknown().transform((value, context) => {
 });
 export const bodyLaunchSchema = z
   .object({
-    protocolVersion: z.literal(BODY_LAUNCH_PROTOCOL_VERSION),
+    protocolVersion: z.literal(BODY_LAUNCH_PROTOCOL_VERSION).optional(),
     paths: akumaPathsSchema,
     seed: launchSeedSchema.optional(),
     birthSession: sessionAdmissionSchema.optional(),
