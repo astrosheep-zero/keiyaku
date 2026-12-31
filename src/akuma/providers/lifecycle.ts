@@ -1,6 +1,8 @@
 import { createProviderAttempt, type AttemptCustody, type ProviderAdapter, type Session } from "../provider.js";
 
-export type DriveSessionInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
+export type DriveSessionInput =
+  | Parameters<ProviderAdapter["start"]>[0]
+  | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
 
 /**
  * Start and resume share one custody descriptor: each creates one attempt whose

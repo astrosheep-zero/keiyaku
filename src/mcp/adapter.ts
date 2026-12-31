@@ -85,7 +85,12 @@ export function createKeiyakuMcpServer(input: McpAdapterInput): Readonly<{ serve
   ): Promise<CallToolResult> {
     const directory = antigravity ? await antigravityDirectory(server, args?.cwd, signal) : cwd;
     try {
-      const { disposition, value: _value, owner: _owner, ...result } = await callModelTool(
+      const {
+        disposition,
+        value: _value,
+        owner: _owner,
+        ...result
+      } = await callModelTool(
         name,
         args,
         {

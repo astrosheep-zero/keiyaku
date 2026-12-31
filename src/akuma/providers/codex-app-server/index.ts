@@ -77,7 +77,9 @@ function steerTransportClosed(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const code = (error as NodeJS.ErrnoException).code;
   return (
-    code === "EPIPE" || code === "ERR_STREAM_DESTROYED" || code === "ERR_STREAM_WRITE_AFTER_END" ||
+    code === "EPIPE" ||
+    code === "ERR_STREAM_DESTROYED" ||
+    code === "ERR_STREAM_WRITE_AFTER_END" ||
     /^line RPC process (?:is closed|exited(?: with code -?[0-9]+)?)$/u.test(error.message)
   );
 }
@@ -154,9 +156,10 @@ async function admitTurn(
         : { developerInstructions: input.options.systemPrompt }),
   };
   const resumed = input.session.kind === "resume" ? input.session.coordinate.sessionId : undefined;
-  const admitted = input.session.kind === "fresh"
-    ? await server.request("thread/start", threadParams)
-    : await server.request("thread/resume", { threadId: resumed, ...threadParams });
+  const admitted =
+    input.session.kind === "fresh"
+      ? await server.request("thread/start", threadParams)
+      : await server.request("thread/resume", { threadId: resumed, ...threadParams });
   state.threadId = threadId(admitted, resumed);
   const model = nonblank(object(admitted)?.model);
   if (model !== undefined) events.emit(modelEvent(model));
@@ -235,11 +238,19 @@ function ownCodexServer(
     stopTurn?.(`codex app-server ${forced ? "force-disposed" : "interrupted"}`);
     return retire(forced || stopTurn !== undefined);
   };
-  custody.own({ closed: retired.finally(() => server.exited), abort: () => stop(false), forceDispose: () => stop(true) });
+  custody.own({
+    closed: retired.finally(() => server.exited),
+    abort: () => stop(false),
+    forceDispose: () => stop(true),
+  });
   return { server, retire };
 }
 
-async function startCodex(execution: ProviderExecution, input: DriveSessionInput, custody: AttemptCustody): Promise<Session> {
+async function startCodex(
+  execution: ProviderExecution,
+  input: DriveSessionInput,
+  custody: AttemptCustody,
+): Promise<Session> {
   const { signal } = custody;
   if (input.session.kind === "resume" && !("sessionId" in input.session.coordinate))
     throw new Error("Codex app-server resume requires sessionId");
@@ -267,10 +278,11 @@ async function startCodex(execution: ProviderExecution, input: DriveSessionInput
     }
   });
   void server.exited.then(
-    ({ code, signal, stderr }) => finish({
-      kind: "failed",
-      diagnostic: stderr || `codex app-server exited before completion (${code ?? signal ?? "unknown"})`,
-    }),
+    ({ code, signal, stderr }) =>
+      finish({
+        kind: "failed",
+        diagnostic: stderr || `codex app-server exited before completion (${code ?? signal ?? "unknown"})`,
+      }),
     (error: unknown) => finish({ kind: "failed", diagnostic: diagnostic(error) }),
   );
   server.onServerRequest((request) =>

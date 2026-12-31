@@ -44,7 +44,11 @@ export async function callModelTool(
   const failure = completion.kind === "threw" ? failureReceipt(completion.error, name, signal) : undefined;
   const audience = invocationAudience(name, invocation);
   const text = renderVerb(name, input, completion, {
-    ...audience, disposition, failure, columns: DEFAULT_CLI_COLUMNS, color: false,
+    ...audience,
+    disposition,
+    failure,
+    columns: DEFAULT_CLI_COLUMNS,
+    color: false,
   });
   const output = modelToolOutput(name, completion, disposition, failure?.spawn, audience.owner);
   return {

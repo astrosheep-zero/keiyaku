@@ -62,9 +62,10 @@ export function registerKeiyakuTools(pi: ExtensionAPI): void {
           invocationContext(ctx, pi),
           signal,
         );
-        const details = name === "kanshi" && !result.isError && value !== undefined
-          ? { disposition, board: value, ...(owner === undefined ? {} : { owner }) }
-          : { disposition };
+        const details =
+          name === "kanshi" && !result.isError && value !== undefined
+            ? { disposition, board: value, ...(owner === undefined ? {} : { owner }) }
+            : { disposition };
         return { ...result, details };
       },
       renderCall(args, theme) {

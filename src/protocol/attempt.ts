@@ -183,10 +183,12 @@ function classifyUnknownAttempt(
   for (const [id, { appended }] of candidates) {
     const record = contractJournal(journals, id);
     const lines = record.state === null ? [] : record.bytes.toString("utf8").slice(0, -1).split("\n");
-    const entries = new Map(lines.map((line) => {
-      const { entry } = JSON.parse(line) as { entry?: string };
-      return [entry, line] as const;
-    }));
+    const entries = new Map(
+      lines.map((line) => {
+        const { entry } = JSON.parse(line) as { entry?: string };
+        return [entry, line] as const;
+      }),
+    );
     for (const { entry, line } of appended) {
       const observed = entries.get(entry.entry);
       if (observed === undefined) missing += 1;

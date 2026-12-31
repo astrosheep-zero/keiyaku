@@ -2,7 +2,13 @@ import type * as Acp from "@agentclientprotocol/sdk";
 import { z } from "zod";
 import { abortable } from "../../abort.js";
 import type { AttemptCustody, DriveInput, ForkInput, ResumeCoordinate } from "../../provider.js";
-import { connectAcp, selectAcpOptions, type AcpConnection, type AcpLaunch, type AcpObserver } from "../acp/transport.js";
+import {
+  connectAcp,
+  selectAcpOptions,
+  type AcpConnection,
+  type AcpLaunch,
+  type AcpObserver,
+} from "../acp/transport.js";
 import type { DriveSessionInput } from "../lifecycle.js";
 import { nonblank, object } from "../decode.js";
 import type { AntigravityConfig } from "./config.js";
@@ -99,8 +105,14 @@ export async function openSession(native: AcpConnection, input: DriveSessionInpu
     native.attach(sessionId);
   }
   const options = await selectAcpOptions(
-    native, sessionId, opened.configOptions,
-    [["model", input.options.model], ["thought_level", input.options.effort], ["mode", config.mode]],
+    native,
+    sessionId,
+    opened.configOptions,
+    [
+      ["model", input.options.model],
+      ["thought_level", input.options.effort],
+      ["mode", config.mode],
+    ],
     { provider: "Antigravity", cumulative: true },
   );
   signal.throwIfAborted();

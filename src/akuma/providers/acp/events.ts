@@ -91,13 +91,20 @@ function emitAcpTool(update: AcpToolUpdate, state: AcpEventState, emit: Emit, re
   const observed = call === undefined ? undefined : { name, call };
   if (finished || previous?.phase !== "started") flushAcpEvents(state, emit);
   if (finished) {
-    state.tools.finish(id, observed, result ?? toolResult(
-      update.status === "completed" ? "ok" : "error", acpToolOutput(update),
-    ));
+    state.tools.finish(
+      id,
+      observed,
+      result ?? toolResult(update.status === "completed" ? "ok" : "error", acpToolOutput(update)),
+    );
   } else if (observed) state.tools.start(id, observed);
 }
 
-export function emitAcpUpdate(update: SessionUpdate, state: AcpEventState, emit: Emit, refine?: AcpToolRefinement): void {
+export function emitAcpUpdate(
+  update: SessionUpdate,
+  state: AcpEventState,
+  emit: Emit,
+  refine?: AcpToolRefinement,
+): void {
   switch (update.sessionUpdate) {
     case "agent_message_chunk":
       if (update.content.type === "text")

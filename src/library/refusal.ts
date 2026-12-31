@@ -16,13 +16,7 @@ export type NukeConfirmationRefusal = Readonly<{
 }>;
 export type NukeConfirmationRequiredRefusal = Readonly<{ kind: "nuke-confirmation-required"; world: string }>;
 type ContractRefusal = Extract<
-  | BindOutcome
-  | AmendOutcome
-  | DeliverOutcome
-  | VerifyOutcome
-  | ReviewOutcome
-  | DeliveryPreviewOutcome
-  | AbandonOutcome,
+  BindOutcome | AmendOutcome | DeliverOutcome | VerifyOutcome | ReviewOutcome | DeliveryPreviewOutcome | AbandonOutcome,
   { kind: "refused" }
 >["reason"];
 export type KeiyakuRefusal =

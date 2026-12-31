@@ -76,12 +76,21 @@ async function establishSession(
     if (capabilities?.loadSession !== true) throw new Error("ACP agent does not advertise session/load");
     if (sessionId === undefined) throw new Error("ACP resume coordinate has no session id");
   }
-  const opened = sessionId === undefined
-    ? await abortable(agent.request(acp.methods.agent.session.new, { ...params }), signal)
-    : { ...(await abortable(agent.request(acp.methods.agent.session.load, { ...params, sessionId }), signal)), sessionId };
+  const opened =
+    sessionId === undefined
+      ? await abortable(agent.request(acp.methods.agent.session.new, { ...params }), signal)
+      : {
+          ...(await abortable(agent.request(acp.methods.agent.session.load, { ...params, sessionId }), signal)),
+          sessionId,
+        };
   await selectAcpOptions(
-    native, opened.sessionId, opened.configOptions,
-    [[config.modelConfigId, input.options.model], [config.effortConfigId, input.options.effort]],
+    native,
+    opened.sessionId,
+    opened.configOptions,
+    [
+      [config.modelConfigId, input.options.model],
+      [config.effortConfigId, input.options.effort],
+    ],
     { provider: "ACP" },
   );
   return opened.sessionId;
@@ -122,18 +131,22 @@ async function startAcpSession(
   emit({ type: "session", coordinate: { sessionId } });
   void promptAcp(native, sessionId, launchPrompt(input.launchTells)).then(
     ({ stopReason }) =>
-      finish(successfulAcpStop(stopReason)
-        ? { kind: "answered", answer: narration.answer }
-        : { kind: "failed", diagnostic: `ACP prompt ended ${stopReason}` }),
+      finish(
+        successfulAcpStop(stopReason)
+          ? { kind: "answered", answer: narration.answer }
+          : { kind: "failed", diagnostic: `ACP prompt ended ${stopReason}` },
+      ),
     (error: unknown) => {
       if (error instanceof acp.RequestError) finish({ kind: "failed", diagnostic: acpDiagnostic(acp, error) });
       else fail(error);
     },
   );
-  void exited.then(({ stderr, code }) => finish({
-    kind: "failed",
-    diagnostic: stderr || `ACP process exited${code === null ? "" : ` with code ${code}`}`,
-  }));
+  void exited.then(({ stderr, code }) =>
+    finish({
+      kind: "failed",
+      diagnostic: stderr || `ACP process exited${code === null ? "" : ` with code ${code}`}`,
+    }),
+  );
   return turn.session(sessionId);
 }
 

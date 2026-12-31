@@ -43,11 +43,11 @@ function toolCall(item: ToolCallItem): ToolCall {
   if (detail.type === "shell") return { kind: "run", command: detail.command };
   if (detail.type === "read")
     return readToolCall(detail.filePath, detail.offset, detail.limit) ?? otherToolCall(item.name);
-  if (detail.type === "edit")
-    return fileChangeToolCall("unspecified", detail.filePath) ?? otherToolCall(item.name);
+  if (detail.type === "edit") return fileChangeToolCall("unspecified", detail.filePath) ?? otherToolCall(item.name);
   if (detail.type === "write")
     return (
-      fileChangeToolCall("unspecified", nonblank(detail.filePath), stringValue(detail.content)) ?? otherToolCall(item.name)
+      fileChangeToolCall("unspecified", nonblank(detail.filePath), stringValue(detail.content)) ??
+      otherToolCall(item.name)
     );
   if (detail.type === "search")
     return (
@@ -67,7 +67,8 @@ function completedToolCall(
   const change = previous?.kind === "fileChange" ? previous.changes[0] : undefined;
   if (observed !== undefined && detail.type === "unknown") return otherToolCall(item.name, detail.input);
   if (
-    detail.type === "write" && (previous === undefined || previous.kind === "other" || change?.path === detail.filePath)
+    detail.type === "write" &&
+    (previous === undefined || previous.kind === "other" || change?.path === detail.filePath)
   ) {
     const content = stringValue(detail.content) ?? change?.content;
     return fileChangeToolCall("unspecified", nonblank(detail.filePath), content) ?? fallback;

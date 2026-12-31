@@ -18,7 +18,9 @@ function checkHeartSchema(database: DatabaseSync, path: string): void {
   const version = query.get()?.version;
   if (typeof version !== "bigint") throw heartCorruptionError(`Akuma heart schema version is corrupt: ${path}`);
   if (version !== HEART_SCHEMA_VERSION)
-    throw new UnsupportedHeartSchemaError(`Akuma heart schema version must be ${HEART_SCHEMA_VERSION}; found ${version}: ${path}`);
+    throw new UnsupportedHeartSchemaError(
+      `Akuma heart schema version must be ${HEART_SCHEMA_VERSION}; found ${version}: ${path}`,
+    );
 }
 
 function assertLeashSchemaVersion(database: DatabaseSync): void {
@@ -455,7 +457,9 @@ export function sealFact(database: DatabaseSync): SealFact | null {
 }
 
 export function insertSealFact(database: DatabaseSync, input: SealFact): void {
-  database.prepare("INSERT OR IGNORE INTO seal(singleton, evidence, at) VALUES (1, ?, ?)").run(input.evidence, input.at);
+  database
+    .prepare("INSERT OR IGNORE INTO seal(singleton, evidence, at) VALUES (1, ?, ?)")
+    .run(input.evidence, input.at);
 }
 
 export async function readSealFromLeash(paths: AkumaPaths): Promise<SealFact | null> {

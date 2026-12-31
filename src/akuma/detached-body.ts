@@ -1,6 +1,11 @@
 import { fileURLToPath } from "node:url";
 import { spawnDetachedProcess } from "../runtime/proc/run.js";
-import { BODY_LAUNCH_PROTOCOL_VERSION, diagnoseLaunchFailure, type BodyLaunch, type LiveBodyLaunch } from "./body-launch.js";
+import {
+  BODY_LAUNCH_PROTOCOL_VERSION,
+  diagnoseLaunchFailure,
+  type BodyLaunch,
+  type LiveBodyLaunch,
+} from "./body-launch.js";
 import { readSoul } from "./heart/index.js";
 import { worldRootForAkumaPaths } from "./identity.js";
 import { akumaExecutionEnvironment } from "./providers/execution-environment.js";

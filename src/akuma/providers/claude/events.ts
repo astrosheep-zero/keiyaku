@@ -89,9 +89,8 @@ function structuredFileChange(name: string, result: unknown): ToolCall | undefin
   const patch = stringValue(diff?.patch) ?? structuredPatchText(path, value.structuredPatch);
   const diffstat =
     diffCounts(diff?.additions, diff?.deletions) ?? (patch === undefined ? undefined : diffstatFromUnifiedPatch(patch));
-  const content = name === "Write" && patch === undefined && value.staged !== true
-    ? stringValue(value.content)
-    : undefined;
+  const content =
+    name === "Write" && patch === undefined && value.staged !== true ? stringValue(value.content) : undefined;
   return { kind: "fileChange", changes: [observedChange(op, path, patch, diffstat, content)] };
 }
 

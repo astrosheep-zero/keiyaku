@@ -54,8 +54,7 @@ function promptDriver(
       return;
     }
     if ("error" in outcome) failure ??= acpDiagnostic(acp, outcome.error);
-    else if (!successfulAcpStop(outcome.stopReason))
-      failure ??= `Antigravity prompt ended ${outcome.stopReason}`;
+    else if (!successfulAcpStop(outcome.stopReason)) failure ??= `Antigravity prompt ended ${outcome.stopReason}`;
     else if (seq === activeSeq) latest = outcome.stopReason;
 
     if (handoff) {
@@ -131,7 +130,11 @@ function permissionHandler(events: AgentEventChannel, interactive: boolean, reti
   };
 }
 
-export async function startSession(launch: Launch, input: DriveSessionInput, custody: AttemptCustody): Promise<Session> {
+export async function startSession(
+  launch: Launch,
+  input: DriveSessionInput,
+  custody: AttemptCustody,
+): Promise<Session> {
   const retired = new AbortController();
   let prompts: ReturnType<typeof promptDriver> | undefined;
   const turn = providerTurn(() => {

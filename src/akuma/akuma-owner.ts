@@ -17,13 +17,7 @@ import { abortableDelay } from "./abort.js";
 import { executeWaitAkuma, isWaitAbort, startWaitClock } from "./akuma-wait.js";
 import { createAkumaStream, type AkumaStreamSnapshot } from "./akuma-stream.js";
 import { observeLaunchPath } from "./body-launch.js";
-import {
-  evidencedTellWake,
-  wakeRecordedTell,
-  type TellWake,
-  type TellWakeMode,
-  type TellWakeRuntime,
-} from "./body.js";
+import { evidencedTellWake, wakeRecordedTell, type TellWake, type TellWakeMode, type TellWakeRuntime } from "./body.js";
 import { acquireLeash, confirmAction, confirmationTimedOut } from "./control.js";
 import {
   HeldAkumaLeash,
@@ -48,12 +42,7 @@ import {
 } from "./heart/index.js";
 import { parseExactHistorySelector, pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
 import { HeartUnbornError, type ReportAdmission, heartCorruptionError, localClosure } from "./heart/facts.js";
-import type {
-  ExactActivityRow,
-  ReportRow,
-  SettledTurn,
-  TimelineItem,
-} from "./projection.js";
+import type { ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "./projection.js";
 import { projectFact, projectSettledTurn, selectHistory } from "./projection.js";
 import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
@@ -96,7 +85,6 @@ export type AkumaHistoryResult =
   | Readonly<{ kind: "akuma-unknown-history"; akumaId: AkumaId }>
   | (Extract<SettledTurn, { state: "done" }> & Readonly<{ kind: "akuma-answer"; akumaId: AkumaId }>)
   | Readonly<{ kind: "akuma-no-answer"; akumaId: AkumaId }>;
-
 
 export type TellReceipt = Readonly<{
   tellId: string;
@@ -191,8 +179,7 @@ export async function settleAkumaKill(
       try {
         const { outcome, body } = await readStopEvidence(paths, bodySequence, observation);
         if (outcome !== undefined) return { evidence: outcome };
-        if (!body || !(await leash.settleStop(paths, bodySequence, observation)))
-          return { evidence: "unavailable" };
+        if (!body || !(await leash.settleStop(paths, bodySequence, observation))) return { evidence: "unavailable" };
         const evidence = localClosure(body) ?? "killed";
         retain = retainLeash && evidence === "killed";
         return retain ? { evidence, leash } : { evidence };
@@ -413,7 +400,11 @@ export class AkumaOwner {
     const remaining = clock?.remaining ?? (() => deadline - performance.now());
     const observeStep = async () => {
       const { tell, life, live } = await reader.tellOutcome(
-        tellId, observe !== undefined, signal, clock?.beforeRead, witness,
+        tellId,
+        observe !== undefined,
+        signal,
+        clock?.beforeRead,
+        witness,
       );
       if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
       const delivery = tell.deliveries[0];
@@ -504,9 +495,10 @@ export class AkumaOwner {
         wake: {
           kind: "confirmation-stopped",
           reason: "deadline",
-          diagnostic: mode === "admission"
-            ? `Tell ${receipt.interruption?.kind === "pending" ? "interrupt" : "wake"} did not settle; admitted input is retained`
-            : `Tell submission not confirmed before the action deadline${custody}; admitted input can still advance`,
+          diagnostic:
+            mode === "admission"
+              ? `Tell ${receipt.interruption?.kind === "pending" ? "interrupt" : "wake"} did not settle; admitted input is retained`
+              : `Tell submission not confirmed before the action deadline${custody}; admitted input can still advance`,
         },
       };
     });
@@ -537,5 +529,4 @@ export class AkumaOwner {
       throw akumaKillError(error, [{ id: this.id, outcome: "stop-admitted" }], options.signal);
     }
   }
-
 }

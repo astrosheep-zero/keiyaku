@@ -234,13 +234,19 @@ function contractStatusSpans(row: ContractKanshiRow, observedAt: string): readon
   const diff = row.diffStat;
   const hasDiff = diff !== undefined && (diff.insertions !== 0 || diff.deletions !== 0);
   const gap = { text: "  " };
-  const spans: KanshiSpan[] = [row.delivered
-    ? { text: `[x] deliver${showAge ? ` (${age})` : ""}`, tone: "success" }
-    : { text: "[ ] deliver", tone: "muted" }];
+  const spans: KanshiSpan[] = [
+    row.delivered
+      ? { text: `[x] deliver${showAge ? ` (${age})` : ""}`, tone: "success" }
+      : { text: "[ ] deliver", tone: "muted" },
+  ];
   for (const gate of row.gates ?? []) spans.push(gap, contractChecklistItem(gate));
   if (hasDiff || activity !== undefined) spans.push({ text: "    " });
   if (hasDiff) {
-    spans.push({ text: `+${diff.insertions}`, tone: "success" }, { text: " " }, { text: `-${diff.deletions}`, tone: "error" });
+    spans.push(
+      { text: `+${diff.insertions}`, tone: "success" },
+      { text: " " },
+      { text: `-${diff.deletions}`, tone: "error" },
+    );
     if (activity !== undefined) spans.push(gap);
   }
   if (activity !== undefined) spans.push({ text: activity, tone: "muted" });
@@ -256,7 +262,12 @@ function visibleContractAkumas(row: ContractKanshiRow): string[] {
 }
 
 const CONTRACT_MARK_TONES: Readonly<Partial<Record<string, MarkTone>>> = {
-  "●": "success", "✗": "error", "!": "error", "?": "warning", "‖": "warning", "⧗": "warning",
+  "●": "success",
+  "✗": "error",
+  "!": "error",
+  "?": "warning",
+  "‖": "warning",
+  "⧗": "warning",
 };
 
 function contractBoardRowLines(
@@ -308,7 +319,7 @@ export function projectKanshiBoard(report: KanshiReport, context: TextRenderCont
   ].filter((block) => block.length > 0);
   return blocks.length === 0
     ? [{ kind: "muted", indent: 0, text: "○ world empty" }]
-    : blocks.flatMap((block, index) => index === 0 ? block : [blank, ...block]);
+    : blocks.flatMap((block, index) => (index === 0 ? block : [blank, ...block]));
 }
 
 export function renderKanshiText(

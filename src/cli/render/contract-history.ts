@@ -182,7 +182,9 @@ function termFacts(event: Extract<ContractHistoryEvent, { kind: "bind" | "amend"
   return [
     ...(event.target === undefined ? [] : [`  target  ${targetName(event.target)}`]),
     ...listFact("gates", event.gates),
-    ...Object.entries(event.requirements).flatMap(([gate, ids]) => listFact(`${gateDisplayName(gate)} requirements`, ids)),
+    ...Object.entries(event.requirements).flatMap(([gate, ids]) =>
+      listFact(`${gateDisplayName(gate)} requirements`, ids),
+    ),
     ...listFact("after", event.after),
   ];
 }

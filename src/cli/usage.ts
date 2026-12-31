@@ -21,10 +21,15 @@ export const DEBT_FAMILY_USAGE_GUIDE: CliUsageGuide = {
 };
 
 function usageForms(commandPath: string, usage: string): string {
-  return usage.split("\n").map((line) => {
-    if (line.startsWith("keiyaku ")) return line;
-    return line.startsWith(commandPath) ? `keiyaku ${line}` : line.trimStart();
-  }).join("\n") + `\ncommon options: ${usage.includes("[--json]") ? "" : "[--json] "}[-C <path> | --cwd <path>]`;
+  return (
+    usage
+      .split("\n")
+      .map((line) => {
+        if (line.startsWith("keiyaku ")) return line;
+        return line.startsWith(commandPath) ? `keiyaku ${line}` : line.trimStart();
+      })
+      .join("\n") + `\ncommon options: ${usage.includes("[--json]") ? "" : "[--json] "}[-C <path> | --cwd <path>]`
+  );
 }
 
 export function commandGuide(commandPath: string, usage: string): CliUsageGuide {

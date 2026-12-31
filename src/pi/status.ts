@@ -182,10 +182,10 @@ function registerBoardCommand(pi: ExtensionAPI, capture: (ctx: ExtensionContext)
       } catch {
         board = { error: "status unavailable" };
       }
-      await ctx.ui.custom<void>(
-        (tui, theme, _keybindings, done) => boardOverlay(board, tui, theme, done, { owner }),
-        { overlay: true, overlayOptions: { anchor: "center", width: "95%" } },
-      );
+      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => boardOverlay(board, tui, theme, done, { owner }), {
+        overlay: true,
+        overlayOptions: { anchor: "center", width: "95%" },
+      });
     },
   });
 }

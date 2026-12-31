@@ -133,7 +133,11 @@ type PiSessionSetup = Readonly<{
 }>;
 type PiNativeSession = PiCreatedSession["session"];
 type PiNativeMessage = Parameters<PiNativeSession["agent"]["steer"]>[0];
-async function createPiSession(sdk: PiSdk, execution: ProviderExecution, input: DriveSessionInput): Promise<PiSessionSetup> {
+async function createPiSession(
+  sdk: PiSdk,
+  execution: ProviderExecution,
+  input: DriveSessionInput,
+): Promise<PiSessionSetup> {
   if (execution.config !== undefined) {
     throw new KeiyakuError(
       "invalid-input",

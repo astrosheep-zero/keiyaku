@@ -152,7 +152,11 @@ export function readPause(paths: AkumaPaths, signal?: AbortSignal): Promise<Paus
 
 /** Read the current model and resume promise from the same snapshot. */
 export function readResumeSnapshot(paths: AkumaPaths, signal?: AbortSignal) {
-  return withReadOnlyHeart(paths, (heart) => ({ soul: soulFact(heart), latestSession: latestSessionFact(heart) }), signal);
+  return withReadOnlyHeart(
+    paths,
+    (heart) => ({ soul: soulFact(heart), latestSession: latestSessionFact(heart) }),
+    signal,
+  );
 }
 
 export function heartExists(paths: AkumaPaths): Promise<boolean> {
@@ -347,8 +351,11 @@ type NewTellStop = Readonly<{ cause: unknown }>;
 type TellAdmissionOptions = Readonly<{ signal?: AbortSignal; newTellStop?: NewTellStop }>;
 
 function assertSameTell(tell: TellInput, existing: TellFact, interrupt: boolean): void {
-  if (existing.body !== tell.body || existing.initiator !== tell.initiator ||
-      (!interrupt && existing.recordedAt !== tell.recordedAt))
+  if (
+    existing.body !== tell.body ||
+    existing.initiator !== tell.initiator ||
+    (!interrupt && existing.recordedAt !== tell.recordedAt)
+  )
     throw new Error(`tell ${tell.id} reused different input`);
 }
 
@@ -635,7 +642,8 @@ export async function beginTurn(
     if (pauseFact(heart)?.bodySequence === input.bodySequence) throw new BodyControlledError();
     if (stopFact(heart)?.bodySequence === input.bodySequence) throw new BodyControlledError();
     const sequence = Number(heart.prepare("INSERT INTO timeline(kind) VALUES ('turn-start')").run().lastInsertRowid);
-    heart.prepare("INSERT INTO turns(sequence, body_sequence, started_at, initiator) VALUES (?, ?, ?, ?)")
+    heart
+      .prepare("INSERT INTO turns(sequence, body_sequence, started_at, initiator) VALUES (?, ?, ?, ?)")
       .run(sequence, input.bodySequence, input.startedAt, input.initiator ?? null);
     pruneActivityFacts(heart, ACTIVITY_LIMIT);
     const { bodySequence, startedAt, initiator } = input;
@@ -712,10 +720,13 @@ export async function finishBodyIfIdle(
     if (stopFact(heart)?.bodySequence === input.sequence || pauseFact(heart)?.bodySequence === input.sequence) {
       return { kind: "controlled" };
     }
-    const tells = heart.prepare(`SELECT id FROM tells WHERE ${pendingTellSql} ORDER BY sequence`)
-      .all().map(({ id }) => id as string);
+    const tells = heart
+      .prepare(`SELECT id FROM tells WHERE ${pendingTellSql} ORDER BY sequence`)
+      .all()
+      .map(({ id }) => id as string);
     if (tells.length > 0) return { kind: "pending", tells };
-    heart.prepare("UPDATE bodies SET end = 'exited', ended_at = ? WHERE sequence = ? AND end IS NULL")
+    heart
+      .prepare("UPDATE bodies SET end = 'exited', ended_at = ? WHERE sequence = ? AND end IS NULL")
       .run(input.at, input.sequence);
     return { kind: "finished" };
   });
@@ -761,29 +772,38 @@ export function readRosterSnapshot(paths: AkumaPaths, includeWork = false) {
 }
 
 export function readRetirementSnapshot(paths: AkumaPaths) {
-  return readOrAbsent(paths, (heart) => ({
-    ...lifecycle(heart),
-    hasPendingTell: hasPendingTell(heart),
-    retirementActivityAt: lastRetirementActivityAt(heart),
-  }), null);
+  return readOrAbsent(
+    paths,
+    (heart) => ({
+      ...lifecycle(heart),
+      hasPendingTell: hasPendingTell(heart),
+      retirementActivityAt: lastRetirementActivityAt(heart),
+    }),
+    null,
+  );
 }
 
 export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<HeartSnapshot> {
-  return readOrAbsent(paths, (heart) => ({
-    ...lifecycle(heart),
-    latestSession: latestSessionFact(heart),
-    pending: pendingTellFacts(heart),
-    stop: stopFact(heart),
-    pause: pauseFact(heart),
-  }), {
-    soul: null,
-    latestBody: null,
-    latestSession: null,
-    pending: [],
-    latestKill: null,
-    stop: null,
-    pause: null,
-  }, signal);
+  return readOrAbsent(
+    paths,
+    (heart) => ({
+      ...lifecycle(heart),
+      latestSession: latestSessionFact(heart),
+      pending: pendingTellFacts(heart),
+      stop: stopFact(heart),
+      pause: pauseFact(heart),
+    }),
+    {
+      soul: null,
+      latestBody: null,
+      latestSession: null,
+      pending: [],
+      latestKill: null,
+      stop: null,
+      pause: null,
+    },
+    signal,
+  );
 }
 
 /** Read the addressed actor's Soul and open Turn initiator in one strict observation. */
@@ -914,7 +934,9 @@ export class HeldAkumaLeash {
           insertKillFact(heart, stop.bodySequence, stop.requestedAt);
         deleteControl(heart, "stop");
       }
-      return Number(heart.prepare("INSERT INTO bodies(leash_taken_at) VALUES (?)").run(input.leashTakenAt).lastInsertRowid);
+      return Number(
+        heart.prepare("INSERT INTO bodies(leash_taken_at) VALUES (?)").run(input.leashTakenAt).lastInsertRowid,
+      );
     });
     this.bodySequence = sequence;
     return { sequence, leashTakenAt: input.leashTakenAt };
@@ -927,11 +949,7 @@ export class HeldAkumaLeash {
     return await withHeartTransaction(paths, (heart) => markBodyHung(heart, input));
   }
 
-  async settleStop(
-    paths: AkumaPaths,
-    expectedBodySequence: number,
-    signal?: AbortSignal,
-  ): Promise<boolean> {
+  async settleStop(paths: AkumaPaths, expectedBodySequence: number, signal?: AbortSignal): Promise<boolean> {
     return await withHeartTransaction(
       paths,
       (heart) => {
@@ -1033,7 +1051,8 @@ function latestBodyFact(database: DatabaseSync): BodyFact | null {
 }
 
 function selectKill(database: DatabaseSync, tail: string, ...args: SQLInputValue[]): KillFact | null {
-  const row = database.prepare(`SELECT sequence, body_sequence AS bodySequence, evidence, at FROM kills ${tail}`)
+  const row = database
+    .prepare(`SELECT sequence, body_sequence AS bodySequence, evidence, at FROM kills ${tail}`)
     .get(...args) as KillFact | undefined;
   return row === undefined ? null : { ...row };
 }
@@ -1047,8 +1066,12 @@ function killFactForBody(database: DatabaseSync, bodySequence: number): KillFact
 }
 
 function selectSession(database: DatabaseSync, condition: string, ...args: SQLInputValue[]): SessionFact | null {
-  const row = database.prepare(`SELECT sequence, provider, coordinate_json, cwd, options_json, admitted_at
-    FROM sessions ${condition} ORDER BY sequence DESC LIMIT 1`).get(...args) as SessionRow | undefined;
+  const row = database
+    .prepare(
+      `SELECT sequence, provider, coordinate_json, cwd, options_json, admitted_at
+    FROM sessions ${condition} ORDER BY sequence DESC LIMIT 1`,
+    )
+    .get(...args) as SessionRow | undefined;
   return row === undefined ? null : decodeSessionRow(row);
 }
 
@@ -1076,11 +1099,7 @@ function insertInterruptBarrier(database: DatabaseSync, bodySequence: number, te
   return { bodySequence, requestedAt: at, frontierTellId: tellId };
 }
 
-function judgeInterruptBarrier(
-  database: DatabaseSync,
-  expected?: PauseFact,
-  consume = true,
-): InterruptCompletion {
+function judgeInterruptBarrier(database: DatabaseSync, expected?: PauseFact, consume = true): InterruptCompletion {
   const barrier = pauseFact(database);
   if (expected !== undefined && barrier !== null && !samePause(barrier, expected))
     return settledPreviousBarrier(database, expected);
@@ -1129,7 +1148,13 @@ function stopFact(database: DatabaseSync): StopFact | null {
 type ControlRow = Readonly<{ value_json: string; at: string }>;
 
 const pauseControlSchema = z
-  .object({ bodySequence: z.number().int().positive(), frontierTellId: z.string().refine((value) => value.trim() !== "").optional() })
+  .object({
+    bodySequence: z.number().int().positive(),
+    frontierTellId: z
+      .string()
+      .refine((value) => value.trim() !== "")
+      .optional(),
+  })
   .strict();
 
 function pauseFact(database: DatabaseSync): PauseFact | null {
@@ -1176,11 +1201,7 @@ function openTurnsForBody(database: DatabaseSync, bodySequence: number): readonl
     .map((row) => Number(row.sequence));
 }
 
-function admitTurnEnd(
-  database: DatabaseSync,
-  input: TurnEndInput,
-  excluding: readonly string[] = [],
-): ObservedTurnEnd {
+function admitTurnEnd(database: DatabaseSync, input: TurnEndInput, excluding: readonly string[] = []): ObservedTurnEnd {
   const audience = observeSurveillance(database, excluding);
   const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('turn-end')").run().lastInsertRowid);
   const { outcome } = input;
@@ -1228,24 +1249,25 @@ function turnFact(database: DatabaseSync, turnSequence: number): TurnFact | null
 }
 
 function terminalTurnForTell(database: DatabaseSync, tellId: string): TurnEndFact | undefined {
-  return selectTurn(database, `WHERE sequence = (
+  return selectTurn(
+    database,
+    `WHERE sequence = (
     SELECT t.sequence FROM tell_bindings b JOIN turns t ON t.sequence = b.turn_sequence
     WHERE b.tell_id = ? AND t.end_sequence IS NOT NULL
       AND (t.outcome <> 'answered' OR EXISTS (
         SELECT 1 FROM tell_deliveries d WHERE d.tell_id = b.tell_id AND d.turn_sequence = t.sequence
       ))
     ORDER BY b.sequence LIMIT 1
-  )`, tellId)?.end;
+  )`,
+    tellId,
+  )?.end;
 }
 
 function hasPendingTell(database: DatabaseSync): boolean {
   return database.prepare(`SELECT 1 FROM tells WHERE ${pendingTellSql} LIMIT 1`).get() !== undefined;
 }
 
-export function insertTellFact(
-  database: DatabaseSync,
-  tell: TellInput,
-): number {
+export function insertTellFact(database: DatabaseSync, tell: TellInput): number {
   const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('tell')").run().lastInsertRowid);
   database
     .prepare("INSERT INTO tells(id, sequence, body, initiator, schema_json, recorded_at) VALUES (?, ?, ?, ?, ?, ?)")
@@ -1332,10 +1354,7 @@ function openBoundTurns(database: DatabaseSync, bodySequence: number): readonly 
     .map((row) => (row as { sequence: number }).sequence);
 }
 /** Insert one already-admitted pending Tell into an already-open Heart transaction. */
-function recordPendingTell(
-  heart: DatabaseSync,
-  tell: TellInput,
-): Readonly<{ kind: "recorded"; tell: TellFact }> {
+function recordPendingTell(heart: DatabaseSync, tell: TellInput): Readonly<{ kind: "recorded"; tell: TellFact }> {
   const sequence = insertTellFact(heart, tell);
   changeSurveillanceFact(heart, tell.initiator, false, tell.recordedAt);
   pruneActivityFacts(heart, ACTIVITY_LIMIT);
@@ -1384,13 +1403,17 @@ export function insertActivityFact(
 
 function observeSurveillance(heart: DatabaseSync, excluding: readonly string[] = []): SurveillanceAudience {
   try {
-    const owners = heart.prepare(
-      `SELECT s.owner FROM surveillance s
+    const owners = heart
+      .prepare(
+        `SELECT s.owner FROM surveillance s
       WHERE s.binding_frontier IS NULL
         AND s.sequence = (SELECT MAX(sequence) FROM surveillance WHERE owner = s.owner)
         AND s.owner <> ''
       ORDER BY s.owner`,
-    ).all().map(({ owner }) => owner as string).filter((owner) => !excluding.includes(owner));
+      )
+      .all()
+      .map(({ owner }) => owner as string)
+      .filter((owner) => !excluding.includes(owner));
     return { kind: "known", owners };
   } catch (error) {
     return { kind: "unavailable", diagnostic: error instanceof Error ? error.message : String(error) };
@@ -1404,11 +1427,13 @@ function changeSurveillanceFact(
   at = new Date().toISOString(),
 ): boolean {
   if (!owner?.trim()) return false;
-  const standing = heart.prepare("SELECT binding_frontier FROM surveillance WHERE owner = ? ORDER BY sequence DESC LIMIT 1")
-    .get(owner)?.binding_frontier === null;
+  const standing =
+    heart.prepare("SELECT binding_frontier FROM surveillance WHERE owner = ? ORDER BY sequence DESC LIMIT 1").get(owner)
+      ?.binding_frontier === null;
   if (off !== standing) return false;
   const sequence = Number(heart.prepare("INSERT INTO timeline(kind) VALUES ('surveillance')").run().lastInsertRowid);
-  heart.prepare("INSERT INTO surveillance (sequence, owner, binding_frontier, at) VALUES (?, ?, ?, ?)")
+  heart
+    .prepare("INSERT INTO surveillance (sequence, owner, binding_frontier, at) VALUES (?, ?, ?, ?)")
     .run(sequence, owner, off ? 0 : null, at);
   return true;
 }

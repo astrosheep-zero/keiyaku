@@ -98,10 +98,16 @@ export function turnClocks(
   const elapsed = start !== undefined && Number.isFinite(Date.parse(start)) ? ageText(start, now) : undefined;
   const activity = agoText(timing?.lastActivityAt ?? undefined, now);
   return [
-    ...(elapsed === undefined ? [] : [elapsed === "now" || elapsed === "0s"
-      ? "just started" : `${elapsed}${surface === "board" ? "" : " elapsed"}`]),
-    ...(timing?.lastActivityAt === null ? ["no activity yet"]
-      : activity === undefined ? [] : [`${surface === "wait" ? "last activity" : "active"} ${activity}`]),
+    ...(elapsed === undefined
+      ? []
+      : [
+          elapsed === "now" || elapsed === "0s" ? "just started" : `${elapsed}${surface === "board" ? "" : " elapsed"}`,
+        ]),
+    ...(timing?.lastActivityAt === null
+      ? ["no activity yet"]
+      : activity === undefined
+        ? []
+        : [`${surface === "wait" ? "last activity" : "active"} ${activity}`]),
   ];
 }
 

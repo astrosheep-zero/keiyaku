@@ -107,9 +107,7 @@ export function checkLines(checks: readonly VerificationCheck[], ids: GitAbbrevi
         ? [`  ${name} stopped · ${kindWords(check.stop.kind)}`, ...detailLines(check.stop, ids)]
         : [
             `  ${name} ${check.status} · ${typeof check.admission === "string" ? check.admission : kindWords(check.admission.kind)}`,
-            ...(check.status === "unsatisfied"
-              ? receiptPayload(`${name} summary`, check.summary ?? "")
-              : []),
+            ...(check.status === "unsatisfied" ? receiptPayload(`${name} summary`, check.summary ?? "") : []),
             ...(typeof check.admission === "string" ? [] : detailLines(check.admission, ids)),
           ];
     fact(lines, "scratch retained", check.retainedPath);
@@ -134,7 +132,9 @@ export function recoveryLines(recoveries: readonly RecoverySnapshot[] | undefine
 }
 
 function requirementSummaries(unmet: readonly RequirementProblem[], indent: string): string[] {
-  return unmet.flatMap((problem) => receiptPayload(`${shortRequirementId(problem.gate, problem)} summary`, problem.summary, indent));
+  return unmet.flatMap((problem) =>
+    receiptPayload(`${shortRequirementId(problem.gate, problem)} summary`, problem.summary, indent),
+  );
 }
 
 export function unblockedGateLines(

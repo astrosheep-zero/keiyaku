@@ -39,14 +39,17 @@ export type KanshiBoardLine =
 
 export function plainBoardLine(line: KanshiBoardLine): string {
   switch (line.kind) {
-    case "blank": return "";
-    case "section": return line.label + line.tail;
+    case "blank":
+      return "";
+    case "section":
+      return line.label + line.tail;
     case "row":
     case "continuation": {
       const prefix = line.kind === "row" ? boardRowPrefix(line.mark) : BOARD_ROW_INDENT + " ".repeat(line.extraIndent);
       return prefix + line.spans.map(({ text }) => text).join("");
     }
-    default: return " ".repeat(line.indent) + line.text;
+    default:
+      return " ".repeat(line.indent) + line.text;
   }
 }
 
@@ -75,7 +78,12 @@ export function plainCatalogue<Row>(
   { diagnostics = [], more = false }: Readonly<{ diagnostics?: readonly string[]; more?: boolean | undefined }> = {},
 ): readonly string[] {
   if (rows.length === 0 && diagnostics.length === 0 && !more) return [emptyCatalogue(empty)];
-  return [label, ...rows.flatMap((row) => ["", ...paint(row)]), ...diagnostics, ...(more ? [`  ${omissionText()}`] : [])];
+  return [
+    label,
+    ...rows.flatMap((row) => ["", ...paint(row)]),
+    ...diagnostics,
+    ...(more ? [`  ${omissionText()}`] : []),
+  ];
 }
 
 export function boardMoreLine(shown: number, total?: number): string {

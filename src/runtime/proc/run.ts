@@ -34,9 +34,7 @@ type ProcessSpawnOptions = Readonly<{
 
 type ProcessSpawner = (command: string, args: readonly string[], options: ProcessSpawnOptions) => ChildProcess;
 
-type ProcessEnd =
-  | Readonly<{ kind: "closed"; code: number | null }>
-  | Readonly<{ kind: "spawn-error"; error: Error }>;
+type ProcessEnd = Readonly<{ kind: "closed"; code: number | null }> | Readonly<{ kind: "spawn-error"; error: Error }>;
 
 function waitForProcessEnd(child: ChildProcess): Promise<ProcessEnd> {
   return new Promise((resolve) => {

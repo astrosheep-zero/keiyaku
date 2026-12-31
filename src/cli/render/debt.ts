@@ -14,7 +14,15 @@ import type {
 import type { DebtKanshiRow } from "../../kanshi/report.js";
 import { debtMark } from "./marks.js";
 import { renderStructuredRefusal } from "./refusal.js";
-import { BOARD_ROW_INDENT, exactIndentedLines, kindWords, plainBoardLine, plainCatalogue, safeText, type KanshiBoardLine } from "./terminal.js";
+import {
+  BOARD_ROW_INDENT,
+  exactIndentedLines,
+  kindWords,
+  plainBoardLine,
+  plainCatalogue,
+  safeText,
+  type KanshiBoardLine,
+} from "./terminal.js";
 
 type DebtFailure = Extract<DebtMutationResult | DebtUpdateResult, { kind: "refused" | "retry" }>;
 
@@ -65,8 +73,9 @@ export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contra
 
 export function renderDebtList(result: DebtCatalogue): string {
   if ("absent" in result) return "debt world absent";
-  return plainCatalogue("DEBTS", "debts", result.rows, (row) => worldDebtRowLines(row).map(plainBoardLine),
-    { more: result.rows.length > 0 && result.more === true }).join("\n");
+  return plainCatalogue("DEBTS", "debts", result.rows, (row) => worldDebtRowLines(row).map(plainBoardLine), {
+    more: result.rows.length > 0 && result.more === true,
+  }).join("\n");
 }
 
 function textTimestamp(timestamp: string): string {

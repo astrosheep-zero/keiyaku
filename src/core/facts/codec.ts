@@ -322,5 +322,9 @@ export function decodeJournal(journal: string): JournalEntry[] {
   if (journal.length === 0) return [];
   if (journal.includes("\r") || !journal.endsWith("\n"))
     throw authorityCorruptionError("journal must use LF lines and end with LF");
-  return journal.slice(0, -1).split("\n").map(decodeEntry).filter((entry) => entry !== null);
+  return journal
+    .slice(0, -1)
+    .split("\n")
+    .map(decodeEntry)
+    .filter((entry) => entry !== null);
 }

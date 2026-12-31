@@ -273,12 +273,16 @@ function parseDebtCommand(action, args) {
   const fail = (message) => {
     throw new CliUsageError(message, commandGuide(path, spec.usage));
   };
-  const scanned = scanArgs(args, {
-    subject: path,
-    flags: spec.flags,
-    ...spec.stdin === void 0 ? {} : { stdin: spec.stdin, stdinValue: "body" },
-    stdinRefusal: "stdin marker '-' is not valid here"
-  }, fail);
+  const scanned = scanArgs(
+    args,
+    {
+      subject: path,
+      flags: spec.flags,
+      ...spec.stdin === void 0 ? {} : { stdin: spec.stdin, stdinValue: "body" },
+      stdinRefusal: "stdin marker '-' is not valid here"
+    },
+    fail
+  );
   const { flags, positionals, stdin } = scanned;
   const output = flags.json === true ? "json" : "text";
   if (action === "doctor") {
@@ -553,13 +557,17 @@ function parseAkumaCommand(action, args) {
   const fail = (message) => {
     throw new CliUsageError(message, commandGuide(action, spec.usage));
   };
-  const { flags, positionals, stdin } = scanArgs(args, {
-    subject: action,
-    flags: spec.flags,
-    ...spec.stdin ? { stdin: "prompt" } : {},
-    stdinRefusal: `stdin marker '-' is not valid for ${action}`,
-    refused: { "-d": `option -d is not valid for ${action}` }
-  }, fail);
+  const { flags, positionals, stdin } = scanArgs(
+    args,
+    {
+      subject: action,
+      flags: spec.flags,
+      ...spec.stdin ? { stdin: "prompt" } : {},
+      stdinRefusal: `stdin marker '-' is not valid for ${action}`,
+      refused: { "-d": `option -d is not valid for ${action}` }
+    },
+    fail
+  );
   const output = flags.json === true ? "json" : "text";
   if (action === "report") return parseReport(positionals, stdin !== void 0, output, fail);
   if (action === "spawn" || action === "tell" || action === "fork") {
@@ -569,7 +577,10 @@ function parseAkumaCommand(action, args) {
     return parseTell(flags, parsed.subject, parsed.prompt, output);
   }
   if (action === "history") return parseHistory(positionals, flags, output, fail);
-  if (positionals.length === 0) fail(action === "wait" ? "wait requires at least one Contract or Akuma selector" : `${action} requires an Akuma selector`);
+  if (positionals.length === 0)
+    fail(
+      action === "wait" ? "wait requires at least one Contract or Akuma selector" : `${action} requires an Akuma selector`
+    );
   if (action === "wait") return parseWait(positionals, flags, output, fail);
   if (positionals.length > 1) fail(`${action} accepts one Akuma selector`);
   const selector = positionals[0];

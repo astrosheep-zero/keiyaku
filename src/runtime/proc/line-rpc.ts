@@ -47,7 +47,8 @@ export class LineRpcProcess {
     this.process.output.setEncoding("utf8");
     this.process.output.on("data", (chunk: string) => this.consume(chunk));
     void this.exited.then(
-      (exit) => this.processEnded(new Error(`line RPC process exited${exit.code === null ? "" : ` with code ${exit.code}`}`)),
+      (exit) =>
+        this.processEnded(new Error(`line RPC process exited${exit.code === null ? "" : ` with code ${exit.code}`}`)),
       (error: unknown) => this.processEnded(error),
     );
   }

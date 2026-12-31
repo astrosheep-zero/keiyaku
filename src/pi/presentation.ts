@@ -14,12 +14,18 @@ type ToolResultLike = Readonly<{
 
 const clean = (s: string) => s.replaceAll(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/gu, " ");
 const singleLine = (s: string) => clean(s).replaceAll(/\s+/gu, " ").trim();
-const firstLine = (value: unknown) => asString(value)?.split("\n").map(singleLine).find(Boolean)?.replace(/^#+\s*/u, "");
+const firstLine = (value: unknown) =>
+  asString(value)
+    ?.split("\n")
+    .map(singleLine)
+    .find(Boolean)
+    ?.replace(/^#+\s*/u, "");
 const asString = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const asStrings = (v: unknown) =>
   Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
 const joinParts = (parts: readonly (string | undefined)[]) => parts.filter(Boolean).join(" \u00b7 ") || undefined;
-const shortList = (items: readonly string[]) => items.length <= 2 ? items.join(", ") : `${items[0]}, +${items.length - 1}`;
+const shortList = (items: readonly string[]) =>
+  items.length <= 2 ? items.join(", ") : `${items[0]}, +${items.length - 1}`;
 
 function targetFromArgs(verb: string, args: Record<string, unknown> | undefined): string | undefined {
   if (args === undefined) return undefined;
@@ -29,18 +35,20 @@ function targetFromArgs(verb: string, args: Record<string, unknown> | undefined)
       const name = asString(args.akumaName);
       return alias && name ? `${alias} (${name})` : (alias ?? name);
     }
-    case "wait": return shortList(asStrings(args.selectors)) || undefined;
+    case "wait":
+      return shortList(asStrings(args.selectors)) || undefined;
     case "debt.add":
       return asString(args.title);
     case "bind": {
       const parent = asString(args.forkOf);
       return parent === undefined ? firstLine(args.terms) : `fork ${parent}`;
     }
-    case "report": return firstLine(args.text);
+    case "report":
+      return firstLine(args.text);
     case "region": {
       if (args.shared === true) return undefined;
       const paths = asStrings(args.paths);
-      return paths.length > 0 ? shortList(paths) : asString(args.selector) ?? asString(args.contract);
+      return paths.length > 0 ? shortList(paths) : (asString(args.selector) ?? asString(args.contract));
     }
     default:
       return asString(args.selector) ?? asString(args.debt) ?? asString(args.contract) ?? asString(args.akuma);
@@ -146,11 +154,13 @@ function paintBoardLine(line: KanshiBoardLine, width: number, theme: Theme, coll
     if (width <= indent.length + 6) return wrapTextWithAnsi(first + body, width);
     return wrapTextWithAnsi(body, width - indent.length).map((part, index) => (index === 0 ? first : indent) + part);
   };
-  const paintSpans = (spans: Extract<KanshiBoardLine, { kind: "row" }>["spans"]) => spans
-    .map(({ text, tone }) => tone === undefined ? text : theme.fg(tone === "normal" ? "text" : tone, text))
-    .join("");
+  const paintSpans = (spans: Extract<KanshiBoardLine, { kind: "row" }>["spans"]) =>
+    spans
+      .map(({ text, tone }) => (tone === undefined ? text : theme.fg(tone === "normal" ? "text" : tone, text)))
+      .join("");
   switch (line.kind) {
-    case "blank": return [""];
+    case "blank":
+      return [""];
     case "section": {
       const { label, tail, state } = line;
       if (state !== "ok") return wrap(theme.fg(state === "absent" ? "muted" : "error", label + tail));
@@ -158,10 +168,13 @@ function paintBoardLine(line: KanshiBoardLine, width: number, theme: Theme, coll
       const ruleRoom = Math.min(width, 72) - label.length - tail.length - 2;
       return ruleRoom < 4 ? wrap(head) : [`${head}  ${theme.fg("muted", "\u2500".repeat(ruleRoom))}`];
     }
-    case "row": return wrap(paintSpans(line.spans), BOARD_ROW_INDENT, boardRowPrefix(theme.fg(line.markTone, line.mark)));
-    case "continuation": return wrap(paintSpans(line.spans), BOARD_ROW_INDENT + " ".repeat(line.extraIndent));
+    case "row":
+      return wrap(paintSpans(line.spans), BOARD_ROW_INDENT, boardRowPrefix(theme.fg(line.markTone, line.mark)));
+    case "continuation":
+      return wrap(paintSpans(line.spans), BOARD_ROW_INDENT + " ".repeat(line.extraIndent));
     case "diagnostic":
-    case "muted": return wrap(theme.fg(line.kind === "diagnostic" ? "error" : "muted", line.text), " ".repeat(line.indent));
+    case "muted":
+      return wrap(theme.fg(line.kind === "diagnostic" ? "error" : "muted", line.text), " ".repeat(line.indent));
   }
 }
 
@@ -177,9 +190,10 @@ export function renderKanshiBoard(
   { owner, collapsed = false }: Readonly<{ owner?: string | undefined; collapsed?: boolean }> = {},
 ): string[] {
   width = Math.max(1, width);
-  const lines: readonly KanshiBoardLine[] = "error" in board
-    ? [{ kind: "diagnostic", indent: 0, text: clean(board.error) }]
-    : projectKanshiBoard(board, { columns: width, color: false, owner });
+  const lines: readonly KanshiBoardLine[] =
+    "error" in board
+      ? [{ kind: "diagnostic", indent: 0, text: clean(board.error) }]
+      : projectKanshiBoard(board, { columns: width, color: false, owner });
   const paint = (line: KanshiBoardLine) => paintBoardLine(line, width, theme, collapsed);
   if (!collapsed) return lines.flatMap(paint);
   const content = lines.filter((line) => line.kind !== "blank");
@@ -213,19 +227,25 @@ export function renderKeiyakuResult(
   theme: Theme,
 ): Component {
   const native = verb === "kanshi" && !result.isError ? kanshiDetails(result.details) : undefined;
-  const text = native === undefined ? (result.content ?? [])
-    .flatMap((block) => (block.type === "text" && block.text !== undefined ? [block.text] : []))
-    .join("\n") : "";
+  const text =
+    native === undefined
+      ? (result.content ?? [])
+          .flatMap((block) => (block.type === "text" && block.text !== undefined ? [block.text] : []))
+          .join("\n")
+      : "";
   const lines = clean(text.replaceAll("\r\n", "\n")).split("\n");
   const tone = result.isError ? "error" : "toolOutput";
   return {
     invalidate() {},
     render(width) {
       if (options.isPartial) return [theme.fg("muted", truncateToWidth(`${verb} running...`, width))];
-      if (native !== undefined) return renderKanshiBoard(native.board, width, theme, { owner: native.owner, collapsed: !options.expanded });
+      if (native !== undefined)
+        return renderKanshiBoard(native.board, width, theme, { owner: native.owner, collapsed: !options.expanded });
       if (options.expanded || verb === "kanshi") {
         const wrapped = lines.flatMap((line) => wrapTextWithAnsi(line, width).map((row) => theme.fg(tone, row)));
-        return options.expanded ? wrapped : withExpansionHint(wrapped.slice(0, PREVIEW_ROWS), wrapped.length > PREVIEW_ROWS, width, theme);
+        return options.expanded
+          ? wrapped
+          : withExpansionHint(wrapped.slice(0, PREVIEW_ROWS), wrapped.length > PREVIEW_ROWS, width, theme);
       }
       const content = lines.filter((line) => line.trim());
       const preview = content.slice(0, PREVIEW_ROWS);

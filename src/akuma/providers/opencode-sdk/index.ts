@@ -16,7 +16,6 @@ import { providerTurn } from "../turn.js";
 import { createEventState, diagnostic, mapEvent } from "./events.js";
 import { NativeOpencodeRuntime, type RuntimeOpener } from "./session.js";
 
-
 function sessionId(value: ResumeCoordinate): string {
   if (!("sessionId" in value) || value.sessionId === undefined) throw new Error("OpenCode resume requires sessionId");
   return value.sessionId;

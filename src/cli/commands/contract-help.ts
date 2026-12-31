@@ -1,10 +1,11 @@
 import { renderLeafHelp } from "../usage.js";
 import type { LeafSpec } from "../scan.js";
 
-export type ContractCommandSpec = LeafSpec & Readonly<{
-  positional: "none" | "optional";
-  stdin: "none" | "optional";
-}>;
+export type ContractCommandSpec = LeafSpec &
+  Readonly<{
+    positional: "none" | "optional";
+    stdin: "none" | "optional";
+  }>;
 
 export const CONTRACT_COMMAND_SPECS = {
   bind: {

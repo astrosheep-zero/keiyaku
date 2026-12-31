@@ -62,12 +62,16 @@ const refineTool: AcpToolRefinement = (update, previous, finished) => {
   if (!call && !(finished && previous?.call)) return undefined;
   if (!finished) return { name, call };
   const command = name === "run_command" ? object(update.rawOutput) : undefined;
-  return { name, call, result: toolResult(
-    update.status === "completed" ? "ok" : "error",
-    stringValue(command?.output) ?? acpToolOutput(update),
-    undefined,
-    command?.exit_code,
-  ) };
+  return {
+    name,
+    call,
+    result: toolResult(
+      update.status === "completed" ? "ok" : "error",
+      stringValue(command?.output) ?? acpToolOutput(update),
+      undefined,
+      command?.exit_code,
+    ),
+  };
 };
 
 export function emitAntigravityUpdate(update: SessionUpdate, state: AcpEventState, emit: Emit): void {
@@ -76,8 +80,11 @@ export function emitAntigravityUpdate(update: SessionUpdate, state: AcpEventStat
     if (model !== undefined) emit(modelEvent(model));
     return;
   }
-  if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-    relayed.test(update.toolCallId)) return;
+  if (
+    (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+    relayed.test(update.toolCallId)
+  )
+    return;
   emitAcpUpdate(update, state, emit, refineTool);
 }
 

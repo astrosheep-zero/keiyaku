@@ -332,13 +332,17 @@ export function parseAkumaCommand(action: AkumaAction, args: readonly LeafToken[
   const fail = (message: string): never => {
     throw new CliUsageError(message, commandGuide(action, spec.usage));
   };
-  const { flags, positionals, stdin } = scanArgs(args, {
-    subject: action,
-    flags: spec.flags,
-    ...(spec.stdin ? { stdin: "prompt" } : {}),
-    stdinRefusal: `stdin marker '-' is not valid for ${action}`,
-    refused: { "-d": `option -d is not valid for ${action}` },
-  }, fail);
+  const { flags, positionals, stdin } = scanArgs(
+    args,
+    {
+      subject: action,
+      flags: spec.flags,
+      ...(spec.stdin ? { stdin: "prompt" } : {}),
+      stdinRefusal: `stdin marker '-' is not valid for ${action}`,
+      refused: { "-d": `option -d is not valid for ${action}` },
+    },
+    fail,
+  );
   const output = flags.json === true ? ("json" as const) : ("text" as const);
   if (action === "report") return parseReport(positionals, stdin !== undefined, output, fail);
   if (action === "spawn" || action === "tell" || action === "fork") {
@@ -348,9 +352,12 @@ export function parseAkumaCommand(action: AkumaAction, args: readonly LeafToken[
     return parseTell(flags, parsed.subject, parsed.prompt!, output);
   }
   if (action === "history") return parseHistory(positionals, flags, output, fail);
-  if (positionals.length === 0) fail(action === "wait"
-    ? "wait requires at least one Contract or Akuma selector"
-    : `${action} requires an Akuma selector`);
+  if (positionals.length === 0)
+    fail(
+      action === "wait"
+        ? "wait requires at least one Contract or Akuma selector"
+        : `${action} requires an Akuma selector`,
+    );
   if (action === "wait") return parseWait(positionals, flags, output, fail);
   if (positionals.length > 1) fail(`${action} accepts one Akuma selector`);
   const selector = positionals[0]!;

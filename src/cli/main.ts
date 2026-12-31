@@ -31,9 +31,13 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       const { failureReceipt } = await import("../library/outcome.js");
       writeJson(failureReceipt(error));
     } else {
-      writeStderr(error instanceof CliUsageError
-        ? renderUsageMessage(error.diagnostic, error.guide)
-        : error instanceof Error ? error.message : String(error));
+      writeStderr(
+        error instanceof CliUsageError
+          ? renderUsageMessage(error.diagnostic, error.guide)
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
     }
     return cliExitCode(outcome);
   }

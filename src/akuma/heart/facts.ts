@@ -2,7 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { KeiyakuError } from "../../errors.js";
 import { z } from "zod";
 import { akumaIdSchema, parseAkumaId, type AkumaId } from "../identity.js";
-import { decodeResumeCoordinate, encodeResumeCoordinate, resumeCoordinateSchema, type ResumeCoordinate } from "../coordinate.js";
+import {
+  decodeResumeCoordinate,
+  encodeResumeCoordinate,
+  resumeCoordinateSchema,
+  type ResumeCoordinate,
+} from "../coordinate.js";
 import {
   decodeProviderOptions,
   decodeProviderRecipe,
@@ -57,8 +62,7 @@ export type BodyFact = Readonly<{
   endedAt?: string;
 }>;
 
-export type SessionFact = z.infer<typeof sessionAdmissionSchema> &
-  Readonly<{ sequence: number }>;
+export type SessionFact = z.infer<typeof sessionAdmissionSchema> & Readonly<{ sequence: number }>;
 
 export type ForkPoint = Readonly<{
   historyId: string;
@@ -383,7 +387,9 @@ export function setSoulModel(database: DatabaseSync, model: string | undefined):
   const next: Record<string, unknown> = { ...options };
   if (model === undefined) delete next.model;
   else next.model = model;
-  database.prepare("UPDATE soul SET soul_json = ? WHERE singleton = 1").run(JSON.stringify({ ...stored.raw, options: next }));
+  database
+    .prepare("UPDATE soul SET soul_json = ? WHERE singleton = 1")
+    .run(JSON.stringify({ ...stored.raw, options: next }));
   return true;
 }
 
@@ -436,10 +442,15 @@ export function decodeSessionRow(row: SessionRow): SessionFact {
 }
 
 export function insertSessionFact(database: DatabaseSync, input: Omit<SessionFact, "sequence">): number {
-  const result = database.prepare(
-    "INSERT INTO sessions(provider, coordinate_json, cwd, options_json, admitted_at) VALUES (?, ?, ?, ?, ?)",
-  ).run(input.provider, encodeSessionCoordinate(input.coordinate), input.cwd,
-    JSON.stringify(withoutModel(input.options)), input.admittedAt);
+  const result = database
+    .prepare("INSERT INTO sessions(provider, coordinate_json, cwd, options_json, admitted_at) VALUES (?, ?, ?, ?, ?)")
+    .run(
+      input.provider,
+      encodeSessionCoordinate(input.coordinate),
+      input.cwd,
+      JSON.stringify(withoutModel(input.options)),
+      input.admittedAt,
+    );
   return Number(result.lastInsertRowid);
 }
 

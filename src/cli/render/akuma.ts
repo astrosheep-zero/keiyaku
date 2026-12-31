@@ -6,7 +6,17 @@ import { approvalLines } from "../../akuma/timeline-text.js";
 import { surveillanceSummary } from "../../library/model-tools.js";
 import { actionReceipt, killResultText, turnClocks, warningLines } from "./akuma-activity.js";
 import { akumaMark } from "./marks.js";
-import { agoText, BOARD_ROW_INDENT, boardRowPrefix, plainCatalogue, exactIndentedLines, safeText, type KanshiBoardLine, type KanshiSpan, type TextRenderContext } from "./terminal.js";
+import {
+  agoText,
+  BOARD_ROW_INDENT,
+  boardRowPrefix,
+  plainCatalogue,
+  exactIndentedLines,
+  safeText,
+  type KanshiBoardLine,
+  type KanshiSpan,
+  type TextRenderContext,
+} from "./terminal.js";
 
 type SpawnPresentation = Readonly<{ showCwd?: boolean }>;
 export function renderCallText(result: SpawnResult, input: SpawnPresentation = {}, diagnostic?: string): string {
@@ -132,16 +142,17 @@ function worldAkumaFacts(row: AkumaKanshiRow, open: ReturnType<typeof openWork>,
   const facts: KanshiSpan[] = [];
   if (open !== undefined) {
     facts.push({ text: `turn/${open.turn.sequence}`, tone: "muted" });
-    facts.push(...turnClocks(open.turnTiming, observedAt, "board").map((text) => ({ text, tone: "muted" } as const)));
+    facts.push(...turnClocks(open.turnTiming, observedAt, "board").map((text) => ({ text, tone: "muted" }) as const));
   } else {
     facts.push({ text: row.life, tone: lifeFactTone(row.life) });
     if (row.life !== "running")
-      facts.push(...lifeAges(row, observedAt).map((text) => ({ text, tone: "muted" } as const)));
+      facts.push(...lifeAges(row, observedAt).map((text) => ({ text, tone: "muted" }) as const));
     const outcome = row.work?.kind === "idle" ? row.work.outcome : undefined;
-    if (outcome !== undefined) facts.push({
-      text: `${outcome.verdict} ${safeText(outcome.historyId)}`,
-      tone: outcome.verdict === "failed" ? "error" : "muted",
-    });
+    if (outcome !== undefined)
+      facts.push({
+        text: `${outcome.verdict} ${safeText(outcome.historyId)}`,
+        tone: outcome.verdict === "failed" ? "error" : "muted",
+      });
   }
   const pending = worldPendingCount(row, open);
   if (pending > 0) facts.push({ text: `${pending} pending`, tone: "warning" });
@@ -157,16 +168,20 @@ export function worldAkumaRowLines(
   const open = openWork(row);
   const facts = worldAkumaFacts(row, open, observedAt);
   const markTone = row.life === "running" ? "success" : row.life === "stillborn" ? "error" : lifeFactTone(row.life);
-  const parent = row.parentAkumaId === undefined ? undefined : row.parentAlias ?? row.parentAkumaId;
+  const parent = row.parentAkumaId === undefined ? undefined : (row.parentAlias ?? row.parentAkumaId);
   const meta = akumaMeta(row, owner, parent);
   const indent = BOARD_ROW_INDENT.length;
   return [
     {
-      kind: "row", mark: akumaMark(row.life), markTone,
+      kind: "row",
+      mark: akumaMark(row.life),
+      markTone,
       spans: [
         { text: safeText(alias ?? row.id), tone: "normal" },
         { text: "  " },
-        ...facts.flatMap((fact, index): KanshiSpan[] => index === 0 ? [fact] : [{ text: " \u00b7 ", tone: "muted" }, fact]),
+        ...facts.flatMap((fact, index): KanshiSpan[] =>
+          index === 0 ? [fact] : [{ text: " \u00b7 ", tone: "muted" }, fact],
+        ),
       ],
     },
     ...worldWorkLines(row, open),
@@ -211,6 +226,11 @@ export function renderAkumaBoard(
   observedAt: string,
   context: TextRenderContext & Readonly<{ caller?: string }>,
 ): readonly string[] {
-  return plainCatalogue("AKUMA", "akuma", section.rows ?? [],
-    (row) => standaloneAkumaRowLines(row, observedAt, context), { diagnostics: warningLines(section.warnings), more: section.more });
+  return plainCatalogue(
+    "AKUMA",
+    "akuma",
+    section.rows ?? [],
+    (row) => standaloneAkumaRowLines(row, observedAt, context),
+    { diagnostics: warningLines(section.warnings), more: section.more },
+  );
 }

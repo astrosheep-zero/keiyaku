@@ -42,15 +42,18 @@ export function spawnStdioProcess(
   child.stderr.on("data", (chunk: string) => {
     stderr = `${stderr}${chunk}`.slice(-4_000);
   });
-  const lifecycle = createProcessLifecycle(async (force) => {
-    try {
-      await terminateOwnedProcess(child, force);
-      // Give ready pipe reads their turn before retiring streams that did not reach EOF.
-      await nextTurn();
-    } finally {
-      await Promise.all([child.stdin, child.stdout, child.stderr].map(retireStream));
-    }
-  }, () => child.unref());
+  const lifecycle = createProcessLifecycle(
+    async (force) => {
+      try {
+        await terminateOwnedProcess(child, force);
+        // Give ready pipe reads their turn before retiring streams that did not reach EOF.
+        await nextTurn();
+      } finally {
+        await Promise.all([child.stdin, child.stdout, child.stderr].map(retireStream));
+      }
+    },
+    () => child.unref(),
+  );
   let failExit!: (error: unknown) => void;
   const exited = new Promise<StdioProcessExit>((resolve, reject) => {
     failExit = reject;

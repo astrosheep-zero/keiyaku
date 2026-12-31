@@ -172,7 +172,7 @@ async function prepareBodyExecution(
   if ((await leash.completeInterruptBarrier(launch.paths)).kind === "unavailable") return null;
   if (launch.seed === undefined && !(await readHasPendingTell(launch.paths))) return null;
   runtime.signal?.throwIfAborted();
-  const selected = adapter ?? await resolveProviderExecution(soul.provider);
+  const selected = adapter ?? (await resolveProviderExecution(soul.provider));
   runtime.signal?.throwIfAborted();
   return { ...birth, adapter: selected };
 }
@@ -424,7 +424,9 @@ export async function driveAkumaBody(
     let finished: BodyEndObservation | null;
     try {
       finished = await finishBody(launch.paths, bodySequence, supervisor, failedTurns, {
-        now: runtime.now, controlled, emitTurnOutcome,
+        now: runtime.now,
+        controlled,
+        emitTurnOutcome,
       });
     } finally {
       leash.release();
@@ -457,7 +459,9 @@ export function evidencedTellWake(observed: TellActionEvidence): WakeEvidence | 
     case "hung":
       return { wake: { kind: "confirmation-stopped", reason: "hung", diagnostic: observed.diagnostic } };
     case "untidy":
-      return { wake: { kind: "confirmation-stopped", reason: "untidy", diagnostic: "Interrupt predecessor custody changed" } };
+      return {
+        wake: { kind: "confirmation-stopped", reason: "untidy", diagnostic: "Interrupt predecessor custody changed" },
+      };
   }
 }
 

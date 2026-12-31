@@ -201,7 +201,12 @@ export type WaitStatusObservation = WaitFacts & Readonly<{ id: AkumaId; life: Ak
 
 async function projectStatus(
   world: string,
-  { latestBody: body, lastActivityAt, surveillants, soul }: Pick<HeartSnapshot, "latestBody"> & {
+  {
+    latestBody: body,
+    lastActivityAt,
+    surveillants,
+    soul,
+  }: Pick<HeartSnapshot, "latestBody"> & {
     lastActivityAt: string | null;
     surveillants?: SurveillanceAudience;
     soul: Soul;
@@ -310,17 +315,28 @@ export async function bornStatus(paths: AkumaPaths, expected: AkumaId): Promise<
   const world = worldRootForAkumaPaths(paths);
   const { snapshot, soul, currentLife } = await bornObservation(paths, expected, () => readStatusSnapshot(paths));
   return await projectStatus(
-    world, { ...snapshot, soul }, currentLife, snapshot.timeline.map(projectFact), snapshot.turnTiming,
+    world,
+    { ...snapshot, soul },
+    currentLife,
+    snapshot.timeline.map(projectFact),
+    snapshot.turnTiming,
   );
 }
 
 function rosterWork(
-  { snapshot, currentLife }: Readonly<{ snapshot: Pick<HeartSnapshot, "latestBody">; currentLife: AkumaStatus["life"] }>,
+  {
+    snapshot,
+    currentLife,
+  }: Readonly<{ snapshot: Pick<HeartSnapshot, "latestBody">; currentLife: AkumaStatus["life"] }>,
   work: NonNullable<Awaited<ReturnType<typeof readRosterSnapshot>>["work"]>,
 ): NonNullable<AkumaBoardRow["work"]> {
   if (work.kind === "unavailable") return work;
   try {
-    return projectCurrentWork(work.timeline.map(projectFact), drivingBody(snapshot.latestBody, currentLife), work.turnTiming);
+    return projectCurrentWork(
+      work.timeline.map(projectFact),
+      drivingBody(snapshot.latestBody, currentLife),
+      work.turnTiming,
+    );
   } catch (cause) {
     return { kind: "unavailable", cause };
   }

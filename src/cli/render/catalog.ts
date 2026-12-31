@@ -1,7 +1,15 @@
 import type { AkumaNameCatalog } from "../../index.js";
 import type { ContractCatalogue, ContractSummary } from "../../protocol/read/status.js";
 import { lifecycleWord } from "./contract-observation.js";
-import { BOARD_ROW_INDENT, boardRowPrefix, emptyCatalogue, omissionText, plainCatalogue, safeText, skippedText } from "./terminal.js";
+import {
+  BOARD_ROW_INDENT,
+  boardRowPrefix,
+  emptyCatalogue,
+  omissionText,
+  plainCatalogue,
+  safeText,
+  skippedText,
+} from "./terminal.js";
 
 function contractRowLines(row: ContractSummary): readonly string[] {
   const active = row.phase === "bound";
@@ -16,7 +24,10 @@ function contractRowLines(row: ContractSummary): readonly string[] {
 
 export function renderContractCatalogue(list: ContractCatalogue): string {
   const skipped = list.skipped === undefined ? [] : [`  ${skippedText(list.skipped, "journal")}`];
-  return plainCatalogue("CONTRACTS", "contracts", list.rows ?? [], contractRowLines, { diagnostics: skipped, more: list.more }).join("\n");
+  return plainCatalogue("CONTRACTS", "contracts", list.rows ?? [], contractRowLines, {
+    diagnostics: skipped,
+    more: list.more,
+  }).join("\n");
 }
 
 export function renderAkumaNameCatalogue(list: AkumaNameCatalog): string {

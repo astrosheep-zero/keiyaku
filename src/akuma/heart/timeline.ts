@@ -23,13 +23,7 @@ import {
 } from "./facts.js";
 import { createHeartReader, tryLeash } from "./storage.js";
 
-export type TimelineFact =
-  | TurnStartFact
-  | ReportFact
-  | ActivityFact
-  | TellFact
-  | TurnEndFact
-  | SurveillanceFact;
+export type TimelineFact = TurnStartFact | ReportFact | ActivityFact | TellFact | TurnEndFact | SurveillanceFact;
 export type ActivityFactSlice = Readonly<{
   rows: readonly TimelineFact[];
   lowestRetained: number | null;
@@ -170,7 +164,11 @@ type TellRow = Pick<TellFact, "sequence" | "id" | "body" | "recordedAt" | "state
 
 export const pendingTellSql = `NOT EXISTS (SELECT 1 FROM tell_terminal_receipts WHERE tell_id = tells.id)`;
 
-export function selectTellFacts(database: DatabaseSync, selection: string, ...args: SQLInputValue[]): readonly TellFact[] {
+export function selectTellFacts(
+  database: DatabaseSync,
+  selection: string,
+  ...args: SQLInputValue[]
+): readonly TellFact[] {
   const rows = database
     .prepare(
       `SELECT sequence, id, body, initiator, recorded_at AS recordedAt,
@@ -233,9 +231,9 @@ function readTimelineBatch(database: DatabaseSync, rows: readonly TimelineRow[])
   const selected = "SELECT value FROM json_each(?)";
   const facts = new Map<number, TimelineFact>();
   if (groups.has("turn-start") || groups.has("turn-end")) {
-    const turns = database.prepare(
-      `SELECT ${turnColumns} FROM turns WHERE sequence IN (${selected}) OR end_sequence IN (${selected})`,
-    ).all(keys("turn-start"), keys("turn-end")) as unknown as TurnRow[];
+    const turns = database
+      .prepare(`SELECT ${turnColumns} FROM turns WHERE sequence IN (${selected}) OR end_sequence IN (${selected})`)
+      .all(keys("turn-start"), keys("turn-end")) as unknown as TurnRow[];
     for (const row of turns) {
       const { end, ...start } = decodeTurnRow(row);
       facts.set(start.sequence, start);
@@ -243,15 +241,15 @@ function readTimelineBatch(database: DatabaseSync, rows: readonly TimelineRow[])
     }
   }
   if (groups.has("activity")) {
-    const activity = database.prepare(
-      `SELECT sequence, turn_sequence, event_json, at FROM activity WHERE sequence IN (${selected})`,
-    ).all(keys("activity")) as unknown as ActivityRow[];
+    const activity = database
+      .prepare(`SELECT sequence, turn_sequence, event_json, at FROM activity WHERE sequence IN (${selected})`)
+      .all(keys("activity")) as unknown as ActivityRow[];
     for (const row of activity) facts.set(row.sequence, decodeActivityRow(row));
   }
   if (groups.has("report")) {
-    const reports = database.prepare(
-      `SELECT sequence, body_sequence, turn_sequence, text, at FROM reports WHERE sequence IN (${selected})`,
-    ).all(keys("report")) as unknown as ReportRow[];
+    const reports = database
+      .prepare(`SELECT sequence, body_sequence, turn_sequence, text, at FROM reports WHERE sequence IN (${selected})`)
+      .all(keys("report")) as unknown as ReportRow[];
     for (const row of reports) facts.set(row.sequence, decodeReportRow(row));
   }
   if (groups.has("tell")) {
@@ -263,7 +261,8 @@ function readTimelineBatch(database: DatabaseSync, rows: readonly TimelineRow[])
   }
   return rows.map(({ sequence, kind }) => {
     const fact = facts.get(sequence);
-    if (fact === undefined || fact.kind !== kind) throw new Error(`Akuma timeline references missing ${kind} ${sequence}`);
+    if (fact === undefined || fact.kind !== kind)
+      throw new Error(`Akuma timeline references missing ${kind} ${sequence}`);
     return fact;
   });
 }
@@ -351,7 +350,8 @@ export function exactTimelineFact(
 }
 
 export function activityFactSlice(database: DatabaseSync): ActivityFactSlice {
-  const rows = database.prepare("SELECT sequence, kind FROM timeline WHERE kind <> 'call' ORDER BY sequence")
+  const rows = database
+    .prepare("SELECT sequence, kind FROM timeline WHERE kind <> 'call' ORDER BY sequence")
     .all() as unknown as TimelineRow[];
   return {
     rows: readTimelineBatch(database, rows),

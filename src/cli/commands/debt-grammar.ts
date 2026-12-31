@@ -116,13 +116,19 @@ function parseDebtUpdate(scanned: ScannedDebt, output: "json" | "text", fail: (m
 export function parseDebtCommand(action: DebtAction, args: readonly LeafToken[]): CliRequest {
   const path = `debt ${action}`;
   const spec = DEBT_COMMAND_SPECS[action];
-  const fail = (message: string): never => { throw new CliUsageError(message, commandGuide(path, spec.usage)); };
-  const scanned = scanArgs<DebtStdin>(args, {
-    subject: path,
-    flags: spec.flags,
-    ...(spec.stdin === undefined ? {} : { stdin: spec.stdin, stdinValue: "body" }),
-    stdinRefusal: "stdin marker '-' is not valid here",
-  }, fail);
+  const fail = (message: string): never => {
+    throw new CliUsageError(message, commandGuide(path, spec.usage));
+  };
+  const scanned = scanArgs<DebtStdin>(
+    args,
+    {
+      subject: path,
+      flags: spec.flags,
+      ...(spec.stdin === undefined ? {} : { stdin: spec.stdin, stdinValue: "body" }),
+      stdinRefusal: "stdin marker '-' is not valid here",
+    },
+    fail,
+  );
   const { flags, positionals, stdin } = scanned;
   const output = flags.json === true ? "json" : "text";
   if (action === "doctor") {

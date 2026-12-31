@@ -11,7 +11,14 @@ import {
   type VerbOutput,
 } from "../../library/keiyaku-verbs.js";
 import { KeiyakuError, failureReceipt, type FailureReceipt } from "../../library/outcome.js";
-import { akumaWaitMemberText, historyText, killResultText, snapshotText, tellText, waitStateMark } from "./akuma-activity.js";
+import {
+  akumaWaitMemberText,
+  historyText,
+  killResultText,
+  snapshotText,
+  tellText,
+  waitStateMark,
+} from "./akuma-activity.js";
 import { renderAkumaBoard, renderCallText, renderForkText, renderKillText } from "./akuma.js";
 import { renderAkumaNameCatalogue, renderContractCatalogue } from "./catalog.js";
 import { renderContractResult, type ContractResultName } from "./contract.js";
@@ -25,10 +32,15 @@ import { renderSettingsText } from "./settings.js";
 import { exactIndentedLines, formatNextCall, kindWords, safeText, type TextRenderContext } from "./terminal.js";
 import { renderWhoami } from "./whoami.js";
 
-type RenderVerbContext = TextRenderContext & Readonly<{ disposition?: VerbDisposition; failure?: FailureReceipt | undefined }>;
+type RenderVerbContext = TextRenderContext &
+  Readonly<{ disposition?: VerbDisposition; failure?: FailureReceipt | undefined }>;
 
-export function invocationAudience(name: VerbName, { environment, identity }: Pick<KeiyakuFor, "environment" | "identity">) {
-  const owner = name === "ls" || name === "kanshi" || name === "status" ? deliveryOwner(environment, identity?.owner) : undefined;
+export function invocationAudience(
+  name: VerbName,
+  { environment, identity }: Pick<KeiyakuFor, "environment" | "identity">,
+) {
+  const owner =
+    name === "ls" || name === "kanshi" || name === "status" ? deliveryOwner(environment, identity?.owner) : undefined;
   return { owner, actor: environment.KEIYAKU_ACTOR_ID };
 }
 
@@ -172,14 +184,18 @@ function spawnPresentation(input: VerbInput<"spawn">) {
 }
 
 function renderNukeText(result: VerbOutput<"nuke">, { confirm }: VerbInput<"nuke"> = {}): string {
-  if (result.kind === "refused") return renderStructuredRefusal("nuke",
-    confirm === undefined ? "confirmation required" : "confirmation mismatch",
-    nukeConfirmationFacts(result.world, confirm));
+  if (result.kind === "refused")
+    return renderStructuredRefusal(
+      "nuke",
+      confirm === undefined ? "confirmation required" : "confirmation mismatch",
+      nukeConfirmationFacts(result.world, confirm),
+    );
   const verdict = result.kind === "reset" ? "\u2713 nuke" : result.retryable ? "? nuke retry" : "! nuke failed";
   return [
     confirm === undefined ? verdict : `${verdict}  ${confirm}`,
     ...(["refs", "worktrees", "debts", "akumas"] as const).flatMap((key) =>
-      result[key] === undefined ? [] : [`  ${key} removed  ${result[key]}`]),
+      result[key] === undefined ? [] : [`  ${key} removed  ${result[key]}`],
+    ),
     ...(result.kind === "failed" ? result.errors.map((error) => `  error  ${error}`) : []),
     ...(result.warnings ?? []).map((warning) => `  warning  ${warning}`),
   ].join("\n");

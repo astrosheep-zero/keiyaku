@@ -43,9 +43,10 @@ export type AkumaRosterRow =
       life: "unborn" | "stillborn";
       diagnostic?: string;
     }>;
-export type AkumaBoardRow = AkumaRosterRow & Readonly<{
-  work?: CurrentWork | Readonly<{ kind: "unavailable"; cause: unknown }>;
-}>;
+export type AkumaBoardRow = AkumaRosterRow &
+  Readonly<{
+    work?: CurrentWork | Readonly<{ kind: "unavailable"; cause: unknown }>;
+  }>;
 export type AkumaRosterPage<Row extends AkumaRosterRow = AkumaRosterRow> = Readonly<{
   observedAt: string;
   rows?: readonly Row[];
