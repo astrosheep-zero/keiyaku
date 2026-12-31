@@ -650,7 +650,7 @@ export async function requestStop(
   signal?: AbortSignal,
   owner?: string,
 ): Promise<
-  | Readonly<{ kind: "requested"; body: BodyFact }>
+  | Readonly<{ kind: "requested"; body: BodyFact; newlyRequested: boolean }>
   | Readonly<{ kind: "witnessed"; body: BodyFact }>
   | Readonly<{ kind: "already-killed" | "already-stopped" | "hung" | "unavailable"; body: BodyFact | null }>
 > {
@@ -674,7 +674,7 @@ export async function requestStop(
         const existing = stopFact(heart);
         if (existing === null) insertStopControl(heart, body.sequence, at, owner);
         else if (existing.bodySequence !== body.sequence) throw new Error("Akuma stop target is not the latest Body");
-        return { kind: "requested", body };
+        return { kind: "requested", body, newlyRequested: existing === null };
       },
       signal,
     );

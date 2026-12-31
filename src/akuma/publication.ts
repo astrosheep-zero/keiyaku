@@ -1,3 +1,4 @@
+import { attemptAttributionWrite, recordAction, type ExecutionAttribution } from "../attribution/index.js";
 import { decodeAkumaCaller, type AkumaCaller } from "./caller.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { HeldAkumaLeash, initializeHeart, readHeart, readSoul, type Soul } from "./heart/index.js";
@@ -199,6 +200,8 @@ type PreparedCallInput = Readonly<{
   akumaName: string;
   cwd: string;
   caller?: AkumaCaller;
+  execution?: ExecutionAttribution;
+  reportDiagnostic?: (message: string) => void;
   initialTell?: CallInitialTell;
   signal?: AbortSignal;
   world: WorldRoot;
@@ -256,14 +259,24 @@ export async function publishPreparedCall(prepared: PreparedCall): Promise<Prepa
           akumaName,
           cwd: input.cwd,
           origin: { kind: "direct" },
-          ...(caller === undefined ? {} : { caller }),
         },
+        ...(caller === undefined ? {} : { birthCaller: caller }),
       }),
     input.signal,
     true,
   );
-  if (birth.failureStage !== undefined || input.initialTell === undefined) return birth;
   const { child } = birth;
+  await attemptAttributionWrite(
+    () =>
+      recordAction(input.world, {
+        entityId: child.id,
+        action: "spawn",
+        ...(caller === undefined ? {} : { caller }),
+        ...input.execution,
+      }),
+    input.reportDiagnostic,
+  );
+  if (birth.failureStage !== undefined || input.initialTell === undefined) return birth;
   let told: TellResult | undefined;
   try {
     const admitted = await input.admitInitialTell({

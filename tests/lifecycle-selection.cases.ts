@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Akumas, Keis, Keiyaku, Repo, World } from "../src/index.js";
 import { HeldAkumaLeash } from "../src/akuma/heart/index.js";
+import { recordAction } from "../src/attribution/index.js";
 import { allocatedHeart, bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { withGitShim } from "./support/git.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
@@ -57,6 +58,9 @@ test("Akuma lifecycle selection filters before the bound and intersects caller d
   const leash = (await HeldAkumaLeash.try(untidy.paths))!;
   await leash.birth(untidy.paths, {
     ...asleep.soul, id: untidy.id, createdAt: "2026-08-09T00:00:00.000Z",
+  });
+  await recordAction(root, {
+    entityId: untidy.id, action: "spawn", at: "2026-08-09T00:00:00.000Z",
     caller: { kind: "akuma", world: root, akumaId: asleep.id },
   });
   await leash.recordBody(untidy.paths, { leashTakenAt: "2026-08-09T00:00:00.000Z" });

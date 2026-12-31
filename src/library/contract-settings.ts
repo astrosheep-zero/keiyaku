@@ -1,17 +1,18 @@
 /** @architectureCompositionRoot */
 import { isKeiyakuError } from "../errors.js";
-import { gate, gateWord, type Gate } from "../core/facts/types.js";
+import { gate, gateWord, type Gate, type JournalEntry } from "../core/facts/types.js";
 import { EMPTY_WORKTREE_HOOKS, worktreeHooksFrom, type WorktreeHooks } from "../git/hooks.js";
 import type { VerificationMode } from "../protocol/verify.js";
 export type { VerificationMode };
 import { type Settings, settingsError, settingsNamespaceFailure } from "../settings.js";
 import type { KeisOptions } from "./contract-types.js";
 import { requireInput } from "./input.js";
-import { KeiyakuError } from "./outcome.js";
+import { KeiyakuError, type ContractVerb } from "./outcome.js";
 
 /** The one immutable Contract-local composition captured at construction. */
 export type LocalContractCompositionCapture = Readonly<{
   settings?: Settings;
+  onAdmittedFacts?: (operation: ContractVerb, facts: readonly JournalEntry[]) => Promise<void>;
 }>;
 
 /** One scoped Settings lookup: its native failure stays the cause of caller-invalid input. */

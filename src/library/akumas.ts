@@ -7,6 +7,7 @@ import {
 } from "../akuma/akuma-instance.js";
 import { listAkumaNameDefinitions, type AkumaNameCatalog, type AkumaNameCatalogInput } from "../akuma/archetype.js";
 import type { AkumaCaller } from "../akuma/caller.js";
+import { readOrigins, type ExecutionAttribution } from "../attribution/index.js";
 import type { AkumaBoardActivity, AkumaRosterInput, AkumaRosterRow } from "../akuma/akuma.js";
 import {
   observeAkumaBoard,
@@ -262,13 +263,28 @@ export function dispatchWarnings(dispatches: DispatchSection): readonly string[]
     `akuma association partial: ${count} bad Dispatch slot${count === 1 ? "" : "s"}; unmatched links unknown · ${diagnostic}`,
   ];
 }
-function projectRosterRow(row: AkumaRosterRow): AkumaKanshiRow {
+function projectRosterRow(row: AkumaRosterRow, caller?: AkumaCaller): AkumaKanshiRow {
   if (row.kind === "unborn") {
     const { kind: _kind, diagnostic, ...summary } = row;
     return { ...summary, ...(diagnostic === undefined ? {} : { warnings: [diagnostic] }) };
   }
-  const { kind: _kind, caller, ...facts } = row;
+  const { kind: _kind, ...facts } = row;
   return { ...facts, ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}) };
+}
+
+async function projectRoster(world: WorldRoot, rows: readonly AkumaRosterRow[]) {
+  try {
+    const origins = await readOrigins(
+      world,
+      rows.filter(({ kind }) => kind === "born").map(({ id }) => id),
+    );
+    return { rows: rows.map((row) => projectRosterRow(row, origins.get(row.id)?.caller)) };
+  } catch (error) {
+    return {
+      rows: rows.map((row) => projectRosterRow(row)),
+      warnings: [`attribution unavailable: ${diagnostic(error)}`],
+    };
+  }
 }
 
 async function thinAkumaRowsAt(
@@ -279,8 +295,13 @@ async function thinAkumaRowsAt(
   selection?: LifecycleSelection,
 ): Promise<AkumaList> {
   const { rows: source, ...extent } = await observeAkumaRoster(world, limit, name, caller, selection);
-  const rows = (source ?? []).map(projectRosterRow);
-  return { ...extent, kind: "akuma-catalogue", ...(rows.length === 0 ? {} : { rows }) };
+  const { rows, warnings } = await projectRoster(world, source ?? []);
+  return {
+    ...extent,
+    kind: "akuma-catalogue",
+    ...(rows.length === 0 ? {} : { rows }),
+    ...(warnings === undefined ? {} : { warnings }),
+  };
 }
 
 /** Kanshi observes bounded active rows with full visible work snapshots, exact total, and active/faulted index. */
@@ -289,7 +310,7 @@ export async function akumaRowsAt(
   limit: number,
 ): Promise<Readonly<{ board: AkumaKanshiWorld; active: ReadonlyMap<AkumaId, AkumaBoardActivity> }>> {
   const { observedAt: _observedAt, rows: source, total, skipped, more, active } = await observeAkumaBoard(world, limit);
-  const visible = (source ?? []).map(projectRosterRow);
+  const { rows: visible, warnings } = await projectRoster(world, source ?? []);
   const activeIndex = new Map(active);
   const rows = await boundedMap(visible, async (row): Promise<AkumaKanshiRow> => {
     if (row.life === "unborn" || row.life === "stillborn") return row;
@@ -314,6 +335,7 @@ export async function akumaRowsAt(
       ...(rows.length === 0 ? {} : { rows }),
       ...(total === undefined ? {} : { total }),
       ...(skipped === undefined ? {} : { skipped }),
+      ...(warnings === undefined ? {} : { warnings }),
       ...(more === true ? { more: true } : {}),
     },
     active: activeIndex,
@@ -353,10 +375,25 @@ export function joinedAkumas<T extends AkumaKanshiWorld>(
 }
 
 /** Internal composition: one birth from coordinates the invoking facet already proved. */
-export async function spawnAkumaAt(input: SpawnInput, proved: SpawnCoordinates): Promise<SpawnResult> {
+export async function spawnAkumaAt(
+  input: SpawnInput,
+  proved: SpawnCoordinates,
+  execution?: ExecutionAttribution,
+): Promise<SpawnResult> {
   const { spawn, reportDiagnostic } = captureAkumaHost();
-  const result = await spawnAkumas(input, spawn, reportDiagnostic, proved);
+  const result = await spawnAkumas(input, spawn, reportDiagnostic, proved, execution);
   await sweepRetention(proved.path, reportDiagnostic);
+  return result;
+}
+
+export async function forkAkumaAt(
+  world: WorldRoot,
+  input: ForkInput,
+  execution?: ExecutionAttribution,
+): Promise<ForkResult> {
+  const { spawn, reportDiagnostic } = captureAkumaHost();
+  const result = await forkAkumas({ ...input, path: world }, spawn, reportDiagnostic, execution);
+  if ("childAkumaId" in result) await sweepRetention(world, reportDiagnostic);
   return result;
 }
 

@@ -1,5 +1,6 @@
 import { KeiyakuError } from "../errors.js";
-import { akumaBirthSchema, akumaCallerKey, decodeAkumaCaller, type AkumaCaller } from "./caller.js";
+import { fleetEntities } from "../attribution/index.js";
+import { akumaBirthSchema, decodeAkumaCaller, type AkumaCaller } from "./caller.js";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
 import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from "../bounded-list.js";
@@ -7,13 +8,12 @@ import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
-import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, probeLeash, readSoul, upgradeHeartIfNeeded } from "./heart/index.js";
+import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, upgradeHeartIfNeeded } from "./heart/index.js";
 import {
   akumaIdFromDirectoryName,
   akumaIdSchema,
   akumaPaths,
   akumaRunRoot,
-  parseAkumaId,
   pathsForAkumaId,
   type AkumaId,
   type AkumaPaths,
@@ -34,7 +34,6 @@ export type AkumaRosterRow =
       lifeAt?: string;
       lastActivityAt?: string;
       pending?: number;
-      caller?: AkumaCaller;
       surveillants?: readonly string[];
       warnings?: readonly string[];
     }>
@@ -190,57 +189,10 @@ export async function reconcileAkumaHearts(world: WorldRoot, signal?: AbortSigna
   };
 }
 
-/**
- * One recognized coordinate's frozen caller edge, observed directly from Soul.
- * Absence is unborn evidence and unreadability is uncertainty, never absence.
- */
-type SoulEdge =
-  | Readonly<{ kind: "born"; caller: AkumaCaller | null }>
-  | Readonly<{ kind: "absent" }>
-  | Readonly<{ kind: "unreadable" }>;
-
-async function observeSoulEdge({ id, paths }: KnownAkuma): Promise<SoulEdge> {
-  try {
-    const soul = await readSoul(paths);
-    if (soul !== null && soul.id !== id) throw new Error("Akuma soul does not match its coordinate");
-    return soul === null ? { kind: "absent" } : { kind: "born", caller: soul.caller ?? null };
-  } catch {
-    return { kind: "unreadable" };
-  }
-}
-
-/**
- * One operation-local direct observation of every recognized caller edge. Soul
- * absence is unborn evidence, unreadability stays uncertainty, and nothing here
- * outlives the answer it serves.
- */
-async function observeCallerEdges(
-  members: readonly KnownAkuma[],
-): Promise<Readonly<{ edges: ReadonlyMap<AkumaId, AkumaCaller | null>; unreadable: number }>> {
-  const observed = await boundedMap(members, observeSoulEdge);
-  const edges = new Map<AkumaId, AkumaCaller | null>();
-  let unreadable = 0;
-  observed.forEach((edge, index) => {
-    const { id } = members[index]!;
-    if (edge.kind === "born") edges.set(id, edge.caller);
-    else if (edge.kind === "unreadable") unreadable += 1;
-  });
-  return { edges, unreadable };
-}
-
-/**
- * Read lifecycle rows for the given candidates in semantic activity order.
- * Every candidate is observed before the public bound applies: no file
- * timestamp proves semantic recency, so nothing is preordered or cut short.
- * `expectBorn` marks candidates whose Soul already proved birth in this
- * operation: an unborn-shaped lifecycle row then means the Heart was reclaimed
- * between those reads, so the row is omitted and leaves the extent uncertain
- * rather than being reported as a birth state.
- */
+/** Read only the selected candidates before ordering and bounding. */
 async function observeRows(
   rows: readonly KnownAkuma[],
   selection: LifecycleSelection | undefined,
-  expectBorn = false,
 ): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number }>> {
   const loaded = await boundedMap(rows, async ({ id, paths }) => {
     try {
@@ -252,7 +204,7 @@ async function observeRows(
   const selected: AkumaRosterRow[] = [];
   let skipped = 0;
   for (const row of loaded) {
-    if (!row || (expectBorn && row.kind === "unborn")) {
+    if (!row) {
       skipped += 1;
       continue;
     }
@@ -303,55 +255,9 @@ export async function countRunningAkuma(path: WorldRoot): Promise<number> {
 export async function countCallerRunningAkuma(path: WorldRoot, caller: AkumaCaller): Promise<number> {
   const known = await knownAkuma(path);
   if (caller.kind === "akuma" && caller.world !== path) return 0;
-  const byId = new Map(known.rows.map((row) => [row.id, row]));
-  const candidates = (
-    await boundedMap(known.rows, async (row) => {
-      try {
-        return (await probeLeash(row.paths)) === "held" ? row : null;
-      } catch {
-        return null;
-      }
-    })
-  ).filter((row): row is KnownAkuma => row !== null);
-  if (candidates.length === 0) return 0;
-  const edges = new Map<AkumaId, AkumaCaller | null>();
-  const rootKey = akumaCallerKey(caller);
-  let frontier = candidates.map(({ id }) => id);
-  const visited = new Set<AkumaId>(frontier);
-  while (frontier.length > 0) {
-    const observed = await boundedMap(frontier, (id) => observeSoulEdge(byId.get(id)!));
-    const next: AkumaId[] = [];
-    observed.forEach((edge, index) => {
-      if (edge.kind !== "born") return;
-      edges.set(frontier[index]!, edge.caller);
-      const parent = edge.caller;
-      if (
-        parent !== null &&
-        akumaCallerKey(parent) !== rootKey &&
-        parent.kind === "akuma" &&
-        parent.world === path &&
-        byId.has(parent.akumaId) &&
-        !visited.has(parent.akumaId)
-      ) {
-        visited.add(parent.akumaId);
-        next.push(parent.akumaId);
-      }
-    });
-    frontier = next;
-  }
-  const members = callerClosure(edges, caller, path);
-  const running = await boundedMap(
-    candidates.filter(({ id }) => members.has(id)),
-    async ({ id, paths }) => {
-      try {
-        return (await isCoordinateRunning(paths, id)) ? 1 : 0;
-      } catch {
-        // Failed life does not erase the already proven Soul edge for descendants.
-        return 0;
-      }
-    },
-  );
-  return running.reduce<number>((count, value) => count + value, 0);
+  const candidates = await fleetCandidates(path, caller, known.rows);
+  const running = await boundedMap(candidates, ({ id, paths }) => isCoordinateRunning(paths, id).catch(() => false));
+  return running.filter(Boolean).length;
 }
 
 export function rosterInput(
@@ -373,78 +279,19 @@ export function rosterInput(
   };
 }
 
-/**
- * The caller closure follows only frozen Soul edges: the exact root coordinate,
- * then Akuma coordinates inside this selected World. Fork origin is not an edge.
- * Known identities deduplicate repeated and cyclic edges.
- */
-function callerClosure(
-  lineage: ReadonlyMap<AkumaId, AkumaCaller | null>,
-  root: AkumaCaller,
-  world: WorldRoot,
-): ReadonlySet<AkumaId> {
-  if (root.kind === "akuma" && root.world !== world) return new Set();
-  const children = new Map<string, AkumaId[]>();
-  for (const [akumaId, caller] of lineage) {
-    if (caller === null) continue;
-    const key = akumaCallerKey(caller);
-    const siblings = children.get(key);
-    if (siblings === undefined) children.set(key, [akumaId]);
-    else siblings.push(akumaId);
-  }
-  const included = new Set<AkumaId>();
-  const visited = new Set<string>();
-  const queue: AkumaCaller[] = [root];
-  for (let cursor = 0; cursor < queue.length; cursor += 1) {
-    const caller = queue[cursor]!;
-    const key = akumaCallerKey(caller);
-    if (visited.has(key)) continue;
-    visited.add(key);
-    for (const akumaId of children.get(key) ?? []) {
-      if (included.has(akumaId)) continue;
-      included.add(akumaId);
-      queue.push({ kind: "akuma", world, akumaId });
-    }
-  }
-  return included;
+async function fleetCandidates(path: WorldRoot, caller: AkumaCaller, rows: readonly KnownAkuma[]) {
+  const fleet = new Set(await fleetEntities(path, caller, "akuma"));
+  return rows.filter(({ id }) => fleet.has(id));
 }
 
-/**
- * The caller closure across every Akuma name, before the requested one narrows
- * it. Only proven Soul edges join the tree; an unreadable recognized identity
- * stays separate uncertainty rather than guessed membership.
- */
-async function callerCandidates(
-  rows: readonly KnownAkuma[],
-  root: AkumaCaller,
-  world: WorldRoot,
-  selected: string | undefined,
-): Promise<Readonly<{ rows: readonly KnownAkuma[]; unreadable: number }>> {
-  const { edges, unreadable } = await observeCallerEdges(rows);
-  const closure = callerClosure(edges, root, world);
-  return {
-    unreadable,
-    rows: rows.filter(
-      (row) => closure.has(row.id) && (selected === undefined || parseAkumaId(row.id).akumaName === selected),
-    ),
-  };
-}
-
-/**
- * One caller-scoped answer from the same direct Soul evidence the running count
- * uses. A failed lifecycle read never erases a proven Soul edge, and unreadable
- * Souls leave honest extent uncertainty instead of an empty success.
- */
 async function readCallerPage(
   path: WorldRoot,
   caller: AkumaCaller,
   selected: string | undefined,
   selection: LifecycleSelection | undefined,
 ): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number }>> {
-  const known = await knownAkuma(path);
-  const candidates = await callerCandidates(known.rows, caller, path, selected);
-  const observed = await observeRows(candidates.rows, selection, true);
-  return { rows: observed.rows, skipped: observed.skipped + candidates.unreadable };
+  const known = await knownAkuma(path, selected);
+  return observeRows(await fleetCandidates(path, caller, known.rows), selection);
 }
 
 /** One roster answer: empty rows and known completeness are both omissions. */

@@ -18,7 +18,8 @@ import { DatabaseSync } from "node:sqlite";
 import { countRunningAkuma } from "../src/akuma/akuma.js";
 import { boundedMap, PAGE_POOL_SIZE } from "../src/akuma/read-pool.js";
 import { breakBody, finishBodyIfIdle, readSoul, recordTell } from "../src/akuma/heart/index.js";
-import { Debts, Kanshi, Keis, Keiyaku, KeiyakuError, Repo, World } from "../src/index.js";
+import { attributionDbPath } from "../src/attribution/index.js";
+import { Akumas, Debts, Kanshi, Keis, Keiyaku, KeiyakuError, Repo, World } from "../src/index.js";
 import type { AkumaCaller, BindOutcome, KanshiCountsOptions, KanshiScopeInput } from "../src/index.js";
 import { allocatedHeart, bornDirectAkuma } from "./support/akuma-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
@@ -318,7 +319,7 @@ test("addressed status retains unmerged index evidence after merge metadata is r
   }
 });
 
-test("caller counts read only held candidates and their sleeping ancestry", async (t) => {
+test("caller counts open no Heart or leash outside the Attribution fleet", async (t) => {
   const world = await World.at(temporaryDirectory(t, "counts-sparse-"));
   const createdAt = "2026-08-09T00:00:00.000Z";
   const root = await allocatedHeart(world, "worker", "00000001");
@@ -343,10 +344,16 @@ test("caller counts read only held candidates and their sleeping ancestry", asyn
   try {
     const counts = () => Kanshi.of({ world }).counts({ akumaCaller: rootCaller });
     assert.equal((await counts()).akuma, 1);
-    assert.ok(opened.includes(parent.paths.heart));
+    assert.ok(!opened.includes(parent.paths.heart));
     assert.ok(opened.includes(child.paths.heart));
     assert.ok(!opened.includes(unrelated.paths.heart));
+    assert.ok(!opened.includes(unrelated.paths.leash));
     assert.ok(!opened.includes(root.paths.heart));
+    assert.ok(!opened.includes(root.paths.leash));
+    opened.length = 0;
+    const roster = await Akumas.of(world).list({ caller: rootCaller, selection: "all" });
+    assert.deepEqual(roster.rows?.map(({ id }) => id).sort(), [parent.id, child.id]);
+    assert.ok(!opened.includes(unrelated.paths.heart) && !opened.includes(unrelated.paths.leash));
     child.leash.release();
     opened.length = 0;
     assert.equal((await counts()).akuma, 0);
@@ -398,7 +405,7 @@ test("caller running count preserves readable ancestry beyond the display bound"
   });
   assert.equal((await selected()).akuma, 11);
   assert.equal((await kanshi.counts({ akumaCaller: ancestor.caller })).akuma, 11);
-  // A life failure must not erase the readable Soul edge to its descendants.
+  // A life failure must not erase the recorded caller edge to descendants.
   const database = new DatabaseSync(ancestor.paths.heart);
   try {
     database.exec("DROP TABLE bodies");
@@ -411,7 +418,12 @@ test("caller running count preserves readable ancestry beyond the display bound"
   writeFileSync(ancestor.paths.heart, "corrupt");
   unrelated.leash.release();
   writeFileSync(unrelated.paths.heart, "corrupt");
-  assert.equal((await selected()).akuma, 0);
+  assert.equal((await selected()).akuma, 11);
   await born("direct", root);
-  assert.equal((await selected()).akuma, 1);
+  assert.equal((await selected()).akuma, 12);
+  writeFileSync(attributionDbPath(world), "not SQLite");
+  const degraded = await selected();
+  assert.ok(typeof degraded.akuma === "object" && degraded.akuma.kind === "failed");
+  assert.match(degraded.akuma.failure.message, /Attribution/u);
+  assert.equal(degraded.debts, 0);
 });

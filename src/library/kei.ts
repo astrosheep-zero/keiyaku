@@ -534,7 +534,13 @@ export class Kei {
   ): Promise<Answer> {
     const accumulator = new InvocationAccumulator(observer);
     const scope = withScopeAbortSignal(this.scope, signal);
-    return await invokeContract(operation, scope, accumulator, (channel) => run(accumulator, channel, scope), this.id);
+    return await invokeContract(
+      operation,
+      scope,
+      accumulator,
+      { composition: this.composition, id: this.id },
+      (channel) => run(accumulator, channel, scope),
+    );
   }
 }
 
@@ -543,8 +549,8 @@ export async function invokeContract<Answer extends Readonly<{ kind: string; con
   operation: ContractVerb,
   scope: RepositoryScope,
   accumulator: InvocationAccumulator,
+  { composition, id }: Readonly<{ composition: LocalContractCompositionCapture; id?: ContractId }>,
   run: (channel: GitDecodeChannel) => Promise<Answer>,
-  id?: ContractId,
 ): Promise<Answer> {
   let answer: Answer | InvocationFailure;
   try {
@@ -562,7 +568,12 @@ export async function invokeContract<Answer extends Readonly<{ kind: string; con
     const contract = id ?? accumulator.firstFact("bind")?.contract;
     answer = { kind: "failed", ...(contract === undefined ? {} : { contract }), error };
   }
-  const result = project(accumulator.snapshot(), answer, scope.signal);
+  const snapshot = accumulator.snapshot();
+  if (composition.onAdmittedFacts !== undefined) {
+    const { facts } = snapshot;
+    if (facts.length > 0) await composition.onAdmittedFacts(operation, facts);
+  }
+  const result = project(snapshot, answer, scope.signal);
   if (result.kind === "failed") throw result.error;
   return result.outcome;
 }

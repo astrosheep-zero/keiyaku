@@ -20,6 +20,7 @@ import {
   writeStateCommit,
 } from "../src/git/repository.js";
 import type { GitRepository } from "../src/git/process.js";
+import { attributionDbPath, recordAction } from "../src/attribution/index.js";
 import { moveAlias } from "../src/alias/index.js";
 import { publishDispatch } from "../src/dispatch/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
@@ -135,8 +136,10 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
     options: { model: "fixture-model" },
     cwd: worktreePath,
     origin: { kind: "direct" },
-    caller: { kind: "external", integration: "fixture", id: "parent" },
     createdAt: AT,
+  });
+  await recordAction(world, { entityId: allocated.id, action: "spawn",
+    caller: { kind: "external", integration: "fixture", id: "parent" }, at: AT,
   });
   const environment = {
     KEIYAKU_ACTOR_ID: allocated.id,
@@ -243,8 +246,11 @@ test("whoami preserves current WAL and keeps Alias and Heart readable when Dispa
   const soul: Soul = {
     id, akumaName: "worker", provider: { name: "claude", kind: "claude-agent-sdk" },
     options: { model: "current-model" }, cwd: world, origin: { kind: "direct" },
-    caller: { kind: "external", integration: "current", id: "parent" }, createdAt: AT,
+    createdAt: AT,
   };
+  await recordAction(world, { entityId: id, action: "spawn",
+    caller: { kind: "external", integration: "current", id: "parent" }, at: AT,
+  });
   const seed = join(world, "current-heart.db");
   const database = new DatabaseSync(seed);
   try {
@@ -287,5 +293,11 @@ test("whoami preserves current WAL and keeps Alias and Heart readable when Dispa
   assert.equal(result.value.cwd, world);
   assert.deepEqual(result.value.birthCaller, { kind: "external", id: "current:parent" });
   assert.equal(result.value.initiator, undefined, "a lost Turn no longer supplies an initiator");
+  writeFileSync(attributionDbPath(world), "not SQLite");
+  const degraded = await cliJson<WhoamiFacts>(["-C", world, "whoami"], { environment });
+  assert.equal(degraded.exit, 0);
+  assert.equal(degraded.value.model, "current-model");
+  assert.deepEqual(degraded.value.birthCaller, { kind: "unknown" });
+  assert.match(degraded.value.warnings?.join("; ") ?? "", /attribution unavailable/u);
   assert.deepEqual(files.map((file) => readFileSync(file)), before);
 });

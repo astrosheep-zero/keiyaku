@@ -8,6 +8,7 @@ import type { PublicSessionCoordinate } from "../akuma/coordinate.js";
 import { akumaIdSchema } from "../akuma/identity.js";
 import { randomUUID } from "node:crypto";
 import { recordPluginDiagnostic } from "../akuma/plugin-diagnostic.js";
+import type { ExecutionAttribution } from "../attribution/index.js";
 import { decodeAkumaCaller, type AkumaCaller } from "../akuma/caller.js";
 import {
   prepareAkumaCall,
@@ -463,6 +464,7 @@ export async function spawnAkumas(
   spawn: BodyLauncher,
   reportDiagnostic?: (message: string) => void,
   proved?: SpawnCoordinates,
+  execution?: ExecutionAttribution,
 ): Promise<SpawnResult> {
   const values = requireInput(input, "Akumas.spawn input", CALL_INPUT_KEYS);
   const path = proved?.path ?? (await World.prove(nonblank(values.path, "path")));
@@ -479,7 +481,13 @@ export async function spawnAkumas(
   const prepared = await prepareAkumaCall(
     parsed.path,
     parsed,
-    { ...parsed, observeAnswer: parsed.mode === "wait", ...(seat === undefined ? {} : { contractId: seat.id }) },
+    {
+      ...parsed,
+      observeAnswer: parsed.mode === "wait",
+      ...(seat === undefined ? {} : { contractId: seat.id }),
+      ...(execution === undefined ? {} : { execution }),
+      ...(reportDiagnostic === undefined ? {} : { reportDiagnostic }),
+    },
     { cwdCanonical: true },
     spawn,
   );
@@ -622,6 +630,7 @@ export async function forkAkumas(
   input: ForkInput & Readonly<{ path: WorldRoot }>,
   spawn: BodyLauncher,
   reportDiagnostic?: (message: string) => void,
+  execution?: ExecutionAttribution,
 ): Promise<ForkResult> {
   const parsed = parseForkInput(input);
   const { path, id: akuma } = await addressAkuma({ path: parsed.path, akuma: parsed.selector });
@@ -633,8 +642,10 @@ export async function forkAkumas(
       ...(parsed.at === undefined ? {} : { at: parsed.at }),
       ...(parsed.bare === undefined ? {} : { bare: parsed.bare }),
       ...(parsed.caller === undefined ? {} : { caller: parsed.caller }),
+      ...(execution === undefined ? {} : { execution }),
+      ...(reportDiagnostic === undefined ? {} : { reportDiagnostic }),
       ...(parsed.initiator === undefined ? {} : { initiator: parsed.initiator }),
-      ...(parsed.prompt === undefined ? {} : { awaitAsleep: true }),
+      awaitAsleep: parsed.prompt !== undefined,
       ...(parsed.signal === undefined ? {} : { signal: parsed.signal }),
     },
     spawn,

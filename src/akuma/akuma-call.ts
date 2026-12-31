@@ -1,4 +1,5 @@
 import { akumaNameError, loadPreparedArchetype } from "./archetype.js";
+import type { ExecutionAttribution } from "../attribution/index.js";
 import { decodeAkumaCaller, type AkumaCaller } from "./caller.js";
 import { Settings } from "../settings.js";
 import type { WorldRoot } from "../world.js";
@@ -33,6 +34,8 @@ type AkumaCallLaunchInput = Readonly<{
   bare?: boolean;
   initiator?: string;
   caller?: AkumaCaller;
+  execution?: ExecutionAttribution;
+  reportDiagnostic?: (message: string) => void;
   signal?: AbortSignal;
   initialTell?: InitialCallTell;
   contractId?: string;
@@ -72,6 +75,8 @@ export async function prepareAkumaCall(
       akumaName: akumaName.name,
       cwd,
       ...(input.caller === undefined ? {} : { caller: input.caller }),
+      ...(input.execution === undefined ? {} : { execution: input.execution }),
+      ...(input.reportDiagnostic === undefined ? {} : { reportDiagnostic: input.reportDiagnostic }),
       ...(input.initialTell === undefined ? {} : { initialTell: input.initialTell }),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
       world: path,

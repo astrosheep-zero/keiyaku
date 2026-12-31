@@ -218,7 +218,7 @@ async function emitBodyBirth(launch: BodyLaunch, soul: Soul, world: WorldRoot, b
     kind: "akuma.born",
     akumaId: soul.id,
     bodySequence,
-    ...projectAkumaBirth(soul),
+    ...projectAkumaBirth(soul, launch.birthCaller),
     ...(launch.birthInitiator === undefined ? {} : { initiator: launch.birthInitiator }),
     ...(launch.completion?.contractId === undefined ? {} : { contractId: launch.completion.contractId }),
   });

@@ -739,7 +739,6 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [
         errorBase,
         any("akuma/coordinate.ts"),
-        any("akuma/caller.ts"),
         any("akuma/heart/**"),
         any("akuma/identity.ts"),
         any("akuma/provider-recipe.ts"),
@@ -779,7 +778,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     ...["akuma/body-launch.ts", "akuma/publication.ts", "akuma/turn-drive.ts"].map((source) => ({
       source,
       allow: [
-        ...(source === "akuma/publication.ts" ? [errorBase] : []),
+        ...(source === "akuma/publication.ts" ? [errorBase, any("attribution/**")] : []),
         any("akuma/**"),
         any("identity/**"),
         any("world.ts"),
@@ -808,7 +807,15 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       // The one lower native Akuma owner reads no optional Alias, Dispatch,
       // Debt or Contract authority; World composition attaches those above it.
       source: "akuma/akuma.ts",
-      allow: [errorBase, any("akuma/**"), boundedList, any("identity/**"), any("settings.ts"), any("world.ts")],
+      allow: [
+        errorBase,
+        any("akuma/**"),
+        any("attribution/**"),
+        boundedList,
+        any("identity/**"),
+        any("settings.ts"),
+        any("world.ts"),
+      ],
       deny: [any("akuma/detached-body.ts"), any("akuma/akuma-instance.ts")],
     },
     {
@@ -819,6 +826,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         errorBase,
         runtime("history.ts", ["historyPageSchemas"]),
         any("akuma/**"),
+        any("attribution/**"),
         boundedList,
         any("identity/**"),
         any("settings.ts"),
@@ -844,7 +852,14 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       // The one lower native Akuma owner reads no optional Alias, Dispatch,
       // Debt or Contract authority; World composition attaches those above it.
       source: "akuma/akuma-call.ts",
-      allow: [any("akuma/**"), boundedList, any("identity/**"), any("settings.ts"), any("world.ts")],
+      allow: [
+        any("akuma/**"),
+        types("attribution/**"),
+        boundedList,
+        any("identity/**"),
+        any("settings.ts"),
+        any("world.ts"),
+      ],
       deny: [any("akuma/detached-body.ts"), any("akuma/akuma-instance.ts")],
     },
     {

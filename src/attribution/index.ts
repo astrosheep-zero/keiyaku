@@ -289,6 +289,23 @@ export function recordAction(world: WorldRoot, action: RecordActionInput): Promi
   return recordActions(world, [action]);
 }
 
+/** The native admission is already final; even a broken diagnostic sink cannot change it. */
+export async function attemptAttributionWrite(
+  write: () => Promise<void>,
+  report: (message: string) => void = console.error,
+): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    try {
+      const detail = (error instanceof Error ? error.message : String(error)).replace(/\s+/gu, " ");
+      report(`attribution write failed: ${detail.slice(0, 240)}`);
+    } catch {
+      // A diagnostic is not part of native admission.
+    }
+  }
+}
+
 function decodeAction(row: Row): AttributionActionRecord {
   const { sequence, at, entity_id: entityId, action, ref_id: refId, caller, provider, model, effort } = row;
   // The verified STRICT schema supplies the column types. Caller text still
@@ -310,6 +327,28 @@ export function readOrigin(world: WorldRoot, entityId: string): Promise<Attribut
   return read(world, null, (database) => {
     const row = database.prepare(`SELECT * FROM actions WHERE entity_id = ? AND ${isOrigin}`).get(entityId);
     return row === undefined ? null : (decodeAction(row) as AttributionOrigin);
+  });
+}
+
+export function readOrigins(
+  world: WorldRoot,
+  entityIds: readonly string[],
+): Promise<ReadonlyMap<string, AttributionOrigin>> {
+  const origins = new Map<string, AttributionOrigin>();
+  if (entityIds.length === 0) return Promise.resolve(origins);
+  const unique = [...new Set(entityIds)];
+  return read(world, origins, (database) => {
+    const chunkSize = 500;
+    for (let start = 0; start < unique.length; start += chunkSize) {
+      const chunk = unique.slice(start, start + chunkSize);
+      const ids = chunk.map(() => "?").join(", ");
+      const rows = database.prepare(`SELECT * FROM actions WHERE ${isOrigin} AND entity_id IN (${ids})`).all(...chunk);
+      for (const row of rows) {
+        const origin = decodeAction(row) as AttributionOrigin;
+        origins.set(origin.entityId, origin);
+      }
+    }
+    return origins;
   });
 }
 

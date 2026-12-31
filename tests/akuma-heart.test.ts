@@ -516,6 +516,20 @@ test("runtime model moves only in Soul and only for the exact running Body", asy
   assert.equal((await stored())?.options.model, undefined);
 });
 
+test("legacy Soul caller data is ignored without rewriting Heart", async (t) => {
+  const { paths, soul } = await running(t);
+  const read = () => withReadOnlyHeart(paths, (db) => db.prepare("SELECT soul_json FROM soul").get()?.soul_json);
+  const fresh = await read();
+  assert.equal(typeof fresh, "string");
+  assert.equal(Object.hasOwn(JSON.parse(fresh as string), "caller"), false);
+  const legacy = JSON.stringify({ ...soul, caller: { retiredEncoding: true } });
+  await withHeartTransaction(paths, (db) => {
+    db.prepare("UPDATE soul SET soul_json = ?").run(legacy);
+  });
+  assert.deepEqual((await readHeart(paths)).soul, soul);
+  assert.equal(await read(), legacy);
+});
+
 test("runtime model replacement preserves unmodeled Soul members", async (t) => {
   const { paths, soul, body } = await running(t);
   const raw = { ...soul, options: { ...soul.options, legacyOption: true }, legacyMember: [1, 2] };

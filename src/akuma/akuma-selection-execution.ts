@@ -233,7 +233,10 @@ type KillExecutionInput = Readonly<{
   signal?: AbortSignal;
 }>;
 
-export async function executeKillAkuma(input: KillExecutionInput): Promise<AkumaKillResult> {
+export async function executeKillAkuma(
+  input: KillExecutionInput,
+  onNewStop?: (id: AkumaStatus["id"]) => void,
+): Promise<AkumaKillResult> {
   input.signal?.throwIfAborted();
   const options = {
     ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -242,7 +245,8 @@ export async function executeKillAkuma(input: KillExecutionInput): Promise<Akuma
   const members = await Promise.all(
     input.ids.map(async (id) => {
       try {
-        return { kind: "settled" as const, value: { id, outcome: await new AkumaOwner(id, input.path).kill(options) } };
+        const outcome = await new AkumaOwner(id, input.path).kill(options, () => onNewStop?.(id));
+        return { kind: "settled" as const, value: { id, outcome } };
       } catch (reason) {
         return { kind: "failed" as const, id, reason };
       }

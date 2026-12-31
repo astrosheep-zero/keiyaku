@@ -58,21 +58,25 @@ export type Keis = Readonly<{
 /** Captures one Repo and immutable Contract settings. */
 export const Keis = Object.freeze({
   of(repo: Repo, input?: KeisOptions): Keis {
-    const scope = scopeForRepo(repo);
-    const composition = captureLocalContractComposition(input);
-    return Object.freeze({
-      bind: (operation: BindInput) => bindKei(scope, operation, createKeiHandle, composition),
-      kei: (id: ContractId) => {
-        if (typeof id !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
-        return createKeiHandle(callerContractId(id), scope, composition);
-      },
-      resolve: (operation: ContractResolveInput) => resolveContract(scope, operation),
-      list: (operation: ContractListInput = {}) => listKeis(scope, operation),
-      wait: async (operation: ContractWaitInput) => await waitContractLocal(validateContractWait(scope, operation)),
-      reconcile: reconcileKeiyaku(scope, composition),
-    });
+    return keisAt(repo, captureLocalContractComposition(input));
   },
 });
+
+/** Internal composition may observe admissions without adding to public KeisOptions. */
+export function keisAt(repo: Repo, composition: LocalContractCompositionCapture): Keis {
+  const scope = scopeForRepo(repo);
+  return Object.freeze({
+    bind: (operation: BindInput) => bindKei(scope, operation, createKeiHandle, composition),
+    kei: (id: ContractId) => {
+      if (typeof id !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
+      return createKeiHandle(callerContractId(id), scope, composition);
+    },
+    resolve: (operation: ContractResolveInput) => resolveContract(scope, operation),
+    list: (operation: ContractListInput = {}) => listKeis(scope, operation),
+    wait: async (operation: ContractWaitInput) => await waitContractLocal(validateContractWait(scope, operation)),
+    reconcile: reconcileKeiyaku(scope, composition),
+  });
+}
 
 /**
  * The one public repair entry: an explicit Repo proves the Git world, the captured composition

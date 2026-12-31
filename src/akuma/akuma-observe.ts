@@ -1,4 +1,6 @@
 import { isKeiyakuError } from "../errors.js";
+import { readOrigin } from "../attribution/index.js";
+import { boundedDiagnostic } from "../settings.js";
 import { akumaNotBornError } from "./akuma-errors.js";
 import { projectAkumaBirth } from "./caller.js";
 import {
@@ -19,7 +21,7 @@ import {
   type WaitFactDetail,
   type WaitFacts,
 } from "./heart/index.js";
-import { pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
+import { pathsForAkumaId, worldRootForAkumaPaths, type AkumaId, type AkumaPaths } from "./identity.js";
 import {
   drivingBody,
   localClosure,
@@ -32,7 +34,7 @@ import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js
 import { projectCurrentWork, summarizeFrontier, type CurrentWork } from "./status-projection.js";
 import { resolveProviderExecution } from "./providers/index.js";
 import { abortableDelay } from "./abort.js";
-import type { WorldRoot } from "../world.js";
+import { World, type WorldRoot } from "../world.js";
 import type { AkumaRosterRow, AkumaStatus } from "./akuma.js";
 
 async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill">>(
@@ -118,7 +120,6 @@ export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promi
       ...(lifeAtValue === null ? {} : { lifeAt: lifeAtValue }),
       ...(lastActivityAt === null ? {} : { lastActivityAt }),
       ...(pending === 0 ? {} : { pending }),
-      ...(observed.soul.caller === undefined ? {} : { caller: observed.soul.caller }),
       ...(surveillants.kind === "known"
         ? { surveillants: surveillants.owners }
         : { warnings: [`surveillance unavailable: ${surveillants.diagnostic}`] }),
@@ -198,38 +199,46 @@ export async function observeStatusOutcome(status: AkumaStatus, observer?: Outco
 export type LiveStatusObservation = Readonly<{ status: AkumaStatus; rows: readonly TimelineItem[] }>;
 export type WaitStatusObservation = WaitFacts & Readonly<{ id: AkumaId; life: AkumaStatus["life"] }>;
 
-async function projectStatus(
-  snapshot: Pick<HeartSnapshot, "latestSession" | "latestBody"> & {
-    lastActivityAt: string | null;
-    surveillants?: SurveillanceAudience;
-  },
-  soul: Soul,
-  currentLife: AkumaStatus["life"],
-  rows: readonly ActivityRow[],
-  turnTiming: TurnTiming | undefined,
-): Promise<AkumaStatus> {
-  const resumeUnsupported =
-    currentLife === "stranded" &&
-    snapshot.latestSession?.provider === soul.provider.name &&
-    (await resolveProviderExecution(soul.provider)).adapter.resume === undefined;
-  const body = snapshot.latestBody;
-  const closure = currentLife === "killed" ? localClosure(body) : undefined;
-  const warnings = resumeUnsupported ? ["resume-unsupported"] : [];
-  if (closure) warnings.push(closure, body?.hung?.diagnostic ?? "provider stop unconfirmed");
-  const { surveillants } = snapshot;
-  if (surveillants?.kind === "unavailable") warnings.push(`surveillance unavailable: ${surveillants.diagnostic}`);
-  return {
-    kind: "akuma",
-    id: soul.id,
-    birth: projectAkumaBirth(soul),
-    life: currentLife,
-    cwd: soul.cwd,
-    provider: soul.provider.name,
-    ...(soul.options.model === undefined ? {} : { model: soul.options.model }),
-    ...(surveillants?.kind === "known" ? { surveillants: surveillants.owners } : {}),
-    ...(warnings.length ? { warnings } : {}),
-    ...summarizeFrontier(rows, drivingBody(body, currentLife), turnTiming),
-    ...(snapshot.lastActivityAt === null ? {} : { lastActivityAt: snapshot.lastActivityAt }),
+function statusProjector(world: string) {
+  return async function projectStatus(
+    snapshot: Pick<HeartSnapshot, "latestSession" | "latestBody"> & {
+      lastActivityAt: string | null;
+      surveillants?: SurveillanceAudience;
+    },
+    soul: Soul,
+    currentLife: AkumaStatus["life"],
+    rows: readonly ActivityRow[],
+    turnTiming: TurnTiming | undefined,
+  ): Promise<AkumaStatus> {
+    const resumeUnsupported =
+      currentLife === "stranded" &&
+      snapshot.latestSession?.provider === soul.provider.name &&
+      (await resolveProviderExecution(soul.provider)).adapter.resume === undefined;
+    const body = snapshot.latestBody;
+    const closure = currentLife === "killed" ? localClosure(body) : undefined;
+    const warnings = resumeUnsupported ? ["resume-unsupported"] : [];
+    if (closure) warnings.push(closure, body?.hung?.diagnostic ?? "provider stop unconfirmed");
+    const { surveillants } = snapshot;
+    if (surveillants?.kind === "unavailable") warnings.push(`surveillance unavailable: ${surveillants.diagnostic}`);
+    const origin = await World.prove(world)
+      .then((path) => readOrigin(path, soul.id))
+      .catch((error: unknown) => {
+        warnings.push(`attribution unavailable: ${boundedDiagnostic(error)}`);
+        return null;
+      });
+    return {
+      kind: "akuma",
+      id: soul.id,
+      birth: projectAkumaBirth(soul, origin?.caller),
+      life: currentLife,
+      cwd: soul.cwd,
+      provider: soul.provider.name,
+      ...(soul.options.model === undefined ? {} : { model: soul.options.model }),
+      ...(surveillants?.kind === "known" ? { surveillants: surveillants.owners } : {}),
+      ...(warnings.length ? { warnings } : {}),
+      ...summarizeFrontier(rows, drivingBody(body, currentLife), turnTiming),
+      ...(snapshot.lastActivityAt === null ? {} : { lastActivityAt: snapshot.lastActivityAt }),
+    };
   };
 }
 
@@ -245,6 +254,7 @@ function liveObservation(status: AkumaStatus, rows: readonly ActivityRow[]): Liv
 /** Operation-scoped read custody, with no cached fact or presentation fallback. */
 export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
   const reader = createStatusFactReader(paths);
+  const projectStatus = statusProjector(worldRootForAkumaPaths(paths));
   const readStatus = async (signal?: AbortSignal) => {
     try {
       const { snapshot, soul, currentLife } = await bornObservation(paths, expected, () => reader.read(signal));

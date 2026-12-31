@@ -1,5 +1,4 @@
 import { KeiyakuError } from "../../errors.js";
-import type { AkumaCaller } from "../caller.js";
 import { z } from "zod";
 import { akumaIdSchema, type AkumaId } from "../identity.js";
 import type { ResumeCoordinate } from "../coordinate.js";
@@ -36,7 +35,6 @@ export type Soul = Readonly<{
   options: ProviderOptions;
   cwd: string;
   origin: AkumaOrigin;
-  caller?: AkumaCaller;
   bare?: boolean;
   createdAt: string;
 }>;

@@ -78,9 +78,11 @@ export async function bindKei(
   const prepared = bindInput(input, composition, preparedDocument);
   const hooks = derivedHooks(composition);
   const { forkOf, document, target } = prepared;
-  const handle = (id: ContractId) => createHandle(id, scope, composition);
+  // The returned native handle outlives this invocation and cannot inherit its caller.
+  const { onAdmittedFacts: _onAdmittedFacts, ...handleComposition } = composition;
+  const handle = (id: ContractId) => createHandle(id, scope, handleComposition);
   const accumulator = new InvocationAccumulator();
-  return await invokeContract<BindOutcome>("bind", scope, accumulator, async (channel) => {
+  return await invokeContract<BindOutcome>("bind", scope, accumulator, { composition }, async (channel) => {
     const context = { scope, channel, hooks, accumulator, handle };
     if (forkOf === undefined) {
       if (document === undefined) throw new Error("Markdown bind requires its prepared document");

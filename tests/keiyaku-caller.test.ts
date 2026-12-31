@@ -1,11 +1,15 @@
 import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Akumas, Keiyaku, World } from "../src/index.js";
 import { harnessOwner, requireOwner } from "@astrosheep/square";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { readHeart, readLatestTurnForBody } from "../src/akuma/heart/index.js";
+import { bornDirectAkuma } from "./support/akuma-fixtures.js";
+import { attributionDbPath, listActions, readOrigin } from "../src/attribution/index.js";
+import { writeFileSync } from "node:fs";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import { executionAttributionFromEnvironment } from "../src/library/keiyaku-identity.js";
 import { isolateUserHome } from "./support/user-home.js";
@@ -71,13 +75,70 @@ test("a Square-admitted Owner that cannot round-trip as a harness coordinate sta
   assert.deepEqual((await facet.whoami()).self, { kind: "external", id: `square:${owner}` });
 });
 
+test("Tell and Kill attribute committed admissions even when observation throws", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-control-attribution-"));
+  const at = new Date().toISOString();
+  const actor = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "1111abcd", createdAt: at });
+  t.after(() => actor.leash.release());
+  await actor.leash.recordBody(actor.paths, { leashTakenAt: at });
+  const stopped = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "2222abcd", createdAt: at });
+  const stoppedBody = await stopped.leash.recordBody(stopped.paths, { leashTakenAt: at });
+  stopped.leash.release();
+
+  const facet = Keiyaku.for({ cwd: world, environment: {
+    PI_SESSION_ID: "host-a", CODEX_THREAD_ID: "host-b", KEIYAKU_CALLER_MODEL: "known-model",
+  } });
+  const result = await facet.tell({ selector: actor.id, prompt: "ordinary input" });
+  assert.ok(result.tellId);
+  const reason = new Error("observation canceled after commit");
+  const exec = DatabaseSync.prototype.exec;
+  const cancelAfterAdmission = async (run: (signal: AbortSignal) => Promise<unknown>, check: (error: unknown) => boolean) => {
+    const stop = new AbortController();
+    const writes = new WeakSet<DatabaseSync>();
+    const mock = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+      exec.call(this, sql);
+      if (sql === "BEGIN IMMEDIATE" && this.location() === actor.paths.heart) writes.add(this);
+      if (sql === "COMMIT" && writes.has(this)) stop.abort(reason);
+    });
+    try {
+      await assert.rejects(run(stop.signal), check);
+    } finally {
+      mock.mock.restore();
+    }
+  };
+  let interruptedTellId: string | undefined;
+  await cancelAfterAdmission((signal) => facet.tell({ selector: actor.id, prompt: "retained input" }, { signal }), (error) => {
+    assert.ok(isKeiyakuError(error) && error.tell?.tellId);
+    assert.equal(error.cause, reason);
+    interruptedTellId = error.tell.tellId;
+    return true;
+  });
+  await cancelAfterAdmission((signal) => facet.kill({ selector: actor.id }, { signal }), (error) => {
+    assert.ok(isKeiyakuError(error, "akuma-kill"));
+    assert.equal(error.cause, reason);
+    assert.deepEqual(error.kill, [{ id: actor.id, outcome: "stop-admitted" }]);
+    return true;
+  });
+  await cancelAfterAdmission((signal) => facet.kill({ selector: actor.id }, { signal }), (error) => isKeiyakuError(error, "akuma-kill"));
+  assert.equal((await facet.kill({ selector: stopped.id })).results[0]?.outcome, "closed-untidy");
+  assert.equal((await facet.kill({ selector: stopped.id })).results[0]?.outcome, "closed-untidy");
+  assert.equal((await readHeart(stopped.paths)).latestKill?.bodySequence, stoppedBody.sequence);
+  assert.deepEqual((await listActions(world)).map(({ sequence: _seq, at: _at, ...action }) => action), [
+    { entityId: actor.id, action: "tell", refId: result.tellId, model: "known-model" },
+    { entityId: actor.id, action: "tell", refId: interruptedTellId, model: "known-model" },
+    { entityId: actor.id, action: "kill", model: "known-model" },
+    { entityId: stopped.id, action: "kill", model: "known-model" },
+  ]);
+});
+
 test("one host identity serves spawn, whoami, mine and actor-only operations", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-explicit-caller-");
   const home = temporaryDirectory(t, "keiyaku-explicit-caller-home-");
   const world = await World.at(root);
   installHostAcpFixture(world);
   const inherited = { PI_SESSION_ID: "parent", CODEX_THREAD_ID: "other-host", KEIYAKU_EXTERNAL_CALLER: "bad" };
-  const identity = { owner: harnessOwner({ channel: "pi", session: "current-session" }) };
+  const execution = { provider: "pi", model: "invoking-model", effort: "high" };
+  const identity = { owner: harnessOwner({ channel: "pi", session: "current-session" }), execution };
   const explicit = Keiyaku.for({ cwd: world, environment: inherited, identity, home });
   identity.owner = harnessOwner({ channel: "pi", session: "changed-after-construction" });
   const other = Keiyaku.for({ cwd: world, environment: inherited, identity, home });
@@ -123,6 +184,11 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       const child = Akumas.of(world).akuma(spawned.akumaId);
       assert.equal((await child.wait({ timeoutMs: 30_000 })).reason, "completed");
       assert.deepEqual((await child.status()).birth.caller, expectedCaller);
+      const origin = await readOrigin(world, child.id);
+      assert.ok(origin);
+      const { sequence: _seq, at: _at, ...attributed } = origin;
+      assert.deepEqual(attributed, { entityId: child.id, action: "spawn", caller: expectedCaller, ...facet.execution });
+      assert.deepEqual((await listActions(world, { entityId: child.id })).map(({ action }) => action), ["spawn"]);
       const paths = pathsForAkumaId(world, child.id);
       const body = (await readHeart(paths)).latestBody!;
       assert.equal((await readLatestTurnForBody(paths, body.sequence))?.initiator, initiator);
@@ -131,6 +197,8 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       if (mine.kind !== "akuma-catalogue") assert.fail("expected Akuma list");
       assert.deepEqual(mine.rows?.map((row) => row.id), [spawned.akumaId]);
     }
+    writeFileSync(attributionDbPath(world), "not SQLite");
+    assert.equal((await explicit.spawn({ akumaName: "acp-worker", bare: true })).kind, "spawned");
     operationFailed = false;
   } finally {
     try {

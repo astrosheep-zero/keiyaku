@@ -13,11 +13,17 @@ import {
   listActions,
   nukeAttribution,
   readOrigin,
+  readOrigins,
   recordAction,
   recordActions,
   type RecordActionInput,
 } from "../src/attribution/index.js";
 import { KeiyakuError } from "../src/errors.js";
+import { Keiyaku } from "../src/index.js";
+import { observeContractAt } from "../src/git/observe.js";
+import { withGitDecodeChannel } from "../src/git/read-observation.js";
+import { repositoryAt } from "../src/git/repository.js";
+import { accepted, commitCandidate, document, repositoryWithMain } from "./support/library-verbs.js";
 import { World, type WorldRoot } from "../src/world.js";
 import { temporaryDirectory } from "./support/process.js";
 
@@ -53,6 +59,8 @@ test("records origin and action provenance independently across all entity famil
   assert.deepEqual(await readOrigin(world, FIRST), { ...origin, sequence: 1 });
   assert.deepEqual(await readOrigin(world, CONTRACT), { ...bind, sequence: 2 });
   assert.deepEqual(await readOrigin(world, DEBT), { ...debt, sequence: 3 });
+  const batch = await readOrigins(world, [FIRST, FIRST, ...Array.from({ length: 550 }, (_, i) => `kei/unseen-${i}`), DEBT]);
+  assert.deepEqual(batch, new Map([[FIRST, { ...origin, sequence: 1 }], [DEBT, { ...debt, sequence: 3 }]]));
   assert.equal(await readOrigin(world, "kei/unknown"), null);
   assert.deepEqual(
     await listActions(world),
@@ -76,6 +84,75 @@ test("records origin and action provenance independently across all entity famil
     .prepare("SELECT ref_id, caller, provider, model, effort FROM actions WHERE entity_id = ?")
     .get(DEBT)!;
   assert.deepEqual(Object.values(unknown), [null, null, null, null, null]);
+});
+
+const execution = { provider: "pi", model: "fixture-caller", effort: "high" };
+const environment = { PI_SESSION_ID: ROOT.id, KEIYAKU_CALLER_PROVIDER: execution.provider,
+  KEIYAKU_CALLER_MODEL: execution.model, KEIYAKU_CALLER_EFFORT: execution.effort };
+
+async function checkAdmission(invocation: ReturnType<Keiyaku["verify"]>) {
+  const check = accepted(await invocation).checks[0];
+  assert.ok(check?.status === "satisfied", JSON.stringify(check));
+  return check.admission;
+}
+
+test("Contract verbs attribute only new native journal entries in the selected Repo World", async (t) => {
+  const world = await scratch(t);
+  const repository = repositoryWithMain();
+  const repoWorld = await World.prove(repository.path);
+  const facet = Keiyaku.for({ cwd: world, repo: repository.path, home: world, environment });
+  const bound = accepted(await facet.bind({ terms: document("true"), target: null, gates: ["verified", "reviewed"] }));
+  const selector = bound.contractId;
+  commitCandidate(repository, bound.worktreePath!);
+  accepted(await facet.amend({ selector }));
+  accepted(await facet.amend({ selector, edits: [{ old: "Call only the package-root API.", new: "Invoke through the facet." }] }));
+  accepted(await facet.arc({ selector, body: "# Chapter\n\nRecord the current candidate.\n" }));
+  accepted(await facet.review({ selector, verdict: "unsatisfied", summary: "Additional work remains" }));
+  assert.equal(await checkAdmission(facet.verify({ selector })), "admitted");
+  assert.equal(await checkAdmission(facet.verify({ selector })), "reused");
+  await facet.deliver({ selector, dryRun: true });
+  accepted(await facet.deliver({ selector }));
+  accepted(await facet.deliver({ selector }));
+  accepted(await facet.abandon({ selector }));
+
+  const git = await repositoryAt(repoWorld);
+  const { entries } = await withGitDecodeChannel(git, (channel) => observeContractAt(git, channel, selector));
+  assert.deepEqual(entries.map(({ kind }) => kind), ["bind", "amend", "arc", "attestation", "attestation", "deliver", "abandoned"]);
+  const actions = ["bind", "amend", "arc", "review", "verify", "deliver", "abandon"];
+  assert.deepEqual((await listActions(repoWorld)).map(({ sequence: _sequence, ...row }) => row), entries.map((fact, i) => ({
+    entityId: selector, action: actions[i], refId: fact.entry, at: fact.at, caller: ROOT, ...execution,
+  })));
+  assert.deepEqual(await listActions(world), []);
+
+  const unrecorded = accepted(await facet.bind({ terms: document("true"), target: null, gates: ["reviewed"] }));
+  commitCandidate(repository, unrecorded.worktreePath!);
+  assert.equal(await checkAdmission(facet.verify({ selector: unrecorded.contractId })), "unrecorded");
+  assert.deepEqual((await listActions(repoWorld, { entityId: unrecorded.contractId })).map(({ action }) => action), ["bind"]);
+
+  await writeFile(attributionDbPath(repoWorld), "not SQLite");
+  accepted(await facet.abandon({ selector: unrecorded.contractId }));
+  assert.equal(await readFile(attributionDbPath(repoWorld), "utf8"), "not SQLite");
+  const journal = await withGitDecodeChannel(git, (channel) => observeContractAt(git, channel, unrecorded.contractId));
+  assert.equal(journal.entries.at(-1)?.kind, "abandoned");
+});
+
+test("Debt invocation records only committed writes and tolerates corrupt Attribution", async (t) => {
+  const world = await scratch(t);
+  const facet = Keiyaku.for({ cwd: world, home: world, environment });
+  const structured = accepted(await facet.debtAdd({ title: "First issue" }));
+  const documented = accepted(await facet.debtAddDocument({ markdown: "# Second issue\n\nRecord the issue.\n" }));
+  assert.equal((await facet.debtUpdate({ debt: structured.id, state: "done" })).kind, "accepted");
+  assert.deepEqual(await facet.debtUpdate({ debt: structured.id, state: "done" }), { kind: "accepted" });
+  assert.equal((await facet.debtUpdate({ debt: "debt/not-present", state: "done" })).kind, "refused");
+  assert.deepEqual((await listActions(world)).map(({ sequence: _seq, at: _at, ...row }) => row), [
+    { entityId: structured.id, action: "debt.add", caller: ROOT, ...execution },
+    { entityId: documented.id, action: "debt.add", caller: ROOT, ...execution },
+    { entityId: structured.id, action: "debt.update", caller: ROOT, ...execution },
+  ]);
+  await writeFile(attributionDbPath(world), "not SQLite");
+  assert.equal((await facet.debtUpdate({ debt: documented.id, title: "Third title" })).kind, "accepted");
+  assert.equal((await facet.debtAdd({ title: "Created after corruption" })).kind, "accepted");
+  assert.equal(await readFile(attributionDbPath(world), "utf8"), "not SQLite");
 });
 
 test("caller codec preserves canonical coordinates containing separators", () => {
@@ -143,8 +220,8 @@ test("attribution reads do not establish missing storage", async (t) => {
   const world = await scratch(t);
   const path = attributionDbPath(world);
   assert.deepEqual(
-    await Promise.all([readOrigin(world, FIRST), fleetEntities(world, ROOT, "akuma"), listActions(world)]),
-    [null, [], []],
+    await Promise.all([readOrigin(world, FIRST), readOrigins(world, [FIRST]), fleetEntities(world, ROOT, "akuma"), listActions(world)]),
+    [null, new Map(), [], []],
   );
   await assert.rejects(lstat(dirname(path)), { code: "ENOENT" });
   await mkdir(dirname(path));
@@ -158,6 +235,8 @@ test("corrupt bytes, unsupported versions, and broken schema never read as empty
   await mkdir(dirname(path));
   await writeFile(path, "not SQLite");
   await assert.rejects(readOrigin(world, FIRST), corrupt);
+  await assert.rejects(readOrigins(world, [FIRST]), corrupt);
+  assert.deepEqual(await readOrigins(world, []), new Map());
   await assert.rejects(recordAction(world, mutation), corrupt);
   assert.equal(await readFile(path, "utf8"), "not SQLite");
   await nukeAttribution(world);

@@ -49,8 +49,8 @@ export const akumaBirthSchema = z
   .strict()
   .readonly();
 
-export function projectAkumaBirth(soul: Soul): z.output<typeof akumaBirthSchema> {
-  return { origin: soul.origin, caller: soul.caller ?? { kind: "unknown" } };
+export function projectAkumaBirth(soul: Soul, caller?: AkumaCaller): z.output<typeof akumaBirthSchema> {
+  return { origin: soul.origin, caller: caller ?? { kind: "unknown" } };
 }
 
 export function decodeAkumaCaller(value: unknown): AkumaCaller | undefined {
@@ -58,11 +58,4 @@ export function decodeAkumaCaller(value: unknown): AkumaCaller | undefined {
   const parsed = retainedCallerSchema.safeParse(value);
   if (!parsed.success) throw new KeiyakuError("invalid-input", `Invalid Akuma caller: ${formatZodError(parsed.error)}`);
   return parsed.data;
-}
-
-/** One stable comparison coordinate for stored and queried caller attribution. */
-export function akumaCallerKey(caller: AkumaCaller): string {
-  return caller.kind === "akuma"
-    ? `akuma\u0000${caller.world}\u0000${caller.akumaId}`
-    : `external\u0000${caller.integration}\u0000${caller.id}`;
 }

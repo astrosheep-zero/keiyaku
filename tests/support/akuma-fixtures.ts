@@ -14,6 +14,7 @@ import {
   type Soul,
   type TimelineFact,
 } from "../../src/akuma/heart/index.js";
+import { recordAction } from "../../src/attribution/index.js";
 import type { AkumaCaller } from "../../src/akuma/caller.js";
 import { allocateAkumaDirectory, type AkumaPaths } from "../../src/akuma/identity.js";
 import { withHeartTransaction } from "../../src/akuma/heart/storage.js";
@@ -52,15 +53,27 @@ export async function bornDirectAkuma(
     options: {},
     cwd: input.root,
     origin: { kind: "direct" },
-    ...(input.caller === undefined ? {} : { caller: input.caller }),
     createdAt: input.createdAt,
   };
   const leash = (await HeldAkumaLeash.try(allocated.paths))!;
-  await leash.birth(allocated.paths, soul);
-  return { ...allocated, soul, leash };
+  try {
+    await leash.birth(allocated.paths, soul);
+    await fixtureOrigin(input.root, soul, input.caller);
+    return { ...allocated, soul, leash };
+  } catch (error) {
+    leash.release();
+    throw error;
+  }
 }
 
-/** Allocate, birth, and cleanly finish one Soul whose frozen caller edge is explicit. */
+async function fixtureOrigin(root: string, soul: Soul, caller?: AkumaCaller) {
+  if (caller === undefined) return;
+  await recordAction(await World.at(root), {
+    entityId: soul.id, action: soul.origin.kind === "fork" ? "fork" : "spawn", caller, at: soul.createdAt,
+  });
+}
+
+/** Allocate, birth, and cleanly finish one Akuma with optional caller attribution. */
 export async function bornLineageAkuma(
   input: Readonly<{
     root: string;
@@ -81,10 +94,10 @@ export async function bornLineageAkuma(
       options: {},
       cwd: input.root,
       origin: input.origin ?? { kind: "direct" },
-      ...(input.caller === undefined ? {} : { caller: input.caller }),
       createdAt: input.createdAt,
     };
     if ((await leash.birth(allocated.paths, soul)) !== "born") throw new Error("fixture Soul was not born");
+    await fixtureOrigin(input.root, soul, input.caller);
     const body = await leash.recordBody(allocated.paths, { leashTakenAt: input.createdAt });
     const finished = await finishBodyIfIdle(allocated.paths, { sequence: body.sequence, at: input.createdAt });
     if (finished.kind !== "finished") throw new Error("fixture body did not finish");
@@ -213,7 +226,7 @@ export function claudeBodyLaunch(
   cwd: string,
   extra: Omit<BodyLaunch, "paths" | "seed"> = {},
   seed: Partial<Pick<NonNullable<BodyLaunch["seed"]>,
-    "description" | "options" | "bare" | "caller"
+    "description" | "options" | "bare"
   >> = {},
 ): BodyLaunch {
   return {

@@ -1,6 +1,7 @@
 import { akumaNotBornError, akumaProviderError, akumaKillError, akumaWorkdirMissingError } from "./akuma-errors.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { bareOption, durationSchema, validateAkumaInput } from "./call-input.js";
+import { attemptAttributionWrite, recordAction, type ExecutionAttribution } from "../attribution/index.js";
 import { decodeAkumaCaller, type AkumaCaller } from "./caller.js";
 import { randomUUID } from "node:crypto";
 import type { WorldRoot } from "../world.js";
@@ -161,10 +162,12 @@ export async function settleAkumaKill(
   paths: AkumaPaths,
   signal?: AbortSignal,
   retainLeash = false,
-  onStop?: () => void,
+  callbacks?: Readonly<{ onStop(): void; onNewStop?: () => void }>,
   owner?: string,
 ): Promise<KillSettlement> {
   const request = await requestStop(paths, new Date().toISOString(), signal, owner);
+  if (request.kind === "witnessed" || (request.kind === "requested" && request.newlyRequested))
+    callbacks?.onNewStop?.();
   if (request.kind !== "requested") {
     const evidence =
       request.kind === "witnessed" || request.kind === "already-killed"
@@ -175,7 +178,7 @@ export async function settleAkumaKill(
     const leash = await acquireLeash(paths, signal === undefined ? {} : { signal });
     return leash === null ? { evidence: "unavailable" } : { evidence, leash };
   }
-  onStop?.();
+  callbacks?.onStop();
   const bodySequence = request.body.sequence;
   const stopped = async (observation: AbortSignal): Promise<KillEvidence | undefined> => {
     const { body, outcome } = await readStopEvidence(paths, bodySequence, observation);
@@ -604,6 +607,8 @@ export class AkumaOwner {
       at?: string;
       bare?: boolean;
       caller?: AkumaCaller;
+      execution?: ExecutionAttribution;
+      reportDiagnostic?: (message: string) => void;
       initiator?: string;
       awaitAsleep?: boolean;
       signal?: AbortSignal;
@@ -659,9 +664,9 @@ export class AkumaOwner {
               bare: source.bare === true || bare === true,
               cwd: source.cwd,
               origin: { kind: "fork", parent: this.id, at },
-              ...(caller === undefined ? {} : { caller }),
             },
             birthSession,
+            ...(caller === undefined ? {} : { birthCaller: caller }),
             ...(input.initiator === undefined ? {} : { birthInitiator: input.initiator }),
           }),
       });
@@ -672,6 +677,24 @@ export class AkumaOwner {
         diagnostic: diagnostic(error),
       };
     }
+    return this.finishFork(birth, caller, input);
+  }
+
+  private async finishFork(
+    birth: Awaited<ReturnType<typeof publishAkuma>>,
+    caller: AkumaCaller | undefined,
+    input: Readonly<{ execution?: ExecutionAttribution; reportDiagnostic?: (message: string) => void }>,
+  ): Promise<ForkReceipt> {
+    await attemptAttributionWrite(
+      () =>
+        recordAction(this.worldPath, {
+          entityId: birth.child.id,
+          action: "fork",
+          ...(caller === undefined ? {} : { caller }),
+          ...input.execution,
+        }),
+      input.reportDiagnostic,
+    );
     if (birth.failureStage !== undefined)
       throw new KeiyakuError(
         errorCategory(birth.failure),
@@ -681,7 +704,10 @@ export class AkumaOwner {
     return { kind: "forked", childAkumaId: birth.child.id };
   }
 
-  async kill(options: Readonly<{ signal?: AbortSignal; initiator?: string }> = {}): Promise<KillEvidence> {
+  async kill(
+    options: Readonly<{ signal?: AbortSignal; initiator?: string }> = {},
+    onNewStop?: () => void,
+  ): Promise<KillEvidence> {
     let admitted = false;
     try {
       return (
@@ -689,8 +715,11 @@ export class AkumaOwner {
           this.paths,
           options.signal,
           false,
-          () => {
-            admitted = true;
+          {
+            onStop: () => {
+              admitted = true;
+            },
+            ...(onNewStop === undefined ? {} : { onNewStop }),
           },
           options.initiator,
         )

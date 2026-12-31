@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { z } from "zod";
+import { akumaCallerSchema, type AkumaCaller } from "./caller.js";
 import { abortableDelay } from "./abort.js";
 import { akumaWorkdirMissingError } from "./akuma-errors.js";
 import type { Soul } from "./heart/index.js";
@@ -20,6 +21,7 @@ export const bodyLaunchSchema = z
     paths: akumaPathsSchema,
     seed: launchSeedSchema.optional(),
     birthSession: sessionAdmissionSchema.optional(),
+    birthCaller: akumaCallerSchema.optional(),
     birthInitiator: z.string().optional(),
     refuseIfHeld: z.boolean().optional(),
     completion: z.object({ contractId: z.string().optional() }).strict().optional(),
@@ -30,6 +32,7 @@ export type BodyLaunch = z.infer<typeof bodyLaunchSchema>;
 export type ChildBodyLaunch = Readonly<{
   paths: AkumaPaths;
   seed: Omit<Soul, "createdAt">;
+  birthCaller?: AkumaCaller;
   birthInitiator?: string;
   completion?: Readonly<{ contractId?: string }>;
 }>;

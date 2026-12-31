@@ -1,4 +1,3 @@
-import { decodeAkumaCaller } from "../caller.js";
 import type { DatabaseSync } from "node:sqlite";
 import { parseAkumaId, type AkumaId } from "../identity.js";
 import { decodeProviderOptions, decodeProviderRecipe } from "../provider-recipe.js";
@@ -35,7 +34,6 @@ export function decodeSoulSeed(value: unknown): Omit<Soul, "createdAt"> {
   const description = soul.description === undefined ? undefined : nonblank(soul.description, "description");
   const provider = decodeProviderRecipe(soul.provider);
   const options = decodeProviderOptions(soul.options);
-  const caller = decodeAkumaCaller(soul.caller);
   if (soul.bare !== undefined && typeof soul.bare !== "boolean") {
     throw new Error("Akuma soul bare must be a boolean");
   }
@@ -47,7 +45,6 @@ export function decodeSoulSeed(value: unknown): Omit<Soul, "createdAt"> {
     options,
     cwd: nonblank(soul.cwd, "cwd"),
     origin: akumaOriginSchema.parse(soul.origin),
-    ...(caller === undefined ? {} : { caller }),
     ...(soul.bare === undefined ? {} : { bare: soul.bare }),
   };
 }

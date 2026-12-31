@@ -4,11 +4,13 @@ import { isKeiyakuError, KeiyakuError } from "../errors.js";
 import { decodeHarnessOwner, harnessOwner, type Owner } from "@astrosheep/square";
 import { readActorObservation } from "../akuma/heart/index.js";
 import { pathsForAkumaId, type AkumaId } from "../akuma/identity.js";
+import { readOrigin, type ExecutionAttribution } from "../attribution/index.js";
+import { boundedDiagnostic } from "../settings.js";
 import { readAliases } from "../alias/index.js";
 import { Keis } from "./contract-composition.js";
 import { Repo } from "./repo.js";
 import { dispatchAssociations } from "./selection.js";
-import { akumaCallerSchema, decodeAkumaCaller, projectAkumaBirth, type AkumaCaller } from "../akuma/caller.js";
+import { akumaCallerSchema, decodeAkumaCaller, type AkumaCaller } from "../akuma/caller.js";
 import { World, type WorldRoot } from "../world.js";
 import type { ContractId } from "../core/facts/types.js";
 
@@ -122,6 +124,17 @@ export async function akumaCallerFromEnvironment(
   return decodeAkumaCaller({ kind: "external", integration: external.slice(0, colon), id: external.slice(colon + 1) });
 }
 
+export async function bestEffortProvenance(
+  environment: NodeJS.ProcessEnv,
+  identity?: Readonly<{ owner: Owner; execution?: InvocationExecution }>,
+): Promise<ExecutionAttribution & Readonly<{ caller?: AkumaCaller }>> {
+  const caller = await akumaCallerFromEnvironment(environment, identity?.owner).catch(() => undefined);
+  return {
+    ...(caller === undefined ? {} : { caller }),
+    ...executionAttributionFromEnvironment(environment, identity?.execution),
+  };
+}
+
 type WhoamiCoordinates = Readonly<{ cwd: string; repo?: Repo; world: WorldRoot | null }>;
 type Unavailable = Readonly<{ kind: "unavailable"; diagnostic: string }>;
 type CallerFact =
@@ -178,19 +191,32 @@ async function observeActor({ world, akumaId }: Extract<AkumaCaller, { kind: "ak
     const actor = await readActorObservation(pathsForAkumaId(world, akumaId), akumaId);
     if (actor === null) return { initiator: undefined, profileUnavailable: akumaNotBornError(akumaId).message };
     const { soul, initiator } = actor;
-    const { caller, origin } = projectAkumaBirth(soul);
+    const { origin } = soul;
     const { model } = soul.options;
     return {
       ...(initiator === undefined ? {} : { initiator }),
       provider: soul.provider.name,
       ...(model === undefined ? {} : { model }),
       cwd: soul.cwd,
-      birthCaller: caller.kind === "unknown" ? caller : callerFact(caller),
       ...(origin.kind === "fork" ? { forkOrigin: origin.parent } : {}),
     };
   } catch (error) {
     const diagnostic = reason(error);
     return { initiator: { kind: "unavailable" as const, diagnostic }, profileUnavailable: diagnostic };
+  }
+}
+
+async function observeBirthCaller(
+  world: WorldRoot,
+  akumaId: AkumaId,
+  profilePresent: boolean,
+): Promise<Pick<WhoamiFacts, "birthCaller"> & Readonly<{ warning?: string }>> {
+  const unknown = profilePresent ? { birthCaller: { kind: "unknown" as const } } : {};
+  try {
+    const caller = (await readOrigin(world, akumaId))?.caller;
+    return caller === undefined ? unknown : { birthCaller: callerFact(caller) };
+  } catch (error) {
+    return { ...unknown, warning: `attribution unavailable: ${boundedDiagnostic(error)}` };
   }
 }
 
@@ -230,7 +256,8 @@ export async function whoami(
     return { ...facts, profileUnavailable: reason(error) };
   }
 
-  const failures: string[] = [];
+  const { warning, ...birth } = await observeBirthCaller(actorWorld, akumaId, profileUnavailable === undefined);
+  const failures = warning === undefined ? [] : [warning];
   try {
     const aliases = (await readAliases(actorWorld)).filter((binding) => binding.akumaId === akumaId);
     if (aliases.length > 0) facts.aliases = aliases.map(({ alias }) => alias);
@@ -242,5 +269,5 @@ export async function whoami(
   else if (dispatch.kind === "associated") facts.dispatchContract = dispatch.contractId;
   if (profileUnavailable !== undefined) facts.profileUnavailable = profileUnavailable;
   if (failures.length > 0) facts.warnings = failures;
-  return { ...facts, ...profile };
+  return { ...facts, ...profile, ...birth };
 }

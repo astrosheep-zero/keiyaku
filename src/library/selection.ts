@@ -171,19 +171,25 @@ export async function waitAkuma(
   );
 }
 
-export async function killAkuma(input: AkumaKillInput & Readonly<{ path: WorldRoot }>): Promise<AkumaKillResult> {
+export async function killAkuma(
+  input: AkumaKillInput & Readonly<{ path: WorldRoot }>,
+  onNewStop?: (id: AkumaStatus["id"]) => void,
+): Promise<AkumaKillResult> {
   const values = requireInput(input, "Akumas.kill input", ["path", "akuma", "initiator", "signal"]);
   if (typeof values.akuma !== "string" || values.akuma.trim().length === 0)
     throw new KeiyakuError("invalid-input", "akuma must be a nonblank string");
   const initiator = optionalNonblank(values.initiator, "initiator");
   const callerSignal = optionalSignal(values.signal);
   const addressed = await addressAkumaSet({ ...addressInput(values), akuma: [values.akuma] }, { forWrite: true });
-  return await executeKillAkuma({
-    path: addressed.path,
-    ids: addressed.orderedIds,
-    ...(initiator === undefined ? {} : { initiator }),
-    ...(callerSignal === undefined ? {} : { signal: callerSignal }),
-  }).catch((error: unknown) => {
+  return await executeKillAkuma(
+    {
+      path: addressed.path,
+      ids: addressed.orderedIds,
+      ...(initiator === undefined ? {} : { initiator }),
+      ...(callerSignal === undefined ? {} : { signal: callerSignal }),
+    },
+    onNewStop,
+  ).catch((error: unknown) => {
     if (error instanceof HeartUnbornError) throw akumaNotBornError(error.id);
     throw error;
   });
