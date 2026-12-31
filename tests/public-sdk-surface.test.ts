@@ -21,6 +21,11 @@ const options: ts.CompilerOptions = {
   types: ["node"],
 };
 const banned = new Set([
+  "recordAction",
+  "recordActions",
+  "attemptAttributionWrite",
+  "nukeAttribution",
+  "attributionDbPath",
   "z",
   "actorId",
   "DebtUpdateInvocation",
@@ -218,7 +223,9 @@ function memoryHost(files: Readonly<Record<string, string>>): ts.CompilerHost {
 test("package types close public signatures and compile external callers", () => {
   const file = resolve(tmpdir(), "keiyaku-public-sdk-consumer.mts").replaceAll("\\", "/");
   const source = `
-import { Kei, Keis, Keiyaku, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
+import { Kei, Keis, Keiyaku, Attribution, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
+  type InvocationExecution, type AttributionActionKind, type AttributionActionRecord, type AttributionEntityFamily,
+  type AttributionOrigin, type ExecutionAttribution, type ListActionsFilter, type AkumaCaller,
   isKeiyakuError, nuke, type ContractId, type Gate,
   type KeiyakuErrorCode, type KeiyakuErrorCategory, type KeiyakuErrorOptions, type SpawnResult, type AkumaTellResult, type AkumaId, type KanshiScopeInput,
   type KanshiBoardOptions, type KanshiCountsReport, type KanshiContractReport, type RegionRead,
@@ -234,6 +241,17 @@ import { Kei, Keis, Keiyaku, AkumaHost, Akumas, Kanshi, Settings, KeiyakuError,
 declare const repo: Repo;
 declare const world: WorldRoot;
 declare const akumaId: AkumaId;
+declare const caller: AkumaCaller;
+const attribution = Attribution.of(world);
+const origin: Promise<AttributionOrigin | null> = attribution.origin("kei/example");
+const origins: Promise<ReadonlyMap<string, AttributionOrigin>> = attribution.origins(["kei/example"]);
+const family: AttributionEntityFamily = "contract";
+const fleet: Promise<readonly string[]> = attribution.fleet(caller, family);
+const action: AttributionActionKind = "bind";
+const provenance: ExecutionAttribution = { model: "model" };
+const invocation: InvocationExecution = provenance;
+const filter: ListActionsFilter = { ...provenance, action };
+const actions: Promise<readonly AttributionActionRecord[]> = attribution.actions(filter);
 declare const outcome: NonNullable<KeiyakuError["outcome"]>;
 declare const spawn: SpawnResult;
 declare const tell: AkumaTellResult;

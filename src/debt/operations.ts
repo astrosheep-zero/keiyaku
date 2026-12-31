@@ -196,10 +196,18 @@ export async function updateDebt(world: WorldRoot, id: DebtId, input: UpdateDebt
 
 export { settleDebt } from "./lifecycle-operations.js";
 
-export async function listDebts(world: WorldRoot, selection: LifecycleSelection, limit?: number) {
+export async function listDebts(
+  world: WorldRoot,
+  selection: LifecycleSelection,
+  limit?: number,
+  ids?: ReadonlySet<string>,
+) {
   const selectedLimit = boundedListLimit(limit);
   const board = (await readBoard(world)).board;
-  const { rows, hasMore } = projectBoundedList(projectRows(board, selection), selectedLimit);
+  const { rows, hasMore } = projectBoundedList(
+    projectRows(board, selection).filter((row) => ids === undefined || ids.has(row.id)),
+    selectedLimit,
+  );
   return { rows, ...(hasMore ? { more: true as const } : {}) };
 }
 export async function readDebtDetail(world: WorldRoot, id: DebtId): Promise<DebtDetail | null> {

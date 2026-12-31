@@ -195,9 +195,8 @@ function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
   if (all && settled) refuse("ls", "--all and --settled are mutually exclusive");
   if ((all || settled) && (selector === "aku" || selector === "aku/"))
     refuse("ls", "--all and --settled select Contract, Debt, or Akuma-instance lifecycles only");
-  if (["debt", "debt/", "debt/*", "kei", "kei/", "kei/*", "aku", "aku/"].includes(selector)) {
-    if (mine) refuse("ls", "--mine selects Akuma instances only");
-  }
+  if (mine && (selector === "aku" || selector === "aku/"))
+    refuse("ls", "--mine selects Contract, Debt, or Akuma-instance catalogues only");
   return {
     name: "ls",
     input: {

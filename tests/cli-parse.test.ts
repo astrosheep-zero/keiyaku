@@ -54,7 +54,7 @@ test("repository overrides apply to repository consumers, including mixed waits"
   }
 });
 
-test("catalogue aliases normalize and caller scoping selects instances only", () => {
+test("catalogue aliases normalize and caller scoping selects entity catalogues", () => {
   const selectors = [
     ["kei/*", "kei/"],
     ["debt", "debt/"],
@@ -68,9 +68,9 @@ test("catalogue aliases normalize and caller scoping selects instances only", ()
   assert.deepEqual(command(["ls", "--mine"]), {
     name: "ls", input: { selector: "aku/*/*", mine: true }, output: "text",
   });
-  for (const catalogue of ["kei/", "debt/", "aku/"]) {
-    assert.throws(() => command(["ls", catalogue, "--mine"]), CliUsageError, catalogue);
-  }
+  for (const [raw, selector] of [["kei", "kei/"], ["kei/*", "kei/"], ["debt", "debt/"], ["debt/*", "debt/"]] as const)
+    assert.deepEqual(command(["ls", raw, "--mine"]), { name: "ls", input: { selector, mine: true }, output: "text" });
+  assert.throws(() => command(["ls", "aku/", "--mine"]), CliUsageError);
 });
 
 test("bind and amend distinguish omitted, supplied and cleared terms", () => {

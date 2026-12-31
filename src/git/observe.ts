@@ -325,9 +325,24 @@ async function readReadableJournals(
 }
 
 /** Readable-only catalogue collection over one frozen batch read; only local journal corruption leaves no row. */
-export function observeReadableContractJournals(read: GitReadObservation, selection?: ContractJournalClass) {
+export function observeReadableContractJournals(
+  read: GitReadObservation,
+  selection?: ContractJournalClass,
+  ids?: ReadonlySet<ContractId>,
+) {
   const paths = read.snapshot.paths;
-  return readReadableJournals(read, paths, journalSources(paths, selection));
+  const sources =
+    ids === undefined
+      ? journalSources(paths, selection)
+      : [...ids].flatMap((id) =>
+          (selection === undefined ? contractJournalPaths(id) : [contractJournalPath(id, selection)]).flatMap(
+            (path) => {
+              const entry = paths.get(path);
+              return entry === undefined ? [] : [[path, entry] as const];
+            },
+          ),
+        );
+  return readReadableJournals(read, paths, sources);
 }
 
 /** Observe only referenced direct endpoints beyond the readable active journals. Unobserved keys are unknown. */

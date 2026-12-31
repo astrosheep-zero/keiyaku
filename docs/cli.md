@@ -163,12 +163,12 @@ matching; a bounded display never narrows selector meaning. Complete identities
 retain the requested operation's missing-Contract refusal. Parsing selects each
 catalogue's described owner operation directly.
 
-An Akuma-instance `ls` may restrict its roster to the invocation's own caller,
-derived from the facet's captured invocation identity and environment. This
-selection stays World-local and includes direct and transitive descendants. Explicit selection of another caller
-belongs to the independent native Akumas surface. Absent or ambiguous identity,
-and caller scoping on a Contract, Debt, or akumaName catalogue, refuse at the
-usage boundary rather than returning a misleading empty list.
+Contract, Debt, and Akuma-instance catalogues may be scoped to the invocation's
+own caller through its World-local Attribution fleet, including direct origins
+and transitive Akuma descendants. Explicit selection of another caller belongs
+to the independent native Akumas surface. Absent or ambiguous identity and
+caller scoping on an akumaName catalogue refuse at the usage boundary rather
+than returning a misleading empty list.
 
 Spawn keeps its native creation and submission judgment. Ordinary Tell reports
 admission; observing that input requires an explicit bound. Kill returns native

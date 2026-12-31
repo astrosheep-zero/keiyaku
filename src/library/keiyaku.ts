@@ -37,10 +37,12 @@ import {
   type InvocationExecution,
 } from "./keiyaku-identity.js";
 import { contractId, type ContractId, type JournalEntry } from "../core/facts/types.js";
+import { contractIdSchema } from "../git/identity.js";
 import { Settings } from "../settings.js";
 import { World, type WorldRoot } from "../world.js";
 import { withOutcomeReceipt, type ContractVerb } from "./outcome.js";
-import { Keis, keisAt } from "./contract-composition.js";
+import { Keis, keisAt, listKeis } from "./contract-composition.js";
+export type { InvocationExecution } from "./keiyaku-identity.js";
 import { bindKei, prepareContractTerms } from "./contract-creation.js";
 import { captureLocalContractComposition } from "./contract-settings.js";
 import { createKeiHandle } from "./kei.js";
@@ -50,7 +52,7 @@ import { validateArcMarkdown } from "./input.js";
 import { nukeKeiyaku } from "./nuke.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import * as debt from "./keiyaku-debt.js";
-import { attemptAttributionWrite, recordActions, type RecordActionInput } from "../attribution/index.js";
+import { attemptAttributionWrite, recordActions, fleetEntities, type RecordActionInput } from "../attribution/index.js";
 
 export type KeiyakuFor = Readonly<{
   cwd: string;
@@ -444,14 +446,22 @@ export class Keiyaku {
       const bound = input.limit === undefined ? {} : { limit: input.limit };
       const lifecycle = input.lifecycle === undefined ? {} : { selection: input.lifecycle };
       if (selector === "kei/") {
+        const caller = await this.#resolveLsCaller(input.mine, "Contracts");
         const at = await this.#coordinates("required");
-        return Keis.of(at.repo!).list({ ...bound, ...lifecycle });
+        if (caller === undefined) return Keis.of(at.repo!).list({ ...bound, ...lifecycle });
+        const world = await World.prove(at.repo!.root);
+        const ids = new Set(
+          (await fleetEntities(world, caller, "contract")).flatMap((id) => {
+            const parsed = contractIdSchema.safeParse(id);
+            return parsed.success ? [parsed.data] : [];
+          }),
+        );
+        return listKeis(scopeForRepo(at.repo!), { ...bound, ...lifecycle }, ids);
       }
-      if (selector === "debt/")
-        return debt.debtLs(this.#input, {
-          ...bound,
-          ...lifecycle,
-        });
+      if (selector === "debt/") {
+        const caller = await this.#resolveLsCaller(input.mine, "Debts");
+        return debt.debtLs(this.#input, { ...bound, ...lifecycle }, caller);
+      }
       if (selector === "aku/") {
         const at = await this.#coordinates("none");
         return Akumas.akumaNames({
@@ -463,7 +473,7 @@ export class Keiyaku {
       const name = selector.split("/")[1]!;
       const akumaName = name === "*" ? undefined : name;
       const at = await this.#akumaCoordinates();
-      const caller = await this.#resolveLsCaller(input.mine);
+      const caller = await this.#resolveLsCaller(input.mine, "Akumas");
       return Akumas.of(at.world).list({
         ...bound,
         ...lifecycle,
@@ -635,7 +645,10 @@ export class Keiyaku {
     });
   }
 
-  async #resolveLsCaller(mine: boolean | undefined): Promise<AkumaCaller | undefined> {
+  async #resolveLsCaller(
+    mine: boolean | undefined,
+    family: "Akumas" | "Contracts" | "Debts",
+  ): Promise<AkumaCaller | undefined> {
     if (mine !== true) return undefined;
     let caller: AkumaCaller | undefined;
     try {
@@ -645,7 +658,7 @@ export class Keiyaku {
     }
     if (caller === undefined) {
       throw usageError(
-        "listing the caller's own Akumas requires a caller identity; set KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD or run inside a calling host",
+        `listing the caller's own ${family} requires a caller identity; set KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD or run inside a calling host`,
       );
     }
     return caller;

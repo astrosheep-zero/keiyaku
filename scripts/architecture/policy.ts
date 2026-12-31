@@ -966,6 +966,15 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
     {
       source: "index.ts",
       allow: [
+        any("attribution/index.ts", [
+          "Attribution",
+          "AttributionActionKind",
+          "AttributionActionRecord",
+          "AttributionEntityFamily",
+          "AttributionOrigin",
+          "ExecutionAttribution",
+          "ListActionsFilter",
+        ]),
         types("bounded-list.ts", ["LifecycleSelection"]),
         any("errors.ts", [
           "KeiyakuError",

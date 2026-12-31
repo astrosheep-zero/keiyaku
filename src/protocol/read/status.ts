@@ -370,11 +370,16 @@ export async function readContractCatalogue(
   observation: GitReadObservation,
   limit?: number,
   selection: LifecycleSelection = "active",
+  ids?: ReadonlySet<ContractId>,
 ): Promise<ContractCatalogue> {
   const journalSelection = selection === "all" ? undefined : selection === "active" ? "active" : "terminal";
-  const { journals: contracts, skipped } = await observeReadableContractJournals(observation, journalSelection);
+  const { journals: contracts, skipped } = await observeReadableContractJournals(observation, journalSelection, ids);
   const matching = selectedContractStates(contracts)
-    .filter(({ state }) => selection === "all" || contractLifecycle(phaseFor(state)) === selection)
+    .filter(
+      ({ state }) =>
+        (selection === "all" || contractLifecycle(phaseFor(state)) === selection) &&
+        (ids === undefined || ids.has(state.id)),
+    )
     .sort(compareRecentContracts);
   const selected = limit === undefined ? { rows: matching, hasMore: false } : projectBoundedList(matching, limit);
   const rows = selected.rows.map(({ state }) => summaryFor(state, documentFor(state)));

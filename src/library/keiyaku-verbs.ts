@@ -159,7 +159,7 @@ const lsInputSchema = z
       .describe(catalogueSelector),
     limit: boundedListLimitSchema.exactOptional(),
     lifecycle: catalogueSelection,
-    mine: optBool.describe("Your Akumas and descendants; instances only (defaults selector to aku/*/*)."),
+    mine: optBool.describe("Your Akumas, Contracts, and Debts including descendants (defaults selector to aku/*/*)."),
   })
   .superRefine(({ selector, lifecycle, mine }, context) => {
     const resolved = selector ?? (mine === true ? "aku/*/*" : undefined);
@@ -172,8 +172,11 @@ const lsInputSchema = z
         code: "custom",
         message: "lifecycle is valid only with a Contract, Debt, or Akuma-instance catalogue",
       });
-    if (mine !== undefined && (!resolved.startsWith("aku/") || resolved === "aku/"))
-      context.addIssue({ code: "custom", message: "mine is valid only with an Akuma-instance catalogue" });
+    if (mine !== undefined && resolved === "aku/")
+      context.addIssue({
+        code: "custom",
+        message: "mine is valid only with a Contract, Debt, or Akuma-instance catalogue",
+      });
   })
   .readonly();
 const spawnFields = {

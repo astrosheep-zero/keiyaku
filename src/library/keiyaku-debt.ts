@@ -8,10 +8,11 @@ import {
   type DebtAbsent,
   type DebtShowResult,
 } from "../debt/index.js";
-import { addDebt, create } from "../debt/operations.js";
+import { addDebt, create, listDebts } from "../debt/operations.js";
 import { addInput, addDocumentInput, record, debtId, updateInput } from "../debt/input.js";
 import { parseDebtCreationDocument } from "../debt/document.js";
-import { attemptAttributionWrite, recordAction } from "../attribution/index.js";
+import { attemptAttributionWrite, recordAction, fleetEntities } from "../attribution/index.js";
+import type { AkumaCaller } from "../akuma/caller.js";
 import type { WorldRoot } from "../world.js";
 import { bestEffortProvenance } from "./keiyaku-identity.js";
 import { invocationCoordinates } from "./keiyaku-coordinates.js";
@@ -72,10 +73,16 @@ export async function debtShow(at: KeiyakuFor, id: string): Promise<DebtShowResu
   const coord = await coordinates(at);
   return coord.world === null ? absent : Debts.of(coord.world).debt(id).read();
 }
-export async function debtLs(at: KeiyakuFor, input: DebtListInvocation) {
-  debtRowViewLimit(input.limit);
+export async function debtLs(at: KeiyakuFor, input: DebtListInvocation, caller?: AkumaCaller) {
+  const limit = debtRowViewLimit(input.limit);
   const coord = await coordinates(at);
-  return coord.world === null ? ({ kind: "debt-catalogue", absent: true } as const) : Debts.of(coord.world).list(input);
+  if (coord.world === null) return { kind: "debt-catalogue", absent: true } as const;
+  if (caller === undefined) return Debts.of(coord.world).list(input);
+  const ids = new Set(await fleetEntities(coord.world, caller, "debt"));
+  return {
+    ...(await listDebts(coord.world, input.selection ?? "active", limit, ids)),
+    kind: "debt-catalogue" as const,
+  };
 }
 export async function debtDoctor(at: KeiyakuFor) {
   const coord = await coordinates(at);

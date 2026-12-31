@@ -273,7 +273,7 @@ export const CONTRACT_COMMAND_SPECS = {
     stdin: "none",
     flags: { limit: "value", json: "boolean", mine: "boolean", settled: "boolean", all: "boolean" },
     usage:
-      'ls debt[/] [--settled | --all] [--limit <count>]\nls kei[/] [--settled | --all] [--limit <count>]\nls aku[/] [--limit <count>]\nls aku/<name>[/] [--settled | --all] [--limit <count>]\nls "aku/<name>/*" [--settled | --all] [--limit <count>]\nls "aku/*/*" [--settled | --all] [--limit <count>]\nls [aku/<name>[/] | "aku/<name>/*" | "aku/*/*"] --mine [--settled | --all] [--limit <count>]',
+      'ls debt[/] [--mine] [--settled | --all] [--limit <count>]\nls kei[/] [--mine] [--settled | --all] [--limit <count>]\nls aku[/] [--limit <count>]\nls aku/<name>[/] [--settled | --all] [--limit <count>]\nls "aku/<name>/*" [--settled | --all] [--limit <count>]\nls "aku/*/*" [--settled | --all] [--limit <count>]\nls [aku/<name>[/] | "aku/<name>/*" | "aku/*/*"] --mine [--settled | --all] [--limit <count>]',
     purpose: "List debts (ls debt), contracts (ls kei), or akumas (ls aku).",
     details: [
       "Lists default to active work plus unresolved Akuma faults; --settled selects work at rest and --all selects everything.",
@@ -283,8 +283,8 @@ export const CONTRACT_COMMAND_SPECS = {
       "ls aku/ lists the spawnable Akuma-name catalog; ls aku/<name> lists recent retained Akuma instances under one name.",
       'ls "aku/<name>/*" is the same roster in glob form; ls "aku/*/*" lists recent retained Akuma instances across names.',
       "--limit bounds the rows returned and accepts an integer from 1 to 500.",
-      "--mine selects the caller identity of this process and lists that caller's direct and transitive descendants in this World.",
-      "Caller scoping is World-local, composes with lifecycle selection, and refuses for Contract, Debt, or Akuma-name catalogues. Lifecycle selection also refuses for Akuma-name catalogues.",
+      "--mine selects the caller's direct and transitive fleet; without a selector it lists aku/*/*.",
+      "Caller scoping is World-local, composes with lifecycle selection, and refuses only for Akuma-name catalogues. Lifecycle selection also refuses for Akuma-name catalogues.",
       "Descendant rows name their immediate calling Akuma beside the row.",
       "--repo selects a repository for Contract lists and optional Akuma instance enrichment; it is not accepted for Debts or Akuma names.",
     ].join("\n"),

@@ -82,11 +82,12 @@ export async function contractCatalogueOperation(
     channel: GitDecodeChannel;
     selection?: LifecycleSelection;
     limit?: number;
+    ids?: ReadonlySet<ContractId>;
   }>,
 ): Promise<ContractCatalogue> {
   const limit = input.limit === undefined ? undefined : boundedListLimit(input.limit);
   return withGitReadObservation(input.scope, input.channel, (observation) =>
-    readContractCatalogue(observation, limit, input.selection),
+    readContractCatalogue(observation, limit, input.selection, input.ids),
   );
 }
 

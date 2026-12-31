@@ -113,7 +113,11 @@ function reconcileKeiyaku(scope: RepositoryScope, composition: LocalContractComp
   return run;
 }
 
-export async function listKeis(scope: RepositoryScope, input: ContractListInput): Promise<ContractList> {
+export async function listKeis(
+  scope: RepositoryScope,
+  input: ContractListInput,
+  ids?: ReadonlySet<ContractId>,
+): Promise<ContractList> {
   const values = requireInput(input, "Keis.list input", ["selection", "limit"]);
   const selection = lifecycleSelection(values.selection);
   const limit = values.limit;
@@ -125,6 +129,7 @@ export async function listKeis(scope: RepositoryScope, input: ContractListInput)
         scope,
         channel,
         selection,
+        ...(ids === undefined ? {} : { ids }),
         ...(limit === undefined ? {} : { limit }),
       }),
     ),

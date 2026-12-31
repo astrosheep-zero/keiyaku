@@ -7,7 +7,9 @@ Repo-bound Contract collection, Akuma as the standalone single-Akuma product, Ak
 plural Akuma composition, Debt as its independent product, Kanshi as an immutable
 coordinate-bound composition for World, addressed Contract, count and Region
 observation, Settings as a loader and immutable loaded value, Repo, World, and
-the named `nuke` operation. Plugin types belong to the plugin entry. No other subpath, compatibility
+the named `nuke` operation, and a World-bound read-only Attribution query handle
+owned by [attribution.md](attribution.md). Attribution exposes no write or reset door.
+Plugin types belong to the plugin entry. No other subpath, compatibility
 alias, or other generic mixed orchestration facade exists. The one invocation
 facet is `Keiyaku`, owned by [public-keiyaku.md](public-keiyaku.md). No private
 execution, composition, or storage mechanism is reachable from these entries.

@@ -8,7 +8,15 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
 import type { AkumaList } from "../src/library/akumas.js";
 import type { AkumaCaller } from "../src/akuma/caller.js";
+import { akumaId } from "../src/akuma/identity.js";
 import { Akumas, Keiyaku } from "../src/index.js";
+import { attributionDbPath, recordActions } from "../src/attribution/index.js";
+import { writeFile } from "node:fs/promises";
+import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
+import { contractJournalPath } from "../src/git/identity.js";
+import { GIT_REF, readGitPaths, repositoryAt, updateGitTree, writeBlob, writeCommit } from "../src/git/repository.js";
+import type { ContractCatalogue } from "../src/protocol/read/status.js";
+import type { DebtCatalogue } from "../src/debt/index.js";
 import { akumaCallerFromEnvironment } from "../src/library/keiyaku-identity.js";
 import { CliUsageError, parseArgv } from "../src/cli/parse.js";
 import { World } from "../src/world.js";
@@ -153,6 +161,91 @@ test("ls --mine selects this process caller's World-local descendants", async (t
   }
 });
 
+test("Contract and Debt fleets scope CLI, invocation, and MCP before lifecycle bounds", async (t) => {
+  const repo = repositoryWithMain();
+  const world = await World.at(repo.path);
+  const elsewhere = await World.at(temporaryDirectory(t, "mine-elsewhere-"));
+  const a = akumaId({ akumaName: "worker", suffix: "12345678" });
+  const b = akumaId({ akumaName: "worker", suffix: "87654321" });
+  const root = { kind: "external", integration: "test", id: "root" } as const;
+  const child = { kind: "akuma", world, akumaId: a } as const;
+  await recordActions(world, [
+    { entityId: a, action: "spawn", caller: root },
+    { entityId: b, action: "spawn", caller: child },
+  ]);
+  const descendantEnv = { KEIYAKU_ACTOR_ID: b, KEIYAKU_ACTOR_WORLD: world };
+  const descendant = Keiyaku.for({ cwd: world, environment: descendantEnv });
+  const other = Keiyaku.for({ cwd: world, environment: { KEIYAKU_EXTERNAL_CALLER: "other:elsewhere" } });
+  const active = accepted(await descendant.bind({ terms: document(), target: null, gates: ["reviewed"] }));
+  const settled = accepted(await descendant.bind({ terms: document(), target: null, gates: ["reviewed"] }));
+  accepted(await descendant.abandon({ selector: settled.contractId }));
+  const otherContract = accepted(await other.bind({ terms: document(), target: null, gates: ["reviewed"] }));
+  const debt = accepted(await descendant.debtAdd({ title: "Fleet active" }));
+  const done = accepted(await descendant.debtAdd({ title: "Fleet done" }));
+  accepted(await descendant.debtUpdate({ debt: done.id, state: "done" }));
+  accepted(await other.debtAdd({ title: "Other active" }));
+  const rootEnv = { KEIYAKU_EXTERNAL_CALLER: "test:root" };
+  for (const environment of [rootEnv, { KEIYAKU_ACTOR_ID: a, KEIYAKU_ACTOR_WORLD: world }]) {
+    const api = Keiyaku.for({ cwd: world, environment });
+    const activeContracts = await api.ls({ selector: "kei/", mine: true, limit: 1 }) as ContractCatalogue;
+    assert.deepEqual(activeContracts.rows?.map((row) => row.id), [active.contractId]);
+    assert.equal(activeContracts.more, undefined);
+    const settledContracts = await api.ls({ selector: "kei/", mine: true, lifecycle: "settled" }) as ContractCatalogue;
+    assert.deepEqual(settledContracts.rows?.map((row) => row.id), [settled.contractId]);
+    assert.equal((await api.ls({ selector: "kei/", mine: true, lifecycle: "all", limit: 1 }) as ContractCatalogue).more, true);
+    const activeDebts = await api.ls({ selector: "debt/", mine: true, limit: 1 }) as DebtCatalogue;
+    assert.ok("rows" in activeDebts);
+    assert.deepEqual(activeDebts.rows.map((row) => row.id), [debt.id]);
+    assert.equal(activeDebts.more, undefined);
+    const settledDebts = await api.ls({ selector: "debt/", mine: true, lifecycle: "settled" }) as DebtCatalogue;
+    assert.ok("rows" in settledDebts);
+    assert.deepEqual(settledDebts.rows.map((row) => row.id), [done.id]);
+    const allDebts = await api.ls({ selector: "debt/", mine: true, lifecycle: "all", limit: 1 }) as DebtCatalogue;
+    assert.ok("rows" in allDebts);
+    assert.equal(allDebts.more, true);
+  }
+  const unrelated = Keiyaku.for({ cwd: world, environment: { KEIYAKU_EXTERNAL_CALLER: "other:nobody" } });
+  assert.equal((await unrelated.ls({ selector: "kei/", mine: true }) as ContractCatalogue).rows, undefined);
+  const noDebts = await unrelated.ls({ selector: "debt/", mine: true }) as DebtCatalogue;
+  assert.ok("rows" in noDebts);
+  assert.deepEqual(noDebts.rows, []);
+  const cliContracts = await cliJson<ContractCatalogue>(["-C", elsewhere, "--repo", world, "ls", "kei/", "--mine", "--settled", "--limit", "1"], { environment: rootEnv });
+  assert.equal(cliContracts.exit, 0, cliContracts.stderr);
+  assert.deepEqual(cliContracts.value.rows?.map((row) => row.id), [settled.contractId]);
+  const cliDebts = await cliJson<DebtCatalogue>(["-C", world, "ls", "debt/", "--mine", "--all", "--limit", "1"], { environment: rootEnv });
+  assert.equal(cliDebts.exit, 0, cliDebts.stderr);
+  assert.ok("rows" in cliDebts.value);
+  assert.equal(cliDebts.value.more, true);
+  const adapter = createKeiyakuMcpServer({ cwd: world, environment: rootEnv, version: "test" });
+  const client = new Client({ name: "mine-entity", version: "1" });
+  const [aTransport, bTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(aTransport), adapter.server.connect(bTransport)]);
+  try {
+    for (const [selector, id] of [["kei/", active.contractId], ["debt/", debt.id]] as const) {
+      const response = await client.callTool({ name: "ls", arguments: { selector, mine: true } });
+      assert.equal(response.isError, false);
+      assert.match((response.content as { text: string }[])[0]!.text, new RegExp(id));
+    }
+  } finally {
+    await client.close();
+    await adapter.server.close();
+  }
+  const git = await repositoryAt(world);
+  const corruptPaths = [contractJournalPath(active.contractId), contractJournalPath(otherContract.contractId)];
+  const snapshot = await readGitPaths(git, corruptPaths);
+  const bad = await writeBlob(git, "bad journal\n");
+  const tree = await updateGitTree(git, snapshot.tree, new Map(corruptPaths.map((path) => [path, { oid: bad }])));
+  const commit = await writeCommit({ repository: git, tree, parent: snapshot.commit });
+  repo.run(["update-ref", GIT_REF, commit, snapshot.commit!]);
+  const partial = await Keiyaku.for({ cwd: world, environment: rootEnv }).ls({ selector: "kei/", mine: true }) as ContractCatalogue;
+  assert.equal(partial.skipped, 1, "only the unreadable fleet journal contributes to skipped");
+  assert.equal(partial.rows, undefined);
+  await writeFile(attributionDbPath(world), "corrupt");
+  for (const selector of ["kei/", "debt/"] as const)
+    await assert.rejects(Keiyaku.for({ cwd: world, environment: rootEnv }).ls({ selector, mine: true }), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
+  await assert.rejects(Keiyaku.for({ cwd: world, environment: { KEIYAKU_ACTOR_ID: a, KEIYAKU_ACTOR_WORLD: elsewhere } }).ls({ selector: "debt/", mine: true }), (error: unknown) => isKeiyakuError(error, "authority-corruption"));
+});
+
 test("ls --mine JSON usage failure retains a single-line native diagnostic", async (t) => {
   const root = await World.at(temporaryDirectory(t, "keiyaku-cli-caller-json-refusal-"));
   const facet = Keiyaku.for({ cwd: root, environment: {} });
@@ -173,9 +266,16 @@ test("ls --mine JSON usage failure retains a single-line native diagnostic", asy
   assert.doesNotMatch(result.value.diagnostic, /[\r\n]/u);
 });
 
-test("ls caller selection refuses absent identity and non-Akuma catalogues", async (t) => {
+test("ls caller selection refuses absent identity and Akuma-name catalogues", async (t) => {
   const root = await World.at(temporaryDirectory(t, "keiyaku-cli-caller-refusal-"));
   const facet = Keiyaku.for({ cwd: root, environment: {} });
+  for (const selector of ["kei/", "debt/"] as const) {
+    await assert.rejects(facet.ls({ selector, mine: true }), (error: unknown) => isKeiyakuError(error, "usage"));
+    await assert.rejects(Keiyaku.for({ cwd: root, environment: { CODEX_THREAD_ID: "codex", PI_SESSION_ID: "pi" } }).ls({ selector, mine: true }), (error: unknown) => isKeiyakuError(error, "usage"));
+  }
+  const absent = temporaryDirectory(t, "mine-absent-");
+  assert.deepEqual(await Keiyaku.for({ cwd: absent, environment: { KEIYAKU_EXTERNAL_CALLER: "test:root" } }).ls({ selector: "debt/", mine: true }), { kind: "debt-catalogue", absent: true });
+  await assert.rejects(Keiyaku.for({ cwd: absent, environment: {} }).ls({ selector: "debt/", mine: true }), (error: unknown) => isKeiyakuError(error, "usage"));
   await assert.rejects(
     facet.ls({ selector: "aku/*/*", mine: true }),
     (error: unknown) => isKeiyakuError(error, "usage") && /listing the caller's own Akumas requires a caller identity/u.test(error.message),
@@ -194,8 +294,6 @@ test("ls caller selection refuses absent identity and non-Akuma catalogues", asy
   for (const argv of [
     ["ls", "aku/*/*", "--caller", "test:root"],
     ["ls", "aku/", "--mine"],
-    ["ls", "kei", "--mine"],
-    ["ls", "debt", "--mine"],
   ]) {
     assert.throws(() => parseArgv(argv), CliUsageError, argv.join(" "));
   }

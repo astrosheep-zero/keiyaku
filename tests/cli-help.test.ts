@@ -41,7 +41,8 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(statusHelp, /status \[<kei\/\.\.\.\|aku\/\.\.\.\|@alias>\]/u);
   const lsHelp = renderContractHelp("ls");
   assert.match(lsHelp, /--mine \[--settled \| --all\] \[--limit <count>\]/u);
-  assert.match(lsHelp, /ls debt\[\/\] \[--settled \| --all\] \[--limit <count>\]/u);
+  assert.match(lsHelp, /ls debt\[\/\] \[--mine\] \[--settled \| --all\] \[--limit <count>\]/u);
+  assert.match(lsHelp, /ls kei\[\/\] \[--mine\]/u);
 });
 
 test("help is stdout zero and does not enter an absent world", async () => {

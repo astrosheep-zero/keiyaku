@@ -23,6 +23,61 @@ export type AttributionOrigin = AttributionActionRecord & Readonly<{ action: Ori
 export type ListActionsFilter = ExecutionAttribution &
   Readonly<{ entityId?: string; action?: AttributionActionKind; caller?: AkumaCaller; since?: string; limit?: number }>;
 
+export type Attribution = Readonly<{
+  root: WorldRoot;
+  origin(entityId: string): Promise<AttributionOrigin | null>;
+  origins(entityIds: readonly string[]): Promise<ReadonlyMap<string, AttributionOrigin>>;
+  fleet(caller: AkumaCaller, family: AttributionEntityFamily): Promise<readonly string[]>;
+  actions(filter?: ListActionsFilter): Promise<readonly AttributionActionRecord[]>;
+}>;
+
+export const Attribution = Object.freeze({
+  of(world: WorldRoot): Attribution {
+    nonblank(world, "world");
+    return Object.freeze({
+      root: world,
+      origin(entityId: string) {
+        return readOrigin(world, nonblank(entityId, "entityId"));
+      },
+      origins(entityIds: readonly string[]) {
+        if (!Array.isArray(entityIds))
+          throw new KeiyakuError("invalid-input", "Attribution entityIds must be an array");
+        for (const id of entityIds) nonblank(id, "entityId");
+        return readOrigins(world, entityIds);
+      },
+      fleet(caller: AkumaCaller, family: AttributionEntityFamily) {
+        const valid = decodeAkumaCaller(caller);
+        if (valid === undefined) throw new KeiyakuError("invalid-input", "Attribution caller is required");
+        if (family !== "akuma" && family !== "contract" && family !== "debt")
+          throw new KeiyakuError("invalid-input", "Invalid Attribution family");
+        return fleetEntities(world, valid, family);
+      },
+      actions(filter?: ListActionsFilter) {
+        if (filter !== undefined) {
+          if (
+            filter === null ||
+            typeof filter !== "object" ||
+            (Object.getPrototypeOf(filter) !== Object.prototype && Object.getPrototypeOf(filter) !== null)
+          )
+            throw new KeiyakuError("invalid-input", "Attribution filter must be a plain object");
+          const allowed = ["entityId", "action", "caller", "provider", "model", "effort", "since", "limit"];
+          if (Reflect.ownKeys(filter).some((key) => typeof key !== "string" || !allowed.includes(key)))
+            throw new KeiyakuError("invalid-input", "Invalid Attribution filter key");
+          for (const key of ["entityId", "provider", "model", "effort", "since"] as const) {
+            if (filter[key] !== undefined) nonblank(filter[key], key);
+          }
+          if (filter.action !== undefined && !actionSet.includes(filter.action))
+            throw new KeiyakuError("invalid-input", "Invalid Attribution action");
+          if (filter.caller !== undefined) decodeAkumaCaller(filter.caller);
+          if (filter.limit !== undefined && (!Number.isSafeInteger(filter.limit) || filter.limit < 0))
+            throw new KeiyakuError("invalid-input", "Attribution list limit must be a nonnegative safe integer");
+        }
+        return listActions(world, filter);
+      },
+    });
+  },
+});
+
 type Row = Record<string, SQLOutputValue>;
 const actionSet: readonly AttributionActionKind[] = Object.values(actionsByFamily).flat();
 const originSet: readonly AttributionActionKind[] = Object.values(originsByFamily).flat();
@@ -357,9 +412,9 @@ export async function fleetEntities(
   caller: AkumaCaller,
   family: AttributionEntityFamily,
 ): Promise<readonly string[]> {
-  if (caller.kind === "akuma" && caller.world !== world) return [];
   const root = encodeAttributionCaller(caller);
   return read(world, [], (database) => {
+    if (caller.kind === "akuma" && caller.world !== world) return [];
     const ownedOrigins = `actions.caller IS NOT NULL AND ${isOrigin}`;
     // UNION deduplicates caller coordinates even when retained edges cycle.
     return database

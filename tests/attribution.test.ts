@@ -19,7 +19,7 @@ import {
   type RecordActionInput,
 } from "../src/attribution/index.js";
 import { KeiyakuError } from "../src/errors.js";
-import { Keiyaku } from "../src/index.js";
+import { Attribution, Keiyaku } from "../src/index.js";
 import { observeContractAt } from "../src/git/observe.js";
 import { withGitDecodeChannel } from "../src/git/read-observation.js";
 import { repositoryAt } from "../src/git/repository.js";
@@ -45,6 +45,29 @@ async function scratch(t: TestContext): Promise<WorldRoot> {
 function corrupt(error: unknown): boolean {
   return error instanceof KeiyakuError && error.category === "authority-corruption";
 }
+
+test("public Attribution queries validate their boundary and expose read-only provenance", async (t) => {
+  const world = await scratch(t);
+  const api = Attribution.of(world);
+  assert.equal(api.root, world);
+  await recordActions(world, [
+    { entityId: FIRST, action: "spawn", caller: ROOT, at: AT },
+    { entityId: CONTRACT, action: "bind", caller: akumaCaller(world), at: LATER, model: "model", effort: "high" },
+  ]);
+  assert.equal((await api.origin(CONTRACT))?.caller?.kind, "akuma");
+  assert.deepEqual([...((await api.origins([FIRST, CONTRACT])).keys())].sort(), [FIRST, CONTRACT].sort());
+  assert.deepEqual(await api.fleet(ROOT, "contract"), [CONTRACT]);
+  assert.equal((await api.actions({ model: "model", effort: "high", action: "bind", since: LATER, limit: 1 })).length, 1);
+  assert.deepEqual(await api.actions({ model: "model", limit: 0 }), []);
+  const invalid = (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input";
+  for (const value of [null, 1, " "]) assert.throws(() => Attribution.of(value as WorldRoot), invalid);
+  for (const value of [null, 1, " "]) assert.throws(() => api.origin(value as string), invalid);
+  for (const value of [null, "id", ["ok", " "]]) assert.throws(() => api.origins(value as string[]), invalid);
+  assert.throws(() => api.fleet(undefined as unknown as AkumaCaller, "debt"), invalid);
+  assert.throws(() => api.fleet(ROOT, "invalid" as "debt"), invalid);
+  for (const filter of [null, [], { extra: true }, { model: " " }, { action: "unknown" }, { caller: {} }, { limit: -1 }, { limit: 1.5 }])
+    assert.throws(() => api.actions(filter as never), invalid);
+});
 
 test("records origin and action provenance independently across all entity families", async (t) => {
   const world = await scratch(t);

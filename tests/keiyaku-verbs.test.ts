@@ -71,6 +71,8 @@ test("discovery admits canonical selections and pure owner input", async () => {
     if (parsed.success) assert.equal(parsed.data.selector, canonical);
   }
   assert.equal(Keiyaku.verbs.ls.input.safeParse({ mine: true }).success, true);
+  for (const selector of ["kei/", "debt/", "aku/*/*"]) assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector, mine: true }).success, true);
+  assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector: "aku/", mine: true }).success, false);
   assert.equal(Keiyaku.verbs.ls.input.safeParse({}).success, false);
   for (const selector of ["aku/Bad Name/*", "bad", "kei/foo/bar"]) {
     assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
