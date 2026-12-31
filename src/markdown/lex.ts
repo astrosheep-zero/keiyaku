@@ -1,10 +1,13 @@
-import { MarkdownParseError, type FenceState, type MarkdownToken, type SourceSpan } from "./types.js";
 import { isAlias, isMap, isScalar, isSeq, parseDocument, type Node, type Pair } from "yaml";
-import type { FrontmatterValue } from "./types.js";
+import {
+  MarkdownParseError,
+  type FenceToken,
+  type FrontmatterValue,
+  type MarkdownToken,
+  type SourceSpan,
+} from "./types.js";
 
 type SourceLine = Readonly<{ text: string; raw: string; span: SourceSpan }>;
-
-type FenceOpening = FenceState & Readonly<{ leadingSpaces: number; info: string }>;
 
 function leadingSpaces(line: string): number {
   let index = 0;
@@ -12,26 +15,29 @@ function leadingSpaces(line: string): number {
   return index;
 }
 
-function fenceOpening(line: string): FenceOpening | null {
-  const spaces = leadingSpaces(line);
-  if (spaces > 3) return null;
-  const value = line.slice(spaces);
-  const delimiter = value.startsWith("```") ? "`" : value.startsWith("~~~") ? "~" : null;
-  if (delimiter === null) return null;
-  let length = 0;
-  while (value[length] === delimiter) length += 1;
-  const info = value.slice(length).trim();
-  if (delimiter === "`" && info.includes("`")) return null;
-  return { delimiter, length, leadingSpaces: spaces, info };
-}
-
-export function fenceClosing(line: string, fence: FenceState): boolean {
-  const spaces = leadingSpaces(line);
-  if (spaces > 3) return false;
-  const value = line.slice(spaces);
-  let length = 0;
-  while (value[length] === fence.delimiter) length += 1;
-  return length >= fence.length && /^[ \t]*$/.test(value.slice(length));
+function fenceToken(line: SourceLine, indent: number, active?: FenceToken): FenceToken | null {
+  if (indent > 3) return null;
+  const marker = /^(`{3,}|~{3,})/.exec(line.text.slice(indent))?.[0];
+  if (marker === undefined) return null;
+  const delimiter = marker[0] as FenceToken["delimiter"];
+  const length = marker.length;
+  const suffix = line.text.slice(indent + length);
+  const closing = /^[ \t]*$/.test(suffix);
+  const info = suffix.trim();
+  if (active === undefined) {
+    if (delimiter === "`" && info.includes("`")) return null;
+  } else if (!closing || delimiter !== active.delimiter || length < active.length) return null;
+  // A bare final CR is not a line ending in the AST.
+  return {
+    type: "fence",
+    raw: line.raw,
+    span: line.span,
+    indent,
+    delimiter,
+    length,
+    info,
+    closing: closing && !line.raw.endsWith("\r"),
+  };
 }
 
 function sourceLines(source: string, start: number): readonly SourceLine[] {
@@ -61,14 +67,7 @@ function header(line: string): Readonly<{ level: number; text: string }> | null 
   return text.length === 0 ? null : { level, text };
 }
 
-function listMarker(line: string): Readonly<{
-  indent: number;
-  marker: string;
-  ordered: boolean;
-  body: string;
-  bodyStart: number;
-}> | null {
-  const indent = leadingSpaces(line);
+function listMarker(line: string, indent: number) {
   let end = indent;
   let ordered = false;
   const first = line[end];
@@ -85,11 +84,10 @@ function listMarker(line: string): Readonly<{
   if (line[end] !== " " && line[end] !== "\t") return null;
   const marker = line.slice(indent, end);
   while (line[end] === " " || line[end] === "\t") end += 1;
-  return { indent, marker, ordered, body: line.slice(end), bodyStart: end };
+  return { indent, marker, ordered, bodyStart: end };
 }
 
-function blockquote(line: string): Readonly<{ marker: string; body: string }> | null {
-  const spaces = leadingSpaces(line);
+function blockquote(line: string, spaces: number) {
   if (spaces > 3 || line[spaces] !== ">") return null;
   let end = spaces + 1;
   if (line[end] === " ") end += 1;
@@ -182,49 +180,35 @@ export function lexMarkdown(source: string): readonly MarkdownToken[] {
     tokens.push(metadata.token);
     index = metadata.next;
   }
-  let activeFence: FenceState | undefined;
+  let activeFence: FenceToken | undefined;
   for (; index < lines.length; index += 1) {
     const line = lines[index]!;
-    const spaces = leadingSpaces(line.text);
-    if (activeFence !== undefined) {
-      if (fenceClosing(line.text, activeFence)) {
-        const opening = fenceOpening(line.text)!;
-        tokens.push({ type: "fence", raw: line.raw, span: line.span, ...opening });
-        activeFence = undefined;
-      } else {
-        tokens.push({ type: "text", raw: line.raw, span: line.span, leadingSpaces: spaces });
+    const { raw, span, text } = line;
+    const spaces = leadingSpaces(text);
+    const fence = fenceToken(line, spaces, activeFence);
+    if (fence !== null) {
+      tokens.push(fence);
+      activeFence = activeFence === undefined ? fence : undefined;
+      continue;
+    }
+    if (activeFence === undefined) {
+      const heading = spaces === 0 ? header(text) : null;
+      if (heading !== null) {
+        tokens.push({ type: "header", raw, span, ...heading });
+        continue;
       }
-      continue;
+      const list = listMarker(text, spaces);
+      if (list !== null) {
+        tokens.push({ type: "list_marker", raw, span, ...list, bodyStart: span.start + list.bodyStart });
+        continue;
+      }
+      const quote = blockquote(text, spaces);
+      if (quote !== null) {
+        tokens.push({ type: "blockquote", raw, span, ...quote });
+        continue;
+      }
     }
-    const opening = fenceOpening(line.text);
-    if (opening !== null) {
-      tokens.push({ type: "fence", raw: line.raw, span: line.span, ...opening });
-      activeFence = { delimiter: opening.delimiter, length: opening.length };
-      continue;
-    }
-    const parsedHeader = spaces === 0 ? header(line.text) : null;
-    if (parsedHeader !== null) {
-      tokens.push({ type: "header", raw: line.raw, span: line.span, leadingSpaces: spaces, ...parsedHeader });
-      continue;
-    }
-    const parsedList = listMarker(line.text);
-    if (parsedList !== null) {
-      tokens.push({
-        type: "list_marker",
-        raw: line.raw,
-        span: line.span,
-        leadingSpaces: spaces,
-        ...parsedList,
-        bodyStart: line.span.start + parsedList.bodyStart,
-      });
-      continue;
-    }
-    const parsedQuote = blockquote(line.text);
-    if (parsedQuote !== null) {
-      tokens.push({ type: "blockquote", raw: line.raw, span: line.span, leadingSpaces: spaces, ...parsedQuote });
-      continue;
-    }
-    tokens.push({ type: "text", raw: line.raw, span: line.span, leadingSpaces: spaces });
+    tokens.push({ type: "text", raw, span });
   }
   return tokens;
 }

@@ -11,17 +11,10 @@ export function normalizeTitle(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function headings(node: DocumentNode | SectionNode | MarkdownBlockNode): readonly HeadingLike[] {
-  const result: HeadingLike[] = [];
-  if (node.type === "section" || node.type === "heading") result.push(node);
-  if (node.type === "document" || node.type === "section") {
-    for (const child of node.children) result.push(...headings(child));
-  } else if (node.type === "list") {
-    for (const item of node.items) {
-      for (const child of item.children) result.push(...headings(child));
-    }
-  }
-  return result;
+function* headings(node: MarkdownNode): Generator<HeadingLike> {
+  if (node.type === "section" || node.type === "heading") yield node;
+  if ("children" in node) for (const child of node.children) yield* headings(child);
+  else if (node.type === "list") for (const item of node.items) yield* headings(item);
 }
 
 export function indexDocument(document: DocumentNode): DocumentIndex {
@@ -60,7 +53,9 @@ export function indexedHeadings(
         ? []
         : (index.byLevel.get(query.level) ?? [])
       : (index.byTitle.get(normalizeTitle(query.title)) ?? []);
-  return query.level === undefined ? candidates : candidates.filter((node) => node.level === query.level);
+  return query.title === undefined || query.level === undefined
+    ? candidates
+    : candidates.filter((node) => node.level === query.level);
 }
 
 type NodeByType<Type extends MarkdownBlockNode["type"]> = Extract<MarkdownBlockNode, { type: Type }>;

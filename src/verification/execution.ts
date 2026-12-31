@@ -5,7 +5,7 @@ import type { GitRepository } from "../git/process.js";
 import type { Settings } from "../settings.js";
 import { runProcess, type ProcessOutcome } from "../runtime/proc/run.js";
 import { processDiagnostic as executionDiagnostic } from "../runtime/proc/diagnostic.js";
-import type { VerificationObservation } from "./observation.js";
+import { observe, observeCommand, type VerificationObservation } from "./observation.js";
 import type { VerificationDeclaration } from "./declaration.js";
 
 type VerificationVerdict = "satisfied" | "unsatisfied";
@@ -69,27 +69,6 @@ export type ExecuteVerificationInput = Readonly<{
   signal?: AbortSignal;
 }>;
 
-type AttemptObservation<Event = VerificationObservation> = Event extends VerificationObservation
-  ? Omit<Event, "requirement" | "index" | "total" | "snapshot">
-  : never;
-
-function observe(
-  input: Pick<ExecuteVerificationInput, "observe" | "requirement" | "index" | "total" | "candidate">,
-  event: AttemptObservation,
-): void {
-  try {
-    input.observe?.({
-      ...event,
-      requirement: input.requirement,
-      index: input.index,
-      total: input.total,
-      snapshot: input.candidate,
-    });
-  } catch {
-    /* Observation does not own execution. */
-  }
-}
-
 function outputSummary(output: CapturedOutput): string {
   return [
     ...(output.stdout ? [`stdout:\n${output.stdout}`] : []),
@@ -129,33 +108,24 @@ function boundedSummary(diagnostic: string | null): string | undefined {
 }
 
 async function observedHooks(
-  input: Readonly<{
-    execution: ExecuteVerificationInput;
-    cwd: string;
-    commands: readonly HookCommand[];
-    phase: "setup" | "cleanup";
-    signal?: AbortSignal;
-    environment: NodeJS.ProcessEnv;
-  }>,
+  input: ExecuteVerificationInput,
+  cwd: string,
+  phase: "setup" | "cleanup",
+  commands: readonly HookCommand[],
 ) {
-  const { execution, cwd, commands, phase, signal, environment } = input;
+  const signal = phase === "setup" ? input.signal : undefined;
+  const environment = process.env;
   for (const command of commands) {
-    const coordinate = { phase, cwd, name: command.name };
-    const started = performance.now();
-    observe(execution, { kind: "phase", ...coordinate, state: "started" });
-    const result = await runHookCommands(cwd, [command], signal, environment, (output) =>
-      observe(execution, { kind: "output", ...coordinate, ...output }),
-    ).catch((error: unknown) => {
-      if (phase === "setup") throw error;
-      return { kind: "failed" as const, name: command.name, failure: unexpectedCleanup(error) };
-    });
-    observe(execution, {
-      kind: "phase",
-      ...coordinate,
-      state: "finished",
-      outcome: result.kind,
-      elapsedMs: performance.now() - started,
-    });
+    const result = await observeCommand(
+      input,
+      { phase, cwd, name: command.name },
+      (onOutput) =>
+        runHookCommands(cwd, [command], signal, environment, onOutput).catch((error: unknown) => {
+          if (phase === "setup") throw error;
+          return { kind: "failed" as const, name: command.name, failure: unexpectedCleanup(error) };
+        }),
+      (result) => result.kind,
+    );
     if (result.kind !== "ok") return result;
   }
   return { kind: "ok" as const };
@@ -175,24 +145,20 @@ async function executeDeclaration(
   cwd: string,
 ): Promise<VerificationTerminalOutcome | VerificationNonterminalOutcome> {
   const { declaration, index } = input;
-  const coordinate = { phase: "declaration" as const, cwd };
-  const started = performance.now();
-  observe(input, { kind: "phase", ...coordinate, state: "started" });
-  const outcome = await runProcess({
-    argv: argvFor(declaration),
-    cwd,
-    env: process.env,
-    onOutput: (output) => observe(input, { kind: "output", ...coordinate, ...output }),
-    ...(input.signal === undefined ? {} : { signal: input.signal }),
-    ...(declaration.timeoutMs === undefined ? {} : { timeoutMs: declaration.timeoutMs }),
-  });
-  observe(input, {
-    kind: "phase",
-    ...coordinate,
-    state: "finished",
-    outcome: outcome.kind === "terminal" ? `exit ${outcome.code}` : outcome.kind,
-    elapsedMs: performance.now() - started,
-  });
+  const outcome = await observeCommand(
+    input,
+    { phase: "declaration", cwd },
+    (onOutput) =>
+      runProcess({
+        argv: argvFor(declaration),
+        cwd,
+        env: process.env,
+        onOutput,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+        ...(declaration.timeoutMs === undefined ? {} : { timeoutMs: declaration.timeoutMs }),
+      }),
+    (result) => (result.kind === "terminal" ? `exit ${result.code}` : result.kind),
+  );
   if (outcome.kind === "spawn-error" || outcome.kind === "unknown-exit" || outcome.kind === "cancelled")
     return nonterminalOutcome(outcome);
   const satisfied = outcome.kind === "terminal" && outcome.code === 0;
@@ -258,14 +224,7 @@ async function runScratch(
   try {
     input.signal?.throwIfAborted();
     const hooks = worktreeHooksFrom({ settings: await input.projectSettings(scratch.cwd) });
-    const readiness = await observedHooks({
-      execution: input,
-      cwd: scratch.cwd,
-      commands: hooks.create,
-      phase: "setup",
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-      environment: process.env,
-    });
+    const readiness = await observedHooks(input, scratch.cwd, "setup", hooks.create);
     if (readiness.kind === "cancelled")
       return {
         outcome: {
@@ -315,13 +274,7 @@ async function retireScratch(
   observe(input, { kind: "phase", phase: "cleanup", cwd: scratch.cwd, state: "started" });
   let cleanup: VerificationExecution["cleanup"];
   if (destroy !== undefined) {
-    const result = await observedHooks({
-      execution: input,
-      cwd: scratch.cwd,
-      commands: destroy,
-      phase: "cleanup",
-      environment: process.env,
-    });
+    const result = await observedHooks(input, scratch.cwd, "cleanup", destroy);
     if (result.kind !== "ok") {
       cleanup = {
         name: result.name,

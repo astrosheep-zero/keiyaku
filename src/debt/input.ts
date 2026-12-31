@@ -25,18 +25,6 @@ export function debtId(value: unknown): DebtId {
   return canonicalDebtId(value);
 }
 
-export function signal(value: unknown): AbortSignal | undefined {
-  if (value === undefined) return undefined;
-  if (!(value instanceof AbortSignal)) throw new KeiyakuError("invalid-input", "signal must be an AbortSignal");
-  return value;
-}
-
-export function text(value: unknown, label: string): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") throw new KeiyakuError("invalid-input", `${label} must be a string`);
-  return value;
-}
-
 const optionalText = z.string().exactOptional();
 const titleSchema = z.string().regex(/\S/u, "title must be nonblank");
 const idsSchema = z
@@ -98,14 +86,14 @@ export function addInput(input: unknown): AddDebtInput {
 }
 
 export function addDocumentInput(input: unknown): AddDebtDocumentInput {
-  const v = fields(input, ["markdown", "signal"], "addDocument input");
-  const markdown = text(v.markdown, "markdown");
+  const value = fields(input, ["markdown", "signal"], "addDocument input");
+  const { markdown } = value;
   if (markdown === undefined) throw new KeiyakuError("invalid-input", "markdown is required");
-  const abort = signal(v.signal);
-  return {
-    markdown,
-    ...(abort === undefined ? {} : { signal: abort }),
-  };
+  if (typeof markdown !== "string") throw new KeiyakuError("invalid-input", "markdown must be a string");
+  const { signal } = value;
+  if (signal === undefined) return { markdown };
+  if (!(signal instanceof AbortSignal)) throw new KeiyakuError("invalid-input", "signal must be an AbortSignal");
+  return { markdown, signal };
 }
 
 export function updateInput(input: unknown): UpdateDebtInput {

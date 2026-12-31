@@ -132,14 +132,14 @@ export async function readBoard(world: WorldRoot): Promise<BoardSnapshot> {
 }
 
 export async function readDebtDocument(world: WorldRoot, id: DebtId): Promise<DebtDocument | undefined> {
-  const resolved = await resolveAuthority(world, id, "read");
-  return resolved.exists ? parseDebtDocument(await readFile(resolved.path), id) : undefined;
+  const bytes = await readAuthorityBytes(world, id);
+  return bytes === null ? undefined : parseDebtDocument(bytes, id);
 }
 
 function equal(left: Uint8Array | null, right: Uint8Array | null): boolean {
   return left === null || right === null ? left === right : Buffer.from(left).equals(Buffer.from(right));
 }
-async function currentBytes(world: WorldRoot, id: DebtId): Promise<Uint8Array | null> {
+async function readAuthorityBytes(world: WorldRoot, id: DebtId): Promise<Uint8Array | null> {
   const resolved = await resolveAuthority(world, id, "read");
   return resolved.exists ? readFile(resolved.path) : null;
 }
@@ -162,7 +162,7 @@ export async function replaceAuthority(
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
-    if (!equal(await currentBytes(input.world, input.id), input.expected)) return "concurrent-modification";
+    if (!equal(await readAuthorityBytes(input.world, input.id), input.expected)) return "concurrent-modification";
     renameSync(temporary, resolved.path);
     syncDirectory(parent);
     return "replaced";

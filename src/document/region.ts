@@ -1,5 +1,5 @@
 import { KeiyakuError } from "../errors.js";
-import type { DocumentNode, ListItemNode, MarkdownBlockNode, SectionNode } from "../markdown/types.js";
+import type { DocumentNode, ListItemNode, SectionNode } from "../markdown/types.js";
 
 type RegionSegment =
   | Readonly<{ readonly kind: "deep" }>
@@ -150,11 +150,7 @@ function patternsOverlap(left: readonly RegionSegment[], right: readonly RegionS
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
 const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/u;
 
-function nonblank(line: string): boolean {
-  return line.trim().length > 0;
-}
-
-/** The AST has no table, thematic-break, or HTML block kind, so the Region boundary classifies that prose itself. */
+/** The AST represents table, thematic-break, and HTML blocks as prose. */
 function foreignProseKind(lines: readonly string[]): string | null {
   for (const line of lines) {
     if (THEMATIC_BREAK.test(line)) return "thematic break";
@@ -166,65 +162,40 @@ function foreignProseKind(lines: readonly string[]): string | null {
   return null;
 }
 
-function nodeKind(node: MarkdownBlockNode): string {
-  return node.type.replaceAll("_", " ");
-}
-
-function article(kind: string): string {
-  return kind === "HTML" || /^[aeiou]/iu.test(kind) ? "an" : "a";
-}
-
-function itemLines(item: ListItemNode): string[] {
-  const lines: string[] = [];
+function itemLines(item: ListItemNode, lines: string[]): void {
   for (const child of item.children) {
     if (child.type === "text") lines.push(...child.lines);
-    else if (child.type === "list") for (const nested of child.items) lines.push(...itemLines(nested));
+    else if (child.type === "list") for (const nested of child.items) itemLines(nested, lines);
   }
-  return lines.filter(nonblank);
-}
-
-/**
- * Structural refusals are separate from pattern compilation so a caller may aggregate every independent failure.
- * The three authoring forms — fenced lines, list items, and bare paragraph lines — union freely. Blank lines never
- * count, and an info string beyond the exact `txt` still implies executable content that belongs to Verification.
- */
-export function regionStructure(section: SectionNode): string | null {
-  for (const node of section.children) {
-    if (node.type === "code_block") {
-      if (!node.closed) return "Region fence must be closed";
-      if (node.info !== "" && node.info !== "txt") {
-        return "Region fence may not carry an info string other than the exact 'txt'";
-      }
-      continue;
-    }
-    if (node.type === "list") continue;
-    if (node.type === "text") {
-      const foreign = foreignProseKind(node.lines);
-      if (foreign !== null) return `Region may not contain ${article(foreign)} ${foreign} block`;
-      continue;
-    }
-    const kind = nodeKind(node);
-    return `Region may not contain ${article(kind)} ${kind} block`;
-  }
-  return null;
-}
-
-function regionPatterns(section: SectionNode): readonly string[] {
-  const patterns: string[] = [];
-  for (const node of section.children) {
-    if (node.type === "code_block") patterns.push(...node.lines.slice(1, -1).filter(nonblank));
-    else if (node.type === "list") for (const item of node.items) patterns.push(...itemLines(item));
-    else if (node.type === "text") patterns.push(...node.lines.filter(nonblank));
-  }
-  return patterns;
 }
 
 export function decodeRegion(_document: DocumentNode, section: SectionNode): readonly string[] {
-  const structural = regionStructure(section);
-  if (structural !== null) refusal(structural);
-  const patterns = regionPatterns(section);
+  const lines: string[] = [];
+  for (const node of section.children) {
+    switch (node.type) {
+      case "code_block":
+        if (!node.closed) refusal("Region fence must be closed");
+        if (node.info !== "" && node.info !== "txt") {
+          refusal("Region fence may not carry an info string other than the exact 'txt'");
+        }
+        lines.push(...node.lines.slice(1, -1));
+        continue;
+      case "list":
+        for (const item of node.items) itemLines(item, lines);
+        continue;
+      case "text": {
+        const foreign = foreignProseKind(node.lines);
+        if (foreign !== null) refusal(`Region may not contain ${foreign === "HTML" ? "an" : "a"} ${foreign} block`);
+        lines.push(...node.lines);
+        continue;
+      }
+      default:
+        refusal(`Region may not contain a ${node.type.replaceAll("_", " ")} block`);
+    }
+  }
+  const patterns = lines.filter((line) => line.trim().length > 0);
   if (patterns.length === 0) refusal("Region must declare at least one path pattern");
-  return patterns.map((pattern) => compileRegionPattern(pattern).source);
+  return patterns.map(assertRegionPattern);
 }
 
 /** Region decoding for body parsers: document errors surface as invalid-input refusals. */

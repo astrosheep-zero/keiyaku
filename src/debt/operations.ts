@@ -18,7 +18,6 @@ import { allocateLocalId, deriveLocalStem, type DebtId } from "./identity.js";
 import { nukeDebtAuthority, readBoard, readDebtDocument, replaceAuthority, withDebtLocks } from "./store.js";
 import type { WorldRoot } from "../world.js";
 import { boundedListLimit, projectBoundedList, type LifecycleSelection } from "../bounded-list.js";
-import { advanceDebtTimestamp } from "./view.js";
 export type {
   AddDebtDocumentInput,
   AddDebtInput,
@@ -39,6 +38,7 @@ import type {
   DebtMutationResult,
   DebtRetry,
   DebtUpdateResult,
+  SettledDebtResult,
   UpdateDebtInput,
 } from "./operation-types.js";
 
@@ -165,36 +165,55 @@ function updateFieldChanges(current: DebtDocument, next: DebtDocument): readonly
   return changes;
 }
 
-export async function updateDebt(world: WorldRoot, id: DebtId, input: UpdateDebtInput): Promise<DebtUpdateResult> {
+type DebtWrite<Result> = Result | Readonly<{ next: DebtDocument; result: Result }>;
+
+async function writeAddressedDebt<Result extends DebtUpdateResult | SettledDebtResult>(
+  world: WorldRoot,
+  id: DebtId,
+  signal: AbortSignal | undefined,
+  decide: (current: DebtDocument, board: DebtBoard) => DebtWrite<Result>,
+) {
   const result = await withDebtLocks(
-    { world, allocation: false, ids: [id], ...(input.signal === undefined ? {} : { signal: input.signal }) },
-    async (): Promise<DebtUpdateResult> => {
-      const snapshot = await readBoard(world),
-        current = snapshot.board.debts.get(id);
-      if (current === undefined) return { kind: "refused", reason: "debt-missing" };
-      const candidate = updateDocument(current, input);
-      const problem = relationProblem(boardWith(snapshot.board, candidate), current, candidate);
-      if (problem !== null) return { kind: "refused", reason: "invalid-graph", diagnostic: problem } as const;
-      const changes = nonEmptyDebtValues(updateFieldChanges(current, candidate));
-      if (changes === undefined) return { kind: "accepted" };
-      const next = { ...candidate, updatedAt: advanceDebtTimestamp(current.updatedAt, currentTimestamp()) };
-      if (
-        (await replaceAuthority({
-          world,
-          id,
-          expected: snapshot.bytes.get(id)!,
-          next: serializeDebtDocument(next),
-        })) !== "replaced"
-      ) {
-        return { kind: "retry", reason: "concurrent-modification" };
-      }
-      return { kind: "accepted", changes };
+    { world, allocation: false, ids: [id], ...(signal === undefined ? {} : { signal }) },
+    async () => {
+      const snapshot = await readBoard(world);
+      const current = snapshot.board.debts.get(id);
+      if (current === undefined) return { kind: "refused", reason: "debt-missing" } as const;
+      const plan = decide(current, snapshot.board);
+      if (!("next" in plan)) return plan;
+      const now = currentTimestamp();
+      const updatedAt = now > current.updatedAt ? now : new Date(Date.parse(current.updatedAt) + 1).toISOString();
+      const replaced = await replaceAuthority({
+        world,
+        id,
+        expected: snapshot.bytes.get(id)!,
+        next: serializeDebtDocument({ ...plan.next, updatedAt }),
+      });
+      return replaced === "replaced" ? plan.result : retry("concurrent-modification");
     },
   );
-  return result === "busy" ? { kind: "retry", reason: "busy" } : result;
+  return result === "busy" ? retry("busy") : result;
 }
 
-export { settleDebt } from "./lifecycle-operations.js";
+export async function updateDebt(world: WorldRoot, id: DebtId, input: UpdateDebtInput): Promise<DebtUpdateResult> {
+  return writeAddressedDebt<DebtUpdateResult>(world, id, input.signal, (current, board) => {
+    const next = updateDocument(current, input);
+    const problem = relationProblem(boardWith(board, next), current, next);
+    if (problem !== null) return { kind: "refused", reason: "invalid-graph", diagnostic: problem };
+    const changes = nonEmptyDebtValues(updateFieldChanges(current, next));
+    return changes === undefined ? { kind: "accepted" } : { next, result: { kind: "accepted", changes } };
+  });
+}
+
+export async function settleDebt(world: WorldRoot, id: DebtId): Promise<SettledDebtResult> {
+  return writeAddressedDebt<SettledDebtResult>(world, id, undefined, (current) => {
+    if (current.state === "done") return { kind: "unchanged" };
+    if (current.state === "drop") {
+      return { kind: "refused", reason: "invalid-lifecycle-transition", state: current.state };
+    }
+    return { next: { ...current, state: "done" }, result: { kind: "changed" } };
+  });
+}
 
 export async function listDebts(
   world: WorldRoot,

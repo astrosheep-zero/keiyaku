@@ -2,6 +2,7 @@ import { KeiyakuError } from "../errors.js";
 import { normalizeTitle } from "../markdown/query.js";
 import { decodeContractDocument } from "./decode.js";
 import type { DecodedContractDocument } from "./types.js";
+import { requireVerificationTimeout } from "./verification.js";
 
 export type DocumentEdit = Readonly<{
   old: string;
@@ -69,13 +70,9 @@ export function prepareAmendDocument(edits: readonly DocumentEdit[]): (current: 
       bytes = `${bytes.slice(0, match)}${edit.new}${bytes.slice(match + edit.old.length)}`;
     }
     if (bytes === current.document.bytes) refusal("amend edits produced no change");
-    const decodeOptions = current.legacySections === true ? { allowLegacySections: true } : {};
-    const decoded = decodeContractDocument(bytes, decodeOptions);
-    const amended =
-      sectionValue(current, "verification") !== sectionValue(decoded, "verification")
-        ? decodeContractDocument(bytes, { ...decodeOptions, requireTimeout: true })
-        : decoded;
+    const amended = decodeContractDocument(bytes, current.legacySections ? { allowLegacySections: true } : {});
     const changed = changedDocumentParts(current, amended);
+    if (changed.includes("verification")) amended.verification.forEach(requireVerificationTimeout);
     return {
       document: amended,
       changedSections: new Set(changed.length === 0 ? ["document"] : changed),

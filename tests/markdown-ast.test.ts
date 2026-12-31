@@ -116,6 +116,29 @@ test("heading-looking bytes inside blockquotes and list bodies stay structured, 
   assert.equal(body.value, "## Fake Heading");
 });
 
+test("fence metadata preserves list-item boundaries and exact mixed line endings", () => {
+  const nested = "  ~~~txt\r\n## Opaque\r\n  ~~~ \t\r\n";
+  const dedented = "  ```txt\nbody\r\n";
+  const source = "## Items\r\n- item\n" + nested + dedented + "```\r\n";
+  const document = parseToAST(source);
+  const [section] = directChildren(document, "section");
+  assert.ok(section);
+  assert.equal(section.title, "Items");
+  const item = directChildren(section, "list")[0]?.items[0];
+  assert.ok(item);
+  const fences = directChildren(item, "code_block");
+  assert.deepEqual(
+    fences.map((node) => [node.closed, rawSlice(document, node.span)]),
+    [
+      [true, nested],
+      [false, dedented],
+    ],
+  );
+  const [outside] = directChildren(section, "code_block");
+  assert.ok(outside);
+  assert.equal(rawSlice(document, outside.span), "```\r\n");
+});
+
 test("frontmatter YAML parse failures carry every diagnostic in source order", () => {
   const diagnostics = [
     "Flow sequence in block collection must be sufficiently indented and end with a ]",

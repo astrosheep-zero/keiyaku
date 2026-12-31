@@ -6,38 +6,34 @@ interface FrontmatterMap {
 
 export type FrontmatterValue = string | number | boolean | null | readonly FrontmatterValue[] | FrontmatterMap;
 
-export type FenceState = Readonly<{ delimiter: "`" | "~"; length: number }>;
-
 type Spanned = Readonly<{ span: SourceSpan }>;
 
 type HeaderToken = Spanned &
   Readonly<{
     type: "header";
     raw: string;
-    leadingSpaces: number;
     level: number;
     text: string;
   }>;
 
-type FenceToken = Spanned &
+export type FenceToken = Spanned &
   Readonly<{
     type: "fence";
     raw: string;
-    leadingSpaces: number;
+    indent: number;
     delimiter: "`" | "~";
     length: number;
     info: string;
+    closing: boolean;
   }>;
 
 export type ListMarkerToken = Spanned &
   Readonly<{
     type: "list_marker";
     raw: string;
-    leadingSpaces: number;
     indent: number;
     marker: string;
     ordered: boolean;
-    body: string;
     bodyStart: number;
   }>;
 
@@ -45,7 +41,6 @@ type BlockquoteToken = Spanned &
   Readonly<{
     type: "blockquote";
     raw: string;
-    leadingSpaces: number;
     marker: string;
     body: string;
   }>;
@@ -54,7 +49,6 @@ type TextToken = Spanned &
   Readonly<{
     type: "text";
     raw: string;
-    leadingSpaces: number;
   }>;
 
 type FrontmatterToken = Spanned &

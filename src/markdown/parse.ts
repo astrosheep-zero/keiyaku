@@ -1,29 +1,15 @@
-import { fenceClosing, lexMarkdown } from "./lex.js";
-import {
-  MarkdownParseError,
-  type DocumentNode,
-  type FenceState,
-  type FrontmatterNode,
-  type ListItemNode,
-  type ListMarkerToken,
-  type MarkdownBlockNode,
-  type MarkdownToken,
-  type SectionNode,
-  type SourceSpan,
-  type TextNode,
+import { lexMarkdown } from "./lex.js";
+import type {
+  DocumentNode,
+  ListMarkerToken,
+  MarkdownBlockNode,
+  MarkdownToken,
+  SectionNode,
+  SourceSpan,
+  TextNode,
 } from "./types.js";
 
-type ParserOptions = Readonly<{ mode: "document" | "item" }>;
-
-function spanFrom(first: SourceSpan, last: SourceSpan): SourceSpan {
-  return { start: first.start, end: last.end };
-}
-
-function isSection(
-  token: MarkdownToken | undefined,
-): token is Extract<MarkdownToken, { type: "header" }> & Readonly<{ level: 1 | 2 }> {
-  return token?.type === "header" && token.leadingSpaces === 0 && (token.level === 1 || token.level === 2);
-}
+type Token<Type extends MarkdownToken["type"]> = Extract<MarkdownToken, { type: Type }>;
 
 function withoutTrailingLineEnding(value: string): string {
   return value.endsWith("\r\n") ? value.slice(0, -2) : value.endsWith("\n") ? value.slice(0, -1) : value;
@@ -31,55 +17,68 @@ function withoutTrailingLineEnding(value: string): string {
 
 class Parser {
   private index = 0;
+  private itemIndent = -1;
+  private readonly tokens: readonly MarkdownToken[];
 
-  constructor(
-    private readonly tokens: readonly MarkdownToken[],
-    private readonly options: ParserOptions,
-  ) {}
+  constructor(private readonly source: string) {
+    this.tokens = lexMarkdown(source);
+  }
 
-  parseDocument(source: string, span: SourceSpan, bomLength: 0 | 1): DocumentNode {
-    const frontmatter = this.parseFrontmatter();
+  parseDocument(): DocumentNode {
+    const token = this.tokens[0];
+    const frontmatter = token?.type === "frontmatter";
+    if (frontmatter) this.index++;
     return {
       type: "document",
-      source,
-      span,
-      bomLength,
-      ...(frontmatter === undefined ? {} : { frontmatter }),
-      children: this.parseBlocks(() => false),
+      source: this.source,
+      span: { start: 0, end: this.source.length },
+      bomLength: this.source.startsWith("\uFEFF") ? 1 : 0,
+      ...(frontmatter ? { frontmatter: { type: "frontmatter", span: token.span, entries: token.entries } } : {}),
+      children: this.parseBlocks(),
     };
   }
 
-  private parseFrontmatter(): FrontmatterNode | undefined {
-    const token = this.peek();
-    if (token?.type !== "frontmatter") return undefined;
-    this.consume();
-    return { type: "frontmatter", span: token.span, entries: token.entries };
+  private peek(): MarkdownToken | undefined {
+    const token = this.tokens[this.index];
+    if (this.itemIndent < 0) return token;
+    if (token?.type === "header") return undefined;
+    if ((token?.type === "fence" || token?.type === "list_marker") && token.indent <= this.itemIndent) {
+      return undefined;
+    }
+    return token;
   }
 
-  private parseBlocks(stop: () => boolean): readonly MarkdownBlockNode[] {
-    const blocks: MarkdownBlockNode[] = [];
-    while (!this.done() && !stop()) {
-      const token = this.peek();
-      if (token === undefined) break;
-      if (this.options.mode === "document" && isSection(token)) blocks.push(this.parseSection());
-      else if (token.type === "fence") blocks.push(this.parseCodeBlock());
-      else if (token.type === "header") blocks.push(this.parseHeading());
-      else if (token.type === "list_marker" && (this.options.mode === "item" || token.indent <= 3))
-        blocks.push(this.parseList(token.indent, token.ordered));
-      else if (token.type === "blockquote") blocks.push(this.parseBlockquote());
-      else if (token.type === "frontmatter") this.consume();
-      else blocks.push(this.parseText(stop));
+  private blockKind(token: MarkdownToken): MarkdownToken["type"] | "section" {
+    if (token.type === "list_marker" && this.itemIndent < 0 && token.indent > 3) return "text";
+    if (token.type === "header" && (token.level === 1 || token.level === 2)) return "section";
+    return token.type;
+  }
+
+  private parseBlocks(inSection = false, itemBody?: SourceSpan): readonly MarkdownBlockNode[] {
+    const blocks: MarkdownBlockNode[] = itemBody === undefined ? [] : [this.parseText(itemBody)];
+    for (let token = this.peek(); token !== undefined; token = this.peek()) {
+      const kind = this.blockKind(token);
+      if (inSection && kind === "section") break;
+      this.index++;
+      if (token.type === "header") {
+        blocks.push(
+          token.level === 1 || token.level === 2
+            ? this.parseSection(token, token.level)
+            : { type: "heading", span: token.span, level: token.level, text: token.text },
+        );
+      } else if (token.type === "fence") blocks.push(this.parseCodeBlock(token));
+      else if (token.type === "list_marker" && kind === "list_marker") blocks.push(this.parseList(token));
+      else if (token.type === "blockquote") blocks.push(this.parseBlockquote(token));
+      else blocks.push(this.parseText(token.span));
     }
     return blocks;
   }
 
-  private parseSection(): SectionNode {
-    const header = this.consume();
-    if (!isSection(header)) throw new MarkdownParseError("invalid parser state: expected section");
-    const children = this.parseBlocks(() => this.options.mode === "document" && isSection(this.peek()));
+  private parseSection(header: Token<"header">, level: SectionNode["level"]): SectionNode {
+    const children = this.parseBlocks(true);
     return {
       type: "section",
-      level: header.level,
+      level,
       title: header.text,
       contentStart: header.span.end,
       span: { start: header.span.start, end: children.at(-1)?.span.end ?? header.span.end },
@@ -87,19 +86,20 @@ class Parser {
     };
   }
 
-  private parseCodeBlock(): MarkdownBlockNode {
-    const opener = this.consume();
-    if (opener?.type !== "fence") throw new MarkdownParseError("invalid parser state: expected fence");
-    const state: FenceState = { delimiter: opener.delimiter, length: opener.length };
+  private parseCodeBlock(opener: Token<"fence">): MarkdownBlockNode {
     const lines = [withoutTrailingLineEnding(opener.raw)];
     let end = opener.span.end;
     let closed = false;
-    while (!this.done()) {
-      const token = this.consume();
-      if (token === undefined) break;
+    for (let token = this.peek(); token !== undefined; token = this.peek()) {
+      this.index++;
       lines.push(withoutTrailingLineEnding(token.raw));
       end = token.span.end;
-      if (token.type === "fence" && fenceClosing(withoutTrailingLineEnding(token.raw), state)) {
+      if (
+        token.type === "fence" &&
+        token.closing &&
+        token.delimiter === opener.delimiter &&
+        token.length >= opener.length
+      ) {
         closed = true;
         break;
       }
@@ -115,128 +115,64 @@ class Parser {
     };
   }
 
-  private parseHeading(): MarkdownBlockNode {
-    const token = this.consume();
-    if (token?.type !== "header") throw new MarkdownParseError("invalid parser state: expected heading");
-    return { type: "heading", span: token.span, level: token.level, text: token.text };
-  }
-
-  private parseBlockquote(): MarkdownBlockNode {
-    const first = this.peek();
-    if (first?.type !== "blockquote") throw new MarkdownParseError("invalid parser state: expected blockquote");
-    const lines: string[] = [];
-    let last = first;
-    while (this.peek()?.type === "blockquote") {
-      const token = this.consume() as Extract<MarkdownToken, { type: "blockquote" }>;
+  private parseBlockquote(first: Token<"blockquote">): MarkdownBlockNode {
+    const lines = [first.body];
+    let end = first.span.end;
+    for (let token = this.peek(); token?.type === "blockquote"; token = this.peek()) {
+      this.index++;
       lines.push(token.body);
-      last = token;
+      end = token.span.end;
     }
     return {
       type: "blockquote",
-      span: spanFrom(first.span, last.span),
+      span: { start: first.span.start, end },
       marker: first.marker,
       lines,
       value: lines.join("\n"),
     };
   }
 
-  private parseList(indent: number, ordered: boolean): MarkdownBlockNode {
-    const items: ListItemNode[] = [];
-    let first: ListMarkerToken | undefined;
+  private parseList(first: ListMarkerToken): MarkdownBlockNode {
+    const { indent, ordered } = first;
+    // Nested item boundaries are stricter than their parents, so only the current indent is needed.
+    const parentIndent = this.itemIndent;
+    const items = [];
+    let marker = first;
     while (true) {
-      const token = this.peek();
-      if (token?.type !== "list_marker" || token.indent !== indent || token.ordered !== ordered) break;
-      first ??= token;
-      this.consume();
-      items.push(this.parseListItem(token, indent));
+      this.itemIndent = indent;
+      const children = this.parseBlocks(false, { start: marker.bodyStart, end: marker.span.end });
+      items.push({
+        type: "list_item" as const,
+        span: { start: marker.span.start, end: children.at(-1)!.span.end },
+        marker: marker.marker,
+        indent,
+        children,
+      });
+      this.itemIndent = parentIndent;
+      const next = this.peek();
+      if (next?.type !== "list_marker" || next.indent !== indent || next.ordered !== ordered) break;
+      this.index++;
+      marker = next;
     }
-    if (first === undefined || items.length === 0) throw new MarkdownParseError("invalid parser state: expected list");
-    return {
-      type: "list",
-      span: spanFrom(first.span, items.at(-1)!.span),
-      ordered,
-      indent,
-      items,
-    };
+    return { type: "list", span: { start: first.span.start, end: items.at(-1)!.span.end }, ordered, indent, items };
   }
 
-  private parseListItem(marker: ListMarkerToken, indent: number): ListItemNode {
-    const bodyOffset = marker.bodyStart - marker.span.start;
-    const itemTokens: MarkdownToken[] = [
-      {
-        type: "text",
-        raw: marker.raw.slice(bodyOffset),
-        span: { start: marker.bodyStart, end: marker.span.end },
-        leadingSpaces: 0,
-      },
-    ];
-    let end = marker.span.end;
-    while (!this.done()) {
-      const token = this.peek();
-      if (token === undefined) break;
-      if (this.options.mode === "document" && isSection(token)) break;
-      if (token.type === "header" && token.leadingSpaces <= indent) break;
-      if (token.type === "fence" && token.leadingSpaces <= indent) break;
-      if (token.type === "list_marker" && token.indent <= indent) break;
-      this.consume();
-      itemTokens.push(token);
+  private parseText(first: SourceSpan): TextNode {
+    let end = first.end;
+    for (let token = this.peek(); token !== undefined && this.blockKind(token) === "text"; token = this.peek()) {
+      this.index++;
       end = token.span.end;
     }
-    const childSpan = { start: itemTokens[0]!.span.start, end: itemTokens.at(-1)!.span.end };
-    const children = new Parser(itemTokens, { mode: "item" }).parseDocument("", childSpan, 0).children;
-    return { type: "list_item", span: { start: marker.span.start, end }, marker: marker.marker, indent, children };
-  }
-
-  private parseText(stop: () => boolean): TextNode {
-    const tokens: MarkdownToken[] = [];
-    while (!this.done() && !stop()) {
-      const token = this.peek();
-      if (
-        token === undefined ||
-        token.type === "fence" ||
-        token.type === "header" ||
-        token.type === "blockquote" ||
-        token.type === "frontmatter"
-      )
-        break;
-      if (token.type === "list_marker" && (this.options.mode === "item" || token.indent <= 3)) break;
-      tokens.push(token);
-      this.consume();
-    }
-    if (tokens.length === 0) {
-      const fallback = this.consume();
-      if (fallback === undefined) throw new MarkdownParseError("invalid parser state: expected text");
-      tokens.push(fallback);
-    }
-    const raw = tokens.map((token) => token.raw).join("");
+    const raw = this.source.slice(first.start, end);
     return {
       type: "text",
-      span: spanFrom(tokens[0]!.span, tokens.at(-1)!.span),
+      span: { start: first.start, end },
       lines: raw.split(/\r?\n/),
       value: withoutTrailingLineEnding(raw),
     };
   }
-
-  private peek(): MarkdownToken | undefined {
-    return this.tokens[this.index];
-  }
-
-  private consume(): MarkdownToken | undefined {
-    const token = this.tokens[this.index];
-    this.index += 1;
-    return token;
-  }
-
-  private done(): boolean {
-    return this.index >= this.tokens.length;
-  }
 }
 
 export function parseToAST(source: string): DocumentNode {
-  const bomLength: 0 | 1 = source.startsWith("\uFEFF") ? 1 : 0;
-  return new Parser(lexMarkdown(source), { mode: "document" }).parseDocument(
-    source,
-    { start: 0, end: source.length },
-    bomLength,
-  );
+  return new Parser(source).parseDocument();
 }
