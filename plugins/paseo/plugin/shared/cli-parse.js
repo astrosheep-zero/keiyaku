@@ -696,7 +696,9 @@ var CONTRACT_COMMAND_SPECS = {
       "Only explicit verify runs Verification; gate selection controls recording and placement.",
       "Executable checks use closed bash, zsh, or pwsh fences, each with a required",
       "timeout=<integer><ms|s|m|h>; other Markdown in the section is reference notes.",
-      "Unknown ## sections are retained as extensions; reserved section names are refused."
+      "Additional ## sections (such as ## References or ## Context for read-only docs,",
+      "prior commits, or reproduction notes) are retained as extensions subordinate to",
+      "## Intent; reserved section names are refused."
     ].join("\n")
   },
   amend: {
