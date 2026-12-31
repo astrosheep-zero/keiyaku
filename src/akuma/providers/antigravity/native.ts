@@ -226,7 +226,6 @@ export async function forkSession(launch: Launch, input: ForkInput, custody: Att
   const id = requireId(forked);
   if (id === sessionId) throw new Error("Antigravity fork reused the source session id");
   native.attach(id);
-  signal.throwIfAborted();
   void native.close();
   return { session: { sessionId: id } };
 }

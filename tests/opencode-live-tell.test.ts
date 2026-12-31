@@ -3,7 +3,7 @@ import test from "node:test";
 import { createProviderAttempt } from "../src/akuma/provider.js";
 import { createOpencodeProvider } from "../src/akuma/providers/opencode-sdk/index.js";
 import { json, nativeEndpoint, nativeInfo, opencodeFixture, sse, until } from "./support/opencode-v2.js";
-import { deferred } from "./support/process.js";
+import { deferred, expectBodySettles } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
@@ -150,7 +150,7 @@ test("OpenCode v2 refuses a native step end without assistantMessageID", async (
   await native.retired();
 });
 
-test("OpenCode v2 cancellation fences queued Tells, force-disposes during its interrupt, and waits for that one native response", { timeout: 5_000 }, async (t) => {
+test("OpenCode v2 can force-dispose during a stuck graceful interrupt", { timeout: 5_000 }, async (t) => {
   const native = opencodeFixture(t);
   const attempt = createOpencodeProvider(undefined, native.open).start(native.input);
   const drive = await attempt.result;
@@ -164,22 +164,18 @@ test("OpenCode v2 cancellation fences queued Tells, force-disposes during its in
     await response.promise;
   };
   const aborting = attempt.abort();
+  t.after(() => response.resolve());
   await sent.promise;
-  const forcing = attempt.forceDispose();
-  try {
-    assert.equal((await drive.completion).kind, "failed");
-    assert.deepEqual(await pending, { kind: "turn-ended" });
-    assert.deepEqual(await drive.tell!({ id: "late", text: "new" }), { kind: "turn-ended" });
-    assert.equal(native.prompts.length, 1, "cancellation bars later native submission");
-    assert.ok(
-      [...native.sockets].some((socket) => !socket.destroyed),
-      "terminal result and force disposal must not drop the control response",
-    );
-  } finally {
-    response.resolve();
-    await Promise.all([aborting, forcing]);
-  }
-  await attempt.closed;
+  assert.equal((await drive.completion).kind, "failed");
+  assert.deepEqual(await pending, { kind: "turn-ended" });
+  assert.deepEqual(await drive.tell!({ id: "late", text: "new" }), { kind: "turn-ended" });
+  assert.equal(native.prompts.length, 1, "cancellation bars later native submission");
+  assert.ok([...native.sockets].some((socket) => !socket.destroyed), "graceful abort keeps the response alive");
+  await expectBodySettles(
+    Promise.all([aborting, attempt.forceDispose(), attempt.closed]),
+    "force disposal did not retire the attempt before the native interrupt replied",
+    2_000,
+  );
   assert.deepEqual(await drive.completion, { kind: "failed", diagnostic: "OpenCode session interrupted" });
   assert.deepEqual(
     native.calls.filter((call) => call.path.includes("/interrupt")),

@@ -26,6 +26,6 @@ export function createAntigravityProvider(
       return { kind: "admitted", options: Object.freeze({ ...options }) };
     },
     ...providerLifecycle((input, custody) => startSession(launch, input, custody)),
-    fork: (input) => createProviderAttempt(undefined, (custody) => forkSession(launch, input, custody)),
+    fork: (input) => createProviderAttempt(input.signal, (custody) => forkSession(launch, input, custody)),
   };
 }

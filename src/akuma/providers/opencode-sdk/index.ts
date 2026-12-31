@@ -291,7 +291,7 @@ async function openTurn(input: Input, runtime: NativeOpencodeRuntime, sessionID:
   // connection to a fast terminal until that exact admission is confirmed.
   let admitted = false;
   let retirement: Promise<void> | undefined;
-  const retire = (): Promise<void> => (retirement ??= runtime.finish().then(() => undefined));
+  const retire = (): Promise<void> => (retirement ??= runtime.finish());
   const retireAdmitted = (): void => {
     if (admitted) void retire().catch(() => undefined);
   };
@@ -369,15 +369,15 @@ export function createOpencodeProvider(
       }
     }),
     fork: (input) =>
-      createProviderAttempt(undefined, async (custody) => {
+      createProviderAttempt(input.signal, async (custody) => {
         const sessionID = sessionId(input.session);
         const runtime = await openRuntime({ execution, cwd: input.cwd, signal: custody.signal, custody });
-        let id: string | undefined;
         try {
           if (!(await successfulBoundary(runtime, sessionID, input.at)))
             throw new Error("OpenCode fork requires the retained successful native terminal boundary");
+          custody.signal.throwIfAborted();
           const child = await runtime.client.session.fork({ sessionID, before: input.at }, runtime.options);
-          id = nonblank(child?.id);
+          const id = nonblank(child?.id);
           const boundary = child?.fork?.boundary;
           if (
             id === undefined ||
@@ -387,11 +387,10 @@ export function createOpencodeProvider(
             boundary.messageID !== input.at
           )
             throw new Error("OpenCode fork did not preserve the exact native boundary");
+          return { session: { sessionId: id } };
         } finally {
-          await runtime.retire();
+          void runtime.retire().catch(() => undefined); // The attempt reports retirement separately.
         }
-        custody.signal.throwIfAborted();
-        return { session: { sessionId: id } };
       }),
   };
 }

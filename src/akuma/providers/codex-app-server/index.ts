@@ -5,6 +5,7 @@ import {
   launchPrompt,
   modelEvent,
   type AttemptCustody,
+  type ForkInput,
   type Session,
   type ProviderAdapter,
   type TurnResult,
@@ -18,7 +19,6 @@ import type { ProviderExecution } from "../../provider-recipe.js";
 import { codexNotificationResult, type CodexTurnState } from "./events.js";
 
 type StartInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
-type ForkInput = Parameters<NonNullable<ProviderAdapter["fork"]>>[0];
 
 async function initializeCodex(server: LineRpcProcess): Promise<void> {
   await server.request("initialize", {
@@ -59,19 +59,35 @@ async function steerTurn(
   state: CodexTurnState,
   tell: Readonly<{ id: string; text: string }>,
 ): ReturnType<NonNullable<Session["tell"]>> {
+  if (state.settled) return { kind: "turn-ended" };
   if (state.threadId === undefined || state.turnId === undefined)
     throw new Error("codex app-server turn is not admitted");
-  const request = server.request("turn/steer", {
-    threadId: state.threadId,
-    expectedTurnId: state.turnId,
-    input: [{ type: "text", text: tell.text }],
-    clientUserMessageId: tell.id,
-  });
-  const response = object(await request);
+  let reply: unknown;
+  try {
+    reply = await server.request("turn/steer", {
+      threadId: state.threadId,
+      expectedTurnId: state.turnId,
+      input: [{ type: "text", text: tell.text }],
+      clientUserMessageId: tell.id,
+    });
+  } catch (error) {
+    if (state.settled || steerTransportClosed(error)) return { kind: "turn-ended" };
+    throw error;
+  }
+  const response = object(reply);
   const accepted = nonblank(response?.turnId);
   if (accepted === undefined) throw new Error("codex app-server steer did not return a turn id");
   if (accepted !== state.turnId) throw new Error("codex app-server steer acknowledged a different turn");
   return { kind: "accepted", fence: `${accepted}:${tell.id}` };
+}
+
+function steerTransportClosed(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return (
+    code === "EPIPE" || code === "ERR_STREAM_DESTROYED" || code === "ERR_STREAM_WRITE_AFTER_END" ||
+    /^line RPC process (?:is closed|exited(?: with code -?[0-9]+)?)$/u.test(error.message)
+  );
 }
 
 function isLocalMcpServer(config: Readonly<Record<string, unknown>>): boolean {
@@ -182,29 +198,35 @@ async function forkCodex(
   custody: AttemptCustody,
 ): Promise<Readonly<{ session: { sessionId: string } }>> {
   if (!("sessionId" in input.session)) throw new Error("Codex app-server fork requires sessionId");
+  const { signal } = custody;
+  signal.throwIfAborted();
   const server = new LineRpcProcess({
     argv: [execution.executable ?? "codex", "app-server", "--listen", "stdio://"],
     cwd: input.cwd,
     env: akumaExecutionEnvironment(process.env, execution.env),
   });
-  const closed = new Promise<void>((resolve) => server.onExit(() => resolve()));
+  let retire!: () => void;
+  const closed = new Promise<void>((resolve) => { retire = resolve; }).then(() => server.endInputAndDrain());
   custody.own({
     closed,
-    abort: async () => await server.close(true),
-    forceDispose: async () => await server.close(true),
+    abort: () => { retire(); return closed; },
+    forceDispose: () => server.close(true),
   });
   try {
     await initializeCodex(server);
-    const child = threadId(
-      await server.request("thread/fork", {
-        threadId: input.session.sessionId,
-        lastTurnId: input.at,
-      }),
-    );
+    signal.throwIfAborted();
+    const reply = await server.request("thread/fork", {
+      threadId: input.session.sessionId,
+      lastTurnId: input.at,
+    });
+    const child = threadId(reply);
     if (child === input.session.sessionId) throw new Error("Codex app-server fork reused the source thread id");
     return { session: { sessionId: child } };
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
   } finally {
-    await server.close();
+    retire();
   }
 }
 
@@ -281,7 +303,7 @@ async function startCodex(execution: ProviderExecution, input: StartInput, custo
     admission: { fence: state.turnId! },
     events: turn.events,
     completion: turn.completion,
-    tell: (tell) => (turn.terminal ? Promise.resolve({ kind: "turn-ended" }) : steerTurn(server, state, tell)),
+    tell: (tell) => steerTurn(server, state, tell),
   };
 }
 
@@ -295,11 +317,7 @@ export function createCodexAppServerProvider(input: string | ProviderExecution =
         options: Object.freeze({ ...options }),
       };
     },
-    fork: (input) =>
-      createProviderAttempt(
-        new AbortController().signal,
-        async (custody) => await forkCodex(execution, input, custody),
-      ),
+    fork: (input) => createProviderAttempt(input.signal, (custody) => forkCodex(execution, input, custody)),
     ...providerLifecycle((input, custody) => startCodex(execution, input, custody)),
   };
 }

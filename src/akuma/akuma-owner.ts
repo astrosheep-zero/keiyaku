@@ -19,7 +19,14 @@ import {
 import { executeWaitAkuma, isWaitAbort, startWaitClock } from "./akuma-wait.js";
 import { createAkumaStream, type AkumaStreamSnapshot } from "./akuma-stream.js";
 import { observeLaunchPath, type BodyLauncher } from "./body-launch.js";
-import { evidencedTellWake, wakeRecordedTell, type TellResult, type TellWakeRuntime } from "./body.js";
+import {
+  CONTROL_RESPONSE_MS,
+  evidencedTellWake,
+  wakeRecordedTell,
+  type TellResult,
+  type TellWakeRuntime,
+} from "./body.js";
+import type { ForkInput, ProviderAdapter } from "./provider.js";
 import {
   pendingTellReceipt,
   type CallInitialTell,
@@ -154,6 +161,46 @@ async function resolveForkTarget(paths: AkumaPaths, explicit?: string) {
 
 function diagnostic(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function forkedWithoutBirth(session: ResumeCoordinate, diagnostic: string) {
+  return { kind: "provider-forked-local-birth-failed" as const, session: publicSessionCoordinate(session), diagnostic };
+}
+
+async function forkProvider(fork: NonNullable<ProviderAdapter["fork"]>, input: ForkInput) {
+  const { signal } = input;
+  try {
+    const attempt = fork(input);
+    const cancel = () => {
+      const force = () => {
+        void attempt.forceDispose().catch(() => undefined); // Closure retains failure from forced disposal.
+      };
+      const timer = setTimeout(force, CONTROL_RESPONSE_MS);
+      void attempt.abort()
+        .then(() => attempt.closed.catch(() => undefined), force)
+        .finally(() => clearTimeout(timer));
+    };
+    // Keep control through closure, even after native fork evidence has arrived.
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
+    try {
+      const [result, closed] = await Promise.allSettled([attempt.result, attempt.closed]);
+      const retirement =
+        closed.status === "rejected" ? `Provider fork retirement failed: ${diagnostic(closed.reason)}` : undefined;
+      if (result.status === "rejected") {
+        const primary = diagnostic(result.reason);
+        return {
+          kind: "fork-failed" as const,
+          diagnostic: retirement === undefined ? primary : `${primary}; ${retirement}`,
+        };
+      }
+      return retirement === undefined ? result.value : forkedWithoutBirth(result.value.session, retirement);
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  } catch (error) {
+    return { kind: "fork-failed" as const, diagnostic: diagnostic(error) };
+  }
 }
 
 type KillSettlement = Readonly<{ evidence: KillEvidence; leash?: HeldAkumaLeash }>;
@@ -429,7 +476,7 @@ export class AkumaOwner {
       : admission;
   }
 
-  /** Observe the exact admitted Tell's bound Turn without substituting Akuma-wide idleness. */
+  /** Observe evidence for this exact Tell without substituting Akuma-wide idleness. */
   async tellOutcome(
     tellId: string,
     options: Readonly<{
@@ -485,7 +532,8 @@ export class AkumaOwner {
             witness,
           );
           if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
-          if (tell.binding !== undefined) options.witnessTurn?.(`turn/${tell.binding.turnSequence}`);
+          const delivery = tell.deliveries[0];
+          if (delivery !== undefined) options.witnessTurn?.(`turn/${delivery.turnSequence}`);
           const progress = executionProgress(life, true, options.wake?.());
           await announce();
           if (live !== undefined) await observe?.(await live());
@@ -628,14 +676,15 @@ export class AkumaOwner {
     const { at, point } = resolved;
     if (point.provider !== source.provider.name) throw new Error(`Akuma fork point ${at} has a mismatched provider`);
 
-    let childSession: ResumeCoordinate;
-    try {
-      const attempt = adapter.fork({ session: point.session, at: point.historyId, cwd: point.cwd });
-      childSession = (await attempt.result).session;
-      await attempt.closed;
-    } catch (error) {
-      return { kind: "fork-failed", diagnostic: diagnostic(error) };
-    }
+    input.signal?.throwIfAborted();
+    const upstream = await forkProvider(adapter.fork, {
+      session: point.session,
+      at: point.historyId,
+      cwd: point.cwd,
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
+    if ("kind" in upstream) return upstream;
+    const childSession = upstream.session;
 
     const admittedAt = new Date().toISOString();
     const birthSession: Omit<SessionFact, "sequence"> = {
@@ -671,11 +720,7 @@ export class AkumaOwner {
           }),
       });
     } catch (error) {
-      return {
-        kind: "provider-forked-local-birth-failed",
-        session: publicSessionCoordinate(childSession),
-        diagnostic: diagnostic(error),
-      };
+      return forkedWithoutBirth(childSession, diagnostic(error));
     }
     return this.finishFork(birth, caller, input);
   }

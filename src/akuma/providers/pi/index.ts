@@ -29,6 +29,7 @@ import {
   noteEvent,
   tellRegistry,
   type AttemptCustody,
+  type ForkInput,
   type ProviderAdapter,
   type Session,
   type TellSubmission,
@@ -361,7 +362,7 @@ function piSessionFile(coordinate: ResumeCoordinate): string {
   return coordinate.sessionFile;
 }
 
-async function forkPi(sdk: PiSdk, input: Parameters<NonNullable<ProviderAdapter["fork"]>>[0]) {
+async function forkPi(sdk: PiSdk, input: ForkInput) {
   const sessionFile = piSessionFile(input.session);
   const manager = sdk.SessionManager.open(sessionFile);
   const child = manager.createBranchedSession(input.at);
@@ -404,9 +405,12 @@ export function createPiProvider(
       return await drivePi(sdk, execution, input, custody);
     }),
     fork: (input) =>
-      createProviderAttempt(new AbortController().signal, async () => {
+      createProviderAttempt(input.signal, async ({ signal }) => {
+        signal.throwIfAborted();
         piSessionFile(input.session);
-        return await forkPi(await load(), input);
+        const sdk = await abortable(load(), signal);
+        signal.throwIfAborted();
+        return await forkPi(sdk, input);
       }),
   };
 }

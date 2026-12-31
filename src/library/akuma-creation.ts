@@ -592,7 +592,8 @@ async function tellForkedChild(
     });
     return { tell };
   } catch (error) {
-    return { error: `tell failed: ${diagnostic(error)}` };
+    const tell = error instanceof KeiyakuError ? error.tell : undefined;
+    return { ...(tell === undefined ? {} : { tell }), error: `tell failed: ${diagnostic(error)}` };
   }
 }
 

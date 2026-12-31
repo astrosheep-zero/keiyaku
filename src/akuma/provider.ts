@@ -558,15 +558,16 @@ export type ProviderOptionAdmission =
   | Readonly<{ kind: "admitted"; options: ProviderOptions }>
   | Readonly<{ kind: "refused"; diagnostic: string }>;
 
+export type ForkInput = Readonly<{
+  session: ResumeCoordinate;
+  at: string;
+  cwd: string;
+  signal?: AbortSignal;
+}>;
+
 export type ProviderAdapter = Readonly<{
   admitOptions(options: ProviderOptions): ProviderOptionAdmission;
-  fork?(
-    input: Readonly<{
-      session: ResumeCoordinate;
-      at: string;
-      cwd: string;
-    }>,
-  ): ProviderAttempt<Readonly<{ session: ResumeCoordinate }>>;
+  fork?(input: ForkInput): ProviderAttempt<Readonly<{ session: ResumeCoordinate }>>;
   start(input: DriveInput & Readonly<{ session: Readonly<{ kind: "fresh" }> }>): ProviderAttempt<Session>;
   resume?(
     input: DriveInput &

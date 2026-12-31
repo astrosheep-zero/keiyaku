@@ -571,6 +571,19 @@ test("OpenCode readiness retirement surfaces a failing dispatcher close", async 
   assert.equal(destroyed.mock.callCount(), 1);
 });
 
+test("OpenCode fork keeps the native session when connection retirement fails", async (t) => {
+  const native = opencodeFixture(t);
+  const boundary = "msg_terminal";
+  native.messages.set(boundary, { id: boundary, type: "idle", outcome: "succeeded", time: { created: 2 } });
+  failDispatcherRetirement(t, "OpenCode fork dispatcher close failed");
+  const attempt = createOpencodeProvider(undefined, native.open).fork!({
+    session: { sessionId: native.id }, at: boundary, cwd: "/tmp",
+  });
+  assert.deepEqual(await attempt.result, { session: { sessionId: "ses_child" } });
+  await assert.rejects(attempt.closed, /fork dispatcher close failed/u);
+  await native.retired();
+});
+
 type PiEvent = Parameters<typeof translatePiEvent>[0];
 type NativePiEvent = Record<string, unknown>;
 
@@ -953,10 +966,11 @@ function fakeCodex(t: TestContext) {
   const environment = join(cwd, "environment.json");
   const release = join(cwd, "release");
   const terminalEof = join(cwd, "terminal-eof");
+  const forkRequested = join(cwd, "fork-requested");
   writeFileSync(executable, `#!/usr/bin/env node
 const fs = require("node:fs");
 const readline = require("node:readline");
-const files = ${JSON.stringify({ log, environment, release, terminalEof })};
+const files = ${JSON.stringify({ log, environment, release, terminalEof, forkRequested })};
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const notify = (method, params) => send({ method, params });
 let keepAlive;
@@ -979,7 +993,9 @@ lines.on("line", (line) => {
       square: { command: "square", env_vars: ["EXISTING"] },
     } } });
     case "thread/start": return reply({ thread: { id: "thread-fresh" }, model: "loaded" });
-    case "thread/fork": return reply({ thread: { id: "thread-child" } });
+    case "thread/fork":
+      if (params.lastTurnId === "stall-fork") return fs.writeFileSync(files.forkRequested, "");
+      return reply({ thread: { id: "thread-child" } });
     case "thread/resume": return reply({ thread: { id: params.threadId } });
     case "turn/start": {
       reply({ turn: { id: "turn-1" } });
@@ -1005,12 +1021,14 @@ lines.on("line", (line) => {
     }
     case "turn/steer":
       if (params.input[0].text === "no acknowledgement") return terminal("completed");
+      if (params.input[0].text === "exit before reply") return process.exit(42);
+      if (params.input[0].text === "refused") return send({ id, error: { message: "native steer refused" } });
       return reply({ turnId: params.expectedTurnId });
   }
 });
 `, { mode: 0o755 });
   return {
-    cwd, executable, terminalEof,
+    cwd, executable, terminalEof, forkRequested,
     release: () => writeFileSync(release, ""),
     environment: () => JSON.parse(readFileSync(environment, "utf8")) as NodeJS.ProcessEnv,
     requests: () => readWireLog(log),
@@ -1083,18 +1101,22 @@ test("Codex start, fork and resume keep exact native coordinates and separate ex
 test("Codex correlates steers to the admitted Turn and fences them at cancellation or native terminal", async (t) => {
   const fake = fakeCodex(t);
   const provider = createCodexAppServerProvider(fake.executable);
-  for (const control of ["interrupt", "terminal"] as const) {
+  for (const control of ["interrupt", "terminal", "exit"] as const) {
     const attempt = provider.start(freshInput("steer", { cwd: fake.cwd }));
     t.after(() => attempt.forceDispose());
     const turn = await attempt.result;
     const pid = Number(fake.environment().fixturePid);
     assert.deepEqual(await turn.tell!({ id: "one", text: "steer" }), { kind: "accepted", fence: "turn-1:one" });
+    await assert.rejects(turn.tell!({ id: "rejected", text: "refused" }), /native steer refused/u);
     if (control === "interrupt") {
       await attempt.abort();
       assert.deepEqual(await turn.completion, { kind: "failed", diagnostic: "codex app-server interrupted" });
-    } else {
-      await assert.rejects(turn.tell!({ id: "two", text: "no acknowledgement" }), /line RPC process is closed/u);
+    } else if (control === "terminal") {
+      assert.deepEqual(await turn.tell!({ id: "two", text: "no acknowledgement" }), { kind: "turn-ended" });
       assert.deepEqual(await turn.completion, { kind: "answered", answer: "", historyId: "turn-1" });
+    } else {
+      assert.deepEqual(await turn.tell!({ id: "two", text: "exit before reply" }), { kind: "turn-ended" });
+      assert.deepEqual(await turn.completion, { kind: "failed", diagnostic: "codex app-server exited before completion (42)" });
     }
     await attempt.closed;
     assert.equal(processExists(pid), false);
@@ -1103,6 +1125,22 @@ test("Codex correlates steers to the admitted Turn and fences them at cancellati
   assert.deepEqual(requests.find((entry) => entry.method === "turn/steer")?.params, {
     threadId: "thread-fresh", expectedTurnId: "turn-1", clientUserMessageId: "one", input: [{ type: "text", text: "steer" }],
   });
+});
+
+test("Codex Fork cancellation retires the app-server without a native reply", { timeout: 10_000 }, async (t) => {
+  const fake = fakeCodex(t);
+  const controller = new AbortController();
+  const attempt = createCodexAppServerProvider(fake.executable).fork!({
+    cwd: fake.cwd, at: "stall-fork", session: { sessionId: "thread-fresh" }, signal: controller.signal,
+  });
+  t.after(() => attempt.forceDispose());
+  await waitForFixtureFile(fake.forkRequested);
+  const pid = Number(fake.environment().fixturePid);
+  const reason = new Error("cancel fork request");
+  controller.abort(reason);
+  await assert.rejects(attempt.result, (error) => error === reason);
+  await attempt.closed;
+  assert.equal(processExists(pid), false);
 });
 
 test("Codex force disposal retires a child hung after the native terminal", { timeout: 5_000 }, async (t) => {

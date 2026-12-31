@@ -1,4 +1,4 @@
-import { OpenCode, type OpenCodeClient, type SessionInterruptResponse, type V2Event } from "@opencode/client";
+import { OpenCode, type OpenCodeClient, type V2Event } from "@opencode/client";
 import { Agent, fetch as undiciFetch } from "undici";
 import net from "node:net";
 import { randomBytes } from "node:crypto";
@@ -72,7 +72,7 @@ export class NativeOpencodeRuntime {
   #iterator?: AsyncIterator<V2Event>;
   #reading?: Promise<IteratorResult<V2Event>>;
   #retiring?: Promise<void>;
-  #interrupt?: Promise<SessionInterruptResponse>;
+  #interrupt?: Promise<void>;
   #control?: (kind: "abort" | "forceDispose") => void;
   sessionID?: string;
 
@@ -238,14 +238,24 @@ export class NativeOpencodeRuntime {
     this.#control?.("abort");
     // Keep the connection alive for the native response, even if the feed
     // publishes the execution terminal first.
-    if (this.#retiring === undefined && this.sessionID !== undefined)
-      this.#interrupt ??= this.client.session.interrupt({ sessionID: this.sessionID, resume: false });
+    if (this.#retiring === undefined && this.sessionID !== undefined) {
+      const signal = this.#io.signal;
+      this.#interrupt ??= abortable(
+        this.client.session.interrupt({ sessionID: this.sessionID, resume: false }),
+        signal,
+      ).then(
+        () => undefined,
+        (error: unknown) => {
+          if (!signal.aborted || error !== signal.reason) throw error;
+        },
+      );
+    }
     await this.#retireAfterInterrupt();
   }
 
   #forceDispose(): Promise<void> {
     this.#control?.("forceDispose");
-    return this.#retireAfterInterrupt();
+    return this.retire();
   }
 
   async #retireAfterInterrupt(): Promise<void> {
@@ -265,13 +275,9 @@ export class NativeOpencodeRuntime {
     await interrupt;
   }
 
-  async finish(): Promise<string | undefined> {
-    const interrupt = this.#interrupt;
-    const cancelled = this.options.signal.aborted;
-    if (interrupt !== undefined) await interrupt.catch(() => undefined); // Abort reports native control failure.
+  async finish(): Promise<void> {
+    if (this.#interrupt !== undefined) await this.#interrupt.catch(() => undefined); // Abort reports native control failure.
     await this.retire();
-    if (interrupt !== undefined) return "OpenCode session interrupted";
-    return cancelled ? "OpenCode session force-disposed" : undefined;
   }
 
   retire(): Promise<void> {

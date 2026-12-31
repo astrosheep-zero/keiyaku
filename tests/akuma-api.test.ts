@@ -11,6 +11,7 @@ import {
   HeldAkumaLeash,
   readTell,
   readTurn,
+  recordTellDeliveries,
 } from "../src/akuma/heart/index.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";
 import { executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
@@ -123,6 +124,27 @@ test("bounded interrupt Tell confirms admission without awaiting predecessor set
   } finally {
     leash.release();
   }
+});
+
+test("waited Tell exposes a Turn only once its delivery is witnessed", async (t) => {
+  const { world: path, allocated: { id, paths } } = await tellFixture(t);
+  const tellId = "bound-only";
+  await recordTell(paths, { id: tellId, body: "still pending", recordedAt: AT });
+  const leash = await HeldAkumaLeash.try(paths);
+  assert.ok(leash);
+  t.after(() => leash.release());
+  const body = await leash.recordBody(paths, { leashTakenAt: AT });
+  const { sequence: turnSequence } = await beginTurn(paths, { bodySequence: body.sequence, startedAt: AT });
+  await bindTellsToTurn(paths, { turnSequence, tellIds: [tellId], boundAt: AT });
+  const observe = () => executeTellAkuma({
+    path, id, spawn: noBodyLaunch, body: "still pending", tellId, recordedAt: AT, wait: true, timeoutMs: 0,
+  });
+  const pending = await observe();
+  assert.ok(pending.kind === "told");
+  assert.equal(pending.observation, "deadline");
+  assert.equal(pending.turn, undefined);
+  await recordTellDeliveries(paths, [{ tellId, turnSequence, route: "launch", fence: "native", deliveredAt: AT }]);
+  assert.equal((await observe()).turn, `turn/${turnSequence}`);
 });
 
 test("observed Tell keeps its canceled Turn even after the same input binds a live successor", async (t) => {

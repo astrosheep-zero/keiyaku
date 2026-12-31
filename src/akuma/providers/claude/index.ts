@@ -7,6 +7,7 @@ import {
   createProviderAttempt,
   launchPrompt,
   type AttemptCustody,
+  type ForkInput,
   type ProviderAdapter,
   type ResumeCoordinate,
   type Session,
@@ -102,11 +103,14 @@ function claudeQueryOptions(
 async function forkClaude(
   load: () => Promise<ClaudeSdk>,
   execution: ClaudeExecution,
-  input: Parameters<NonNullable<ProviderAdapter["fork"]>>[0],
+  input: ForkInput,
+  signal: AbortSignal,
 ): Promise<Readonly<{ session: { sessionId: string } }>> {
+  signal.throwIfAborted();
   const sessionId = claudeSessionId(input.session);
   if (execution.env !== undefined) throw new Error("Claude fork cannot apply the frozen provider environment");
-  const sdk = await load();
+  const sdk = await abortable(load(), signal);
+  signal.throwIfAborted();
   if (sdk.forkSession === undefined) throw new Error("Claude SDK does not expose forkSession");
   const forked = await sdk.forkSession(sessionId, { dir: input.cwd, upToMessageId: input.at });
   if (forked.sessionId.trim().length === 0) throw new Error("Claude fork returned an empty child session id");
@@ -344,7 +348,7 @@ export function createClaudeProvider(
   return {
     admitOptions: admitClaudeOptions,
     fork: (input) =>
-      createProviderAttempt(new AbortController().signal, async () => await forkClaude(load, selectedExecution, input)),
+      createProviderAttempt(input.signal, ({ signal }) => forkClaude(load, selectedExecution, input, signal)),
     ...providerLifecycle((input, custody) => driveClaude(load, selectedExecution, input, custody)),
   };
 }
