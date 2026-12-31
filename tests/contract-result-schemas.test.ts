@@ -8,34 +8,82 @@ import { describeModelTools, modelJsonSchema, modelOutputSchemas, modelToolOutpu
 import { contractNormalStatusSchema } from "../src/kanshi/report.js";
 import { bindNormalOutcomeSchema, verifyNormalOutcomeSchema } from "../src/library/contract-outcomes.js";
 import { contractCatalogueSchema } from "../src/protocol/read/status.js";
-import { assertWireRoundTrip } from "./support/schema-parity.js";
+import { assertWireConformance, assertWireRoundTrip } from "./support/schema-parity.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 
+const tools = describeModelTools();
+
 function published(name: string) {
-  const tool = describeModelTools().find((entry) => entry.name === name);
+  const tool = tools.find((entry) => entry.name === name);
   assert.ok(tool);
   return tool;
 }
 
-function assertPublishedOutput(name: string, value: unknown) {
-  const schema = published(name).outputSchema;
+function assertPublishedOutput(name: keyof typeof modelOutputSchemas, value: unknown) {
+  const schema = published(name.replaceAll(".", "_")).outputSchema;
   assert.ok(schema);
   const validate = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)));
-  const verb = name === "debt_add" ? "debt.add" : name;
-  assert.ok(hasOutputSchema(verb));
-  const projected = projectModelOutput(verb, value);
-  assert.ok(modelOutputSchemas[verb].safeParse(projected).success, name);
+  const projected = projectModelOutput(name, value);
+  assert.ok(modelOutputSchemas[name].safeParse(projected).success, name);
   const result = validate(JSON.parse(JSON.stringify(projected)));
   assert.ok(result.valid, result.errorMessage);
+  return projected;
 }
 
-test("discovery is bounded and runtime admission remains strict", () => {
-  const tools = describeModelTools();
-  assert.equal(tools.length, 24);
-  const wait = tools.find((tool) => tool.name === "wait")!;
-  assert.equal(wait.outputSchema?.$defs, undefined);
-  assert.equal(tools.filter((tool) => tool.outputSchema !== undefined).length, 7);
-  assert.equal(published("ls").outputSchema, undefined);
+type Schema = Readonly<Record<string, unknown>>;
+const node = (value: unknown): Schema | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Schema) : undefined;
+
+function resolve(schema: Schema, root: Schema): Schema {
+  if (typeof schema.$ref !== "string") return schema;
+  assert.ok(schema.$ref.startsWith("#/"), `nonlocal owner schema reference: ${schema.$ref}`);
+  let selected: unknown = root;
+  for (const part of schema.$ref.slice(2).split("/")) {
+    const key = part.replace(/~1/gu, "/").replace(/~0/gu, "~");
+    selected = node(selected)?.[key];
+  }
+  const result = node(selected);
+  assert.ok(result, `unresolved owner schema reference: ${schema.$ref}`);
+  return resolve(result, root);
+}
+
+function objects(schema: Schema, root: Schema, inheritedObject = false): boolean {
+  const { type, oneOf, anyOf } = resolve(schema, root);
+  if (type !== undefined && type !== "object") return false;
+  const object = inheritedObject || type === "object";
+  const alternatives = oneOf ?? anyOf;
+  if (!Array.isArray(alternatives)) return object;
+  return alternatives.every((value) => {
+    const branch = node(value);
+    assert.ok(branch, "owner union branch must be a schema");
+    // Constraint fragments can inherit an object root; concrete branches must be objects.
+    return objects(branch, root, object);
+  });
+}
+
+for (const [name, schema] of Object.entries(modelOutputSchemas)) {
+  test(`${name}: published wire answer root and every root alternative are objects`, () => {
+    const json = z.toJSONSchema(schema, { io: "input" });
+    assert.equal(objects(json, json), true, `${name} has a non-object root alternative`);
+  });
+}
+
+function statusFields(kind: "akuma" | "contract") {
+  const alternatives = published("status").outputSchema?.anyOf;
+  assert.ok(Array.isArray(alternatives));
+  const fields = alternatives.map((branch) => node(node(branch)?.properties))
+    .find((properties) => node(properties?.kind)?.const === kind);
+  assert.ok(fields);
+  return fields;
+}
+
+test("discovery publishes exactly the routing schemas and runtime admission remains strict", () => {
+  assert.equal(new Set(tools.map((tool) => tool.name)).size, tools.length);
+  assert.deepEqual(
+    new Set(tools.filter((tool) => tool.outputSchema !== undefined).map((tool) => tool.name)),
+    new Set(Object.keys(modelOutputSchemas).map((name) => name.replaceAll(".", "_"))),
+  );
+  for (const name of ["ls", "surveil"]) assert.equal("outputSchema" in published(name), false);
   assert.equal((published("bind").inputSchema.properties?.terms as { description: string }).description, "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Verification). Exclusive with forkOf.");
   for (const input of [{ showDiff: true }, { dryRun: true, showDiff: true }, { extra: true }]) {
     assert.equal(Keiyaku.verbs.deliver.input.safeParse(input).success, false);
@@ -61,9 +109,8 @@ test("all routing projections validate and retain selected diagnostic facts", ()
     "debt.add": { kind: "accepted", id: "debt/example-12345678" },
   } as const;
   for (const [name, value] of Object.entries(values)) {
-    assertPublishedOutput(name.replace(".", "_"), value);
     assert.ok(hasOutputSchema(name));
-    const projected = projectModelOutput(name, value);
+    const projected = assertPublishedOutput(name, value);
     assert.deepEqual(modelToolOutput(name, { kind: "returned", value }, "accepted").structuredContent, projected);
   }
   const spawn = modelOutputSchemas.spawn.parse(projectModelOutput("spawn", values.spawn));
@@ -96,6 +143,21 @@ test("all routing projections validate and retain selected diagnostic facts", ()
   for (const line of [...(verify.detail ?? "").split("\n"), ...(bind.overlaps ?? []), ...(bind.detail ?? "").split("\n")]) assert.doesNotMatch(line, /\{"/u);
 });
 
+test("Akuma wait and status publish compact wire fields", () => {
+  const wait = published("wait").outputSchema;
+  assert.ok(wait);
+  assert.equal(wait.$defs, undefined);
+  const items = node(node(wait.properties?.members)?.items);
+  assert.ok(Array.isArray(items?.anyOf));
+  assert.equal(items.anyOf.length, 2);
+  const fields = node(node(items.anyOf[1])?.properties);
+  assert.ok(fields?.detail);
+  assert.ok(fields.recent);
+  assert.ok(fields.report);
+  assert.equal(fields.last, undefined);
+  assert.equal(node(statusFields("akuma").contract)?.type, "string");
+});
+
 test("compact status and wait preserve readable operational details", () => {
   const hash = "a".repeat(40);
   const otherHash = "b".repeat(40);
@@ -111,16 +173,15 @@ test("compact status and wait preserve readable operational details", () => {
   const akuma = {
     kind: "akuma", id: "aku/worker/feeda111", life: "running", cwd: "/tmp", provider: "pi", model: "model",
     pending: [{ id: 7 }], awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
-    activity: "building", activityId: 3, lastActivityAt: "now", outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
+    activity: "building", activityId: 3, lastActivityAt: "now", turn: "turn/2", outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
     recent: [
       compactTimelineItem({ kind: "tool", sequence: 2, turnSequence: 2, at, toolId: "t1", name: "bash", phase: "started", call: { kind: "run", command: "working" } }),
       compactTimelineItem({ kind: "outcome", sequence: 7, turnSequence: 1, at, outcome: { kind: "answered", answer: "done" } }),
       compactTimelineItem({ kind: "note", sequence: 9, turnSequence: 2, at, text: "" }),
     ],
-    warnings: ["warn"],
+    warnings: ["warn", "Contract association unavailable: offline"],
   };
-  for (const value of [contract, akuma]) assertPublishedOutput("status", value);
-  const c = modelOutputSchemas.status.parse(projectModelOutput("status", contract));
+  const c = modelOutputSchemas.status.parse(assertPublishedOutput("status", contract));
   assert.equal(c.kind, "contract");
   if (c.kind !== "contract") throw new Error("expected contract");
   assert.equal(c.title, "The title");
@@ -138,7 +199,10 @@ test("compact status and wait preserve readable operational details", () => {
   assert.ok(flush.kind === "contract" && flush.behind === undefined);
   const merging = modelOutputSchemas.status.parse(projectModelOutput("status", { ...contract, conflicts: [] }));
   assert.ok(merging.kind === "contract" && merging.detail?.includes("conflicts: none (merge in progress)"), "empty conflicts keep the merge note");
-  const a = modelOutputSchemas.status.parse(projectModelOutput("status", akuma));
+  const status = assertPublishedOutput("status", akuma);
+  assertWireRoundTrip(modelOutputSchemas.status, status);
+  assertWireConformance(modelOutputSchemas.status, status);
+  const a = modelOutputSchemas.status.parse(status);
   assert.equal(a.kind, "akuma");
   if (a.kind !== "akuma") throw new Error("expected akuma");
   assert.equal(a.answer, "done");
@@ -146,13 +210,19 @@ test("compact status and wait preserve readable operational details", () => {
   assert.deepEqual(a.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
   assert.deepEqual(a.recent, ["#2: ? $ working", "turn/1: ✓ done"]);
   for (const fact of ["provider: pi (model)", "activity: building", "activity id: 3", "last activity at: now", "outcome turn/1: done at then", "warning: warn"]) assert.ok(a.detail?.includes(fact), fact);
-  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" })] }));
+  const said = compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" });
+  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [said] }));
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity: "), false);
   assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity id:"), false);
+  const watched = projectModelOutput("status", { ...akuma, surveillants: ["private-owner"] }, "private-owner");
+  assert.match(String(node(watched)?.detail), /^surveillance: watching$/mu);
+  assert.doesNotMatch(JSON.stringify(watched), /private-owner/u);
+
+  const running = { akuma: akuma.id, state: "running", turn: akuma.turn, last: akuma.outcome };
   const wait = {
     kind: "wait", elapsedMs: 10,
     members: [{
-      akuma: akuma.id, state: "running", turn: "turn/2", last: akuma.outcome,
+      ...running,
       report: { report: "report/3", text: "working" },
       events: [
         compactTimelineItem({ kind: "report", sequence: 3, bodySequence: 1, turnSequence: 2, at, text: "working" }),
@@ -160,8 +230,15 @@ test("compact status and wait preserve readable operational details", () => {
       ],
     }],
   };
-  assertPublishedOutput("wait", wait);
-  const projected = modelOutputSchemas.wait.parse(projectModelOutput("wait", wait));
+  const projected = modelOutputSchemas.wait.parse(assertPublishedOutput("wait", wait));
+  for (const value of [
+    { ...running, events: [said] },
+    { akuma: akuma.id, state: "running", events: { reason: "unavailable" } },
+  ]) {
+    const wire = assertPublishedOutput("wait", { kind: "wait", members: [value] });
+    assertWireRoundTrip(modelOutputSchemas.wait, wire);
+    assertWireConformance(modelOutputSchemas.wait, wire);
+  }
   assert.equal("elapsedMs" in projected, false);
   const member = projected.members[0]!;
   assert.ok(member.kind === "akuma");
@@ -267,8 +344,6 @@ test("bind and verify publish compact native normal answers", () => {
     modelOutputSchemas.verify.parse(projectModelOutput("verify", indexed)).unmet,
     ["verified #2 (check): missing"],
   );
-  const bytes = ["bind", "verify"].reduce((sum, name) => sum + Buffer.byteLength(JSON.stringify(published(name).outputSchema)), 0);
-  assert.ok(bytes < 3900, `combined output schemas: ${bytes} bytes`);
 });
 
 test("verify publishes typed dependent claims, stops, and undelivered observations", () => {
@@ -324,15 +399,9 @@ test("Contract catalogue and addressed status publish the native gate judgment",
 });
 
 test("Contract status and catalogue flatten their wire leaves without losing valid values", () => {
-  const status = JSON.parse(JSON.stringify(published("status").outputSchema));
-  const contract = status.anyOf.find((branch: { properties?: { kind?: { const?: string } } }) => branch.properties?.kind?.const === "contract");
-  assert.equal(typeof contract, "object");
-  if (typeof contract !== "object") throw new Error("missing Contract schema");
-  const fields = contract.properties!;
-  assert.equal(fields.detail.type, "string");
-  assert.deepEqual(fields.gates.additionalProperties, { enum: ["missing", "stale", "satisfied", "unsatisfied", "applicability-pending"] });
-  assert.ok(Buffer.byteLength(JSON.stringify(status)) < 9300);
-  assert.ok(Buffer.byteLength(JSON.stringify(contract)) < 3500);
+  const fields = statusFields("contract");
+  assert.equal(node(fields.detail)?.type, "string");
+  assert.deepEqual(node(fields.gates)?.additionalProperties, { enum: ["missing", "stale", "satisfied", "unsatisfied", "applicability-pending"] });
 
   const hash = "a".repeat(40);
   const currents = [

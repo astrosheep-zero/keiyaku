@@ -7,6 +7,7 @@ import { decodeContractDocument } from "../src/document/decode.js";
 import { Keis, KeiyakuError, Repo } from "../src/index.js";
 import { runCli } from "./support/cli-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
+import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 
 function sampleDocument(overrides: Readonly<{ title?: string; verification?: string }> = {}): string {
@@ -164,6 +165,38 @@ test("malformed amend edits declare invalid input before Git observation", async
     if (previousTrace === undefined) delete process.env.GIT_TRACE;
     else process.env.GIT_TRACE = previousTrace;
   }
+});
+
+test("empty amendments admit no fact; only explicit empties clear prerequisites and gates", async () => {
+  const contracts = Keis.of(await Repo.at(repositoryWithMain().path));
+  const terms = document();
+  const prerequisite = accepted(await contracts.bind({ terms, target: null, gates: [] }));
+  const { kei, contractId } = accepted(await contracts.bind({
+    terms, target: null, gates: ["reviewed"], after: [prerequisite.contractId],
+  }));
+  const state = async () => present(await kei.state());
+  const before = await state();
+
+  const outcome = await kei.amend({});
+
+  assert.deepEqual(outcome, { kind: "accepted", contractId });
+  const after = await state();
+  assert.equal(after.head, before.head, "an unchanged amendment admits no journal entry");
+  assert.deepEqual(after.terms, before.terms);
+  assert.deepEqual(after.terms.after, [prerequisite.contractId]);
+  assert.deepEqual(after.terms.gates, ["reviewed"]);
+
+  accepted(await kei.amend({
+    edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "A sharpened objective." }],
+  }));
+  const documented = await state();
+  assert.deepEqual(documented.terms.after, [prerequisite.contractId]);
+  assert.deepEqual(documented.terms.gates, ["reviewed"]);
+
+  accepted(await kei.amend({ after: [], gates: [] }));
+  const cleared = await state();
+  assert.deepEqual(cleared.terms.after, []);
+  assert.deepEqual(cleared.terms.gates, []);
 });
 
 test("CLI amend accepts paired --old/--new flags and JSON edits array on stdin", async () => {

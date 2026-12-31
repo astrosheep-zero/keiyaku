@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contractId, changeId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
-import { KeiyakuError } from "../src/index.js";
+import { Keis, KeiyakuError, Repo } from "../src/index.js";
 import { classifyVerb, type VerbOutput } from "../src/library/keiyaku-verbs.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { modelToolOutput } from "../src/library/model-tools.js";
@@ -10,6 +10,9 @@ import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { contractWaitMemberText } from "../src/cli/render/contract-wait.js";
 import { placementLines, effectLines } from "../src/cli/render/receipt.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
+import type { RegionOverlap } from "../src/library/region.js";
+import { acceptedReceipt } from "./support/cli-fixtures.js";
+import { repositoryWithMain } from "./support/library-verbs.js";
 
 const id = contractId("kei/compact-cli");
 const context = { columns: 120, color: false };
@@ -220,6 +223,43 @@ test("recovery snapshots remain copyable and abandon refusal does not print the 
     kind: "refused", contractId: id, reason: { kind: "terminal" },
   } }, context);
   assert.doesNotMatch(refused, /not admitted|note/u);
+});
+
+const overlapContext = { ...context, columns: 100 };
+
+async function renderOverlaps(overlaps: readonly RegionOverlap[]): Promise<string> {
+  const kei = Keis.of(await Repo.at(repositoryWithMain().path)).kei(id);
+  return renderVerb("bind", { terms: "" }, {
+    kind: "returned",
+    value: acceptedReceipt("bind", {
+      contractId: id, kei, target: "refs/heads/main", ...(overlaps.length === 0 ? {} : { overlaps }),
+    }),
+  }, overlapContext);
+}
+
+test("overlap receipt deduplicates identical declarations in native Contract order", async () => {
+  const related = contractId("kei/overlap-render-peer-31ce");
+  assert.equal(await renderOverlaps([
+    { contractId: related, patterns: [
+      { mine: "src/cli/parse.ts", theirs: "src/cli/parse.ts" },
+      { mine: "src/cli/parse.ts", theirs: "src/cli/parse.ts" },
+      { mine: "src/cli/usage.ts", theirs: "src/cli/usage.ts" },
+    ] },
+    { contractId: contractId("kei/overlap-render-second"), patterns: [{ mine: "tests/**", theirs: "tests/**" }] },
+  ]), [
+    `✓ bound  ${id} -> main`,
+    `  overlap  ${related} · src/cli/parse.ts`,
+    `  overlap  ${related} · src/cli/usage.ts`,
+    "  overlap  kei/overlap-render-second · tests/**",
+  ].join("\n"));
+});
+
+test("overlap receipt distinguishes known absence from unavailable observation", async () => {
+  assert.doesNotMatch(await renderOverlaps([]), /\n  overlap  /u);
+  const unavailable = renderVerb("amend", { selector: id }, { kind: "returned", value: acceptedReceipt("amend", {
+    contractId: id, warnings: ["Region overlap unavailable: region observation failed"],
+  }) }, overlapContext);
+  assert.match(unavailable, /warning\n  Region overlap unavailable: region observation failed/u);
 });
 
 test("placement stat renders beneath its movement without empty blocks or repeated effect scope", () => {

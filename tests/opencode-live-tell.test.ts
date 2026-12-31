@@ -1,8 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createProviderAttempt } from "../src/akuma/provider.js";
 import { createOpencodeProvider } from "../src/akuma/providers/opencode-sdk/index.js";
-import { opencodeFixture, until } from "./support/opencode-v2.js";
+import { json, nativeEndpoint, nativeInfo, opencodeFixture, sse, until } from "./support/opencode-v2.js";
 import { deferred } from "./support/process.js";
+import { isolateUserHome } from "./support/user-home.js";
+
+isolateUserHome();
+
+test("OpenCode v2 HTML and foreign JSON cannot satisfy native readiness", async (t) => {
+  const requests: string[] = [];
+  const native = nativeEndpoint(t, (request, response) => {
+    requests.push(request.url!);
+    if (requests.length === 1) {
+      response.writeHead(200, { "content-type": "text/html" });
+      return void response.end("<html>app</html>");
+    }
+    if (requests.length === 2) return json(response, { data: [] });
+    if (request.url === "/api/info") return json(response, nativeInfo);
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    sse(response, { type: "server.connected", data: {} });
+  });
+  const attempt = createProviderAttempt(undefined, (custody) => native.open({
+    execution: { name: "opencode-sdk", kind: "opencode-sdk" }, cwd: "/tmp", signal: custody.signal, custody,
+  }));
+  await attempt.result;
+  assert.deepEqual(requests, ["/api/info", "/api/info", "/api/info", "/api/event"]);
+  await attempt.forceDispose();
+  await attempt.closed;
+  await native.retired();
+});
 
 test("OpenCode v2 submits distinct native message identities and correlates enqueue, delivery, assistant and terminal", async (t) => {
   const native = opencodeFixture(t);
