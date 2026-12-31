@@ -1,4 +1,4 @@
-import { extractCommandHeadline } from "../shell-command/index.js";
+import { extractCommandHeadline } from "@astrosheep/paseo-ui/shell-command";
 import { opaqueCoordinate, previewLines, safeText } from "../text-preview.js";
 import type { ActivityRow, ExactActivityRow, PermissionRow, TimelineItem, ToolRow } from "./projection.js";
 

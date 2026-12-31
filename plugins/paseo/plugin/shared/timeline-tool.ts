@@ -3,6 +3,7 @@ import {
   extractToolEnvelope,
   stripToolPrefix,
 } from "@astrosheep/paseo-ui/envelope";
+import { extractCommandHeadline, extractCommandInvocations } from "@astrosheep/paseo-ui/shell-command";
 
 export const KEIYAKU_TOOL_KIND = "keiyaku-tool";
 export const KEIYAKU_TOOL_VERSION = 1;
@@ -60,7 +61,13 @@ export interface TimelineToolCallLike {
   readonly status: "running" | "completed" | "failed" | "canceled";
   readonly error: unknown;
   readonly metadata?: unknown;
-  readonly detail: { readonly type: string; readonly input?: unknown; readonly output?: unknown };
+  readonly detail: {
+    readonly type: string;
+    readonly input?: unknown;
+    readonly output?: unknown;
+    readonly command?: unknown;
+    readonly exitCode?: unknown;
+  };
 }
 
 const families = {
@@ -506,32 +513,81 @@ function extractDispatchAnswer(verb: Verb, structured: Record<string, unknown> |
   return undefined;
 }
 
+// Preview only the literal operands we can identify without duplicating the CLI grammar.
+function shellInvocation(command: unknown) {
+  if (typeof command !== "string") return null;
+  const [inv, ...rest] = extractCommandInvocations(command);
+  if (!inv || rest.length || (inv.program !== "keiyaku" && inv.program !== "kei")) return null;
+
+  const words: (string | undefined)[] = [];
+  let options = true, collect = true, stdin = false, json = false, dryRun = false;
+  for (let i = 0; i < inv.args.length; i++) {
+    const { value, literal } = inv.args[i]!;
+    if (options && literal) {
+      if (value === "--help" || value === "-h") return null;
+      if (value === "--") { options = false; continue; }
+      if (value === "--json") { json = true; continue; }
+      if (value === "--dry-run") { dryRun = true; continue; }
+      if (value === "--include-dirty") continue;
+      const flag = value.split("=", 1)[0];
+      if (flag === "-C" || flag === "--cwd" || flag === "--repo" || flag === "--world") {
+        if (flag === value && (!inv.args[++i] || inv.args[i]!.value.startsWith("-"))) return null;
+        continue;
+      }
+      if (value === "-") { stdin ||= collect; continue; }
+      // An unmodeled option may consume the next word; don't guess at operands beyond it.
+      if (value.startsWith("-")) { collect = false; continue; }
+    }
+    if (collect) words.push(literal ? value : undefined);
+  }
+  const [sub, action] = words;
+  const verb = keiyakuVerb(sub === "debt" ? `debt.${action}` : sub ?? null);
+  if (!verb) return null;
+  const [first, ...tail] = words.slice(sub === "debt" ? 2 : 1);
+  const text = stdin ? inv.stdinText : undefined;
+  const input: Record<string, unknown> = { dryRun };
+  if (verb === "bind") input.terms = text;
+  else if (verb === "debt.add") input.title = first;
+  else if (verb === "spawn") input.akumaName = first;
+  else if (verb === "report") input.text = text ?? first;
+  else if (verb === "wait") input.selectors = [first, ...tail];
+  else input.selector = first;
+  if (verb === "spawn" || verb === "tell" || verb === "fork") input.prompt = text ?? tail[0];
+  if (verb === "arc") input.body = text;
+  if (verb === "review") input.summary = text;
+  return { verb, input, json, command };
+}
+
 /** Deterministically project a Paseo `tool_call` timeline item from `details` + `structuredContent`, else plain text. */
 export function buildKeiyakuToolCard(
   item: TimelineToolCallLike,
   phase: "streaming" | "complete",
 ): KeiyakuToolCardData | null {
+  const { detail: call } = item;
+  const shell = call.type === "shell" ? shellInvocation(call.command) : undefined;
+  if (shell === null) return null;
   // Antigravity reports the MCP dispatcher as the tool, with the target inside its arguments.
-  const { args: params, notice } = invocation(item.detail.type === "unknown" ? item.detail.input : undefined);
-  const dispatched = item.name === "call_mcp_tool";
+  const { args: params, notice } = invocation(call.type === "unknown" ? call.input : undefined);
+  const dispatched = !shell && item.name === "call_mcp_tool";
   if (dispatched && params?.ServerName !== "keiyaku_tools" && params?.ServerName !== "keiyaku") return null;
-  const verb = dispatched ? keiyakuVerb(asString(params?.ToolName) ?? null) : normalizeKeiyakuToolName(item.name);
+  const verb = shell?.verb ?? (dispatched ? keiyakuVerb(asString(params?.ToolName) ?? null) : normalizeKeiyakuToolName(item.name));
   if (verb === null) return null;
 
-  const input = dispatched ? asRecord(params?.Arguments) : params;
-  const output = item.detail.type === "unknown" ? item.detail.output : undefined;
+  const input = shell?.input ?? (dispatched ? asRecord(params?.Arguments) : params);
+  const output = shell || call.type === "unknown" ? call.output : undefined;
   const envelope = extractToolEnvelope(output, item.error);
   const details = extractDetails(envelope.details);
   const rawText = envelope.text ?? asString(asRecord(output)?.message);
   const direct = asRecord(output);
-  const result = envelope.structured ?? (typeof direct?.kind === "string" ? direct : undefined);
+  const result = shell && !shell.json ? undefined : envelope.structured ?? (typeof direct?.kind === "string" ? direct : undefined);
   const structured = extractStructuredFields(verb, result, input);
   const inputFields = extractInputFields(verb, input);
   const failedDispatch = (verb === "spawn" || verb === "fork" || verb === "tell") && result?.kind === "failed";
-  const status = item.status === "completed" && (envelope.isError || failedDispatch) ? "failed" : item.status;
+  const shellFailed = shell && typeof call.exitCode === "number" && call.exitCode !== 0;
+  const status = item.status === "completed" && (envelope.isError || failedDispatch || shellFailed) ? "failed" : item.status;
   const errorDisposition = asString(asRecord(asRecord(item.error)?.details)?.disposition) ?? details.disposition;
   const errorText = envelope.errorText ?? (failedDispatch ? asStrings(result?.errors)[0] : undefined) ??
-    (status === "failed" ? extractToolEnvelope(undefined, rawText).errorText : undefined);
+    (!shell && status === "failed" ? extractToolEnvelope(undefined, rawText).errorText : undefined);
 
   const target = structured.target ?? inputFields.target ?? details.target;
   const copyId = structured.copyId ?? [input?.selector, input?.debt, input?.contract, input?.akuma, details.target]
@@ -555,16 +611,17 @@ export function buildKeiyakuToolCard(
   const detail = asString(result?.detail);
   const warning = detail?.split("\n").find((line) => line.startsWith("warning: "));
   if (warning) add({ label: "warning", tone: "warning" });
-  const suppressWaitBody = verb === "wait" && status !== "failed" && structured.rows.length > 0;
-  const body = suppressWaitBody ? undefined : dispatchAnswer ?? rawText ?? envelope.errorFull
+  const suppressWaitBody = !shell && verb === "wait" && status !== "failed" && structured.rows.length > 0;
+  const body = suppressWaitBody ? undefined : (shell ? rawText : dispatchAnswer ?? rawText) ?? envelope.errorFull
     ?? (result ? JSON.stringify(result, null, 2) : undefined);
-  const bodyKind: KeiyakuBodyKind = dispatchAnswer || (verb === "history" && input?.item === "answer") ? "answer"
+  const bodyKind: KeiyakuBodyKind = (!shell && dispatchAnswer) || (verb === "history" && input?.item === "answer") ? "answer"
     : verb === "show" ? "document" : verb === "wait" ? "output" : "receipt";
   const isDispatch = verb === "tell" || verb === "spawn" || verb === "fork";
   const preview = !READ_ONLY_VERBS.has(verb) && status === "completed"
-    ? (isDispatch ? prompt : undefined) ?? (result ? undefined : firstLine(rawText)) : undefined;
+    ? (isDispatch ? prompt : undefined) ?? (shell || result ? undefined : firstLine(rawText)) : undefined;
   const summary = warning ?? structured.summary ?? dispatchAnswer ?? details.summary
-    ?? (preview ? clip(singleLine(preview), 160) : undefined) ?? subtitle;
+    ?? (preview ? clip(singleLine(preview), 160) : undefined) ?? subtitle
+    ?? (shell && status === "running" && !target ? extractCommandHeadline(shell.command) : undefined);
 
   const historyItem = verb === "history" ? asString(input?.item) : undefined;
   const cardTitle =

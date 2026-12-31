@@ -59,7 +59,6 @@ export const LOCAL_TEST_FILES = [
   "tests/public-sdk-surface.test.ts",
   "tests/region.test.ts",
   "tests/settings.test.ts",
-  "tests/shell-command.test.ts",
   "tests/v4-cut.test.ts",
   "tests/verification-declaration.test.ts",
 ];

@@ -27,6 +27,11 @@ function completedCard(name: string, input: Record<string, unknown>, output: unk
   return buildKeiyakuToolCard(completedTool(name, input, output), "complete");
 }
 
+function completedShell(command: string, output: string, exitCode = 0) {
+  return { type: "tool_call" as const, callId: "shell-1", name: "bash", status: "completed" as const, error: null,
+    detail: { type: "shell" as const, command, output, exitCode } };
+}
+
 async function loadPaseoCompiler() {
   const serverDirectory = dirname(nodeRequire.resolve("@getpaseo/server"));
   return (await import(pathToFileURL(join(serverDirectory, "plugins/compiler.js")).href)) as {
@@ -52,6 +57,44 @@ test("normalizeKeiyakuToolName handles Pi, Claude MCP, and Codex naming while ig
   assert.equal(normalizeKeiyakuToolName("bash"), null);
   assert.equal(normalizeKeiyakuToolName("mcp__square__express"), null);
   assert.equal(normalizeKeiyakuToolName("keiyaku_unknown_verb"), null);
+});
+
+test("shell receipts keep plain CLI text literal and preserve the exit status", () => {
+  const id = "kei/demo-1234";
+  const command = `keiyaku -C /repo --repo=/checkout deliver ${id} --dry-run`;
+  const output = "delivered kei/unrelated-4321\n  placed -> main";
+  const card = buildKeiyakuToolCard(completedShell(command, output), "complete");
+  assert.equal(card?.title, "deliver (dry-run)");
+  assert.equal(card.copyId, id);
+  assert.equal(card.body, output);
+  assert.equal(card.status, "completed");
+  assert.deepEqual(card.badges, []);
+  const failed = buildKeiyakuToolCard(completedShell(command, output, 1), "complete");
+  assert.equal(failed?.status, "failed");
+  assert.equal(failed.body, output);
+});
+
+test("shell cards enrich captured CLI JSON and leave compound and help calls native", () => {
+  const id = "kei/demo-1234";
+  const output = JSON.stringify({
+    kind: "accepted", contractId: id, snapshot: "a".repeat(40), verdict: "satisfied",
+    checks: [{ index: 1, requirement: "npm test", admission: "admitted", status: "satisfied" }],
+  });
+  const card = buildKeiyakuToolCard(completedShell(`keiyaku --repo /repo verify --json ${id}`, output), "complete");
+  assert.equal(card?.copyId, id);
+  assert.equal(card.summary, "1/1 passed");
+  assert.equal(card.body, output);
+  for (const command of ["npm test && keiyaku status", "keiyaku status --help", "kei debt doctor"]) {
+    assert.equal(buildKeiyakuToolCard(completedShell(command, ""), "complete"), null);
+  }
+  for (const [command, verb, target] of [
+    ['keiyaku debt add "Follow up"', "debt.add", "Follow up"],
+    ["kei debt update debt/follow-up --state done", "debt.update", "debt/follow-up"],
+  ] as const) {
+    const card = buildKeiyakuToolCard(completedShell(command, ""), "complete");
+    assert.equal(card?.verb, verb);
+    assert.equal(card.target, target);
+  }
 });
 
 test("Antigravity MCP cards unwrap only Keiyaku calls and preserve the native tool result", () => {
@@ -558,6 +601,12 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
     item, theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: false }, defaultExpanded: true,
   });
   assert.match(JSON.stringify(expanded), /"Prompt".*Summarize.*"Answer".*\*\*All green\.\*\*/u);
+  const shell = completedShell("cd /repo && env MODE=quiet kei tell @scout - <<'EOF'\nCheck it\n\n- run tests\nEOF", "told @scout");
+  const shellItem = transformers[0]?.transform({ item: shell, phase: "complete" })?.items[0];
+  const shellCard = shellItem?.type === "plugin" ? keiyakuToolCardSchema.parse(shellItem.data) : null;
+  assert.equal(shellCard?.target, "@scout");
+  assert.equal(shellCard.prompt, "Check it\n\n- run tests");
+  assert.equal(shellCard.body, "told @scout");
   const props = { theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: true } };
   let popover!: (props: unknown) => void;
   const renderPill = () => {
