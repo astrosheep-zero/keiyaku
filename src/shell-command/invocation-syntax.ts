@@ -1,14 +1,21 @@
-// Lexical boundaries for invocation discovery. Unlike the semantic preview lexer,
-// this preserves dynamic words and skips their internals instead of rejecting siblings.
+// Lexical boundaries shared by invocation discovery and command headlines.
 export type WordPiece = Readonly<{ kind: "text" | "variable" | "dynamic"; value: string; name?: string }>;
-export type InvocationWord = Readonly<{ pieces: readonly WordPiece[]; assignment?: string }>;
+export type InvocationWord = Readonly<{ pieces: readonly WordPiece[]; assignment?: string; unclosed?: true }>;
 type Document = { delimiter: string; stripTabs: boolean; text?: string };
 export type Input =
   | { kind: "path" | "string"; word: InvocationWord }
   | { kind: "document"; document: Document }
   | { kind: "opaque" };
-export type Statement = { kind: "command"; words: InvocationWord[]; input?: Input };
-export type Syntax = Statement | { kind: "(" | ")" | "{" | "}" };
+type Connector = "&&" | "||" | "|&" | ";" | "|" | "&" | "\n";
+type Span = { start: number; end: number };
+export type Statement = Span & {
+  kind: "command";
+  words: InvocationWord[];
+  input?: Input;
+  redirected?: true;
+  after?: Connector;
+};
+export type Syntax = Statement | (Span & { kind: "(" | ")" | "{" | "}" | "heredoc" });
 
 type Cursor = { source: string; at: number; powershell?: boolean };
 const ASSIGNMENT = /^([a-zA-Z_]\w*)=/u;
@@ -117,7 +124,7 @@ function addText(pieces: WordPiece[], value: string): void {
 function wordMetadata(pieces: WordPiece[], quote: string, raw: string): InvocationWord {
   if (quote) pieces.push({ kind: "dynamic", value: "" });
   const assignment = ASSIGNMENT.exec(raw)?.[1];
-  return { pieces, ...(assignment ? { assignment } : {}) };
+  return { pieces, ...(assignment ? { assignment } : {}), ...(quote ? { unclosed: true } : {}) };
 }
 
 function takeWord(cursor: Cursor, delimiter = false): InvocationWord | undefined {
@@ -148,10 +155,31 @@ function takeWord(cursor: Cursor, delimiter = false): InvocationWord | undefined
   return wordMetadata(pieces, quote, source.slice(start, cursor.at));
 }
 
+export function readLauncherWord(source: string, start: number) {
+  const cursor = { source, at: start };
+  const word = takeWord(cursor);
+  if (!word) return undefined;
+  return { value: word.pieces.map((piece) => piece.value).join(""), end: cursor.at, unclosed: word.unclosed };
+}
+
 const REDIRECT = /(?:(\d*)(<<<|<<-|<<|>>|<>|<&|>&|>\||[<>])|(&>>?))/uy;
 
 function skipSpace(cursor: Cursor): void {
   while (SPACE.test(cursor.source[cursor.at] ?? "")) cursor.at++;
+}
+
+function skipTrivia(cursor: Cursor): boolean {
+  const { source, at } = cursor;
+  skipSpace(cursor);
+  if (cursor.at !== at) return true;
+  if (source.startsWith("\\\n", at)) cursor.at += 2;
+  else if (source[at] === "#") cursor.at = commentEnd(source, at);
+  return cursor.at !== at;
+}
+
+function extendSpan(statement: Statement, start: number, end: number): void {
+  if (!statement.words.length && !statement.redirected) statement.start = start;
+  statement.end = end;
 }
 
 function takeRedirect(cursor: Cursor, statement: Statement, documents: Document[]): boolean {
@@ -165,6 +193,8 @@ function takeRedirect(cursor: Cursor, statement: Statement, documents: Document[
   skipSpace(cursor);
   const hereDoc = operator === "<<" || operator === "<<-";
   const word = takeWord(cursor, hereDoc);
+  extendSpan(statement, at, word ? cursor.at : at + spelling.length);
+  statement.redirected = true;
   const stdin = (fd === "" || /^0+$/u.test(fd ?? "")) && operator?.startsWith("<");
   if (hereDoc && word) {
     const document = { delimiter: word.pieces.map((piece) => piece.value).join(""), stripTabs: operator === "<<-" };
@@ -202,8 +232,15 @@ function groupAt(cursor: Cursor, statement: Statement): "(" | ")" | "{" | "}" | 
   return next === undefined || BOUNDARY.test(next) ? c : undefined;
 }
 
+function connectorAt(source: string, at: number): Connector | undefined {
+  const pair = source.slice(at, at + 2);
+  if (pair === "&&" || pair === "||" || pair === "|&") return pair;
+  const c = source[at];
+  return c === ";" || c === "|" || c === "&" || c === "\n" ? c : undefined;
+}
+
 function newStatement(): Statement {
-  return { kind: "command", words: [] };
+  return { kind: "command", words: [], start: 0, end: 0 };
 }
 
 export function scanInvocationSyntax(source: string, powershell = false): Syntax[] {
@@ -212,29 +249,31 @@ export function scanInvocationSyntax(source: string, powershell = false): Syntax
   const documents: Document[] = [];
   let statement = newStatement();
   while (cursor.at < source.length) {
-    const c = source[cursor.at]!;
-    if (SPACE.test(c) || source.startsWith("\\\n", cursor.at)) {
-      cursor.at += c === "\\" ? 2 : 1;
-      continue;
-    }
-    if (c === "#") {
-      cursor.at = commentEnd(source, cursor.at);
-      continue;
-    }
-    if (takeRedirect(cursor, statement, documents)) continue;
+    if (skipTrivia(cursor) || takeRedirect(cursor, statement, documents)) continue;
     const group = groupAt(cursor, statement);
-    if (group || /[\n;&|]/u.test(c)) {
-      if (statement.words.length) syntax.push(statement);
+    const start = cursor.at;
+    const after = connectorAt(source, start);
+    if (group || after) {
+      if (statement.words.length || statement.redirected) {
+        if (after) statement.after = after;
+        syntax.push(statement);
+      }
       statement = newStatement();
-      cursor.at++;
-      if (group) syntax.push({ kind: group });
-      if (c === "\n") for (const document of documents.splice(0)) readDocument(cursor, document);
+      cursor.at += after?.length ?? 1;
+      if (group) syntax.push({ kind: group, start, end: cursor.at });
+      if (after === "\n" && documents.length) {
+        const start = cursor.at;
+        for (const document of documents.splice(0)) readDocument(cursor, document);
+        syntax.push({ kind: "heredoc", start, end: cursor.at });
+      }
       continue;
     }
     const word = takeWord(cursor);
-    if (word) statement.words.push(word);
-    else cursor.at++;
+    if (word) {
+      extendSpan(statement, start, cursor.at);
+      statement.words.push(word);
+    } else cursor.at++;
   }
-  if (statement.words.length) syntax.push(statement);
+  if (statement.words.length || statement.redirected) syntax.push(statement);
   return syntax;
 }

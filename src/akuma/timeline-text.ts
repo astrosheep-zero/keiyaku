@@ -1,4 +1,4 @@
-import { extractCommandHeadline, parseCommandString } from "../shell-command/index.js";
+import { extractCommandHeadline } from "../shell-command/index.js";
 import { opaqueCoordinate, previewLines, safeText } from "../text-preview.js";
 import type { ActivityRow, ExactActivityRow, PermissionRow, TimelineItem, ToolRow } from "./projection.js";
 
@@ -141,19 +141,8 @@ function searchText(
 const COMPACT_TOOL_PREVIEW_GRAPHEMES = 80;
 type ToolSummaryMode = "compact" | "action" | "exact";
 
-function runText(row: ToolRow, command: string, mode: ToolSummaryMode, preview: (text: string) => string): string {
+function runText(command: string, mode: ToolSummaryMode, preview: (text: string) => string): string {
   if (mode === "exact") return `run $ ${oneLine(command)}`;
-  // A clipped capture can end inside an operand or omit a later, consequential step.
-  const parsed = row.truncated ? [] : parseCommandString(command);
-  if (parsed.length === 1) {
-    const step = parsed[0]!;
-    if (step.type === "read") return `read ${safeText(step.path)}`;
-    if (step.type === "search" && step.query) {
-      const path = step.path ? ` · ${safeText(step.path)}` : "";
-      return `search ${preview(safeText(step.query))}${path}`;
-    }
-    if (step.type === "list_files") return `find ${safeText(step.path ?? preview(step.cmd))}`;
-  }
   const headline = safeText(extractCommandHeadline(command));
   return mode === "compact" ? `$ ${preview(headline)}` : `run $ ${headline}`;
 }
@@ -166,7 +155,7 @@ export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): str
     compact ? previewLines(text, "", 1, partial, COMPACT_TOOL_PREVIEW_GRAPHEMES)[0]! : text;
   switch (call.kind) {
     case "run":
-      return runText(row, call.command, mode, preview);
+      return runText(call.command, mode, preview);
     case "read":
       return `read ${exact ? oneLine(call.path) : safeText(call.path)}${readRange(call)}`;
     case "fileChange":

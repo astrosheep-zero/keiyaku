@@ -8,8 +8,7 @@
     "build",
     "plugins/pi",
     "plugins/paseo/plugin",
-    "skills",
-    "src/shell-command/LICENSE"
+    "skills"
   ],
   "main": "./build/src/index.js",
   "types": "./build/src/index.d.ts",

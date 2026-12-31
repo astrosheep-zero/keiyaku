@@ -336,10 +336,11 @@ test("verification hook names escape controls without changing supplied evidence
 
 test("shell headlines unwrap launchers and leading setup without shortening exact history", () => {
   const multi = '\r\n  # setup\r\nset -eu\ncd /tmp\nA=one\nexport B="two words"\ncd src && npm test\necho after';
+  const grep = `bash -c 'set +x; . env; cd src && grep '"'"'a;b'"'"' index.ts'`;
   const cases = [
     [multi, "$ npm test echo after"],
     [`/bin/zsh -lc 'source "a;b"; cd "foo && bar" && export A=1; check && echo ok'`, "$ check && echo ok"],
-    [`bash -c 'set +x; . env; cd src && grep '"'"'a;b'"'"' index.ts'`, "search a;b · index.ts"],
+    [grep, "$ grep 'a;b' index.ts"],
     [String.raw`/usr/local/bin/bash -lc "source \"a;b\"; cd /tmp && echo \"x && y\""`, '$ echo "x && y"'],
     [`"/bin/zsh" -lc 'set -eu; cd src; npm test'`, "$ npm test"],
     [`'/path with spaces/bin/bash' -lc 'source env; npm test'`, "$ npm test"],
@@ -349,8 +350,10 @@ test("shell headlines unwrap launchers and leading setup without shortening exac
   for (const [command, preview] of cases) {
     const row = startedTool(2, "bash", { kind: "run", command });
     assert.equal(compactTimelineItem(row).text, preview, command);
-    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, preview.startsWith("$") ? `run ${preview}` : preview, command);
+    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, `run ${preview}`, command);
   }
+  const exactGrep = startedTool(2, "bash", { kind: "run", command: grep });
+  assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row: exactGrep }, {}), `run $ ${grep}`);
   const row = startedTool(2, "bash", { kind: "run", command: multi });
   assert.equal(
     historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}),
@@ -358,7 +361,7 @@ test("shell headlines unwrap launchers and leading setup without shortening exac
   );
 });
 
-test("Claude, Pi, and Antigravity shell calls share semantic previews and exact history", async () => {
+test("Claude, Pi, and Antigravity shell calls share headline previews and exact history", async () => {
   const claude = `/bin/zsh -lc 'rg -n TODO src'`;
   const pi = "sed -n '1,40p' docs/README.md";
   const antigravity = `bash -c 'find src -type f'`;
@@ -378,17 +381,17 @@ test("Claude, Pi, and Antigravity shell calls share semantic previews and exact 
     rows.push(projectFact({ kind: "activity", sequence: rows.length + 2, turnSequence: 1, at: AKUMA_ACTIVITY_AT, event }));
   }
   assert.equal(rows.length, 3);
-  const expected = [[claude, "search TODO · src"], [pi, "read docs/README.md"], [antigravity, "find src"]] as const;
+  const expected = [[claude, "$ rg -n TODO src"], [pi, "$ sed -n '1,40p' docs/README.md"], [antigravity, "$ find src -type f"]] as const;
   for (const [i, row] of rows.entries()) {
     assert.equal(row.kind, "tool");
     const [raw, preview] = expected[i]!;
     assert.equal(compactTimelineItem(row).text, preview);
-    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, preview);
+    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, `run ${preview}`);
     assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), `run $ ${raw}`);
   }
 });
 
-test("a truncated shell capture remains visibly partial rather than becoming a read", () => {
+test("a truncated shell headline remains visibly partial", () => {
   const command = "zsh -lc 'cd /tmp && cat incomple";
   const row = { ...startedTool(2, "bash", { kind: "run", command }), truncated: true } as const;
   assert.equal(compactTimelineItem(row).text, "$ cat incomple…");

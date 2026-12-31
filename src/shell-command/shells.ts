@@ -1,4 +1,4 @@
-import { parseWordOnlyCommandsSequence, readShellWord } from "./shlex.js";
+import { readLauncherWord } from "./invocation-syntax.js";
 
 type ShellInvocation = Readonly<{ shell: string; script: string }>;
 type ShellType = "zsh" | "bash" | "sh" | "powershell";
@@ -50,16 +50,12 @@ export function extractPowershellCommand(command: readonly string[]): ShellInvoc
   return script === undefined ? null : { shell, script };
 }
 
-export function extractShellCommand(command: readonly string[]): ShellInvocation | null {
-  return extractBashCommand(command) ?? extractPowershellCommand(command);
-}
-
 function* launcherArgs(line: string, start: number, ends: number[]): Iterable<string> {
   for (let offset = start; ; ) {
     const index = offset + (/^\s*/u.exec(line.slice(offset))?.[0].length ?? 0);
     if (index === line.length) return;
-    const word = readShellWord(line, index);
-    if (!word) return;
+    const word = readLauncherWord(line, index);
+    if (!word || word.unclosed) return;
     ends.push(word.end);
     yield word.value;
     offset = word.end;
@@ -69,11 +65,11 @@ function* launcherArgs(line: string, start: number, ends: number[]): Iterable<st
 /** Some providers flatten argv or cut the script before the closing launcher quote. */
 export function unwrapCommandLine(line: string): Readonly<{ script: string; powershell: boolean; opaque?: true }> {
   const script = line.trim();
-  const executable = readShellWord(script, 0);
+  const executable = readLauncherWord(script, 0);
   const raw = script.slice(0, executable?.end);
   const type = detectShellType(raw) ?? detectShellType(executable?.value ?? "");
   const plain = { script, powershell: false };
-  if (!executable || !type) return plain;
+  if (!executable || executable.unclosed || !type) return plain;
   const ends: number[] = [];
   const args = launcherArgs(script, executable.end, ends)[Symbol.iterator]();
   const powershell = type === "powershell";
@@ -85,28 +81,12 @@ export function unwrapCommandLine(line: string): Readonly<{ script: string; powe
   if (index === undefined) return plain;
   const body = script.slice(ends[index - 2]).trimStart();
   if (!body.startsWith("'") && !body.startsWith('"')) return { script: body, powershell };
-  const word = readShellWord(body, 0, "preview")!;
+  const word = readLauncherWord(body, 0)!;
   if (body.slice(word.end).trim()) return { ...plain, opaque: true };
-  return { script: word.value, powershell, ...(word.dynamic ? { opaque: true } : {}) };
+  return { script: word.value, powershell };
 }
 
-export function tokenizePowershellCommand(script: string): string[] {
-  const normalized = script.replace(/\\/gu, "/");
-  const parts = parseWordOnlyCommandsSequence(normalized);
-  if (parts?.length !== 1 || parts[0]!.after !== undefined) return [];
-  const [executable, ...args] = parts[0]!.words;
-  if (!executable || !["get-content", "gc", "type"].includes(executable.toLowerCase())) return [];
-  if (args.some((arg) => !normalized.includes(arg))) return [];
-  return ["Get-Content", ...args];
-}
-
-export function shortDisplayPath(path: string): string {
-  const trimmed = path.replace(/\\/gu, "/").replace(/\/+$/u, "");
-  const generic = ["build", "dist", "node_modules", "src"];
-  return trimmed.split("/").findLast((part) => part && !generic.includes(part)) ?? trimmed;
-}
-
-export function isAbsLike(path: string): boolean {
+function isAbsLike(path: string): boolean {
   return /^(?:\/|[a-z]:[/\\]|\\\\)/iu.test(path);
 }
 
@@ -114,8 +94,4 @@ export function joinPaths(base: string, relative: string): string {
   if (!base || isAbsLike(relative)) return relative;
   const separator = base.includes("\\") && !base.includes("/") ? "\\" : "/";
   return /[/\\]$/u.test(base) ? base + relative : base + separator + relative;
-}
-
-export function isPathish(path: string): boolean {
-  return path === "." || path === ".." || /[/\\]/u.test(path);
 }

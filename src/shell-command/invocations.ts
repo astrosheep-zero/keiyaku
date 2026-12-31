@@ -4,8 +4,9 @@ import {
   type Input,
   type InvocationWord,
   type Statement,
+  type Syntax,
 } from "./invocation-syntax.js";
-import { extractBashCommand, extractPowershellCommand, joinPaths } from "./shells.js";
+import { extractBashCommand, extractPowershellCommand, joinPaths, unwrapCommandLine } from "./shells.js";
 
 export type ShellArg = Readonly<{ value: string; literal: boolean }>;
 export type ExtractedCommandInvocation = Readonly<{
@@ -19,6 +20,7 @@ export type ExtractedCommandInvocation = Readonly<{
   stdinPath?: string;
 }>;
 
+type Invocation = Pick<Statement, "words" | "input">;
 type ResolvedWord = ShellArg & Pick<InvocationWord, "assignment">;
 type Binding = { value: string | undefined; exported: boolean };
 type Scope = {
@@ -71,7 +73,7 @@ function assignedValue(word: ResolvedWord, name: string): string | undefined {
     : undefined;
 }
 
-function setup(statement: Statement, scope: Scope): boolean {
+function setup(statement: Invocation, scope: Scope): boolean {
   const first = statement.words[0];
   const action = first ? flag(resolve(first, scope)) : "";
   const exported = action === "export";
@@ -176,7 +178,7 @@ function overrides(env: ReadonlyMap<string, string | undefined>): Pick<Extracted
   return Object.keys(record).length ? { env: record } : {};
 }
 
-function collect(statement: Statement, scope: Scope, walk: Walk): void {
+function collect(statement: Invocation, scope: Scope, walk: Walk): void {
   if (setup(statement, scope)) return;
   const local = peel(statement.words.map((word) => resolve(word, scope)));
   const [head, ...tail] = local.words;
@@ -239,6 +241,42 @@ export function extractCommandInvocations(command: string | readonly string[]): 
   const scope: Scope = { variables: new Map(), cwd: undefined };
   const walk: Walk = { result, depth: 0, env: new Map(), powershell: false };
   if (typeof command === "string") collectScript(command, scope, walk);
-  else collect({ kind: "command", words: command.map(literalWord) }, scope, walk);
+  else collect({ words: command.map(literalWord) }, scope, walk);
   return result;
+}
+
+function literalValue(word: InvocationWord | undefined): string | undefined {
+  return word?.pieces.every(({ kind }) => kind === "text") ? word.pieces.map(({ value }) => value).join("") : undefined;
+}
+
+function isLeadingSetup(entry: Syntax): boolean {
+  if (entry.kind !== "command" || entry.redirected) return false;
+  const { after, words } = entry;
+  if ((after !== "&&" && after !== ";" && after !== "\n") || words.some(({ unclosed }) => unclosed)) return false;
+  const head = literalValue(words[0]);
+  if (head === "set") return /^[-+]/u.test(literalValue(words[1]) ?? "");
+  if (head && ["cd", "source", ".", "export", "unset"].includes(head)) return words.length > 1;
+  return words.every(({ assignment }) => assignment !== undefined);
+}
+
+/** Display-only preview: peel setup without rewriting the remaining command. */
+export function extractCommandHeadline(commandLine: string): string {
+  const { script, powershell, opaque } = unwrapCommandLine(commandLine);
+  const entries = opaque ? [] : scanInvocationSyntax(script, powershell);
+  const first = entries.find((entry, i) => i === entries.length - 1 || !isLeadingSetup(entry));
+  const tail = entries.at(-1);
+  const lastIndex = tail?.kind === "heredoc" ? -2 : -1;
+  const last = entries.at(lastIndex);
+  const previous = entries.at(lastIndex - 1);
+  const guarded =
+    previous?.kind === "command" &&
+    previous.after === "||" &&
+    last?.kind === "command" &&
+    !last.redirected &&
+    (last.after === undefined || last.after === "\n" || last.after === ";") &&
+    last.words.length === 1 &&
+    literalValue(last.words[0]) === "true";
+  const headline = script.slice(first?.start ?? 0, guarded ? previous.end : undefined);
+  const deferred = guarded && tail?.kind === "heredoc" ? script.slice(tail.start, tail.end) : "";
+  return `${headline} ${deferred}`.replace(/\s+/gu, " ").trim();
 }

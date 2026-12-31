@@ -1,192 +1,43 @@
-// Test cases adapted from OpenAI Codex (Apache-2.0; see src/shell-command/LICENSE).
-import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  extractBashCommand,
-  extractCommandHeadline,
-  extractCommandInvocations,
-  extractPowershellCommand,
-  extractShellCommand,
-  parseCommand,
-  parseCommandSequence,
-  parseCommandString,
-  parseShellScript,
-  shlexJoin,
-  shlexSplit,
-  type ParsedCommand,
-} from "../src/shell-command/index.js";
+import assert from "node:assert/strict";
+import { extractCommandHeadline, extractCommandInvocations } from "../src/shell-command/index.js";
 
-const read = (cmd: string, path: string, name = path.split("/").at(-1)!): ParsedCommand => ({
-  type: "read",
-  cmd,
-  path,
-  name,
-});
-const list = (cmd: string, path?: string): ParsedCommand => ({
-  type: "list_files",
-  cmd,
-  ...(path === undefined ? {} : { path }),
-});
-const search = (cmd: string, query: string, path?: string): ParsedCommand => ({
-  type: "search",
-  cmd,
-  query,
-  ...(path === undefined ? {} : { path }),
-});
-const unknown = (cmd: string): ParsedCommand => ({ type: "unknown", cmd });
-
-const cases: readonly (readonly [string, ParsedCommand])[] = [
-  ["git status", unknown("git status")],
-  ["git grep -n foo core/src/spawn.rs", search("git grep -n foo core/src/spawn.rs", "foo", "spawn.rs")],
-  ["git ls-files --exclude junk core/src", list("git ls-files --exclude junk core/src", "core")],
-  ["cat webview/README.md", read("cat webview/README.md", "webview/README.md")],
-  ["cat -- -strange-file-name", read("cat -- -strange-file-name", "-strange-file-name")],
-  ["head -n 40 file.txt", read("head -n 40 file.txt", "file.txt")],
-  ["head -n50 Cargo.toml", read("head -n50 Cargo.toml", "Cargo.toml")],
-  ["head README.md", read("head README.md", "README.md")],
-  ["tail -n +10 README.md", read("tail -n +10 README.md", "README.md")],
-  ["tail -n+10 README.md", read("tail -n+10 README.md", "README.md")],
-  ["tail README.md", read("tail README.md", "README.md")],
-  ["sed -n '12,20p' Cargo.toml", read("sed -n '12,20p' Cargo.toml", "Cargo.toml")],
-  ["sed -n -e 1p -- Cargo.toml", read("sed -n -e 1p -- Cargo.toml", "Cargo.toml")],
-  ["sed -Eni.bak 1p Cargo.toml", unknown("sed -Eni.bak 1p Cargo.toml")],
-  ["nl -s '  ' README.md", read("nl -s '  ' README.md", "README.md")],
-  ["awk '{print $1}' Cargo.toml", read("awk '{print $1}' Cargo.toml", "Cargo.toml")],
-  ["less -p intro README.md", read("less -p intro README.md", "README.md")],
-  ["more README.md", read("more README.md", "README.md")],
-  ["rg -g '*.ts' -C 3 'foo bar' src", search("rg -g '*.ts' -C 3 'foo bar' src", "foo bar", "src")],
-  ["rg --colors=never -n foo src", search("rg '--colors=never' -n foo src", "foo", "src")],
-  ["rg --files-with-matches TODO src", search("rg --files-with-matches TODO src", "TODO", "src")],
-  ["rg --files webview/src", list("rg --files webview/src", "webview")],
-  ["ripgrep --files", list("ripgrep --files")],
-  ["grep -R src/main.rs -n .", search("grep -R src/main.rs -n .", "src/main.rs", ".")],
-  ["egrep -e 'a|b' ./test", search("egrep -e 'a|b' ./test", "a|b", "test")],
-  ["find . -name '*.rs'", search("find . -name '*.rs'", "*.rs", ".")],
-  ["find src -type f", list("find src -type f", "src")],
-  ["fd -d 1 -- -foo repro/scripts", search("fd -d 1 -- -foo repro/scripts", "-foo", "scripts")],
-  ["fd -Hemd 1 repro/scripts", search("fd -Hemd 1 repro/scripts", "1", "scripts")],
-  ["fdfind -t f src/", list("fdfind -t f src/", "src")],
-  ["ls --time-style=long-iso ./dist", list("ls '--time-style=long-iso' ./dist", ".")],
-  ["tree -L 2 core/src", list("tree -L 2 core/src", "core")],
-];
-
-test("Codex tool recognizers accept literal argv and ignore option values", () => {
-  for (const [source, expected] of cases) assert.deepEqual(parseCommand(shlexSplit(source)!), [expected], source);
-  const walk = ["python3", "-c", "import glob; print(glob.glob('*.rs'))"];
-  assert.deepEqual(parseCommand(walk), [list(shlexJoin(walk))]);
-});
-
-test("Bash launchers, setup and formatting pipelines preserve the primary command", () => {
-  const cases: readonly (readonly [string, ParsedCommand])[] = [
-    ["cd dir && cat foo.txt", read("cat foo.txt", "dir/foo.txt")],
-    ["cd -- foo && cd bar && cat ./a.txt", read("cat ./a.txt", "foo/bar/./a.txt")],
-    ["sed -n '1,10p' Cargo.toml", read("sed -n '1,10p' Cargo.toml", "Cargo.toml")],
-    ["cat foo.ts | nl -ba | sed -n 1,40p", read("cat foo.ts | nl -ba | sed -n 1,40p", "foo.ts")],
-    ["rg --files webview/src | sed -n", list("rg --files webview/src", "webview")],
-    ["yes | rg --files | head -n 50", list("rg --files")],
-    ["rg --files || true", list("rg --files")],
-    ["echo setup && true && rg --files", list("rg --files")],
-    ["printf 'heading'; cat -- README.md", read("cat -- README.md", "README.md")],
-    [
-      "# setup\nset -eu\nsource env\nexport A=1\ncd repo\nLANG=C /usr/bin/env X=1 cat README.md",
-      read("cat README.md", "repo/README.md"),
-    ],
-  ];
-  for (const [script, expected] of cases) {
-    assert.deepEqual(parseCommand(["bash", "-c", script]), [expected], script);
-    assert.deepEqual(parseCommand(["/bin/zsh", "-lc", script]), [expected], script);
-  }
-  assert.deepEqual(parseCommand(["cd", "dir", "&&", "cat", "foo.txt"]), [read("cat foo.txt", "dir/foo.txt")]);
-  assert.deepEqual(parseCommand(["sh", "-c", "cat a | tail -n +10"]), [read("cat a", "a")]);
-});
-
-test("unknown stages stay observable, while the Codex API collapses and deduplicates", () => {
-  const mixed = "cat README.md && git status";
-  const launch = ["/bin/zsh", "-lc", mixed];
-  assert.deepEqual(parseCommandSequence(launch), [read("cat README.md", "README.md"), unknown("git status")]);
-  assert.deepEqual(parseCommand(launch), [unknown(mixed)]);
-  const duplicate = "cat a; cat a; cat b; cat a";
-  assert.equal(parseShellScript(duplicate).length, 4);
-  assert.deepEqual(parseCommandString(duplicate), [read("cat a", "a"), read("cat b", "b"), read("cat a", "a")]);
-});
-
-test("script syntax that can change the action remains opaque rather than becoming a read", () => {
-  for (const script of [
-    "cat a > b",
-    "cat a>b",
-    "cat <a",
-    "cat a <<'EOF'\nb\nEOF",
-    "cat a 2>&1",
-    "cat a &&",
-    "cat a & touch b",
-    "cat a |& wc",
-    "cat $(echo a)",
-    "cat `echo a`",
-    'cat "$file"',
-    "cat <(echo a)",
-    "cat {a,b}",
-    "cat *.ts",
-    "cat a?",
-    "if true; then cat a; fi",
-    "(cat a)",
-    "cat README.md && sed -n -i.bak 1p secret.txt",
-    "cat a | xargs -n 1 perl -pi -e 's/x/y/'",
-    "cat a | tee b",
-  ]) {
-    assert.deepEqual(parseCommand(["bash", "-lc", script]), [unknown(script)], script);
-    if (!script.includes("xargs") && !script.includes("tee") && !script.includes("sed -n -i")) {
-      assert.deepEqual(parseCommandSequence(["bash", "-lc", script]), [unknown(script)], script);
-    }
-  }
-  assert.deepEqual(parseCommand(["cat", "a", ">", "b"]), [unknown("cat a '>' b")]);
-  assert.deepEqual(parseCommandString("cat 'a > b'"), [read("cat 'a > b'", "a > b")]);
-  assert.deepEqual(parseCommandString("grep '|' src"), [search("grep '|' src", "|", "src")]);
-});
-
-test("PowerShell extraction is case-insensitive and preserves literal Windows file coordinates", () => {
-  const shell = String.raw`C:\Program Files\PowerShell\7\pwsh.exe`;
-  const script = String.raw`gc -Raw -LiteralPath 'C:\skills and plugins\SKILL.md'`;
-  const args = [shell, "-NoProfile", "-NoLogo", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-COMMAND", script];
-  assert.deepEqual(extractPowershellCommand(args), { shell, script });
-  assert.deepEqual(extractShellCommand(args), { shell, script });
-  assert.deepEqual(parseCommand(args), [read(script, "C:/skills and plugins/SKILL.md")]);
-  assert.deepEqual(parseCommandString(`"${shell}" -NoProfile -c ${script}`), [
-    read(script, "C:/skills and plugins/SKILL.md"),
-  ]);
-  assert.deepEqual(parseCommand(["powershell.exe", "-c", "type C:/work/README.md"]), [
-    read("type C:/work/README.md", "C:/work/README.md"),
-  ]);
-  assert.deepEqual(parseCommand(["pwsh", "-NoProfile", "-Command", "Write-Host hi"]), [unknown("Write-Host hi")]);
-  for (const complex of [
-    "Get-Content 'C:/Users/O''Brien/README.md'",
-    'Get-Content "$(Get-Location)/README.md"',
-    "Get-Content C:/src/*.ts",
-    "Get-Content -Encoding UTF8 C:/src/main.ts",
-    "Get-Content a -Raw; Write-Host hi",
-  ])
-    assert.deepEqual(parseCommand(["powershell", "-Command", complex]), [unknown(complex)]);
-  assert.equal(extractPowershellCommand(["pwsh", "-File", "script.ps1"]), null);
-  assert.deepEqual(extractBashCommand(["/bin/sh", "-lc", "git status"]), { shell: "/bin/sh", script: "git status" });
-});
-
-test("headline fallback peels setup from opaque and provider-truncated commands", () => {
+test("headlines unwrap flattened launchers and preserve command spelling", () => {
   assert.equal(extractCommandHeadline("zsh -lc 'set -eu; cd src && npm run build"), "npm run build");
+  assert.equal(extractCommandHeadline(`bash -c 'cd src && grep '"'"'a;b'"'"' index.ts'`), "grep 'a;b' index.ts");
   assert.equal(
-    extractCommandHeadline(`bash -c 'set +x; . env; cd src && grep '"'"'a;b'"'"' index.ts'`),
-    "grep 'a;b' index.ts",
+    extractCommandHeadline(
+      `"C:\\Program Files\\PowerShell\\pwsh.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -Command 'cd \`|; Get-Content README.md'`,
+    ),
+    "Get-Content README.md",
   );
-  assert.equal(extractCommandHeadline(`bash -lc 'cd work && cat "$FILE" > out || true'`), 'cat "$FILE" > out');
-  assert.equal(extractCommandHeadline("cd dir && make 2>&1 || true"), "make 2>&1");
-  assert.equal(extractCommandHeadline("cd dir || exit; next"), "cd dir || exit; next");
-  assert.equal(extractCommandHeadline("echo 'x || true'"), "echo 'x || true'");
+  const extra = "bash -lc 'cd repo; make' build-arg || true";
+  assert.equal(extractCommandHeadline(extra), extra);
 });
 
-test("shlex splits concatenated quoted fragments and round trips literal arguments", () => {
-  const words = ["", "plain", "two words", "a'b", 'a"b', "$var", "|", "a\\b", "#tag", "🪶"];
-  assert.deepEqual(shlexSplit(shlexJoin(words)), words);
-  assert.deepEqual(shlexSplit("a' b' c\\ d # comment\n\"e\\$f\""), ["a b", "c d", "e$f"]);
-  assert.equal(shlexSplit("'unclosed"), null);
-  assert.equal(shlexSplit("unterminated\\"), null);
+test("headlines skip only leading setup with safe connectors", () => {
+  assert.equal(extractCommandHeadline("source env; . local && A=1; export A\nunset B; cd dir && make"), "make");
+  for (const command of [
+    "VAR=1 npm test",
+    "cd dir || exit",
+    "cd dir |& show",
+    "cd dir & make",
+    "cd dir > log; make",
+    "cd dir;",
+    "(cd dir; make)",
+    "cd 'truncated dir; make",
+  ])
+    assert.equal(extractCommandHeadline(command), command);
+});
+
+test("headlines strip only a trailing literal guard and keep the guarded redirections", () => {
+  assert.equal(extractCommandHeadline("cd dir && make 2>&1 || true"), "make 2>&1");
+  assert.equal(extractCommandHeadline(`bash -lc 'cd work && cat "$FILE" > out || true'`), 'cat "$FILE" > out');
+  assert.equal(extractCommandHeadline("echo 'x || true'"), "echo 'x || true'");
+  assert.equal(extractCommandHeadline("make || true > log"), "make || true > log");
+  assert.equal(extractCommandHeadline("make || true &"), "make || true &");
+  assert.equal(extractCommandHeadline("make || true |"), "make || true |");
+  assert.equal(extractCommandHeadline("cat <<EOF || true\nbody\nEOF"), "cat <<EOF body EOF");
 });
 
 test("invocations recover a tool call between dynamic siblings and strip output redirections", () => {
@@ -213,7 +64,6 @@ test("invocations recover a tool call between dynamic siblings and strip output 
       env: { HTTPS_PROXY: "http://127.0.0.1:6152" },
     },
   );
-  assert.deepEqual(parseCommandString(script), [unknown(script)]);
 });
 
 test("invocations track literal variables and directory changes without trusting stale bindings", () => {
@@ -248,7 +98,7 @@ test("invocations track literal variables and directory changes without trusting
 test("invocations peel nested launchers and attach stdin without scanning heredoc bodies as commands", () => {
   const body = "# Contract Title\n\n## Intent\nShip it.\n";
   const bind = `keiyaku bind - <<'EOF'\n${body}EOF`;
-  const launcher = shlexJoin(["/bin/zsh", "-lc", bind]);
+  const launcher = `/bin/zsh -lc "${bind}"`;
   const script = `cd /repo; command -p nohup env MODE=plain time -p nice -n 5 ${launcher}; square --location .square/s.square build < topic.md`;
   const [first, second, ...extra] = extractCommandInvocations(script);
   assert.deepEqual(extra, []);
