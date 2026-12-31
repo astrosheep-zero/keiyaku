@@ -72,7 +72,7 @@ export type VerificationCheck =
   | (TerminalCheck & Readonly<{ status: "satisfied" }>)
   | (TerminalCheck & Readonly<{ status: "unsatisfied"; summary: string }>)
   | (TerminalCheckCoordinate & Readonly<{ status: "stopped"; stop: VerificationRuntimeStop }>);
-const normalVerificationCheckSchema = z
+export const normalVerificationCheckSchema = z
   .strictObject({
     ...checkCoordinate,
     admission: normalAdmissionSchema,

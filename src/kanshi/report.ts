@@ -26,21 +26,16 @@ export type Unavailable =
 export type BoardSection<Row> = Readonly<{ warnings?: readonly string[] }> &
   (Readonly<{ rows?: readonly Row[]; total?: number; more?: true; skipped?: number }> | Unavailable);
 export type Association = Readonly<{ kind: "associated"; contractId: ContractId }> | Readonly<{ kind: "unavailable" }>;
+export const contractAkumaLinkSchema = z
+  .strictObject({
+    id: akumaCatalogueRowSchema.unwrap().shape.id,
+    aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
+    life: akumaCatalogueRowSchema.unwrap().shape.life.exactOptional(),
+  })
+  .readonly();
 const contractLinksSchema = z.strictObject({
   debt: debtIdSchema.exactOptional(),
-  akumas: z
-    .array(
-      z
-        .strictObject({
-          id: akumaCatalogueRowSchema.unwrap().shape.id,
-          aliases: z.array(akumaAliasSchema).min(1).readonly().exactOptional(),
-          life: akumaCatalogueRowSchema.unwrap().shape.life.exactOptional(),
-        })
-        .readonly(),
-    )
-    .min(1)
-    .readonly()
-    .exactOptional(),
+  akumas: z.array(contractAkumaLinkSchema).min(1).readonly().exactOptional(),
 });
 export const contractNormalStatusSchema = contractDetailSchema
   .unwrap()

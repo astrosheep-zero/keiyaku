@@ -86,6 +86,10 @@ const statusGateSchema = requirementReportSchema
   .extend({ gate: gateReportSchema.unwrap().shape.gate, index: z.number().int().positive().exactOptional() })
   .readonly();
 
+export const contractAfterEdgeSchema = z
+  .strictObject({ contractId: contractIdSchema, state: z.enum(["active", "abandoned", "missing"]) })
+  .readonly();
+
 export const contractDetailSchema = contractJournalSummarySchema
   .unwrap()
   .extend({
@@ -101,13 +105,7 @@ export const contractDetailSchema = contractJournalSummarySchema
     delivered: snapshotIdSchema.exactOptional(),
     integration: snapshotIdSchema.exactOptional(),
     gateDetails: z.array(statusGateSchema).min(1).readonly().exactOptional(),
-    blockedBy: z
-      .array(
-        z.strictObject({ contractId: contractIdSchema, state: z.enum(["active", "abandoned", "missing"]) }).readonly(),
-      )
-      .min(1)
-      .readonly()
-      .exactOptional(),
+    blockedBy: z.array(contractAfterEdgeSchema).min(1).readonly().exactOptional(),
     abandonNote: z.string().exactOptional(),
     warnings: z.array(z.string()).min(1).readonly().exactOptional(),
   })

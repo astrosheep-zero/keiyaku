@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { waitReportSchema } from "../akuma/akuma-wait.js";
+import { akumaObservationSchema } from "../akuma/selection-observation.js";
+import { contractAkumaLinkSchema, contractNormalStatusSchema } from "../kanshi/report.js";
+import { contractAfterEdgeSchema } from "../protocol/read/status.js";
+import { gateReportSchema, requirementProblemSchema } from "../protocol/result-leaves.js";
+import { normalVerificationCheckSchema } from "../protocol/verify.js";
 import { acceptsRepo } from "./keiyaku-coordinates.js";
 import {
   verbDispositionIsError,
@@ -8,15 +14,15 @@ import {
   type VerbName,
   type VerbOutput,
 } from "./keiyaku-verbs.js";
+import { waitAkumaMemberSchema, waitContractMemberSchema } from "./keiyaku-wait.js";
 
 const detail = z.string().exactOptional();
 const strings = z.array(z.string()).exactOptional();
 const phase = z.enum(["bound", "accepted", "abandoned"]);
-const statusSchemas = verbs.status.normal.options;
-const contractShape = statusSchemas[0].unwrap();
-const akumaShape = statusSchemas[1].unwrap();
-const ownerGateStates = contractShape.shape.gates.unwrap().unwrap().element.unwrap().shape.current;
-const gateMap = z.record(z.string(), ownerGateStates).exactOptional();
+const contractShape = contractNormalStatusSchema.unwrap().shape;
+const akumaShape = akumaObservationSchema.unwrap().shape;
+const gateMap = z.record(z.string(), gateReportSchema.unwrap().shape.current).exactOptional();
+const blockedBy = z.array(contractAfterEdgeSchema).min(1).readonly().exactOptional();
 const bindSchema = verbs.bind.normal
   .unwrap()
   .pick({ kind: true, contractId: true, worktreePath: true, createHooks: true, target: true })
@@ -28,9 +34,9 @@ const verifySchema = verifyShape
   .extend({
     placed: z.boolean().exactOptional(),
     reason: z.string().exactOptional(),
-    unmet: strings,
-    blockedBy: strings,
-    checks: z.array(z.string()),
+    unmet: z.array(requirementProblemSchema).min(1).readonly().exactOptional(),
+    blockedBy,
+    checks: z.array(normalVerificationCheckSchema).min(1).readonly(),
     detail,
   })
   .readonly();
@@ -40,14 +46,13 @@ const spawnSchema = spawnShape
   .extend({ detail })
   .readonly();
 const waitSchema = verbs.wait.normal.unwrap();
-const waitMembers = waitSchema.shape.members.unwrap().element.options;
-const contractMember = waitMembers[0].unwrap();
-const akumaMember = waitMembers[1].unwrap();
+const contractMember = waitContractMemberSchema.unwrap().shape;
+const akumaMember = waitAkumaMemberSchema.unwrap().shape;
 const waitContract = z
   .strictObject({
     kind: z.literal("contract"),
-    id: contractMember.shape.contract,
-    state: contractMember.shape.state,
+    id: contractMember.contract,
+    state: contractMember.state,
     phase: phase.exactOptional(),
     gates: gateMap,
   })
@@ -55,16 +60,16 @@ const waitContract = z
 const waitAkuma = z
   .strictObject({
     kind: z.literal("akuma"),
-    id: akumaMember.shape.akuma,
-    state: akumaMember.shape.state,
-    life: akumaMember.shape.life,
-    turn: akumaMember.shape.turn,
-    turnTiming: akumaMember.shape.turnTiming,
-    alias: akumaMember.shape.alias,
-    answer: akumaMember.shape.answer,
-    reason: akumaMember.shape.reason,
-    pending: akumaMember.shape.pending,
-    report: z.string().exactOptional(),
+    id: akumaMember.akuma,
+    state: akumaMember.state,
+    life: akumaMember.life,
+    turn: akumaMember.turn,
+    turnTiming: akumaMember.turnTiming,
+    alias: akumaMember.alias,
+    answer: akumaMember.answer,
+    reason: akumaMember.reason,
+    pending: akumaMember.pending,
+    report: waitReportSchema.exactOptional(),
     recent: strings,
     detail,
   })
@@ -72,40 +77,40 @@ const waitAkuma = z
 const contractStatus = z
   .strictObject({
     kind: z.literal("contract"),
-    id: contractShape.shape.id,
-    title: contractShape.shape.title,
+    id: contractShape.id,
+    title: contractShape.title,
     phase,
-    worktree: contractShape.shape.worktree,
-    worktreeState: contractShape.shape.worktreeState,
-    target: contractShape.shape.target,
-    behind: contractShape.shape.targetBehind,
+    worktree: contractShape.worktree,
+    worktreeState: contractShape.worktreeState,
+    target: contractShape.target,
+    behind: contractShape.targetBehind,
     delivered: z.string().exactOptional(),
     conflicts: strings,
     gates: gateMap,
-    blockedBy: strings,
-    requiredBy: contractShape.shape.requiredBy,
-    debt: contractShape.shape.debt,
-    akumas: strings,
+    blockedBy,
+    requiredBy: contractShape.requiredBy,
+    debt: contractShape.debt,
+    akumas: z.array(contractAkumaLinkSchema).min(1).readonly().exactOptional(),
     detail,
   })
   .readonly();
 const reconcileContract = z
-  .strictObject({ contractId: contractShape.shape.id, warnings: z.array(z.string()).readonly().exactOptional() })
+  .strictObject({ contractId: contractShape.id, warnings: z.array(z.string()).readonly().exactOptional() })
   .readonly();
 const akumaStatus = z
   .strictObject({
     kind: z.literal("akuma"),
-    id: akumaShape.shape.id,
-    life: akumaShape.shape.life,
-    cwd: akumaShape.shape.cwd,
-    contract: akumaShape.shape.contract,
-    turn: akumaShape.shape.turn,
-    turnTiming: akumaShape.shape.turnTiming,
-    latestReport: akumaShape.shape.latestReport,
+    id: akumaShape.id,
+    life: akumaShape.life,
+    cwd: akumaShape.cwd,
+    contract: akumaShape.contract,
+    turn: akumaShape.turn,
+    turnTiming: akumaShape.turnTiming,
+    latestReport: akumaShape.latestReport,
     latestSaid: z.string().exactOptional(),
-    omittedBeforeReport: akumaShape.shape.omittedBeforeReport,
-    omittedBeforeSaid: akumaShape.shape.omittedBeforeSaid,
-    omitted: akumaShape.shape.omitted,
+    omittedBeforeReport: akumaShape.omittedBeforeReport,
+    omittedBeforeSaid: akumaShape.omittedBeforeSaid,
+    omitted: akumaShape.omitted,
     pending: z.number().int().positive().exactOptional(),
     awaiting: strings,
     recent: strings,
@@ -140,7 +145,7 @@ export const modelOutputSchemas = {
     z
       .strictObject({
         kind: z.literal("akuma"),
-        akumaId: akumaShape.shape.id,
+        akumaId: akumaShape.id,
         upgradedHearts: z.literal(1).exactOptional(),
       })
       .readonly(),
@@ -169,10 +174,7 @@ const snapshotLines = (snapshots: z.output<typeof verbs.bind.normal>["recoverySn
 
 type VerifyInput = z.output<typeof verbs.verify.normal>;
 type Placement = NonNullable<VerifyInput["placement"]>;
-type Unmet = NonNullable<Extract<Placement, { placed: false }>["unmet"]>[number];
 
-const unmetText = (item: Unmet) =>
-  `${item.gate}${item.index === undefined ? "" : ` #${item.index}`} (${shortRequirement(item.requirement)}): ${item.state}${item.staleReason === undefined ? "" : ` - ${item.staleReason}`}${item.summary === undefined ? "" : ` - ${item.summary}`}`;
 const placementDetail = (placement: Placement | undefined) => {
   if (placement === undefined) return [];
   if (placement.placed)
@@ -188,8 +190,6 @@ const placementDetail = (placement: Placement | undefined) => {
     ...field("observed", shortHash(placement.observed)),
   ];
 };
-const checkText = (check: VerifyInput["checks"][number]) =>
-  `#${check.index} (${shortRequirement(check.requirement)}): ${check.status} (${check.admission})${check.retainedPath === undefined ? "" : ` - retained: ${check.retainedPath}`}${check.summary === undefined ? "" : ` - ${check.summary}`}`;
 
 function formatBind(input: z.output<typeof verbs.bind.normal>) {
   const { overlaps, recoverySnapshots, warnings, ...rest } = input;
@@ -219,11 +219,11 @@ function formatVerify(input: VerifyInput) {
     verdict,
     ...(placement === undefined ? {} : { placed: placement.placed }),
     ...(unplaced === undefined ? {} : { reason: unplaced.reason }),
-    ...(unplaced?.unmet === undefined ? {} : { unmet: unplaced.unmet.map(unmetText) }),
-    ...(unplaced?.blockedBy === undefined
+    ...(unplaced?.unmet === undefined
       ? {}
-      : { blockedBy: unplaced.blockedBy.map((item) => `${item.contractId}: ${item.state}`) }),
-    checks: checks.map(checkText),
+      : { unmet: unplaced.unmet.map((item) => ({ ...item, requirement: shortRequirement(item.requirement) })) }),
+    ...(unplaced?.blockedBy === undefined ? {} : { blockedBy: unplaced.blockedBy }),
+    checks: checks.map((check) => ({ ...check, requirement: shortRequirement(check.requirement) })),
     ...(continuation === undefined ? {} : { continuation }),
     ...presentDetail([
       ...placementDetail(placement),
@@ -270,22 +270,14 @@ function formatContractStatus(input: ContractStatus) {
     worktreeState: input.worktreeState,
     ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
     ...(input.target === undefined ? {} : { target: input.target }),
-    ...(input.targetBehind === undefined || input.targetBehind === 0 ? {} : { behind: input.targetBehind }),
+    ...(input.targetBehind === undefined ? {} : { behind: input.targetBehind }),
     ...(input.delivered === undefined ? {} : { delivered: shortHash(input.delivered) }),
     ...(conflicts === undefined ? {} : { conflicts }),
     ...(gates === undefined ? {} : { gates: formatGates(gates) }),
-    ...(input.blockedBy === undefined
-      ? {}
-      : { blockedBy: input.blockedBy.map((item) => `${item.contractId}: ${item.state}`) }),
+    ...(input.blockedBy === undefined ? {} : { blockedBy: input.blockedBy }),
     ...(input.requiredBy === undefined ? {} : { requiredBy: input.requiredBy }),
     ...(input.debt === undefined ? {} : { debt: input.debt }),
-    ...(input.akumas === undefined
-      ? {}
-      : {
-          akumas: input.akumas.map(
-            (item) => `${item.id}${item.aliases === undefined ? "" : ` (${item.aliases.join(", ")})`}`,
-          ),
-        }),
+    ...(input.akumas === undefined ? {} : { akumas: input.akumas }),
     ...presentDetail([
       ...field("target head", shortHash(input.targetHead)),
       ...(input.expectedTargetHead === input.targetHead
@@ -427,7 +419,7 @@ function formatWaitAkuma(member: AkumaMember) {
     id: member.akuma,
     state: member.state,
     ...waitAkumaFacts(member),
-    ...(report === undefined ? {} : { report: `${report.report}: ${report.text}` }),
+    ...(report === undefined ? {} : { report }),
     ...(recent === undefined || recent.length === 0 ? {} : { recent }),
     ...presentDetail([
       ...(last === undefined

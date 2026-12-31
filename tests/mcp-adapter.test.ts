@@ -265,7 +265,12 @@ test("MCP separates a terminal-negative check from a retryable publication stop"
   assert.equal(response.isError, false);
   assert.equal(response._meta?.["keiyaku/disposition"], "unsatisfied");
   const value = modelOutputSchemas.verify.parse(response.structuredContent);
-  assert.match(value.checks[0] ?? "", /unsatisfied \(unrecorded\)/u);
+  assert.equal(value.checks.length, 1);
+  const check = value.checks[0]!;
+  assert.equal(check.index, 1);
+  assert.equal(check.status, "unsatisfied");
+  assert.equal(check.admission, "unrecorded");
+  assert.match(check.requirement, /^verification:[0-9a-f]{7}$/u);
 
   const lock = join(cwd, ".git", `${GIT_REF}.lock`);
   writeFileSync(lock, "", { flag: "wx" });

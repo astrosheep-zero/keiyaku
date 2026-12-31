@@ -16,7 +16,7 @@ import { readAkumaSet } from "./address.js";
 import { createContractWaitObserver, type ContractWaitMember } from "./contract-wait.js";
 import { scopeForRepo, type Repo } from "./repo.js";
 
-const contractMember = contractJournalSummarySchema
+export const waitContractMemberSchema = contractJournalSummarySchema
   .unwrap()
   .pick({ title: true, gates: true })
   .extend({
@@ -25,16 +25,16 @@ const contractMember = contractJournalSummarySchema
     state: z.enum(["changed", "accepted", "abandoned", "waiting", "missing", "unavailable"]),
   })
   .readonly();
-const akumaMember = akumaWaitItemSchema
+export const waitAkumaMemberSchema = akumaWaitItemSchema
   .unwrap()
   .extend({
     report: waitReportSchema.exactOptional(),
     alias: akumaAliasSchema.exactOptional(),
   })
   .readonly();
-const invocationWaitMemberSchema = z.union([contractMember, akumaMember]);
+const invocationWaitMemberSchema = z.union([waitContractMemberSchema, waitAkumaMemberSchema]);
 export type InvocationWaitMember =
-  | z.output<typeof contractMember>
+  | z.output<typeof waitContractMemberSchema>
   | (AkumaWaitItem & Readonly<{ report?: z.output<typeof waitReportSchema>; alias?: AkumaAlias }>);
 export type InvocationWaitResult = Readonly<{
   kind: "wait";
@@ -104,7 +104,7 @@ function contractEvidence({
   terminal,
   presence,
   summary,
-}: ContractWaitMember): z.output<typeof contractMember> {
+}: ContractWaitMember): z.output<typeof waitContractMemberSchema> {
   const state =
     presence === "missing"
       ? "missing"

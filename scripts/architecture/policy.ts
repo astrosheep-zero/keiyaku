@@ -207,7 +207,13 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [
         any("library/keiyaku-verbs.ts"),
         runtime("library/keiyaku-coordinates.ts", ["acceptsRepo"]),
-        runtime("protocol/result-leaves.ts", ["snapshotChangeSchema"]),
+        runtime("library/keiyaku-wait.ts", ["waitContractMemberSchema", "waitAkumaMemberSchema"]),
+        runtime("protocol/verify.ts", ["normalVerificationCheckSchema"]),
+        runtime("protocol/read/status.ts", ["contractAfterEdgeSchema"]),
+        runtime("protocol/result-leaves.ts", ["gateReportSchema", "requirementProblemSchema"]),
+        runtime("kanshi/report.ts", ["contractNormalStatusSchema", "contractAkumaLinkSchema"]),
+        runtime("akuma/selection-observation.ts", ["akumaObservationSchema"]),
+        runtime("akuma/akuma-wait.ts", ["waitReportSchema"]),
       ],
     },
     {
