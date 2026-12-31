@@ -52,6 +52,26 @@ function deliveryText(fields: Partial<Extract<DeliverOutcome, { kind: "accepted"
   }, { ...context, recoveryCoordinates: { cwd: "/repo" } });
 }
 
+test("Akuma status leads with the selected alias and current work, above copyable coordinates", () => {
+  const value = {
+    kind: "akuma", id: akuma, life: "running", cwd: "/work/repo", provider: "fixture", contract,
+    turn: "turn/3", turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: "2026-01-01T10:00:06.000Z" },
+    surveillants: ["watcher"],
+  } as const;
+  const result = { kind: "returned", value } as const;
+  const narrow = { ...context, columns: 24, now: Date.parse(AKUMA_ACTIVITY_AT) + 8_000 };
+  assert.equal(renderVerb("status", { selector: "@solver" }, result, { ...narrow, owner: "watcher" }), [
+    "● @solver  running turn/3 · 8s elapsed · active 2s ago · watching",
+    `  ${akuma} · ${contract}`,
+    "  /work/repo",
+  ].join("\n"));
+  assert.equal(renderVerb("status", { selector: akuma }, result, { ...narrow, owner: "other" }), [
+    `● ${akuma}  running turn/3 · 8s elapsed · active 2s ago`,
+    `  ${contract}`,
+    "  /work/repo",
+  ].join("\n"));
+});
+
 test("Contract history summarizes journal events while exact reads retain the historical terms", () => {
   const previous = "# Historical terms\n\n## Intent\nOriginal intent.\n\n## Region\n~~~\nsrc/a.ts\n~~~\n";
   const document = previous.replace("src/a.ts", "src/a.ts\nsrc/b.ts");

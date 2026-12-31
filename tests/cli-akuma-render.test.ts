@@ -90,12 +90,13 @@ test("running status pins report and narration, counts the gaps and keeps the ra
     said(16, `See ${url} now`), { ...tool, turnSequence, at },
   ];
   const view = observation("running", rows, 1);
-  const text = snapshotText(view, context);
+  const renderContext = { ...context, now: Date.parse(at) + 2_000 };
+  const text = snapshotText(view, renderContext);
   assert.match(text, /⋮ 1 omitted[\s\S]*report\/5[\s\S]*First stage done[\s\S]*⋮ 2 omitted[\s\S]*#8  Checking results[\s\S]*⋮ 2 omitted/u);
   assert.match(text, /! #17\s+\$ npm test — exit 1\n.*│\s+failed\n.*│\s+cause/u);
   assert.ok(text.includes(`│ ${url}\n`), "indivisible coordinates stay copyable");
   assert.doesNotMatch(text, /done turn\/1|#6\s|#9\s/u);
-  assert.equal(snapshotText(view, { ...context, columns: 24 }), text);
+  assert.equal(snapshotText(view, { ...renderContext, columns: 24 }), text);
 
   const wire = modelOutputSchemas.status.parse(projectModelOutput("status", view));
   assert.ok(wire.kind === "akuma");
@@ -120,17 +121,20 @@ test("in-window reports and pending approval have one visible home", () => {
 
 test("settlement stays distinct from non-running life and pending input", () => {
   const answered = [turnStarted(), answeredOutcome(2, "done")];
-  const lives = [["asleep", "✓ completed"], ["killed", "× killed"], ["stranded", "! stranded"], ["hung", "? hung"]] as const;
-  for (const [life, label] of lives) {
-    const text = snapshotText(observation(life, answered), context);
-    assert.equal(text.split("\n")[1], `${label} turn/1`);
+  const lives = [["asleep", "✓", "completed"], ["killed", "×", "killed"], ["stranded", "!", "stranded"], ["hung", "?", "hung"]] as const;
+  for (const [life, mark, verb] of lives) {
+    const view = { ...observation(life, answered), lastActivityAt: AKUMA_ACTIVITY_AT };
+    const text = snapshotText(view, { ...context, now: Date.parse(AKUMA_ACTIVITY_AT) });
+    assert.deepEqual(text.split("\n").slice(0, 3), [
+      `${mark} ${id}  ${verb} turn/1 · active now`, "  /work/repo", "",
+    ]);
     assert.ok(text.endsWith("  ✓ turn/1  done"));
   }
   const pending: ActivityRow = {
     kind: "tell", sequence: 3, at, tellId: "tell/pending", state: "pending", text: "follow up", deliveries: [],
   };
   const waiting = snapshotText(observation("asleep", [...answered, pending]), context);
-  assert.equal(waiting.split("\n")[1], "⧗ pending tell");
+  assert.equal(waiting.split("\n")[0], `⧗ ${id}  pending tell`);
   assert.match(waiting, /pending input 3/u);
 });
 

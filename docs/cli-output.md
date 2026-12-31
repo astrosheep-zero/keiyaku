@@ -161,8 +161,7 @@ and supporting facts, and separate row blocks consistently. Contracts present
 only journal lifecycle and relevant delivery facts, and Debts use the same row
 as the World board. Akuma rosters show caller watching membership when present
 rather than non-watching counts. Caller-scoped Akuma lists label indirect
-descendants with their immediate calling Akuma when known. Addressed Akuma
-status retains standing audience size and caller membership. Bounded catalogues
+descendants with their immediate calling Akuma when known. Bounded catalogues
 mark truncation without inventing counts or continuation commands, keep skipped
 records distinct, and name empty surfaces once.
 
@@ -176,9 +175,12 @@ Text singles out running, faulted, and unknown-lifecycle Akumas and summarizes
 settled history; structured output keeps every link. Delivery preview labels
 itself dry-run and keeps candidate preparation, standing
 evidence, target lag, and checkout followability distinct. Akuma status leads
-with identity, association, lifecycle, watching state, and canonical execution
-directory, followed by approval waits with full retained resources, pending
-input, failures/warnings, and the chronological timeline.
+with the lifecycle mark, primary alias or complete identity, applicable Turn and
+clock facts, and caller watching membership when present. The complete identity
+when an alias leads, any Contract association, and the canonical execution
+directory are indented beneath that summary, above the chronological timeline.
+Approval waits keep full retained resources, and pending input, failures, and
+warnings remain visible.
 
 ## Timelines, History, And Wait
 

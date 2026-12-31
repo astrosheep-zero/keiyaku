@@ -98,7 +98,11 @@ function ago(age: string): string {
   return age === "now" ? age : `${age} ago`;
 }
 
-export function turnClocks(timing: AkumaObservation["turnTiming"], now: string): string[] {
+export function turnClocks(
+  timing: AkumaObservation["turnTiming"],
+  now: string,
+  activityLabel: "last activity" | "active" = "last activity",
+): string[] {
   const elapsed = workerAge(timing?.startedAt, now);
   const activity = workerAge(timing?.lastActivityAt ?? undefined, now);
   return [
@@ -107,7 +111,7 @@ export function turnClocks(timing: AkumaObservation["turnTiming"], now: string):
       ? ["no activity yet"]
       : activity === undefined
         ? []
-        : [`last activity ${ago(activity)}`]),
+        : [`${activityLabel} ${ago(activity)}`]),
   ];
 }
 
@@ -232,21 +236,19 @@ export function snapshotText(
   const conclusion = lifeConclusion(life, pending !== undefined);
   const coordinate = running ? turn : life === "asleep" && pending !== undefined ? undefined : outcome?.turn;
   const age = workerAge(view.lastActivityAt, now);
-  const facts = running ? turnClocks(view.turnTiming, now) : age === undefined ? [] : [`last activity ${ago(age)}`];
-  const surveillance = surveillanceSummary(view.surveillants, context.owner);
+  const facts = [
+    `${conclusion.verb}${coordinate === undefined ? "" : ` ${coordinate}`}`,
+    ...(running ? turnClocks(view.turnTiming, now, "active") : age === undefined ? [] : [`active ${ago(age)}`]),
+  ];
+  const surveillance = surveillanceSummary(view.surveillants, context.owner, "watching");
   if (surveillance !== undefined) facts.push(surveillance);
+  const meta = [
+    ...(options.alias === undefined ? [] : [view.id]),
+    ...(view.contract === undefined ? [] : [view.contract]),
+  ];
   const lines = [
-    ...akumaFactLines(
-      identity(view.id, options.alias),
-      view.contract === undefined ? [] : [view.contract],
-      context.columns,
-    ),
-    ...akumaFactLines(
-      `${conclusion.mark} ${conclusion.verb}${coordinate === undefined ? "" : ` ${coordinate}`}`,
-      facts,
-      context.columns,
-    ),
-    safeText(view.cwd),
+    `${conclusion.mark} ${safeText(options.alias ?? view.id)}  ${facts.join(FACT_SEPARATOR)}`,
+    ...subordinateLines([...(meta.length === 0 ? [] : [meta.map(safeText).join(FACT_SEPARATOR)]), safeText(view.cwd)]),
   ];
   if (awaiting !== undefined)
     lines.push(`! approval #${awaiting.id}`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped)));
