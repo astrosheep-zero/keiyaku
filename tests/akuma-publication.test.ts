@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { BodyLaunchEnd, LiveBodyLaunch } from "../src/akuma/body-launch.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { HeldAkumaLeash, readSeal, readSoul, type Soul } from "../src/akuma/heart/index.js";
@@ -14,123 +14,102 @@ isolateUserHome();
 
 function soul(child: AllocatedAkuma, cwd: string): Soul {
   return {
-    id: child.id,
-    akumaName: child.akumaName,
+    id: child.id, akumaName: child.akumaName,
     provider: { name: "codex-app-server", kind: "codex-app-server" },
-    options: {},
-    cwd,
-    origin: { kind: "direct" },
-    createdAt: "2026-08-26T00:00:00.000Z",
+    options: {}, cwd, origin: { kind: "direct" }, createdAt: "2026-08-26T00:00:00.000Z",
   };
 }
 
-function assertUnborn(
-  error: unknown, child: AllocatedAkuma, verdict: "sealed" | "unresolved",
-): asserts error is KeiyakuError {
+function live(
+  completed: Promise<BodyLaunchEnd>,
+  cancel: LiveBodyLaunch["cancel"] = async () => {},
+  release: LiveBodyLaunch["release"] = () => {},
+): LiveBodyLaunch {
+  return { completed, cancel, release };
+}
+
+function assertUnborn(error: unknown, child: AllocatedAkuma, verdict: "sealed" | "unresolved"): asserts error is KeiyakuError {
   assert.ok(error instanceof KeiyakuError);
-  assert.ok(error.message.includes(child.id));
-  assert.ok(error.message.includes(child.paths.directory));
+  assert.ok(error.message.includes(child.id) && error.message.includes(child.paths.directory));
   assert.match(error.message, new RegExp(`^Akuma birth ${verdict}: allocated `, "u"));
 }
 
-test("observation cancellation releases a born launch without waiting for its live Body", { timeout: 5_000 }, async (t) => {
-  const worldPath = await World.at(temporaryDirectory(t, "keiyaku-publication-born-"));
+async function bornPublication(t: TestContext, name: string, launch: (
+  allocated: AllocatedAkuma, controller: AbortController, completion: ReturnType<typeof deferred<BodyLaunchEnd>>, worldPath: string,
+) => Promise<LiveBodyLaunch>) {
+  const worldPath = await World.at(temporaryDirectory(t, `keiyaku-publication-${name}-`));
   const controller = new AbortController();
-  const { promise: completed, resolve: complete } = deferred<BodyLaunchEnd>();
-  t.after(() => complete({ diagnostic: "fixture Body retired" }));
-  let canceled = 0;
-  let released = 0;
+  const completion = deferred<BodyLaunchEnd>();
+  t.after(() => completion.resolve({ diagnostic: "fixture Body retired" }));
+  let canceled = 0, released = 0;
   const { child, failureStage } = await publishAkuma({
-    worldPath,
-    akumaName: "worker",
-    signal: controller.signal,
-    launch: async (allocated) => {
-      const leash = (await HeldAkumaLeash.try(allocated.paths))!;
-      t.after(() => leash.release());
-      await leash.birth(allocated.paths, soul(allocated, worldPath));
-      controller.abort(new Error("stop observing"));
-      return {
-        completed,
-        cancel: async () => { canceled += 1; },
-        release: () => { released += 1; },
-      } satisfies LiveBodyLaunch;
+    worldPath, akumaName: "worker", signal: controller.signal,
+    launch: async allocated => {
+      const owned = await launch(allocated, controller, completion, worldPath);
+      return { ...owned, cancel: async () => { canceled += 1; await owned.cancel(); }, release: () => { released += 1; owned.release(); } };
     },
   });
   assert.equal(failureStage, undefined);
   assert.equal((await readSoul(child.paths))?.id, child.id);
-  assert.equal(canceled, 0);
-  assert.equal(released, 1);
-});
+  return { child, canceled, released };
+}
 
-test("a Soul committed during cancellation is confirmed even while the leash remains held", async (t) => {
-  const worldPath = await World.at(temporaryDirectory(t, "keiyaku-publication-racing-soul-"));
+async function rejectedUnborn(t: TestContext, name: string, launch: (
+  allocated: AllocatedAkuma, controller: AbortController, worldPath: string,
+) => Promise<LiveBodyLaunch>) {
+  const worldPath = await World.at(temporaryDirectory(t, `keiyaku-publication-${name}-`));
   const controller = new AbortController();
-  const { promise: completed, resolve: complete } = deferred<BodyLaunchEnd>();
-  let cancellations = 0;
-  let releases = 0;
-  const { child, failureStage } = await publishAkuma({
-    worldPath,
-    akumaName: "worker",
-    signal: controller.signal,
-    launch: async (allocated) => {
-      const leash = (await HeldAkumaLeash.try(allocated.paths))!;
-      t.after(() => leash.release());
-      controller.abort(new Error("stop observing"));
-      return {
-        completed,
-        async cancel() {
-          cancellations += 1;
-          await leash.birth(allocated.paths, soul(allocated, worldPath));
-          complete({ diagnostic: "launch ended during cancellation" });
-        },
-        release: () => { releases += 1; },
-      };
-    },
+  let child!: AllocatedAkuma;
+  const error = await publishAkuma({
+    worldPath, akumaName: "worker", signal: controller.signal,
+    launch: allocated => { child = allocated; return launch(allocated, controller, worldPath); },
+  }).then(() => null, (error: unknown) => error);
+  assert.ok(error instanceof Error, "publication should reject");
+  return { error, child, worldPath };
+}
+
+test("observation cancellation releases a born launch and confirms a Soul committed during cancellation", { timeout: 5_000 }, async (t) => {
+  const immediate = await bornPublication(t, "born", async (allocated, controller, completion, worldPath) => {
+    const leash = (await HeldAkumaLeash.try(allocated.paths))!;
+    t.after(() => leash.release());
+    await leash.birth(allocated.paths, soul(allocated, worldPath));
+    controller.abort(new Error("stop observing"));
+    return live(completion.promise);
   });
-  assert.equal(failureStage, undefined);
-  assert.equal((await readSoul(child.paths))?.id, child.id);
-  assert.equal(cancellations, 1);
-  assert.equal(releases, 1);
+  assert.equal(immediate.canceled, 0);
+  assert.equal(immediate.released, 1);
+  const committed = await bornPublication(t, "racing-soul", async (allocated, controller, completion, worldPath) => {
+    const leash = (await HeldAkumaLeash.try(allocated.paths))!;
+    t.after(() => leash.release());
+    controller.abort(new Error("stop observing"));
+    return live(completion.promise, async () => {
+      await leash.birth(allocated.paths, soul(allocated, worldPath));
+      completion.resolve({ diagnostic: "launch ended during cancellation" });
+    });
+  });
+  assert.equal(committed.canceled, 1);
+  assert.equal(committed.released, 1);
 });
 
 test("unborn cancellation seals under the free leash and retains the original cause", async (t) => {
-  const worldPath = await World.at(temporaryDirectory(t, "keiyaku-publication-sealed-"));
-  const controller = new AbortController();
   const reason = new Error("stop before birth");
   const { promise: completed, reject: failExit } = deferred<BodyLaunchEnd>();
-  let child!: AllocatedAkuma;
-  let cancellations = 0;
-  let releases = 0;
-  await assert.rejects(publishAkuma({
-    worldPath,
-    akumaName: "worker",
-    signal: controller.signal,
-    launch: async (allocated) => {
-      child = allocated;
-      const leash = (await HeldAkumaLeash.try(allocated.paths))!;
-      t.after(() => leash.release());
-      controller.abort(reason);
-      return {
-        completed,
-        async cancel() {
-          cancellations += 1;
-          leash.release();
-          failExit(new Error("exit observation failed"));
-          throw new Error("cleanup failed");
-        },
-        release() {
-          releases += 1;
-          throw new Error("release failed");
-        },
-      };
-    },
-  }), (error: unknown) => {
-    assertUnborn(error, child, "sealed");
-    assert.equal(error.category, "aborted");
-    assert.equal(error.cause, reason);
-    assert.match(error.message, /stop before birth/u);
-    return true;
+  let cancellations = 0, releases = 0;
+  const { error, child, worldPath } = await rejectedUnborn(t, "sealed", async (allocated, controller) => {
+    const leash = (await HeldAkumaLeash.try(allocated.paths))!;
+    t.after(() => leash.release());
+    controller.abort(reason);
+    return live(completed, async () => {
+      cancellations += 1;
+      leash.release();
+      failExit(new Error("exit observation failed"));
+      throw new Error("cleanup failed");
+    }, () => { releases += 1; throw new Error("release failed"); });
   });
+  assertUnborn(error, child, "sealed");
+  assert.equal(error.category, "aborted");
+  assert.equal(error.cause, reason);
+  assert.match(error.message, /stop before birth/u);
   assert.equal(cancellations, 1);
   assert.equal(releases, 1);
   assert.equal((await readSeal(child.paths))?.evidence, reason.message);
@@ -144,36 +123,17 @@ test("unborn cancellation seals under the free leash and retains the original ca
 });
 
 test("pending owned cancellation is bounded and a held leash leaves unborn custody unresolved", { timeout: 5_000 }, async (t) => {
-  const worldPath = await World.at(temporaryDirectory(t, "keiyaku-publication-unresolved-"));
-  const controller = new AbortController();
   const reason = new Error("stop with held custody");
-  let child!: AllocatedAkuma;
   let held!: HeldAkumaLeash;
-  let cancellations = 0;
-  let releases = 0;
-  await assert.rejects(publishAkuma({
-    worldPath,
-    akumaName: "worker",
-    signal: controller.signal,
-    launch: async (allocated) => {
-      child = allocated;
-      held = (await HeldAkumaLeash.try(child.paths))!;
-      t.after(() => held.release());
-      controller.abort(reason);
-      return {
-        completed: deferred<BodyLaunchEnd>().promise,
-        cancel() {
-          cancellations += 1;
-          return deferred<void>().promise;
-        },
-        release: () => { releases += 1; },
-      };
-    },
-  }), (error: unknown) => {
-    assertUnborn(error, child, "unresolved");
-    assert.equal(error.cause, reason);
-    return true;
+  let cancellations = 0, releases = 0;
+  const { error, child, worldPath } = await rejectedUnborn(t, "unresolved", async (allocated, controller) => {
+    held = (await HeldAkumaLeash.try(allocated.paths))!;
+    t.after(() => held.release());
+    controller.abort(reason);
+    return live(deferred<BodyLaunchEnd>().promise, () => { cancellations += 1; return deferred<void>().promise; }, () => { releases += 1; });
   });
+  assertUnborn(error, child, "unresolved");
+  assert.equal(error.cause, reason);
   assert.equal(cancellations, 1);
   assert.equal(releases, 1);
   held.release();
@@ -188,55 +148,29 @@ test("pending owned cancellation is bounded and a held leash leaves unborn custo
 });
 
 test("publication observes a real prebirth Body Seal without replacing it", async (t) => {
-  const worldPath = await World.at(temporaryDirectory(t, "keiyaku-publication-body-failed-"));
-  let child!: AllocatedAkuma;
-  await assert.rejects(publishAkuma({
-    worldPath,
-    akumaName: "worker",
-    launch: async (allocated) => {
-      child = allocated;
-      const completion = driveAkumaBody({ paths: child.paths }, undefined);
-      return {
-        completed: completion.then(() => ({ diagnostic: "fixture Body finished" })),
-        cancel: async () => { await completion; },
-        release() {},
-      };
-    },
-  }), (error: unknown) => {
-    assertUnborn(error, child, "sealed");
-    assert.match(error.message, /Akuma wake has no born soul/u);
-    return true;
+  const { error, child } = await rejectedUnborn(t, "body-failed", async allocated => {
+    const completion = driveAkumaBody({ paths: allocated.paths }, undefined);
+    return live(completion.then(() => ({ diagnostic: "fixture Body finished" })), async () => { await completion; });
   });
+  assertUnborn(error, child, "sealed");
+  assert.match(error.message, /Akuma wake has no born soul/u);
   assert.equal((await readSeal(child.paths))?.evidence, "Akuma wake has no born soul");
 });
 
 test("a readable Soul for a different identity is corruption, never adopted or sealed", async (t) => {
-  const worldPath = await World.at(temporaryDirectory(t, "keiyaku-publication-wrong-soul-"));
   const other = akumaId({ akumaName: "other", suffix: "feed1234" });
-  let child!: AllocatedAkuma;
-  await assert.rejects(publishAkuma({
-    worldPath,
-    akumaName: "worker",
-    launch: async (allocated) => {
-      child = allocated;
-      const leash = (await HeldAkumaLeash.try(child.paths))!;
-      try {
-        await leash.birth(child.paths, { ...soul(child, worldPath), id: other, akumaName: "other" });
-      } finally {
-        leash.release();
-      }
-      return {
-        completed: Promise.resolve({ diagnostic: "launch exited" }),
-        cancel: async () => {},
-        release() {},
-      };
-    },
-  }), (error: unknown) => {
-    assertUnborn(error, child, "unresolved");
-    assert.equal(error.category, "authority-corruption");
-    assert.ok(error.message.includes(other));
-    return true;
+  const { error, child } = await rejectedUnborn(t, "wrong-soul", async (allocated, _controller, worldPath) => {
+    const leash = (await HeldAkumaLeash.try(allocated.paths))!;
+    try {
+      await leash.birth(allocated.paths, { ...soul(allocated, worldPath), id: other, akumaName: "other" });
+    } finally {
+      leash.release();
+    }
+    return live(Promise.resolve({ diagnostic: "launch exited" }));
   });
+  assertUnborn(error, child, "unresolved");
+  assert.equal(error.category, "authority-corruption");
+  assert.ok(error.message.includes(other));
   assert.equal((await readSoul(child.paths))?.id, other);
   assert.equal(await readSeal(child.paths), null);
 });

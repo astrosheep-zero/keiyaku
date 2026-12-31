@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { createLiveStatusReader } from "../src/akuma/akuma-observe.js";
 import {
   HeldAkumaLeash,
@@ -17,9 +20,12 @@ import {
   readTell,
 } from "../src/akuma/heart/index.js";
 import { akumaObservationSchema } from "../src/akuma/selection-observation.js";
-import { Akumas, World } from "../src/index.js";
+import { Akumas, Keiyaku, World } from "../src/index.js";
 import { bornBody, recordTell } from "./support/akuma-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
+import { isolateUserHome } from "./support/user-home.js";
+
+isolateUserHome();
 
 const AT = "2026-08-08T00:00:00.000Z";
 const ACTIVE = "2026-08-08T00:00:01.000Z";
@@ -30,62 +36,65 @@ async function observation(t: TestContext) {
   const { allocated: { id, paths }, body, holder } = await bornBody(world, "1234abcd", AT);
   t.after(() => holder.release());
   const api = Akumas.of(world);
+  const handle = api.akuma(id);
+  const owner = new AkumaOwner(id, world);
   const open = () => beginTurn(paths, { bodySequence: body.sequence, startedAt: AT });
   const finish = async () => {
     await finishBodyIfIdle(paths, { sequence: body.sequence, at: END });
     holder.release();
   };
-  return { world, api, id, paths, body, holder, open, finish };
+  return { world, api, handle, owner, id, paths, body, holder, open, finish };
 }
 
-test("status retains the current tool outside its six-event tail and does not borrow life time", async (t) => {
-  const { api, id, paths, open, finish } = await observation(t);
+test("status retains current work outside its six-event tail and reports confirmed model changes", async (t) => {
+  const { api, handle, owner, id, paths, body, open, finish } = await observation(t);
   const turn = await open();
   const status = () => api.status({ akuma: id });
   assert.equal((await status()).lastActivityAt, undefined, "opening a Turn is not worker activity");
   const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
     appendActivity(paths, { turnSequence: turn.sequence, at: ACTIVE, event });
-  await append({ type: "tool", phase: "started", id: "active", name: "Bash", call: { kind: "run", command: "watch work" } });
-  for (let index = 0; index < 8; index++) {
-    await append({ type: "assistant", text: `intent ${index}` });
-  }
+  const activeId = await append({
+    type: "tool", phase: "started", id: "native-long-tool", name: "Bash",
+    call: { kind: "run", command: `npm test ${"\u{1F642}".repeat(400)}` },
+  });
+  for (let index = 0; index < 12; index++) await append({ type: "note", text: `intent ${index}` });
   const view = akumaObservationSchema.parse(JSON.parse(JSON.stringify(await status())));
+  const active = await handle.status();
+  assert.deepEqual(active, await owner.status(), "standalone status serves one direct current-work observation");
   assert.equal(view.lastActivityAt, ACTIVE);
   assert.equal(view.turn, `turn/${turn.sequence}`);
   assert.equal(view.outcome, undefined);
-  assert.deepEqual(view.recent?.map(row => row.text), Array.from({ length: 6 }, (_, index) => `intent ${index + 2}`));
-  assert.equal(view.activity, "run $ watch work");
-  await endTurn(paths, {
-    turnSequence: turn.sequence,
-    completedAt: END,
-    outcome: { kind: "answered", answer: "intent 7", session: { sessionId: "fixture" } },
-  });
-  await finish();
-  const asleep = await status();
-  assert.equal(asleep.life, "asleep");
-  assert.equal(asleep.lastActivityAt, ACTIVE);
-  const row = (await api.list({ selection: "settled" })).rows?.[0];
-  assert.equal(row?.lastActivityAt, ACTIVE);
-  assert.equal(row?.lifeAt, END);
-  const page = await api.akuma(id).history();
-  const matching = page.events.filter(row => row.text === "intent 7");
-  assert.equal(new Set(matching.map(row => row.id)).size, 2, "equal narration and answer retain separate identities");
-});
+  assert.equal(active.omitted, 7);
+  assert.deepEqual(active.recent?.map(row => row.text), Array.from({ length: 6 }, (_, index) => `intent ${index + 6}`));
+  assert.match(active.activity!, /^run \$ npm test \u{1F642}+\u2026$/u);
+  assert.equal(Array.from(active.activity!).length, 120);
+  assert.equal(active.activityId, activeId);
+  assert.deepEqual(active.recent, (await handle.history({ limit: 6 })).events);
+  const exact = await handle.history({ id: String(activeId) });
+  assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
+  assert.equal(exact.row.toolId, "native-long-tool");
 
-test("status tracks confirmed model changes and reports an unnamed replacement as unknown", async (t) => {
-  const { api, id, paths, body } = await observation(t);
-  const status = () => api.status({ akuma: id });
   await recordCurrentModel(paths, { bodySequence: body.sequence, model: "claude-native" });
   assert.equal((await status()).model, "claude-native");
   await recordCurrentModel(paths, { bodySequence: body.sequence, model: undefined });
   const unknown = await status();
   assert.equal(unknown.model, undefined);
   assert.equal(unknown.provider, "claude");
-});
 
-test("the live projection follows exact Tell delivery and receipt without writing timeline rows", async (t) => {
-  const { paths, id, open } = await observation(t);
-  const turn = await open();
+  const resource = `/outside/${"nested/".repeat(28)}target.txt`;
+  const request = { id: "per_read", action: "external_directory", tool: "read", resources: [resource] };
+  const approval = await append({ type: "permission", requests: [request] });
+  const pending = await status();
+  assert.deepEqual(pending.awaiting?.requests, [request]);
+  const preview = pending.recent?.at(-1);
+  assert.ok(preview?.id === approval);
+  assert.equal(preview.kind, "pending");
+  assert.match(preview.text, /Awaiting approval:.*external_directory.*read.*\u2026$/u);
+  assert.ok(!preview.text.includes(resource));
+  const exactApproval = await handle.history({ id: String(approval) });
+  assert.ok(exactApproval.kind === "akuma-activity" && exactApproval.row.kind === "permission");
+  assert.deepEqual(exactApproval.row.requests, [request]);
+
   const admitted = await recordTell(paths, { id: "steer", body: "continue", recordedAt: AT });
   assert.ok(admitted.kind === "recorded");
   const reader = createLiveStatusReader(paths, id);
@@ -107,6 +116,105 @@ test("the live projection follows exact Tell delivery and receipt without writin
   const settled = await read();
   assert.ok(settled.rows.some(row => row.id === admitted.tell.sequence && row.kind === "input"));
   assert.equal((await activitySlice(paths)).highest, before);
+
+  const running = await handle.wait({ timeoutMs: 0 });
+  assert.equal(running.reason, "deadline");
+  assert.ok(running.status.state === "running");
+  assert.equal(running.status.turn, `turn/${turn.sequence}`);
+
+  await endTurn(paths, {
+    turnSequence: turn.sequence,
+    completedAt: END,
+    outcome: { kind: "answered", answer: "intent 7", session: { sessionId: "fixture" } },
+  });
+  const outcome = { state: "done", turn: `turn/${turn.sequence}`, at: END, answer: "intent 7" };
+  const betweenTurns = (await handle.wait({ timeoutMs: 0 })).status;
+  assert.ok(betweenTurns.state === "running");
+  assert.equal(betweenTurns.akuma, id);
+  assert.equal(betweenTurns.turn, undefined);
+  assert.deepEqual(betweenTurns.last, outcome);
+
+  await finish();
+  const asleep = await status();
+  assert.equal(asleep.life, "asleep");
+  assert.equal(asleep.lastActivityAt, ACTIVE);
+  assert.deepEqual(asleep.outcome, outcome);
+  const idle = await handle.status();
+  assert.equal(idle.turn, undefined);
+  assert.deepEqual(idle.outcome, outcome);
+  const row = (await api.list({ selection: "settled" })).rows?.[0];
+  assert.equal(row?.lastActivityAt, ACTIVE);
+  assert.equal(row?.lifeAt, END);
+  const page = await handle.history();
+  const matching = page.events.filter(row => row.text === "intent 7");
+  assert.equal(new Set(matching.map(row => row.id)).size, 2, "equal narration and answer retain separate identities");
+  const stream = handle.stream()[Symbol.asyncIterator]();
+  try {
+    const next = await stream.next();
+    assert.ok(next.done === false);
+    assert.ok(next.value.rows.some(row => row.kind === "tool" && row.toolId === "native-long-tool"));
+    assert.ok(next.value.rows.some(row =>
+      row.kind === "outcome" && row.outcome.kind === "answered" && row.outcome.answer === "intent 7"));
+  } finally {
+    await stream.return?.();
+  }
+});
+
+test("compact pages collapse tools by Turn and running waits expose the same logical window", async (t) => {
+  const directory = temporaryDirectory(t, "akuma-compact-pages-");
+  const world = await World.at(directory);
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
+  const at = "2026-10-30T00:00:00.000Z";
+  const { allocated: { paths, id }, body, holder } = await bornBody(directory, "feed0021", at);
+  t.after(() => holder.release());
+  const aku = Akumas.of(world).akuma(id);
+  const first = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at });
+  const tool = { type: "tool", name: "bash", id: "same", call: { kind: "run", command: "set -e\nnpm test" } } as const;
+  const start = await appendActivity(paths, { turnSequence: first.sequence, at, event: { ...tool, phase: "started" } });
+  const thought = await appendActivity(paths, { turnSequence: first.sequence, at, event: { type: "thought", text: "**A**\n\n**B**" } });
+  const finished = "2026-10-30T00:01:00.000Z";
+  const finish = await appendActivity(paths, { turnSequence: first.sequence, at: finished,
+    event: { ...tool, phase: "completed", result: { status: "ok", exitCode: 0, output: "passed" } } });
+  const page = await aku.history({ since: first.sequence, limit: 1 });
+  assert.deepEqual(page.events, [{ id: thought, at, kind: "thought", text: "A / B" }]);
+  assert.equal(page.retentionLost, undefined);
+  assert.equal(page.omitted, 1);
+  assert.deepEqual((await aku.history({ before: finish })).events, page.events, "older pages cannot revive the start");
+  assert.deepEqual((await aku.history({ since: thought })).events, [{ id: finish, at: finished, kind: "tool", text: "$ npm test" }]);
+  const exact = await aku.history({ id: String(start) });
+  assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
+  assert.deepEqual(exact.row.call, tool.call);
+  await endTurn(paths, { turnSequence: first.sequence, completedAt: finished, outcome: { kind: "canceled" } });
+  const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: finished });
+  const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
+    appendActivity(paths, { turnSequence: turn.sequence, at: finished, event });
+  const said = await append({ type: "assistant", text: "checking" });
+  const active = await append({ ...tool, phase: "started" });
+  for (let i = 0; i < 5; i++) {
+    const call = { ...tool, id: String(i), call: { kind: "run" as const, command: `check ${i}` } };
+    await append({ ...call, phase: "started" });
+    await append({ ...call, phase: "completed", result: i === 4 ? { status: "error", exitCode: 2, message: "failed" } : { status: "ok" } });
+  }
+  const status = await aku.status();
+  assert.equal(status.activityId, active);
+  assert.equal(status.activity, "run $ npm test");
+  assert.deepEqual(status.latestSaid, { id: said, at: finished, kind: "said", text: "checking" });
+  assert.equal(status.omittedBeforeSaid, undefined);
+  assert.equal(status.omitted, undefined, "paired starts are not omitted items");
+  assert.deepEqual(status.recent?.map(row => row.kind), ["running", "tool", "tool", "tool", "tool", "failed"]);
+  assert.deepEqual(status.recent?.map(row => row.text), ["$ npm test", "$ check 0", "$ check 1", "$ check 2", "$ check 3", "$ check 4 \u2014 exit 2\nfailed"]);
+  assert.deepEqual((await aku.history({ limit: 6 })).events, status.recent);
+  const invocation = Keiyaku.for({ cwd: world, environment: {}, home: join(directory, "home") });
+  const [member] = (await invocation.wait({ selectors: [id], duration: "0ms" })).members;
+  assert.ok(member?.state === "running");
+  assert.deepEqual(member.events, status.recent);
+  const corrupt = new DatabaseSync(paths.heart);
+  try {
+    corrupt.exec("INSERT INTO timeline(kind) VALUES ('activity')");
+  } finally {
+    corrupt.close();
+  }
+  await assert.rejects(activitySlice(paths), /missing activity/u);
 });
 
 test("free-seat Wait refreshes stale life evidence when a Tell arrives", async (t) => {
@@ -132,27 +240,8 @@ test("free-seat Wait refreshes stale life evidence when a Tell arrives", async (
   free.release();
 });
 
-test("stranded Wait keeps a failed Turn and pending input as separate evidence", async (t) => {
-  const { api, id, paths, body, holder, open } = await observation(t);
-  const turn = await open();
-  await recordTell(paths, { id: "queued", body: "later", recordedAt: AT });
-  await endTurn(paths, { turnSequence: turn.sequence, outcome: { kind: "failed", diagnostic: "provider failed" }, completedAt: END });
-  await breakBody(paths, { sequence: body.sequence, end: "put-down", at: END });
-  holder.release();
-  const handle = api.akuma(id);
-  const result = await handle.wait({ timeoutMs: 0 });
-  assert.equal(result.reason, "completed");
-  const item = result.status;
-  assert.ok(item.state === "failed" && "last" in item);
-  assert.equal(item.reason, "stranded");
-  assert.equal(item.pending, true);
-  assert.deepEqual(item.last, { turn: `turn/${turn.sequence}`, state: "failed", at: END, reason: "provider failed" });
-  assert.deepEqual((await handle.status()).outcome, item.last);
-  assert.equal((await readTell(paths, "queued"))?.state, "pending");
-});
-
-test("status history uses the open Turn's delivered input, not the previous Turn's", async (t) => {
-  const { api, id, paths, open } = await observation(t);
+test("open Turn input and stranded Wait keep preceding and pending evidence separate", async (t) => {
+  const { api, handle, id, paths, body, holder, open } = await observation(t);
   async function deliver(turn: Awaited<ReturnType<typeof open>>, tellId: string) {
     const admitted = await recordTell(paths, { id: tellId, body: tellId, recordedAt: AT });
     assert.ok(admitted.kind === "recorded");
@@ -170,15 +259,19 @@ test("status history uses the open Turn's delivered input, not the previous Turn
   assert.deepEqual(status.recent?.map(row => row.id), [input]);
   assert.equal(status.activityId, undefined, "a delivered Tell is not a worker preview");
   assert.equal(status.turnTiming?.lastActivityAt, null);
-});
 
-test("an incomplete retained timeline fails instead of losing a row silently", async (t) => {
-  const { paths } = await observation(t);
-  const corrupt = new DatabaseSync(paths.heart);
-  try {
-    corrupt.exec("INSERT INTO timeline(kind) VALUES ('activity')");
-  } finally {
-    corrupt.close();
-  }
-  await assert.rejects(activitySlice(paths), /missing activity/u);
+  const queued = await recordTell(paths, { id: "queued", body: "later", recordedAt: AT });
+  assert.ok(queued.kind === "recorded");
+  await endTurn(paths, { turnSequence: frontier.sequence, outcome: { kind: "failed", diagnostic: "provider failed" }, completedAt: END });
+  await breakBody(paths, { sequence: body.sequence, end: "put-down", at: END });
+  holder.release();
+  const result = await handle.wait({ timeoutMs: 0 });
+  assert.equal(result.reason, "completed");
+  const item = result.status;
+  assert.ok(item.state === "failed" && "last" in item);
+  assert.equal(item.reason, "stranded");
+  assert.equal(item.pending, true);
+  assert.deepEqual(item.last, { turn: `turn/${frontier.sequence}`, state: "failed", at: END, reason: "provider failed" });
+  assert.deepEqual((await handle.status()).outcome, item.last);
+  assert.equal((await readTell(paths, "queued"))?.state, "pending");
 });

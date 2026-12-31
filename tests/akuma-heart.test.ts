@@ -8,33 +8,10 @@ import { executeKillAkuma, executeTellAkuma } from "../src/akuma/akuma-selection
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
-  activitySlice,
-  appendActivity,
-  beginTurn,
-  bindTellsToTurn,
-  BodyControlledError,
-  breakBody,
-  cancelBodyTurns,
-  drainPendingTells,
-  endTurn,
-  finishBodyIfIdle,
-  HeartAbsentError,
-  HeldAkumaLeash,
-  probeLeash,
-  readForkPoint,
-  readHeart,
-  readLatestTurnForBody,
-  readSurveillants,
-  readTell,
-  readTellAction,
-  readTurn,
-  recordCurrentModel,
-  recordSession,
-  recordSurveillance,
-  recordTell,
-  recordTellDeliveries,
-  recordTellReceipt,
-  requestStop,
+  activitySlice, appendActivity, beginTurn, bindTellsToTurn, BodyControlledError, breakBody, cancelBodyTurns,
+  drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, HeldAkumaLeash, probeLeash, readForkPoint,
+  readHeart, readLatestTurnForBody, readSurveillants, readTell, readTellAction, readTurn, recordCurrentModel,
+  recordSession, recordSurveillance, recordTell, recordTellDeliveries, recordTellReceipt, requestStop,
 } from "../src/akuma/heart/index.js";
 import { isKeiyakuError } from "../src/errors.js";
 import { withHeartTransaction, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
@@ -153,54 +130,46 @@ test("Tell identity preserves attribution and a replay cannot restore withdrawn 
 test("Turn and abnormal Body outcomes capture standing at each admission", async (t) => {
   const { paths, id, at, body, openTurn } = await running(t, "standing");
   const turn = await openTurn("historical");
-  const terminal = await endTurn(paths, {
-    turnSequence: turn.sequence, completedAt: at, outcome: { kind: "canceled" },
-  });
+  const terminal = await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome: { kind: "canceled" } });
   assert.equal(await recordSurveillance(paths, id, "standing", true), "recorded");
   const end = await breakBody(paths, { sequence: body.sequence, end: "broke-off", at });
   assert.deepEqual(terminal.audience, { kind: "known", owners: ["standing"] });
   assert.deepEqual(end?.audience, { kind: "known", owners: [] });
 });
 
-test("control canceled while waiting for Heart admission leaves no stop or interrupt", async (t) => {
-  const { paths, owner } = await running(t);
+test("canceled control admission leaves no stop, while cancelling after stop admission keeps the exact stop", async (t) => {
+  const { id, paths, root, body, owner } = await running(t);
   using blocker = new DatabaseSync(paths.heart);
   blocker.exec("BEGIN IMMEDIATE");
   const controller = new AbortController();
   const reason = new Error("caller stopped waiting");
   const { signal } = controller;
-  const waiting = Promise.allSettled([
-    owner.admitTell("not admitted", { interrupt: true, signal }),
-    owner.kill({ signal }),
-  ]);
+  const waiting = Promise.allSettled([owner.admitTell("not admitted", { interrupt: true, signal }), owner.kill({ signal })]);
   const timer = setTimeout(() => controller.abort(reason), 20);
   try {
-    assert.deepEqual(await waiting, [
-      { status: "rejected", reason }, { status: "rejected", reason },
-    ]);
+    assert.deepEqual(await waiting, [{ status: "rejected", reason }, { status: "rejected", reason }]);
   } finally {
     clearTimeout(timer);
     blocker.exec("ROLLBACK");
   }
-  const { stop, pause, pending } = await readHeart(paths);
-  assert.equal(stop, null);
-  assert.equal(pause, null);
-  assert.deepEqual(pending, []);
-});
+  {
+    const { stop, pause, pending } = await readHeart(paths);
+    assert.equal(stop, null);
+    assert.equal(pause, null);
+    assert.deepEqual(pending, []);
+  }
 
-test("canceling observation after stop admission leaves the exact stop in Heart", async (t) => {
-  const { id, paths, root, body } = await running(t);
-  const controller = new AbortController();
-  const reason = new Error("caller stopped after admission");
+  const stopped = new AbortController();
+  const stoppedReason = new Error("caller stopped after admission");
   const exec = DatabaseSync.prototype.exec;
   const commit = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
     exec.call(this, sql);
-    if (sql === "COMMIT") controller.abort(reason);
+    if (sql === "COMMIT") stopped.abort(stoppedReason);
   });
   try {
-    await assert.rejects(executeKillAkuma({ path: root, ids: [id], signal: controller.signal }), (error) => {
+    await assert.rejects(executeKillAkuma({ path: root, ids: [id], signal: stopped.signal }), (error) => {
       assert.ok(isKeiyakuError(error, "akuma-kill"));
-      assert.equal(error.cause, reason);
+      assert.equal(error.cause, stoppedReason);
       assert.deepEqual(error.kill, [{ id, outcome: "stop-admitted" }]);
       return true;
     });
@@ -213,8 +182,8 @@ test("canceling observation after stop admission leaves the exact stop in Heart"
   assert.equal(heart.latestKill, null);
 });
 
-test("a commit failure rolls back the Heart mutation without replaying it", async (t) => {
-  const { paths, at, openTurn } = await running(t);
+test("a failed commit rolls back without replay, and Tell admission and answered Turns keep exact timeline mapping", async (t) => {
+  const { paths, at, owner, openTurn } = await running(t);
   const turn = await openTurn();
   const append = (text: string) => appendActivity(paths, { turnSequence: turn.sequence, event: { type: "note", text }, at });
   const before = await activitySlice(paths);
@@ -235,18 +204,13 @@ test("a commit failure rolls back the Heart mutation without replaying it", asyn
     injected.mock.restore();
   }
   assert.deepEqual(await activitySlice(paths), before);
-  assert.equal(await append("next call"), turn.sequence + 1);
-});
+  const recovered = await append("next call");
+  assert.equal(recovered, turn.sequence + 1);
 
-test("Tell admission shares timeline order and delivery changes the same row", async (t) => {
-  const { paths, at, openTurn } = await running(t);
-  const turn = await openTurn();
-  const note = (text: string) => appendActivity(paths, { turnSequence: turn.sequence, event: { type: "note", text }, at });
-  const before = await note("before");
   const admitted = await recordTell(paths, { kind: "tell", id: "one", body: "work", recordedAt: at });
   assert.ok(admitted.kind === "recorded");
-  const after = await note("after");
-  assert.deepEqual([before, admitted.tell.sequence, after], [2, 3, 4]);
+  const later = await append("after");
+  assert.deepEqual([admitted.tell.sequence, later], [recovered + 1, recovered + 2]);
   const delivery = {
     tellId: admitted.tell.id, route: "launch" as const, turnSequence: turn.sequence,
     fence: "launch", deliveredAt: at,
@@ -254,13 +218,25 @@ test("Tell admission shares timeline order and delivery changes the same row", a
   await recordTellDeliveries(paths, [delivery]);
   await recordTellDeliveries(paths, [delivery]);
   const { rows } = await activitySlice(paths);
-  assert.deepEqual(rows.map(({ kind }) => kind), ["turn-start", "activity", "tell", "activity"]);
-  const told = rows[2];
+  assert.deepEqual(rows.slice(-3).map(({ kind }) => kind), ["activity", "tell", "activity"]);
+  const told = rows[rows.length - 2];
   assert.ok(told?.kind === "tell");
   assert.equal(told.sequence, admitted.tell.sequence);
   assert.equal(told.state, "told");
   assert.equal(told.deliveries.length, 1);
   assert.deepEqual((await readHeart(paths)).pending, []);
+
+  const outcome = { kind: "answered", answer: "done", session: { sessionId: "native" } } as const;
+  const ids = ["submitted", "only-bound"];
+  for (const id of ids) await recordTell(paths, { kind: "tell", id, body: id, recordedAt: at });
+  await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: ids, boundAt: at });
+  await recordTellDeliveries(paths, [{
+    tellId: "submitted", turnSequence: turn.sequence, route: "launch", fence: "native", deliveredAt: at,
+  }]);
+  await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome });
+  assert.deepEqual((await owner.tellOutcome("submitted", { timeoutMs: 0 })).end?.outcome, outcome);
+  assert.equal((await owner.tellOutcome("only-bound", { timeoutMs: 0 })).end, undefined);
+  assert.equal((await readTell(paths, "only-bound"))?.state, "pending");
 });
 
 test("terminal receipts fold only their exact delivery mapping and keep the first admission", async (t) => {
@@ -301,22 +277,6 @@ test("terminal receipts fold only their exact delivery mapping and keep the firs
   assert.deepEqual(await pending(), []);
 });
 
-test("an answered Turn belongs only to the Tells delivered to it", async (t) => {
-  const { paths, at, owner, openTurn } = await running(t);
-  const turn = await openTurn();
-  const ids = ["submitted", "only-bound"];
-  for (const id of ids) await recordTell(paths, { kind: "tell", id, body: id, recordedAt: at });
-  await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: ids, boundAt: at });
-  await recordTellDeliveries(paths, [{
-    tellId: "submitted", turnSequence: turn.sequence, route: "launch", fence: "native", deliveredAt: at,
-  }]);
-  const outcome = { kind: "answered", answer: "done", session: { sessionId: "native" } } as const;
-  await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome });
-  assert.deepEqual((await owner.tellOutcome("submitted", { timeoutMs: 0 })).end?.outcome, outcome);
-  assert.equal((await owner.tellOutcome("only-bound", { timeoutMs: 0 })).end, undefined);
-  assert.equal((await readTell(paths, "only-bound"))?.state, "pending");
-});
-
 test("a missing frozen directory refuses new input but not an exact Tell replay", async (t) => {
   const { paths, root, at, owner, soul, takeLeash } = await fixture(t);
   const cwd = join(root, "retired-worktree");
@@ -328,7 +288,9 @@ test("a missing frozen directory refuses new input but not an exact Tell replay"
   assert.ok(prior.kind === "recorded");
   rmdirSync(cwd);
   await assert.rejects(owner.admitTell("new", { tellId: "never-admitted" }), /frozen execution directory/u);
-  const replay = await executeTellAkuma({ id: owner.id, path: root, body: "retain me", tellId: "original", recordedAt: at, spawn: noBodyLaunch });
+  const replay = await executeTellAkuma({
+    id: owner.id, path: root, body: "retain me", tellId: "original", recordedAt: at, spawn: noBodyLaunch,
+  });
   assert.equal(replay.tellId, "original");
   assert.deepEqual((await readHeart(paths)).pending, [prior.tell]);
   assert.equal(await readTell(paths, "never-admitted"), null);
@@ -436,7 +398,7 @@ test("interrupts share one stable frontier and free custody alone cannot consume
   assert.deepEqual((await readHeart(paths)).pause, newer.barrier);
 });
 
-test("a retained frontier-less pause needs settlement, not a made-up Tell", async (t) => {
+test("a frontier-less pause needs settlement while a malformed present frontier is corruption", async (t) => {
   const { paths, body, leash, at } = await running(t);
   await insertLegacyPauseControl(paths, body.sequence, at);
   const pause = (await readHeart(paths)).pause;
@@ -447,10 +409,6 @@ test("a retained frontier-less pause needs settlement, not a made-up Tell", asyn
   const heart = await readHeart(paths);
   assert.equal(heart.pause, null);
   assert.deepEqual(heart.pending, []);
-});
-
-test("a present but missing frontier is corruption, not a legacy pause", async (t) => {
-  const { paths, body, at } = await running(t);
   await withHeartTransaction(paths, (db) => {
     db.prepare("INSERT INTO control VALUES ('pause', ?, ?)")
       .run(JSON.stringify({ bodySequence: body.sequence, frontierTellId: "lost-frontier" }), at);
@@ -548,7 +506,8 @@ test("runtime model moves only in Soul and only for the exact running Body", asy
   const { paths, soul, at, body } = await running(t);
   const stored = async () => (await readHeart(paths)).soul;
   assert.deepEqual(await stored(), soul);
-  const update = (model: string | undefined, bodySequence = body.sequence) => recordCurrentModel(paths, { bodySequence, model });
+  const update = (model: string | undefined, bodySequence = body.sequence) =>
+    recordCurrentModel(paths, { bodySequence, model });
   assert.equal(await update("claude-native", body.sequence + 1), "not-current-body");
   assert.equal(await update("claude-native"), "recorded");
   assert.deepEqual(await stored(), { ...soul, options: { ...soul.options, model: "claude-native" } });
@@ -585,29 +544,7 @@ test("runtime model replacement preserves unmodeled Soul members", async (t) => 
   assert.deepEqual(JSON.parse(saved.soul_json), { ...raw, options: { ...raw.options, model: "claude-native" } });
 });
 
-test("an obsolete session model cannot override the Soul's current model in a fork", async (t) => {
-  const { paths, soul, body, root, at, openTurn } = await running(t);
-  const coordinate = { sessionId: "retained-native" };
-  await recordSession(paths, { provider: "claude", coordinate, cwd: root, options: soul.options, admittedAt: at });
-  await withHeartTransaction(paths, (db) => {
-    db.prepare("UPDATE sessions SET options_json = ?").run(JSON.stringify({
-      systemPrompt: "Be precise.", model: "claude-obsolete",
-    }));
-  });
-  assert.equal((await readHeart(paths)).latestSession?.options.model, undefined);
-  await recordCurrentModel(paths, { bodySequence: body.sequence, model: "claude-native" });
-  const turn = await openTurn();
-  await endTurn(paths, {
-    turnSequence: turn.sequence, completedAt: at,
-    outcome: { kind: "answered", answer: "done", historyId: "native-answer", session: coordinate },
-  });
-  assert.deepEqual(await readForkPoint(paths, `turn/${turn.sequence}`), {
-    historyId: "native-answer", session: coordinate, provider: "claude", cwd: root,
-    options: { systemPrompt: "Be precise.", model: "claude-native" },
-  });
-});
-
-test("fork birth admits its session with Soul or publishes neither fact", async (t) => {
+test("fork birth admits its session atomically, and an obsolete session model cannot override Soul's current model", async (t) => {
   const { paths, soul, root, at, takeLeash } = await fixture(t);
   const leash = await takeLeash();
   const session = {
@@ -625,6 +562,26 @@ test("fork birth admits its session with Soul or publishes neither fact", async 
   assert.deepEqual((await readHeart(paths)).latestSession, {
     ...session, sequence: 1, options: { systemPrompt: "Be precise." },
   }, "the session keeps its coordinate, not a second copy of the Soul model");
+
+  const body = await leash.recordBody(paths, { leashTakenAt: at });
+  const coordinate = { sessionId: "retained-native" };
+  await recordSession(paths, { provider: "claude", coordinate, cwd: root, options: soul.options, admittedAt: at });
+  await withHeartTransaction(paths, (db) => {
+    db.prepare("UPDATE sessions SET options_json = ?").run(JSON.stringify({
+      systemPrompt: "Be precise.", model: "claude-obsolete",
+    }));
+  });
+  assert.equal((await readHeart(paths)).latestSession?.options.model, undefined);
+  await recordCurrentModel(paths, { bodySequence: body.sequence, model: "claude-native" });
+  const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: at });
+  await endTurn(paths, {
+    turnSequence: turn.sequence, completedAt: at,
+    outcome: { kind: "answered", answer: "done", historyId: "native-answer", session: coordinate },
+  });
+  assert.deepEqual(await readForkPoint(paths, `turn/${turn.sequence}`), {
+    historyId: "native-answer", session: coordinate, provider: "claude", cwd: root,
+    options: { systemPrompt: "Be precise.", model: "claude-native" },
+  });
 });
 
 test("Body idle settlement atomically checks queued work and control", async (t) => {

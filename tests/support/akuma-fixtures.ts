@@ -34,17 +34,22 @@ export async function allocatedHeart(root: string, akumaName: string, draw: stri
   return allocated;
 }
 
+type DirectBirth = Readonly<{
+  root: string;
+  akumaName: string;
+  draw: string;
+  createdAt: string;
+  provider?: Soul["provider"];
+  caller?: AkumaCaller;
+}>;
+
 /** Allocate, initialize, and birth one direct-origin Soul under a caller-held leash. */
-export async function bornDirectAkuma(
-  input: Readonly<{
-    root: string;
-    akumaName: string;
-    draw: string;
-    createdAt: string;
-    provider?: Soul["provider"];
-    caller?: AkumaCaller;
-  }>,
-) {
+export async function bornDirectAkuma(input: DirectBirth) {
+  const { allocated, soul, leash } = await birthFixture(input);
+  return { ...allocated, soul, leash };
+}
+
+async function birthFixture(input: DirectBirth, origin: Soul["origin"] = { kind: "direct" }) {
   const allocated = await allocatedHeart(input.root, input.akumaName, input.draw);
   const soul: Soul = {
     id: allocated.id,
@@ -52,25 +57,23 @@ export async function bornDirectAkuma(
     provider: input.provider ?? { name: "codex-app-server", kind: "codex-app-server" },
     options: {},
     cwd: input.root,
-    origin: { kind: "direct" },
+    origin,
     createdAt: input.createdAt,
   };
-  const leash = (await HeldAkumaLeash.try(allocated.paths))!;
+  const leash = await HeldAkumaLeash.try(allocated.paths);
+  if (leash === null) throw new Error("fixture leash is held");
   try {
-    await leash.birth(allocated.paths, soul);
-    await fixtureOrigin(input.root, soul, input.caller);
-    return { ...allocated, soul, leash };
+    if ((await leash.birth(allocated.paths, soul)) !== "born") throw new Error("fixture Soul was not born");
+    if (input.caller !== undefined) {
+      await recordAction(await World.at(input.root), {
+        entityId: soul.id, action: origin.kind === "fork" ? "fork" : "spawn", caller: input.caller, at: soul.createdAt,
+      });
+    }
+    return { allocated, soul, leash };
   } catch (error) {
     leash.release();
     throw error;
   }
-}
-
-async function fixtureOrigin(root: string, soul: Soul, caller?: AkumaCaller) {
-  if (caller === undefined) return;
-  await recordAction(await World.at(root), {
-    entityId: soul.id, action: soul.origin.kind === "fork" ? "fork" : "spawn", caller, at: soul.createdAt,
-  });
 }
 
 /** Allocate, birth, and cleanly finish one Akuma with optional caller attribution. */
@@ -84,20 +87,8 @@ export async function bornLineageAkuma(
     origin?: Soul["origin"];
   }>,
 ) {
-  const allocated = await allocatedHeart(input.root, input.akumaName, input.draw);
-  const leash = (await HeldAkumaLeash.try(allocated.paths))!;
+  const { allocated, soul, leash } = await birthFixture(input, input.origin);
   try {
-    const soul: Soul = {
-      id: allocated.id,
-      akumaName: input.akumaName,
-      provider: { name: "codex-app-server", kind: "codex-app-server" },
-      options: {},
-      cwd: input.root,
-      origin: input.origin ?? { kind: "direct" },
-      createdAt: input.createdAt,
-    };
-    if ((await leash.birth(allocated.paths, soul)) !== "born") throw new Error("fixture Soul was not born");
-    await fixtureOrigin(input.root, soul, input.caller);
     const body = await leash.recordBody(allocated.paths, { leashTakenAt: input.createdAt });
     const finished = await finishBodyIfIdle(allocated.paths, { sequence: body.sequence, at: input.createdAt });
     if (finished.kind !== "finished") throw new Error("fixture body did not finish");
@@ -152,19 +143,17 @@ export async function soulFixture(prefix: string) {
 /** One born claude Body under a fresh Heart: the invariant direct-origin,
  * default-options life; createdAt is the scenario's exact time. */
 export async function bornBody(root: string, suffix: string, createdAt: string) {
-  const allocated = await allocatedHeart(root, "claude", suffix);
-  const holder = (await HeldAkumaLeash.try(allocated.paths))!;
-  await holder.birth(allocated.paths, {
-    id: allocated.id,
-    akumaName: "claude",
+  const { allocated, leash: holder } = await birthFixture({
+    root, akumaName: "claude", draw: suffix, createdAt,
     provider: { name: "claude", kind: "claude-agent-sdk" },
-    options: {},
-    origin: { kind: "direct" },
-    cwd: root,
-    createdAt,
   });
-  const body = await holder.recordBody(allocated.paths, { leashTakenAt: createdAt });
-  return { allocated, holder, body };
+  try {
+    const body = await holder.recordBody(allocated.paths, { leashTakenAt: createdAt });
+    return { allocated, holder, body };
+  } catch (error) {
+    holder.release();
+    throw error;
+  }
 }
 
 /** Admit one scenario Tell through Heart; identity, body, and time stay explicit. */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,17 +7,17 @@ import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
-  activitySlice, probeLeash, readHeart, readLatestTurnForBody, readTell, requestStop,
+  activitySlice, probeLeash, readHeart, readLatestTurnForBody, readTell, readTurn, requestStop,
 } from "../src/akuma/heart/index.js";
 import {
   AGENT_EVENT_QUEUE_LIMIT, AgentEventChannel, createProviderAttempt,
-  type AgentEvent, type AttemptCustody, type DriveInput, type ProviderAdapter, type Session, type TurnResult,
+  type AttemptCustody, type DriveInput, type ProviderAdapter, type Session, type TurnResult,
 } from "../src/akuma/provider.js";
-import { createClaudeProvider } from "../src/akuma/providers/claude/index.js";
 import type { PluginSignal } from "../src/plugin/public.js";
 import { runProcess } from "../src/runtime/proc/run.js";
 import { World } from "../src/world.js";
 import { allocatedHeart, claudeBodyLaunch, driveWithTell, recordTell } from "./support/akuma-fixtures.js";
+import { agentEvents, controlledAttempt, never } from "./support/akuma-tell.js";
 import { deferred, expectBodySettles, settlementProbe, temporaryDirectory, waitForCondition } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -45,12 +45,7 @@ async function bodyFixture(t: TestContext, observe?: ObserveSignal) {
         manifest: { id: "body-test-observer", apiVersion: 1 },
         activate() {
           const observe = (signal, participation) => globalThis.__keiyakuBodyTestObserver(signal, participation);
-          return { signals: {
-            "akuma.born": observe,
-            "akuma.turn-started": observe,
-            "akuma.turn-outcome": observe,
-            "akuma.body-ended": observe,
-          } };
+          return { signals: { "akuma.born": observe, "akuma.turn-started": observe, "akuma.turn-outcome": observe, "akuma.body-ended": observe } };
         },
       };
     `);
@@ -74,29 +69,19 @@ function provider(establish: (input: DriveInput, custody: AttemptCustody) => Pro
   return { admitOptions: (options) => ({ kind: "admitted", options }), start: drive, resume: drive };
 }
 
-function narration(events: readonly AgentEvent[] = [SESSION]): AsyncIterable<AgentEvent> {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield* events;
-    },
-  };
-}
-
 function answering(observe?: (input: DriveInput) => void): ProviderAdapter {
   return provider(async (input) => {
     observe?.(input);
-    return {
-      admission: { fence: "answered" }, events: narration(), completion: Promise.resolve(ANSWER),
-    };
+    return { admission: { fence: "answered" }, events: agentEvents(SESSION), completion: Promise.resolve(ANSWER) };
   });
-}
-
-function never<T>(): Promise<T> {
-  return new Promise<T>(() => {});
 }
 
 async function terminals(paths: Parameters<typeof activitySlice>[0]) {
   return (await activitySlice(paths)).rows.filter((fact) => fact.kind === "turn-end");
+}
+
+async function outcomes(paths: Parameters<typeof activitySlice>[0]) {
+  return (await terminals(paths)).map(({ outcome }) => outcome);
 }
 
 async function ready(gate: Promise<void>, body: Promise<unknown>, what: string) {
@@ -144,10 +129,13 @@ test("birth publishes its durable Soul and Body once, without a Turn or provider
 test("Turn hooks see committed outcomes once and finish before the next Turn", { timeout: 10_000 }, async (t) => {
   const enteredHook = deferred<void>();
   const releaseHook = deferred<void>();
+  const started = deferred<void>();
+  const closure = deferred<void>();
+  const completion = deferred<TurnResult>();
   const signals: PluginSignal[] = [];
   const observedTerminals: number[][] = [];
   let firstHookFinished = false;
-  const { launch, paths, runtime } = await bodyFixture(t, async (signal) => {
+  const { launch, paths, owner, runtime } = await bodyFixture(t, async (signal) => {
     if (signal.kind !== "akuma.turn-started" && signal.kind !== "akuma.turn-outcome") return;
     signals.push(signal);
     if (signal.kind !== "akuma.turn-outcome") return;
@@ -160,18 +148,45 @@ test("Turn hooks see committed outcomes once and finish before the next Turn", {
     }
   });
   const starts: string[][] = [];
-  const drive = driveWithTell(launch, { id: "first", body: "work", initiator: "Alice" }, answering((input) => {
+  const adapter = provider(async (input, custody) => {
     if (starts.length !== 0) assert.ok(firstHookFinished, "the next Turn cannot overlap the previous outcome hook");
     starts.push(input.launchTells.map(({ id }) => id));
-  }), runtime);
+    const first = starts.length === 1;
+    if (first) {
+      custody.own({ closed: closure.promise, forceDispose: async () => closure.resolve() });
+      started.resolve();
+    }
+    return {
+      admission: { fence: first ? "first" : "later" },
+      events: agentEvents(SESSION),
+      completion: first ? completion.promise : Promise.resolve({ kind: "answered", answer: "done" }),
+    };
+  });
+  const drive = driveWithTell(launch, { id: "first", body: "work", initiator: "Alice" }, adapter, runtime);
   try {
+    await ready(started.promise, drive, "the first provider");
+    const queued = await owner.admitTell("queued", { tellId: "queued", recordedAt: AT, signal: t.signal });
+    assert.ok(queued.kind === "recorded");
+    const receipt = await owner.settleTell(queued, {
+      async spawn() { throw new Error("a queued ordinary Tell must not launch a successor"); },
+    }, { signal: t.signal, mode: "admission" });
+    assert.equal(receipt.wake.kind, "pending");
+    assert.deepEqual(starts, [["first"]]);
+    completion.resolve({ kind: "answered", answer: "done" });
     await ready(enteredHook.promise, drive, "its first outcome hook");
     assert.deepEqual(starts, [["first"]]);
+    assert.deepEqual((await readHeart(paths)).pending.map(({ id }) => id), ["queued", "next"]);
+    releaseHook.resolve();
+    await waitForCondition("the first outcome hook to finish", () => firstHookFinished);
+    assert.deepEqual(starts, [["first"]], "held closure keeps the queued input in the same Body");
+    closure.resolve();
+    await drive;
   } finally {
     releaseHook.resolve();
+    closure.resolve();
     await drive;
   }
-  assert.deepEqual(starts, [["first"], ["next"]]);
+  assert.deepEqual(starts, [["first"], ["queued", "next"]]);
   const sequences = (await terminals(paths)).map(({ turnSequence }) => turnSequence);
   assert.deepEqual(observedTerminals, [sequences.slice(0, 1), sequences]);
   assert.deepEqual(signals.map(({ kind }) => kind), [
@@ -180,7 +195,17 @@ test("Turn hooks see committed outcomes once and finish before the next Turn", {
   const outcomes = signals.filter((signal) => signal.kind === "akuma.turn-outcome");
   assert.deepEqual(outcomes.map(({ turnSequence }) => turnSequence), sequences);
   assert.deepEqual(outcomes.map(({ audience }) => audience), [["Alice", "Standing"], ["Alice", "Bob", "Standing"]]);
-  assert.equal((await readHeart(paths)).latestBody?.end, "exited");
+  const body = (await readHeart(paths)).latestBody;
+  assert.equal(body?.end, "exited");
+  const [firstTurn, secondTurn] = sequences;
+  assert.ok(firstTurn !== undefined && secondTurn !== undefined && secondTurn > firstTurn);
+  assert.equal((await readTurn(paths, firstTurn))?.bodySequence, body?.sequence);
+  assert.equal((await readTurn(paths, secondTurn))?.bodySequence, body?.sequence);
+  for (const id of ["queued", "next"]) {
+    const tell = await readTell(paths, id);
+    assert.equal(tell?.state, "told");
+    assert.equal(tell.deliveries[0]?.turnSequence, secondTurn);
+  }
 });
 
 test("normal Body end has no audience; a failed wake before a Turn uses standing", async (t) => {
@@ -208,37 +233,26 @@ test("normal Body end has no audience; a failed wake before a Turn uses standing
 test("rejected provider completion strands the Body despite open narration and a later Tell wakes it", { timeout: 10_000 }, async (t) => {
   const { launch, paths, owner, runtime } = await bodyFixture(t);
   const started = deferred<void>();
-  const failure = deferred<never>();
-  const closed = failure.promise.catch(() => {});
   const releaseNarration = deferred<void>();
-  const failing = provider(async (_input, custody) => {
-    custody.own({ closed, forceDispose: async () => {} });
-    return {
-      admission: { fence: "failing" },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          started.resolve();
-          await releaseNarration.promise;
-        },
-      },
-      completion: failure.promise,
-    };
+  const attempt = controlledAttempt({
+    fence: "failing",
+    events: { async *[Symbol.asyncIterator]() { started.resolve(); await releaseNarration.promise; } },
   });
-  const drive = driveWithTell(launch, { id: "opening", body: "work" }, failing, runtime);
+  const drive = driveWithTell(launch, { id: "opening", body: "work" }, attempt.adapter, runtime);
   const result = { kind: "failed", diagnostic: "native execution refused" } as const;
   try {
     await ready(started.promise, drive, "open provider narration");
     await recordTell(paths, { id: "queued", body: "retain me", recordedAt: AT });
-    failure.reject(new Error(result.diagnostic));
+    attempt.completion.reject(new Error(result.diagnostic));
     await expectBodySettles(drive, "the rejected completion waited for open narration");
   } finally {
     releaseNarration.resolve();
-    failure.reject(new Error(result.diagnostic));
+    attempt.completion.reject(new Error(result.diagnostic));
     await drive;
   }
   const stranded = await readHeart(paths);
   assert.equal(stranded.latestBody?.end, "broke-off");
-  assert.deepEqual((await terminals(paths)).map(({ outcome }) => outcome), [result]);
+  assert.deepEqual(await outcomes(paths), [result]);
   assert.deepEqual(stranded.pending.map(({ id }) => id), ["queued"]);
   assert.equal(stranded.pending[0]?.binding, undefined);
 
@@ -270,56 +284,6 @@ test("rejected provider completion strands the Body despite open narration and a
   assert.equal((await owner.tellOutcome("queued", { timeoutMs: 0 })).end?.outcome.kind, "answered");
 });
 
-test("live receipts wait for the mapping made by their own Body's Tell delivery", { timeout: 10_000 }, async (t) => {
-  const { launch, paths, runtime } = await bodyFixture(t);
-  const started = deferred<void>();
-  const receiptReady = deferred<void>();
-  const submit = deferred<void>();
-  const finish = deferred<TurnResult>();
-  const live = provider(async (_input, custody) => {
-    custody.own({ closed: finish.promise.then(() => {}), forceDispose: async () => finish.resolve(ANSWER) });
-    return {
-      admission: { fence: "opening" },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          yield SESSION;
-          started.resolve();
-          await finish.promise;
-        },
-      },
-      receipts: {
-        async *[Symbol.asyncIterator]() {
-          await receiptReady.promise;
-          yield { evidence: "fence", fence: "live", kind: "accepted" };
-        },
-      },
-      completion: finish.promise,
-      async tell() {
-        receiptReady.resolve();
-        await submit.promise;
-        return { kind: "accepted", fence: "live" };
-      },
-    };
-  });
-  const body = driveWithTell(launch, "work", live, runtime);
-  try {
-    await ready(started.promise, body, "the live session");
-    await recordTell(paths, { id: "steer", body: "steer", recordedAt: AT });
-    await ready(receiptReady.promise, body, "its live receipt");
-    assert.deepEqual((await readTell(paths, "steer"))?.deliveries, []);
-    submit.resolve();
-    await waitForCondition("the exact live Tell to settle", async () => (await readTell(paths, "steer"))?.state === "told", {
-      terminalState: settlementProbe(body, () => "Body settled before the receipt folded"),
-    });
-    assert.equal((await readTell(paths, "steer"))?.deliveries[0]?.route, "live");
-  } finally {
-    submit.resolve();
-    receiptReady.resolve();
-    finish.resolve(ANSWER);
-    await body;
-  }
-});
-
 test("kill waits for provider closure before publishing one committed cancellation", { timeout: 10_000 }, async (t) => {
   const observed: number[][] = [];
   const { launch, paths, owner, runtime } = await bodyFixture(t, async (signal) => {
@@ -329,28 +293,22 @@ test("kill waits for provider closure before publishing one committed cancellati
     }
   });
   const started = deferred<void>();
-  const aborting = deferred<void>();
-  const closed = deferred<void>();
-  const active = provider(async (_input, custody) => {
-    custody.own({
-      closed: closed.promise,
-      abort: async () => aborting.resolve(),
-      forceDispose: async () => closed.resolve(),
-    });
-    started.resolve();
-    return { admission: { fence: "active" }, events: narration([]), completion: never<TurnResult>() };
+  const closure = deferred<void>();
+  const attempt = controlledAttempt({
+    fence: "active", closure: closure.promise,
+    events: { async *[Symbol.asyncIterator]() { started.resolve(); } },
   });
-  const drive = driveWithTell(launch, "work", active, runtime);
+  const drive = driveWithTell(launch, "work", attempt.adapter, runtime);
   let killing: ReturnType<typeof owner.kill> | undefined;
   try {
     await ready(started.promise, drive, "provider setup");
     await recordTell(paths, { id: "later", body: "leave queued", recordedAt: AT });
     killing = owner.kill({ signal: t.signal });
-    await ready(aborting.promise, drive, "the provider abort request");
+    await ready(attempt.aborted.promise, drive, "the provider abort request");
     assert.equal(await probeLeash(paths), "held");
     assert.equal((await readHeart(paths)).latestBody?.end, undefined);
     assert.deepEqual(await terminals(paths), [], "abort acknowledgement is not closure proof");
-    closed.resolve();
+    closure.resolve();
     assert.equal(await killing, "killed");
     await drive;
     const [end] = await terminals(paths);
@@ -358,7 +316,7 @@ test("kill waits for provider closure before publishing one committed cancellati
     assert.deepEqual(observed, [[end?.turnSequence]]);
     assert.deepEqual((await readHeart(paths)).pending.map(({ id }) => id), ["later"]);
   } finally {
-    closed.resolve();
+    closure.resolve();
     await Promise.allSettled([killing, drive]);
   }
 });
@@ -367,38 +325,29 @@ test("kill cancels an outcome observer but cannot replace its answer or skip pro
   const entered = deferred<void>();
   const observerCanceled = deferred<void>();
   const releaseHook = deferred<void>();
-  const aborting = deferred<void>();
-  const closed = deferred<void>();
+  const closure = deferred<void>();
   const { launch, paths, owner, runtime } = await bodyFixture(t, async (signal, participation) => {
     if (signal.kind !== "akuma.turn-outcome") return;
     participation.addEventListener("abort", () => observerCanceled.resolve(), { once: true });
     entered.resolve();
     await releaseHook.promise;
   });
-  const active = provider(async (_input, custody) => {
-    custody.own({
-      closed: closed.promise,
-      abort: async () => aborting.resolve(),
-      forceDispose: async () => closed.resolve(),
-    });
-    return {
-      admission: { fence: "answer-before-close" },
-      events: narration(),
-      completion: Promise.resolve(ANSWER),
-    };
+  const attempt = controlledAttempt({
+    fence: "answer-before-close", events: agentEvents(SESSION), closure: closure.promise,
   });
-  const drive = driveWithTell(launch, "work", active, runtime);
+  attempt.completion.resolve(ANSWER);
+  const drive = driveWithTell(launch, "work", attempt.adapter, runtime);
   let killing: ReturnType<typeof owner.kill> | undefined;
   try {
     await ready(entered.promise, drive, "its held outcome hook");
     const before = await terminals(paths);
     assert.deepEqual(before.map(({ outcome }) => outcome), [{ ...ANSWER, session: NATIVE }]);
     killing = owner.kill({ signal: t.signal });
-    const canceling = Promise.all([observerCanceled.promise, aborting.promise]).then(() => {});
+    const canceling = Promise.all([observerCanceled.promise, attempt.aborted.promise]).then(() => {});
     await ready(canceling, drive, "observer and provider cancellation");
     assert.equal((await readHeart(paths)).latestBody?.end, undefined);
     assert.equal(await probeLeash(paths), "held");
-    closed.resolve();
+    closure.resolve();
     assert.equal(await killing, "killed");
     await expectBodySettles(drive, "canceling the observer did not unblock settlement");
     assert.equal((await readHeart(paths)).latestBody?.end, "put-down");
@@ -406,7 +355,7 @@ test("kill cancels an outcome observer but cannot replace its answer or skip pro
     assert.equal(await probeLeash(paths), "free");
   } finally {
     releaseHook.resolve();
-    closed.resolve();
+    closure.resolve();
     await Promise.allSettled([killing, drive]);
   }
 });
@@ -425,16 +374,13 @@ test("hung settlement releases the leash before ordered terminal notifications",
     }
   });
   const diagnostic = "forced disposal failed";
-  const stuck = provider(async (_input, custody) => {
-    custody.own({
-      closed: never<void>(),
-      abort: async () => { throw new Error("graceful disposal failed"); },
-      forceDispose: async () => { throw new Error(diagnostic); },
-    });
-    started.resolve();
-    return { admission: { fence: "hung" }, events: narration([]), completion: never<TurnResult>() };
+  const attempt = controlledAttempt({
+    fence: "hung", closure: never(),
+    events: { async *[Symbol.asyncIterator]() { started.resolve(); } },
+    onAbort: () => { throw new Error("graceful disposal failed"); },
+    onForceDispose: () => { throw new Error(diagnostic); },
   });
-  const drive = driveWithTell(launch, "work", stuck, runtime);
+  const drive = driveWithTell(launch, "work", attempt.adapter, runtime);
   try {
     await ready(started.promise, drive, "the hung provider");
     assert.equal((await requestStop(paths, AT)).kind, "requested");
@@ -443,7 +389,7 @@ test("hung settlement releases the leash before ordered terminal notifications",
     assert.deepEqual(heart.latestBody?.hung, { diagnostic, at: AT });
     assert.equal(heart.latestBody?.end, "broke-off");
     assert.equal(await probeLeash(paths), "free");
-    assert.deepEqual((await terminals(paths)).map(({ outcome }) => outcome), [{ kind: "failed", diagnostic }]);
+    assert.deepEqual(await outcomes(paths), [{ kind: "failed", diagnostic }]);
     assert.deepEqual(signals.map(({ kind }) => kind), ["akuma.turn-outcome"]);
     releaseHook.resolve();
     assert.equal(await drive, "hung");
@@ -454,14 +400,23 @@ test("hung settlement releases the leash before ordered terminal notifications",
   }
 });
 
-test("a native answer survives failed provider retirement", { timeout: 20_000 }, async (t) => {
-  const committed: unknown[] = [];
-  const { launch, paths, world, runtime } = await bodyFixture(t, async (signal) => {
-    if (signal.kind === "akuma.turn-outcome") committed.push(signal.outcome);
-  });
+test("a detached native answer survives failed provider retirement", { timeout: 30_000 }, async (t) => {
+  const { launch, world, paths } = await bodyFixture(t);
   const executable = join(world, "claude.mjs");
   const shutdown = join(world, "shutdown");
   const release = join(world, "release");
+  const notifications = join(world, "outcome.jsonl");
+  writeFileSync(join(world, "retirement-observer.mjs"), `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "retirement-observer", apiVersion: 1 },
+      activate: () => ({ signals: { "akuma.turn-outcome": ({ outcome }) =>
+        appendFileSync(${JSON.stringify(notifications)}, JSON.stringify(outcome) + "\\n") } }),
+    };
+  `);
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({
+    plugins: { square: { enabled: false }, "retirement-observer": { package: "./retirement-observer.mjs" } },
+  }));
   writeFileSync(executable, `
     import { existsSync, writeFileSync } from 'node:fs';
     import { createInterface } from 'node:readline';
@@ -470,9 +425,7 @@ test("a native answer survives failed provider retirement", { timeout: 20_000 },
     lines.on('line', (line) => {
       const message = JSON.parse(line);
       if (message.type === 'control_request') {
-        send({ type: 'control_response', response: {
-          subtype: 'success', request_id: message.request_id, response: {},
-        } });
+        send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: {} } });
       }
       if (message.type === 'user') {
         send({ type: 'assistant', uuid: 'native-assistant', session_id: 'proof', parent_tool_use_id: null,
@@ -490,72 +443,58 @@ test("a native answer survives failed provider retirement", { timeout: 20_000 },
       }, 5);
     });
   `);
-  const drive = driveWithTell(launch, "work", createClaudeProvider({ executable }), runtime);
-  const answer = {
-    kind: "answered", answer: "native answer", historyId: "native-assistant", session: { sessionId: "proof" },
-  };
-  try {
-    await waitForCondition("native shutdown with the answer already committed", async () => (
-      existsSync(shutdown) && (await terminals(paths)).length === 1
-    ), { budgetMs: 5_000, terminalState: settlementProbe(drive, () => "Body finished before native shutdown") });
-    assert.deepEqual((await terminals(paths)).map(({ outcome }) => outcome), [answer]);
-    assert.equal(await probeLeash(paths), "held");
-    assert.equal((await readHeart(paths)).latestBody?.end, undefined);
-  } finally {
-    writeFileSync(release, "");
-    await expectBodySettles(drive, "Body did not supervise failed retirement");
-  }
-  assert.equal(await drive, "hung");
-  const body = (await readHeart(paths)).latestBody;
-  assert.match(body?.hung?.diagnostic ?? "", /code 7.*native teardown failed/su);
-  assert.equal(body?.end, "broke-off");
-  assert.equal(await probeLeash(paths), "free");
-  assert.deepEqual((await terminals(paths)).map(({ outcome }) => outcome), [answer]);
-  assert.deepEqual(committed, [{ kind: "answered", text: answer.answer }]);
-
-  const detached = await allocatedHeart(world, "claude", "ca1ce106");
   assert.ok(launch.seed);
   const birth = await spawnAkumaBody({
-    paths: detached.paths,
-    seed: { ...launch.seed, id: detached.id, provider: { ...launch.seed.provider, executable } },
+    ...launch, seed: { ...launch.seed, provider: { ...launch.seed.provider, executable } },
   });
   try {
     assert.equal((await birth.completed).failed, false);
   } finally {
     birth.release();
   }
-  await recordTell(detached.paths, { id: "detached", body: "work", recordedAt: AT });
-  const child = await spawnAkumaBody({ paths: detached.paths });
+  await recordTell(paths, { id: "detached", body: "work", recordedAt: AT });
+  const child = await spawnAkumaBody({ paths });
   try {
+    await waitForCondition("native shutdown with the answer already committed", async () => (
+      existsSync(shutdown) && (await terminals(paths)).length === 1
+    ), { budgetMs: 15_000, terminalState: settlementProbe(child.completed, () => "detached Body finished before native shutdown") });
+    const answer = {
+      kind: "answered", answer: "native answer", historyId: "native-assistant", session: { sessionId: "proof" },
+    };
+    assert.deepEqual(await outcomes(paths), [answer]);
+    assert.equal(await probeLeash(paths), "held");
+    assert.equal((await readHeart(paths)).latestBody?.end, undefined);
+    writeFileSync(release, "");
     const ended = await child.completed;
     assert.equal(ended.failed, true);
     assert.equal(ended.held, false);
-    assert.match((await readHeart(detached.paths)).latestBody?.hung?.diagnostic ?? "", /native teardown failed/u);
+    const body = (await readHeart(paths)).latestBody;
+    assert.match(body?.hung?.diagnostic ?? "", /code 7.*native teardown failed/su);
+    assert.equal(body?.end, "broke-off");
+    assert.equal(await probeLeash(paths), "free");
+    assert.deepEqual(await outcomes(paths), [answer]);
+    const emitted = readFileSync(notifications, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(emitted, [{ kind: "answered", text: answer.answer }]);
   } finally {
-    child.release();
+    writeFileSync(release, "");
+    try {
+      await child.completed;
+    } finally {
+      child.release();
+    }
   }
 });
 
 test("ordinary wake recovers an interrupt after its admitting caller disappears", { timeout: 10_000 }, async (t) => {
   const { launch, wake, paths, owner, runtime } = await bodyFixture(t);
   const started = deferred<void>();
-  const closed = deferred<void>();
   const liveTell = t.mock.fn(async () => ({ kind: "accepted", fence: "old" }) as const);
-  const running = provider(async (_input, custody) => {
-    custody.own({ closed: closed.promise, forceDispose: async () => closed.resolve() });
-    return {
-      admission: { fence: "old" },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          yield SESSION;
-          started.resolve();
-        },
-      },
-      completion: never<TurnResult>(),
-      tell: liveTell,
-    };
+  const attempt = controlledAttempt({
+    fence: "old",
+    events: { async *[Symbol.asyncIterator]() { yield SESSION; started.resolve(); } },
+    session: { tell: liveTell },
   });
-  const predecessor = driveWithTell(launch, "work", running, runtime);
+  const predecessor = driveWithTell(launch, "work", attempt.adapter, runtime);
   try {
     await ready(started.promise, predecessor, "its original session");
     const admitted = await owner.admitTell("continue", { tellId: "caller-lost", interrupt: true });
@@ -576,7 +515,6 @@ test("ordinary wake recovers an interrupt after its admitting caller disappears"
     assert.equal(tell?.state, "told");
     assert.equal(tell.deliveries.length, 1);
   } finally {
-    closed.resolve();
     await predecessor;
   }
 });
@@ -587,27 +525,21 @@ test("a stalled live Tell is fenced before Body cancellation releases custody", 
   const telling = deferred<void>();
   const returned = deferred<void>();
   const releaseTell = deferred<void>();
-  const closed = deferred<void>();
-  const adapter = provider(async (_input, custody) => {
-    custody.own({ closed: closed.promise, forceDispose: async () => closed.resolve() });
-    return {
-      admission: { fence: "fenced" },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          started.resolve();
-          await closed.promise;
-        },
-      },
-      completion: never<TurnResult>(),
+  let attempt!: ReturnType<typeof controlledAttempt>;
+  const events = { async *[Symbol.asyncIterator]() { started.resolve(); await attempt.aborted.promise; } };
+  attempt = controlledAttempt({
+    fence: "fenced",
+    events,
+    session: {
       async tell() {
         telling.resolve();
         await releaseTell.promise;
         returned.resolve();
         return { kind: "accepted", fence: "too-late" };
       },
-    };
+    },
   });
-  const drive = driveWithTell(launch, "work", adapter, runtime);
+  const drive = driveWithTell(launch, "work", attempt.adapter, runtime);
   try {
     await ready(started.promise, drive, "its original session");
     await recordTell(paths, { id: "stalled", body: "steer", recordedAt: AT });

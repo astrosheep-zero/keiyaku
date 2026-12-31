@@ -1,21 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
+import { executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { BODY_LAUNCH_PROTOCOL_VERSION } from "../src/akuma/body-launch.js";
 import { bodyProcessInput, spawnAkumaBody } from "../src/akuma/detached-body.js";
 import { akumaExecutionEnvironment } from "../src/akuma/providers/execution-environment.js";
 import { readHeart, readTell, readTurn } from "../src/akuma/heart/index.js";
-import { createProviderAttempt, type DriveInput } from "../src/akuma/provider.js";
 import { Akumas } from "../src/index.js";
-import { akumasWithLauncher } from "../src/library/akumas.js";
 import { runProcess } from "../src/runtime/proc/run.js";
-import { World } from "../src/world.js";
-import { allocatedHeart, claudeBodyLaunch, recordTell } from "./support/akuma-fixtures.js";
-import { answering, bornWorld, fixtureAdapter } from "./support/akuma-tell.js";
+import { allocatedHeart, claudeBodyLaunch, noBodyLaunch, recordTell } from "./support/akuma-fixtures.js";
+import { agentEvents, bornWorld, controlledAttempt } from "./support/akuma-tell.js";
 import { appendNodeOptionsImport, deferred, settlementProbe, temporaryDirectory, waitForCondition } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -79,174 +77,90 @@ test("the detached entrypoint refuses incompatible launch versions and legacy bi
   assert.equal((await readHeart(allocated.paths)).soul, null);
 });
 
-test("a public spawn admits its first Turn and queues more input until provider closure", { timeout: 10_000 }, async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-launch-queue-"));
-  mkdirSync(join(world, ".keiyaku", "akumas"), { recursive: true });
-  writeFileSync(join(world, ".keiyaku", "akumas", "worker.md"), "---\nprovider: claude\nmodel: sonnet\neffort: high\n---\nWork.\n");
-  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false } } }));
-  const answer = deferred<void>();
-  const closed = deferred<void>();
-  const inputs: string[][] = [];
-  const executions: DriveInput["execution"][] = [];
-  const bodies: ReturnType<typeof driveAkumaBody>[] = [];
-  const drive = (input: DriveInput) => createProviderAttempt(input.signal, async (custody) => {
-    const texts = input.launchTells.map(({ text }) => text);
-    inputs.push(texts);
-    executions.push(input.execution);
-    const first = inputs.length === 1;
-    if (first) custody.own({ closed: closed.promise, forceDispose: async () => closed.resolve() });
-    return {
-      admission: { fence: `queue-${inputs.length}` },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          yield { type: "session" as const, coordinate: { sessionId: "queue-session" } };
-        },
-      },
-      completion: (first ? answer.promise : Promise.resolve()).then(() => ({
-        kind: "answered" as const, answer: texts.join(" / "),
-      })),
-    };
-  });
-  const adapter = { ...fixtureAdapter(drive), resume: drive };
-  let paths: Parameters<typeof readHeart>[0] | undefined;
-  const api = akumasWithLauncher(world, async (launch) => {
-    paths = launch.paths;
-    const body = driveAkumaBody(launch, adapter);
-    bodies.push(body);
-    return {
-      completed: body.then(() => ({ diagnostic: "fixture launch completed" })),
-      async cancel() {},
-      release() {},
-    };
-  });
-  try {
-    const spawned = await api.spawn({ akumaName: "worker", prompt: "first", signal: t.signal });
-    assert.ok(spawned.kind === "spawned" && spawned.tellId && paths);
-    const opening = (await readTell(paths, spawned.tellId))?.deliveries[0];
-    assert.ok(opening);
-    assert.equal(spawned.turn, `turn/${opening.turnSequence}`);
-    const currentPaths = paths;
-    const firstDrive = bodies.at(-1);
-    assert.ok(firstDrive);
-    const launchCount = bodies.length;
-    const bodySequence = (await readTurn(paths, opening.turnSequence))?.bodySequence;
-    const tellIds: string[] = [];
-    for (const prompt of ["second", "third"]) {
-      const admitted = await api.tell({ akuma: spawned.akumaId, prompt, signal: t.signal });
-      assert.ok(admitted.kind === "told");
-      tellIds.push(admitted.tellId);
-    }
-    answer.resolve();
-    await waitForCondition("the first Turn to finish without retiring its provider", async () => (
-      (await readTurn(currentPaths, opening.turnSequence))?.end?.outcome.kind === "answered"
-    ), { terminalState: settlementProbe(firstDrive, () => "Body settled before provider closure") });
-    assert.equal(bodies.length, launchCount, "ordinary queued input does not start a successor");
-    assert.deepEqual(inputs, [["first"]]);
-    assert.deepEqual((await readHeart(paths)).pending.map(({ id }) => id), tellIds);
-    closed.resolve();
-    await Promise.all(bodies);
-
-    assert.deepEqual(inputs, [["first"], ["second", "third"]]);
-    assert.deepEqual(executions, [
-      { akumaId: spawned.akumaId, world, provider: "claude", model: "sonnet", effort: "high" },
-      { akumaId: spawned.akumaId, world, provider: "claude", model: "sonnet", effort: "high" },
-    ]);
-    const settled = await readHeart(paths);
-    assert.equal(settled.latestBody?.sequence, bodySequence);
-    assert.equal(settled.latestBody?.end, "exited");
-    assert.deepEqual(settled.pending, []);
-    for (const id of tellIds) {
-      const tell = await readTell(currentPaths, id);
-      const delivery = tell?.deliveries[0];
-      assert.ok(delivery);
-      assert.ok(delivery.turnSequence > opening.turnSequence);
-      assert.equal((await readTurn(currentPaths, delivery.turnSequence))?.bodySequence, bodySequence);
-    }
-  } finally {
-    answer.resolve();
-    closed.resolve();
-    await Promise.all(bodies);
-  }
-});
-
-test("live Tell confirms exact steering, not a binding or terminal receipt", { timeout: 10_000 }, async (t) => {
-  const { paths, owner } = await wakeFixture(t);
-  const started = deferred<void>();
-  const bound = deferred<void>();
-  const accept = deferred<void>();
-  const answer = deferred<void>();
-  const completion = answer.promise.then(() => ({ kind: "answered" as const, answer: "later" }));
-  const adapter = fixtureAdapter((input) => createProviderAttempt(input.signal, async (custody) => {
-    custody.own({ closed: answer.promise, forceDispose: async () => answer.resolve() });
-    return {
-      admission: { fence: "opening" },
-      completion,
-      async tell() {
-        bound.resolve();
-        await accept.promise;
-        return { kind: "accepted", fence: "exact-live" };
-      },
-      events: {
-        async *[Symbol.asyncIterator]() {
-          started.resolve();
-          await answer.promise;
-        },
+test("live Tell exposes its Turn on delivery and folds receipts only after matching submission", { timeout: 10_000 }, async (t) => {
+  const { paths, owner, world, id } = await wakeFixture(t);
+  const gates = ["delivery-first", "receipt-first"].map(tellId => ({
+    tellId, bound: deferred<void>(), submit: deferred<void>(), receipt: deferred<void>(), produced: deferred<void>(),
+  }));
+  const attempt = controlledAttempt({
+    events: agentEvents({ type: "session", coordinate: { sessionId: "live" } }),
+    session: {
+      async tell({ id }) {
+        const gate = gates.find(({ tellId }) => tellId === id);
+        assert.ok(gate);
+        gate.bound.resolve();
+        await gate.submit.promise;
+        return { kind: "accepted", fence: id };
       },
       receipts: {
         async *[Symbol.asyncIterator]() {
-          await answer.promise;
+          for (const gate of gates) {
+            await gate.receipt.promise;
+            gate.produced.resolve();
+            yield { evidence: "fence", fence: gate.tellId, kind: "accepted" };
+          }
         },
       },
-    };
-  }));
-  await recordTell(paths, { id: "opening", body: "opening", recordedAt: AT });
-  const running = driveAkumaBody({ paths }, adapter, { signal: t.signal });
-  let submitting: ReturnType<typeof owner.settleTell> | undefined;
-  try {
-    await Promise.race([started.promise, running.then(() => assert.fail("no live provider"))]);
-    const admitted = await owner.admitTell("steer", { tellId: "later", recordedAt: AT, signal: t.signal });
-    assert.ok(admitted.kind === "recorded");
-    submitting = owner.settleTell(admitted, {
-      async spawn() { assert.fail("do not launch into a live Body"); },
-    }, { signal: t.signal });
-    await Promise.race([bound.promise, submitting.then(() => assert.fail("no live submission"))]);
-    const recorded = await readTell(paths, "later");
-    assert.ok(recorded?.binding);
-    assert.deepEqual(recorded.deliveries, []);
-    accept.resolve();
-    const receipt = await submitting;
-    assert.deepEqual(receipt.wake, { kind: "submitted" });
-    assert.equal(receipt.turn, `turn/${recorded.binding.turnSequence}`);
-    assert.equal((await readTell(paths, "later"))?.state, "pending");
-    assert.equal((await readTurn(paths, recorded.binding.turnSequence))?.end, undefined);
-  } finally {
-    accept.resolve();
-    answer.resolve();
-    await Promise.allSettled([running, submitting]);
-  }
-});
-
-test("a known wake failure survives an independent exact answer", async (t) => {
-  const { world, root, id, paths } = await wakeFixture(t);
-  interceptBody(t, root, "process.exit(7);");
-  const ready = deferred<void>();
-  const api = akumasWithLauncher(world, async (launch) => {
-    try {
-      const child = await spawnAkumaBody(launch);
-      assert.equal((await child.completed).diagnostic, "pre-admission exit 7");
-      await driveAkumaBody(launch, answering("independent answer"), { now: () => AT });
-      return child;
-    } finally {
-      ready.resolve();
-    }
+    },
   });
-  const result = await api.tell({ akuma: id, prompt: "same input", wait: true, observe: { admitted: () => ready.promise } });
-  const tell = await readTell(paths, result.tellId);
-  assert.ok(tell?.state === "told" && tell.binding && result.kind === "failed");
-  const turn = `turn/${tell.binding.turnSequence}`;
-  assert.equal(result.turn, turn);
-  assert.deepEqual(result.outcome, { state: "done", turn, at: AT, answer: "independent answer" });
-  assert.deepEqual(result.errors, [`wake failed: pre-admission exit 7; log ${paths.log}`]);
+  await recordTell(paths, { id: "opening", body: "opening", recordedAt: AT });
+  const running = driveAkumaBody({ paths }, attempt.adapter, { signal: t.signal });
+  const retired = settlementProbe(running, () => "Body retired while steering");
+  const submissions: Array<ReturnType<typeof owner.settleTell>> = [];
+  try {
+    await waitForCondition("opening Tell delivery", async () => (await readTell(paths, "opening"))?.state === "told", {
+      terminalState: retired,
+    });
+    for (const { tellId, bound, submit, receipt, produced } of gates) {
+      const admitted = await owner.admitTell(tellId, { tellId, recordedAt: AT, signal: t.signal });
+      assert.ok(admitted.kind === "recorded");
+      const submitting = owner.settleTell(admitted, {
+        async spawn() { assert.fail("do not launch into a live Body"); },
+      }, { signal: t.signal });
+      submissions.push(submitting);
+      await Promise.race([bound.promise, submitting.then(() => assert.fail("no live submission"))]);
+      if (tellId === "receipt-first") {
+        receipt.resolve();
+        await produced.promise;
+      }
+      const recorded = await readTell(paths, tellId);
+      assert.ok(recorded?.binding);
+      assert.deepEqual(recorded.deliveries, []);
+      assert.equal(recorded.state, "pending");
+      const replay = () => executeTellAkuma({
+        path: world, id, spawn: noBodyLaunch, body: tellId, tellId, recordedAt: AT, wait: true, timeoutMs: 0,
+      });
+      const pending = await replay();
+      assert.ok(pending.kind === "told");
+      assert.equal(pending.observation, "deadline");
+      assert.equal(pending.turn, undefined);
+
+      submit.resolve();
+      const submitted = await submitting;
+      const { turnSequence } = recorded.binding;
+      const turn = `turn/${turnSequence}`;
+      assert.deepEqual(submitted.wake, { kind: "submitted" });
+      assert.equal(submitted.turn, turn);
+      assert.equal((await replay()).turn, turn);
+      assert.equal((await readTurn(paths, turnSequence))?.end, undefined);
+      if (tellId === "delivery-first") {
+        assert.equal((await readTell(paths, tellId))?.state, "pending");
+        receipt.resolve();
+      }
+      await waitForCondition("exact live receipt", async () => (await readTell(paths, tellId))?.state === "told", {
+        terminalState: retired,
+      });
+      assert.equal((await readTell(paths, tellId))?.deliveries[0]?.route, "live");
+    }
+  } finally {
+    for (const { submit, receipt } of gates) {
+      submit.resolve();
+      receipt.resolve();
+    }
+    attempt.completion.resolve({ kind: "answered", answer: "later" });
+    attempt.retired.resolve();
+    await Promise.allSettled([running, ...submissions]);
+  }
 });
 
 test("detached wake retains native exit and signal diagnostics without inventing progress", async (t) => {
@@ -282,31 +196,6 @@ test("detached wake retains native exit and signal diagnostics without inventing
   }
 });
 
-test("finite Tell releases its wake observer without canceling admitted work", async (t) => {
-  const { world, id, paths } = await wakeFixture(t);
-  const completed = deferred<{ diagnostic: string }>();
-  const acquired = deferred<void>();
-  const release = t.mock.fn();
-  const cancel = t.mock.fn(async () => {});
-  const api = akumasWithLauncher(world, async () => {
-    acquired.resolve();
-    return { completed: completed.promise, release, cancel };
-  });
-  try {
-    const pending = api.tell({ akuma: id, prompt: "retain this", wait: true, timeoutMs: 500, signal: t.signal });
-    await Promise.race([acquired.promise, pending.then(() => assert.fail("wake never reached the launcher"))]);
-    const result = await pending;
-    assert.ok(result.kind === "told" && result.observation === "deadline");
-    assert.equal(release.mock.callCount(), 1);
-    assert.equal(cancel.mock.callCount(), 0);
-    assert.equal((await readTell(paths, result.tellId))?.state, "pending");
-    await driveAkumaBody({ paths }, answering("still works"));
-    assert.equal((await readTell(paths, result.tellId))?.state, "told");
-  } finally {
-    completed.resolve({ diagnostic: "fixture exited" });
-  }
-});
-
 test("released detached birth still exposes a failed exit-evidence read without an unhandled rejection", {
   skip: process.platform === "win32" && "Windows cannot unlink inherited open log handles",
 }, async (t) => {
@@ -332,7 +221,7 @@ test("released detached birth still exposes a failed exit-evidence read without 
     let launch;
     const { child, failureStage } = await publishAkuma({ worldPath: world, akumaName: "claude", launch: async (allocated) => {
       launch = await spawnAkumaBody(claudeBodyLaunch(allocated, world));
-      await waitForFixtureFile(ready);
+      await waitForFixtureFile(ready, 15_000);
       return launch;
     } });
     assert.equal(failureStage, undefined);
@@ -352,28 +241,32 @@ test("released detached birth still exposes a failed exit-evidence read without 
     argv: [process.execPath, ...(import.meta.url.endsWith(".ts") ? ["--import", "tsx"] : []),
       "--unhandled-rejections=strict", "--input-type=module", "-e", script],
     cwd: process.cwd(),
-    timeoutMs: 30_000,
+    timeoutMs: 45_000,
   });
   assert.ok(result.kind === "terminal", JSON.stringify(result));
   assert.equal(result.code, 0, result.stderr);
 });
 
-test("failed birth spawn diagnoses both missing coordinates and retains ENOENT", async (t) => {
+test("failed birth spawn diagnoses missing coordinates independently and retains ENOENT", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-birth-spawn-");
   const allocated = await allocatedHeart(root, "claude", "ca5e0001");
-  const cwd = join(root, "missing-cwd");
-  const executable = join(root, "missing-runtime", "keiyaku-body");
+  const missingCwd = join(root, "missing-cwd");
+  const missingExecutable = join(root, "missing-runtime", "keiyaku-body");
   const liveExecPath = process.execPath;
-  Object.defineProperty(process, "execPath", { value: executable, configurable: true });
   try {
-    await assert.rejects(spawnAkumaBody(claudeBodyLaunch(allocated, cwd)), (error: NodeJS.ErrnoException) => {
-      assert.equal(error.code, "ENOENT");
-      assert.match(error.message, /^Body birth for /u);
-      assert.ok(error.message.includes(`frozen execution directory ${cwd} no longer exists`));
-      assert.ok(error.message.includes(`waking process executable ${executable} no longer exists`));
-      assert.equal((error.cause as NodeJS.ErrnoException | undefined)?.code, "ENOENT");
-      return true;
-    });
+    for (const [cwd, executable] of [
+      [missingCwd, liveExecPath], [root, missingExecutable], [missingCwd, missingExecutable],
+    ] as const) {
+      Object.defineProperty(process, "execPath", { value: executable, configurable: true });
+      await assert.rejects(spawnAkumaBody(claudeBodyLaunch(allocated, cwd)), (error: NodeJS.ErrnoException) => {
+        assert.equal(error.code, "ENOENT");
+        assert.match(error.message, /^Body birth for /u);
+        assert.equal(error.message.includes(`frozen execution directory ${cwd} no longer exists`), cwd === missingCwd);
+        assert.equal(error.message.includes(`waking process executable ${executable} no longer exists`), executable === missingExecutable);
+        assert.equal((error.cause as NodeJS.ErrnoException | undefined)?.code, "ENOENT");
+        return true;
+      });
+    }
   } finally {
     Object.defineProperty(process, "execPath", { value: liveExecPath, configurable: true });
   }

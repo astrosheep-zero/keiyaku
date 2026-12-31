@@ -1,17 +1,79 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TestContext } from "node:test";
 import { akumaWithLauncher, type Akuma } from "../../src/akuma/akuma-instance.js";
 import type { BodyLauncher } from "../../src/akuma/body-launch.js";
 import { driveAkumaBody } from "../../src/akuma/body.js";
-import { HeldAkumaLeash, initializeHeart } from "../../src/akuma/heart/index.js";
 import { allocateAkumaDirectory } from "../../src/akuma/identity.js";
 import {
   createProviderAttempt,
+  type AgentEvent,
   type DriveInput,
   type ProviderAdapter,
+  type Session,
+  type TurnResult,
 } from "../../src/akuma/provider.js";
 import { World, type WorldRoot } from "../../src/world.js";
-import { noBodyLaunch } from "./akuma-fixtures.js";
+import { bornDirectAkuma, noBodyLaunch } from "./akuma-fixtures.js";
+import { deferred } from "./process.js";
+
+export function never<T>(): Promise<T> {
+  return new Promise<T>(() => {});
+}
+
+export function agentEvents(...events: readonly AgentEvent[]): AsyncIterable<AgentEvent> {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield* events;
+    },
+  };
+}
+
+/**
+ * One provider attempt whose custody closure, abort, and completion stay under
+ * the caller's control. Both Body and Turn-wait tests drive this same fixture.
+ */
+export function controlledAttempt(
+  options: Readonly<{
+    fence?: string;
+    events?: AsyncIterable<AgentEvent>;
+    closure?: Promise<void>;
+    onAbort?: () => void;
+    onForceDispose?: () => void;
+    session?: Pick<Partial<Session>, "receipts" | "tell">;
+  }> = {},
+) {
+  const completion = deferred<TurnResult>();
+  const aborted = deferred<void>();
+  const retired = deferred<void>();
+  const drive = (input: DriveInput) =>
+    createProviderAttempt(input.signal, async (custody) => {
+      custody.own({
+        closed: options.closure ?? retired.promise,
+        abort: async () => {
+          aborted.resolve();
+          options.onAbort?.();
+          retired.resolve();
+        },
+        forceDispose: async () => {
+          options.onForceDispose?.();
+          retired.resolve();
+        },
+      });
+      return {
+        admission: { fence: options.fence ?? "controlled" },
+        events: options.events ?? agentEvents(),
+        completion: completion.promise,
+        ...(options.session ?? {}),
+      };
+    });
+  return {
+    adapter: { ...fixtureAdapter(drive), resume: drive },
+    completion,
+    aborted,
+    retired,
+  };
+}
 
 export function answering(answer: string): ProviderAdapter {
   const drive = (input: DriveInput) =>
@@ -27,37 +89,41 @@ export function answering(answer: string): ProviderAdapter {
         completion: Promise.resolve({ kind: "answered" as const, answer, historyId: "tell-history" }),
       };
     });
-  return {
-    admitOptions(options) {
-      return { kind: "admitted", options };
-    },
-    start: drive,
-    resume: drive,
-  };
+  return { ...fixtureAdapter(drive), resume: drive };
 }
 
 export async function settleFixtureBodies(bodies: readonly Promise<unknown>[]): Promise<void> {
   await Promise.all(bodies.map((body) => body.catch(() => undefined)));
 }
 
-export function fixtureLauncher(
-  bodies: Promise<unknown>[],
-  fixtures: ReadonlyMap<string, Readonly<{ adapter: ProviderAdapter; now: string }>>,
-): BodyLauncher {
+type Fixture = Readonly<{ adapter: ProviderAdapter; now: string }>;
+
+export function fixtureLauncher(bodies: Promise<unknown>[], fixtures: ReadonlyMap<string, Fixture>): BodyLauncher {
   return async (launch) => {
     const fixture = fixtures.get(launch.paths.directory);
     if (fixture === undefined) throw new Error(`missing fixture adapter for ${launch.paths.directory}`);
-    // This test host queues behind short observation custody instead of refusing a busy seat.
-    const body = driveAkumaBody({ ...launch, refuseIfHeld: false }, fixture.adapter, { now: () => fixture.now });
-    bodies.push(body);
-    return {
-      completed: body.then(
-        (result) => ({ diagnostic: "fixture Body completed", held: result === "held" }),
-        (error: unknown) => ({ diagnostic: error instanceof Error ? error.message : String(error) }),
-      ),
-      async cancel() {},
-      release() {},
-    };
+    return runFixtureBody(launch, fixture, bodies);
+  };
+}
+
+export function fixtureHost(t: TestContext, adapter: ProviderAdapter, now: string) {
+  const bodies: Promise<unknown>[] = [];
+  t.after(() => settleFixtureBodies(bodies));
+  const spawn: BodyLauncher = async (launch) => runFixtureBody(launch, { adapter, now }, bodies);
+  return { spawn, bodies };
+}
+
+function runFixtureBody(launch: Parameters<BodyLauncher>[0], fixture: Fixture, bodies: Promise<unknown>[]) {
+  // This test host queues behind short observation custody instead of refusing a busy seat.
+  const body = driveAkumaBody({ ...launch, refuseIfHeld: false }, fixture.adapter, { now: () => fixture.now });
+  bodies.push(body);
+  return {
+    completed: body.then(
+      (result) => ({ diagnostic: "fixture Body completed", held: result === "held" }),
+      (error: unknown) => ({ diagnostic: error instanceof Error ? error.message : String(error) }),
+    ),
+    async cancel() {},
+    release() {},
   };
 }
 
@@ -72,22 +138,11 @@ export async function bornWorld(root: string, suffix: string, spawn: BodyLaunche
     join(root, ".keiyaku", "settings.json"),
     JSON.stringify({ plugins: { square: { package: "@astrosheep/square/keiyaku", enabled: false } } }),
   );
-  const allocated = await allocateAkumaDirectory({ worldRoot: world, akumaName: "claude", draw: () => suffix });
-  await initializeHeart(allocated.paths);
-  const holder = (await HeldAkumaLeash.try(allocated.paths))!;
-  try {
-    await holder.birth(allocated.paths, {
-      id: allocated.id,
-      akumaName: "claude",
-      provider: { name: "claude", kind: "claude-agent-sdk" },
-      options: {},
-      cwd: world,
-      origin: { kind: "direct" },
-      createdAt: "2026-08-10T00:00:00.000Z",
-    });
-  } finally {
-    holder.release();
-  }
+  const { leash, soul: _soul, ...allocated } = await bornDirectAkuma({
+    root: world, akumaName: "claude", draw: suffix, createdAt: "2026-08-10T00:00:00.000Z",
+    provider: { name: "claude", kind: "claude-agent-sdk" },
+  });
+  leash.release();
   return { world, allocated, akuma: akumaWithLauncher(world, allocated.id, spawn) };
 }
 

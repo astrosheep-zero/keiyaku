@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { renameSync, unlinkSync } from "node:fs";
+import { existsSync, renameSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import {
-  appendActivity, beginTurn, createTimelineReader, HeartAbsentError, HeldAkumaLeash, insertActivityFact, insertTellFact,
+  activitySlice, appendActivity, beginTurn, createTimelineReader, HeartAbsentError, HeldAkumaLeash, insertActivityFact, insertTellFact,
   initializeHeart, readTurn, recordTellDeliveries,
 } from "../src/akuma/heart/index.js";
 import { createHeartReader, withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { timelineDataVersion } from "../src/akuma/heart/timeline.js";
+import type { AgentEvent } from "../src/akuma/provider.js";
+import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 import { Akumas, type AkumaStreamSnapshot } from "../src/index.js";
 import { runProcess } from "../src/runtime/proc/run.js";
 import { World } from "../src/world.js";
@@ -74,12 +76,30 @@ async function writeFromAnotherProcess(paths: StreamFixture["paths"]) {
   assert.equal(result.code, 0, result.stderr);
 }
 
-test("stream follows another process and observes delivery without moving the Tell cursor", BOUNDED, async (t) => {
-  await follow(t, async ({ paths, turn }, stream) => {
+test("stream reads only on pull, follows commits and lost custody, and keeps exact rows", BOUNDED, async (t) => {
+  await follow(t, async ({ paths, turn, holder, handle }, stream) => {
     const initial = await pull(stream, "the initial window");
     assert.deepEqual(initial.rows.map(({ kind }) => kind), ["turn"]);
     assert.equal(initial.highest, turn.sequence);
     assert.equal(initial.hasEarlier, false);
+
+    const prepare = DatabaseSync.prototype.prepare;
+    let reads = 0;
+    const probe = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+      if (sql === "PRAGMA data_version") reads++;
+      return prepare.call(this, sql);
+    });
+    try {
+      await recordTell(paths, { id: "while-suspended", body: "latest", recordedAt: AT });
+      await delay(300);
+      assert.equal(reads, 0);
+      const snapshot = await pull(stream, "the commit made while suspended");
+      const suspended = snapshot.rows.at(-1);
+      assert.ok(suspended?.kind === "tell");
+      assert.equal(suspended.tellId, "while-suspended");
+    } finally {
+      probe.mock.restore();
+    }
 
     const following = pull(stream, "the other process's Tell");
     await Promise.all([following, writeFromAnotherProcess(paths)]);
@@ -89,7 +109,6 @@ test("stream follows another process and observes delivery without moving the Te
     assert.equal(tell.tellId, "other-process");
     assert.equal(tell.state, "pending");
     assert.ok(pending.highest !== null && pending.highest > turn.sequence);
-
     await recordTellDeliveries(paths, [{
       tellId: tell.tellId, turnSequence: turn.sequence, fence: "delivery", route: "launch", deliveredAt: AT,
     }]);
@@ -100,26 +119,54 @@ test("stream follows another process and observes delivery without moving the Te
     assert.equal(told.sequence, tell.sequence);
     assert.equal(delivered.highest, pending.highest);
     assert.equal(delivered.rows.length, pending.rows.length);
-  });
-});
 
-test("a bounded window keeps its extent and sees custody loss outside its rows", BOUNDED, async (t) => {
-  await follow(t, async ({ paths, turn, holder, handle }, stream) => {
+    const edit = {
+      type: "tool", id: "edit-1", name: "edit", phase: "completed",
+      call: { kind: "fileChange", changes: [{ op: "update", path: "src/edit.ts", patch: "@@ -1 +1 @@\n-old\n+new" }] },
+      result: { status: "ok", output: "edited src/edit.ts" },
+    } as const;
+    const started = await appendActivity(paths, {
+      turnSequence: turn.sequence, event: { ...edit, phase: "started", result: undefined }, at: AT,
+    });
+    const active = (await pull(stream, "the started tool")).rows.at(-1);
+    assert.ok(active?.kind === "tool");
+    assert.equal(active.sequence, started);
+    assert.equal(active.phase, "started");
+    assert.equal(active.result, undefined);
+
+    const events = [edit, {
+      type: "tool", phase: "completed", id: "read-1", name: "read",
+      call: { kind: "read", path: "src/read.ts" }, result: { status: "ok" },
+    }, {
+      type: "tool", phase: "completed", id: "write-1", name: "write",
+      call: { kind: "fileChange", changes: [{ op: "add", path: "src/write.ts", content: "written file body" }] },
+      result: { status: "ok" },
+    }] satisfies readonly AgentEvent[];
+    const sequences = [started];
+    for (const event of events) sequences.push(await appendActivity(paths, { turnSequence: turn.sequence, event, at: AT }));
+    const latest = await pull(stream, "the completed tools");
+    const tools = latest.rows.filter((row) => row.kind === "tool");
+    assert.deepEqual(tools.map(({ sequence, phase, toolId }) => [sequence, phase, toolId]), [
+      [started, "started", edit.id], ...events.map(({ id }, index) => [sequences[index + 1], "completed", id]),
+    ]);
+    assert.deepEqual(tools.slice(1).map(({ call, result }) => ({ call, result })), events.map(({ call, result }) => ({ call, result })));
+    const retained = (await activitySlice(paths)).rows.filter((row) => row.kind === "activity");
+    assert.deepEqual(retained.slice(1).map(({ event }) => event), events);
+    assert.equal(compactTimelineItem(tools[3]!).text, "write src/write.ts");
+
     await withHeartTransaction(paths, (db) => {
       for (let index = 0; index < 510; index++) {
-        insertActivityFact(db, {
-          turnSequence: turn.sequence, event: { type: "assistant", text: `row ${index}` }, at: AT,
-        });
+        insertActivityFact(db, { turnSequence: turn.sequence, event: { type: "assistant", text: `row ${index}` }, at: AT });
       }
     });
     const window = await pull(stream, "the bounded window");
     assert.equal(window.rows.length, 500);
-    assert.equal(window.omitted, 11);
+    assert.equal(window.omitted, latest.rows.length + 10);
     assert.equal(window.hasEarlier, true);
     assert.equal(window.hasLater, false);
     assert.equal(window.historyLost, false);
     assert.equal(window.lowestRetained, turn.sequence);
-    assert.equal(window.highest, turn.sequence + 510);
+    assert.equal(window.highest, sequences.at(-1)! + 510);
 
     holder.release();
     const lost = await pull(stream, "free custody, without a Heart commit");
@@ -143,27 +190,39 @@ test("a bounded window keeps its extent and sees custody loss outside its rows",
   });
 });
 
-test("a suspended stream does not read until its caller pulls again", BOUNDED, async (t) => {
-  await follow(t, async ({ paths }, stream) => {
-    await pull(stream, "the initial window");
-    const prepare = DatabaseSync.prototype.prepare;
-    let reads = 0;
-    const probe = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-      if (sql === "PRAGMA data_version") reads++;
-      return prepare.call(this, sql);
+test("retained readers fence commits inside snapshots and replaced Hearts", async (t) => {
+  const { paths, holder } = await streamFixture(t);
+  t.after(() => holder.release());
+  const reader = createHeartReader(paths);
+  try {
+    const sampled = await reader.read((heart) => {
+      const before = timelineDataVersion(heart);
+      using writer = new DatabaseSync(paths.heart);
+      writer.exec("BEGIN IMMEDIATE");
+      insertTellFact(writer, { kind: "tell", id: "concurrent", body: "during the read", recordedAt: AT });
+      writer.exec("COMMIT");
+      assert.equal(timelineDataVersion(heart), before);
+      return before;
     });
-    try {
-      await recordTell(paths, { id: "while-suspended", body: "latest", recordedAt: AT });
-      await delay(300);
-      assert.equal(reads, 0);
-      const snapshot = await pull(stream, "the commit made while suspended");
-      const tell = snapshot.rows.at(-1);
-      assert.ok(tell?.kind === "tell");
-      assert.equal(tell.tellId, "while-suspended");
-    } finally {
-      probe.mock.restore();
+    assert.ok(await reader.read(heart => timelineDataVersion(heart)) > sampled);
+  } finally {
+    reader.clear();
+  }
+  const timeline = createTimelineReader(paths);
+  try {
+    assert.equal((await timeline.read()).changed, true);
+    assert.equal((await timeline.read()).changed, false);
+    const staged = { ...paths, heart: `${paths.heart}.replacement`, leash: `${paths.leash}.replacement` };
+    await initializeHeart(staged);
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const previous = paths.heart + suffix;
+      if (existsSync(previous)) renameSync(previous, staged.heart + ".old" + suffix);
     }
-  });
+    renameSync(staged.heart, paths.heart);
+    assert.equal((await timeline.read()).changed, true);
+  } finally {
+    timeline.clear();
+  }
 });
 
 test("abort and return finish an idle pull and release its Heart reader once", BOUNDED, async (t) => {
@@ -200,64 +259,4 @@ test("a hard Heart read failure closes the stream with the original error", BOUN
     await assert.rejects(stream.next(), HeartAbsentError);
     assert.equal((await stream.next()).done, true);
   });
-});
-
-test("tool start and completion keep distinct rows and a shared native identity", BOUNDED, async (t) => {
-  await follow(t, async ({ paths, turn }, stream) => {
-    await pull(stream, "the initial window");
-    const tool = { type: "tool", id: "command-1", name: "Bash", call: { kind: "run", command: "npm test" } } as const;
-    const started = await appendActivity(paths, {
-      turnSequence: turn.sequence, event: { ...tool, phase: "started" }, at: AT,
-    });
-    const active = (await pull(stream, "the started tool")).rows.at(-1);
-    assert.ok(active?.kind === "tool");
-    assert.equal(active.sequence, started);
-    assert.equal(active.phase, "started");
-    assert.equal(active.result, undefined);
-    const completed = await appendActivity(paths, {
-      turnSequence: turn.sequence, event: { ...tool, phase: "completed", result: { status: "ok" } }, at: AT,
-    });
-    const tools = (await pull(stream, "the completed tool")).rows.filter((row) => row.kind === "tool");
-    assert.deepEqual(tools.map(({ sequence, phase, toolId }) => ({ sequence, phase, toolId })), [
-      { sequence: started, phase: "started", toolId: tool.id },
-      { sequence: completed, phase: "completed", toolId: tool.id },
-    ]);
-    assert.deepEqual(tools[1]?.result, { status: "ok" });
-  });
-});
-
-test("a retained reader never skips a commit made inside an observed snapshot", async (t) => {
-  const { paths, holder } = await streamFixture(t);
-  const reader = createHeartReader(paths);
-  try {
-    const sampled = await reader.read((heart) => {
-      const before = timelineDataVersion(heart);
-      using writer = new DatabaseSync(paths.heart);
-      writer.exec("BEGIN IMMEDIATE");
-      insertTellFact(writer, { kind: "tell", id: "concurrent", body: "during the read", recordedAt: AT });
-      writer.exec("COMMIT");
-      assert.equal(timelineDataVersion(heart), before);
-      return before;
-    });
-    assert.ok(await reader.read((heart) => timelineDataVersion(heart)) > sampled);
-  } finally {
-    reader.clear();
-    holder.release();
-  }
-});
-
-test("replacing Heart invalidates the retained reader's change gate", async (t) => {
-  const { paths, holder } = await streamFixture(t);
-  const reader = createTimelineReader(paths);
-  try {
-    assert.equal((await reader.read()).changed, true);
-    assert.equal((await reader.read()).changed, false);
-    const staged = { ...paths, heart: `${paths.heart}.replacement`, leash: `${paths.leash}.replacement` };
-    await initializeHeart(staged);
-    renameSync(staged.heart, paths.heart);
-    assert.equal((await reader.read()).changed, true);
-  } finally {
-    reader.clear();
-    holder.release();
-  }
 });

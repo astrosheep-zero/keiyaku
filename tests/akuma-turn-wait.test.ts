@@ -4,11 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { BodySupervisor } from "../src/akuma/body-supervisor.js";
 import { activitySlice, heartExists, readHeart, recordTell, requestStop } from "../src/akuma/heart/index.js";
-import { createProviderAttempt, type AgentEvent, type TurnResult } from "../src/akuma/provider.js";
+import type { AgentEvent } from "../src/akuma/provider.js";
 import { driveTurn } from "../src/akuma/turn-drive.js";
 import { World } from "../src/index.js";
 import { bornDirectAkuma } from "./support/akuma-fixtures.js";
-import { fixtureAdapter } from "./support/akuma-tell.js";
+import { agentEvents, controlledAttempt } from "./support/akuma-tell.js";
 import { deferred, settlementProbe, temporaryDirectory, waitForCondition } from "./support/process.js";
 
 const AT = "2026-10-01T00:00:00.000Z";
@@ -21,36 +21,12 @@ async function turnFixture(t: TestContext) {
   await recordTell(paths, { kind: "tell", id: "opening", body: "work", recordedAt: AT });
   const snapshot = await readHeart(paths);
   return {
-    paths, soul, snapshot, world,
-    bodySequence: body.sequence,
-    launchTells: snapshot.pending,
+    paths, soul, snapshot, world, bodySequence: body.sequence, launchTells: snapshot.pending,
     turnStarted: async () => undefined,
     turnOutcome: async () => undefined,
     now: () => AT,
-    async open() {
-      return BodySupervisor.open(paths, body.sequence, leash);
-    },
+    open: () => BodySupervisor.open(paths, body.sequence, leash),
   };
-}
-
-function provider(events: AsyncIterable<AgentEvent>, closure?: Promise<void>) {
-  const completion = deferred<TurnResult>();
-  const retired = deferred<void>();
-  const aborted = deferred<void>();
-  const close = () => retired.resolve();
-  void completion.promise.then(close, close);
-  const adapter = fixtureAdapter(() => createProviderAttempt(undefined, async custody => {
-    custody.own({
-      closed: closure ?? retired.promise,
-      async abort() {
-        aborted.resolve();
-        close();
-      },
-      async forceDispose() { close(); },
-    });
-    return { admission: { fence: "fixture" }, events, completion: completion.promise };
-  }));
-  return { adapter, completion, aborted };
 }
 
 function stalledPull(t: TestContext) {
@@ -60,14 +36,14 @@ function stalledPull(t: TestContext) {
     pull,
     registrations: () => watched.mock.callCount(),
     armed: () => waitForCondition("provider pull registration", () => watched.mock.callCount() > 0),
-    events: { [Symbol.asyncIterator]: () => ({ next: () => pull.promise }) },
+    events: { [Symbol.asyncIterator]: () => ({ next: () => pull.promise }) } as AsyncIterable<AgentEvent>,
   };
 }
 
 test("a stalled provider pull gets one registration while control snapshots change", async (t) => {
   const fixture = await turnFixture(t);
   const pull = stalledPull(t);
-  const { adapter } = provider(pull.events);
+  const { adapter } = controlledAttempt({ events: pull.events });
   const controller = new AbortController();
   const budget = 200_000;
   let seen = 0;
@@ -99,10 +75,10 @@ test("a committed ordered outcome is observable before retirement, but the drive
     { type: "assistant", text: "work" },
     { type: "session", coordinate: lastSession },
   ];
-  const { adapter, completion } = provider({ async *[Symbol.asyncIterator]() { yield* events; } }, closure.promise);
-  const settling = driveTurn({ ...fixture, adapter, supervisor });
+  const attempt = controlledAttempt({ events: agentEvents(...events), closure: closure.promise });
+  const settling = driveTurn({ ...fixture, adapter: attempt.adapter, supervisor });
   try {
-    completion.resolve({ kind: "answered", answer: "done" });
+    attempt.completion.resolve({ kind: "answered", answer: "done" });
     const rows = async () => (await activitySlice(fixture.paths)).rows;
     const premature = settlementProbe(settling, () => "driver settled before provider closure");
     await waitForCondition("committed outcome", async () => (await rows()).some(row => row.kind === "turn-end"), {
@@ -129,13 +105,13 @@ test("control during retirement does not erase an already observed provider fail
   const supervisor = await fixture.open();
   const closure = deferred<void>();
   const pull = stalledPull(t);
-  const { adapter, completion, aborted } = provider(pull.events, closure.promise);
-  const settling = driveTurn({ ...fixture, adapter, supervisor });
+  const attempt = controlledAttempt({ events: pull.events, closure: closure.promise });
+  const settling = driveTurn({ ...fixture, adapter: attempt.adapter, supervisor });
   try {
     await pull.armed();
     const diagnostic = "provider failed before control";
-    completion.reject(new Error(diagnostic));
-    await aborted.promise;
+    attempt.completion.reject(new Error(diagnostic));
+    await attempt.aborted.promise;
     assert.equal((await requestStop(fixture.paths, AT)).kind, "requested");
     await waitForCondition("BodySupervisor to observe stop", () => supervisor.signal.aborted);
     closure.resolve();
@@ -153,8 +129,8 @@ for (const lost of [false, true]) {
     const fixture = await turnFixture(t);
     const supervisor = await fixture.open();
     const pull = stalledPull(t);
-    const { adapter, aborted } = provider(pull.events);
-    const settling = driveTurn({ ...fixture, adapter, supervisor });
+    const attempt = controlledAttempt({ events: pull.events });
+    const settling = driveTurn({ ...fixture, adapter: attempt.adapter, supervisor });
     void settling.catch(() => undefined);
     try {
       await pull.armed();
@@ -177,7 +153,7 @@ for (const lost of [false, true]) {
         assert.equal(supervisor.signal.aborted, false, "read failure is not a control request");
         assert.throws(() => supervisor.current(), { message: failure.message });
       }
-      await aborted.promise;
+      await attempt.aborted.promise;
       assert.equal(pull.registrations(), 1);
     } finally {
       supervisor.cancel("control");

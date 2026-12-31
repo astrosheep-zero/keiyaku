@@ -103,22 +103,14 @@ test("birth can trigger retirement, with its signal emitted after custody remova
   }
 });
 
-test("the strict cutoff retains an Akuma exactly fifteen days old and retires one millisecond older", async (context) => {
-  const world = await worldAt(context, "keiyaku-retention-cutoff-");
+test("a sweep keeps cutoff, protected and unknown custody while retiring eligible lives", async (context) => {
+  const world = await worldAt(context, "keiyaku-retention-sweep-");
   const now = Date.parse("2030-01-01T00:00:00.000Z");
   const exact = await oldAkuma(world, "b0000001", new Date(now - 15 * DAY_MS).toISOString());
   const older = await oldAkuma(world, "b0000002", new Date(now - 15 * DAY_MS - 1).toISOString());
   // Both metadata bounds pass the cheap prefilter; only semantic Heart age decides.
   ageAkuma(exact, OLD);
   ageAkuma(older, OLD);
-
-  assert.deepEqual(await sweepInactiveAkumas(world, { now }), [older.id]);
-  assert.equal(existsSync(exact.paths.heart), true);
-  assert.equal(existsSync(older.paths.directory), false);
-});
-
-test("running, aliased and pending old Akumas survive a sweep", async (t) => {
-  const world = await worldAt(t, "keiyaku-retention-retained-");
   const { allocated: running, holder } = await runningAkuma(world, "c0000001");
   try {
     const aliased = await oldAkuma(world, "c0000002");
@@ -126,8 +118,29 @@ test("running, aliased and pending old Akumas survive a sweep", async (t) => {
     await moveAlias({ world, alias: parseAkumaAlias("@kept"), akumaId: aliased.id });
     await recordTell(pending.paths, { id: "pending-tell", body: "still recoverable", recordedAt: OLD });
     ageAkuma(pending, OLD);
-    assert.deepEqual(await sweepInactiveAkumas(world), []);
-    assert.ok([running, aliased, pending].every(entry => existsSync(entry.paths.heart)));
+
+    const unborn = await allocatedHeart(world, "claude", "f0000001");
+    ageAkuma(unborn, OLD);
+    const stillborn = await allocatedHeart(world, "claude", "f0000002");
+    const leash = (await HeldAkumaLeash.try(stillborn.paths))!;
+    try {
+      await leash.sealIfUnborn(stillborn.paths, { evidence: "fixture stillborn", at: OLD });
+    } finally {
+      leash.release();
+    }
+    ageAkuma(stillborn, OLD);
+    const foreign = await oldAkuma(world, "f0000003");
+    writeFileSync(join(foreign.paths.directory, "foreign.bin"), "keep me\n");
+    const noncanonical = join(akumaRunRoot(world), "Bad_Name-12345678");
+    mkdirSync(noncanonical);
+
+    assert.deepEqual([...(await sweepInactiveAkumas(world, { now }))].sort(), [older.id, foreign.id].sort());
+    for (const kept of [exact, running, aliased, pending]) assert.equal(existsSync(kept.paths.heart), true);
+    assert.equal(existsSync(unborn.paths.heart), true);
+    assert.equal(existsSync(stillborn.paths.leash), true);
+    assert.equal(existsSync(join(foreign.paths.directory, "foreign.bin")), true);
+    assert.equal(existsSync(foreign.paths.heart), false);
+    assert.equal(existsSync(noncanonical), true);
   } finally {
     holder.release();
   }
@@ -224,33 +237,4 @@ test("settled input protects retirement age without becoming roster activity", a
   assert.ok(row);
   assert.equal(row.lastActivityAt, undefined);
   assert.equal(row.lifeAt, OLD);
-});
-
-test("unborn, stillborn, foreign bytes, and noncanonical directories are preserved", async (context) => {
-  const world = await worldAt(context, "keiyaku-retention-preserve-");
-  const now = Date.parse("2030-01-01T00:00:00.000Z");
-
-  const unborn = await allocatedHeart(world, "claude", "f0000001");
-  ageAkuma(unborn, OLD);
-
-  const stillborn = await allocatedHeart(world, "claude", "f0000002");
-  const leash = (await HeldAkumaLeash.try(stillborn.paths))!;
-  try {
-    await leash.sealIfUnborn(stillborn.paths, { evidence: "fixture stillborn", at: OLD });
-  } finally {
-    leash.release();
-  }
-  ageAkuma(stillborn, OLD);
-
-  const foreign = await oldAkuma(world, "f0000003");
-  writeFileSync(join(foreign.paths.directory, "foreign.bin"), "keep me\n");
-  const noncanonical = join(akumaRunRoot(world), "Bad_Name-12345678");
-  mkdirSync(noncanonical);
-
-  assert.deepEqual(await sweepInactiveAkumas(world, { now }), [foreign.id]);
-  assert.equal(existsSync(unborn.paths.heart), true);
-  assert.equal(existsSync(stillborn.paths.leash), true);
-  assert.equal(existsSync(join(foreign.paths.directory, "foreign.bin")), true);
-  assert.equal(existsSync(foreign.paths.heart), false);
-  assert.equal(existsSync(noncanonical), true);
 });

@@ -14,7 +14,7 @@ import { parseAkumaAlias } from "../src/identity/selector.js";
 import { Akumas, Keiyaku, KeiyakuError, World, type WorldRoot } from "../src/index.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
 import { allocatedHeart, bornLineageAkuma, claudeBodyLaunch, driveWithTell, seedLegacySchema } from "./support/akuma-fixtures.js";
-import { answering, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
+import { answering, fixtureHost } from "./support/akuma-tell.js";
 import { cleanupSpawnCapableFixtureForTest, installAkumaBodyPidReceipt, temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -35,7 +35,7 @@ async function answerChild(world: WorldRoot, allocated: Awaited<ReturnType<typeo
   return answer;
 }
 
-test("SDK fork attributes the invoking caller separately from lineage and emits birth", async (t) => {
+test("SDK and invocation forks attribute the invoking caller separately from lineage and emit birth", async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-fork-caller-"));
   const source = await allocatedHeart(world, "claude", "f0a10001");
   const output = join(world, "birth.json");
@@ -55,16 +55,12 @@ test("SDK fork attributes the invoking caller separately from lineage and emits 
   t.mock.method(claudeProvider as Required<typeof claudeProvider>, "fork", () =>
     createProviderAttempt(undefined, async () => ({ session: { sessionId: "native-fork" } })),
   );
-  const bodies: Promise<unknown>[] = [];
-  t.after(() => settleFixtureBodies(bodies));
-  const api = akumasWithLauncher(world, (launch) =>
-    fixtureLauncher(bodies, new Map([[launch.paths.directory, { adapter, now: AT }]]))(launch),
-  );
+  const { spawn, bodies } = fixtureHost(t, adapter, AT);
+  const api = akumasWithLauncher(world, spawn);
   const caller = { kind: "akuma", world, akumaId: parseAkumaId("aku/delegator/1234abcd").id } as const;
   const forked = await api.fork({ akuma: source.id, at: turn, caller, initiator: "Invoker", bare: false });
   assert.ok(forked.kind === "forked");
   await Promise.all(bodies);
-
   const child = await readSoul(pathsForAkumaId(world, forked.childAkumaId));
   const origin = { kind: "fork", parent: source.id, at: turn };
   assert.deepEqual(child?.origin, origin);
@@ -72,22 +68,9 @@ test("SDK fork attributes the invoking caller separately from lineage and emits 
   assert.deepEqual((await api.akuma(forked.childAkumaId).status()).birth.caller, caller);
   assert.equal(child?.bare, true, "a fork cannot undo the source's opt-out");
   assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), {
-    kind: "akuma.born",
-    akumaId: forked.childAkumaId,
-    bodySequence: 1,
-    origin,
-    caller,
-    initiator: "Invoker",
+    kind: "akuma.born", akumaId: forked.childAkumaId, bodySequence: 1, origin, caller, initiator: "Invoker",
   });
-});
 
-test("invocation Fork attributes the caller recipe, not the source or child recipe", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-fork-provenance-"));
-  const source = await allocatedHeart(world, "claude", "f0a10002");
-  const { turn } = await answerChild(world, source);
-  t.mock.method(claudeProvider as Required<typeof claudeProvider>, "fork", () =>
-    createProviderAttempt(undefined, async () => ({ session: { sessionId: "native-fork" } })),
-  );
   const pidReceiptPath = join(world, "body-pids");
   const restore = installAkumaBodyPidReceipt(pidReceiptPath);
   let operationFailed = true;
@@ -106,7 +89,7 @@ test("invocation Fork attributes the caller recipe, not the source or child reci
     });
     const status = await Akumas.of(world).akuma(fork.childAkumaId).status();
     assert.equal(status.provider, "claude");
-    assert.deepEqual(status.birth.origin, { kind: "fork", parent: source.id, at: turn });
+    assert.deepEqual(status.birth.origin, origin);
     operationFailed = false;
   } finally {
     try {
@@ -138,8 +121,7 @@ test("the roster stays compact while status, wait and exact history agree on the
     assert.ok(!(key in row!), `compact roster must not include ${key}`);
   }
   const status = await handle.status();
-  assert.equal(status.cwd, world);
-  assert.deepEqual(status.outcome, outcome);
+  assert.deepEqual({ cwd: status.cwd, outcome: status.outcome }, { cwd: world, outcome });
   assert.deepEqual(await handle.history({ id: turn }), { kind: "akuma-exact", akumaId: id, outcome });
   assert.deepEqual((await handle.wait()).status, { akuma: id, lastActivityAt: status.lastActivityAt, ...outcome });
 
@@ -172,7 +154,7 @@ async function lineage(world: WorldRoot) {
   return { direct, grandchild, deepest, sibling: await child("worker", 4), descendantOf };
 }
 
-test("caller roster follows frozen ancestry before name filtering and bounding", async (t) => {
+test("caller roster follows frozen ancestry across filtering, unreadable Hearts and reclaimed members", async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-caller-roster-"));
   const { direct, grandchild, deepest, sibling, descendantOf } = await lineage(world);
   await bornLineageAkuma({
@@ -197,45 +179,34 @@ test("caller roster follows frozen ancestry before name filtering and bounding",
   const descendants = await api.list({ ...all, caller: descendantOf(direct.id) });
   assert.deepEqual(descendants.rows?.map(row => row.id), [deepest.id, grandchild.id]);
   await assert.rejects(api.list({ caller: { kind: "unknown" } } as never), { category: "invalid-input" });
-});
 
-test("unreadable member Hearts do not erase attributed descendants", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-lineage-unreadable-"));
-  const { direct, grandchild, deepest, sibling } = await lineage(world);
   const db = new DatabaseSync(direct.paths.heart);
-  t.after(() => db.close());
-  const original = db.prepare("SELECT soul_json FROM soul").get()!.soul_json as string;
-  const update = db.prepare("UPDATE soul SET soul_json = ?");
-  update.run("{}");
-  const list = () => Akumas.of(world).list({ caller, selection: "all" });
-  const incomplete = await list();
-  assert.deepEqual(incomplete.rows?.map(row => row.id), [sibling.id, deepest.id, grandchild.id]);
-  assert.equal(incomplete.more, true);
-  update.run(original);
-  assert.deepEqual((await list()).rows?.map(row => row.id), [sibling.id, deepest.id, grandchild.id, direct.id]);
-});
+  try {
+    const original = db.prepare("SELECT soul_json FROM soul").get()!.soul_json as string;
+    const update = db.prepare("UPDATE soul SET soul_json = ?");
+    update.run("{}");
+    const incomplete = await api.list(all);
+    assert.deepEqual(incomplete.rows?.map(row => row.id), [sibling.id, deepest.id, grandchild.id]);
+    assert.equal(incomplete.more, true);
+    update.run(original);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual((await api.list(all)).rows?.map(row => row.id), [sibling.id, deepest.id, grandchild.id, direct.id]);
 
-test("a reclaimed member leaves its attributed descendants", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-lineage-reclaimed-"));
-  const { direct, grandchild, deepest, sibling } = await lineage(world);
   rmSync(direct.paths.directory, { recursive: true });
-  const listed = await Akumas.of(world).list({ caller, selection: "all" });
-  assert.deepEqual(listed.rows?.map(row => row.id), [sibling.id, deepest.id, grandchild.id]);
-  assert.equal(listed.more, undefined);
-});
+  const reclaimed = await api.list(all);
+  assert.deepEqual(reclaimed.rows?.map(row => row.id), [sibling.id, deepest.id, grandchild.id]);
+  assert.equal(reclaimed.more, undefined);
 
-test("corrupt Attribution refuses a fleet read but degrades roster and standalone status", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-lineage-corrupt-"));
-  const { direct, grandchild } = await lineage(world);
   writeFileSync(attributionDbPath(world), "not SQLite");
-  const api = Akumas.of(world);
-  await assert.rejects(api.list({ caller, selection: "all" }), { category: "authority-corruption" });
+  await assert.rejects(api.list(all), { category: "authority-corruption" });
   const status = await api.akuma(grandchild.id).status();
   assert.equal(status.life, "asleep");
   assert.deepEqual(status.birth.caller, { kind: "unknown" });
   assert.match(status.warnings?.join(" ") ?? "", /attribution unavailable/u);
   const roster = await api.list({ selection: "all" });
-  assert.ok(roster.rows?.some(({ id }) => id === direct.id));
+  assert.ok(roster.rows?.some(({ id }) => id === grandchild.id));
   assert.equal(roster.rows?.find(({ id }) => id === grandchild.id)?.parentAkumaId, undefined);
   assert.match(roster.warnings?.join(" ") ?? "", /attribution unavailable/u);
 });
@@ -249,11 +220,6 @@ test("roster skips an unreadable Heart, but exact status distinguishes it from u
   mkdirSync(join(visible.paths.directory, "..", "NOISE-notid"));
   const api = Akumas.of(world);
   await assert.rejects(api.akuma(broken.id).status(), (error: unknown) =>
-    error instanceof Error && !isUnborn(error),
-  );
+    error instanceof Error && !(error instanceof KeiyakuError && error.code === "akuma-not-born"));
   assert.deepEqual((await api.list()).rows, [{ id: visible.id, life: "unborn" }]);
 });
-
-function isUnborn(error: Error): boolean {
-  return error instanceof KeiyakuError && error.code === "akuma-not-born";
-}

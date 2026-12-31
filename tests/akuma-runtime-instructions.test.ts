@@ -2,147 +2,100 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { driveAkumaBody } from "../src/akuma/body.js";
+import type { BodyLaunch } from "../src/akuma/body-launch.js";
 import { keiyakuExecutionInstructions } from "../src/akuma/execution-instructions.js";
-import { initializeHeart, readHeart, recordTell } from "../src/akuma/heart/index.js";
-import { allocateAkumaDirectory, parseAkumaId } from "../src/akuma/identity.js";
-import { AgentEventChannel, createProviderAttempt, type DriveInput, type ProviderAdapter } from "../src/akuma/provider.js";
-import { World } from "../src/world.js";
+import { readSoul } from "../src/akuma/heart/index.js";
+import { parseAkumaId } from "../src/akuma/identity.js";
+import { createProviderAttempt, type DriveInput } from "../src/akuma/provider.js";
 import { bodyExecutionContext } from "../src/body-host.js";
-import { driveWithTell } from "./support/akuma-fixtures.js";
-import { publishDispatch } from "../src/dispatch/index.js";
 import { contractId } from "../src/core/facts/types.js";
+import { publishDispatch } from "../src/dispatch/index.js";
 import { repositoryAt } from "../src/git/repository.js";
+import { World } from "../src/world.js";
+import { allocatedHeart, driveWithTell } from "./support/akuma-fixtures.js";
+import { agentEvents, fixtureAdapter } from "./support/akuma-tell.js";
 import { makeGitRepository } from "./support/git.js";
 import { temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
 
-function recordingProvider(seen: DriveInput[]): ProviderAdapter {
-  const drive = (input: DriveInput) => createProviderAttempt(input.signal, async () => {
-    seen.push(input);
-    const events = new AgentEventChannel();
-    events.emit({ type: "session", coordinate: { sessionId: "native-session" } });
-    events.end();
-    return {
-      admission: { fence: "accepted" },
-      events,
-      completion: Promise.resolve({ kind: "answered" as const, answer: "done", historyId: `native-${seen.length}` }),
+for (const [label, bare] of [["enabled", false], ["bare", true], ["legacy", undefined]] as const) {
+  test(`runtime instructions: ${label} birth through wake`, async (t) => {
+    const world = await World.at(bare === false ? makeGitRepository().path : temporaryDirectory(t, "keiyaku-runtime-"));
+    writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false } } }));
+    const { id, paths } = await allocatedHeart(world, "worker", "1234abcd");
+    const options = { systemPrompt: "Original personality", systemPromptMode: "replace" as const };
+    const launch: BodyLaunch = {
+      paths,
+      completion: { contractId: "kei/launch-intent" },
+      seed: {
+        id, akumaName: "worker", cwd: world, options, origin: { kind: "direct" },
+        provider: { name: "claude", kind: "claude-agent-sdk" },
+        ...(bare === undefined ? {} : { bare }),
+      },
     };
+    const seen: DriveInput[] = [];
+    const drive = (input: DriveInput) => createProviderAttempt(input.signal, async () => {
+      seen.push(input);
+      return {
+        admission: { fence: "accepted" },
+        events: agentEvents({ type: "session", coordinate: { sessionId: "native-session" } }),
+        completion: Promise.resolve({ kind: "answered" as const, answer: "done" }),
+      };
+    });
+    const adapter = { ...fixtureAdapter(drive), resume: drive };
+    const optedOut = { world, executionAssociation: async () => assert.fail("opt-out must not read association") };
+    const runtime = bare === false ? await bodyExecutionContext(launch) : optedOut;
+    await driveWithTell(launch, "first", adapter, runtime);
+
+    const wake = { paths };
+    if (bare === false) {
+      assert.deepEqual(await runtime.executionAssociation(), { contractId: "kei/launch-intent" });
+      const admitted = await publishDispatch({
+        repository: await repositoryAt(world), akumaId: id, contractId: contractId("kei/persisted-owner"),
+      });
+      assert.equal(admitted.kind, "dispatched");
+      assert.deepEqual(await runtime.executionAssociation(), { contractId: "kei/persisted-owner" },
+        "later reads must not freeze launch intent");
+    }
+    await driveWithTell(wake, { id: "next", body: "second" }, adapter,
+      bare === false ? await bodyExecutionContext(wake) : optedOut);
+    assert.equal(seen.length, 2);
+    assert.deepEqual(seen[1]?.launchTells, [{ id: "next", text: "second" }]);
+    assert.deepEqual(seen.map(input => input.options), [options, options]);
+    const soul = await readSoul(paths);
+    assert.ok(soul);
+    assert.deepEqual(soul.options, options);
+    assert.equal(soul.bare, bare);
+    assert.equal("contractId" in soul, false);
+
+    const instructions = seen.map(input => input.runtimeInstructions);
+    if (bare !== false) {
+      assert.deepEqual(instructions, [undefined, undefined]);
+      assert.equal(keiyakuExecutionInstructions(soul), undefined);
+      return;
+    }
+    const [opening, resumed] = instructions;
+    assert.match(opening!, /Contract context \(not a Dispatch receipt\): kei\/launch-intent/u);
+    assert.doesNotMatch(resumed!, /kei\/launch-intent/u);
+    for (const text of instructions) {
+      assert.ok(text);
+      assert.equal(text.split("<keiyaku>").length - 1, 1);
+      assert.ok(text.includes(id));
+    }
+    assert.match(resumed!, /Contract context \(not a Dispatch receipt\): kei\/persisted-owner/u);
+    assert.match(resumed!, /Read `\.keiyaku\/KEIYAKU\.md`/u);
+    assert.match(resumed!, /Use `keiyaku report/u);
+
+    const fork = { ...soul, id: parseAkumaId("aku/worker/facef00d").id,
+      origin: { kind: "fork", parent: soul.id, at: "turn/1" } as const };
+    const own = keiyakuExecutionInstructions(fork)!;
+    assert.ok(own.includes(fork.id));
+    assert.ok(!own.includes(id), "fork source is lineage, not active identity");
+    assert.match(own, /supersedes any earlier Keiyaku execution context/u);
+    assert.doesNotMatch(own, /Contract context|\.keiyaku\/KEIYAKU\.md/u);
+    assert.equal(keiyakuExecutionInstructions({ ...fork, bare: true }),
+      "Any inherited Keiyaku execution context is inactive for this execution.");
   });
-  return { admitOptions: (options) => ({ kind: "admitted", options }), start: drive, resume: drive };
 }
-
-test("Body regenerates one runtime section on start and wake, separate from frozen personality", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-runtime-instructions-");
-  const world = await World.at(root);
-  writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false } } }));
-  const allocated = await allocateAkumaDirectory({ worldRoot: world, akumaName: "worker" });
-  await initializeHeart(allocated.paths);
-  const options = { systemPrompt: "Original personality", systemPromptMode: "replace" as const };
-  const seed = {
-    id: allocated.id, akumaName: "worker", provider: { name: "claude", kind: "claude-agent-sdk" as const },
-    options, cwd: root, origin: { kind: "direct" as const }, bare: false,
-  };
-  const seen: DriveInput[] = [];
-  const adapter = recordingProvider(seen);
-  const runtime = { world,
-    executionAssociation: async () => ({ contractId: "kei/work-1234" }) };
-  await driveWithTell({ paths: allocated.paths, seed }, "first", adapter, runtime);
-  await recordTell(allocated.paths, { kind: "tell", id: "next", body: "second", recordedAt: new Date().toISOString() });
-  await driveAkumaBody({ paths: allocated.paths }, adapter, {
-    world,
-    executionAssociation: async () => ({ contractId: "kei/work-1234" }),
-  });
-  assert.equal(seen.length, 2);
-  assert.equal(seen[0]!.runtimeInstructions, seen[1]!.runtimeInstructions, "publication does not change the intended context");
-  const instructions = seen[1]!.runtimeInstructions!;
-  assert.equal(instructions.split("<keiyaku>").length - 1, 1);
-  assert.match(instructions, new RegExp(allocated.id));
-  assert.deepEqual(instructions.split("\n").slice(-4, -1), [
-    "Contract context (not a Dispatch receipt): kei/work-1234",
-    "Read `.keiyaku/KEIYAKU.md`. If code reality challenges `Intent`, `Design`, `Region`, `Verification`, or `target`/`after`, report the evidence and a proposed `amend` (pause affected work only when `Intent` itself is in doubt).",
-    'Use `keiyaku report "..."` to wake a waiting caller mid-turn without stopping unblocked work.',
-  ]);
-  assert.deepEqual(seen[1]!.launchTells, [{ id: "next", text: "second" }]);
-  assert.deepEqual(seen[1]!.options, options);
-  assert.deepEqual((await readHeart(allocated.paths)).soul?.options, options);
-});
-
-test("Body composition observes later Dispatch without treating launch metadata or snapshots as authority", async () => {
-  const raw = makeGitRepository();
-  const world = await World.at(raw.path);
-  const allocated = await allocateAkumaDirectory({ worldRoot: world, akumaName: "worker" });
-  await initializeHeart(allocated.paths);
-  const seed = {
-    id: allocated.id, akumaName: "worker", provider: { name: "claude", kind: "claude-agent-sdk" as const },
-    options: {}, cwd: world, origin: { kind: "direct" as const },
-  };
-  const launch = { paths: allocated.paths, seed, completion: { contractId: "kei/launch-intent" } };
-  const composition = await bodyExecutionContext(launch);
-  assert.deepEqual(await composition.executionAssociation(), { contractId: "kei/launch-intent" });
-  const admitted = await publishDispatch({ repository: await repositoryAt(world), akumaId: allocated.id,
-    contractId: contractId("kei/persisted-owner") });
-  assert.equal(admitted.kind, "dispatched");
-  assert.deepEqual(await composition.executionAssociation(), { contractId: "kei/persisted-owner" },
-    "a later read resolves actual Dispatch rather than freezing launch intent");
-  await driveWithTell({ paths: allocated.paths, seed }, "work", recordingProvider([]), { world });
-  const recovered = await bodyExecutionContext({ paths: allocated.paths });
-  assert.deepEqual(await recovered.executionAssociation(), { contractId: "kei/persisted-owner" });
-  assert.equal("contractId" in (await readHeart(allocated.paths)).soul!, false);
-});
-
-test("bare is frozen in Soul and omits only runtime instructions through wake", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-bare-runtime-");
-  const world = await World.at(root);
-  writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false } } }));
-  const allocated = await allocateAkumaDirectory({ worldRoot: world, akumaName: "worker" });
-  await initializeHeart(allocated.paths);
-  const seen: DriveInput[] = [];
-  const seed = {
-    id: allocated.id, akumaName: "worker", provider: { name: "claude", kind: "claude-agent-sdk" as const },
-    options: { systemPrompt: "Still myself", systemPromptMode: "append" as const },
-    cwd: root, origin: { kind: "direct" as const }, bare: true,
-  };
-  const adapter = recordingProvider(seen);
-  await driveWithTell({ paths: allocated.paths, seed }, "first", adapter, { world });
-  await recordTell(allocated.paths, { kind: "tell", id: "next", body: "second", recordedAt: new Date().toISOString() });
-  await driveAkumaBody({ paths: allocated.paths }, adapter, {
-    world,
-    executionAssociation: async () => { throw new Error("bare has no need for optional association"); },
-  });
-  assert.equal(seen.length, 2);
-  assert.ok(seen.every((input) => input.runtimeInstructions === undefined));
-  assert.ok(seen.every((input) => input.options.systemPrompt === "Still myself"));
-  const soul = (await readHeart(allocated.paths)).soul!;
-  assert.equal(soul.bare, true);
-  assert.equal(keiyakuExecutionInstructions(soul), undefined);
-  const own = keiyakuExecutionInstructions({ ...soul, bare: false, id: parseAkumaId("aku/worker/1234abcd").id, origin: { kind: "fork", parent: soul.id, at: "turn/1" } });
-  assert.match(own!, /aku\/worker\/1234abcd/u);
-  assert.equal(own!.includes(soul.id), false, "fork source is lineage, not active identity");
-  assert.match(own!, /supersedes any earlier Keiyaku execution context/u);
-  assert.doesNotMatch(own!, /Contract context|\.keiyaku\/KEIYAKU\.md/u);
-  const bareFork = keiyakuExecutionInstructions({ ...soul, origin: { kind: "fork", parent: soul.id, at: "turn/1" } });
-  assert.equal(bareFork, "Any inherited Keiyaku execution context is inactive for this execution.");
-});
-
-test("a prefeature Soul resumes without retrofitting instructions or requiring optional association", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-legacy-runtime-");
-  const world = await World.at(root);
-  writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false } } }));
-  const allocated = await allocateAkumaDirectory({ worldRoot: world, akumaName: "worker" });
-  await initializeHeart(allocated.paths);
-  const seen: DriveInput[] = [];
-  const adapter = recordingProvider(seen);
-  const runtime = { world,
-    executionAssociation: async () => { throw new Error("legacy execution does not need association"); } };
-  await driveWithTell({ paths: allocated.paths, seed: {
-    id: allocated.id, akumaName: "worker", provider: { name: "claude", kind: "claude-agent-sdk" },
-    options: {}, cwd: root, origin: { kind: "direct" },
-  } }, "first", adapter, runtime);
-  await recordTell(allocated.paths, { kind: "tell", id: "next", body: "second", recordedAt: new Date().toISOString() });
-  await driveAkumaBody({ paths: allocated.paths }, adapter, runtime);
-  assert.equal(seen.length, 2);
-  assert.ok(seen.every((input) => input.runtimeInstructions === undefined));
-});

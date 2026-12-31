@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { join } from "node:path";
-import { allocatedHeart, claudeBodyLaunch, driveWithTell } from "./akuma-fixtures.js";
-import { deferred, expectBodySettles, waitForCondition } from "./process.js";
 import { readHeart, readLatestTurnForBody } from "../../src/akuma/heart/index.js";
-import { createProviderAttempt, type ProviderAdapter } from "../../src/akuma/provider.js";
+import { allocatedHeart, claudeBodyLaunch, driveWithTell } from "./akuma-fixtures.js";
+import { controlledAttempt, never } from "./akuma-tell.js";
+import { deferred, expectBodySettles, waitForCondition } from "./process.js";
 
 const [mode, root] = process.argv.slice(2);
 assert.ok(root);
@@ -55,41 +55,19 @@ if (mode === "gates") {
   assert.equal(mode, "retirement");
   const allocated = await allocatedHeart(root, "claude", "c3000003");
   const started = deferred<void>();
-  const closed = deferred<void>();
   const controller = new AbortController();
-  let retired = false;
-  const adapter: ProviderAdapter = {
-    admitOptions: (options) => ({ kind: "admitted", options }),
-    start(input) {
-      return createProviderAttempt(input.signal, async (custody) => {
-        const resource = setInterval(() => {}, 25);
-        const retire = async () => {
-          clearInterval(resource);
-          retired = true;
-          closed.resolve();
-        };
-        custody.own({ closed: closed.promise, abort: retire, forceDispose: retire });
-        return {
-          admission: { fence: "owned-wait-retirement" },
-          events: {
-            async *[Symbol.asyncIterator]() {
-              started.resolve();
-              await new Promise<void>(() => {});
-            },
-          },
-          completion: new Promise<never>(() => {}),
-        };
-      });
-    },
-  };
-  const body = driveWithTell(claudeBodyLaunch(allocated, root), "work", adapter, {
-    signal: controller.signal,
+  const resource = setInterval(() => {}, 25);
+  const retire = () => clearInterval(resource);
+  const attempt = controlledAttempt({
+    events: { async *[Symbol.asyncIterator]() { started.resolve(); await never(); } },
+    onAbort: retire,
+    onForceDispose: retire,
   });
+  const body = driveWithTell(claudeBodyLaunch(allocated, root), "work", attempt.adapter, { signal: controller.signal });
   await started.promise;
   controller.abort();
   await body;
-  assert.equal(retired, true);
-  await closed.promise;
+  await attempt.retired.promise;
   const heart = await readHeart(allocated.paths);
   assert.equal(heart.latestBody?.end, "put-down");
   assert.equal(heart.latestBody?.hung, undefined);

@@ -11,6 +11,7 @@ import { akumaRunRoot, pathsForAkumaId } from "../src/akuma/identity.js";
 import { claudeProvider } from "../src/akuma/providers/claude/index.js";
 import { KeiyakuError, Settings, World } from "../src/index.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
+import type { WorldRoot } from "../src/world.js";
 import { noBodyLaunch } from "./support/akuma-fixtures.js";
 import { answering } from "./support/akuma-tell.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
@@ -38,6 +39,9 @@ const cleanBirth: BodyLauncher = async (launch) => {
   return { completed: Promise.resolve({ diagnostic: "fixture Body completed" }), async cancel() {}, release() {} };
 };
 
+const prepareCall = async (world: WorldRoot, load: () => Promise<Settings>, signal: AbortSignal, host: BodyLauncher) =>
+  prepareAkumaCall(world, { settings: await load(), akumaName: "worker", cwd: world, initialTell, signal }, host);
+
 test("bounded spawn owns observation from allocation through its fast first answer", async (t) => {
   const { world, load } = await preparedFixture(t);
   const output = join(world, "trace.jsonl");
@@ -48,21 +52,16 @@ test("bounded spawn owns observation from allocation through its fast first answ
       activate() {
         const record = row => appendFileSync(${JSON.stringify(output)}, JSON.stringify(row) + "\\n");
         return {
-          waitDeferral({ akumaIds }) {
-            record(["acquire", akumaIds]);
-            return { close() { record(["close"]); } };
-          },
+          waitDeferral({ akumaIds }) { record(["acquire", akumaIds]); return { close() { record(["close"]); } }; },
           signals: {
-            "akuma.turn-outcome": signal => record(["produced", signal.akumaId, signal.turnSequence]),
-            "akuma.outcome-observed": signal => record(["observe", signal.akumaId, signal.historyId])
-          }
+            "akuma.turn-outcome": s => record(["produced", s.akumaId, s.turnSequence]),
+            "akuma.outcome-observed": s => record(["observe", s.akumaId, s.historyId]),
+          },
         };
-      }
+      },
     };
   `);
-  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({
-    plugins: { square: { enabled: false }, trace: { package: "./trace.mjs" } },
-  }));
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false }, trace: { package: "./trace.mjs" } } }));
   const settings = await load();
   const trace = () => readFileSync(output, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
   const api = akumasWithLauncher(world, async launch => {
@@ -70,7 +69,6 @@ test("bounded spawn owns observation from allocation through its fast first answ
       assert.deepEqual(trace(), [["acquire", [launch.seed.id]]]);
       assert.equal(await readSoul(launch.paths), null);
     }
-    // Finish the entire Body before returning launch custody to exercise fast settlement.
     await driveAkumaBody(launch, adapter, { now: () => AT });
     return { completed: Promise.resolve({ diagnostic: "fixture finished" }), async cancel() {}, release() {} };
   });
@@ -126,10 +124,11 @@ test("invalid builtin provider overrides refuse before allocation", async (t) =>
       return true;
     });
   }
-  assert.deepEqual(await readdir(akumaRunRoot(world)).catch((error: NodeJS.ErrnoException) => {
+  const runRoot = await readdir(akumaRunRoot(world)).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return [];
-  }), []);
+  });
+  assert.deepEqual(runRoot, []);
 });
 
 test("launch failure after Soul publication keeps direct, immutable birth evidence", async (t) => {
@@ -159,9 +158,7 @@ test("canceling prepared readiness keeps the born child without admitting or sto
   const started = deferred<void>();
   const released = deferred<void>();
   let settleBody: (() => Promise<void>) | undefined;
-  const prepared = await prepareAkumaCall(world, {
-    settings: await load(), akumaName: "worker", cwd: world, initialTell, signal: controller.signal,
-  }, async ({ paths, seed }) => {
+  const prepared = await prepareCall(world, load, controller.signal, async ({ paths, seed }) => {
     const leash = await HeldAkumaLeash.try(paths);
     assert.ok(seed && leash);
     await leash.birth(paths, { ...seed, createdAt: AT });
@@ -196,14 +193,12 @@ test("canceling prepared readiness keeps the born child without admitting or sto
   }
 });
 
-for (const canceled of [false, true]) {
-  test(`a ${canceled ? "canceled" : "failed"} first wake preserves the real initial Tell`, async (t) => {
+test("canceled and failed first wakes preserve the real initial Tell", async (t) => {
+  for (const canceled of [false, true]) {
     const { world, load } = await preparedFixture(t);
     const controller = new AbortController();
     const failure = new Error(canceled ? "cancel after admission" : "first wake failed");
-    const prepared = await prepareAkumaCall(world, {
-      settings: await load(), akumaName: "worker", cwd: world, initialTell, signal: controller.signal,
-    }, async launch => {
+    const prepared = await prepareCall(world, load, controller.signal, async launch => {
       if (launch.seed) return cleanBirth(launch);
       if (canceled) controller.abort(failure);
       throw failure;
@@ -223,5 +218,5 @@ for (const canceled of [false, true]) {
     } else {
       assert.deepEqual(result.tell?.wake, { kind: "failed", diagnostic: failure.message });
     }
-  });
-}
+  }
+});
