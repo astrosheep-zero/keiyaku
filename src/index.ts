@@ -77,6 +77,8 @@ export type {
   AkumaList,
   AkumaListInput,
   AkumaObservation,
+  AkumaReconcileInput,
+  AkumaReconcileResult,
   AkumaTellInput,
   AkumaWaitInput,
   AkumaWaitResult,

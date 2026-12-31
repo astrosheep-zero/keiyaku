@@ -89,6 +89,9 @@ const contractStatus = z
     detail,
   })
   .readonly();
+const reconcileContract = z
+  .strictObject({ contractId: contractShape.shape.id, warnings: z.array(z.string()).readonly().exactOptional() })
+  .readonly();
 const akumaStatus = z
   .strictObject({
     kind: z.literal("akuma"),
@@ -122,6 +125,26 @@ export const modelOutputSchemas = {
     .extend({ members: z.array(z.union([waitContract, waitAkuma])) })
     .readonly(),
   status: z.union([contractStatus, akumaStatus]),
+  reconcile: z.discriminatedUnion("kind", [
+    reconcileContract
+      .unwrap()
+      .extend({ kind: z.literal("contract") })
+      .readonly(),
+    z
+      .strictObject({
+        kind: z.literal("world"),
+        contracts: z.array(reconcileContract).exactOptional(),
+        upgradedHearts: z.number().int().positive().exactOptional(),
+      })
+      .readonly(),
+    z
+      .strictObject({
+        kind: z.literal("akuma"),
+        akumaId: akumaShape.shape.id,
+        upgradedHearts: z.literal(1).exactOptional(),
+      })
+      .readonly(),
+  ]),
   "debt.add": verbs["debt.add"].normal,
 } as const;
 
@@ -442,6 +465,21 @@ function formatSpawn(input: z.output<typeof verbs.spawn.normal>) {
   };
 }
 
+function formatReconcile(value: VerbOutput<"reconcile">) {
+  const contract = ({ contractId, warnings }: z.output<typeof reconcileContract>) => ({
+    contractId,
+    ...(warnings === undefined ? {} : { warnings }),
+  });
+  if (value.kind === "contract") return { kind: value.kind, ...contract(value) };
+  if (value.kind !== "world") return value;
+  const { kind, contracts, upgradedHearts } = value;
+  return {
+    kind,
+    ...(contracts === undefined ? {} : { contracts: contracts.map(contract) }),
+    ...(upgradedHearts === undefined ? {} : { upgradedHearts }),
+  };
+}
+
 export function projectModelOutput(name: keyof typeof modelOutputSchemas, value: unknown, owner?: string): unknown {
   if (value === null || typeof value !== "object") return value;
   const kind = "kind" in value ? value.kind : undefined;
@@ -456,6 +494,8 @@ export function projectModelOutput(name: keyof typeof modelOutputSchemas, value:
       return formatSpawn(value as z.output<typeof verbs.spawn.normal>);
     case "wait":
       return formatWait(value as VerbOutput<"wait">);
+    case "reconcile":
+      return formatReconcile(value as VerbOutput<"reconcile">);
     case "status":
       return kind === "contract"
         ? formatContractStatus(value as ContractStatus)

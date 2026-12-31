@@ -111,6 +111,7 @@ export {
   isHeartAbsent,
   probeLeash,
   readSoulForTell,
+  upgradeHeartIfNeeded,
 } from "./storage.js";
 
 export { BodyControlledError, life, lifeAt } from "./facts.js";

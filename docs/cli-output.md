@@ -96,6 +96,10 @@ and underlying causes.
   internal input UUIDs or fabricating submission or liveness; an explicitly
   observed Tell reports that exact Turn outcome. Kill preserves per-member
   native outcomes in frozen selection order.
+- **Reconciliation.** Lead with the addressed identity when present, keeping
+  Contract movement and confirmed Heart upgrades distinct. Report a positive
+  Heart upgrade count, or unchanged for a selected Akuma with no upgrade.
+  Preserve local failures beside independent completed work.
 - **Debt, Region, Settings, Whoami, and Reset.** Debt mutation receipts use
   past-tense titles with changed fields (or unchanged on no-op); Debt show omits
   millisecond precision in text and keeps full precision in JSON. Region overlap

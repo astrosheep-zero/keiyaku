@@ -8,7 +8,15 @@ import {
 import { listAkumaNameDefinitions, type AkumaNameCatalog, type AkumaNameCatalogInput } from "../akuma/archetype.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import type { AkumaBoardActivity, AkumaRosterInput, AkumaRosterRow } from "../akuma/akuma.js";
-import { observeAkumaBoard, observeAkumaRoster, readAkumaWork, rosterInput } from "../akuma/akuma.js";
+import {
+  observeAkumaBoard,
+  observeAkumaRoster,
+  readAkumaWork,
+  reconcileAkumaHeart,
+  reconcileAkumaHearts,
+  rosterInput,
+  type HeartReconcileSummary,
+} from "../akuma/akuma.js";
 import { boundedListLimit, type LifecycleSelection } from "../bounded-list.js";
 import { boundedMap } from "../akuma/read-pool.js";
 import { observeDispatchesAt, type DispatchProjection } from "../dispatch/index.js";
@@ -26,10 +34,10 @@ import type { DispatchAssociation } from "../akuma/dispatch-association.js";
 import { World, type WorldRoot } from "../world.js";
 import { sweepInactiveAkumas } from "./akuma-retention.js";
 import { emitPluginSignal, stderrPluginDiagnostic } from "../plugin/akuma-signals.js";
-import type { AkumaAddressInput } from "./address.js";
+import { resolveAkumaAlias, type AkumaAddressInput } from "./address.js";
 import type { ForkInput, ForkResult, SpawnInput, SpawnResult, SpawnWaitHead } from "./akuma-creation.js";
 import { spawnAkumas, forkAkumas, type SpawnCoordinates } from "./akuma-creation.js";
-import { normalizedList, requireInput } from "./input.js";
+import { normalizedList, optionalNonblank, optionalSignal, requireInput } from "./input.js";
 import {
   historyAkuma,
   killAkuma,
@@ -68,6 +76,10 @@ export type AkumaAliasesInput = Readonly<{ akumaIds: readonly string[] }>;
 export type AkumaListInput = AkumaRosterInput & Readonly<{ repo?: Repo }>;
 export type AkumaList = z.output<typeof akumaCatalogueSchema>;
 export type AkumaNamesInput = Omit<AkumaNameCatalogInput, "cwd">;
+export type AkumaReconcileInput = Readonly<{ akuma?: string; signal?: AbortSignal }>;
+export type AkumaReconcileResult =
+  | Readonly<{ kind: "akuma"; akumaId: AkumaId; upgraded: boolean }>
+  | (Readonly<{ kind: "world" }> & HeartReconcileSummary);
 
 class AkumasHandle {
   #world: WorldRoot;
@@ -127,6 +139,21 @@ class AkumasHandle {
     const selected = new Set(normalizedList(values.akumaIds, "akumaIds", (value) => parseAkumaId(value).id));
     const path = await World.prove(this.#world);
     return (await readAliases(path)).filter((binding) => selected.has(binding.akumaId));
+  }
+
+  reconcile(input: AkumaReconcileInput & { akuma: string }): Promise<Extract<AkumaReconcileResult, { kind: "akuma" }>>;
+  reconcile(input?: AkumaReconcileInput & { akuma?: never }): Promise<Extract<AkumaReconcileResult, { kind: "world" }>>;
+  reconcile(input: AkumaReconcileInput): Promise<AkumaReconcileResult>;
+  async reconcile(input: AkumaReconcileInput = {}): Promise<AkumaReconcileResult> {
+    const values = requireInput(input, "Akumas.reconcile input", ["akuma", "signal"]);
+    const selector = optionalNonblank(values.akuma, "akuma");
+    const signal = optionalSignal(values.signal);
+    signal?.throwIfAborted();
+    const world = await World.prove(this.#world);
+    if (selector === undefined) return { kind: "world", ...(await reconcileAkumaHearts(world, signal)) };
+    const akumaId = selector.startsWith("@") ? await resolveAkumaAlias(world, selector) : parseAkumaId(selector).id;
+    const upgraded = await reconcileAkumaHeart(world, akumaId, signal);
+    return { kind: "akuma", akumaId, upgraded };
   }
 
   spawn(input: SpawnInput): Promise<SpawnResult> {

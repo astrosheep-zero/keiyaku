@@ -293,10 +293,13 @@ export const CONTRACT_COMMAND_SPECS = {
     positional: "optional",
     stdin: "none",
     flags: { "retry-hooks": "boolean", json: "boolean" },
-    usage: "reconcile [<kei/...>] [--retry-hooks] [--repo <path>]",
-    purpose: "Restore a Contract's Git workspace from its recorded state, or all of this World's.",
-    details:
-      "--retry-hooks reruns configured setup commands even when a Contract workspace already exists; otherwise they run when reconciliation creates it.",
+    usage: "reconcile [<kei/...|aku/...|@alias>] [--retry-hooks] [--repo <path>]",
+    purpose: "Repair Contract workspace effects or upgrade supported Akuma Hearts without adding history.",
+    details: [
+      "Select one Contract or Akuma (no globs). Omit the selector to reconcile the available Git repo and established invocation World.",
+      "--retry-hooks reruns configured Contract setup commands even when a workspace already exists; otherwise setup runs when reconciliation creates it.",
+      "--repo selects the Contract repo without changing the invocation World. Neither option applies to an addressed Akuma.",
+    ].join("\n"),
   },
   nuke: {
     positional: "none",

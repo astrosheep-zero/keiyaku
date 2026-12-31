@@ -29,11 +29,13 @@ checkpoints or changes retained history. This build has no converter for those
 versions. Current-format observation stays read-only. Reading a directly
 supported predecessor reports that an upgrade is required without changing its
 retained history or checkpointing its transaction log. Only an explicit Heart
-write transaction can convert that predecessor. Conversion and version
-publication commit only with an actual admitted fact change, preserving retained
-facts, their relationships, and allocation high-water marks. Refusal, failure,
-and an operation that changes no facts leave the predecessor and its retained
-history intact. Tell admission may observe the unchanged frozen Soul coordinate
+write transaction can convert that predecessor. Explicit Heart reconciliation
+commits only that conversion, without admitting any new facts, and does not
+acquire a writer for a Heart already observed in the current format. Ordinary
+writes commit conversion only with an actual admitted fact change. Both paths
+preserve retained facts, their relationships, and allocation high-water marks.
+Refusal, failure, and an ordinary operation that changes no facts leave the
+predecessor and its retained history intact. Tell admission may observe the unchanged frozen Soul coordinate
 on a verified supported predecessor for its filesystem preflight. This narrow
 observation neither exposes predecessor history to public readers nor converts
 it; the actual admitted write still owns conversion.

@@ -7,7 +7,7 @@ import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { readCoordinateLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
-import { CURRENT_TURN_TAIL_LIMIT, readSoul } from "./heart/index.js";
+import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, readSoul, upgradeHeartIfNeeded } from "./heart/index.js";
 import {
   akumaIdFromDirectoryName,
   akumaIdSchema,
@@ -149,6 +149,45 @@ export async function knownAkuma(
     });
   }
   return { runRoot, rows };
+}
+
+export type HeartReconcileSummary = Readonly<{ upgradedHearts?: number; errors?: readonly [string, ...string[]] }>;
+
+async function reconcileHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
+  try {
+    return (await upgradeHeartIfNeeded(paths, signal)) === "upgraded";
+  } catch (error) {
+    if (isHeartAbsent(error)) return false;
+    throw error;
+  }
+}
+
+export function reconcileAkumaHeart(world: WorldRoot, id: AkumaId, signal?: AbortSignal): Promise<boolean> {
+  return reconcileHeart(pathsForAkumaId(world, id), signal);
+}
+
+export async function reconcileAkumaHearts(world: WorldRoot, signal?: AbortSignal): Promise<HeartReconcileSummary> {
+  const { rows } = await knownAkuma(world);
+  const outcomes = await boundedMap(rows, async ({ id, paths }) => {
+    if (signal?.aborted) return false;
+    try {
+      return await reconcileHeart(paths, signal);
+    } catch (error) {
+      return `${id}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  });
+  signal?.throwIfAborted();
+  const errors: string[] = [];
+  let upgradedHearts = 0;
+  for (const outcome of outcomes) {
+    if (outcome === true) upgradedHearts += 1;
+    else if (typeof outcome === "string") errors.push(outcome);
+  }
+  const [first, ...rest] = errors;
+  return {
+    ...(upgradedHearts === 0 ? {} : { upgradedHearts }),
+    ...(first === undefined ? {} : { errors: [first, ...rest] }),
+  };
 }
 
 /**

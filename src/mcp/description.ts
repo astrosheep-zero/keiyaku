@@ -11,7 +11,8 @@ Observe: kanshi({}); ls({selector: "kei/" | "debt/" | "aku/" | "aku/*/*" | "aku/
 Contracts: bind({terms | forkOf, target?, gates?, after?, debt?}); terms is Markdown, gates: [] disables gates.
   amend({selector?, edits?: [{old, new}], target?, gates?, after?}); arc({selector?, body}).
   verify({selector?, index?, includeDirty?}); deliver({selector?, dryRun?, includeDirty?}); review({selector?, verdict: "satisfied" | "unsatisfied", summary}).
-  abandon({selector?, note?}); reconcile({selector?, retryHooks?}); omit a Contract selector in its worktree, except reconcile which then selects all.
+  abandon({selector?, note?}); omit a Contract selector in its worktree.
+Reconcile: reconcile({selector?, retryHooks?}); kei/... repairs Contract effects, aku/... or @alias upgrades one Heart (no repo or retryHooks), omission reconciles the available repo and existing invocation World.
 Akumas: spawn({akumaName, prompt?, alias?, contract?, workdir?}); tell({selector, prompt, interrupt?, wait?}); fork({selector, at?, prompt?, alias?}).
   kill({selector}); report({text}); surveil({selector, off?}) (off: true to unsurveil). Address an Akuma by aku/... or @alias.
   wait({selectors: [...], completion?: "any" | "all", duration?}); takes Contract IDs, Akuma IDs, aliases, or Akuma globs.

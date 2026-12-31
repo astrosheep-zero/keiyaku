@@ -19,6 +19,13 @@ export function fact(lines: string[], label: string, value: string | number | nu
   if (value !== undefined) lines.push(`  ${label}  ${value === null ? "absent" : safeText(String(value))}`);
 }
 
+export function heartReconcileLines(report: Readonly<{ kind: string; upgradedHearts?: number }>): string[] {
+  if (report.upgradedHearts === undefined) return report.kind === "akuma" ? ["  unchanged"] : [];
+  const lines: string[] = [];
+  fact(lines, "hearts upgraded", report.upgradedHearts);
+  return lines;
+}
+
 export function payload(lines: string[], label: string, value: string | undefined): void {
   if (value !== undefined) lines.push(`  ${label}`, ...exactIndentedLines(value, "  "));
 }

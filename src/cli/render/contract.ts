@@ -3,7 +3,6 @@ import type { ContinuationReport } from "../../library/continuation.js";
 import type { PartialOutcomeEnvelope } from "../../library/outcome.js";
 import type { VerbCompletion, VerbDisposition, VerbInput, VerbOutput } from "../../library/keiyaku-verbs.js";
 import { continuationErrors, failureReceipt, type FailureReceipt } from "../../library/outcome.js";
-import type { RepoReconcileReport } from "../../library/reconcile.js";
 import {
   admissionLines,
   checkLines,
@@ -11,6 +10,7 @@ import {
   effectLines,
   fact,
   failureLines,
+  heartReconcileLines,
   diagnosticReceipts,
   recoveryLines,
   payload,
@@ -247,7 +247,9 @@ function conclusionLines(value: ContractEvidence, ids: GitAbbreviations): string
   if (value.kind === "refused") return reasonLines(value.reason, "reason", ids);
   if (value.kind === "retry") return reasonLines(value as never, "reason", ids);
   if (value.kind === "missing") return ["  reason  contract missing"];
-  if (value.kind === "world-observation-failed") return diagnosticLines(value.diagnostic);
+  if (value.kind === "akuma") return heartReconcileLines(value);
+  if (value.kind === "world-observation-failed")
+    return [...diagnosticLines(value.diagnostic), ...heartReconcileLines(value)];
   if (value.kind !== "handoff") return [];
   const lines = [
     `  workspace  ${safeText(value.worktreePath)}`,
@@ -296,20 +298,20 @@ function addressedIdentity(
   input: VerbInput<ContractResultName>,
   error: unknown,
 ): string | undefined {
+  if (value?.kind === "akuma") return value.akumaId;
   if (value !== undefined && "contractId" in value && value.contractId !== undefined) return value.contractId;
   return isKeiyakuError(error, "arc-document") ? error.contract : "selector" in input ? input.selector : undefined;
 }
 
-function worldLines(
-  value: Extract<RepoReconcileReport | PartialOutcomeEnvelope, { kind: "world" }>,
-  ids: GitAbbreviations,
-): string[] {
+function worldLines(value: Extract<ContractEvidence, { kind: "world" }>, ids: GitAbbreviations): string[] {
   const lines: string[] = [];
   for (const contract of value.contracts ?? []) {
     fact(lines, "contract", contract.contractId);
     for (const effect of contract.effects ?? []) lines.push(...effectLines(effect, ids));
     lines.push(...diagnosticReceipts(contract), ...recoveryLines(contract.recoverySnapshots));
   }
+  lines.push(...heartReconcileLines(value));
+  if ("errors" in value) lines.push(...diagnosticReceipts(value));
   return lines;
 }
 

@@ -238,6 +238,24 @@ export async function withHeartTransaction<T>(
   return finishTransaction(database, body, upgrade);
 }
 
+/** Reconcile only the schema, never admitting an execution or surveillance fact. */
+export async function upgradeHeartIfNeeded(paths: AkumaPaths, signal?: AbortSignal): Promise<"upgraded" | "current"> {
+  signal?.throwIfAborted();
+  using reader = await openExistingDatabase(paths.heart, 0, "ro");
+  if ((await acquire(() => checkHeartSchema(reader, paths.heart, true), signal)) === undefined) return "current";
+
+  signal?.throwIfAborted();
+  using database = await openExistingDatabase(paths.heart, 0);
+  const upgrade = await beginTransaction(database, paths.heart, "write", signal);
+  return finishTransaction(database, () => {
+    // Another writer may have converted it while this operation waited.
+    if (upgrade === undefined) return "current";
+    database.exec("PRAGMA cache_spill=OFF");
+    upgradeHeartSchema(database, upgrade);
+    return "upgraded";
+  });
+}
+
 function rollbackTransaction(database: DatabaseSync): void {
   try {
     database.exec("ROLLBACK");

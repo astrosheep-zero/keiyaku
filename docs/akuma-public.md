@@ -11,7 +11,8 @@ kill observations.
 `Akumas` owns World selection, Alias and Contract selector resolution, Dispatch
 and DebtHolder association, and plural selection around this product;
 those concerns do not become single-Akuma handle methods. `Akuma` remains
-independent of Repo and selector composition.
+independent of Repo and selector composition. Explicit Heart reconciliation is a
+World-bound Akumas operation, not a selected handle observation.
 
 A selected Akuma may record an explicit progress report on its current execution
 as observed at admission; it is refused when the Akuma is not executing.

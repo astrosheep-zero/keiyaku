@@ -8,7 +8,8 @@ import { addDebtInputSchema, updateDebtInputSchema } from "../debt/input.js";
 import { amendInputSchema } from "./input.js";
 import type { AkumaReportResult } from "../akuma/akuma-instance.js";
 import type { AkumaSurveillanceResult } from "../akuma/akuma-owner.js";
-import { akumaIdSchema, parsePublicHistoryId } from "../akuma/identity.js";
+import { akumaIdSchema, parsePublicHistoryId, type AkumaId } from "../akuma/identity.js";
+import type { HeartReconcileSummary } from "../akuma/akuma.js";
 import { gateWord } from "../core/facts/types.js";
 import { validateAkumaName } from "../identity/normalize.js";
 import { contractIdSchema } from "../git/identity.js";
@@ -117,7 +118,7 @@ const akumaSetSelector = text.refine(
   (value) => akumaSelector.safeParse(value).success || valid(parseAkumaGlob)(value),
   "expected an Akuma ID, alias or glob",
 );
-const historySelector = text.refine(
+const addressedSelector = text.refine(
   (value) => completeContract.safeParse(value).success || akumaSelector.safeParse(value).success,
   "expected a Contract ID, Akuma ID or alias",
 );
@@ -320,12 +321,21 @@ export const verbs = Object.freeze({
     effect: "read",
   },
   reconcile: {
-    description: "Repair interrupted Git, worktree, or hook state for one Contract or all; safe to repeat.",
+    description: "Repair Contract workspace effects or upgrade supported Akuma Hearts; safe to repeat.",
     input: z
       .strictObject({
-        selector: completeContract.exactOptional().describe("kei/...; omit for all."),
-        retryHooks: optBool,
+        selector: addressedSelector
+          .exactOptional()
+          .describe("kei/..., aku/..., or @alias (no globs); omit for the World."),
+        retryHooks: optBool.describe("Retry Contract setup hooks; not valid for an addressed Akuma."),
       })
+      .refine(
+        ({ selector, retryHooks }) => retryHooks !== true || selector === undefined || selector.startsWith("kei/"),
+        {
+          path: ["retryHooks"],
+          message: "retryHooks is only valid for Contract reconciliation",
+        },
+      )
       .readonly(),
     effect: "write",
   },
@@ -411,7 +421,7 @@ export const verbs = Object.freeze({
     description: "Read recent Contract or Akuma history, or one full entry by ID.",
     input: z
       .strictObject({
-        selector: historySelector.exactOptional().describe(historySelectorDescription),
+        selector: addressedSelector.exactOptional().describe(historySelectorDescription),
         item: z
           .union([historyInputSchemas[0].shape.id, z.literal("answer")])
           .exactOptional()
@@ -562,7 +572,10 @@ export type VerbOutputs = Readonly<{
   review: ReviewOutcome;
   abandon: AbandonOutcome;
   show: Guidance | DebtShowResult | DebtAbsent;
-  reconcile: ReconcileCompletion | RepoReconcileReport;
+  reconcile:
+    | ReconcileCompletion
+    | (RepoReconcileReport & HeartReconcileSummary)
+    | Readonly<{ kind: "akuma"; akumaId: AkumaId; upgradedHearts?: 1 }>;
   spawn: SpawnResult;
   fork: ForkResult;
   tell: AkumaTellResult;

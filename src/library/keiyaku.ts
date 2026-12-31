@@ -1,5 +1,12 @@
 /** @architectureCompositionRoot */
-import { arcDocumentError, invocationCoordinates, repoUse, usageError, type RepoUse } from "./keiyaku-coordinates.js";
+import {
+  arcDocumentError,
+  invocationCoordinates,
+  repoUse,
+  usageError,
+  type InvocationCoordinates,
+  type RepoUse,
+} from "./keiyaku-coordinates.js";
 import { isKeiyakuError, errorCategory, formatZodError } from "../errors.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
@@ -25,6 +32,8 @@ import { akumaCallerFromEnvironment } from "./keiyaku-identity.js";
 import { whoami } from "./keiyaku-identity.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import { Settings } from "../settings.js";
+import { World } from "../world.js";
+import { withOutcomeReceipt } from "./outcome.js";
 import { Keis } from "./contract-composition.js";
 import { bindKei, prepareContractTerms } from "./contract-creation.js";
 import { captureLocalContractComposition } from "./contract-settings.js";
@@ -197,11 +206,33 @@ export class Keiyaku {
       if (selector?.startsWith("debt/")) return debt.debtShow(this.#input, selector);
       return await (await this.#selected(selector)).contract.guidance();
     },
-    reconcile: async ({ selector, ...input }) => {
-      const { cwd, library } = await this.#keis();
-      if (selector === undefined) return await library.reconcile(input);
-      const id = await this.#resolve(library, selector, cwd);
-      return await library.reconcile({ ...input, contract: id });
+    reconcile: async ({ selector, ...input }, controls) => {
+      const at = await this.#coordinates(repoUse("reconcile", { selector }));
+      if (selector?.startsWith("kei/")) {
+        const { library } = await this.#keis(at);
+        return await library.reconcile({ ...input, contract: selector });
+      }
+      if (selector !== undefined) {
+        if (at.world === null) throw usageError("no Keiyaku world contains the invocation cwd");
+        const { akumaId, upgraded } = await Akumas.of(at.world).reconcile({
+          akuma: selector,
+          ...executionSignal(controls),
+        });
+        return { kind: "akuma", akumaId, ...(upgraded ? { upgradedHearts: 1 } : {}) };
+      }
+
+      const world = at.world !== null && (await World.established(at.world)) ? at.world : null;
+      const contracts =
+        at.repo === undefined ? { kind: "world" as const } : await (await this.#keis(at)).library.reconcile(input);
+      if (world === null) return contracts;
+      try {
+        const { kind: _kind, ...hearts } = await Akumas.of(world).reconcile(executionSignal(controls));
+        return { ...contracts, ...hearts };
+      } catch (error) {
+        if (contracts.kind === "world" && "contracts" in contracts)
+          throw withOutcomeReceipt(error, contracts, controls.signal);
+        throw error;
+      }
     },
     spawn: async ({ prompt, contract, workdir, alias, ...input }, controls) => {
       const at = await this.#coordinates(repoUse("spawn", { contract }));
@@ -474,8 +505,8 @@ export class Keiyaku {
     });
   }
 
-  async #keis() {
-    const at = await this.#coordinates("required");
+  async #keis(at?: InvocationCoordinates) {
+    at ??= await this.#coordinates("required");
     if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
     const configuration = await this.#settings(at.repo.root);
     const composition = captureLocalContractComposition({ settings: configuration });

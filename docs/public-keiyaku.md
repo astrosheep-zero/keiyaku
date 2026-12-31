@@ -112,6 +112,16 @@ that Contract's appointed live managed worktree; an explicit execution directory
 always takes precedence. Product surfaces neither depend on the facet nor
 require it to operate.
 
+Explicit reconciliation selects the Contract owner for one Contract and the
+Heart owner for one Akuma identity or Alias. An Akuma selection uses only the
+invocation World and refuses a Repo override or an explicit retry of Contract
+hooks. With neither subject selected, it composes Contract reconciliation when
+there is a Repo and Heart reconciliation when the invocation World is already
+established. It never establishes a missing World. An existing Akuma-only
+World can reconcile without Git; absence of both coordinates refuses. The
+World report preserves confirmed work and local failure evidence independently
+of other members. Observation never performs this repair implicitly.
+
 A complete environment actor declaration takes precedence over host identity;
 otherwise the supplied Owner takes precedence over native environment
 attribution. A partial actor declaration is always invalid. Supplied identity

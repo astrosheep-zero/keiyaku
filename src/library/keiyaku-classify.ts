@@ -47,9 +47,12 @@ function classifyReconcile(result: VerbOutput<"reconcile">): VerbDisposition {
       return "refused";
     case "world-observation-failed":
       return "failed";
+    case "akuma":
+      return "accepted";
     case "contract":
       return result.errors === undefined ? "accepted" : result.retryable === true ? "retryable" : "failed";
     case "world": {
+      if (result.errors !== undefined) return "failed";
       const stopped = result.contracts?.filter((item) => item.errors !== undefined) ?? [];
       return stopped.length === 0
         ? "accepted"

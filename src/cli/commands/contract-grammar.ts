@@ -242,7 +242,11 @@ export function parseContractCommand(parts: ContractTokens): CliRequest {
     case "ls":
       return parseLs(parts);
     case "reconcile":
-      return { name: "reconcile", input: { ...selected, retryHooks: parts.flags["retry-hooks"] === true }, output };
+      return {
+        name: "reconcile",
+        input: parts.flags["retry-hooks"] === true ? { ...selected, retryHooks: true } : selected,
+        output,
+      };
     case "nuke": {
       const confirm = optionalFlag(parts.flags, "confirm");
       return { name: "nuke", input: confirm === undefined ? {} : { confirm }, output };

@@ -1,10 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Debts, Keis, Repo, Settings, World } from "../src/index.js";
+import { Debts, Keis, Keiyaku, Repo, Settings, World, isKeiyakuError } from "../src/index.js";
 import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
+
+test("invocation reconciliation requires authority without creating a missing World", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "keiyaku-reconcile-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const noAuthority = Keiyaku.for({ cwd: directory, environment: {} });
+  await assert.rejects(noAuthority.reconcile(), (error) => isKeiyakuError(error, "no-git-world"));
+  assert.equal(existsSync(join(directory, ".keiyaku")), false);
+
+  const { path } = repositoryWithMain();
+  const gitOnly = Keiyaku.for({ cwd: path, environment: {}, home: join(path, ".git", "isolated-home") });
+  const value = await gitOnly.reconcile();
+  assert.deepEqual(value, { kind: "world" });
+  assert.equal(existsSync(join(path, ".keiyaku")), false);
+  assert.deepEqual(
+    modelOutputSchemas.reconcile.parse(modelToolOutput("reconcile", { kind: "returned", value }, "accepted").structuredContent),
+    value,
+  );
+});
+
+test("Akuma reconcile refuses globs, hook retry, and a Repo override before discovery", async () => {
+  const { path } = repositoryWithMain();
+  const cwd = join(path, "nonexistent");
+  const invocation = Keiyaku.for({ cwd, environment: {} });
+  await assert.rejects(invocation.reconcile({ selector: "aku/*/*" }), /expected a Contract ID, Akuma ID or alias/u);
+  await assert.rejects(invocation.run("reconcile", { selector: "@legacy", retryHooks: true }), /only valid for Contract/u);
+  await assert.rejects(
+    Keiyaku.for({ cwd, repo: path, environment: {} }).reconcile({ selector: "aku/claude/1234abcd" }),
+    /repo has no consumer for reconcile/u,
+  );
+});
 
 test("create hook receipts retain only completed commands from the current reconciliation", async () => {
   const repository = repositoryWithMain();

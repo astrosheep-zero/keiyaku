@@ -6,7 +6,7 @@ import { Repo } from "./repo.js";
 import type { ContractId } from "../core/facts/types.js";
 import type { VerbName } from "./keiyaku-verbs.js";
 
-export type RepoUse = "none" | "optional" | "required";
+export type RepoUse = "none" | "optional" | "required" | "world-or-repo";
 type Selection = Readonly<{ selector?: string; selectors?: readonly string[]; contract?: string }>;
 type RepoPolicy = RepoUse | ((input: Selection) => RepoUse);
 const repoPolicies: Record<VerbName, RepoPolicy> = {
@@ -17,7 +17,8 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   verify: "required",
   review: "required",
   abandon: "required",
-  reconcile: "required",
+  reconcile: ({ selector }) =>
+    selector === undefined ? "world-or-repo" : selector.startsWith("kei/") ? "required" : "none",
   region: "required",
   report: "none",
   surveil: "none",
@@ -128,6 +129,8 @@ export async function invocationCoordinates(input: CoordinateInput): Promise<Inv
   const worldRepo = invocation?.kind === "present" ? invocation.repo : undefined;
   try {
     const world = await World.resolve({ cwd, ...(worldRepo === undefined ? {} : { repositoryRoot: worldRepo.root }) });
+    if (input.use === "world-or-repo" && repo === undefined && world.root === null && invocation?.kind === "absent")
+      throw invocation.error;
     return {
       cwd,
       ...(repo === undefined ? {} : { repo }),
