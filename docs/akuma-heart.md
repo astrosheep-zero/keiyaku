@@ -1,9 +1,9 @@
 # Akuma Heart
 
-Heart is the sole durable Akuma authority. It owns Soul, Body, Turn, session,
-activity, Tell, control, kill, hung, and seal facts; schemas, custody,
-transactions, and public projections. Private database layout and row mechanics
-are not law.
+Heart is the sole durable authority for Akuma execution. It owns Soul, Body,
+Turn, session, activity, Tell, control, kill, hung, and seal facts; schemas,
+custody, transactions, and public projections. Private database layout and row
+mechanics are not law.
 
 ## Custody And Timeline
 
@@ -133,11 +133,10 @@ new durable activity index, cache, daemon, or migration.
 
 ## Durable Facts And Judges
 
-Soul freezes birth identity, recipe, cwd, origin, optional declared caller,
-and the runtime-instruction opt-out. Absent caller attribution is valid and remains
-absent without migration or backfill; malformed present attribution is corrupt
-rather than unknown. Caller admission and durable decoding share one validation
-meaning. Attribution introduces no cross-World lookup or second identity store.
+Soul freezes birth identity, recipe, cwd, origin, and the runtime-instruction
+opt-out. Caller lineage belongs to [Attribution](attribution.md), not Heart.
+Heart ignores legacy Soul caller data on read without rewriting it or requiring
+conversion for that data.
 One recipe member stays mutable: the current runtime model, the single model
 this Akuma is admitted to run. Birth seeds it from the admitted selection, which
 is configured intent rather than proof of native use; afterwards only the exact

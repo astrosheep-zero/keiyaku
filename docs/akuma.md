@@ -25,16 +25,12 @@ failure preserves the allocation's existing leash and seal judgment; observation
 never adopts, reuses, or silently recreates it.
 
 Soul is the immutable birth snapshot: identity, admitted akumaName/provider
-recipe, execution cwd, origin, optional declared caller, and the choice to omit
-Keiyaku execution instructions. That opt-out changes
-neither personality nor capabilities and remains frozen across wake and resume.
-Caller attribution is independent of origin and fork lineage. It names either
-an Akuma in its World or an external integration identity; absence is legal
-for both existing and new births. Attribution is not authentication and never
-changes Contract testimony or admission authority. A
-Body is the one live driver, holding the exclusive leash for its lifetime. The
-leash is the sole execution-seat and liveness authority; Heart owns durable
-facts. Live process custody is a handle held by the spawning Body or adapter,
+recipe, execution cwd, origin, and the choice to omit Keiyaku execution
+instructions. That opt-out changes neither personality nor capabilities and
+remains frozen across wake and resume. Birth origin distinguishes spawn from
+fork heritage, not who called. A Body is the one live driver, holding the
+exclusive leash for its lifetime. The leash is the sole execution-seat and
+liveness authority; Heart owns durable facts. Live process custody is a handle held by the spawning Body or adapter,
 never a persisted process description. No successor reconstructs its
 predecessor's process authority.
 
@@ -160,18 +156,10 @@ erase it. Home supplies akumaName configuration only, never runtime authority.
 The accepted risk of force-cleaning repository-local management state is not
 hidden by a second store or automatic defense.
 
-Caller ancestry is observed directly from frozen Souls for the answer that needs
-it; no persistent lineage record stands beside Heart custody. A caller-scoped
-roster observes frozen Souls across the recognized World to establish its extent,
-while a caller-scoped running count may limit direct Soul observation to the
-ancestry needed to prove its running descendants; no file timestamp or stored
-edge substitutes for direct Soul evidence. An absent
-Soul is unborn evidence, an unreadable Soul is uncertainty rather than absence,
-and a readable downstream edge cannot bridge an unreadable one above it. The
-observation neither repairs nor rewrites Heart or Soul bytes. Confirmed World
-reset still recognizes the retired lineage-record file names as known custody
-and removes them with the rest of known Akuma custody; unknown bytes remain
-foreign.
+[Attribution](attribution.md) alone supplies caller ancestry and fleet
+membership. Heart and leash still establish birth and life, not ancestry.
+Confirmed World reset recognizes retired lineage storage as known Akuma
+custody; unknown bytes remain foreign.
 
 Confirmed World reset stops and retains each recognized Akuma's leash through
 deletion of its known custody. It removes only known management material and
@@ -183,13 +171,13 @@ complete deletion retains custody for retry.
 
 One Akuma owner implements creation, admission, observation, and lifecycle. The
 standalone identity handle and plural selection are faces over those same
-algorithms rather than parallel orchestrators. That owner reads only Heart, leash, provider, akumaName,
-Settings, and filesystem state; optional Alias, Dispatch, and Contract
-associations are composed after its values by the World composition that owns
-them, so a standalone operation still works when those optional authorities are
-corrupt or unavailable. Its roster supplies native membership, semantic
-activity order, and observed extent, and the upper composition attaches Alias
-context without counting or reopening the board.
+algorithms rather than parallel orchestrators. That owner reads Heart, leash,
+provider, akumaName, Settings, and filesystem state. Attribution is independent
+of native execution; Alias, Dispatch, and Contract associations are composed
+by their World owners. Unavailability of optional authorities does not prevent
+standalone operations that do not ask for their facts. The roster supplies
+native membership, semantic activity order, and observed extent. The upper
+composition attaches Alias context without counting or reopening the board.
 
 The public surface composes identity, akumaName, Heart, Body, provider,
 publication, and Settings. Body drives providers and writes typed Heart facts. Provider adapters depend on the provider-neutral boundary, never

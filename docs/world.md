@@ -35,8 +35,8 @@ synthetic aggregate observation.
 
 ## Product Boundaries
 
-Debt authority, Akuma runtime facts, Settings, and Kanshi each retain their own
-owner and storage. World only supplies their shared coordinate. Git discovery
+Debt, Akuma runtime, Attribution, Settings, and Kanshi retain their own
+boundaries. World only supplies their shared coordinate. Git discovery
 and an explicit Contract repository are separate concerns: selecting a Contract
 repository never rewrites the invocation World, and a Contract-selected Akuma
 operation does not scan or substitute another World.
@@ -60,9 +60,9 @@ retryable under the same literal confirmation, but reset creates no preview,
 token, snapshot hash, prompt, world-wide transaction, ledger, backup, trash,
 undo, or lifecycle simulation.
 
-Only recognized Keiyaku management custody in the selected World is in scope.
-Repository source and business refs, ordinary worktree contents, authored
-settings and configuration, global resources, unknown files, and foreign
+Only recognized Keiyaku management custody in the selected World is in scope,
+including [Attribution](attribution.md). Repository source and business refs,
+ordinary worktree contents, authored settings, global resources, unknown files, and foreign
 worktrees remain. A marker or directory disappears only after its owner leaves
 it empty. Unrecognized bytes within an otherwise known management area remain
 preserved; reset never adopts arbitrary files merely because they lie nearby.

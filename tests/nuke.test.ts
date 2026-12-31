@@ -10,6 +10,7 @@ import { nukeGit } from "../src/git/nuke.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { worktreePath } from "../src/git/workspace.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";
+import { attributionDbPath, recordAction } from "../src/attribution/index.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { nukeWithGit } from "../src/library/nuke.js";
 import { appointManagedWorktrees } from "../src/workspace-place.js";
@@ -97,12 +98,18 @@ test("confirmed reset stops live writers and removes only owned state", { timeou
   const unmanaged = [join(paths.directory, "unknown.bin"), join(foreign, "keep.txt")];
   writeFileSync(settings, '{"project":true}\n');
   for (const path of unmanaged) writeFileSync(path, "retained\n");
+  const attribution = attributionDbPath(world);
+  await recordAction(world, { entityId: "kei/nuke-managed", action: "bind", at: AT });
+  const companions = [`${attribution}-wal`, `${attribution}-shm`];
+  for (const path of companions) writeFileSync(path, "retained SQLite companion");
 
   assert.deepEqual(await nuke({ world, confirm: world }), {
     kind: "reset", refs: 2, worktrees: 1, debts: 1, akumas: 1,
   });
   await body;
-  for (const path of [paths.heart, paths.leash, managedPath]) assert.equal(existsSync(path), false, path);
+  for (const path of [paths.heart, paths.leash, managedPath, attribution, ...companions]) {
+    assert.equal(existsSync(path), false, path);
+  }
   assert.equal((await debt.read()).kind, "missing");
   assert.ok(!refPresent(raw, STATE) && !refPresent(raw, DELIVERY));
   assert.ok(refPresent(raw, "refs/heads/business"));
@@ -111,10 +118,19 @@ test("confirmed reset stops live writers and removes only owned state", { timeou
   assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset" });
 });
 
+test("reset removes attribution in a World without Git or other product facts", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "attribution-reset-"));
+  await recordAction(world, { entityId: "debt/example", action: "debt.add", at: AT });
+  assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset" });
+  assert.equal(existsSync(attributionDbPath(world)), false);
+});
+
 test("failure to stop a live writer leaves all owners' state untouched", async (t) => {
   const { raw, world, managedPath, debt } = await resetFixture();
   const { allocated, holder } = await bornBody(world, "deadbeef", AT);
   t.after(() => holder.release());
+  const attribution = attributionDbPath(world);
+  await recordAction(world, { entityId: "kei/nuke-managed", action: "bind", at: AT });
   const result = await nuke({ world, confirm: world });
   assert.ok(result.kind === "failed");
   assert.match(result.errors.join("\n"), /could not be stopped/u);
@@ -125,6 +141,7 @@ test("failure to stop a live writer leaves all owners' state untouched", async (
   assert.ok(refPresent(raw, STATE));
   assert.ok(existsSync(managedPath));
   assert.ok(existsSync(allocated.paths.heart));
+  assert.ok(existsSync(attribution));
   assert.equal((await debt.read()).kind, "present");
 });
 

@@ -102,11 +102,12 @@ same repository-selection rule before coordinate discovery: a Repo is required
 for Contract operations, optional for composite observation or association
 where it can contribute evidence, and refused for a selection that consumes
 only World authority. The facet adapts caller-supplied
-coordinates, Contract selection, and an optional host Owner supplied once as
-invocation identity. The identity is host context, never model business input.
-Construction validates and snapshots it synchronously, without reading product
-state or altering the captured environment. Invalid or blank identity refuses
-rather than falling back. These declarations are not authentication. When spawn
+coordinates and Contract selection. Invocation context can carry a host Owner
+and known execution provenance (provider, model, and effort), never as model
+business input. Construction validates and snapshots context synchronously,
+without reading product state or altering the captured environment. Invalid or
+blank identity refuses rather than falling back. These declarations are not
+authentication. When spawn
 associates a Contract without an explicit execution directory, it defaults to
 that Contract's appointed live managed worktree; an explicit execution directory
 always takes precedence. Product surfaces neither depend on the facet nor
@@ -188,12 +189,11 @@ when empty or unavailable. Contract, Debt, and Akuma-instance catalogues share
 active, settled, or complete selection, defaulting to active: still in play versus
 at rest. Each product owns its lifecycle classification and retains its own row
 vocabulary; invocation never reclassifies it. Lifecycle selection is refused for
-akumaName definitions. Instance caller selection remains instance-only and
-intersects lifecycle selection before bounding; the remainder describes that
-filtered set. Invocation caller
-scoping selects only this invocation's effective caller identity; absent or
-ambiguous identity is usage. The native Akumas composition independently retains
-explicit caller selection. There is no
+akumaName definitions. Caller-scoped listing covers Akuma instances, Contracts,
+and Debts through the effective caller's World-local
+[Attribution fleet](attribution.md). It intersects native lifecycle selection
+before bounding; absent or ambiguous caller identity is usage. The native
+Akumas composition independently retains explicit caller selection. There is no
 cross-family catalogue, category status, or plural status result.
 
 Guidance and detail read one Contract or Debt (omitting the selector resolves

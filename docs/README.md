@@ -8,7 +8,7 @@ surface. Read every owner named for the surface being changed.
 | Chapter | Owns |
 | --- | --- |
 | [public-api.md](public-api.md) | Package-root composition, Contract handles and operations, construction, and delivery diff. |
-| [public-keiyaku.md](public-keiyaku.md) | Invocation facet, coordinate discovery, selection routing, and caller attribution. |
+| [public-keiyaku.md](public-keiyaku.md) | Invocation facet, coordinate discovery, selection routing, and invocation identity. |
 | [public-akuma.md](public-akuma.md) | Package-root Akuma creation, addressing, selection operations, and cross-product composition. |
 | [public-results.md](public-results.md) | Public result and progress schema ownership, and the meaning of Contract outcomes including refusal, retry, delivery preview, and admission. |
 | [document.md](document.md) | Contract document authority, amendment and arc intent, and reserved authorial boundaries. |
@@ -21,6 +21,7 @@ surface. Read every owner named for the surface being changed.
 | [settlement.md](settlement.md) | Post-admission cross-product settlement, Debt associations, and replay. |
 | [dispatch.md](dispatch.md) | Immutable Akuma-to-Contract dispatch facts, Git persistence, publication, and reads. |
 | [alias.md](alias.md) | World-local movable Akuma aliases, file authority, locking, and durable replacement. |
+| [attribution.md](attribution.md) | World-local entity origins, action provenance, and caller fleet membership. |
 | [cli.md](cli.md) | Root invocation boundary, command intent, adaptation, and refusal direction. |
 | [cli-debt.md](cli-debt.md) | Debt command intent, refusal direction, and Debt-facing presentation. |
 | [cli-output.md](cli-output.md) | Help composition, shared rendering, and process outcome direction. |

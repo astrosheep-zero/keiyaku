@@ -16,16 +16,17 @@ status presentation and command.
 Registration alone does not expose these tools directly to the model. Pi
 activates a registered codemode capability at session start; when none is
 available it warns once rather than falling back to direct exposure. Each call
-captures the current session's Owner and invocation directory independently,
-supplying that Owner once to the invocation facet for caller and notification
-attribution. Inherited host identity cannot replace this current session.
-Workers remain detached from the Pi session; cancelling observation or retiring
-the session does not stop admitted work.
+captures the current session's Owner, invocation directory, and known execution
+provider, model, and effort. The invocation facet receives the Owner once for
+caller and notification attribution. Inherited identity cannot replace the
+current session. Workers remain detached from the Pi session; cancelling
+observation or retiring the session does not stop admitted work.
 
 Pi tools and footer share host-context capture and identity selection.
 The footer counts readable running descendants in the flagship session's
-birth-caller tree; inside an Akuma it selects that actor's subtree, not separate
-native sessions. Tell recipients never establish ancestry. Caller failure makes
+[Attribution fleet](attribution.md); inside an Akuma it selects that actor's
+subtree, not separate native sessions. Tell recipients never establish ancestry.
+Caller failure makes
 only the Akuma count unavailable, never World-wide. Contract and Debt counts and
 the World-board overlay retain their scope. Session replacement fences old
 reads; refresh uses one read at a time and coalesces requests. Counts describe
@@ -121,8 +122,9 @@ at Turn start, explicit progress report, Turn outcome, and Body end (never at
 birth or public reads), with
 no persistent index, repair store, or background retry daemon:
 
-- **Canonical identity only.** Mirrors and parents match only persisted
-  canonical World and Akuma identity (or unique, fresh, unarchived native host
+- **Canonical identity only.** Parent lookup reads Akuma origin attribution,
+  not Soul. Mirrors and parents match only persisted canonical World and Akuma
+  identity (or unique, fresh, unarchived native host
   session identity for external callers), never titles, cwds, aliases, fork
   ancestry, or opaque resume handles. Incomplete, ambiguous, cyclic, or deep
   ancestry refuses attachment without blocking independent runtime refresh.

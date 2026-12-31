@@ -84,6 +84,7 @@ const libraryOwner = {
     types("bounded-list.ts", ["LifecycleSelection"]),
     any("akuma/**"),
     any("alias/**"),
+    any("attribution/**"),
     any("document/**"),
     any("contract-worktree.ts"),
     any("core/facts/**"),
@@ -187,7 +188,15 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
   compositionBoundaries: [
     {
       source: "library/**",
-      ownerPaths: ["akuma/**", "alias/**", "dispatch/**", "settlement/**", "debt/**", "workspace-place.ts"],
+      ownerPaths: [
+        "akuma/**",
+        "alias/**",
+        "attribution/**",
+        "dispatch/**",
+        "settlement/**",
+        "debt/**",
+        "workspace-place.ts",
+      ],
       rootMarker: "architectureCompositionRoot",
     },
   ],
@@ -858,6 +867,18 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       source: "akuma/plugin-diagnostic.ts",
       allow: [runtime("settings.ts", ["boundedDiagnostic"]), types("akuma/identity.ts", ["AkumaPaths"])],
     },
+    {
+      source: "attribution/**",
+      allow: [
+        errorBase,
+        any("akuma/caller.ts"),
+        any("akuma/identity.ts"),
+        any("attribution/**"),
+        any("core/facts/types.ts"),
+        any("debt/identity.ts"),
+        any("world.ts"),
+      ],
+    },
     { source: "akuma/read-pool.ts", allow: [] },
     {
       source: "akuma/timeline-text.ts",
@@ -871,6 +892,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         any("akuma/**"),
         boundedList,
         any("alias/**"),
+        any("attribution/**"),
         any("core/facts/**"),
         any("dispatch/**"),
         any("identity/**"),

@@ -87,6 +87,7 @@ export const capabilityPolicy = {
       owners: [
         { source: "akuma/**" },
         { source: "alias/**" },
+        { source: "attribution/**" },
         { source: "cli/**" },
         { source: "contract-worktree.ts" },
         { source: "coordination/**" },
@@ -122,7 +123,7 @@ export const capabilityPolicy = {
     },
     {
       module: "node:sqlite",
-      owners: [{ source: "akuma/heart/**" }, { source: "coordination/**" }],
+      owners: [{ source: "akuma/heart/**" }, { source: "attribution/**" }, { source: "coordination/**" }],
     },
     { module: "crypto", owners: [] },
   ],
@@ -186,7 +187,10 @@ export const capabilityPolicy = {
     { capability: "math-random", owners: [] },
     { capability: "module-mutable-state", owners: ["plugin/runtime.ts"] },
     { capability: "date-now", owners: ["cli/**", "mcp/adapter.ts", "pi/index.ts", "protocol/**"] },
-    { capability: "new-date-current", owners: ["akuma/**", "dispatch/**", "kanshi/**", "protocol/**", "debt/**"] },
+    {
+      capability: "new-date-current",
+      owners: ["akuma/**", "attribution/**", "dispatch/**", "kanshi/**", "protocol/**", "debt/**"],
+    },
     {
       capability: "process-argv",
       owners: ["akuma-body.ts", "akuma/detached-body.ts", "cli/**", "mcp/index.ts", "git/hooks.ts", "scripts/**"],

@@ -2,6 +2,7 @@
 import { rmdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { AkumaResetStopError, stopAkuma } from "../akuma/nuke.js";
+import { nukeAttribution } from "../attribution/index.js";
 import { GitResetStopError, nukeGit } from "../git/nuke.js";
 import type { GitRepository } from "../git/process.js";
 import { isOperationalFailure } from "../protocol/progress.js";
@@ -11,7 +12,7 @@ import { requireInput, requireMarkdown } from "./input.js";
 import { validated } from "./outcome.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 
-type ResetOwner = "akuma" | "git" | "debt" | "world";
+type ResetOwner = "akuma" | "attribution" | "git" | "debt" | "world";
 export type NukeInput = Readonly<{ world: WorldRoot; confirm?: string }>;
 type ResetRemovals = Readonly<{ refs?: number; worktrees?: number; debts?: number; akumas?: number }>;
 export type ResetReceipt =
@@ -96,6 +97,7 @@ export async function nukeWithGit(input: NukeInput, gitOptions?: NukeGitOptions)
         });
         if (result.closeLag !== undefined) warnings.push(result.closeLag.diagnostic);
       }),
+      runOwner("attribution", () => nukeAttribution(world)),
       runOwner("debt", async () => {
         attempted.add("debt");
         await nukeDebt(world, {
