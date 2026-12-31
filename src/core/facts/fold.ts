@@ -1,5 +1,5 @@
 import { authorityCorruptionError } from "./errors.js";
-import type { ArcEntry, AttestationEntry, ContractTerms, ContractState, BindEntry, JournalEntry } from "./types.js";
+import type { AttestationEntry, ContractTerms, ContractState, BindEntry, JournalEntry } from "./types.js";
 import { sameTarget } from "./types.js";
 import { gatesSatisfied } from "./gate.js";
 
@@ -40,14 +40,6 @@ function stateFromBind(
 
 function requireActive(state: ContractState, entry: JournalEntry): void {
   if (state.terminal !== null) foldError(`terminal contract cannot accept ${entry.kind}`);
-}
-
-function foldArc(state: ContractState, entry: ArcEntry): ContractState {
-  const expectedSequence = (state.currentArc?.data.seq ?? 0) + 1;
-  if (entry.data.seq !== expectedSequence) {
-    foldError(`arc sequence must be ${expectedSequence}`);
-  }
-  return { ...state, currentArc: entry };
 }
 
 function foldEntry(state: ContractState, entry: JournalEntry, attestations: AttestationEntry[]): ContractState {
@@ -95,8 +87,6 @@ function foldEntry(state: ContractState, entry: JournalEntry, attestations: Atte
       if (entry.data.delivery !== state.delivery.entry) foldError("claimed must name the current deliver");
       if (!gatesSatisfied(state)) foldError("claimed gates are not satisfied");
       return { ...state, terminal: entry };
-    case "arc":
-      return foldArc(state, entry);
     case "abandoned":
       return { ...state, terminal: entry };
   }

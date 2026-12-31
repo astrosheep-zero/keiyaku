@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
+import { renderContractGuidance } from "../src/contract-guidance.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { publishDispatch } from "../src/dispatch/index.js";
@@ -57,10 +58,10 @@ test("Contract history pages journal addresses, and an exact address recovers it
   const state = present(await bound.kei.state());
   const target = state.coordinates.target;
   assert.ok(typeof target === "object");
-  accepted(await bound.kei.arc({ body: "# A historical chapter\n\nExact narrative body.\n" }));
+  accepted(await bound.kei.review({ verdict: "unsatisfied", summary: "Needs work." }));
 
   const page = await bound.kei.history();
-  assert.deepEqual(rowLabels(page), ["bind 1", "amend 2", "arc 3"]);
+  assert.deepEqual(rowLabels(page), ["bind 1", "amend 2", "attestation 3"]);
   assert.ok(page.kind === "contract");
   assert.equal(page.lowestRetainedSequence, 1);
   assert.equal(page.highestSequence, 3);
@@ -104,14 +105,10 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.equal(amendment.previousDocument, original);
   assert.deepEqual(JSON.parse(JSON.stringify(amendment)), amendment);
 
-  const chapter = await bound.kei.history({ item: "3" });
-  assert.ok(chapter.kind === "contract-exact");
-  assert.ok(chapter.event.kind === "arc");
-  assert.equal(chapter.event.chapter, 1);
-  assert.equal(chapter.event.title, "A historical chapter");
-  assert.equal(chapter.event.body, "\nExact narrative body.\n");
-  assert.deepEqual(JSON.parse(JSON.stringify(chapter)), chapter);
-  assert.deepEqual(page.events, [binding.event, amendment.event, chapter.event]);
+  const testimony = await bound.kei.history({ item: "3" });
+  assert.ok(testimony.kind === "contract-exact" && testimony.event.kind === "attestation");
+  assert.equal(testimony.event.summary, "Needs work.");
+  assert.deepEqual(page.events, [binding.event, amendment.event, testimony.event]);
 
   assert.deepEqual(await bound.kei.history({ item: "4" }), {
     kind: "contract-unknown-history",
@@ -174,6 +171,46 @@ async function overwriteAuthority(path: string, changes: ReadonlyMap<string, str
   );
 }
 
+test("retired journal lines are ignored without rewriting them or blocking live appends", async () => {
+  const raw = repositoryWithMain();
+  const { kei, contractId } = accepted(await Keis.of(await Repo.at(raw.path)).bind({ terms: document(), target: null }));
+  const original = present(await kei.state());
+  const path = contractJournalPath(contractId);
+  const readJournal = () => raw.run(["show", `${GIT_REF}:${path}`]);
+  const retiredLine = (data: object, suffix: string) => JSON.stringify({
+    at: "2026-08-06T00:00:00Z", contract: contractId, data,
+    entry: `01ARZ3NDEKTSV4RRFFQ69G5FA${suffix}`, kind: "arc", v: 1,
+  });
+  const historical = readJournal()
+    + retiredLine({ body: "Old body", seq: 2, title: "Second" }, "1") + "\n"
+    + retiredLine({ brief: "Old brief", objective: "Old objective", seq: 1, title: "First" }, "2") + "\n";
+  await overwriteAuthority(raw.path, new Map([[path, historical]]));
+
+  const observed = present(await kei.state());
+  assert.deepEqual({ ...observed, head: original.head }, original);
+  assert.doesNotMatch(renderContractGuidance(observed), /^## Arc$/mu);
+  assert.deepEqual(rowLabels(await kei.history()), ["bind 1"]);
+
+  const edit = { edits: [{ old: "Call only the package-root API.", new: "Live amended terms." }] };
+  if (process.platform === "win32") {
+    accepted(await kei.amend(edit));
+  } else {
+    // Publish successfully but lose Git's response, forcing recovery from the raw journal.
+    await withGitShim([
+      'if [ "$1 $2" = "update-ref --stdin" ]; then',
+      '  "$KEIYAKU_REAL_GIT" "$@" || exit $?',
+      "  kill -TERM $$",
+      "fi",
+      'exec "$KEIYAKU_REAL_GIT" "$@"',
+    ].join("\n"), {}, async (gitPath) => {
+      const handle = Keis.of(await Repo.at(raw.path, { gitPath })).kei(contractId);
+      accepted(await handle.amend(edit));
+    });
+  }
+  assert.ok(readJournal().startsWith(historical));
+  assert.deepEqual(rowLabels(await kei.history()), ["bind 1", "amend 2"]);
+});
+
 test("Contract history retains journal anchors and proved Dispatch links under partial coverage", async () => {
   const raw = repositoryWithMain();
   const contracts = Keis.of(await Repo.at(raw.path));
@@ -183,7 +220,6 @@ test("Contract history retains journal anchors and proved Dispatch links under p
       edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Retained amended objective." }],
     }),
   );
-  accepted(await bound.kei.arc({ body: "# Retained chapter\n\nExact journal narrative.\n" }));
   const git = await repositoryAt(raw.path);
   const member = parseAkumaId("aku/worker/00000001").id;
   const unrelated = parseAkumaId("aku/worker/00000002").id;
@@ -192,7 +228,7 @@ test("Contract history retains journal anchors and proved Dispatch links under p
     "dispatched",
   );
   const enriched = await bound.kei.history();
-  assert.deepEqual(rowLabels(enriched), ["bind 1", "amend 2", "arc 3", `dispatch ${member}`]);
+  assert.deepEqual(rowLabels(enriched), ["bind 1", "amend 2", `dispatch ${member}`]);
   assert.ok(enriched.kind === "contract");
   assert.equal(enriched.dispatches, undefined);
   assert.equal(
@@ -218,9 +254,9 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   });
   assert.deepEqual(JSON.parse(JSON.stringify(history)), history);
   const page = await bound.kei.history({ limit: 1 });
-  assert.deepEqual(rowLabels(page), ["arc 3", `dispatch ${member}`]);
+  assert.deepEqual(rowLabels(page), ["amend 2", `dispatch ${member}`]);
   assert.ok(page.kind === "contract");
-  assert.equal(page.omitted, 2);
+  assert.equal(page.omitted, 1);
   assert.deepEqual(page.dispatches, history.dispatches);
   const text = renderContractHistory(page);
   assert.ok(text.includes(`dispatched ${member}`));

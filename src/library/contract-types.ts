@@ -74,7 +74,6 @@ export type ContractJournalRow =
         summary?: string;
       }>)
   | (HistoryCommon & Readonly<{ kind: "claimed"; deliveryId: string }>)
-  | (HistoryCommon & Readonly<{ kind: "arc"; chapter: number; title: string; body: string }>)
   | (HistoryCommon & Readonly<{ kind: "abandoned"; note?: string }>);
 /** One available Dispatch association, presented after the journal row it enriches. */
 export type ContractDispatchRow = Readonly<{
@@ -150,7 +149,6 @@ export type AmendInput = Readonly<{
   after?: readonly ContractId[];
   gates?: readonly string[];
 }>;
-export type ArcInput = Readonly<{ body: string }>;
 export type ContractListInput = Readonly<{
   selection?: LifecycleSelection;
   limit?: number;

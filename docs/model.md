@@ -14,7 +14,7 @@ path or a mutable appointment. Target changes retain their amendment identity
 as a snapshot dependency; older testimony remains history, never rewritten to
 name a newer destination. The journal records the
 closed Contract vocabulary needed to bind and amend terms, retain a delivery
-and any reintegration, admit producer testimony, name an arc, mark the delivery
+and any reintegration, admit producer testimony, mark the delivery
 phase, and reach one terminal outcome. The canonical journal and its entry
 identities are the handoff and recovery receipt.
 
@@ -27,7 +27,8 @@ known content and ignore unknown content, including within nested records.
 Required content, known value constraints, and canonical persisted bytes remain
 mandatory. Original journal bytes stay unchanged; new facts contain only
 current content. An older reader deliberately does not interpret unknown future
-semantics. Public caller inputs remain closed.
+semantics. Retired `arc` lines are silently ignored on journal reads; their
+original bytes remain unchanged. Public caller inputs remain closed.
 
 A delivery may retain the caller's note as bounded intent independently of its
 integration commit message. Each recorded delivery owns its note; reuse of an

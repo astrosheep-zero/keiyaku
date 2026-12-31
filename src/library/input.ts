@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { decodeArcDocument } from "../document/arc.js";
 import { KeiyakuError } from "../errors.js";
 import { verificationDefinition } from "../document/decode.js";
 import type { DecodedContractDocument } from "../document/types.js";
@@ -118,8 +117,4 @@ export function documentDerivation(document: DecodedContractDocument): DocumentD
     title: document.title,
     verification: prepareVerificationDeclaration(verificationDefinition(document)),
   };
-}
-
-export function validateArcMarkdown(body: string): void {
-  decodeArcDocument(requireMarkdown(body, "body"));
 }

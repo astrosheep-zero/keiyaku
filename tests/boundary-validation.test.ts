@@ -36,7 +36,6 @@ test("Contract and Debt boundaries reject actor before reading product authority
   );
   for (const call of [
     () => contract.amend({ edits: [{ old: "old", new: "new" }], actor: "operator" } as never),
-    () => contract.arc({ body: "# Chapter", actor: "operator" } as never),
     () => contract.review({ verdict: "satisfied", summary: "ok", actor: "operator" } as never),
     () => contract.abandon({ actor: "operator" } as never),
   ]) {

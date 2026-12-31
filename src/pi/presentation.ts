@@ -44,8 +44,6 @@ function targetFromArgs(verb: string, args: Record<string, unknown> | undefined)
         : asString(args.terms)
           ? firstLine(asString(args.terms)!)
           : undefined;
-    case "arc":
-      return asString(args.selector) ?? (asString(args.body) ? firstLine(asString(args.body)!) : undefined);
     case "report":
       return asString(args.text) ? firstLine(asString(args.text)!) : undefined;
     case "region": {

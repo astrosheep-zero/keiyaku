@@ -36,12 +36,10 @@ import {
   normalizedList,
   optionalNonblank,
   optionalSignal,
-  requireMarkdown,
 } from "./input.js";
 import {
   type AbandonOutcome,
   type AmendOutcome,
-  type ArcOutcome,
   type Delivery,
   type DeliveryPreviewInput,
   type DeliveryPreviewOutcome,
@@ -63,7 +61,6 @@ import {
   type AmendHistoryChanges,
   type AbandonInput,
   type AmendInput,
-  type ArcInput,
   contractHistoryInputSchema,
   type ContractDispatchRow,
   type ContractHistory,
@@ -88,11 +85,9 @@ import {
 } from "./contract-wait.js";
 import { targetName } from "../core/facts/types.js";
 import { prepareAmendDocument } from "../document/amend.js";
-import { decodeArcDocument } from "../document/arc.js";
 import { decodeContractDocument } from "../document/decode.js";
 import { abandonOperation } from "../protocol/abandon.js";
 import { amendOperation } from "../protocol/amend.js";
-import { arcOperation } from "../protocol/arc.js";
 import { previewDeliveryOperation } from "../protocol/delivery-preview.js";
 import { completeCandidate, readPlacementDiffStat } from "../protocol/completion.js";
 import { type ExecutionObserver } from "../protocol/execution-observation.js";
@@ -466,31 +461,6 @@ export class Kei {
     });
   }
 
-  async arc(input: ArcInput): Promise<ArcOutcome> {
-    const chapter = validated(() => {
-      const values = requireInput(input, "arc input", ["body"]);
-      return decodeArcDocument(requireMarkdown(values.body, "body"));
-    });
-    const hooks = derivedHooks(this.#composition);
-    return await this.#local("arc", async (accumulator, channel, scope): Promise<ArcOutcome> => {
-      const admission = await arcOperation({
-        scope,
-        channel,
-        contractId: this.id,
-        chapter,
-        progress: accumulator,
-      });
-      if (admission.kind !== "accepted")
-        return admission.kind === "refused"
-          ? { kind: "refused", contractId: this.id, reason: admission.refusal }
-          : { contractId: this.id, ...compactRetry(admission) };
-      const arc = accumulator.firstFact("arc");
-      if (arc?.contract !== this.id) throw new Error("arc receipt requires its admitted sequence");
-      await reconcileAffectedContracts(accumulator, this.id, scope, channel, hooks);
-      return { kind: "accepted", contractId: this.id, chapter: arc.data.seq };
-    });
-  }
-
   async previewDelivery(input?: DeliveryPreviewInput, options?: MutationObservation): Promise<DeliveryPreviewOutcome> {
     const values = validated(() =>
       input === undefined
@@ -836,14 +806,6 @@ function journalRecord(
         );
       return { ...common, kind: "claimed", deliveryId: delivery };
     }
-    case "arc":
-      return {
-        ...common,
-        kind: "arc",
-        chapter: entry.data.seq,
-        title: entry.data.title,
-        body: entry.data.body,
-      };
     case "abandoned":
       return {
         ...common,

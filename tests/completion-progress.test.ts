@@ -38,11 +38,11 @@ function admission(before: ContractCheckpoint, sequence: number): AcceptedAdmiss
   const name = String(sequence).padStart(2, "0");
   const fact: JournalEntry = {
     v: 1,
-    kind: "arc",
+    kind: "amend",
     contract: before.state.id,
     entry: entryUlid(`${"0".repeat(24)}${name}`),
     at: "2026-09-05T00:00:00.000Z",
-    data: { seq: sequence, title: name, body: "fixture" },
+    data: before.state.terms,
   };
   return {
     kind: "accepted",

@@ -11,7 +11,7 @@ surface. Read every owner named for the surface being changed.
 | [public-keiyaku.md](public-keiyaku.md) | Invocation facet, coordinate discovery, selection routing, and invocation identity. |
 | [public-akuma.md](public-akuma.md) | Package-root Akuma creation, addressing, selection operations, and cross-product composition. |
 | [public-results.md](public-results.md) | Public result and progress schema ownership, and the meaning of Contract outcomes including refusal, retry, delivery preview, and admission. |
-| [document.md](document.md) | Contract document authority, amendment and arc intent, and reserved authorial boundaries. |
+| [document.md](document.md) | Contract document authority, amendment intent, and reserved authorial boundaries. |
 | [model.md](model.md) | Journal authority, durable identity, current Contract interpretation, and dependency direction. |
 | [lifecycle.md](lifecycle.md) | Verb decisions, eligibility, phases, terminals, gates, review, protocol, and admission. |
 | [verification.md](verification.md) | Verification declarations, execution, result admission, and shared process runtime. |

@@ -9,7 +9,7 @@ import { decodeVerification } from "./verification.js";
 import type { VerificationDefinition } from "../verification/declaration.js";
 
 const REQUIRED_SECTIONS = { intent: "Intent", design: "Design", region: "Region" };
-const RESERVED_SECTIONS = new Set(["gates", "pipeline", "after", "arc", "fulfillment"]);
+const RESERVED_SECTIONS = new Set(["gates", "pipeline", "after", "fulfillment"]);
 
 function digest(value: string): string {
   return createHash("sha256").update(Buffer.from(value, "utf8")).digest("hex");

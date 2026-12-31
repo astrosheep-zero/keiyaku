@@ -12,14 +12,13 @@ import {
   contractHead,
   contractId,
   documentKey,
-  entryUlid,
   snapshotId,
   type ContractState,
 } from "../src/core/facts/types.js";
 
 const source = "# Guidance\r\n\r\n## Context\r\nExact source bytes.\r\n";
 
-function state(currentArc: ContractState["currentArc"]): ContractState {
+function state(): ContractState {
   return {
     id: contractId("kei/guidance"),
     head: contractHead("head"),
@@ -34,27 +33,16 @@ function state(currentArc: ContractState["currentArc"]): ContractState {
     delivery: null,
     currentIntegration: null,
     attestations: [],
-    ...(currentArc === undefined ? {} : { currentArc }),
     terminal: null,
   };
 }
 
-test("guidance inserts the current Arc before Fulfillment", () => {
+test("guidance composes admitted terms with Fulfillment", () => {
   assert.ok(CONTRACT_ONBOARDING_SKILL.startsWith("---\nname: keiyaku-onboarding\n"));
   assert.doesNotMatch(CONTRACT_ONBOARDING_SKILL, /\\n/u);
-  const current = state({
-    v: 1,
-    kind: "arc",
-    contract: contractId("kei/guidance"),
-    entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-    at: "2026-08-13T00:00:00.000Z",
-    data: { seq: 2, title: "Second", body: "Continue.\n\nDo the next coherent work." },
-  });
+  const current = state();
   const document = renderContractDocument(current);
-  assert.equal(document, [
-    source.trimEnd(), "## Arc", "### Sequence", "2", "### Title", "Second", "### Body",
-    "Continue.", "Do the next coherent work.\n",
-  ].join("\n\n"));
+  assert.equal(document, `${source.trimEnd()}\n`);
   const guidance = renderContractGuidance(current);
   assert.ok(guidance.startsWith("---\ncontract: kei/guidance\n"));
   assert.ok(guidance.includes(`---\n\n${document}\n## Fulfillment\n`));
@@ -63,7 +51,7 @@ test("guidance inserts the current Arc before Fulfillment", () => {
 test("guidance repair replaces read-only bytes, preserves protection, and retries unchanged", async () => {
   const repository = repositoryWithMain();
   const git = await repositoryAt(repository.path);
-  const current = state(undefined);
+  const current = state();
   const register = await appointManagedWorktrees(git, [current.id]);
   const worktree = worktreePath(git, register.get(current.id)!);
   repository.run(["worktree", "add", "--detach", worktree, "HEAD"]);
@@ -85,7 +73,7 @@ test("guidance repair replaces read-only bytes, preserves protection, and retrie
 test("guidance repair leaves symlink targets alone and reports lag", { skip: process.platform === "win32" }, async () => {
   const repository = repositoryWithMain();
   const git = await repositoryAt(repository.path);
-  const current = state(undefined);
+  const current = state();
   const register = await appointManagedWorktrees(git, [current.id]);
   const worktree = worktreePath(git, register.get(current.id)!);
   repository.run(["worktree", "add", "--detach", worktree, "HEAD"]);

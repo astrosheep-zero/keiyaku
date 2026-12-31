@@ -2,7 +2,6 @@ import type { PlacementReason } from "../protocol/completion.js";
 import type {
   AbandonOutcome,
   AmendOutcome,
-  ArcOutcome,
   BindOutcome,
   DeliverOutcome,
   DeliveryPreviewOutcome,
@@ -23,7 +22,6 @@ type ContractRefusal = Extract<
   | VerifyOutcome
   | ReviewOutcome
   | DeliveryPreviewOutcome
-  | ArcOutcome
   | AbandonOutcome,
   { kind: "refused" }
 >["reason"];

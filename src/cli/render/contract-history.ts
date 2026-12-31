@@ -164,8 +164,6 @@ function eventLine(event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>): 
       return attestationLine(event);
     case "claimed":
       return lifecycleWord("claimed");
-    case "arc":
-      return `arc #${event.chapter}  ${safeText(event.title)}`;
     case "abandoned": {
       const preview = inlineSummary(event.note);
       return `abandoned${preview === undefined ? "" : ` — ${preview}`}`;
@@ -243,12 +241,6 @@ function semanticBody(
     }
     case "claimed":
       return [`  delivery  #${event.deliveryId}`];
-    case "arc":
-      return [
-        `  sequence  ${event.chapter}`,
-        `  title  ${safeText(event.title)}`,
-        ...(event.body === undefined ? [] : historicalPayload("body", event.body)),
-      ];
     case "abandoned": {
       const lines: string[] = [];
       if (event.note !== undefined) lines.push(...historicalPayload("note", event.note));

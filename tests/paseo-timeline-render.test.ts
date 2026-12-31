@@ -331,12 +331,12 @@ test("buildKeiyakuToolCard consumes Pi details, falls back cleanly to plain text
   assert.equal(fromDetails.rows[0]?.label, "aku/review/50a5c25b · running");
   assert.equal(fromDetails.rows[0]?.id, null);
 
-  const text = "× arc usage\n  reason  an explicit full contract selector is required";
+  const text = "× review usage\n  reason  an explicit full contract selector is required";
   const failed = buildKeiyakuToolCard({
-    ...completedTool("keiyaku_arc", { body: "# Phase 2" }, null), status: "failed",
+    ...completedTool("keiyaku_review", { summary: "Findings" }, null), status: "failed",
     error: { content: [{ type: "text", text }], details: { disposition: "usage" } },
   }, "complete");
-  assert.equal(failed?.error, "× arc usage");
+  assert.equal(failed?.error, "× review usage");
   assert.equal(failed.body, text);
   assert.deepEqual(failed.badges, [{ label: "usage", tone: "danger" }]);
 });

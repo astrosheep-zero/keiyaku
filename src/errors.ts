@@ -8,7 +8,6 @@ export type KeiyakuErrorCode =
   | "invalid-world"
   | "settings"
   | "usage"
-  | "arc-document"
   | "contract-document"
   | "akuma-name"
   | "akuma-address"

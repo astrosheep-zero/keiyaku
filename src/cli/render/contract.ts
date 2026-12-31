@@ -1,4 +1,3 @@
-import { isKeiyakuError } from "../../errors.js";
 import type { ContinuationReport } from "../../library/continuation.js";
 import type { PartialOutcomeEnvelope } from "../../library/outcome.js";
 import type { VerbCompletion, VerbDisposition, VerbInput, VerbOutput } from "../../library/keiyaku-verbs.js";
@@ -28,7 +27,7 @@ import {
 } from "./contract-observation.js";
 import { exactIndentedLines, gitShortStat, kindWords, safeText } from "./terminal.js";
 
-export type ContractResultName = "bind" | "amend" | "arc" | "abandon" | "deliver" | "review" | "verify" | "reconcile";
+export type ContractResultName = "bind" | "amend" | "abandon" | "deliver" | "review" | "verify" | "reconcile";
 type Answer = VerbOutput<ContractResultName>;
 type PartialContract = Extract<PartialOutcomeEnvelope, { kind: "contract" }>;
 type Accepted = Extract<Answer | PartialContract, { kind: "accepted" }>;
@@ -46,7 +45,6 @@ type HeadInput = Readonly<{
 const PAST: Readonly<Record<ContractResultName, string>> = {
   bind: "bound",
   amend: "amended",
-  arc: "arc",
   abandon: "abandoned",
   deliver: "delivered",
   review: "reviewed",
@@ -84,7 +82,6 @@ const SUFFIXES: Partial<Record<ContractResultName, Suffix>> = {
     }
     return ` · ${changed.length === 0 ? "unchanged" : `changed ${changed.join(", ")}`}`;
   },
-  arc: (value) => ("chapter" in value ? ` · chapter ${value.chapter}` : ""),
   deliver: (value, { ids }) => {
     if (!("candidate" in value) || !("integration" in value)) return "";
     const route = `${displayGitId(value.candidate, ids)} -> ${displayGitId(value.integration, ids)}`;
@@ -296,11 +293,10 @@ function contractRecoveryLines(head: HeadInput & { value: ContractEvidence }): s
 function addressedIdentity(
   value: ContractEvidence | undefined,
   input: VerbInput<ContractResultName>,
-  error: unknown,
 ): string | undefined {
   if (value?.kind === "akuma") return value.akumaId;
   if (value !== undefined && "contractId" in value && value.contractId !== undefined) return value.contractId;
-  return isKeiyakuError(error, "arc-document") ? error.contract : "selector" in input ? input.selector : undefined;
+  return "selector" in input ? input.selector : undefined;
 }
 
 function worldLines(value: Extract<ContractEvidence, { kind: "world" }>, ids: GitAbbreviations): string[] {
@@ -349,16 +345,13 @@ export function renderContractResult(
     ? failureReceipt(completion.error, operation)
     : undefined,
 ): string {
-  const error = completion.kind === "threw" ? completion.error : undefined;
   const value = completion.kind === "returned" ? completion.value : failure?.outcome;
   const ids = receiptAbbreviations(value);
   const checks = value === undefined ? undefined : inlineChecks(value);
-  const identity = addressedIdentity(value, input, error);
+  const identity = addressedIdentity(value, input);
   const receipt: HeadInput = { operation, input, value, disposition, identity, ids, checks };
   const lines = [header(receipt)];
-  if (isKeiyakuError(error, "arc-document"))
-    lines.push(...reasonLines({ kind: "invalid-document", diagnostic: error.message }, "reason", ids));
-  else if (failure !== undefined) lines.push(...failureLines(failure));
+  if (failure !== undefined) lines.push(...failureLines(failure));
   if (value !== undefined && value.kind === "world") lines.push(...worldLines(value, ids));
   else if (value !== undefined) lines.push(...contractLines({ ...receipt, value }));
   lines.push(...callLines(failure?.next));

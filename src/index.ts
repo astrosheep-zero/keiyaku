@@ -101,7 +101,6 @@ export type { ContractWaitInput, ContractWaitOptions, ContractWaitResult } from 
 export type {
   AbandonOutcome,
   AmendOutcome,
-  ArcOutcome,
   DeliveryPreviewInput,
   DeliveryPreviewOutcome,
   BindOutcome,
@@ -114,7 +113,6 @@ export type {
   AbandonInput,
   AmendEdit,
   AmendInput,
-  ArcInput,
   BindInput,
   ContractHistory,
   ContractHistoryInput,

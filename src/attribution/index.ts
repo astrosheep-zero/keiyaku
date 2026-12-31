@@ -8,7 +8,7 @@ import type { WorldRoot } from "../world.js";
 
 const actionsByFamily = {
   akuma: ["spawn", "fork", "tell", "kill"],
-  contract: ["bind", "amend", "arc", "deliver", "review", "verify", "abandon"],
+  contract: ["bind", "amend", "arc", "deliver", "review", "verify", "abandon"], // Keep the retired value for byte-identical v1 DDL.
   debt: ["debt.add", "debt.update"],
 } as const;
 const originsByFamily = { akuma: ["spawn", "fork"], contract: ["bind"], debt: ["debt.add"] } as const;

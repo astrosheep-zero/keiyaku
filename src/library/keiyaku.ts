@@ -1,13 +1,12 @@
 /** @architectureCompositionRoot */
 import {
-  arcDocumentError,
   invocationCoordinates,
   repoUse,
   usageError,
   type InvocationCoordinates,
   type RepoUse,
 } from "./keiyaku-coordinates.js";
-import { isKeiyakuError, errorCategory, formatZodError } from "../errors.js";
+import { isKeiyakuError, formatZodError } from "../errors.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
 import { parseDuration } from "../duration.js";
@@ -48,7 +47,6 @@ import { captureLocalContractComposition } from "./contract-settings.js";
 import { createKeiHandle } from "./kei.js";
 import { scopeForRepo } from "./repo.js";
 import type { BindOutcome } from "./contract-outcomes.js";
-import { validateArcMarkdown } from "./input.js";
 import { nukeKeiyaku } from "./nuke.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import * as debt from "./keiyaku-debt.js";
@@ -90,7 +88,6 @@ function contractAttribution(operation: ContractVerb, fact: JournalEntry): Recor
   switch (fact.kind) {
     case "bind":
     case "amend":
-    case "arc":
     case "deliver":
       return { ...witness, action: fact.kind };
     case "abandoned":
@@ -193,18 +190,8 @@ export class Keiyaku {
       const id = await this.#resolve(library, selector, cwd);
       return await library.kei(id).amend(input);
     },
-    arc: async ({ selector, ...input }) => {
-      const selected = await this.#selected(selector);
-      try {
-        validateArcMarkdown(input.body);
-      } catch (error) {
-        if (errorCategory(error) === "invalid-input") throw arcDocumentError(selected.id, error as Error);
-        throw error;
-      }
-      return await selected.contract.arc(input);
-    },
     deliver: async ({ selector, dryRun, includeDirty, message, materializeConflict, overwrite }, controls) => {
-      const selected = (await this.#selected(selector)).contract;
+      const selected = await this.#selected(selector);
       const common = {
         ...executionSignal(controls),
         ...(includeDirty === undefined ? {} : { includeDirty }),
@@ -224,19 +211,19 @@ export class Keiyaku {
     verify: async ({ selector, ...input }, controls) => {
       return await (
         await this.#selected(selector)
-      ).contract.verify({ ...input, ...executionSignal(controls) }, mutationProgress(controls));
+      ).verify({ ...input, ...executionSignal(controls) }, mutationProgress(controls));
     },
     review: async ({ selector, ...input }, controls) => {
       const selected = await this.#selected(selector);
-      return await selected.contract.review({ ...input, ...executionSignal(controls) }, mutationProgress(controls));
+      return await selected.review({ ...input, ...executionSignal(controls) }, mutationProgress(controls));
     },
     abandon: async ({ selector, ...input }) => {
       const selected = await this.#selected(selector);
-      return await selected.contract.abandon(input);
+      return await selected.abandon(input);
     },
     show: async ({ selector }) => {
       if (selector?.startsWith("debt/")) return debt.debtShow(this.#input, selector);
-      return await (await this.#selected(selector)).contract.guidance();
+      return await (await this.#selected(selector)).guidance();
     },
     reconcile: async ({ selector, ...input }, controls) => {
       const at = await this.#coordinates(repoUse("reconcile", { selector }));
@@ -494,7 +481,6 @@ export class Keiyaku {
     return this.run("bind", input, run);
   }
   amend = this.#verb("amend", {});
-  arc = this.#verb("arc");
   deliver = this.#verb("deliver", {});
   verify = this.#verb("verify", {});
   review = this.#verb("review");
@@ -579,7 +565,7 @@ export class Keiyaku {
   async #selected(selector: string | undefined) {
     const { cwd, library } = await this.#keis();
     const id = await this.#resolve(library, selector, cwd);
-    return { id, contract: library.kei(id) };
+    return library.kei(id);
   }
 
   #caller() {

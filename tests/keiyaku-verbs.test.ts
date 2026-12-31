@@ -30,14 +30,8 @@ export type TypedVerbParity = Assert<
 export type RequiredBusinessInputsStayRequired = Assert<
   Exact<
     {
-      [K in
-        | "arc"
-        | "spawn"
-        | "fork"
-        | "tell"
-        | "kill"
-        | "debt.update"]: {} extends VerbInput<K> ? K : never;
-    }["arc" | "spawn" | "fork" | "tell" | "kill" | "debt.update"],
+      [K in "spawn" | "fork" | "tell" | "kill" | "debt.update"]: {} extends VerbInput<K> ? K : never;
+    }["spawn" | "fork" | "tell" | "kill" | "debt.update"],
     never
   >
 >;
@@ -52,6 +46,7 @@ export type DebtCancellationIsExecution = Assert<
 >;
 
 test("discovery admits canonical selections and pure owner input", async () => {
+  assert.equal(Object.hasOwn(Keiyaku.verbs, "arc"), false);
   for (const [selector, canonical] of [
     ["kei/", "kei/"],
     ["kei", "kei/"],

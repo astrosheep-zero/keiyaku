@@ -77,7 +77,7 @@ owner's judgment, and returns the owner result or an edge-level usage refusal.
 
 | Verb | Purpose and refusal boundary | Result boundary |
 | --- | --- | --- |
-| bind, amend, arc | Present Contract material for the Contract owner's admission judgment; refuse an impossible or contradictory invocation. | Return the Contract admission result. |
+| bind, amend | Present Contract material for the Contract owner's admission judgment; refuse an impossible or contradictory invocation. | Return the Contract admission result. |
 | deliver, review, verify, abandon | Request lifecycle, evidence production, or delivery preview; refuse an absent or ambiguous Contract selector. | Return the owning operation result unchanged. |
 | reconcile | Request repair for one Contract, one Akuma, or the unselected World, without establishing a missing World. | Preserve the selected owner's reconciliation evidence; World composition keeps Contract effects and Heart results independently visible. |
 | kanshi | Read the selector-free composite World report. | Render independent section availability without changing classification for section failure. |

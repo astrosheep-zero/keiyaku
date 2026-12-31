@@ -7,7 +7,7 @@ Contract authority.
 
 ## Guidance
 
-Guidance reads return the admitted Contract terms and current arc together.
+Guidance reads return the admitted Contract terms.
 The library, displays and managed worktree share this read-only document
 projection so callers can copy authored text for amendment. Only the managed
 worktree adds the derived appointment and the responsibilities of the Deliverer
@@ -69,7 +69,7 @@ hiding project-owned data. Primary management ignore protection excludes the
 local Debt ledger and runtime custody while leaving shared Settings and project
 akumaName definitions eligible for version control. A tracked generated location
 is a failure. A recognized user-owned skill leaf remains untouched; static seat
-skills contain procedure only, while Contract and arc facts remain in canonical
+skills contain procedure only, while Contract facts remain in canonical
 guidance.
 
 All workspace reads, writes, protection, and cleanup are awaited. There is no

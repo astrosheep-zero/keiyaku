@@ -50,8 +50,8 @@ whether it accepts globs or multiple subjects, and what omission means when
 allowed. Descriptions explain supplied values, observable effects, and returned
 evidence, never hosting or persistence mechanics. Shared invocation coordinates are explained once at the server or
 namespace level rather than repeated on every tool schema, while invocation
-admission still enforces nonblank coordinates before discovery. Text payloads distinguish complete Contract terms, section edits,
-and chapter narrative rather than imposing a generic name on unrelated intent.
+admission still enforces nonblank coordinates before discovery. Text payloads
+distinguish complete Contract terms from section edits.
 Observation bounds share duration semantics and never stop the observed work.
 Native Akuma SDK inputs and CLI flag grammar remain independent of this
 model-facing vocabulary.

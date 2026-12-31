@@ -130,8 +130,6 @@ export type ReviewOutcome =
     >
   | RetryOutcome;
 
-export type ArcOutcome = AcceptedOutcome<Readonly<{ chapter: number }>> | RefusedOutcome<ActiveReason> | RetryOutcome;
-
 export type AbandonOutcome = AcceptedOutcome | RefusedOutcome<ActiveReason> | RetryOutcome;
 
 export type DeliveryPreviewOutcome =

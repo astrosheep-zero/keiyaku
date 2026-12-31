@@ -7,7 +7,6 @@ import { renderVerb } from "../render/verbs.js";
 import { resolveInvocationCwd } from "../coordinates.js";
 import { BindDraftError, preserveBindDraft } from "../draft.js";
 import { renderBindDraftReceipt } from "../render/refusal.js";
-import { failureReceipt } from "../../library/outcome.js";
 import type { CliRuntime } from "../runtime.js";
 import type { PendingRequest, VerbRequest } from "../parse.js";
 import { type CliOutcome, displayContext, emit } from "../streams.js";
@@ -58,11 +57,8 @@ export async function acquireContractRequest(
       output: request.output,
     };
   }
-  if (request.name === "bind") {
-    if (isBlankInput(bytes)) throw new CliUsageError("bind requires a nonblank stdin document");
-    return { name: request.name, input: { ...request.input, terms: bytes }, output: request.output };
-  }
-  return { name: request.name, input: { ...request.input, body: bytes }, output: request.output };
+  if (isBlankInput(bytes)) throw new CliUsageError("bind requires a nonblank stdin document");
+  return { name: request.name, input: { ...request.input, terms: bytes }, output: request.output };
 }
 
 async function invokeAndFinish(request: VerbRequest, runtime: CliRuntime): Promise<CliOutcome> {
@@ -124,22 +120,6 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
 
 export async function runContractRequest(request: VerbRequest, runtime: CliRuntime): Promise<CliOutcome> {
   if (request.name === "bind") return runBind(request, runtime);
-  if (request.name === "arc") {
-    try {
-      return await invokeAndFinish(request, runtime);
-    } catch (error) {
-      if (!isKeiyakuError(error, "arc-document")) throw error;
-      const completion = { kind: "threw" as const, error };
-      const failure = failureReceipt(error, "arc", runtime.signal);
-      const { disposition } = failure;
-      return emit(
-        request.output,
-        failure,
-        () => renderVerb("arc", request.input, completion, { ...displayContext(), disposition, failure }),
-        disposition,
-      );
-    }
-  }
   if (request.name === "review" && isBlankInput(request.input.summary))
     throw new CliUsageError("review requires a nonblank summary");
   return invokeAndFinish(request, runtime);

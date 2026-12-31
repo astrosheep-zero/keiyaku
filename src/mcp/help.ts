@@ -10,7 +10,7 @@ Unknown fields and incompatible options are usage errors.
 By default, relative cwd resolves from the server startup directory. The repo option independently
 selects the Contract repository. Tool results share
 Keiyaku's CLI text. Routing tools publish compact structured decision facts;
-other tools return text only. Show returns Contract terms and the current Arc or
+other tools return text only. Show returns Contract terms or
 complete Debt detail. Native calls and CLI --json retain complete owner answers.
 Errors set isError and carry their classification in _meta["keiyaku/disposition"].
 An unsatisfied verification verdict is a normal answer.

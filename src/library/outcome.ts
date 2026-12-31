@@ -25,7 +25,7 @@ export { KeiyakuError, errorCategory } from "../errors.js";
 import type { AkumaTellResult } from "../akuma/selection-observation.js";
 import type { InvocationSnapshot } from "./invocation.js";
 
-export type ContractVerb = "bind" | "amend" | "deliver" | "verify" | "review" | "deliver-preview" | "arc" | "abandon";
+export type ContractVerb = "bind" | "amend" | "deliver" | "verify" | "review" | "deliver-preview" | "abandon";
 
 // Raw physical reports stay in the invocation's private custody. Only actionable leaves cross
 // the result boundary; the same owner classification is used by reconcile and mutation results.
@@ -153,8 +153,7 @@ export type AdmissionEvidence =
       contractId?: ContractId;
       requirement?: string;
       verdict?: "satisfied" | "unsatisfied";
-    }>
-  | Readonly<{ kind: "arc"; contractId?: ContractId; chapter: number }>;
+    }>;
 export type MovementEffect =
   | Readonly<{ kind: "worktree-created" | "worktree-removed"; path: string }>
   | Extract<ReconciliationEffect, { kind: "worktree-hooks" }>
@@ -277,8 +276,6 @@ function admissionEvidence(fact: JournalEntry, primary: ContractId | undefined, 
         kind: fact.kind,
         ...(fact.data.gate === "verified" ? { requirement: fact.data.requirement, verdict: fact.data.verdict } : {}),
       };
-    case "arc":
-      return { ...base, kind: fact.kind, chapter: fact.data.seq };
     default:
       return { ...base, kind: fact.kind };
   }
@@ -513,7 +510,6 @@ export function classifyThrown(name: string | undefined, error: unknown): "refus
     isKeiyakuError(error, "akuma-address") ||
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-workdir-missing") ||
-    isKeiyakuError(error, "arc-document") ||
     isKeiyakuError(error, "contract-document") ||
     (name === "spawn" && isKeiyakuError(error, "akuma-name"))
   )
@@ -535,7 +531,6 @@ const ownerKeys = [
   "absent",
   "path",
   "coordinate",
-  "contract",
 ] as const satisfies readonly FailureReceiptKey[];
 type ProjectedFailureEvidence = Pick<KeiyakuError, (typeof retainedKeys | typeof ownerKeys)[number]>;
 export type FailureReceipt = Readonly<{

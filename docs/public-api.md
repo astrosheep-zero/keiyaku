@@ -66,7 +66,7 @@ with their captured composition kept private. Its identity is directly readable 
 exposing construction authority or changing its compact JSON projection. A handle
 offers state, observation and guidance reads, history,
 amendment, explicit Verification, delivery and its read-only preview, review,
-abandonment, and arc. `Keis.of(repo)` synchronously captures the Repo and an optional
+and abandonment. `Keis.of(repo)` synchronously captures the Repo and an optional
 already-loaded immutable Settings value. Its collection
 operations never take another repository coordinate. They bind, select a handle,
 resolve, list, wait, and reconcile either the captured world or one addressed

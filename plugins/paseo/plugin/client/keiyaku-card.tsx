@@ -44,7 +44,6 @@ function promptLabelForVerb(verb: string): string {
   if (verb === "bind") return "Terms";
   if (verb === "amend" || verb === "debt.update") return "Edits";
   if (verb === "review") return "Review";
-  if (verb === "arc") return "Chapter";
   if (verb === "report" || verb === "deliver" || verb === "abandon") return "Note";
   return "Prompt";
 }

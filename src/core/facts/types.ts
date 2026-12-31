@@ -172,8 +172,6 @@ export type ClaimedData = Readonly<{
   delivery: EntryUlid;
 }>;
 
-export type ArcData = Readonly<{ seq: number; title: string; body: string }>;
-
 export type AbandonedData = Readonly<{
   note?: string;
 }>;
@@ -193,7 +191,6 @@ type DeliverEntry = JournalEnvelope<"deliver", DeliverData>;
 type ReintegratedEntry = JournalEnvelope<"reintegrated", ReintegratedData>;
 export type AttestationEntry = JournalEnvelope<"attestation", AttestationData>;
 type ClaimedEntry = JournalEnvelope<"claimed", ClaimedData>;
-export type ArcEntry = JournalEnvelope<"arc", ArcData>;
 type AbandonedEntry = JournalEnvelope<"abandoned", AbandonedData>;
 
 export type JournalEntry =
@@ -203,7 +200,6 @@ export type JournalEntry =
   | ReintegratedEntry
   | AttestationEntry
   | ClaimedEntry
-  | ArcEntry
   | AbandonedEntry;
 
 export type FactKind = JournalEntry["kind"];
@@ -239,6 +235,5 @@ export type ContractState = Readonly<{
   delivery: DeliverEntry | null;
   currentIntegration: CurrentIntegration | null;
   attestations: readonly AttestationEntry[];
-  currentArc?: ArcEntry;
   terminal: ContractTerminal | null;
 }>;

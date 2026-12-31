@@ -132,7 +132,7 @@ export const CONTRACT_COMMAND_SPECS = {
       "deliver [<kei/...>] [--message <text>] [--include-dirty] [--materialize-conflict] [--overwrite] [--repo <path>]\ndeliver [<kei/...>] --dry-run [--include-dirty] [--repo <path>]",
     purpose: "Submit work for a Contract and integrate it when its requirements are met.",
     details: [
-      "Delivery is judged against the whole Contract, not the current Arc. It uses",
+      "Delivery is judged against the whole Contract. It uses",
       "HEAD and consumes standing gate evidence. If prerequisites and every gate",
       "requirement pass, it integrates and accepts now; otherwise the candidate waits.",
       "Delivery never runs Verification or counts as a review.",
@@ -203,26 +203,13 @@ export const CONTRACT_COMMAND_SPECS = {
     usage: "review [<kei/...>] (--satisfied | --unsatisfied) (--summary <text> | -) [--repo <path>]",
     purpose: "Record whether a Contract cleanly satisfies its Intent and terms.",
     details: [
-      "A review checks the whole Contract, not just one Arc. After delivery it checks the candidate; before delivery it checks the current Contract and worktree, but cannot integrate.",
+      "A review checks the whole Contract. After delivery it checks the candidate; before delivery it checks the current Contract and worktree, but cannot integrate.",
       "Identical candidate content keeps its review across rebase or clean target movement.",
       "--satisfied means the candidate cleanly achieves Intent and upholds grounded constraints and quality. It records the verdict and requests integration; if the candidate, prerequisites, and gates are ready, this invocation integrates and accepts the Contract. Otherwise the Contract stays active.",
       "--unsatisfied records what is missing and does not request integration.",
       "Review consumes standing gate evidence and never executes Verification.",
       "--summary gives the conclusion and evidence for --satisfied, or the specific blocker for --unsatisfied.",
       "Progress appears on stderr; stdout contains one final result.",
-    ].join("\n"),
-  },
-  arc: {
-    positional: "optional",
-    stdin: "required",
-    flags: { json: "boolean" },
-    usage: "arc [<kei/...>] [--repo <path>] -",
-    purpose: "Name the current chapter of a Contract's story (a story arc).",
-    details: [
-      "stdin is one nonblank H1 chapter name followed by any Markdown body, including none:",
-      "  # <chapter name>",
-      "  <freeform body, optional>",
-      "The chapter frames dispatched work; the receipt states that the chapter opened. Contract acceptance remains unchanged.",
     ].join("\n"),
   },
   abandon: {

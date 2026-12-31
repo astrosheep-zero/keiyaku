@@ -89,13 +89,12 @@ export function classifyVerb<K extends VerbName>(name: K, completion: VerbComple
       return classifyDebt(value as DebtNativeResult);
     case "bind":
     case "amend":
-    case "arc":
     case "deliver":
     case "verify":
     case "review":
     case "abandon": {
       return contractOutcomeDisposition(
-        value as VerbOutput<"bind" | "amend" | "arc" | "deliver" | "verify" | "review" | "abandon">,
+        value as VerbOutput<"bind" | "amend" | "deliver" | "verify" | "review" | "abandon">,
       );
     }
     case "spawn":

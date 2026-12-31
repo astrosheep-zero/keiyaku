@@ -76,8 +76,8 @@ test("a lost companion creation spends the offer, but rejection against stable a
     const { value } = await withPrivateStatePublicationSeat(scope, async (seat) => {
       const observation = await observeContractsAt(scope, channel, [contractId]);
       const attempt = mintAttempt();
-      const entry = journalEntry("arc", { contractId, at: "2026-08-06T00:00:03Z" }, attempt.entryUlids[0]!, {
-        seq: 1, title: "Companion", body: "Publish only with the expected companion.",
+      const entry = journalEntry("abandoned", { contractId, at: "2026-08-06T00:00:03Z" }, attempt.entryUlids[0]!, {
+        note: "Publish only with the expected companion.",
       });
       return admitDecidedOffer({
         scope, channel, seat, observation, attempt, contractId,

@@ -41,7 +41,6 @@ import {
   verifyNormalOutcomeSchema,
   type AbandonOutcome,
   type AmendOutcome,
-  type ArcOutcome,
   type BindOutcome,
   type DeliverOutcome,
   type DeliveryPreviewOutcome,
@@ -236,17 +235,6 @@ export const verbs = Object.freeze({
         ),
       })
       .extend(workingContract)
-      .readonly(),
-    effect: "write",
-  },
-  arc: {
-    description:
-      "Open the next Arc (story chapter) to stage a Contract's execution step by step without changing its terms.",
-    input: z
-      .strictObject({
-        ...workingContract,
-        body: text.describe("Markdown (# Phase Title + instructions for this stage)."),
-      })
       .readonly(),
     effect: "write",
   },
@@ -569,7 +557,6 @@ export const verbs = Object.freeze({
 export type VerbOutputs = Readonly<{
   bind: BindOutcome;
   amend: AmendOutcome;
-  arc: ArcOutcome;
   deliver: DeliverOutcome | DeliveryPreviewOutcome;
   verify: VerifyOutcome;
   review: ReviewOutcome;

@@ -130,7 +130,6 @@ test("Contract verbs attribute only new native journal entries in the selected R
   commitCandidate(repository, bound.worktreePath!);
   accepted(await facet.amend({ selector }));
   accepted(await facet.amend({ selector, edits: [{ old: "Call only the package-root API.", new: "Invoke through the facet." }] }));
-  accepted(await facet.arc({ selector, body: "# Chapter\n\nRecord the current candidate.\n" }));
   accepted(await facet.review({ selector, verdict: "unsatisfied", summary: "Additional work remains" }));
   assert.equal(await checkAdmission(facet.verify({ selector })), "admitted");
   assert.equal(await checkAdmission(facet.verify({ selector })), "reused");
@@ -141,8 +140,8 @@ test("Contract verbs attribute only new native journal entries in the selected R
 
   const git = await repositoryAt(repoWorld);
   const { entries } = await withGitDecodeChannel(git, (channel) => observeContractAt(git, channel, selector));
-  assert.deepEqual(entries.map(({ kind }) => kind), ["bind", "amend", "arc", "attestation", "attestation", "deliver", "abandoned"]);
-  const actions = ["bind", "amend", "arc", "review", "verify", "deliver", "abandon"];
+  assert.deepEqual(entries.map(({ kind }) => kind), ["bind", "amend", "attestation", "attestation", "deliver", "abandoned"]);
+  const actions = ["bind", "amend", "review", "verify", "deliver", "abandon"];
   assert.deepEqual((await listActions(repoWorld)).map(({ sequence: _sequence, ...row }) => row), entries.map((fact, i) => ({
     entityId: selector, action: actions[i], refId: fact.entry, at: fact.at, caller: ROOT, ...execution,
   })));

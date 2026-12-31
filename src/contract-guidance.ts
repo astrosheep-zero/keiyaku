@@ -1,4 +1,4 @@
-import type { ArcData, ContractId, ContractState } from "./core/facts/types.js";
+import type { ContractId, ContractState } from "./core/facts/types.js";
 
 const APPOINTMENT_DESCRIPTION = "This is a read-only projection. Do not edit manually.";
 
@@ -12,7 +12,7 @@ export const CONTRACT_ONBOARDING_SKILL = [
   "",
   "MUST READ BEFORE ANYTHING ELSE IN THIS WORKTREE.",
   "",
-  "Read `.keiyaku/KEIYAKU.md` first. It is the canonical Contract guidance for this worktree and contains the admitted terms, current Arc, appointment, and role responsibilities.",
+  "Read `.keiyaku/KEIYAKU.md` first. It is the canonical Contract guidance for this worktree and contains the admitted terms, appointment, and role responsibilities.",
   "",
   "Your Contract defines your responsibility, not the limits of your thinking. Look beyond your part when a discovery changes the shared outcome. Raise it while the design can still change.",
   "",
@@ -39,8 +39,8 @@ export const CONTRACT_DELIVERER_SKILL = [
   "",
   "## Common Workflow",
   "",
-  "1. Read the Contract document, the current Arc if one is dispatched, and the read-first owners and source your commission names.",
-  "2. Do the work in service of Intent. Public outcomes and grounded invariants (constraints backed by a real caller, promise, or failure mode) bind you. Private decomposition, helper names, and control flow are yours unless a grounded constraint pins them. Stay within the dispatched Arc; Contract lifecycle is not yours to decide.",
+  "1. Read the Contract document and the read-first owners and source your commission names.",
+  "2. Do the work in service of Intent. Public outcomes and grounded invariants (constraints backed by a real caller, promise, or failure mode) bind you. Private decomposition, helper names, and control flow are yours unless a grounded constraint pins them. Contract lifecycle is not yours to decide.",
   "3. Intent outranks every other written term. Never warp code to satisfy a flawed clause — if code reality challenges Intent, Design, Region, Verification, or target/after, send the holder concrete code evidence and a proposed amend via `keiyaku report` while continuing unblocked work, pausing affected work when Intent itself is in doubt or the defective term blocks that slice. Coordinate shared boundaries directly with peer Akumas in the named Square (or `.square/`). Only a journaled amendment changes the terms.",
   "4. Run explicit `keiyaku verify <contract>` for the Contract's selected Verification declarations and gather the required evidence. Each declaration has its own clean scratch; put prerequisites in that declaration's script or setup hook. Use `--index <n>` to run one current declaration by its one-based index, and `--include-dirty` when capturing unfinished worktree bytes is intended.",
   "5. Deliver the candidate. You owe a candidate, not decisions about the Contract: you do not hold its fulfillment loop unless your commission explicitly hands you the whole loop.",
@@ -114,30 +114,12 @@ export function renderContractAppointment(contract: ContractId): string {
   return `---\ncontract: ${contract}\ndescription: ${APPOINTMENT_DESCRIPTION}\n---\n`;
 }
 
-function renderArc(arc: ArcData): string {
-  return [
-    "## Arc",
-    "",
-    "### Sequence",
-    "",
-    String(arc.seq),
-    "",
-    "### Title",
-    "",
-    arc.title.trimEnd(),
-    "",
-    "### Body",
-    "",
-    arc.body.replace(/^(?:\r?\n)+/u, "").trimEnd(),
-  ].join("\n");
-}
-
 const FULFILLMENT = [
   "## Fulfillment",
   "",
   "### Appointment",
   "",
-  "This worktree is materialized for one Appointment to the Contract above, and every commission into it names exactly one seat — Deliverer or Reviewer. The Contract document is journal-authoritative: its terms are the standing acceptance floor, changed only by journaled amend. If an Arc is dispatched, it is the current chapter of delivery.",
+  "This worktree is materialized for one Appointment to the Contract above, and every commission into it names exactly one seat — Deliverer or Reviewer. The Contract document is journal-authoritative: its terms are the standing acceptance floor, changed only by journaled amend.",
   "",
   "### Worktree",
   "",
@@ -145,7 +127,7 @@ const FULFILLMENT = [
   "",
   "### Deliverer",
   "",
-  "The Deliverer implements and verifies the journaled terms in service of Intent, staying within the dispatched Arc; it does not decide Contract lifecycle. It never warps code to satisfy a flawed detail: on contradictions, harmful clauses, ungrounded terms, or open design choices, it pauses the affected part and escalates upward with code evidence and a proposed amend.",
+  "The Deliverer implements and verifies the journaled terms in service of Intent; it does not decide Contract lifecycle. It never warps code to satisfy a flawed detail: on contradictions, harmful clauses, ungrounded terms, or open design choices, it pauses the affected part and escalates upward with code evidence and a proposed amend.",
   "Read the Deliverer operating procedures at `.agents/skills/keiyaku-deliver/SKILL.md`.",
   "",
   "### Reviewer",
@@ -155,12 +137,7 @@ const FULFILLMENT = [
 ].join("\n");
 
 export function renderContractDocument(state: ContractState): string {
-  return [
-    state.terms.document.bytes.trimEnd(),
-    ...(state.currentArc === undefined ? [] : [renderArc(state.currentArc.data)]),
-  ]
-    .join("\n\n")
-    .concat("\n");
+  return `${state.terms.document.bytes.trimEnd()}\n`;
 }
 
 export function renderContractGuidance(state: ContractState): string {

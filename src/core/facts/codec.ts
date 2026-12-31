@@ -3,7 +3,6 @@ import type {
   AbandonedData,
   AmendData,
   AttestationData,
-  ArcData,
   BindData,
   ContractTerms,
   ContractCoordinates,
@@ -34,7 +33,6 @@ const VERSION_BY_KIND = {
   reintegrated: 1,
   attestation: 1,
   claimed: 1,
-  arc: 1,
   abandoned: 1,
 } as const;
 
@@ -189,23 +187,6 @@ function validateAttestation(value: unknown, path: string): AttestationData {
   };
 }
 
-function validateArc(value: unknown, path: string): ArcData {
-  const object = requireRecord(value, path);
-  const freeform = "body" in object;
-  requireKeys(object, freeform ? ["seq", "title", "body"] : ["seq", "title", "objective", "brief"], path);
-  const seq = object.seq;
-  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) {
-    fail(`${path}.seq`, "expected a positive safe integer");
-  }
-  return {
-    seq,
-    title: stringValue(object.title, `${path}.title`),
-    body: freeform
-      ? stringValue(object.body, `${path}.body`, false)
-      : `${stringValue(object.objective, `${path}.objective`)}\n\n${stringValue(object.brief, `${path}.brief`)}`,
-  };
-}
-
 function validateData(kind: JournalEntry["kind"], value: unknown): unknown {
   const path = `data.${kind}`;
   switch (kind) {
@@ -267,8 +248,6 @@ function validateData(kind: JournalEntry["kind"], value: unknown): unknown {
       requireKeys(object, ["delivery"], path);
       return { delivery: brandedValue(object.delivery, `${path}.delivery`, entryUlid) } satisfies ClaimedData;
     }
-    case "arc":
-      return validateArc(value, path) satisfies ArcData;
     case "abandoned": {
       const object = requireRecord(value, path);
       return {
@@ -326,7 +305,7 @@ export function encodeEntry(entry: JournalEntry): string {
   return encodeValidatedEntry(entry).line;
 }
 
-function decodeEntry(body: string): JournalEntry {
+function decodeEntry(body: string): JournalEntry | null {
   if (body.length === 0) throw authorityCorruptionError("journal entry cannot be empty");
   let value: unknown;
   try {
@@ -335,6 +314,7 @@ function decodeEntry(body: string): JournalEntry {
     throw authorityCorruptionError("journal entry is not valid JSON", { cause: error });
   }
   if (canonicalValue(value) !== body) throw authorityCorruptionError("journal entry is not canonical");
+  if (isRecord(value) && value.kind === "arc") return null;
   return validateEntry(value);
 }
 
@@ -342,5 +322,5 @@ export function decodeJournal(journal: string): JournalEntry[] {
   if (journal.length === 0) return [];
   if (journal.includes("\r") || !journal.endsWith("\n"))
     throw authorityCorruptionError("journal must use LF lines and end with LF");
-  return journal.slice(0, -1).split("\n").map(decodeEntry);
+  return journal.slice(0, -1).split("\n").map(decodeEntry).filter((entry) => entry !== null);
 }

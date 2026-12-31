@@ -3,7 +3,6 @@ import { contractId } from "../../src/core/facts/types.js";
 import type {
   AmendOutcome,
   AbandonOutcome,
-  ArcOutcome,
   BindOutcome,
   DeliverOutcome,
   DeliveryPreviewOutcome,
@@ -51,7 +50,6 @@ export async function cliJson<Value = unknown>(
 type AcceptedByOperation = {
   bind: Extract<BindOutcome, { kind: "accepted" }>;
   amend: Extract<AmendOutcome, { kind: "accepted" }>;
-  arc: Extract<ArcOutcome, { kind: "accepted" }>;
   abandon: Extract<AbandonOutcome, { kind: "accepted" }>;
   deliver: Extract<DeliverOutcome, { kind: "accepted" }>;
   verify: Extract<VerifyOutcome, { kind: "accepted" }>;

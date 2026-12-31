@@ -71,7 +71,7 @@ export interface TimelineToolCallLike {
 }
 
 const families = {
-  bind: "gate", amend: "gate", arc: "gate", deliver: "gate", verify: "gate", review: "gate", abandon: "gate", reconcile: "gate",
+  bind: "gate", amend: "gate", deliver: "gate", verify: "gate", review: "gate", abandon: "gate", reconcile: "gate",
   spawn: "dispatch", fork: "dispatch", tell: "dispatch", kill: "dispatch", report: "dispatch",
   surveil: "observe", wait: "observe", kanshi: "observe", status: "observe", ls: "observe", show: "observe",
   history: "observe", region: "observe", whoami: "observe",
@@ -191,8 +191,6 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
       target = paths.length > 2 ? `${paths[0]} +${paths.length - 1}`
         : paths.join(", ") || (asString(input.selector) ?? asString(input.contract));
     }
-  } else if (verb === "arc") {
-    target = asString(input.selector) ?? asString(input.contract) ?? heading(input.body);
   } else if (verb === "report") {
     const line = firstLine(asString(input.text));
     target = line ? clip(line, 72) : undefined;
@@ -276,13 +274,11 @@ function extractInputFields(verb: string, input: Record<string, unknown> | undef
         ? asString(input.text)
         : verb === "review"
           ? asString(input.summary)
-          : verb === "arc"
-            ? asString(input.body)
-            : verb === "abandon"
-              ? asString(input.note)
-              : verb === "deliver"
-                ? asString(input.message)
-                : undefined;
+          : verb === "abandon"
+            ? asString(input.note)
+            : verb === "deliver"
+              ? asString(input.message)
+              : undefined;
 
   return { target, subtitle: subParts.join(" · ") || undefined, prompt: verb === "bind" ? asString(input.terms) : prompt };
 }
@@ -553,7 +549,6 @@ function shellInvocation(command: unknown) {
   else if (verb === "wait") input.selectors = [first, ...tail];
   else input.selector = first;
   if (verb === "spawn" || verb === "tell" || verb === "fork") input.prompt = text ?? tail[0];
-  if (verb === "arc") input.body = text;
   if (verb === "review") input.summary = text;
   return { verb, input, json, command };
 }

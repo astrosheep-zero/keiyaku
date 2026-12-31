@@ -219,7 +219,7 @@ export function admissionLines(
         ? ""
         : ` · ${shortRequirementId("verified", { requirement: admission.requirement })}`;
     detail = `  ${admission.verdict ?? "recorded"}${requirement}`;
-  } else if (admission.kind === "arc") detail = `  chapter ${admission.chapter}`;
+  }
   return [`  admitted ${admission.kind}${scope}${detail}`];
 }
 

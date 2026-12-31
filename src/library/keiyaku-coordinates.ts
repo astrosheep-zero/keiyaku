@@ -3,7 +3,6 @@ import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { World, type WorldRoot } from "../world.js";
 import { Repo } from "./repo.js";
-import type { ContractId } from "../core/facts/types.js";
 import type { VerbName } from "./keiyaku-verbs.js";
 
 export type RepoUse = "none" | "optional" | "required" | "world-or-repo";
@@ -12,7 +11,6 @@ type RepoPolicy = RepoUse | ((input: Selection) => RepoUse);
 const repoPolicies: Record<VerbName, RepoPolicy> = {
   bind: "required",
   amend: "required",
-  arc: "required",
   deliver: "required",
   verify: "required",
   review: "required",
@@ -53,16 +51,6 @@ export function repoUse(name: VerbName, input: object): RepoUse {
 
 export function usageError(message: string): KeiyakuError {
   return new KeiyakuError("invalid-input", message, { code: "usage" });
-}
-
-declare module "../errors.js" {
-  interface KeiyakuError {
-    readonly contract?: ContractId;
-  }
-  interface KeiyakuErrorOptions extends Pick<KeiyakuError, "contract"> {}
-}
-export function arcDocumentError(contract: ContractId, cause: Error): KeiyakuError {
-  return new KeiyakuError("invalid-input", cause.message, { code: "arc-document", cause, contract });
 }
 
 export type InvocationCoordinates = Readonly<{

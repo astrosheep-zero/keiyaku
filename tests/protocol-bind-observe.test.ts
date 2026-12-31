@@ -32,7 +32,7 @@ import {
   entryUlid,
   type ContractId,
 } from "../src/core/facts/types.js";
-import { decideArc } from "../src/core/verbs/arc.js";
+import { decideAbandon } from "../src/core/verbs/abandon.js";
 import {
   cachedRepoAt,
   cachedRepositoryAt,
@@ -180,11 +180,11 @@ describe("protocol-bind-observe isolated fixtures", { concurrency: 3 }, () => {
     );
     const before = contractJournal(observation.journals, id);
     assert.ok(before.state !== null);
-    const decision = decideArc({
+    const decision = decideAbandon({
       input: {
         contractId: id,
         at: "2026-08-06T00:00:00Z",
-        data: { title: "Losing companion", body: "Lose one CAS\nLeave no partial fact." },
+        note: "Lose one CAS without leaving a partial fact.",
       },
       attempt: { entryUlids: [entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV")] },
       observation: observation.decision,

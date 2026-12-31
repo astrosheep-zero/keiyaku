@@ -204,7 +204,6 @@ export function renderVerb<K extends VerbName>(
   switch (name) {
     case "bind":
     case "amend":
-    case "arc":
     case "deliver":
     case "verify":
     case "review":

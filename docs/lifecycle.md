@@ -78,8 +78,7 @@ candidate-content-change reason; the reason names the pinned target when one
 exists and includes the previous and current ChangeIds.
 
 Abandonment is the sole alternate terminal outcome. It neither reads nor moves
-the target and cannot be reopened. An arc is a narrative chapter within one
-active Contract, not a debt list, progress measure, or separate acceptance path.
+the target and cannot be reopened.
 
 ## Gates And Testimony
 

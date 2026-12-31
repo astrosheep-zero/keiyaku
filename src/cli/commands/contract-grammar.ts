@@ -224,8 +224,6 @@ export function parseContractCommand(parts: ContractTokens): CliRequest {
       return parseVerify(parts);
     case "review":
       return parseReview(parts);
-    case "arc":
-      return { name: "arc", input: selected, acquire: { markdown: true }, output };
     case "abandon": {
       const note = optionalFlag(parts.flags, "note");
       return { name: "abandon", input: { ...selected, ...(note === undefined ? {} : { note }) }, output };

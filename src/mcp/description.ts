@@ -9,7 +9,7 @@ Common calls (? = optional). In Pi codemode, prefix tool names with keiyaku_.
 Observe: kanshi({}); ls({selector: "kei/" | "debt/" | "aku/" | "aku/*/*" | "aku/<name>/*"}).
   status({selector?}); show({selector?}); history({selector?, item?, limit?}); region({selector? | paths? | shared?}).
 Contracts: bind({terms | forkOf, target?, gates?, after?, debt?}); terms is Markdown, gates: [] disables gates.
-  amend({selector?, edits?: [{old, new}], target?, gates?, after?}); arc({selector?, body}).
+  amend({selector?, edits?: [{old, new}], target?, gates?, after?}).
   verify({selector?, index?, includeDirty?}); deliver({selector?, dryRun?, includeDirty?}); review({selector?, verdict: "satisfied" | "unsatisfied", summary}).
   abandon({selector?, note?}); omit a Contract selector in its worktree.
 Reconcile: reconcile({selector?, retryHooks?}); kei/... repairs Contract effects, aku/... or @alias upgrades one Heart (no repo or retryHooks), omission reconciles the available repo and existing invocation World.

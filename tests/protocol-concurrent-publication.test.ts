@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { Keis, Repo } from "../src/index.js";
-import { journalEntry } from "../src/core/facts/types.js";
+import { journalEntry, type JournalEntry } from "../src/core/facts/types.js";
 import { admit } from "../src/git/admission.js";
 import { observeContractsAt } from "../src/git/observe.js";
 import { withGitDecodeChannel } from "../src/git/read-observation.js";
@@ -55,23 +55,23 @@ test("a bind stalled in its seat-external preparation does not hold the publicat
   assert.equal(released.kind, "accepted");
 });
 
-async function withUncertainArcPublication(
+async function withUncertainAmendPublication(
   installed: boolean,
   whileUncertain: (
     receipt: Readonly<{
       repository: Awaited<ReturnType<typeof cachedRepositoryAt>>;
-      planned: import("../src/core/facts/types.js").ArcEntry;
+      planned: Extract<JournalEntry, { kind: "amend" }>;
       observation: Awaited<ReturnType<typeof observeContractsAt>>;
     }>,
   ) => Promise<void>,
 ) {
   const repository = repositoryWithMain();
   const contract = await bind(repository);
-  const contractId = present(await contract.state()).id;
+  const { id: contractId, terms } = present(await contract.state());
   const raw = await cachedRepositoryAt(repository.path);
   const attempt = mintAttempt(1);
   const input = { contractId, at: "2026-08-06T00:00:03Z" };
-  const planned = journalEntry("arc", input, attempt.entryUlids[0]!, { seq: 1, title: "Planned", body: "Exact bytes" });
+  const planned = journalEntry("amend", input, attempt.entryUlids[0]!, { ...terms, target: "refs/heads/main" });
   const offer = { facts: [{ contractId, entries: [planned] }] };
   const marker = join(repository.path, ".git", "publication-started");
   const release = join(repository.path, ".git", "release-publication");
@@ -115,9 +115,9 @@ async function withUncertainArcPublication(
 }
 
 test("unknown publication never confirms an entry whose persisted bytes differ", async () => {
-  const result = await withUncertainArcPublication(false, async ({ repository, planned, observation }) => {
+  const result = await withUncertainAmendPublication(false, async ({ repository, planned, observation }) => {
     // A writer outside the cooperating seat publishes the same identity with different bytes.
-    const foreign = { ...planned, data: { ...planned.data, title: "Another fact" } };
+    const foreign = journalEntry("abandoned", { contractId: planned.contract, at: planned.at }, planned.entry, {});
     assert.equal(
       (await admit(repository, { facts: [{ contractId: planned.contract, entries: [foreign] }] }, observation)).kind,
       "accepted",
@@ -127,12 +127,8 @@ test("unknown publication never confirms an entry whose persisted bytes differ",
 });
 
 test("exact readback returns the offered checkpoint even when the same journal advanced", async () => {
-  const expected = await withUncertainArcPublication(true, async ({ repository, planned, observation }) => {
-    const next = journalEntry("arc", { contractId: planned.contract, at: planned.at }, mintAttempt().entryUlids[0]!, {
-      seq: 2,
-      title: "Later",
-      body: "A different invocation's publication",
-    });
+  const expected = await withUncertainAmendPublication(true, async ({ repository, planned, observation }) => {
+    const next = journalEntry("abandoned", { contractId: planned.contract, at: planned.at }, mintAttempt().entryUlids[0]!, {});
     const admission = await admit(
       repository,
       { facts: [{ contractId: planned.contract, entries: [next] }] },
@@ -141,7 +137,8 @@ test("exact readback returns the offered checkpoint even when the same journal a
     assert.equal(admission.kind, "accepted");
   });
   assert.equal(expected.kind, "accepted");
-  assert.equal(expected.state.currentArc?.data.seq, 1);
+  assert.equal(expected.state.coordinates.target, "refs/heads/main");
+  assert.equal(expected.state.terminal, null);
   assert.equal(expected.journal.length, 2);
-  assert.deepEqual(expected.facts, [expected.state.currentArc]);
+  assert.deepEqual(expected.facts, expected.journal.slice(1));
 });
