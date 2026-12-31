@@ -8,6 +8,8 @@ import { akumaPathsSchema, type AkumaId, type AkumaPaths } from "./identity.js";
 import { decodeSoulSeed } from "./heart/soul.js";
 import { sessionAdmissionSchema } from "./heart/rows.js";
 
+export const BODY_LAUNCH_PROTOCOL_VERSION = 2;
+
 const launchSeedSchema = z.unknown().transform((value, context) => {
   try {
     return decodeSoulSeed(value);
@@ -18,6 +20,7 @@ const launchSeedSchema = z.unknown().transform((value, context) => {
 });
 export const bodyLaunchSchema = z
   .object({
+    protocolVersion: z.literal(BODY_LAUNCH_PROTOCOL_VERSION),
     paths: akumaPathsSchema,
     seed: launchSeedSchema.optional(),
     birthSession: sessionAdmissionSchema.optional(),
@@ -27,7 +30,7 @@ export const bodyLaunchSchema = z
     completion: z.object({ contractId: z.string().optional() }).strict().optional(),
   })
   .strict();
-export type BodyLaunch = z.infer<typeof bodyLaunchSchema>;
+export type BodyLaunch = Omit<z.infer<typeof bodyLaunchSchema>, "protocolVersion">;
 
 export type ChildBodyLaunch = Readonly<{
   paths: AkumaPaths;

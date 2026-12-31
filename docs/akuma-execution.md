@@ -90,8 +90,9 @@ deadline neither cancels admitted work nor migrates it to a detached host. This
 is shared lifetime, not isolation from arbitrary extension code that exits or
 blocks that runtime. Native process interpretation belongs to the
 detached launch edge; its optional diagnostic evidence is not required of every
-launch. Graceful cancellation and forced disposal both require
-the current provider attempt's closure proof. If owned provider custody cannot
+launch. Detached execution refuses a missing or incompatible launch protocol
+before birth or wake work begins. Graceful cancellation and forced disposal
+both require the current provider attempt's closure proof. If owned provider custody cannot
 retire, the Body records hung evidence, ends unsuccessfully, and releases its
 leash; it never sleeps holding custody or calls this an ordinary stop. No public timeout or local recovery manufactures hung.
 

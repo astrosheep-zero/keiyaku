@@ -836,13 +836,21 @@ export function createBodyHeartReader(paths: AkumaPaths) {
   };
 }
 
-export function readRosterSnapshot(paths: AkumaPaths) {
-  return withReadOnlyHeart(paths, (heart) => ({
-    ...lifecycle(heart),
-    lastActivityAt: readLastActivityAt(heart),
-    pending: pendingTellCount(heart),
-    surveillants: observeSurveillance(heart),
-  }));
+export function readRosterSnapshot(paths: AkumaPaths, includeWork = false) {
+  return withReadOnlyHeart(paths, (heart) => {
+    const roster = {
+      ...lifecycle(heart),
+      lastActivityAt: readLastActivityAt(heart),
+      pending: pendingTellCount(heart),
+      surveillants: observeSurveillance(heart),
+    };
+    if (!includeWork || roster.soul === null) return { ...roster, work: undefined };
+    try {
+      return { ...roster, work: { kind: "read" as const, ...statusFacts(heart) } };
+    } catch (cause) {
+      return { ...roster, work: { kind: "unavailable" as const, cause } };
+    }
+  });
 }
 
 export async function readRetirementSnapshot(paths: AkumaPaths) {

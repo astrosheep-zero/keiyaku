@@ -145,7 +145,10 @@ async function observedHooks(
     observe(execution, { kind: "phase", ...coordinate, state: "started" });
     const result = await runHookCommands(cwd, [command], signal, environment, (output) =>
       observe(execution, { kind: "output", ...coordinate, ...output }),
-    );
+    ).catch((error: unknown) => {
+      if (phase === "setup") throw error;
+      return { kind: "failed" as const, name: command.name, failure: unexpectedCleanup(error) };
+    });
     observe(execution, {
       kind: "phase",
       ...coordinate,
@@ -299,6 +302,10 @@ async function runScratch(
   }
 }
 
+function unexpectedCleanup(error: unknown) {
+  return { kind: "cleanup-error", diagnostic: error instanceof Error ? error.message : String(error) };
+}
+
 async function retireScratch(
   input: ExecuteVerificationInput,
   scratch: MaterializedScratchCandidate,
@@ -315,17 +322,29 @@ async function retireScratch(
       phase: "cleanup",
       environment: process.env,
     });
-    if (result.kind === "cancelled") throw new Error("scratch destroy cancelled without a signal");
-    if (result.kind === "failed") cleanup = { name: result.name, diagnostic: executionDiagnostic(result.failure) };
+    if (result.kind !== "ok") {
+      cleanup = {
+        name: result.name,
+        diagnostic: executionDiagnostic(result.kind === "failed" ? result.failure : result),
+      };
+    }
   }
   const retain = outcome.kind === "terminal" ? outcome.verdict === "unsatisfied" : outcome.kind !== "cancelled";
-  const leak = await scratch.dispose(retain);
+  let leak: WorktreeLeak | null;
+  let retirement = retain ? "retained" : "ok";
+  try {
+    leak = await scratch.dispose(retain);
+    if (!retain && leak !== null) retirement = "failed";
+  } catch (error) {
+    leak = { diagnostic: executionDiagnostic(unexpectedCleanup(error)) };
+    retirement = "failed";
+  }
   observe(input, {
     kind: "phase",
     phase: "cleanup",
     cwd: scratch.cwd,
     state: "finished",
-    outcome: cleanup !== undefined ? "failed" : retain ? "retained" : leak !== null ? "failed" : "ok",
+    outcome: cleanup === undefined ? retirement : "failed",
   });
   return {
     ...(cleanup === undefined ? {} : { cleanup }),

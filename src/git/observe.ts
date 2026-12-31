@@ -20,7 +20,7 @@ import {
   mintSnapshotId,
   type ContractJournalClass,
 } from "./identity.js";
-import { currentBranch, isKeiyakuOwnedRef, type GitSnapshot, type GitOid } from "./repository.js";
+import { currentBranch, isKeiyakuOwnedRef, readRef, type GitSnapshot, type GitOid } from "./repository.js";
 import { GitPlumbingError, executeGit, type GitRepository } from "./process.js";
 import type { TreeEntry } from "./tree.js";
 import {
@@ -113,8 +113,6 @@ export async function selectExplicitTarget(
   return target === null ? null : { kind: "explicit", target };
 }
 
-const TARGET_COORDINATES_FORMAT = "%(refname)%00%(objectname)%00";
-
 export async function normalizeTargetBranch(repository: GitRepository, input: string): Promise<string | null> {
   if (input.includes("\0")) return null;
   const prefix = "refs/heads/";
@@ -129,16 +127,6 @@ export async function normalizeTargetBranch(repository: GitRepository, input: st
     if (error instanceof GitPlumbingError && error.status !== null) return null;
     throw error;
   }
-}
-
-function malformedBindCoordinatesOutput(): never {
-  throw new Error("malformed structured Git output while observing bind coordinates");
-}
-
-function structuredFields(output: Buffer, fieldCount: number): readonly string[] {
-  const fields = output.toString("utf8").split("\0");
-  if (fields.length !== fieldCount + 1 || fields.at(-1) !== "\n") malformedBindCoordinatesOutput();
-  return fields.slice(0, -1);
 }
 
 async function observeHeadCoordinates(
@@ -177,20 +165,9 @@ export async function observeBindCoordinates(
       throw new Error(`bind target names a Keiyaku-owned ref: ${requestedTarget}`);
     }
 
-    const output = await executeGit(repository, [
-      "for-each-ref",
-      `--format=${TARGET_COORDINATES_FORMAT}`,
-      "--",
-      requestedTarget,
-    ]);
-    if (output.length === 0) return null;
-    const [target, start] = structuredFields(output, 2);
-    if (target !== requestedTarget || start === undefined) malformedBindCoordinatesOutput();
-    try {
-      return { target, start: mintSnapshotId(start), branch: await currentBranch(repository) };
-    } catch {
-      malformedBindCoordinatesOutput();
-    }
+    const start = await readRef(repository, requestedTarget);
+    if (start === null) return null;
+    return { target: requestedTarget, start: mintSnapshotId(start), branch: await currentBranch(repository) };
   }
 
   const observed = await observeHeadCoordinates(repository);

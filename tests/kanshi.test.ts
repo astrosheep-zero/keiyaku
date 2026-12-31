@@ -169,7 +169,15 @@ test("World ranks Akumas by recency across lifecycles and retains proven links t
   await moveAlias({ world, alias: parseAkumaAlias("@watch"), akumaId: id });
   await moveAlias({ world, alias: parseAkumaAlias("@finished"), akumaId: settledId });
 
+  let snapshots = 0;
+  const exec = DatabaseSync.prototype.exec;
+  const probe = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    if (sql === "BEGIN DEFERRED" && this.location() === child.allocated.paths.heart) snapshots++;
+    return exec.call(this, sql);
+  });
   const board = await view.board();
+  probe.mock.restore();
+  assert.equal(snapshots, 1, "running roster facts and work share one Heart transaction");
   assert.ok(!("kind" in board.contracts) && !("kind" in board.akumas) && !("kind" in board.debts));
   const active = board.akumas.rows?.find((row) => row.id === id);
   assert.ok(active?.work?.kind === "open");

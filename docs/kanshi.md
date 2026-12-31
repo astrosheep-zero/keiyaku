@@ -106,10 +106,10 @@ Unmerged index evidence remains visible even without a live merge operation;
 an unavailable index never proves a conflict-free workspace.
 Contract wait observes the journal without enriching it with physical evidence.
 Akuma rows preserve the roster's standing surveillance or its diagnostic.
-Membership never selects or orders the board. A separate current-work observation adds the native semantic frontier and
-concrete current-action summary for every visible born World Akuma row from the
-same read; optional recent detail never controls approval or pending-input
-evidence. Unborn allocations have no frontier, and failed frontier observation
+Membership never selects or orders the board. For each visible born World Akuma,
+the native semantic frontier and concrete current-action summary derive from
+the same Heart observation as the roster facts. Optional recent detail never
+controls approval or pending-input evidence. Unborn allocations have no frontier, and failed frontier observation
 remains explicit without changing roster membership. The bounded World report
 retains owner order, exact readable totals observed before bounding, skipped
 counts when unreadable members exist, and whether more rows remain without

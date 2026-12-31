@@ -1,6 +1,6 @@
 import { authorityCorruptionError } from "../src/core/facts/errors.js";
 import { isKeiyakuError } from "../src/errors.js";
-import { accepted, present } from "./support/library-verbs.js";
+import { accepted, assertRefused, present } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import test, { describe } from "node:test";
@@ -131,6 +131,17 @@ test("bind and Region amendments warn on broad declarations without blocking adm
 
   const otherEdit = accepted(await exact.kei.amend({ edits: [{ old: "# Targeted observation", new: "# New title" }] }));
   assert.equal(otherEdit.warnings, undefined);
+});
+
+test("bind and amend refuse a missing branch even when Git can resolve nearby names", async () => {
+  const repository = repositoryWithHead();
+  repository.run(["branch", "release/next"]);
+  repository.run(["tag", "refs/heads/release"]);
+  const contracts = Keis.of(await cachedRepoAt(repository.path));
+  const refused = { kind: "target-missing" } as const;
+  await assertRefused(() => contracts.bind({ terms: contractBody(), target: "release" }), refused);
+  const { kei } = accepted(await contracts.bind({ terms: contractBody(), target: "release/next" }));
+  await assertRefused(() => kei.amend({ target: "release" }), refused);
 });
 
 test("ordinary protocol bind preserves both admission and SQLite retirement failures", async () => {

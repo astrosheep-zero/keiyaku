@@ -23,8 +23,30 @@ export function assertAssertionRef(ref: string): void {
   if (ref !== "HEAD") assertRef(ref);
 }
 
+async function readExactRef(repository: GitRepository, ref: string): Promise<GitOid | null> {
+  try {
+    const oid = (await executeGit(repository, ["show-ref", "--verify", "--hash", "--", ref])).toString("utf8").trim();
+    return gitObjectId(oid, `ref ${ref}`);
+  } catch (error) {
+    if (!(error instanceof GitPlumbingError) || error.status !== 128) throw error;
+    // Quiet verification distinguishes a missing ref (1) from a bad object (128).
+    try {
+      await executeGit(repository, ["show-ref", "--verify", "--quiet", "--", ref]);
+    } catch (check) {
+      if (check instanceof GitPlumbingError) {
+        if (check.status === 1) return null;
+        if (check.status === 128) throw error;
+      }
+      throw check;
+    }
+    throw error;
+  }
+}
+
 export async function readRef(repository: GitRepository, ref: string): Promise<GitOid | null> {
   assertAssertionRef(ref);
+  // User branches are literal coordinates, not revision expressions.
+  if (ref.startsWith("refs/heads/") && ref !== GIT_REF) return readExactRef(repository, ref);
   try {
     const oid = (await executeGit(repository, ["rev-parse", "--verify", "--quiet", ref])).toString("utf8").trim();
     return oid.length === 0 ? null : gitObjectId(oid, `ref ${ref}`);

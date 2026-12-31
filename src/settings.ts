@@ -103,17 +103,20 @@ function namespaceEntries(
   name: string,
   scope: SettingsScope,
   loaded: LoadedScope,
-): Readonly<{ entries: Readonly<Record<string, SettingsEntry>>; failure?: SettingsNamespaceFailure }> {
-  if (loaded.state.kind === "failed") return { entries: {}, failure: { scope } };
-  if (loaded.root === undefined || !Object.prototype.hasOwnProperty.call(loaded.root, name)) {
-    return { entries: {} };
-  }
+): Readonly<{
+  present: boolean;
+  entries: Readonly<Record<string, SettingsEntry>>;
+  failure?: SettingsNamespaceFailure;
+}> {
+  if (loaded.state.kind === "failed") return { present: false, entries: {}, failure: { scope } };
+  if (loaded.root === undefined || !Object.hasOwn(loaded.root, name)) return { present: false, entries: {} };
   const value = loaded.root[name];
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { entries: {}, failure: { scope, diagnostic: `${name} must be an object of named values` } };
+    return { present: false, entries: {}, failure: { scope, diagnostic: `${name} must be an object of named values` } };
   }
   const record = value as SettingsJsonObject;
   return {
+    present: true,
     entries: Object.fromEntries(
       Object.keys(record)
         .sort()
@@ -155,7 +158,7 @@ function settingsFromScopes(project: LoadedScope, user: LoadedScope): Settings {
         (failure): failure is SettingsNamespaceFailure => failure !== undefined,
       ),
     );
-    const resolved = Object.keys(entries).length === 0 ? {} : { entries };
+    const resolved = fromUser.present || fromProject.present ? { entries } : {};
     return failures.length === 0
       ? Object.freeze({ kind: "read" as const, ...resolved })
       : Object.freeze({ kind: "failed" as const, ...resolved, failures });

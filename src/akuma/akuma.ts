@@ -20,7 +20,7 @@ import {
 } from "./identity.js";
 import { validateAkumaName } from "../identity/normalize.js";
 import { timelineItemSchema } from "./projection.js";
-import { statusWorkFields } from "./status-projection.js";
+import { statusWorkFields, type CurrentWork } from "./status-projection.js";
 import { boundedMap } from "./read-pool.js";
 
 type BornLife = AkumaStatus["life"];
@@ -43,16 +43,19 @@ export type AkumaRosterRow =
       life: "unborn" | "stillborn";
       diagnostic?: string;
     }>;
-export type AkumaRosterPage = Readonly<{
+export type AkumaBoardRow = AkumaRosterRow & Readonly<{
+  work?: CurrentWork | Readonly<{ kind: "unavailable"; cause: unknown }>;
+}>;
+export type AkumaRosterPage<Row extends AkumaRosterRow = AkumaRosterRow> = Readonly<{
   observedAt: string;
-  rows?: readonly AkumaRosterRow[];
+  rows?: readonly Row[];
   more?: true;
 }>;
 export type AkumaBoardActivity = Readonly<{
   life: AkumaRosterRow["life"];
   activityAt?: string;
 }>;
-export type AkumaBoardPage = AkumaRosterPage &
+export type AkumaBoardPage = AkumaRosterPage<AkumaBoardRow> &
   Readonly<{
     total?: number;
     skipped?: number;
@@ -193,15 +196,16 @@ export async function reconcileAkumaHearts(world: WorldRoot, signal?: AbortSigna
 async function observeRows(
   rows: readonly KnownAkuma[],
   selection: LifecycleSelection | undefined,
-): Promise<Readonly<{ rows: readonly AkumaRosterRow[]; skipped: number }>> {
+  includeWork = false,
+): Promise<Readonly<{ rows: readonly AkumaBoardRow[]; skipped: number }>> {
   const loaded = await boundedMap(rows, async ({ id, paths }) => {
     try {
-      return await rosterListRow(paths, id);
+      return await rosterListRow(paths, id, includeWork);
     } catch {
       return undefined;
     }
   });
-  const selected: AkumaRosterRow[] = [];
+  const selected: AkumaBoardRow[] = [];
   let skipped = 0;
   for (const row of loaded) {
     if (!row) {
@@ -295,7 +299,11 @@ async function readCallerPage(
 }
 
 /** One roster answer: empty rows and known completeness are both omissions. */
-function rosterResult(observedAt: string, rows: readonly AkumaRosterRow[], more: boolean): AkumaRosterPage {
+function rosterResult<Row extends AkumaRosterRow>(
+  observedAt: string,
+  rows: readonly Row[],
+  more: boolean,
+): AkumaRosterPage<Row> {
   return {
     observedAt,
     ...(rows.length === 0 ? {} : { rows }),
@@ -331,12 +339,16 @@ export async function observeAkumaRoster(
 export async function observeAkumaBoard(path: WorldRoot, limit: number): Promise<AkumaBoardPage> {
   const observedAt = new Date().toISOString();
   const known = await knownAkuma(path);
-  const observed = await observeRows(known.rows, "all");
+  const observed = await observeRows(known.rows, "all", true);
   const bounded = projectBoundedList(observed.rows, limit);
   const active = new Map<AkumaId, AkumaBoardActivity>();
-  for (const row of observed.rows) {
+  for (const [index, row] of observed.rows.entries()) {
     if (akumaLifecycle(row.life) === "settled") continue;
-    const at = activityAt(row) ?? undefined;
+    let at = activityAt(row) ?? undefined;
+    if (index < bounded.rows.length && row.life === "running" && row.work?.kind === "open") {
+      const current = row.work.turnTiming?.lastActivityAt;
+      if (current && (at === undefined || Date.parse(current) > Date.parse(at))) at = current;
+    }
     active.set(row.id, { life: row.life, ...(at === undefined ? {} : { activityAt: at }) });
   }
   return {

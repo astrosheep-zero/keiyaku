@@ -20,7 +20,7 @@ test("a bind stalled in its seat-external preparation does not hold the publicat
   let stalledBindSettled = false;
   const stalled = withGitShim(
     [
-      'if [ "$1" = "for-each-ref" ]; then',
+      'if [ "$1 $2 $3 $4 $5" = "show-ref --verify --hash -- refs/heads/main" ]; then',
       '  : > "$KEIYAKU_STALLING"',
       '  i=0; while [ ! -e "$KEIYAKU_RELEASE" ]; do i=$((i + 1)); if [ "$i" -ge 3000 ]; then echo "fixture wait for $KEIYAKU_RELEASE expired after 60s" >&2; exit 1; fi; sleep 0.02; done',
       "fi",

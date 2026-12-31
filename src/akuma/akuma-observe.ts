@@ -17,6 +17,7 @@ import {
   readSeal,
   type HeartSnapshot,
   type Soul,
+  type TimelineFact,
   type TurnEndFact,
   type WaitFactDetail,
   type WaitFacts,
@@ -35,7 +36,7 @@ import { projectCurrentWork, summarizeFrontier, type CurrentWork } from "./statu
 import { resolveProviderExecution } from "./providers/index.js";
 import { abortableDelay } from "./abort.js";
 import { World, type WorldRoot } from "../world.js";
-import type { AkumaRosterRow, AkumaStatus } from "./akuma.js";
+import type { AkumaBoardRow, AkumaStatus } from "./akuma.js";
 
 async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill">>(
   paths: AkumaPaths,
@@ -103,8 +104,8 @@ export async function readCoordinateLife(paths: AkumaPaths, expected: AkumaId) {
   return "currentLife" in observed ? observed.currentLife : observed.life;
 }
 
-export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promise<AkumaRosterRow> {
-  const observed = await observeCoordinate(paths, expected, readRosterSnapshot);
+export async function rosterListRow(paths: AkumaPaths, expected: AkumaId, includeWork = false): Promise<AkumaBoardRow> {
+  const observed = await observeCoordinate(paths, expected, (paths) => readRosterSnapshot(paths, includeWork));
   if ("currentLife" in observed) {
     const lifeAtValue = lifeAt(
       observed.currentLife,
@@ -112,7 +113,7 @@ export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promi
       observed.snapshot.latestKill,
       observed.soul.createdAt,
     );
-    const { lastActivityAt, pending, surveillants } = observed.snapshot;
+    const { lastActivityAt, pending, surveillants, work } = observed.snapshot;
     return {
       kind: "born",
       id: observed.soul.id,
@@ -120,6 +121,7 @@ export async function rosterListRow(paths: AkumaPaths, expected: AkumaId): Promi
       ...(lifeAtValue === null ? {} : { lifeAt: lifeAtValue }),
       ...(lastActivityAt === null ? {} : { lastActivityAt }),
       ...(pending === 0 ? {} : { pending }),
+      ...(work === undefined ? {} : { work: rosterWork(observed, work) }),
       ...(surveillants.kind === "known"
         ? { surveillants: surveillants.owners }
         : { warnings: [`surveillance unavailable: ${surveillants.diagnostic}`] }),
@@ -351,17 +353,33 @@ export async function readLiveStatus(
   }
 }
 
+function currentWork(
+  { timeline, turnTiming }: Readonly<{ timeline: readonly TimelineFact[]; turnTiming: TurnTiming | undefined }>,
+  body: HeartSnapshot["latestBody"],
+  life: AkumaStatus["life"],
+): CurrentWork {
+  return projectCurrentWork(timeline.map(projectFact), drivingBody(body, life), turnTiming);
+}
+
+function rosterWork(
+  { snapshot, currentLife }: Readonly<{ snapshot: Pick<HeartSnapshot, "latestBody">; currentLife: AkumaStatus["life"] }>,
+  work: NonNullable<Awaited<ReturnType<typeof readRosterSnapshot>>["work"]>,
+): NonNullable<AkumaBoardRow["work"]> {
+  if (work.kind === "unavailable") return work;
+  try {
+    return currentWork(work, snapshot.latestBody, currentLife);
+  } catch (cause) {
+    return { kind: "unavailable", cause };
+  }
+}
+
 /** Bounded native current work without status/detail or provider capability. */
 export async function readAkumaWork(worldPath: WorldRoot, id: AkumaId): Promise<CurrentWork> {
   const paths = pathsForAkumaId(worldPath, id);
   const reader = createStatusFactReader(paths);
   try {
     const { snapshot, currentLife } = await bornObservation(paths, id, () => reader.read(undefined, false));
-    return projectCurrentWork(
-      snapshot.timeline.map(projectFact),
-      drivingBody(snapshot.latestBody, currentLife),
-      snapshot.turnTiming,
-    );
+    return currentWork(snapshot, snapshot.latestBody, currentLife);
   } finally {
     reader.clear();
   }

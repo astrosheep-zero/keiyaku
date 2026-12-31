@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { Keis, Repo } from "../src/index.js";
-import { snapshotId } from "../src/core/facts/types.js";
+import { contractId, snapshotId } from "../src/core/facts/types.js";
 import { repositoryAt } from "../src/git/repository.js";
 import { materializeScratchCandidate, removeCollectableScratchWorktrees } from "../src/git/scratch.js";
 import { projectSettings } from "../src/settings.js";
@@ -18,6 +18,38 @@ const SELECTED = { index: 1, total: 1, requirement: "fixture" } as const;
 function ownershipLockFor(scratch: string): string {
   return join(realpathSync(tmpdir()), `.${basename(scratch)}.owner.sqlite`);
 }
+
+test("destroy and disposal exceptions preserve a completed declaration verdict", async () => {
+  const raw = repositoryWithMain();
+  const cwd = raw.path;
+  mkdirSync(join(cwd, ".keiyaku"), { recursive: true });
+  writeFileSync(join(cwd, ".keiyaku", "settings.json"), JSON.stringify({
+    worktree: { destroy: [{ name: "broken", argv: ["bash", "\0"], timeoutMs: 1000 }] },
+  }));
+  const finished: (string | undefined)[] = [];
+  const result = await executeVerification({
+    ...SELECTED,
+    repository: await repositoryAt(cwd),
+    candidate: snapshotId(raw.run(["rev-parse", "HEAD"]).trim()),
+    contractId: contractId("kei/cleanup"),
+    declaration: { executor: "bash", script: "exit 0" },
+    materializeScratchCandidate: async () => ({
+      cwd,
+      async dispose() { throw new Error("disposal failed without a custody observation"); },
+    }),
+    projectSettings,
+    observe(event) {
+      if (event.kind === "phase" && event.phase === "cleanup" && event.state === "finished" && event.name === undefined)
+        finished.push(event.outcome);
+    },
+  });
+  assert.deepEqual(result.outcome, { kind: "terminal", verdict: "satisfied" });
+  assert.equal(result.cleanup?.name, "broken");
+  assert.match(result.cleanup?.diagnostic ?? "", /null bytes/u);
+  assert.match(result.leak?.diagnostic ?? "", /disposal failed without a custody observation/u);
+  assert.equal(result.leak?.path, undefined);
+  assert.deepEqual(finished, ["failed"]);
+});
 
 test("post-checkout cancellation physically retires the scratch and its custody", async () => {
   const raw = repositoryWithMain();

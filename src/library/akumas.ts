@@ -8,18 +8,16 @@ import {
 import { listAkumaNameDefinitions, type AkumaNameCatalog, type AkumaNameCatalogInput } from "../akuma/archetype.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import { readOrigins, type ExecutionAttribution } from "../attribution/index.js";
-import type { AkumaBoardActivity, AkumaRosterInput, AkumaRosterRow } from "../akuma/akuma.js";
+import type { AkumaBoardActivity, AkumaBoardRow, AkumaRosterInput } from "../akuma/akuma.js";
 import {
   observeAkumaBoard,
   observeAkumaRoster,
-  readAkumaWork,
   reconcileAkumaHeart,
   reconcileAkumaHearts,
   rosterInput,
   type HeartReconcileSummary,
 } from "../akuma/akuma.js";
 import { boundedListLimit, type LifecycleSelection } from "../bounded-list.js";
-import { boundedMap } from "../akuma/read-pool.js";
 import { observeDispatchesAt, type DispatchProjection } from "../dispatch/index.js";
 import { KeiyakuError } from "../errors.js";
 import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation } from "../git/read-observation.js";
@@ -263,16 +261,22 @@ export function dispatchWarnings(dispatches: DispatchSection): readonly string[]
     `akuma association partial: ${count} bad Dispatch slot${count === 1 ? "" : "s"}; unmatched links unknown · ${diagnostic}`,
   ];
 }
-function projectRosterRow(row: AkumaRosterRow, caller?: AkumaCaller): AkumaKanshiRow {
+function projectRosterRow(row: AkumaBoardRow, caller?: AkumaCaller): AkumaKanshiRow {
   if (row.kind === "unborn") {
-    const { kind: _kind, diagnostic, ...summary } = row;
+    const { kind: _kind, diagnostic, work: _work, ...summary } = row;
     return { ...summary, ...(diagnostic === undefined ? {} : { warnings: [diagnostic] }) };
   }
-  const { kind: _kind, ...facts } = row;
-  return { ...facts, ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}) };
+  const { kind: _kind, work, ...facts } = row;
+  return {
+    ...facts,
+    ...(caller?.kind === "akuma" ? { parentAkumaId: caller.akumaId } : {}),
+    ...(work === undefined
+      ? {}
+      : { work: work.kind === "unavailable" ? { kind: work.kind, diagnostic: diagnostic(work.cause) } : work }),
+  };
 }
 
-async function projectRoster(world: WorldRoot, rows: readonly AkumaRosterRow[]) {
+async function projectRoster(world: WorldRoot, rows: readonly AkumaBoardRow[]) {
   try {
     const origins = await readOrigins(
       world,
@@ -310,26 +314,7 @@ export async function akumaRowsAt(
   limit: number,
 ): Promise<Readonly<{ board: AkumaKanshiWorld; active: ReadonlyMap<AkumaId, AkumaBoardActivity> }>> {
   const { observedAt: _observedAt, rows: source, total, skipped, more, active } = await observeAkumaBoard(world, limit);
-  const { rows: visible, warnings } = await projectRoster(world, source ?? []);
-  const activeIndex = new Map(active);
-  const rows = await boundedMap(visible, async (row): Promise<AkumaKanshiRow> => {
-    if (row.life === "unborn" || row.life === "stillborn") return row;
-    try {
-      const work = await readAkumaWork(world, row.id);
-      if (row.life === "running" && work.kind === "open" && work.turnTiming?.lastActivityAt) {
-        const current = activeIndex.get(row.id);
-        const candidate = work.turnTiming.lastActivityAt;
-        if (
-          current !== undefined &&
-          (current.activityAt === undefined || Date.parse(candidate) > Date.parse(current.activityAt))
-        )
-          activeIndex.set(row.id, { ...current, activityAt: candidate });
-      }
-      return { ...row, work };
-    } catch (error) {
-      return { ...row, work: { kind: "unavailable", diagnostic: diagnostic(error) } };
-    }
-  });
+  const { rows, warnings } = await projectRoster(world, source ?? []);
   return {
     board: {
       ...(rows.length === 0 ? {} : { rows }),
@@ -338,7 +323,7 @@ export async function akumaRowsAt(
       ...(warnings === undefined ? {} : { warnings }),
       ...(more === true ? { more: true } : {}),
     },
-    active: activeIndex,
+    active,
   };
 }
 export function joinedAkumas<T extends AkumaKanshiWorld>(

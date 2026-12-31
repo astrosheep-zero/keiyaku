@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
+import { BODY_LAUNCH_PROTOCOL_VERSION } from "../src/akuma/body-launch.js";
 import { bodyProcessInput, spawnAkumaBody } from "../src/akuma/detached-body.js";
 import { akumaExecutionEnvironment } from "../src/akuma/providers/execution-environment.js";
 import { readHeart, readTell, readTurn } from "../src/akuma/heart/index.js";
@@ -58,6 +59,21 @@ test("child execution metadata replaces inherited parent attribution", async (t)
   assert.deepEqual(keys.map((key) => child[key]), ["child", root, "pi", "new", "low", undefined, undefined, undefined]);
   const stripped = akumaExecutionEnvironment(env, {}, [], { akumaId: "child", world: root });
   assert.deepEqual(keys.slice(2).map((key) => stripped[key]), Array(6).fill(undefined));
+});
+
+test("the detached entrypoint refuses missing and incompatible launch versions before birth", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-launch-protocol-");
+  const allocated = await allocatedHeart(root, "claude", "b0000003");
+  const { argv, cwd, env } = await bodyProcessInput(claudeBodyLaunch(allocated, root));
+  const { protocolVersion, ...body } = JSON.parse(Buffer.from(argv.at(-1)!, "base64url").toString("utf8"));
+  assert.equal(protocolVersion, BODY_LAUNCH_PROTOCOL_VERSION);
+  for (const incompatible of [undefined, protocolVersion - 1]) {
+    const payload = Buffer.from(JSON.stringify({ ...body, protocolVersion: incompatible })).toString("base64url");
+    const result = await runProcess({ argv: [...argv.slice(0, -1), payload], cwd, env, timeoutMs: 10_000 });
+    assert.ok(result.kind === "terminal" && result.code !== 0, JSON.stringify(result));
+    assert.match(result.stderr, /protocolVersion/u);
+  }
+  assert.equal((await readHeart(allocated.paths)).soul, null);
 });
 
 test("a public spawn admits its first Turn and queues more input until provider closure", { timeout: 10_000 }, async (t) => {

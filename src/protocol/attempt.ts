@@ -97,6 +97,7 @@ async function publicationPremiseMoved(
   observation: ContractReadView,
   offer: Offer,
   assertions: readonly GitRefAssertion[],
+  companion: GitRefUpdate | undefined,
 ): Promise<boolean> {
   const crossWorktree =
     (offer.target !== undefined && typeof offer.target.target !== "string") ||
@@ -105,10 +106,16 @@ async function publicationPremiseMoved(
   const refs = await readRefs(stable, [
     GIT_REF,
     ...assertions.map((assertion) => assertion.ref),
+    ...(companion === undefined ? [] : [companion.ref]),
     ...(offer.target === undefined ? [] : [targetRef(offer.target.target)]),
   ]);
   if (refs.get(GIT_REF) !== observation.epoch.commit) return true;
   for (const assertion of assertions) if (refs.get(assertion.ref) !== assertion.oid) return true;
+  if (companion !== undefined) {
+    // Git encodes an absent predecessor as either null or an all-zero OID.
+    const expected = /^0+$/u.test(companion.expectedOid ?? "") ? null : companion.expectedOid;
+    if (refs.get(companion.ref) !== expected) return true;
+  }
   return offer.target !== undefined && refs.get(targetRef(offer.target.target)) !== offer.target.expectedOid;
 }
 
@@ -147,15 +154,10 @@ export async function admitDecidedOffer<Refusal = never>(
   }
   const companion = await input.prepareRefCompanion?.(decisionObservation);
   if (companion?.kind === "refused") return companion;
-  const admission = await admit(
-    repository,
-    offer,
-    decisionObservation,
-    assertions,
-    companion?.kind === "companion" ? companion.update : undefined,
-  );
+  const update = companion?.kind === "companion" ? companion.update : undefined;
+  const admission = await admit(repository, offer, decisionObservation, assertions, update);
   if (admission.kind === "publication-failed") {
-    return (await publicationPremiseMoved(repository, decisionObservation, offer, assertions))
+    return (await publicationPremiseMoved(repository, decisionObservation, offer, assertions, update))
       ? spentPreparation
       : admission;
   }

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { spawnDetachedProcess } from "../runtime/proc/run.js";
-import { diagnoseLaunchFailure, type BodyLaunch, type LiveBodyLaunch } from "./body-launch.js";
+import { BODY_LAUNCH_PROTOCOL_VERSION, diagnoseLaunchFailure, type BodyLaunch, type LiveBodyLaunch } from "./body-launch.js";
 import { readSoul } from "./heart/index.js";
 import { worldRootForAkumaPaths } from "./identity.js";
 import { akumaExecutionEnvironment } from "./providers/execution-environment.js";
@@ -8,7 +8,8 @@ import { akumaExecutionEnvironment } from "./providers/execution-environment.js"
 export const LEASH_HELD_EXIT = 75;
 
 export async function bodyProcessInput(launch: BodyLaunch, bodyModuleUrl = import.meta.url) {
-  const encoded = Buffer.from(JSON.stringify(launch), "utf8").toString("base64url");
+  const payload = { ...launch, protocolVersion: BODY_LAUNCH_PROTOCOL_VERSION };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const soul = launch.seed ?? (await readSoul(launch.paths));
   if (soul === null) throw new Error("Akuma wake has no born soul");
   const executable = process.execPath;

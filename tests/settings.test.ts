@@ -158,14 +158,18 @@ test("Contract delivery consumes captured freshness after a Settings edit", asyn
 test("settings CLI retains scoped failures and available opaque observations", async () => {
   const value = fixture();
   try {
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ future: { local: { token: "synthetic" } } }));
+    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ empty: {}, future: { local: { token: "synthetic" } } }));
+    const readable = await Settings.load({ home: value.home });
+    assert.deepEqual(readable.namespace("empty"), { kind: "read", entries: {} });
+    assert.ok(Object.isFrozen(readable.namespace("empty").entries));
+    assert.deepEqual(readable.namespace("absent"), { kind: "read" });
     writeFileSync(join(value.project, ".keiyaku", "settings.json"), "null");
     const runtime = { cwd: value.project, environment: { KEIYAKU_HOME: value.home } };
     const text = await runCli(["-C", value.project, "settings"], runtime);
     assert.equal(text.exit, 0, text.stderr);
     assert.equal(text.stderr, "");
     assert.match(text.stdout, /  user  read/u);
-    assert.match(text.stdout, /  project  failed[\s\S]*settings root must be an object\n\n  future  failed\n    ! project\n/u);
+    assert.match(text.stdout, /  project  failed[\s\S]*settings root must be an object\n\n  empty  failed\n    ! project\n\n  future  failed\n    ! project\n/u);
     assert.equal(text.stdout.match(/settings root must be an object/gu)?.length, 1);
     assert.match(text.stdout, /    local  \(user\)\n      token  "synthetic"/u);
     assert.doesNotMatch(text.stdout, /shadows user|redacted/u);
@@ -174,6 +178,7 @@ test("settings CLI retains scoped failures and available opaque observations", a
     const observed = await Settings.load({ cwd: value.project, home: value.home });
     assert.deepEqual(json.value.scopes, observed.scopes);
     assert.deepEqual(json.value.namespaces, {
+      empty: { kind: "failed", entries: {}, failures: [{ scope: "project" }] },
       future: {
         kind: "failed",
         entries: { local: { source: "user", value: { token: "synthetic" } } },
