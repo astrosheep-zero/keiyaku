@@ -6,6 +6,7 @@ import {
   KeiyakuError,
   errorCategory,
   type KeiyakuErrorCategory,
+  type KeiyakuErrorOptions,
 } from "../errors.js";
 import { z } from "zod";
 import type { ContractId, JournalEntry, SnapshotId } from "../core/facts/types.js";
@@ -520,7 +521,10 @@ export function classifyThrown(name: string | undefined, error: unknown): "refus
   return errorCategory(error) === "invalid-input" ? "usage" : "failed";
 }
 
-const retainedKeys = ["next", "outcome", "spawn", "tell", "kill", "frozenWorkdir", "reset"] as const;
+// Cause and diagnostics have dedicated projections; native answer text is not a failure receipt.
+type FailureReceiptKey = Exclude<keyof KeiyakuErrorOptions, "cause" | "diagnostic" | "answer">;
+const retainedKeys = ["next", "outcome", "spawn", "tell", "kill", "frozenWorkdir", "reset"] as const satisfies
+  readonly FailureReceiptKey[];
 const ownerKeys = [
   "code",
   "id",
@@ -532,17 +536,16 @@ const ownerKeys = [
   "path",
   "coordinate",
   "contract",
-] as const;
-type FailureDetails = Readonly<{
+] as const satisfies readonly FailureReceiptKey[];
+type ProjectedFailureEvidence = Pick<KeiyakuError, (typeof retainedKeys | typeof ownerKeys)[number]>;
+export type FailureReceipt = Readonly<{
   category: KeiyakuErrorCategory;
   diagnostic: string;
   causeClass?: string;
   causeDiagnostic?: string;
+  disposition: ReturnType<typeof classifyThrown>;
 }> &
-  Pick<KeiyakuError, (typeof retainedKeys)[number]>;
-export type FailureReceipt = FailureDetails &
-  Readonly<{ disposition: ReturnType<typeof classifyThrown> }> &
-  Pick<KeiyakuError, (typeof ownerKeys)[number]>;
+  Pick<ProjectedFailureEvidence, FailureReceiptKey>;
 
 function presentEvidence<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
   return Object.fromEntries(keys.flatMap((key) => (source[key] === undefined ? [] : [[key, source[key]]]))) as Pick<

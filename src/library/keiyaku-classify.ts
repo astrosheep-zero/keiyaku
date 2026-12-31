@@ -136,7 +136,12 @@ export function classifyVerb<K extends VerbName>(name: K, completion: VerbComple
       return classifyNuke(value as VerbOutput<"nuke">);
     case "report":
       return (value as VerbOutput<"report">).kind === "refused" ? "refused" : "accepted";
-    default:
+    case "surveil":
+    case "whoami":
+    case "settings":
+    case "kanshi":
       return "accepted";
+    default:
+      throw new Error(`No completion classifier for ${name satisfies never}`);
   }
 }

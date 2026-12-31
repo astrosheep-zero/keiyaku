@@ -564,7 +564,7 @@ export const verbs = Object.freeze({
     input: z.strictObject({}).readonly(),
     effect: "read",
   },
-} as const satisfies Record<string, VerbEntry>);
+} as const satisfies Record<VerbName, VerbEntry>);
 
 export type VerbOutputs = Readonly<{
   bind: BindOutcome;
@@ -599,7 +599,7 @@ export type VerbOutputs = Readonly<{
   "debt.update": DebtUpdateResult;
   "debt.doctor": DebtDoctorReport | DebtAbsent;
 }>;
-export type VerbName = keyof typeof verbs;
+export type VerbName = keyof VerbOutputs;
 export type VerbInput<K extends VerbName> = z.input<(typeof verbs)[K]["input"]>;
 export type VerbOutput<K extends VerbName> = VerbOutputs[K];
 export type VerbProgress<K extends VerbName> = [K] extends ["deliver" | "verify" | "review"]

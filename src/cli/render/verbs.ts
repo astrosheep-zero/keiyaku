@@ -151,24 +151,6 @@ function renderHistory(query: VerbInput<"history">, result: VerbOutput<"history"
   });
 }
 
-type DebtVerbName = Extract<VerbName, `debt.${string}`>;
-
-function renderDebtVerb(name: DebtVerbName, input: VerbInput<DebtVerbName>, value: VerbOutput<DebtVerbName>): string {
-  switch (name) {
-    case "debt.add":
-    case "debt.addDocument":
-      return renderDebtMutation("add", value as VerbOutput<"debt.add">);
-    case "debt.update": {
-      const query = input as VerbInput<"debt.update">;
-      return renderDebtUpdate(query.debt, value as VerbOutput<"debt.update">);
-    }
-    case "debt.doctor":
-      return renderDoctor(value as VerbOutput<"debt.doctor">);
-    default:
-      throw new Error(`No shared text renderer for ${String(name)}`);
-  }
-}
-
 function renderKill(input: VerbInput<"kill">, value: VerbOutput<"kill">): string {
   return renderKillText(value, aliasSelector(input.selector));
 }
@@ -200,6 +182,16 @@ function isGuidance(result: VerbOutput<"show">): result is Guidance {
 function renderShow(result: VerbOutput<"show">): string {
   if (!isGuidance(result)) return renderDebtShow(result);
   return result.kind === "present" ? result.guidance : missing("show", result.id);
+}
+
+function renderCatalogue(input: VerbInput<"ls">, result: VerbOutput<"ls">, context: RenderVerbContext): string {
+  if (result.kind === "contract-catalogue") return renderContractCatalogue(result);
+  if (result.kind === "akuma-name-catalogue") return renderAkumaNameCatalogue(result);
+  if (result.kind === "debt-catalogue") return renderDebtList(result);
+  return renderAkumaBoard(result, result.observedAt, {
+    ...context,
+    ...(input.mine === true ? { caller: context.actor ?? "external" } : {}),
+  }).join("\n");
 }
 
 /** Render native completion values without observing the World or parsing output. */
@@ -239,17 +231,8 @@ export function renderVerb<K extends VerbName>(
       return renderNukeText(value as VerbOutput<"nuke">, input as VerbInput<"nuke">);
     case "region":
       return renderRegion(value as VerbOutput<"region">);
-    case "ls": {
-      const result = value as VerbOutput<"ls">;
-      if (result.kind === "contract-catalogue") return renderContractCatalogue(result);
-      if (result.kind === "akuma-name-catalogue") return renderAkumaNameCatalogue(result);
-      if (result.kind === "debt-catalogue") return renderDebtList(result);
-      const query = input as VerbInput<"ls">;
-      return renderAkumaBoard(result, result.observedAt, {
-        ...context,
-        ...("mine" in query && query.mine === true ? { caller: context.actor ?? "external" } : {}),
-      }).join("\n");
-    }
+    case "ls":
+      return renderCatalogue(input as VerbInput<"ls">, value as VerbOutput<"ls">, context);
     case "kanshi":
       return renderKanshiText(value as VerbOutput<"kanshi">, context);
     case "status": {
@@ -277,7 +260,16 @@ export function renderVerb<K extends VerbName>(
       return renderReport(value as VerbOutput<"report">, context);
     case "surveil":
       return renderSurveil(input as VerbInput<"surveil">, value as VerbOutput<"surveil">);
+    case "debt.add":
+    case "debt.addDocument":
+      return renderDebtMutation("add", value as VerbOutput<"debt.add" | "debt.addDocument">);
+    case "debt.update": {
+      const query = input as VerbInput<"debt.update">;
+      return renderDebtUpdate(query.debt, value as VerbOutput<"debt.update">);
+    }
+    case "debt.doctor":
+      return renderDoctor(value as VerbOutput<"debt.doctor">);
     default:
-      return renderDebtVerb(name, input as VerbInput<DebtVerbName>, value as VerbOutput<DebtVerbName>);
+      throw new Error(`No shared text renderer for ${name satisfies never}`);
   }
 }
