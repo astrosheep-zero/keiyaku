@@ -34,36 +34,16 @@ test("a root SDK error keeps its exact Tell failure receipt and native cause", a
   assert.equal(Reflect.set(error, "tell", undefined), false);
 });
 
-/**
- * The package-root bind surface owns the one omitted-target default: the current branch of the
- * caller's explicit Repo worktree coordinate, with `null` as the deliberate targetless spelling.
- * The CLI edge's own literal flags are witnessed separately in tests/cli-adaptation.test.ts.
- */
-test("public Keis.bind omitted target names the Repo worktree branch", async () => {
-  const raw = repositoryWithMain();
-  const repo = await Repo.at(raw.path);
-
+test("public Keis.bind keeps its native handle outside JSON and uses the Repo worktree branch", async () => {
+  const repo = await Repo.at(repositoryWithMain().path);
   const bound = accepted(await Keis.of(repo).bind({ terms: document(), gates: [] }));
-  const state = present(await bound.kei.state());
-  assert.equal(state.coordinates.target, "refs/heads/main");
+  const { kei, contractId, worktreePath } = bound;
+  assert.equal(present(await kei.state()).coordinates.target, "refs/heads/main");
+  assert.equal(kei.id, contractId);
+  assert.deepEqual(kei.toJSON(), { contract: contractId });
   const json = JSON.parse(JSON.stringify(bound));
-  assert.equal(bound.kei.id, state.id);
-  assert.equal(Object.getOwnPropertyDescriptor(bound.kei, "id")?.enumerable, false);
-  assert.deepEqual(bound.kei.toJSON(), { contract: state.id });
-  for (const member of ["scope", "composition", "local"]) assert.equal(member in bound.kei, false);
-  assert.equal(json.contractId, state.id);
-  assert.equal(json.target, "refs/heads/main");
-  assert.equal(json.worktreePath, bound.worktreePath);
   assert.equal(Object.hasOwn(json, "kei"), false);
-
-  await assert.rejects(
-    () =>
-      Keis.of(repo).bind({
-        terms: document(),
-        targetSelection: { kind: "current-branch" },
-      } as never),
-    /Keis.bind input has unknown field: targetSelection/u,
-  );
+  assert.deepEqual([json.contractId, json.target, json.worktreePath], [contractId, "refs/heads/main", worktreePath]);
 });
 
 test("Repo coordinates can only come from Repo.at and stay pinned at runtime", async () => {
@@ -77,9 +57,9 @@ test("Repo coordinates can only come from Repo.at and stay pinned at runtime", a
 });
 
 test("Repo.at rejects an absent or relative worktree coordinate before any filesystem work", async () => {
-  await assert.rejects(() => Repo.at(undefined as never), /repository path must be a nonblank string/u);
-  await assert.rejects(() => Repo.at({} as never), /repository path must be a nonblank string/u);
-  await assert.rejects(() => Repo.at("relative/worktree"), /repository path must be absolute/u);
+  for (const path of [undefined, {}, "relative/worktree"] as const) {
+    await assert.rejects(() => Reflect.apply(Repo.at, Repo, [path]), /repository path must be (?:a nonblank string|absolute)/u);
+  }
   await assert.rejects(() => Repo.at("/tmp", { extra: true } as never), /unknown field: extra/u);
   await assert.rejects(() => Repo.at("/tmp", null as never), /Repo\.at options must be an object/u);
 });

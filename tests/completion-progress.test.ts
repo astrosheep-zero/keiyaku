@@ -1,14 +1,7 @@
-import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  contractId,
-  contractHead,
-  entryUlid,
-  snapshotId,
-  type ContractState,
-  type JournalEntry,
-} from "../src/core/facts/types.js";
+import { isKeiyakuError } from "../src/errors.js";
+import { contractHead, contractId, entryUlid, snapshotId, type ContractState, type JournalEntry } from "../src/core/facts/types.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { finishInvocation } from "../src/library/outcome.js";
 import type { AcceptedAdmission } from "../src/protocol/attempt.js";
@@ -19,13 +12,7 @@ function checkpoint(id = "kei/progress", head = "initial"): ContractCheckpoint {
     id: contractId(id),
     head: contractHead(head),
     coordinates: { start: snapshotId("start"), workspace: "worktree" },
-    terms: {
-      document: { bytes: "contract", key: "document" as ContractState["terms"]["document"]["key"] },
-      segments: [],
-      gates: [],
-      requirements: {},
-      after: [],
-    },
+    terms: { document: { bytes: "contract", key: "document" as ContractState["terms"]["document"]["key"] }, segments: [], gates: [], requirements: {}, after: [] },
     delivery: null,
     currentIntegration: null,
     attestations: [],
@@ -37,22 +24,13 @@ function checkpoint(id = "kei/progress", head = "initial"): ContractCheckpoint {
 function admission(before: ContractCheckpoint, sequence: number): AcceptedAdmission {
   const name = String(sequence).padStart(2, "0");
   const fact: JournalEntry = {
-    v: 1,
-    kind: "amend",
-    contract: before.state.id,
-    entry: entryUlid(`${"0".repeat(24)}${name}`),
-    at: "2026-09-05T00:00:00.000Z",
-    data: before.state.terms,
+    v: 1, kind: "amend", contract: before.state.id, entry: entryUlid(`${"0".repeat(24)}${name}`),
+    at: "2026-09-05T00:00:00.000Z", data: before.state.terms,
   };
-  return {
-    kind: "accepted",
-    state: { ...before.state, head: contractHead(name) },
-    journal: [...before.journal, fact],
-    facts: [fact],
-  };
+  return { kind: "accepted", state: { ...before.state, head: contractHead(name) }, journal: [...before.journal, fact], facts: [fact] };
 }
 
-function record(progress: InvocationAccumulator, step: AcceptedAdmission) {
+function record(progress: InvocationAccumulator, step: AcceptedAdmission): void {
   progress.recordPublication(step.state.id, step.state.head!, step.facts);
   progress.recordCheckpoint(step);
 }
@@ -64,13 +42,15 @@ test("an observed checkpoint cannot manufacture an invocation receipt", () => {
   assert.deepEqual(progress.snapshot().facts, []);
   assert.equal(progress.checkpoint(captured.state.id), undefined);
   const original = new DOMException("stopped", "AbortError");
-  assert.throws(() => finishInvocation(progress.snapshot(), { contract: captured.state.id, error: original }),
-    (error: unknown) => error === original);
+  assert.throws(
+    () => finishInvocation(progress.snapshot(), { contract: captured.state.id, error: original }),
+    (error: unknown) => error === original,
+  );
 });
 
 test("conflicting identities reject an entire receipt before mutating progress", () => {
-  const leading = admission(checkpoint(), 1),
-    next = admission(leading, 2);
+  const leading = admission(checkpoint(), 1);
+  const next = admission(leading, 2);
   const conflict: JournalEntry = { ...leading.facts[0]!, at: "2026-08-06T00:00:01.000Z" };
   const progress = new InvocationAccumulator();
   record(progress, leading);

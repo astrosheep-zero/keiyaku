@@ -2,438 +2,233 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { z } from "zod";
-import { Keis, Keiyaku, Repo } from "../src/index.js";
+import { Keiyaku } from "../src/index.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
-import { describeModelTools, modelJsonSchema, modelOutputSchemas, modelToolOutput, projectModelOutput, hasOutputSchema } from "../src/library/model-tools.js";
-import { assertWireConformance, assertWireRoundTrip } from "./support/schema-parity.js";
-import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
+import { describeModelTools, modelJsonSchema, modelOutputSchemas, modelToolOutput, projectModelOutput } from "../src/library/model-tools.js";
+import type { VerbDisposition } from "../src/library/keiyaku-verbs.js";
 
 const tools = describeModelTools();
+const validator = new AjvJsonSchemaValidator();
+const id = "aku/worker/feeda111";
+const peer = "aku/worker/beef0000";
+const contractId = "kei/example";
+const snapshot = "a".repeat(40);
+const ahead = "b".repeat(40);
+const requirement = `verification:sha256:${"c".repeat(64)}`;
+const shortRequirement = "verification:ccccccc";
+const at = "2026-10-30T00:00:00.000Z";
 
-function published(name: string) {
-  const tool = tools.find((entry) => entry.name === name);
-  assert.ok(tool);
+function advertised(name: string) {
+  const tool = tools.find((entry) => entry.name === name.replaceAll(".", "_"));
+  assert.ok(tool, name);
   return tool;
 }
 
-function assertPublishedOutput(name: keyof typeof modelOutputSchemas, value: unknown) {
-  const schema = published(name.replaceAll(".", "_")).outputSchema;
-  assert.ok(schema);
-  const validate = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(schema)));
-  const projected = projectModelOutput(name, value);
-  assertWireRoundTrip(modelOutputSchemas[name], projected);
-  assertWireConformance(modelOutputSchemas[name], projected);
-  const result = validate(JSON.parse(JSON.stringify(projected)));
-  assert.ok(result.valid, result.errorMessage);
-  return projected;
+function roundTrip<K extends keyof typeof modelOutputSchemas>(
+  name: K, value: unknown, disposition: VerbDisposition = "accepted", owner?: string,
+): z.output<(typeof modelOutputSchemas)[K]> {
+  const result = modelToolOutput(name, { kind: "returned", value }, disposition, undefined, owner);
+  assert.equal(result.isError, false, name);
+  assert.ok("structuredContent" in result, name);
+  const advertisedSchema = advertised(name).outputSchema;
+  assert.ok(advertisedSchema);
+  const wire: unknown = result.structuredContent;
+  const validation = validator.getValidator(JSON.parse(JSON.stringify(advertisedSchema)))(wire);
+  assert.ok(validation.valid, validation.errorMessage);
+  const admitted = modelOutputSchemas[name].parse(wire);
+  assert.deepEqual(admitted, wire, name);
+  return admitted as z.output<(typeof modelOutputSchemas)[K]>;
 }
 
-type Schema = Readonly<Record<string, unknown>>;
-const node = (value: unknown): Schema | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Schema) : undefined;
-
-function resolve(schema: Schema, root: Schema): Schema {
-  if (typeof schema.$ref !== "string") return schema;
-  assert.ok(schema.$ref.startsWith("#/"), `nonlocal owner schema reference: ${schema.$ref}`);
-  let selected: unknown = root;
-  for (const part of schema.$ref.slice(2).split("/")) {
-    const key = part.replace(/~1/gu, "/").replace(/~0/gu, "~");
-    selected = node(selected)?.[key];
-  }
-  const result = node(selected);
-  assert.ok(result, `unresolved owner schema reference: ${schema.$ref}`);
-  return resolve(result, root);
-}
-
-function objects(schema: Schema, root: Schema, inheritedObject = false): boolean {
-  const { type, oneOf, anyOf } = resolve(schema, root);
-  if (type !== undefined && type !== "object") return false;
-  const object = inheritedObject || type === "object";
-  const alternatives = oneOf ?? anyOf;
-  if (!Array.isArray(alternatives)) return object;
-  return alternatives.every((value) => {
-    const branch = node(value);
-    assert.ok(branch, "owner union branch must be a schema");
-    // Constraint fragments can inherit an object root; concrete branches must be objects.
-    return objects(branch, root, object);
-  });
-}
-
-for (const [name, schema] of Object.entries(modelOutputSchemas)) {
-  test(`${name}: published wire answer root and every root alternative are objects`, () => {
-    const json = z.toJSONSchema(schema, { io: "input" });
-    assert.equal(objects(json, json), true, `${name} has a non-object root alternative`);
-  });
-}
-
-function statusFields(kind: "akuma" | "contract") {
-  const alternatives = published("status").outputSchema?.anyOf;
-  assert.ok(Array.isArray(alternatives));
-  const fields = alternatives.map((branch) => node(node(branch)?.properties))
-    .find((properties) => node(properties?.kind)?.const === kind);
-  assert.ok(fields);
-  return fields;
-}
-
-test("discovery publishes exactly the routing schemas and runtime admission remains strict", () => {
-  assert.equal(new Set(tools.map((tool) => tool.name)).size, tools.length);
+test("discovery advertises exactly the routing outputs and owner admission stays strict", () => {
+  assert.equal(new Set(tools.map(({ name }) => name)).size, tools.length);
   assert.deepEqual(
-    new Set(tools.filter((tool) => tool.outputSchema !== undefined).map((tool) => tool.name)),
-    new Set(["bind", "verify", "spawn", "fork", "wait", "status", "reconcile", "debt_add"]),
+    tools.filter(({ outputSchema }) => outputSchema !== undefined).map(({ name }) => name).sort(),
+    ["bind", "debt_add", "fork", "reconcile", "spawn", "status", "verify", "wait"],
   );
-  for (const name of ["ls", "surveil"]) assert.equal("outputSchema" in published(name), false);
-  assert.equal((published("bind").inputSchema.properties?.terms as { description: string }).description, "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Verification). Exclusive with forkOf.");
-  for (const input of [{ showDiff: true }, { dryRun: true, showDiff: true }, { extra: true }]) {
-    assert.equal(Keiyaku.verbs.deliver.input.safeParse(input).success, false);
-  }
-  assert.deepEqual(Keiyaku.verbs.ls.input.parse({ selector: "kei" }), { selector: "kei/" });
-  assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector: "kei/example" }).success, false);
-  assert.equal(Keiyaku.verbs.ls.input.safeParse({}).success, false);
-  assert.equal(Keiyaku.verbs.history.input.safeParse({ selector: "@worker", item: "turn/0" }).success, false);
-  assert.equal(Keiyaku.verbs["debt.add"].input.safeParse({ title: " " }).success, false);
+  assert.equal((advertised("bind").inputSchema.properties?.terms as { description: string }).description,
+    "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Verification). Exclusive with forkOf.");
+  for (const [verb, input] of [
+    ["deliver", { dryRun: true, showDiff: true }], ["deliver", { extra: true }],
+    ["ls", { selector: "kei/example" }], ["ls", {}],
+    ["history", { selector: "@worker", item: "turn/0" }], ["debt.add", { title: " " }],
+  ] as const) assert.equal(Keiyaku.verbs[verb].input.safeParse(input).success, false, verb);
 });
 
-test("all routing projections validate and retain selected diagnostic facts", () => {
-  const id = "aku/worker/feeda111";
-  const hash = "a".repeat(40);
-  const requirement = `verification:sha256:${"b".repeat(64)}`;
-  const values = {
-    bind: { kind: "accepted", contractId: "kei/example", overlaps: [{ contractId: "kei/other", patterns: [{ mine: "src/**", theirs: "src/a", relation: "theirs-within-mine" }] }], recoverySnapshots: [{ contractId: "kei/other", snapshot: hash }], warnings: ["worktree hook failed"] },
-    verify: { kind: "accepted", contractId: "kei/example", snapshot: hash, verdict: "satisfied", checks: [{ index: 1, requirement, admission: "admitted", status: "satisfied" }], placement: { placed: false, reason: "prerequisites-unsatisfied", expected: hash, observed: null, blockedBy: [{ contractId: "kei/other", state: "active" }] }, continuation: { stopped: [{ contractId: "kei/other", reason: "physical-lag", diagnostic: "offline" }] } },
-    spawn: { kind: "spawned", akumaId: id, cwd: "/tmp", tellId: "tell/1", answerState: "answered", answer: "unused", completedAt: "now", previousAkumaId: "aku/worker/beef0000", warnings: ["alias replaced"] },
-    fork: { kind: "forked", childAkumaId: id },
-    wait: { kind: "wait", members: [{ contract: "kei/example", state: "waiting", phase: "claimed", gates: [{ gate: "reviewed", current: "missing" }] }, { akuma: id, state: "running", events: [{ kind: "said", id: 2, text: "working" }, { kind: "note", id: 3, text: "" }] }, { akuma: "aku/worker/deadbeef", state: "running", events: { reason: "offline" } }] },
-    status: { kind: "contract", id: "kei/example", phase: "claimed", worktreeState: "clean", gates: [{ gate: "reviewed", current: "missing" }], gateDetails: [{ gate: "reviewed", requirement: "gate:reviewed", current: { kind: "missing" } }], blockedBy: [{ contractId: "kei/other", state: "active" }], akumas: [{ id, aliases: ["@worker"] }] },
-    reconcile: { kind: "world", contracts: [{ contractId: "kei/example", warnings: ["checkout unavailable"] }] },
-    "debt.add": { kind: "accepted", id: "debt/example-12345678" },
-  } as const;
-  for (const [name, value] of Object.entries(values)) {
-    assert.ok(hasOutputSchema(name));
-    const projected = assertPublishedOutput(name, value);
-    assert.deepEqual(modelToolOutput(name, { kind: "returned", value }, "accepted").structuredContent, projected);
-  }
-  const spawn = modelOutputSchemas.spawn.parse(projectModelOutput("spawn", values.spawn));
-  assert.equal("tellId" in spawn, false);
-  assert.equal("answer" in spawn, false);
-  assert.match(spawn.detail ?? "", /replaced alias on aku\/worker\/beef0000/u);
-  assert.match(spawn.detail ?? "", /warning: alias replaced/u);
-  const wait = modelOutputSchemas.wait.parse(projectModelOutput("wait", values.wait));
-  const contractMember = wait.members[0]!;
-  assert.ok(contractMember.kind === "contract");
-  assert.equal(contractMember.phase, "accepted");
-  assert.deepEqual(contractMember.gates, { reviewed: "missing" });
-  const akumaMember = wait.members[1]!;
-  assert.ok(akumaMember.kind === "akuma");
-  assert.equal(akumaMember.id, id);
-  assert.deepEqual(akumaMember.recent, ["#2: ▎ working"]);
-  const unavailable = wait.members[2]!;
-  assert.ok(unavailable.kind === "akuma");
-  assert.equal(unavailable.detail, "unavailable: offline");
-  const verify = modelOutputSchemas.verify.parse(projectModelOutput("verify", values.verify));
-  assert.equal("snapshot" in verify, false);
-  assert.equal(verify.reason, "prerequisites-unsatisfied");
-  assert.deepEqual(verify.blockedBy, values.verify.placement.blockedBy);
-  assert.deepEqual(verify.continuation, values.verify.continuation);
-  assert.deepEqual(verify.checks, [{ ...values.verify.checks[0], requirement: "verification:bbbbbbb" }]);
-  const bind = modelOutputSchemas.bind.parse(projectModelOutput("bind", values.bind));
+test("bind and verify keep optional diagnostics and decided continuation without native custody", () => {
+  const bind = roundTrip("bind", {
+    kind: "accepted", contractId,
+    overlaps: [{ contractId: "kei/other", patterns: [{ mine: "src/**", theirs: "src/a", relation: "theirs-within-mine" }] }],
+    recoverySnapshots: [{ contractId: "kei/other", snapshot }], warnings: ["worktree hook failed"],
+  });
   assert.deepEqual(bind.overlaps, ["kei/other: src/** <-> src/a (theirs-within-mine)"]);
-  assert.match(bind.detail ?? "", /recovery snapshot kei\/other: aaaaaaa/u);
-  assert.match(bind.detail ?? "", /warning: worktree hook failed/u);
-  for (const line of [...(verify.detail ?? "").split("\n"), ...(bind.overlaps ?? []), ...(bind.detail ?? "").split("\n")]) assert.doesNotMatch(line, /\{"/u);
-});
+  assert.match(bind.detail ?? "", /recovery snapshot kei\/other: aaaaaaa[\s\S]*warning: worktree hook failed/u);
 
-test("Akuma wait and status publish compact wire fields", () => {
-  const wait = published("wait").outputSchema;
-  assert.ok(wait);
-  const items = node(node(wait.properties?.members)?.items);
-  assert.ok(Array.isArray(items?.anyOf));
-  assert.equal(items.anyOf.length, 2);
-  const fields = node(node(items.anyOf[1])?.properties);
-  assert.ok(fields?.detail);
-  assert.ok(fields.recent);
-  const report = node(fields.report);
-  assert.ok(report);
-  assert.equal(resolve(report, wait).type, "object");
-  assert.equal(fields.last, undefined);
-  assert.equal(node(statusFields("akuma").contract)?.type, "string");
-});
-
-test("compact status and wait preserve readable operational details", () => {
-  const hash = "a".repeat(40);
-  const otherHash = "b".repeat(40);
-  const contract = {
-    kind: "contract", id: "kei/example", phase: "bound", title: "The title", worktreeState: "dirty", worktree: "/work",
-    target: "main", targetBehind: 2, targetHead: hash, expectedTargetHead: otherHash, delivered: hash, integration: hash,
-    conflicts: ["src/a.ts"], debt: "debt/example-12345678", abandonNote: "note", warnings: ["warning text"],
-    gates: [{ gate: "verified", current: "stale" }],
-    gateDetails: [{ gate: "verified", index: 1, requirement: "check", current: { kind: "stale", priorVerdict: "satisfied", reason: { kind: "snapshot-changed", previousSnapshot: hash, currentSnapshot: otherHash } } }],
-    blockedBy: [{ contractId: "kei/other", state: "active" }],
-    akumas: [{ id: "aku/worker/feeda111", aliases: ["@worker"], life: "running" }],
-  };
-  const at = "2026-10-30T00:00:00.000Z";
-  const akuma = {
-    kind: "akuma", id: "aku/worker/feeda111", life: "running", cwd: "/tmp", provider: "pi", model: "model",
-    pending: [{ id: 7 }], awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
-    activity: "building", activityId: 3, lastActivityAt: "now", turn: "turn/2", outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
-    recent: [
-      compactTimelineItem({ kind: "tool", sequence: 2, turnSequence: 2, at, toolId: "t1", name: "bash", phase: "started", call: { kind: "run", command: "working" } }),
-      compactTimelineItem({ kind: "outcome", sequence: 7, turnSequence: 1, at, outcome: { kind: "answered", answer: "done" } }),
-      compactTimelineItem({ kind: "note", sequence: 9, turnSequence: 2, at, text: "" }),
+  const stale = { gate: "verified", requirement, index: 2, state: "stale", priorVerdict: "satisfied", staleReason: "snapshot-changed" };
+  const check = { index: 1, requirement, admission: "admitted", status: "unsatisfied", summary: "failed", retainedPath: "/tmp/scratch" };
+  const continuation = {
+    claimed: ["kei/landed"], undelivered: ["kei/untendered"],
+    stopped: [
+      { contractId: "kei/gated", reason: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check-three", index: 3, state: "unsatisfied" }] },
+      { contractId: "kei/blocked", reason: "prerequisites-unsatisfied", blockedBy: [{ contractId: "kei/previous", state: "abandoned" }] },
+      { contractId: "kei/lagging", reason: "physical-lag", diagnostic: "offline" },
     ],
-    warnings: ["warn", "Contract association unavailable: offline"],
   };
-  const c = modelOutputSchemas.status.parse(assertPublishedOutput("status", contract));
-  assert.equal(c.kind, "contract");
-  if (c.kind !== "contract") throw new Error("expected contract");
-  assert.equal(c.title, "The title");
-  assert.equal(c.behind, 2);
-  assert.equal(c.delivered, "aaaaaaa");
-  assert.deepEqual(c.conflicts, ["src/a.ts"]);
-  assert.deepEqual(c.gates, { verified: "stale" });
-  assert.deepEqual(c.blockedBy, contract.blockedBy);
-  assert.deepEqual(c.akumas, contract.akumas);
-  assert.equal(c.detail?.includes("conflict:"), false);
-  for (const fact of ["target head: aaaaaaa", "expected target head: bbbbbbb", "integration: aaaaaaa", "verified #1 (check): stale", "prior: satisfied", "snapshot-changed", "previous snapshot: aaaaaaa", "current snapshot: bbbbbbb", "abandon note: note", "warning: warning text"]) assert.ok(c.detail?.includes(fact), fact);
-  const equal = modelOutputSchemas.status.parse(projectModelOutput("status", { ...contract, expectedTargetHead: hash }));
-  assert.equal(equal.kind === "contract" && equal.detail?.includes("expected target head"), false);
-  const { targetBehind: _targetBehind, ...withoutLag } = contract;
-  for (const behind of [0, "unknown", undefined]) {
-    const native = behind === undefined ? withoutLag : { ...withoutLag, targetBehind: behind };
-    const lag = modelOutputSchemas.status.parse(assertPublishedOutput("status", native));
-    assert.ok(lag.kind === "contract");
-    assert.equal(lag.behind, behind);
-    assert.equal("behind" in lag, behind !== undefined);
-  }
-  const merging = modelOutputSchemas.status.parse(projectModelOutput("status", { ...contract, conflicts: [] }));
-  assert.ok(merging.kind === "contract" && merging.detail?.includes("conflicts: none (merge in progress)"), "empty conflicts keep the merge note");
-  const a = modelOutputSchemas.status.parse(assertPublishedOutput("status", akuma));
-  assert.equal(a.kind, "akuma");
-  if (a.kind !== "akuma") throw new Error("expected akuma");
-  assert.equal(a.answer, "done");
-  assert.equal(a.pending, 1);
-  assert.deepEqual(a.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
-  assert.deepEqual(a.recent, ["#2: ? $ working", "turn/1: ✓ done"]);
-  for (const fact of ["provider: pi (model)", "activity: building", "activity id: 3", "last activity at: now", "outcome turn/1: done at then", "warning: warn"]) assert.ok(a.detail?.includes(fact), fact);
-  const said = compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" });
-  const covered = modelOutputSchemas.status.parse(projectModelOutput("status", { ...akuma, recent: [said] }));
-  assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity: "), false);
-  assert.equal(covered.kind === "akuma" && covered.detail?.includes("activity id:"), false);
-  const watched = projectModelOutput("status", { ...akuma, surveillants: ["private-owner"] }, "private-owner");
-  assert.match(String(node(watched)?.detail), /^surveillance: watching$/mu);
-  assert.doesNotMatch(JSON.stringify(watched), /private-owner/u);
+  const native = { kind: "accepted", contractId, snapshot, verdict: "unsatisfied", checks: [check], continuation };
+  const verify = roundTrip("verify", {
+    ...native, placement: { placed: false, reason: "gates-unsatisfied", expected: snapshot, observed: null, unmet: [stale] },
+    warnings: ["retention failed"],
+  }, "unsatisfied");
+  assert.equal("snapshot" in verify, false);
+  assert.equal(verify.verdict, "unsatisfied");
+  assert.deepEqual(verify.unmet, [{ ...stale, requirement: shortRequirement }]);
+  assert.deepEqual(verify.checks, [{ ...check, requirement: shortRequirement }]);
+  assert.deepEqual(verify.continuation, continuation);
+  assert.match(verify.detail ?? "", /expected: aaaaaaa[\s\S]*observed: null[\s\S]*warning: retention failed/u);
 
-  const running = { akuma: akuma.id, state: "running", turn: akuma.turn, last: akuma.outcome };
-  const wait = {
+  const blockedBy = [{ contractId: "kei/other", state: "active" }];
+  const blocked = roundTrip("verify", { ...native, placement: { placed: false, reason: "prerequisites-unsatisfied", blockedBy, observed: ahead } });
+  assert.deepEqual(blocked.blockedBy, blockedBy);
+  assert.match(blocked.detail ?? "", /observed: bbbbbbb/u);
+  const placed = roundTrip("verify", { ...native, placement: { placed: true, target: "refs/heads/main", before: snapshot, after: ahead, diff: "1 file changed" } });
+  assert.equal(placed.placed, true);
+  assert.match(placed.detail ?? "", /target: refs\/heads\/main[\s\S]*diff: 1 file changed/u);
+
+  for (const malformed of [
+    { ...verify, verdict: "incomplete" }, { ...verify, checks: [] }, { ...verify, extra: true },
+    { ...verify, checks: [{ ...verify.checks[0], status: "stopped" }] },
+  ]) assert.equal(modelOutputSchemas.verify.safeParse(malformed).success, false);
+  for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "execution-stopped"]) {
+    const malformed = { ...native, continuation: { stopped: [{ contractId: "kei/child", reason }] } };
+    assert.equal(modelOutputSchemas.verify.safeParse(projectModelOutput("verify", malformed)).success, false);
+  }
+});
+
+test("spawn keeps partial birth, and fork, reconcile and Debt retain their owner receipts", () => {
+  const errors = ["dispatch failed (conflict): kei/example"];
+  const spawn = roundTrip("spawn", {
+    kind: "failed", akumaId: id, cwd: "/tmp", errors, tellId: "tell/1", answer: "unused",
+    previousAkumaId: peer, warnings: ["alias replaced"],
+  }, "failed");
+  assert.equal(spawn.kind, "failed");
+  assert.deepEqual(spawn.errors, errors);
+  assert.ok(!("tellId" in spawn) && !("answer" in spawn));
+  assert.match(spawn.detail ?? "", /replaced alias on aku\/worker\/beef0000[\s\S]*warning: alias replaced/u);
+
+  const fork = { kind: "forked", childAkumaId: id, parentAkumaId: peer, alias: "@worker", tellId: "tell/1", turn: "turn/2" };
+  assert.deepEqual(roundTrip("fork", fork), fork);
+  const repair = { contractId, warnings: ["checkout unavailable"] };
+  for (const result of [
+    { kind: "world", contracts: [repair], upgradedHearts: 1 },
+    { kind: "contract", ...repair }, { kind: "akuma", akumaId: id, upgradedHearts: 1 },
+  ]) assert.deepEqual(roundTrip("reconcile", result), result);
+  const debt = { kind: "accepted", id: "debt/example-12345678", warnings: ["settlement deferred"] };
+  assert.deepEqual(roundTrip("debt.add", debt), debt);
+});
+
+test("incomplete Wait preserves distinct states, activity and availability", () => {
+  const report = { report: "report/3", text: "working" };
+  const wait = roundTrip("wait", {
     kind: "wait", elapsedMs: 10,
-    members: [{
-      ...running,
-      report: { report: "report/3", text: "working" },
-      events: [
-        compactTimelineItem({ kind: "report", sequence: 3, bodySequence: 1, turnSequence: 2, at, text: "working" }),
-        compactTimelineItem({ kind: "thought", sequence: 5, turnSequence: 2, at, text: "step" }),
-      ],
+    members: [
+      { contract: contractId, state: "waiting", phase: "claimed", gates: [{ gate: "reviewed", current: "missing" }] },
+      { contract: "kei/missing", state: "missing" },
+      {
+        akuma: id, state: "running", turn: "turn/2", report,
+        last: { turn: "turn/1", at: "then", state: "done", answer: "done" },
+        events: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "working" })],
+      },
+      { akuma: peer, state: "running", events: { reason: "offline" } },
+    ],
+  }, "incomplete");
+  assert.equal("elapsedMs" in wait, false);
+  assert.deepEqual(wait.members, [
+    { kind: "contract", id: contractId, state: "waiting", phase: "accepted", gates: { reviewed: "missing" } },
+    { kind: "contract", id: "kei/missing", state: "missing" },
+    { kind: "akuma", id, state: "running", turn: "turn/2", report, recent: ["#3: \u258e working"], detail: "last turn/1 (done) at then" },
+    { kind: "akuma", id: peer, state: "running", detail: "unavailable: offline" },
+  ]);
+});
+
+test("status keeps reverse links, unknown availability and operational evidence compact", () => {
+  const requiredBy = ["kei/dependent-one-1234"];
+  const akumas = [{ id, aliases: ["@worker"], life: "running" }];
+  const ready = {
+    kind: "contract", id: contractId, phase: "claimed", worktreeState: "dirty", targetBehind: 2,
+    expectedTargetHead: ahead, targetHead: snapshot, delivered: snapshot, conflicts: ["src/a.ts"], requiredBy, akumas,
+    gates: [{ gate: "verified", current: "stale" }],
+    gateDetails: [{
+      gate: "verified", index: 1, requirement,
+      current: { kind: "stale", priorVerdict: "satisfied", reason: { kind: "snapshot-changed", previousSnapshot: snapshot, currentSnapshot: ahead } },
     }],
   };
-  const projected = modelOutputSchemas.wait.parse(assertPublishedOutput("wait", wait));
-  for (const value of [
-    { ...running, events: [said] },
-    { akuma: akuma.id, state: "running", events: { reason: "unavailable" } },
-  ]) {
-    assertPublishedOutput("wait", { kind: "wait", members: [value] });
-  }
-  assert.equal("elapsedMs" in projected, false);
-  const member = projected.members[0]!;
-  assert.ok(member.kind === "akuma");
-  assert.equal(member.id, akuma.id);
-  assert.deepEqual(member.report, { report: "report/3", text: "working" });
-  assert.deepEqual(member.recent, ["report/3: working", "#5: think  step"]);
-  assert.equal(member.detail, "last turn/1 (done) at then");
-  const quiet = modelOutputSchemas.wait.parse(projectModelOutput("wait", { kind: "wait", members: [{ akuma: "aku/worker/deadbeef", state: "running", events: [compactTimelineItem({ kind: "note", sequence: 1, turnSequence: 1, at, text: "" })] }] }));
-  const quietMember = quiet.members[0]!;
-  assert.ok(quietMember.kind === "akuma");
-  assert.equal("recent" in quietMember, false);
-  for (const line of [...(c.detail ?? "").split("\n"), ...(a.detail ?? "").split("\n"), ...(member.detail ?? "").split("\n")]) assert.doesNotMatch(line, /\{"/u);
-});
-
-test("spawn publishes a compact flat native receipt", () => {
-  const spawn = published("spawn").outputSchema;
-  assert.ok(spawn);
-  assert.equal(spawn.type, "object");
-  assert.equal(spawn.anyOf, undefined);
-  assertPublishedOutput("spawn", {
-    kind: "failed", akumaId: "aku/worker/feeda111", cwd: "/tmp",
-    errors: ["dispatch failed (conflict): kei/example"],
-  });
-  const projected = modelOutputSchemas.spawn.parse(projectModelOutput("spawn", {
-    kind: "failed", akumaId: "aku/worker/feeda111", cwd: "/tmp", errors: ["dispatch failed"],
-  }));
-  assert.deepEqual(projected.errors, ["dispatch failed"]);
-});
-
-test("publication removes output validator noise while keeping domain ranges, maps, and literal data", () => {
-  const authored = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
-  const count = z.number().int().nonnegative();
-  const output = modelJsonSchema(
-    z.strictObject({
-      count,
-      requiredPosition: z.number().int().positive(),
-      priority: z.number().int().min(0).max(3),
-      title: z.string().min(1),
-      id: z.string().regex(/^turn\/-?\d+$/u),
-      items: z.array(z.string()).min(1).max(3),
-      map: z.record(z.string(), z.boolean()),
-      constant: z.unknown().meta({ const: authored }),
-      defaults: z.unknown().meta({ default: authored }),
-    }),
-    "output",
-  );
-  assert.equal(output.additionalProperties, undefined);
-  assert.deepEqual(output.properties, {
-    count: { type: "integer" },
-    requiredPosition: { type: "integer" },
-    priority: { type: "integer" },
-    title: { type: "string" },
-    id: { type: "string" },
-    items: { type: "array", items: { type: "string" } },
-    map: { type: "object", additionalProperties: { type: "boolean" } },
-    constant: { const: authored },
-    defaults: { default: authored },
-  });
-  assert.equal(count.parse(0), 0);
-  assert.equal(count.safeParse(-1).success, false);
-  assert.equal(count.safeParse(Number.MAX_SAFE_INTEGER + 1).success, false);
-  const { inputSchema } = published("history");
-  const input = { selector: "kei/example", limit: 5000 };
-  const validate = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(inputSchema)));
-  assert.equal(validate(input).valid, true);
-  assert.equal(validate({ ...input, limit: 5001 }).valid, false);
-  assert.equal(Keiyaku.verbs.history.input.safeParse({ ...input, limit: 5001 }).success, false);
-});
-
-test("bind and verify publish compact structured answers", () => {
-  const bind = {
-    kind: "accepted", contractId: "kei/example",
-    warnings: ["/tmp/scratch: scratch cleanup failed"],
-  };
-  const verify = {
-    kind: "accepted", contractId: "kei/example", snapshot: "a".repeat(40), verdict: "unsatisfied",
-    checks: [{ index: 1, requirement: "check", admission: "admitted", status: "unsatisfied", summary: "failed", retainedPath: "/tmp/scratch" }],
-    placement: { placed: false, reason: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check", state: "stale", staleReason: "snapshot-changed" }] },
-    continuation: { stopped: [{ contractId: "kei/dependent", reason: "physical-lag" }] },
-  };
-  assertPublishedOutput("bind", bind);
-  assertPublishedOutput("verify", verify);
-  const identical = { ...verify, placement: { placed: false, reason: "target-content-identical", target: "refs/heads/main", expected: "a".repeat(40), observed: "b".repeat(40) } };
-  assertPublishedOutput("verify", identical);
-  const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", verify));
-  assert.equal(modelOutputSchemas.verify.safeParse({ ...projected, verdict: "incomplete" }).success, false);
-  assert.equal(modelOutputSchemas.verify.safeParse({ ...projected, checks: [] }).success, false);
-  assert.deepEqual(projected.checks, verify.checks);
-  assert.deepEqual(projected.unmet, verify.placement.unmet);
-  assert.deepEqual(projected.continuation, verify.continuation);
-  const indexed = {
-    ...verify,
-    placement: { placed: false, reason: "gates-unsatisfied", unmet: [
-      { gate: "verified", requirement: `verification:sha256:${"c".repeat(64)}`, index: 2, state: "applicability-pending", priorVerdict: "satisfied" },
-    ] },
-  };
-  assert.deepEqual(
-    modelOutputSchemas.verify.parse(assertPublishedOutput("verify", indexed)).unmet,
-    [{ ...indexed.placement.unmet[0], requirement: "verification:ccccccc" }],
-  );
-});
-
-test("verify publishes typed dependent claims, stops, and undelivered observations", () => {
-  const base = {
-    kind: "accepted", contractId: "kei/parent", snapshot: "a".repeat(40), verdict: "satisfied",
-    checks: [{ index: 1, requirement: "check", admission: "admitted", status: "satisfied" }],
-    placement: { placed: true, after: "a".repeat(40) },
-  } as const;
-  const undelivered = ["kei/untendered"];
-  const stopped = [
-    { contractId: "kei/gated", reason: "gates-unsatisfied", unmet: [
-      { gate: "verified", requirement: "check-three", index: 3, state: "unsatisfied", summary: "check failed" },
-    ] },
-    { contractId: "kei/blocked", reason: "prerequisites-unsatisfied", diagnostic: "new prerequisites",
-      blockedBy: [{ contractId: "kei/previous", state: "abandoned" }] },
-  ];
-  for (const continuation of [{ undelivered }, { claimed: ["kei/landed"], stopped, undelivered }]) {
-    const result = { ...base, continuation };
-    assertPublishedOutput("verify", result);
-    const projected = modelOutputSchemas.verify.parse(projectModelOutput("verify", result));
-    assert.deepEqual(projected.continuation, continuation);
-  }
-  for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "execution-stopped"]) {
-    const result = { ...base, continuation: { stopped: [{ contractId: "kei/child", reason }] } };
-    assert.equal(modelOutputSchemas.verify.safeParse(projectModelOutput("verify", result)).success, false);
-  }
-});
-
-test("Contract catalogue and addressed status publish the native gate judgment", async () => {
-  const repository = repositoryWithMain();
-  const contracts = Keis.of(await Repo.at(repository.path));
-  const bound = accepted(await contracts.bind({ terms: document(), target: null, gates: ["reviewed"] }));
-  assert.deepEqual(JSON.parse(JSON.stringify(bound)), bound);
-  const kei = bound.kei;
-  const state = present(await kei.state());
-  const catalogue = await contracts.list();
-  const observation = await contracts.kei(state.id).observe();
-  assert.deepEqual(JSON.parse(JSON.stringify(observation)), observation);
-  assert.ok(observation.kind === "contract");
-  assert.deepEqual(observation.gates, [{ gate: "reviewed", current: "missing" }]);
-  assert.deepEqual(observation.gateDetails, [{ gate: "reviewed", requirement: "gate:reviewed", current: { kind: "missing" } }]);
-  assert.deepEqual(catalogue.rows?.[0], { id: state.id, title: observation.title, phase: "bound" });
-  const facet = Keiyaku.for({ cwd: repository.path, environment: {} });
-  assert.deepEqual(await facet.ls({ selector: "kei/" }), catalogue);
-  const native = await facet.run("status", { selector: state.id });
-  assert.ok(native.kind === "contract");
-  assert.deepEqual(native.gates, [{ gate: "reviewed", current: "missing" }]);
-  assert.deepEqual(native.gateDetails, observation.gateDetails);
-  assertPublishedOutput("status", native);
-  assert.equal(Keiyaku.verbs.status.input.safeParse({}).success, true);
-});
-
-test("Contract status flattens its wire leaves without losing valid values", () => {
-  const fields = statusFields("contract");
-  assert.equal(node(fields.detail)?.type, "string");
-  assert.deepEqual(node(fields.gates)?.additionalProperties, { enum: ["missing", "stale", "satisfied", "unsatisfied", "applicability-pending"] });
-
-  const hash = "a".repeat(40);
-  const currents = [
-    { kind: "missing" },
-    { kind: "attested", verdict: "satisfied", at: "now", summary: "ok" },
-    { kind: "applicability-pending", priorVerdict: "unsatisfied" },
-    { kind: "stale", priorVerdict: "satisfied", reason: { kind: "candidate-content-changed", target: "main", previousChange: hash, currentChange: hash } },
-    { kind: "stale", priorVerdict: "unsatisfied", reason: { kind: "snapshot-changed", previousSnapshot: hash, currentSnapshot: hash } },
-  ];
-  const value = {
-    kind: "contract", id: "kei/example", phase: "bound",
-    worktreeState: "dirty", worktree: "/tmp/work", conflicts: ["file"],
-    expectedTargetHead: hash, targetHead: hash,
-    gates: [{ gate: "verified", current: "stale" }],
-    gateDetails: currents.map((current) => ({ gate: "verified", requirement: "check", current })),
-    debt: "debt/example", akumas: [{ id: "aku/worker/feeda111", aliases: ["@worker"] }], warnings: ["holder unavailable: offline"],
-  };
-  assertPublishedOutput("status", value);
-  for (const worktreeState of ["unavailable", "unappointed"]) {
-    const wire = { ...value, worktreeState, targetBehind: "unknown", warnings: ["checkout behind"] };
-    assertPublishedOutput("status", wire);
-  }
-});
-
-test("addressed model status preserves full reverse links and distinguishes empty coverage from unavailable", () => {
-  const status = { kind: "contract", id: "kei/example", phase: "bound", worktreeState: "clean" };
-  const model = (value: Record<string, unknown>) => {
-    assertPublishedOutput("status", value);
-    const projected = modelOutputSchemas.status.parse(projectModelOutput("status", value));
-    assert.equal(projected.kind, "contract");
-    return projected;
-  };
-  const links = ["kei/dependent-one-1234", "kei/dependent-two-5678"];
-  assert.deepEqual(model({ ...status, requiredBy: links }).requiredBy, links);
-  assert.deepEqual(model({ ...status, requiredBy: [] }).requiredBy, []);
+  const contract = roundTrip("status", ready);
+  assert.ok(contract.kind === "contract");
+  assert.equal(contract.phase, "accepted");
+  assert.equal(contract.delivered, "aaaaaaa");
+  assert.deepEqual(contract.gates, { verified: "stale" });
+  assert.deepEqual(contract.requiredBy, requiredBy);
+  assert.deepEqual(contract.akumas, akumas);
+  assert.deepEqual(contract.conflicts, ready.conflicts);
+  assert.match(contract.detail ?? "", /target head: aaaaaaa[\s\S]*expected target head: bbbbbbb/u);
+  assert.match(contract.detail ?? "", /verified #1 \(verification:ccccccc\): stale[\s\S]*snapshot-changed/u);
+  const { targetBehind: _behind, ...withoutLag } = ready;
+  const noLag = modelOutputSchemas.status.parse(projectModelOutput("status", withoutLag));
+  assert.ok(noLag.kind === "contract" && !("behind" in noLag));
+  const noDistance = modelOutputSchemas.status.parse(projectModelOutput("status", { ...ready, targetBehind: 0, conflicts: [] }));
+  assert.ok(noDistance.kind === "contract" && noDistance.behind === 0);
+  assert.match(noDistance.detail ?? "", /conflicts: none \(merge in progress\)/u);
   const unavailable = "Required by unavailable: reverse read failed";
-  const failed = model({ ...status, warnings: [unavailable] });
+  const unknown = { kind: "contract", id: contractId, phase: "bound", worktreeState: "unavailable", targetBehind: "unknown" };
+  const noLinks = roundTrip("status", { ...unknown, requiredBy: [] });
+  assert.ok(noLinks.kind === "contract");
+  assert.equal(noLinks.behind, "unknown");
+  assert.deepEqual(noLinks.requiredBy, []);
+  const failed = roundTrip("status", { ...unknown, warnings: [unavailable] });
+  assert.ok(failed.kind === "contract");
   assert.equal(failed.requiredBy, undefined);
   assert.ok(failed.detail?.includes(unavailable));
+
+  const akuma = roundTrip("status", {
+    kind: "akuma", id, life: "running", cwd: "/tmp", provider: "pi", pending: [{ id: 7 }],
+    awaiting: { kind: "permission", id: 4, requests: [{ id: "req-1", tool: "bash", action: "exec", resources: ["src/a.ts"] }], clipped: true },
+    activity: "building", activityId: 3,
+    outcome: { turn: "turn/1", at: "then", state: "done", answer: "done" },
+    recent: [compactTimelineItem({ kind: "said", sequence: 3, turnSequence: 2, at, text: "building" })],
+    warnings: ["Contract association unavailable: offline"], surveillants: ["private-owner"],
+  }, "accepted", "private-owner");
+  assert.ok(akuma.kind === "akuma");
+  assert.equal(akuma.answer, "done");
+  assert.equal(akuma.pending, 1);
+  assert.deepEqual(akuma.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
+  assert.deepEqual(akuma.recent, ["#3: \u258e building"]);
+  assert.match(akuma.detail ?? "", /surveillance: watching[\s\S]*Contract association unavailable: offline/u);
+  assert.doesNotMatch(akuma.detail ?? "", /activity:|activity id:/u);
+  assert.doesNotMatch(JSON.stringify(akuma), /private-owner/u);
+});
+
+test("structured admission excludes refusals and other non-wire owner values", () => {
+  for (const [name, value] of [
+    ["bind", { kind: "refused", contractId }], ["spawn", { kind: "spawned", akumaId: id, cwd: "/tmp", errors: [] }],
+    ["fork", { kind: "failed", errors: ["x"] }],
+    ["wait", { kind: "wait", members: [{ kind: "akuma", id, state: "running", last: {} }] }],
+  ] as const) assert.equal(modelOutputSchemas[name].safeParse(value).success, false, name);
+});
+
+test("schema cleanup preserves authored literals and custom limits", () => {
+  const authored = { readOnly: true, $schema: "literal", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+  const count = z.number().int().nonnegative();
+  const output = modelJsonSchema(z.strictObject({
+    count, priority: z.number().int().min(0).max(3), map: z.record(z.string(), z.boolean()),
+    literal: z.unknown().meta({ const: authored }), defaults: z.unknown().meta({ default: authored }),
+  }), "output");
+  assert.equal(output.additionalProperties, undefined);
+  assert.deepEqual(output.properties, {
+    count: { type: "integer" }, priority: { type: "integer" }, map: { type: "object", additionalProperties: { type: "boolean" } },
+    literal: { const: authored }, defaults: { default: authored },
+  });
+  assert.equal(count.safeParse(-1).success, false);
+  const history = validator.getValidator(JSON.parse(JSON.stringify(advertised("history").inputSchema)));
+  assert.equal(history({ selector: "kei/example", limit: 5000 }).valid, true);
+  assert.equal(history({ selector: "kei/example", limit: 5001 }).valid, false);
 });

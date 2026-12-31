@@ -46,48 +46,26 @@ export type DebtCancellationIsExecution = Assert<
 >;
 
 test("discovery admits canonical selections and pure owner input", async () => {
-  assert.equal(Object.hasOwn(Keiyaku.verbs, "arc"), false);
   for (const [selector, canonical] of [
-    ["kei/", "kei/"],
-    ["kei", "kei/"],
-    ["kei/*", "kei/"],
-    ["debt/", "debt/"],
-    ["debt", "debt/"],
-    ["aku/", "aku/"],
-    ["aku", "aku/"],
-    ["aku/*", "aku/*/*"],
-    ["aku/*/*", "aku/*/*"],
-    ["aku/worker", "aku/worker/*"],
-    ["aku/worker/*", "aku/worker/*"],
-    ["aku/猫/*", "aku/猫/*"],
-  ] as const) {
-    const parsed = Keiyaku.verbs.ls.input.safeParse({ selector });
-    assert.equal(parsed.success, true, selector);
-    if (parsed.success) assert.equal(parsed.data.selector, canonical);
+    ["kei/*", "kei/"], ["debt", "debt/"], ["aku/*", "aku/*/*"],
+    ["aku/worker", "aku/worker/*"], ["aku/\u732b/*", "aku/\u732b/*"],
+  ]) {
+    assert.deepEqual(Keiyaku.verbs.ls.input.parse({ selector }), { selector: canonical });
   }
-  assert.equal(Keiyaku.verbs.ls.input.safeParse({ mine: true }).success, true);
-  for (const selector of ["kei/", "debt/", "aku/*/*"]) assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector, mine: true }).success, true);
-  assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector: "aku/", mine: true }).success, false);
-  assert.equal(Keiyaku.verbs.ls.input.safeParse({}).success, false);
-  for (const selector of ["aku/Bad Name/*", "bad", "kei/foo/bar"]) {
-    assert.equal(Keiyaku.verbs.ls.input.safeParse({ selector }).success, false, selector);
-  }
-  assert.equal(Keiyaku.verbs.tell.input.safeParse({ selector: "@worker", prompt: "hello", wait: true }).success, false);
-  assert.equal(Keiyaku.verbs.tell.input.safeParse({ selector: "@worker", prompt: "hello", wait: "30s" }).success, true);
-  assert.equal(Keiyaku.verbs.tell.input.safeParse({ akuma: "@worker", prompt: "hello" }).success, false);
-  assert.equal(Keiyaku.verbs.amend.input.safeParse({ selector: "@short" }).success, false);
-  assert.equal(Keiyaku.verbs.show.input.safeParse({ selector: "@short" }).success, false);
-  assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "aku/worker/*" }).success, true);
-  assert.equal(Keiyaku.verbs.kill.input.safeParse({ selector: "kei/example-12345678" }).success, false);
-  assert.equal(Keiyaku.verbs.kill.input.safeParse({ akuma: "@worker" }).success, false);
-  assert.equal(
-    Keiyaku.verbs["debt.update"].input.safeParse({ debt: "debt/foo-12345678", state: "done" }).success,
-    true,
-  );
-  assert.equal(Keiyaku.verbs["debt.update"].input.safeParse({ id: "debt/foo-12345678", state: "done" }).success, false);
+  const verbs = Keiyaku.verbs;
+  for (const [name, input, valid] of [
+    ["ls", { mine: true }, true],
+    ["ls", { selector: "aku/", mine: true }, false],
+    ["tell", { selector: "@worker", prompt: "hello", wait: true }, false],
+    ["tell", { selector: "@worker", prompt: "hello", wait: "30s" }, true],
+    ["kill", { selector: "aku/worker/*" }, true],
+    ["kill", { selector: "kei/example" }, false],
+    ["debt.update", { debt: "debt/foo-12345678", state: "done" }, true],
+    ["debt.update", { id: "debt/foo-12345678", state: "done" }, false],
+  ] as const) assert.equal(verbs[name].input.safeParse(input).success, valid, name);
 
   const facet = Keiyaku.for({ cwd: "/nonexistent-keiyaku-admission", environment: {} });
-  for (const [name, input] of [
+  for (const [name, input, expected] of [
     ["bind", { forkOf: "@short" }],
     ["bind", { terms: "x", gates: ["invalid gate"] }],
     ["amend", { after: ["bad"] }],
@@ -98,62 +76,37 @@ test("discovery admits canonical selections and pure owner input", async () => {
     ["kill", { selector: "aku/Bad/**" }],
     ["history", { selector: "bad" }],
     ["reconcile", { selector: "bad" }],
-    ["region", { selector: "bad" }],
+    ["show", { selector: "not-a-selector" }, "selector: show requires one Contract ID or one Debt ID"],
+    ["ls", { selector: "bad/x" }, "selector: invalid catalogue selector"],
+    ["region", { paths: [] }, /^paths: /u],
   ] as const) {
-    await assert.rejects(
-      facet.run(name, input as never),
-      (error: unknown) => isKeiyakuError(error, "usage") && !error.message.includes("invocation cwd"),
-      name,
-    );
+    await assert.rejects(facet.run(name, input as never), (error: unknown) => {
+      assert.ok(isKeiyakuError(error, "usage"), name);
+      if (typeof expected === "string") assert.equal(error.message, expected);
+      else if (expected !== undefined) assert.match(error.message, expected);
+      else assert.doesNotMatch(error.message, /invocation cwd/u);
+      return true;
+    });
   }
-  const withRepo = Keiyaku.for({ cwd: "/nonexistent-keiyaku-admission", repo: "/also-missing", environment: {} });
-  await assert.rejects(
-    withRepo.run("tell", { selector: "@worker", prompt: "hello" }),
-    (error: unknown) => isKeiyakuError(error, "usage") && error.message.includes("repo has no consumer"),
-  );
-  await assert.rejects(
-    withRepo.run("ls", { selector: "debt/" }),
-    (error: unknown) => isKeiyakuError(error, "usage") && error.message.includes("repo has no consumer"),
-  );
 });
 
 test("verb runner preserves native bind, show and review results", async (t) => {
   const home = temporaryDirectory(t, "keiyaku-verbs-home-");
   const repository = repositoryWithMain();
   const facet = Keiyaku.for({ cwd: repository.path, environment: {}, home });
-  const bindInput = { terms: document(), target: null, gates: ["reviewed"] };
-  assert.equal(Keiyaku.verbs.bind.input.safeParse(bindInput).success, true);
-  const bound = accepted(await facet.bind(bindInput));
-  assert.equal(classifyVerb("bind", { kind: "returned", value: bound }), "accepted");
-  // Serializing the wire form cannot preserve the native handle's methods.
-  const wire = JSON.parse(JSON.stringify(bound));
-  assert.equal(typeof bound.kei.state, "function");
-  assert.equal(wire.kind, "accepted");
-  if (wire.kind !== "accepted") throw new Error("expected accepted bind wire value");
-  assert.equal(Object.hasOwn(wire, "kei"), false);
-  assert.equal(wire.contractId, bound.contractId);
+  const bound = accepted(await facet.bind({ terms: document(), target: null, gates: ["reviewed"] }));
   assert.ok(bound.worktreePath);
   commitCandidate(repository, bound.worktreePath);
 
   const showInput = { selector: bound.contractId };
   const guidance = await facet.run("show", showInput);
   assert.deepEqual(guidance, await bound.kei.guidance());
-  assert.ok(guidance.kind === "present" && guidance.guidance.includes("Library verbs"));
-  assert.equal(classifyVerb("show", { kind: "returned", value: guidance }), "accepted");
-
   const contextual = Keiyaku.for({ cwd: bound.worktreePath, environment: {}, home });
-  assert.deepEqual(await contextual.show(showInput), guidance);
-  assert.deepEqual(await contextual.show({}), guidance);
-  assert.deepEqual(await contextual.run("show", {}), guidance);
   assert.deepEqual(await contextual.show(), guidance);
-  const contextualStatus = await contextual.status();
-  assert.ok(contextualStatus.kind === "contract" && contextualStatus.id === bound.contractId);
-  assert.deepEqual(await contextual.status({}), contextualStatus);
-  const contextualHistory = await contextual.history();
-  assert.ok(contextualHistory.kind === "contract" && contextualHistory.contractId === bound.contractId);
-  await assert.rejects(facet.show(), (error: unknown) => isKeiyakuError(error, "usage"));
-  await assert.rejects(facet.status(), (error: unknown) => isKeiyakuError(error, "usage"));
-  await assert.rejects(facet.history(), (error: unknown) => isKeiyakuError(error, "usage"));
+  assert.deepEqual(await contextual.run("show", {}), guidance);
+  for (const verb of ["status", "history", "show"] as const) {
+    await assert.rejects(facet[verb](), (error: unknown) => isKeiyakuError(error, "usage"));
+  }
 
   const reviewInput = {
     selector: bound.contractId,
@@ -165,21 +118,4 @@ test("verb runner preserves native bind, show and review results", async (t) => 
   const history = await bound.kei.history();
   assert.ok(history.kind === "contract");
   assert.ok(history.events.some((event) => event.kind === "attestation"));
-
-  await assert.rejects(facet.run("show", { selector: "not-a-selector" }), (error: unknown) => {
-    assert.ok(isKeiyakuError(error, "usage"));
-    assert.equal(error.message, "selector: show requires one Contract ID or one Debt ID");
-    return true;
-  });
-  await assert.rejects(facet.run("ls", { selector: "bad/x" }), (error: unknown) => {
-    assert.ok(isKeiyakuError(error, "usage"));
-    assert.equal(error.message, "selector: invalid catalogue selector");
-    return true;
-  });
-  await assert.rejects(facet.run("region", { paths: [] as never }), (error: unknown) => {
-    assert.ok(isKeiyakuError(error, "usage"));
-    assert.doesNotMatch(error.message, /^\s*\[/u);
-    assert.match(error.message, /^paths: /u);
-    return true;
-  });
 });

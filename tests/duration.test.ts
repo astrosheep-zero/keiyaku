@@ -4,19 +4,15 @@ import { formatDuration, parseDuration } from "../src/duration.js";
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
-test("parseDuration admits zero in every unit and refuses other leading zeros", () => {
-  for (const unit of ["ms", "s", "m", "h"]) {
+test("parseDuration admits zero and exact limits, refusing malformed or overflowed input", () => {
+  for (const unit of ["ms", "s", "m", "h"])
     assert.deepEqual(parseDuration(`0${unit}`), { kind: "parsed", milliseconds: 0 });
-  }
-  assert.deepEqual(parseDuration("0"), { kind: "invalid" });
-  assert.deepEqual(parseDuration("000"), { kind: "invalid" });
-  assert.deepEqual(parseDuration("00ms"), { kind: "invalid" });
-  assert.deepEqual(parseDuration("01s"), { kind: "invalid" });
-  assert.deepEqual(parseDuration("00s"), { kind: "invalid" });
-});
-
-test("parseDuration refuses text that is not an exact non-negative integer with a supported unit", () => {
-  const malformed = [
+  for (const text of [
+    "0",
+    "000",
+    "00ms",
+    "01s",
+    "00s",
     "",
     "1",
     "ms",
@@ -46,45 +42,49 @@ test("parseDuration refuses text that is not an exact non-negative integer with 
     "1ms2s",
     "\uFF11s",
     "\u0661s",
-  ];
-  for (const value of malformed) {
-    assert.deepEqual(parseDuration(value), { kind: "invalid" }, JSON.stringify(value));
+  ])
+    assert.deepEqual(parseDuration(text), { kind: "invalid" }, JSON.stringify(text));
+  const limits = [
+    [`${MAX_SAFE}ms`, MAX_SAFE],
+    ["9007199254740992ms", "overflow"],
+    ["9007199254740s", 9_007_199_254_740_000],
+    ["9007199254741s", "overflow"],
+    ["150119987579m", 9_007_199_254_740_000],
+    ["150119987580m", "overflow"],
+    ["2501999792h", 9_007_199_251_200_000],
+    ["2501999793h", "overflow"],
+  ] as const;
+  for (const [text, expected] of limits)
+    assert.deepEqual(
+      parseDuration(text),
+      expected === "overflow" ? { kind: "overflow" } : { kind: "parsed", milliseconds: expected },
+      text,
+    );
+});
+
+test("formatDuration uses the coarsest exact unit and round-trips canonical text", () => {
+  const canonical = [
+    ["0ms", 0],
+    ["1ms", 1],
+    ["500ms", 500],
+    ["1s", 1_000],
+    ["45s", 45_000],
+    ["1m", 60_000],
+    ["90m", 5_400_000],
+    ["1h", 3_600_000],
+    ["24h", 86_400_000],
+  ] as const;
+  for (const [text, milliseconds] of canonical) {
+    assert.equal(formatDuration(milliseconds), text);
+    assert.deepEqual(parseDuration(text), { kind: "parsed", milliseconds });
   }
-});
-
-test("parseDuration admits the largest exact value per unit and overflows on the next step", () => {
-  assert.deepEqual(parseDuration(`${MAX_SAFE}ms`), { kind: "parsed", milliseconds: MAX_SAFE });
-  assert.deepEqual(parseDuration("9007199254740991ms"), { kind: "parsed", milliseconds: MAX_SAFE });
-  assert.deepEqual(parseDuration("9007199254740992ms"), { kind: "overflow" });
-
-  assert.deepEqual(parseDuration("9007199254740s"), { kind: "parsed", milliseconds: 9_007_199_254_740_000 });
-  assert.deepEqual(parseDuration("9007199254741s"), { kind: "overflow" });
-
-  assert.deepEqual(parseDuration("150119987579m"), { kind: "parsed", milliseconds: 9_007_199_254_740_000 });
-  assert.deepEqual(parseDuration("150119987580m"), { kind: "overflow" });
-
-  assert.deepEqual(parseDuration("2501999792h"), { kind: "parsed", milliseconds: 9_007_199_251_200_000 });
-  assert.deepEqual(parseDuration("2501999793h"), { kind: "overflow" });
-});
-
-test("formatDuration selects the coarsest unit that divides the value exactly", () => {
-  assert.equal(formatDuration(1_000), "1s");
-  assert.equal(formatDuration(60_000), "1m");
-  assert.equal(formatDuration(90_000), "90s");
-  assert.equal(formatDuration(61_000), "61s");
-  assert.equal(formatDuration(3_600_000), "1h");
-  assert.equal(formatDuration(5_400_000), "90m");
-  assert.equal(formatDuration(7_200_000), "2h");
-  assert.equal(formatDuration(86_400_000), "24h");
-});
-
-test("canonical durations format back to the same text and every value survives a parse-format round trip", () => {
-  for (const text of ["0ms", "1ms", "500ms", "1s", "45s", "1m", "90m", "1h", "24h"]) {
-    const parsed = parseDuration(text);
-    assert.equal(parsed.kind, "parsed", text);
-    if (parsed.kind === "parsed") assert.equal(formatDuration(parsed.milliseconds), text);
-  }
-
+  for (const [milliseconds, text] of [
+    [90_000, "90s"],
+    [61_000, "61s"],
+    [5_400_000, "90m"],
+    [7_200_000, "2h"],
+  ] as const)
+    assert.equal(formatDuration(milliseconds), text);
   for (const milliseconds of [
     0,
     1,
@@ -102,7 +102,10 @@ test("canonical durations format back to the same text and every value survives 
     7_200_000,
     86_400_000,
     MAX_SAFE,
-  ]) {
-    assert.deepEqual(parseDuration(formatDuration(milliseconds)), { kind: "parsed", milliseconds });
-  }
+  ])
+    assert.deepEqual(
+      parseDuration(formatDuration(milliseconds)),
+      { kind: "parsed", milliseconds },
+      String(milliseconds),
+    );
 });

@@ -15,6 +15,9 @@ import { parseAkumaId } from "../src/akuma/identity.js";
 import { captureLocalContractComposition } from "../src/library/contract-settings.js";
 import { scopeForRepo } from "../src/library/repo.js";
 import { SqliteTransactionLockError } from "../src/coordination/sqlite-transaction-lock.js";
+import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
+import { contractJournalPath } from "../src/git/identity.js";
+import { GIT_REF, readGitPaths, updateGitTree, updateRefsAtomically, writeBlob, writeCommit } from "../src/git/repository.js";
 import { contractId, snapshotId, type AttestationEntry } from "../src/core/facts/types.js";
 import { projectSettings } from "../src/settings.js";
 import { bind, commitCandidate, repositoryWithMain, present, accepted, document } from "./support/library-verbs.js";
@@ -65,12 +68,11 @@ test("native review publications survive observer mutation and preserve independ
       },
     );
     assert.ok(seen && failure?.outcome?.kind === "contract");
-    const { errors } = failure.outcome;
-    assert.deepEqual(errors, [`${summary}: publication seat close failed`]);
-    const published = present(await bound.kei.state()).attestations.find((entry) => entry.entry === seen?.entry);
+    assert.deepEqual(failure.outcome.errors, [`${summary}: publication seat close failed`]);
+    const published = present(await bound.kei.state()).attestations.find(({ entry }) => entry === seen?.entry);
+    assert.equal(published?.data.summary, summary);
     assert.ok(published);
-    assert.equal(published.data.summary, summary);
-    return { seen, published, failure, errors };
+    return { seen, published, failure, diagnostic: `${summary}: publication seat close failed` };
   }
 
   const first = await failReview("First review");
@@ -80,15 +82,15 @@ test("native review publications survive observer mutation and preserve independ
   assert.ok(bound.worktreePath);
   const movement = { kind: "worktree-created" as const, path: bound.worktreePath };
   const wrap = (...facts: readonly AttestationEntry[]) =>
-    withOutcomeReceipt(inner, { kind: "contract", contractId: id, facts, effects: [movement], errors: second.errors! });
+    withOutcomeReceipt(inner, { kind: "contract", contractId: id, facts, effects: [movement], errors: [second.diagnostic] });
   const leaf = { kind: "attestation" };
-  assert.deepEqual(inner.outcome, { kind: "contract", contractId: id, admitted: [leaf], errors: first.errors });
+  assert.deepEqual(inner.outcome, { kind: "contract", contractId: id, admitted: [leaf], errors: [first.diagnostic] });
   const expected = {
     kind: "contract",
     contractId: id,
     admitted: [leaf, leaf],
     effects: [movement],
-    errors: [...first.errors!, ...second.errors!],
+    errors: [first.diagnostic, second.diagnostic],
   };
   assert.deepEqual(wrap(first.published, second.published).outcome, expected);
 
@@ -150,26 +152,18 @@ test("reconciliation exceptions keep addressed and world recovery evidence witho
   const accumulator = new InvocationAccumulator();
   const native = new TypeError("failed after recovery");
   accumulator.recordPhysical(id, { effects: [{ kind: "recovery-snapshot", snapshot }], lag: [{ kind: "reconcile-failed", diagnostic: "repair stop", retryable: true }] });
-  assert.throws(() => reconcileException(native, accumulator, id), (error: unknown) => {
-    assert.ok(error instanceof KeiyakuError);
-    assert.equal(error.cause, native);
-    assert.deepEqual(error.outcome, { kind: "contract", contractId: id, recoverySnapshots: [{ snapshot }], errors: ["reconcile-failed: repair stop"], retryable: true });
-    return true;
-  });
-  assert.throws(() => reconcileException(native, accumulator), (error: unknown) => {
-    assert.ok(error instanceof KeiyakuError);
-    assert.equal(error.cause, native);
-    assert.deepEqual(error.outcome, { kind: "world", contracts: [{ contractId: id, recoverySnapshots: [{ snapshot }], errors: ["reconcile-failed: repair stop"], retryable: true }] });
-    return true;
-  });
+  const recovered = { contractId: id, recoverySnapshots: [{ snapshot }], errors: ["reconcile-failed: repair stop"], retryable: true };
+  for (const [address, outcome] of [
+    [id, { kind: "contract", ...recovered }],
+    [undefined, { kind: "world", contracts: [recovered] }],
+  ] as const) {
+    assert.throws(() => reconcileException(native, accumulator, address), {
+      name: KeiyakuError.name, cause: native, outcome,
+    });
+  }
 });
 
 test("native Contract reads tag lawful absence while corrupt fork terms remain exceptional", async () => {
-  const { decodeJournal, encodeEntry } = await import("../src/core/facts/codec.js");
-  const { contractJournalPath } = await import("../src/git/identity.js");
-  const { readGitPaths, updateGitTree, writeBlob, writeCommit, updateRefsAtomically, GIT_REF } = await import(
-    "../src/git/repository.js"
-  );
   const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);
   const missing = Keis.of(repo).kei(contractId("kei/missing"));
@@ -177,29 +171,18 @@ test("native Contract reads tag lawful absence while corrupt fork terms remain e
   assert.deepEqual(await missing.history(), { kind: "contract-missing", contractId: contractId("kei/missing") });
   assert.deepEqual(await missing.guidance(), { kind: "missing", id: missing.id });
   assert.equal(await missing.delivery(), null);
-  const source = await bind(repository);
-  const id = present(await source.state()).id;
+  const { id } = await bind(repository);
   const scope = scopeForRepo(repo);
   const journalPath = contractJournalPath(id, "active");
   const snapshot = await readGitPaths(scope, [journalPath]);
-  const entries = decodeJournal(repository.run(["show", `${GIT_REF}:${journalPath}`]));
-  const first = entries[0];
+  const [first] = decodeJournal(repository.run(["show", `${GIT_REF}:${journalPath}`]));
   assert.ok(first?.kind === "bind");
+  const { terms } = first.data;
   const malformed = {
-    ...first,
-    data: {
-      ...first.data,
-      terms: {
-        ...first.data.terms,
-        document: { ...first.data.terms.document, bytes: "# Stored but undecodable terms\n" },
-      },
-    },
+    ...first, data: { ...first.data, terms: { ...terms, document: { ...terms.document, bytes: "# Undecodable terms\n" } } },
   };
-  const tree = await updateGitTree(
-    scope,
-    snapshot.tree,
-    new Map([[journalPath, { oid: await writeBlob(scope, encodeEntry(malformed)) }]]),
-  );
+  const blob = await writeBlob(scope, encodeEntry(malformed));
+  const tree = await updateGitTree(scope, snapshot.tree, new Map([[journalPath, { oid: blob }]]));
   const commit = await writeCommit({ repository: scope, tree, parent: snapshot.commit });
   assert.equal(
     (await updateRefsAtomically(scope, [{ ref: GIT_REF, newOid: commit, expectedOid: snapshot.commit }])).kind,

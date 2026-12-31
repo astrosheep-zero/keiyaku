@@ -26,43 +26,36 @@ function runCli(cwd: string, argv: readonly string[], input?: string) {
 }
 
 function builtCli(): string {
-  // The compile seam links .test-build/src to the real build/src, so a compiled test
-  // and a source test resolve the same built CLI through one relative path.
-  return fileURLToPath(
-    new URL(import.meta.url.endsWith(".js") ? "../src/cli/index.js" : "../build/src/cli/index.js", import.meta.url),
-  );
+  return fileURLToPath(new URL(import.meta.url.endsWith(".js") ? "../src/cli/index.js" : "../build/src/cli/index.js", import.meta.url));
 }
 
-test("spawn rejects an invalid workdir without establishing a World", async (context) => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-spawn-invalid-workdir-"));
-  context.after(() => rmSync(root, { recursive: true, force: true }));
-  const result = await captureOutput(() =>
-    main(["-C", root, "spawn", "worker", "--workdir", "missing", "prompt"]),
-  );
-  assert.equal(result.exit, 64);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /workdir is not an existing directory: missing/u);
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
-});
-
-test("spawn rejects an invalid akuma name without establishing a World", async (context) => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-spawn-invalid-name-"));
-  context.after(() => rmSync(root, { recursive: true, force: true }));
-  const result = await captureOutput(() => main(["-C", root, "spawn", "!!!", "prompt"]));
-  assert.equal(result.exit, 64);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /invalid akumaName/u);
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
-});
-
-test("spawn rejects an invalid Alias without establishing a World", async (context) => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-spawn-invalid-alias-"));
-  context.after(() => rmSync(root, { recursive: true, force: true }));
-  const result = await captureOutput(() => main(["-C", root, "spawn", "worker", "--alias", "@!", "prompt"]));
-  assert.equal(result.exit, 64);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /invalid spawn alias/u);
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
+test("invalid spawn options and blank stdin refuse before establishing a World", async (context) => {
+  for (const [argv, reason] of [
+    [["spawn", "worker", "--workdir", "missing", "prompt"], /workdir is not an existing directory: missing/u],
+    [["spawn", "!!!", "prompt"], /invalid akumaName/u],
+    [["spawn", "worker", "--alias", "@!", "prompt"], /invalid spawn alias/u],
+  ] as const) {
+    const root = mkdtempSync(join(tmpdir(), "keiyaku-spawn-invalid-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const result = await captureOutput(() => main(["-C", root, ...argv]));
+    assert.equal(result.exit, 64);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, reason);
+    assert.equal(existsSync(join(root, ".keiyaku")), false);
+  }
+  const repository = makeGitRepository();
+  try {
+    const result = runCli(repository.path, ["bind", "-"], " \n\t");
+    assert.equal(result.status, 64);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /^\u00d7 usage  keiyaku bind$/mu);
+    assert.match(result.stderr, /  reason  bind requires a nonblank stdin document/u);
+    assert.match(result.stderr, /  accepts  keiyaku bind /u);
+    assert.match(result.stderr, /  help  keiyaku bind --help/u);
+    assert.equal(existsSync(join(repository.path, ".keiyaku")), false);
+  } finally {
+    rmSync(repository.path, { recursive: true, force: true });
+  }
 });
 
 test("only an owned --json flag frames a parse refusal as JSON", async () => {
@@ -80,36 +73,19 @@ test("only an owned --json flag frames a parse refusal as JSON", async () => {
 test("a closed stdout pipe during a blocked large write exits silently", async (context) => {
   const root = mkdtempSync(join(tmpdir(), "keiyaku-cli-pipe-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
-  // Keep the output large enough to block the pipe without exceeding the OS's
-  // per-argument limit while creating the fixture.
   const added = runCli(root, ["debt", "add", "-", "--json"], `---\ntitle: Title\n---\n\n${"x".repeat(500_000)}`);
   assert.equal(added.status, 0, added.stderr ?? added.error?.message);
   const id = JSON.parse(added.stdout).id as string;
-  const child = spawn(process.execPath, [builtCli(), "show", id, "--json"], {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(process.execPath, [builtCli(), "show", id, "--json"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
-  // Register settlement before the blocked-write window: a child that exits early
-  // (for example when the compiled CLI cannot be resolved) must fail this test
-  // rather than escape an unregistered close listener and strand the awaiter.
   let exitCode: number | null | undefined;
   let exitError: Error | undefined;
   const settled = new Promise<void>((resolve) => {
-    child.once("close", (code) => {
-      exitCode = code;
-      resolve();
-    });
-    child.once("error", (error) => {
-      exitError = error;
-      resolve();
-    });
+    child.once("close", (code) => { exitCode = code; resolve(); });
+    child.once("error", (error) => { exitError = error; resolve(); });
   });
-  await new Promise<void>((resolve, reject) => {
-    child.once("spawn", resolve);
-    child.once("error", reject);
-  });
+  await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
   await new Promise((resolve) => setTimeout(resolve, 250));
   child.stdout?.destroy();
   await settled;
@@ -118,90 +94,67 @@ test("a closed stdout pipe during a blocked large write exits silently", async (
   assert.equal(stderr, "");
 });
 
-test("a local status on an absent complete id reports one caller-facing fact", (context) => {
+test("usage diagnostics name the deepest scope and leaf without touching authority", async (context) => {
   const root = mkdtempSync(join(tmpdir(), "keiyaku-akuma-not-found-"));
   mkdirSync(join(root, ".keiyaku"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const id = "aku/intern/33dd4670";
-  const result = runCli(root, ["status", id]);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /reason  Akuma not found/u);
-  assert.ok(result.stderr.includes(id));
-  assert.ok(result.stderr.includes("keiyaku status --help"));
-});
+  const absentId = runCli(root, ["status", id]);
+  assert.equal(absentId.status, 1);
+  assert.equal(absentId.stdout, "");
+  assert.match(absentId.stderr, /reason  Akuma not found/u);
+  assert.ok(absentId.stderr.includes(id));
+  assert.ok(absentId.stderr.includes("keiyaku status --help"));
 
-test("unknown debt command scopes minimal usage to debt", async () => {
-  const result = await captureOutput(() => main(["debt", "nonsense"]));
-  assert.equal(result.exit, 64);
-  assert.equal(result.stdout, "");
-  assert.equal(result.stderr, [
-    "× usage  keiyaku debt",
-    "  given  nonsense",
-    "  accepts  keiyaku debt <command> ...",
-    "  help  keiyaku debt --help",
-    "",
-  ].join("\n"));
-});
-
-test("invalid args keep diagnostic with deepest leaf usage", async () => {
+  const debt = await captureOutput(() => main(["debt", "nonsense"]));
+  assert.equal(debt.exit, 64);
+  assert.equal(debt.stdout, "");
+  assert.equal(
+    debt.stderr,
+    [
+      "\u00d7 usage  keiyaku debt",
+      "  given  nonsense",
+      "  accepts  keiyaku debt <command> ...",
+      "  help  keiyaku debt --help",
+      "",
+    ].join("\n"),
+  );
   const leaf = await captureOutput(() => main(["bind", "--debt"]));
   assert.equal(leaf.exit, 64);
-  assert.match(leaf.stderr, /× usage  keiyaku bind/u);
+  assert.match(leaf.stderr, /\u00d7 usage  keiyaku bind/u);
   assert.match(leaf.stderr, /  reason  --debt requires a value/u);
   assert.match(leaf.stderr, /  accepts  keiyaku bind /u);
   assert.match(leaf.stderr, /  help  keiyaku bind --help/u);
-  assert.doesNotMatch(leaf.stderr, /Contract — standing acceptance/u);
-  const root = await captureOutput(() => main(["--repo", "/one", "--repo", "/two", "status"]));
-  assert.equal(root.exit, 64);
-  assert.equal(root.stderr, [
-    "× usage  keiyaku",
-    "  reason  --repo may appear only once",
-    "  accepts  keiyaku <command> [options]",
-    "  help  keiyaku --help",
-    "",
-  ].join("\n"));
+  assert.doesNotMatch(leaf.stderr, /Contract \u2014 standing acceptance/u);
+  const rootRefusal = await captureOutput(() => main(["--repo", "/one", "--repo", "/two", "status"]));
+  assert.equal(rootRefusal.exit, 64);
+  assert.equal(
+    rootRefusal.stderr,
+    [
+      "\u00d7 usage  keiyaku",
+      "  reason  --repo may appear only once",
+      "  accepts  keiyaku <command> [options]",
+      "  help  keiyaku --help",
+      "",
+    ].join("\n"),
+  );
+  const missingWorld = await captureOutput(() =>
+    main(["-C", join(mkdtempSync(join(tmpdir(), "keiyaku-usage-")), "missing-world"), "nonsense"]),
+  );
+  assert.equal(missingWorld.exit, 64);
+  assert.equal(missingWorld.stdout, "");
+  assert.match(missingWorld.stderr, /^\u00d7 usage  keiyaku$/mu);
+  assert.match(missingWorld.stderr, /^  given  nonsense$/mu);
+  assert.doesNotMatch(missingWorld.stderr, /no Keiyaku world/u);
 });
 
-test("blank stdin remains a visible usage diagnostic and performs no operation", () => {
-  const repository = makeGitRepository();
-  try {
-    const result = runCli(repository.path, ["bind", "-"], " \n\t");
-    assert.equal(result.status, 64);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /^× usage  keiyaku bind$/mu);
-    assert.match(result.stderr, /  reason  bind requires a nonblank stdin document/u);
-    assert.match(result.stderr, /  accepts  keiyaku bind /u);
-    assert.match(result.stderr, /  help  keiyaku bind --help/u);
-    assert.equal(existsSync(join(repository.path, ".keiyaku")), false);
-  } finally {
-    rmSync(repository.path, { recursive: true, force: true });
+test("bare invocation and debt family print a help index instead of a usage refusal", async () => {
+  for (const [argv, pattern] of [[[], /^keiyaku \u2014 /u], [["debt"], /debt <command>/u]] as const) {
+    const result = await captureOutput(() => main(argv));
+    assert.equal(result.exit, 0);
+    assert.equal(result.stderr, "");
+    assert.match(result.stdout, pattern);
+    assert.doesNotMatch(result.stdout, /\u00d7 usage/u);
+    if (argv.length === 0) assert.match(result.stdout, /^usage  keiyaku <command> \[options\]$/mu);
   }
-});
-
-test("usage refusal exits 64 without touching an absent world", async () => {
-  const cwd = join(mkdtempSync(join(tmpdir(), "keiyaku-usage-")), "missing-world");
-  const result = await captureOutput(() => main(["-C", cwd, "nonsense"]));
-  assert.equal(result.exit, 64);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /^× usage  keiyaku$/mu);
-  assert.match(result.stderr, /^  given  nonsense$/mu);
-  assert.doesNotMatch(result.stderr, /no Keiyaku world/u);
-});
-
-test("a bare invocation prints the root help index instead of a usage refusal", async () => {
-  const result = await captureOutput(() => main([]));
-  assert.equal(result.exit, 0);
-  assert.equal(result.stderr, "");
-  assert.match(result.stdout, /^keiyaku — /u);
-  assert.match(result.stdout, /^usage  keiyaku <command> \[options\]$/mu);
-  assert.doesNotMatch(result.stdout, /× usage/u);
-});
-
-test("a bare debt family prints the debt help index instead of a usage refusal", async () => {
-  const result = await captureOutput(() => main(["debt"]));
-  assert.equal(result.exit, 0);
-  assert.equal(result.stderr, "");
-  assert.match(result.stdout, /debt <command>/u);
-  assert.doesNotMatch(result.stdout, /× usage/u);
 });

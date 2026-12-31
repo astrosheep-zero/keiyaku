@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { GIT_REF } from "../src/git/repository.js";
+import { nukeGit } from "../src/git/nuke.js";
+import { nukeWithGit } from "../src/library/nuke.js";
+import { World } from "../src/world.js";
+import { repositoryWithMain } from "./support/library-verbs.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
 import { finishInvocation, KeiyakuError } from "../src/library/outcome.js";
 import { SqliteTransactionLockError } from "../src/coordination/sqlite-transaction-lock.js";
@@ -8,39 +15,21 @@ import { contractId, snapshotId } from "../src/core/facts/types.js";
 const id = contractId("kei/mutation-finality-test");
 
 test("mutation nuke confirmed seat-close failure remains a typed outcome", async () => {
-  const { rmSync, writeFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const { World } = await import("../src/world.js");
-  const { nukeGit } = await import("../src/git/nuke.js");
-  const { nukeWithGit } = await import("../src/library/nuke.js");
-  const { makeGitRepository } = await import("./support/git.js");
-  const raw = makeGitRepository();
-  raw.run(["config", "user.name", "Test User"]);
-  raw.run(["config", "user.email", "test@example.com"]);
-  raw.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  raw.run(["update-ref", "refs/heads/keiyaku-state", "HEAD"]);
+  const raw = repositoryWithMain();
+  raw.run(["update-ref", GIT_REF, "HEAD"]);
   writeFileSync(join(raw.path, ".git", "info", "exclude"), ".keiyaku/locks/\n");
-  try {
-    const world = await World.at(raw.path);
-    const close = () => {
-      throw new SqliteTransactionLockError("nuke seat close failed after publication", "release-failed");
-    };
-    const outcome = await nukeGit(world, "git", { onPrivateStateSeatClose: close });
-    assert.equal("value" in outcome, true);
-    assert.deepEqual(outcome.closeLag, {
-      kind: "private-state-seat-close-failed",
-      diagnostic: "nuke seat close failed after publication",
-    });
+  const world = await World.at(raw.path);
+  const diagnostic = "nuke seat close failed after publication";
+  const options = { onPrivateStateSeatClose() { throw new SqliteTransactionLockError(diagnostic, "release-failed"); } };
+  const physical = await nukeGit(world, "git", options);
+  assert.ok("value" in physical);
+  assert.deepEqual(physical.closeLag, { kind: "private-state-seat-close-failed", diagnostic });
 
-    raw.run(["update-ref", "refs/heads/keiyaku-state", "HEAD"]);
-    const publicResult = await nukeWithGit({ world, confirm: world }, { onPrivateStateSeatClose: close });
-    assert.equal(publicResult.kind, "reset");
-    assert.ok(publicResult.kind === "reset");
-    assert.equal(publicResult.refs, 1);
-    assert.deepEqual(publicResult.warnings, ["nuke seat close failed after publication"]);
-  } finally {
-    rmSync(raw.path, { recursive: true, force: true });
-  }
+  raw.run(["update-ref", GIT_REF, "HEAD"]);
+  const result = await nukeWithGit({ world, confirm: world }, options);
+  assert.ok(result.kind === "reset");
+  assert.equal(result.refs, 1);
+  assert.deepEqual(result.warnings, [diagnostic]);
 });
 
 test("repeated failure projection preserves confirmed recovery evidence and the original cause", () => {

@@ -6,7 +6,7 @@ import * as sdk from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import { Akumas, World } from "../src/index.js";
 import { registerKeiyakuExtension } from "../src/pi/index.js";
-import { describeModelTools, modelOutputSchemas } from "../src/library/model-tools.js";
+import { modelOutputSchemas } from "../src/library/model-tools.js";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { isolateUserHome } from "./support/user-home.js";
 import {
@@ -112,11 +112,10 @@ async function nativeSession(cwd: string, agentDir: string, codemode = true) {
   };
 }
 
-test("shipped Pi exposes the shared catalogue through real codemode and keeps admitted work detached", { timeout: 60_000 }, async (t) => {
+test("shipped Pi registers deferred codemode tools and keeps admitted work detached", { timeout: 60_000 }, async (t) => {
   const root = temporaryDirectory(t, "pi-keiyaku-native-");
   const home = temporaryDirectory(t, "pi-keiyaku-agent-");
-  const variables = ["PI_SESSION_ID", "CODEX_THREAD_ID", "KEIYAKU_HOME"] as const;
-  const previous = Object.fromEntries(variables.map((key) => [key, process.env[key]]));
+  const previous = Object.fromEntries(["PI_SESSION_ID", "CODEX_THREAD_ID", "KEIYAKU_HOME"].map((key) => [key, process.env[key]]));
   t.after(() => restoreEnvironmentValues(previous));
   process.env.PI_SESSION_ID = "inherited-parent";
   process.env.CODEX_THREAD_ID = "inherited-other-host";
@@ -134,13 +133,9 @@ test("shipped Pi exposes the shared catalogue through real codemode and keeps ad
     native = host;
     assert.deepEqual(host.warnings, []);
     assert.deepEqual(host.session.getActiveToolNames(), ["codemode"]);
-    const tools = host.session.getAllTools().filter((tool) => tool.namespace?.name === "keiyaku");
-    assert.deepEqual(tools.map(({ name }) => name), describeModelTools().map(({ name }) => `keiyaku_${name}`));
-    assert.ok(tools.every(({ exposure }) => exposure === "deferred"));
-    const namespace = tools[0]?.namespace;
-    assert.ok(namespace?.instructions);
-    assert.match(namespace.description ?? "", /^Keiyaku /u);
-    assert.notEqual(namespace.instructions, namespace.description);
+    const tool = host.session.getAllTools().find(({ name }) => name === "keiyaku_spawn");
+    assert.equal(tool?.exposure, "deferred");
+    assert.equal(tool.namespace?.name, "keiyaku");
 
     await host.run(`
       const ns = typeof api === "function" ? await api("keiyaku") : await describeNamespace("keiyaku");

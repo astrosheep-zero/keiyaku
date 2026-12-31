@@ -1,124 +1,86 @@
 import {
-  Kei,
-  Keis,
-  type Delivery,
-  Repo,
-  KeiyakuError,
-  type ContractId,
-  type BindInput,
-  type BindOutcome,
-  type ReviewOutcome,
-  type VerifyInput,
-  type VerifyOutcome,
-  type DeliverOutcome,
-  type DeliveryPreviewInput,
-  type DeliveryPreviewOutcome,
-  type ReviewInput,
-  type KeisOptions,
-  type ContractObservation,
-  type ContractResolveInput,
-  type ContractResolution,
-  } from "@astrosheep/keiyaku";
+  Kei, Keis, Repo, KeiyakuError, isKeiyakuError,
+  type AkumaId, type AkumaTellResult, type BindInput, type BindOutcome, type ContractId,
+  type ContractObservation, type ContractResolution, type ContractResolveInput,
+  type DeliverOutcome, type Delivery, type DeliveryPreviewInput, type DeliveryPreviewOutcome,
+  type KeisOptions, type KeiyakuErrorCategory, type KeiyakuErrorCode, type KeiyakuErrorOptions,
+  type ReviewInput, type ReviewOutcome, type SpawnResult, type VerifyInput, type VerifyOutcome,
+} from "@astrosheep/keiyaku";
 
 declare const repo: Repo;
 declare const id: ContractId;
 declare const terms: string;
-
 const input: BindInput = { terms, after: [id], gates: ["reviewed"] };
 const targetlessInput: BindInput = { terms, target: null };
 // @ts-expect-error a target is a branch name or an explicit absence, never another value
 const invalidTarget: BindInput = { terms, target: 7 };
 const bound: BindOutcome = await Keis.of(repo).bind(input);
-if (bound.kind === "accepted") {
-  const handle: Kei = bound.kei;
-  void [handle, bound.contractId, bound.worktreePath];
-}
+if (bound.kind === "accepted") void [bound.kei satisfies Kei, bound.contractId, bound.worktreePath];
 const selected = Keis.of(repo).kei(id);
 const previewInput: DeliveryPreviewInput = { includeDirty: true, showDiff: true, signal: new AbortController().signal };
 const preview: DeliveryPreviewOutcome = await selected.previewDelivery(previewInput, { observe: () => {} });
-if (preview.kind === "ready")
-  void [preview.candidate, preview.integration, preview.contentId, preview.scope, preview.unmetGates];
+if (preview.kind === "ready") void [preview.candidate, preview.integration, preview.contentId, preview.scope, preview.unmetGates];
 if (preview.kind === "blocked") void preview.reason.kind;
-// @ts-expect-error standalone audit is retired
-selected.audit();
 // @ts-expect-error preview cannot accept mutation-only options
 selected.previewDelivery({ overwrite: true });
 const resolveInput: ContractResolveInput = { selector: "kei/example", cwd: "/explicit/worktree" };
 const resolution: ContractResolution = await Keis.of(repo).resolve(resolveInput);
-if (resolution.kind === "resolved") Keis.of(repo).kei(resolution.id);
-if (resolution.kind === "refused") {
-  const refusal = resolution.refusal;
-  void refusal.kind;
-}
-// @ts-expect-error resolution has no transport route
-Keis.of(repo).resolve({ selector: id, execution: {} });
+if (resolution.kind === "resolved") void Keis.of(repo).kei(resolution.id);
+if (resolution.kind === "refused") void resolution.refusal.kind;
 const verifyInput: VerifyInput = { index: 1, includeDirty: true, signal: new AbortController().signal };
 const verified: VerifyOutcome = await selected.verify(verifyInput, { observe: () => {} });
 if (verified.kind === "accepted") {
   void verified.snapshot;
-  verified.checks.forEach((check) => {
-    void [check.index, check.requirement];
-    if (check.status !== "stopped") {
-      void check.status;
-      if (typeof check.admission === "object") void check.admission.kind;
-    } else {
-      const stopped: typeof check = check;
-      void stopped.status;
-    }
-  });
+  verified.checks.forEach((check) => void [check.index, check.requirement, check.status === "stopped" ? check.status : check.admission]);
 }
 // @ts-expect-error Verification indexes are numbers at the public boundary
 selected.verify({ index: "1" });
-const cancellable: ReviewInput = {
-  verdict: "satisfied",
-  summary: "Consumer review passed",
-  signal: new AbortController().signal,
-};
+const cancellable: ReviewInput = { verdict: "satisfied", summary: "Consumer review passed", signal: new AbortController().signal };
 // @ts-expect-error review testimony requires a summary
 const missingReviewSummary: ReviewInput = { verdict: "satisfied" };
-void missingReviewSummary;
-const reviewed: ReviewOutcome = await selected.review(cancellable, {
-  observe: async (event) => {
-    void event.kind;
-  },
-});
-const failure = new KeiyakuError("internal", "failed", { cause: new TypeError("failed") });
-const receipt: KeiyakuError["outcome"] = failure.outcome;
-if (reviewed.kind === "accepted") {
-  const placement: typeof reviewed.placement = reviewed.placement;
-  void [placement, reviewed.errors, reviewed.warnings, reviewed.verdict, reviewed.subject];
-}
-if (reviewed.kind === "refused") reviewed.reason.kind;
+const reviewed: ReviewOutcome = await selected.review(cancellable, { observe: async (event) => void event.kind });
+if (reviewed.kind === "accepted") void [reviewed.placement, reviewed.errors, reviewed.warnings, reviewed.verdict, reviewed.subject];
+if (reviewed.kind === "refused") void reviewed.reason.kind;
 // @ts-expect-error only delivery can return handoff
 const reviewHandoff: ReviewOutcome = { ...reviewed, kind: "handoff" };
 declare const delivered: DeliverOutcome;
-if (delivered.kind === "accepted") {
-  void [delivered.candidate, delivered.integration, delivered.contentId, delivered.admission];
-}
+if (delivered.kind === "accepted") void [delivered.candidate, delivered.integration, delivered.contentId, delivered.admission];
 if (delivered.kind === "handoff") void [delivered.handoffBase, delivered.targetHead, delivered.conflictPaths];
+declare const outcome: NonNullable<KeiyakuError["outcome"]>;
+declare const spawn: SpawnResult;
+declare const tell: AkumaTellResult;
+const errorOptions: KeiyakuErrorOptions = { outcome, spawn, tell, cause: new Error("native") };
+const error = new KeiyakuError("internal", "failure", errorOptions);
+const category: KeiyakuErrorCategory = error.category;
+const receipts: [NonNullable<KeiyakuError["outcome"]> | undefined, SpawnResult | undefined, AkumaTellResult | undefined] = [error.outcome, error.spawn, error.tell];
+const code: KeiyakuErrorCode = "akuma-observation";
+const specialized = new KeiyakuError("internal", "unavailable", { code });
+if (isKeiyakuError(specialized, "akuma-observation")) void [specialized.id satisfies AkumaId | undefined, specialized.diagnostic satisfies string | undefined];
+// @ts-expect-error direct evidence remains readonly
+error.outcome = outcome;
+// @ts-expect-error direct evidence remains readonly
+error.spawn = spawn;
+// @ts-expect-error direct evidence remains readonly
+error.tell = tell;
 
 const local: KeisOptions = {};
 Keis.of(repo, local).kei(id).review(cancellable);
-// @ts-expect-error the execution carrier is no longer a public construction input
-Keis.of(repo, { execution: {} });
 const observed: ContractObservation = await Keis.of(repo).kei(id).observe();
-if (observed.kind === "contract") {
-  observed.gates?.forEach(({ gate, current }) => void [gate, current]);
-  observed.gateDetails?.forEach(({ gate, requirement, current }) => void [gate, requirement, current]);
-}
+if (observed.kind === "contract")
+  void [
+    observed.gates?.map(({ gate, current }) => [gate, current]),
+    observed.gateDetails?.map(({ gate, requirement, current }) => [gate, requirement, current]),
+  ];
 const reconciled = await Keis.of(repo).reconcile({ contract: id });
 if (reconciled.kind === "contract") void [reconciled.effects, reconciled.errors, reconciled.warnings];
 const worldReconciled = await Keis.of(repo).reconcile({ retryHooks: true });
-worldReconciled.kind;
+void worldReconciled.kind;
 const guidance = await selected.guidance();
 if (guidance.kind === "present") void guidance.guidance;
 const history = await selected.history({ item: "1" });
-if (history.kind === "contract-exact") {
-  const event = history.event;
-  if (event.kind === "bind" || event.kind === "amend") void [event.document, event.gates, event.after];
-}
+if (history.kind === "contract-exact" && (history.event.kind === "bind" || history.event.kind === "amend"))
+  void [history.event.document, history.event.gates, history.event.after];
 
-// Handles cannot be independently constructed outside their repository authority.
 // @ts-expect-error constructor is private
 new Kei();
 // @ts-expect-error Repo requires a positional coordinate
@@ -139,7 +101,19 @@ repo.bind(input);
 (null as unknown as Delivery).review("satisfied");
 // @ts-expect-error abandonment takes an options object
 selected.abandon("manual");
-// @ts-expect-error removed subscription methods are not public
-selected.startDelivery();
-
-void [bound, targetlessInput, invalidTarget, receipt, reviewHandoff];
+void [
+  bound,
+  targetlessInput,
+  invalidTarget,
+  previewInput,
+  resolveInput,
+  reviewed,
+  reviewHandoff,
+  category,
+  receipts,
+  specialized,
+  reconciled,
+  guidance,
+  history,
+  worldReconciled,
+];

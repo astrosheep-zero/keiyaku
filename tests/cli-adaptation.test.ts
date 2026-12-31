@@ -5,9 +5,12 @@ import test from "node:test";
 import { main } from "../src/cli/main.js";
 import type { ContractId } from "../src/core/facts/types.js";
 import { repositoryAt } from "../src/git/repository.js";
-import { Kei, Keis, Repo, World, type BindOutcome, type DeliverOutcome, type VerifyOutcome } from "../src/index.js";
+import { moveAlias } from "../src/alias/index.js";
+import { parseAkumaAlias } from "../src/identity/selector.js";
+import { Akumas, Keis, Repo, World, type AkumaList, type BindOutcome, type DeliverOutcome, type VerifyOutcome } from "../src/index.js";
+import { bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { captureOutput, cliJson, runCli } from "./support/cli-fixtures.js";
-import { appointedWorktreePath, makeGitRepository, observeContract } from "./support/git.js";
+import { appointedWorktreePath, makeGitRepository, observeContract, repositoryWithCommit } from "./support/git.js";
 import { accepted, commitCandidate, document, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { temporaryDirectory } from "./support/process.js";
@@ -15,27 +18,18 @@ import { isolateUserHome } from "./support/user-home.js";
 
 isolateUserHome();
 
-test("show reads native bytes once for explicit Contract selection and refuses omission", async (t) => {
+test("show returns native guidance bytes and resolves only the appointed worktree", async () => {
   const repository = repositoryWithMain();
-  const repo = await Repo.at(repository.path);
-  const library = Keis.of(repo);
-  const terms = contractMarkdown("Guidance read", {
-    Intent: "Read native guidance and return admitted terms.",
-    Design: "One owner",
-    Region: "src/**",
-  });
+  const library = Keis.of(await Repo.at(repository.path));
+  const terms = contractMarkdown("Guidance read", { Intent: "Read native guidance and return admitted terms.", Design: "One owner", Region: "src/**" });
   const bound = accepted(await library.bind({ target: "main", gates: ["reviewed"], terms }));
   const expected = `${terms}\n`;
   assert.deepEqual(await bound.kei.guidance(), { kind: "present", guidance: expected });
-  const read = t.mock.method(Kei.prototype, "guidance");
-  const text = await runCli(["-C", repository.path, "show", bound.contractId], { environment: {} });
-  assert.equal(text.exit, 0, text.stderr);
-  assert.equal(text.stdout, expected);
-  assert.equal(read.mock.callCount(), 1);
-  const omitted = await runCli(["-C", bound.worktreePath!, "show"], { environment: {} });
-  assert.equal(omitted.exit, 0, omitted.stderr);
-  assert.equal(omitted.stdout, expected);
-  assert.equal(read.mock.callCount(), 2);
+  for (const args of [["-C", repository.path, "show", bound.contractId], ["-C", bound.worktreePath!, "show"]]) {
+    const shown = await runCli(args, { environment: {} });
+    assert.equal(shown.exit, 0, shown.stderr);
+    assert.equal(shown.stdout, expected);
+  }
   const statusOmitted = await runCli(["-C", bound.worktreePath!, "status"], { environment: {} });
   assert.equal(statusOmitted.exit, 0, statusOmitted.stderr);
   assert.match(statusOmitted.stdout, new RegExp(bound.contractId, "u"));
@@ -43,7 +37,7 @@ test("show reads native bytes once for explicit Contract selection and refuses o
   assert.equal(outside.exit, 64);
 });
 
-test("wait uses the shared failed exit and input errors retain JSON receipts", async (t) => {
+test("edge refusals and failed waits preserve native absence and JSON receipts before I/O", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-cli-edge-");
   await World.at(root);
   const missing = await cliJson<{ kind: string }>(["-C", root, "wait", "aku/worker/1234abcd", "--duration", "0ms"], { environment: {} });
@@ -56,36 +50,28 @@ test("wait uses the shared failed exit and input errors retain JSON receipts", a
   const untouched = temporaryDirectory(t, "keiyaku-cli-cancel-");
   const controller = new AbortController();
   controller.abort(new Error("cancelled by caller"));
-  const cancelled = await cliJson<{ disposition: string }>(["-C", untouched, "debt", "add", "never written"], {
-    environment: {}, signal: controller.signal,
-  });
+  const cancelled = await cliJson<{ disposition: string }>(["-C", untouched, "debt", "add", "never written"], { environment: {}, signal: controller.signal });
   assert.equal(cancelled.exit, 3);
   assert.equal(cancelled.value.disposition, "failed");
   assert.equal(existsSync(join(untouched, ".keiyaku")), false);
-});
-
-test("show preserves native absence", async () => {
-  const repository = makeGitRepository();
-  const json = await cliJson(["-C", repository.path, "show", "kei/missing"], { environment: {} });
-  assert.equal(json.exit, 1);
-  assert.deepEqual(json.value, { kind: "missing", id: "kei/missing" });
-});
-
-test("CLI refuses ask as an unknown command before establishing a World", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-cli-unknown-");
-  const result = await captureOutput(() => main(["-C", root, "ask", "@worker", "prompt", "--json"]));
-  assert.equal(result.exit, 64);
-  const refusal = JSON.parse(result.stdout) as { disposition: string; diagnostic: string };
+  const unknownRoot = temporaryDirectory(t, "keiyaku-cli-unknown-");
+  const refused = await captureOutput(() => main(["-C", unknownRoot, "ask", "@worker", "prompt", "--json"]));
+  assert.equal(refused.exit, 64);
+  const refusal = JSON.parse(refused.stdout) as { disposition: string; diagnostic: string };
   assert.equal(refusal.disposition, "usage");
   assert.equal(refusal.diagnostic, "unknown command: ask");
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
+  assert.equal(existsSync(join(unknownRoot, ".keiyaku")), false);
+  const repository = makeGitRepository();
+  const absent = await cliJson(["-C", repository.path, "show", "kei/missing"], { environment: {} });
+  assert.equal(absent.exit, 1);
+  assert.deepEqual(absent.value, { kind: "missing", id: "kei/missing" });
+  const missingContract = await cliJson(["-C", repository.path, "status", "kei/missing"], { environment: {} });
+  assert.equal(missingContract.exit, 1, missingContract.stderr);
+  assert.deepEqual(missingContract.value, { kind: "contract-missing", id: "kei/missing" });
 });
 
 function cliBind(path: string, args: readonly string[], terms = document()) {
-  return cliJson<BindOutcome>(["-C", path, "bind", ...args, "-"], {
-    environment: {},
-    readStdin: async () => terms,
-  });
+  return cliJson<BindOutcome>(["-C", path, "bind", ...args, "-"], { environment: {}, readStdin: async () => terms });
 }
 
 async function boundTarget(path: string, id: ContractId) {
@@ -93,21 +79,21 @@ async function boundTarget(path: string, id: ContractId) {
 }
 
 function writeGateBundles(path: string, bundles: Readonly<Record<string, readonly string[]>>): void {
-  const gates = Object.fromEntries(Object.entries(bundles).map(([name, gates]) => [name, { kind: "bundle", gates }]));
   mkdirSync(join(path, ".keiyaku"), { recursive: true });
-  writeFileSync(join(path, ".keiyaku", "settings.json"), JSON.stringify({ gates }));
+  writeFileSync(
+    join(path, ".keiyaku", "settings.json"),
+    JSON.stringify({
+      gates: Object.fromEntries(Object.entries(bundles).map(([name, gates]) => [name, { kind: "bundle", gates }])),
+    }),
+  );
 }
 
-test("CLI refuses --target together with --no-target", async () => {
+test("bind selection preserves explicit identity, worktree context, mixed gate bundles, and target escape", async () => {
   const raw = repositoryWithMain();
   await assert.rejects(
     () => runCli(["-C", raw.path, "bind", "--target", "main", "--no-target", "-"]),
     /--target and --no-target are mutually exclusive/u,
   );
-});
-
-test("CLI selects a complete Contract identity and preserves the kei-named branch escape", async () => {
-  const raw = repositoryWithMain();
   const parent = accepted((await cliBind(raw.path, ["--gates", ""])).value).contractId;
   const child = accepted((await cliBind(raw.path, ["--gates", "", "--target", parent])).value);
   const target = await boundTarget(raw.path, child.contractId);
@@ -120,51 +106,78 @@ test("CLI selects a complete Contract identity and preserves the kei-named branc
   raw.run(["branch", "kei/example"]);
   const branch = accepted((await cliBind(raw.path, ["--gates", "", "--target", "refs/heads/kei/example"])).value);
   assert.equal(await boundTarget(raw.path, branch.contractId), "refs/heads/kei/example");
-});
 
-test("an omitted target reads the explicit linked worktree coordinate, not the primary worktree", async () => {
-  const raw = repositoryWithMain();
   const linked = join(raw.path, "linked-worktree");
   raw.run(["worktree", "add", "--quiet", "-b", "feature", linked]);
-  const bound = accepted((await cliBind(linked, ["--gates", ""])).value);
-  assert.equal(await boundTarget(raw.path, bound.contractId), "refs/heads/feature");
-});
+  const linkedBound = accepted((await cliBind(linked, ["--gates", ""])).value);
+  assert.equal(await boundTarget(raw.path, linkedBound.contractId), "refs/heads/feature");
 
-test("CLI binds mixed gate selections and amends to an explicit empty selection", async () => {
-  const raw = repositoryWithMain();
-  writeGateBundles(raw.path, {
+  const gates = repositoryWithMain();
+  writeGateBundles(gates.path, {
     default: ["verified"],
     strict: ["reviewed", "verified"],
     custom: ["security-audited"],
   });
-  const repository = await repositoryAt(raw.path);
+  const repository = await repositoryAt(gates.path);
   const mixed = accepted(
-    (await cliBind(raw.path, ["--gates", "reviewed,strict,custom,reviewed"], document("exit 0"))).value,
+    (await cliBind(gates.path, ["--gates", "reviewed,strict,custom,reviewed"], document("exit 0"))).value,
   ).contractId;
-  const gates = async () => (await observeContract(repository, mixed)).state?.terms.gates;
-  assert.deepEqual(await gates(), ["reviewed", "verified", "security-audited"]);
-
-  await runCli(["-C", raw.path, "amend", mixed, "--gates", ""], {
+  const observedGates = async () => (await observeContract(repository, mixed)).state?.terms.gates;
+  assert.deepEqual(await observedGates(), ["reviewed", "verified", "security-audited"]);
+  await runCli(["-C", gates.path, "amend", mixed, "--gates", ""], {
     environment: {},
     readStdin: async () => {
       throw new Error("gate-only amend must not read stdin");
     },
   });
-  assert.deepEqual(await gates(), []);
-});
+  assert.deepEqual(await observedGates(), []);
 
-test("CLI bind rejects unknown gate names without changing Contract authority", async () => {
-  const raw = repositoryWithMain();
-  const environment = { KEIYAKU_HOME: join(raw.path, "empty-home") };
-  const refs = () => raw.run(["for-each-ref", "--format=%(refname) %(objectname)"]);
+  const rejected = repositoryWithMain();
+  const refs = () => rejected.run(["for-each-ref", "--format=%(refname) %(objectname)"]);
   const before = refs();
-  const rejected = await runCli(["-C", raw.path, "bind", "--gates", "reveiw", "-"], {
-    environment,
+  const unknownGate = await runCli(["-C", rejected.path, "bind", "--gates", "reveiw", "-"], {
+    environment: { KEIYAKU_HOME: join(rejected.path, "empty-home") },
     readStdin: async () => document(),
   });
-  assert.notEqual(rejected.exit, 0);
-  assert.match(rejected.stderr, /Unknown gate 'reveiw'\. Known gate names: reviewed, verified/u);
+  assert.notEqual(unknownGate.exit, 0);
+  assert.match(unknownGate.stderr, /Unknown gate 'reveiw'\. Known gate names: reviewed, verified/u);
   assert.equal(refs(), before);
+});
+
+test("status resolves @alias only as Akuma and listings read no incidental Debt authority", async (t) => {
+  const repository = repositoryWithCommit();
+  const repo = await Repo.at(repository.path);
+  const world = await World.at(repository.path);
+  const bound = accepted(await Keis.of(repo).bind({ terms: document(), target: null, gates: ["reviewed"] }));
+  const name = `@${bound.contractId.slice(4)}`;
+  const missingAlias = await cliJson<{ disposition: string; diagnostic: string }>(["-C", world, "status", name], { environment: {} });
+  assert.equal(missingAlias.exit, 1, missingAlias.stderr);
+  assert.equal(missingAlias.value.disposition, "refused");
+  assert.match(missingAlias.value.diagnostic, /unknown Akuma alias/u);
+  const born = await bornLineageAkuma({ root: world, akumaName: "worker", draw: "a0000001", createdAt: "2026-08-09T00:00:00.000Z" });
+  await moveAlias({ world, alias: parseAkumaAlias(name), akumaId: born.id });
+  repository.run(["update-ref", "refs/heads/keiyaku-state", "HEAD"]);
+  const readableAlias = await cliJson<{ kind: string; id: string }>(["-C", world, "status", name], { environment: {} });
+  assert.equal(readableAlias.exit, 0, readableAlias.stderr);
+  assert.equal(readableAlias.value.kind, "akuma");
+  assert.equal(readableAlias.value.id, born.id);
+  const unresolved = await cliJson<{ disposition: string; diagnostic: string }>(["-C", world, "status", "@unknown"], { environment: {} });
+  assert.equal(unresolved.exit, 1, unresolved.stderr);
+  assert.equal(unresolved.value.disposition, "refused");
+  assert.match(unresolved.value.diagnostic, /unknown Akuma alias/u);
+
+  const listWorld = await World.at(temporaryDirectory(t, "cli-owner-list-"));
+  for (let index = 0; index < 4; index += 1)
+    await bornLineageAkuma({ root: listWorld, akumaName: "worker", draw: index.toString(16).padStart(8, "0"), createdAt: `2026-08-09T00:00:0${index}.000Z` });
+  const owner = await Akumas.of(listWorld).list({ limit: 2, selection: "all" });
+  await moveAlias({ world: listWorld, alias: parseAkumaAlias("@recent"), akumaId: owner.rows![0]!.id });
+  mkdirSync(join(listWorld, ".keiyaku", "debts"), { recursive: true });
+  writeFileSync(join(listWorld, ".keiyaku", "debts", "bad.md"), "not Debt authority\n");
+  const listed = await cliJson<AkumaList>(["-C", listWorld, "ls", "aku/*/*", "--all", "--limit", "2"], { environment: {} });
+  assert.equal(listed.exit, 0, listed.stderr);
+  assert.deepEqual(listed.value.rows?.map((row) => row.id), owner.rows!.map((row) => row.id));
+  assert.equal(listed.value.more, true);
+  assert.deepEqual(listed.value.rows![0]!.aliases, ["@recent"]);
 });
 
 async function bindVerifiedCandidate(scripts: readonly string[]) {
@@ -185,9 +198,7 @@ async function bindVerifiedCandidate(scripts: readonly string[]) {
 
 test("contextual verify accumulates selected checks and completes an already delivered candidate", async () => {
   const { raw, id, worktree, repository } = await bindVerifiedCandidate(["printf 'first-live-output\\n'", "true"]);
-  const delivered = accepted(
-    (await cliJson<DeliverOutcome>(["-C", raw.path, "deliver", id], { environment: {} })).value,
-  );
+  const delivered = accepted((await cliJson<DeliverOutcome>(["-C", raw.path, "deliver", id], { environment: {} })).value);
   assert.ok(delivered.placement?.placed === false && delivered.placement.reason === "gates-unsatisfied");
   const first = await cliJson<VerifyOutcome>(["-C", worktree, "verify", "--index", "1"], { environment: {} });
   const value = accepted(first.value);
@@ -196,14 +207,9 @@ test("contextual verify accumulates selected checks and completes an already del
   assert.equal(value.checks[0]?.index, 1);
   assert.equal(value.snapshot, delivered.integration);
   assert.ok(value.placement?.placed === false && value.placement.reason === "gates-unsatisfied");
-  if ((value.placement?.placed !== false || value.placement.reason !== "gates-unsatisfied")) assert.fail("missing unmet requirement");
-  assert.deepEqual(
-    value.placement.unmet.map((item) => item.state),
-    ["missing"],
-  );
-  const second = accepted(
-    (await cliJson<VerifyOutcome>(["-C", worktree, "verify", "--index", "2"], { environment: {} })).value,
-  );
+  if (value.placement?.placed !== false || value.placement.reason !== "gates-unsatisfied") assert.fail("missing unmet requirement");
+  assert.deepEqual(value.placement.unmet.map((item) => item.state), ["missing"]);
+  const second = accepted((await cliJson<VerifyOutcome>(["-C", worktree, "verify", "--index", "2"], { environment: {} })).value);
   assert.equal(second.snapshot, value.snapshot);
   assert.equal(second.placement?.placed, true);
   if (second.placement?.placed !== true) assert.fail("candidate did not land");

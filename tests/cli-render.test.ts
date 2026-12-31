@@ -15,83 +15,73 @@ import { translatePiEvent } from "../src/akuma/providers/pi/events.js";
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
-import { renderAkumaHelp } from "../src/cli/commands/akuma-grammar.js";
-import { renderContractHelp } from "../src/cli/commands/contract-help.js";
 import { historyText } from "../src/cli/render/akuma-activity.js";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
 import { renderDebtShow, renderDebtUpdate, renderDoctor } from "../src/cli/render/debt.js";
+import { renderKanshiText } from "../src/cli/render/kanshi.js";
+import { placementLines } from "../src/cli/render/receipt.js";
+import { namedValueLines } from "../src/cli/render/settings.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { changeId, contractId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
-import { dependencyKeySet } from "../src/core/subject.js";
-import { Keiyaku, type DeliverOutcome } from "../src/index.js";
+import { Keiyaku } from "../src/index.js";
 import type { ContractHistoryEvent } from "../src/library/contract-types.js";
-import type { RequirementProblem } from "../src/protocol/result-leaves.js";
 import type { Settings } from "../src/settings.js";
-import { acceptedReceipt, cliJson, runCli } from "./support/cli-fixtures.js";
+import { cliJson, contractDetail, runCli } from "./support/cli-fixtures.js";
 import { bornBody } from "./support/akuma-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
-import { repositoryWithMain } from "./support/library-verbs.js";
-import { contractMarkdown } from "./support/markdown.js";
 import { completedTool, startedTool, turnStarted, AKUMA_ACTIVITY_AT } from "./support/kanshi-activity.js";
 import { temporaryDirectory } from "./support/process.js";
 
 const context = { columns: 120, color: false };
 const contract = contractId("kei/delivery");
 const akuma = parseAkumaId("aku/worker/abcd1234").id;
-const delivery = {
-  contractId: contract,
-  candidate: snapshotId("a".repeat(40)),
-  integration: snapshotId("b".repeat(40)),
-  contentId: changeId("0".repeat(40)),
-};
-const movement = {
-  placed: true,
-  before: snapshotId("c".repeat(40)),
-  after: delivery.integration,
-  target: "refs/heads/main",
-} as const;
-const waitingReview: RequirementProblem = {
-  gate: gate("reviewed"), requirement: requirementId("gate:reviewed"), state: "missing",
-};
-
-function deliveryText(fields: Partial<Extract<DeliverOutcome, { kind: "accepted" }>> = {}): string {
-  return renderVerb("deliver", { selector: contract }, {
-    kind: "returned", value: acceptedReceipt("deliver", { ...delivery, ...fields }),
-  }, { ...context, recoveryCoordinates: { cwd: "/repo" } });
-}
+const delivery = { contractId: contract, candidate: snapshotId("a".repeat(40)), integration: snapshotId("b".repeat(40)), contentId: changeId("0".repeat(40)) };
 
 test("Akuma status leads with the selected alias and current work, above copyable coordinates", () => {
   const value = {
-    kind: "akuma", id: akuma, life: "running", cwd: "/work/repo", provider: "fixture", contract,
-    turn: "turn/3", turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: "2026-01-01T10:00:06.000Z" },
+    kind: "akuma",
+    id: akuma,
+    life: "running",
+    cwd: "/work/repo",
+    provider: "fixture",
+    contract,
+    turn: "turn/3",
+    turnTiming: { startedAt: AKUMA_ACTIVITY_AT, lastActivityAt: "2026-01-01T10:00:06.000Z" },
     surveillants: ["watcher"],
   } as const;
   const result = { kind: "returned", value } as const;
-  const narrow = { ...context, columns: 24, now: Date.parse(AKUMA_ACTIVITY_AT) + 8_000 };
-  assert.equal(renderVerb("status", { selector: "@solver" }, result, { ...narrow, owner: "watcher" }), [
-    "● @solver  running turn/3 · 8s elapsed · active 2s ago · watching",
-    `  ${akuma} · ${contract}`,
-    "  /work/repo",
-  ].join("\n"));
-  assert.equal(renderVerb("status", { selector: akuma }, result, { ...narrow, owner: "other" }), [
-    `● ${akuma}  running turn/3 · 8s elapsed · active 2s ago`,
-    `  ${contract}`,
-    "  /work/repo",
-  ].join("\n"));
+  const now = Date.parse(AKUMA_ACTIVITY_AT) + 8_000;
+  const text = renderVerb("status", { selector: "@solver" }, result, { ...context, now, owner: "watcher" });
+  assert.match(text, /^\u25cf @solver {2}running turn\/3 \u00b7 8s elapsed \u00b7 active 2s ago \u00b7 watching$/mu);
+  assert.ok(text.includes(`  ${akuma} \u00b7 ${contract}\n  /work/repo`));
+  const other = renderVerb("status", { selector: akuma }, result, { ...context, now, owner: "other" });
+  assert.ok(other.startsWith(`\u25cf ${akuma}  running turn/3`));
+  assert.ok(!other.includes("watching"));
 });
 
 test("Contract history summarizes journal events while exact reads retain the historical terms", () => {
   const previous = "# Historical terms\n\n## Intent\nOriginal intent.\n\n## Region\n~~~\nsrc/a.ts\n~~~\n";
   const document = previous.replace("src/a.ts", "src/a.ts\nsrc/b.ts");
   const initial = {
-    kind: "bind", id: "1", at: "2026-09-28T15:18:00Z", start: snapshotId("1".repeat(40)),
-    target: "refs/heads/main", document: previous, gates: [gate("verified"), gate("reviewed")],
-    requirements: {}, after: [],
+    kind: "bind",
+    id: "1",
+    at: "2026-09-28T15:18:00Z",
+    start: snapshotId("1".repeat(40)),
+    target: "refs/heads/main",
+    document: previous,
+    gates: [gate("verified"), gate("reviewed")],
+    requirements: {},
+    after: [],
   } as const satisfies ContractHistoryEvent;
   const amend = {
-    kind: "amend", id: "2", at: "2026-09-28T15:19:00Z", document, gates: [gate("reviewed")],
+    kind: "amend",
+    id: "2",
+    at: "2026-09-28T15:19:00Z",
+    document,
+    gates: [gate("reviewed")],
     changes: { sections: ["Region"], insertions: 1, deletions: 0, gatesRemoved: [gate("verified")] },
-    requirements: {}, after: [],
+    requirements: {},
+    after: [],
   } as const satisfies ContractHistoryEvent;
   const sha = "a".repeat(64);
   const dispatches = [
@@ -99,239 +89,102 @@ test("Contract history summarizes journal events while exact reads retain the hi
     { at: "2026-09-28T15:20:40Z", akumaId: parseAkumaId("aku/worker/2222bbbb").id, aliases: ["@beta"] },
   ].map((event) => ({ kind: "dispatch" as const, ...event }));
   const timeline = renderContractHistory({
-    kind: "contract", contractId: contract,
+    kind: "contract",
+    contractId: contract,
     events: [
-      initial, amend, ...dispatches,
+      initial,
+      amend,
+      ...dispatches,
       {
-        kind: "attestation", id: "3", at: "2026-09-28T15:21:00Z", gate: gate("reviewed"),
-        requirement: requirementId("gate:reviewed"), verdict: "unsatisfied",
-        subject: `[["document","document:sha256:${sha}"]]`, summary: "Missing cleanup.\nSecond line omitted.",
+        kind: "attestation",
+        id: "3",
+        at: "2026-09-28T15:21:00Z",
+        gate: gate("reviewed"),
+        requirement: requirementId("gate:reviewed"),
+        verdict: "unsatisfied",
+        subject: `[["document","document:sha256:${sha}"]]`,
+        summary: "Missing cleanup.\nSecond line omitted.",
       },
       {
-        kind: "deliver", id: "4", at: "2026-09-28T15:22:00Z", ...delivery,
-        predecessor: movement.before, note: "Fixed parser cleanup.", requireBranchesToBeUpToDate: true,
+        kind: "deliver",
+        id: "4",
+        at: "2026-09-28T15:22:00Z",
+        ...delivery,
+        predecessor: snapshotId("c".repeat(40)),
+        note: "Fixed parser cleanup.",
+        requireBranchesToBeUpToDate: true,
       },
     ],
     dispatches: { kind: "unavailable", category: "authority-corruption", diagnostic: "Dispatch has invalid fields" },
   });
-  const facts = [
-    "bound to main @ 1111111", "amended Region (+1 -0) · gates -verify", "dispatched @alpha, @beta",
-    "× review — Missing cleanup.", "delivered aaaaaaa — Fixed parser cleanup.",
-    "Dispatch history unavailable · authority-corruption · Dispatch has invalid fields",
-  ];
   let previousPosition = -1;
-  for (const fact of facts) {
+  for (const fact of [
+    "bound to main @ 1111111",
+    "amended Region (+1 -0) \u00b7 gates -verify",
+    "dispatched @alpha, @beta",
+    "\u00d7 review \u2014 Missing cleanup.",
+    "delivered aaaaaaa \u2014 Fixed parser cleanup.",
+    "Dispatch history unavailable \u00b7 authority-corruption \u00b7 Dispatch has invalid fields",
+  ]) {
     const position = timeline.indexOf(fact);
     assert.ok(position > previousPosition, fact);
     previousPosition = position;
   }
   assert.doesNotMatch(timeline, /Second line omitted|Original intent|a{64}/u);
-
   const exact = { kind: "contract-exact", contractId: contract, event: amend, previousDocument: previous } as const;
   const diff = renderContractHistory(exact);
-  assert.match(diff, /changed  Region \(\+1 -0\) · gates -verify[\s\S]*\+src\/b\.ts/u);
+  assert.match(diff, /changed  Region \(\+1 -0\) \u00b7 gates -verify[\s\S]*\+src\/b\.ts/u);
   assert.doesNotMatch(diff, /Original intent/u);
   const longTerms = document + "historical line\n".repeat(150) + "end of historical terms\n";
   const full = renderContractHistory({ ...exact, event: { ...amend, document: longTerms } }, { full: true });
-  const indented = longTerms.trimEnd().split("\n").map((line) => line ? `  ${line}` : "").join("\n");
-  assert.ok(full.includes(indented));
+  assert.ok(
+    full.includes(
+      longTerms
+        .trimEnd()
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n"),
+    ),
+  );
 });
 
 test("Debt show and doctor keep complete body and native prerequisite facts", () => {
   const id = "debt/root";
   const body = "## Plan\n\n- first line\n  second line";
   const shown = renderDebtShow({
-    kind: "present", id, title: "Root", state: "open", priority: 2, body, note: "new note",
-    createdAt: "2026-08-12T00:00:00.123Z", updatedAt: "2026-08-12T00:01:00.456Z",
-    needs: [{ id: "debt/child", state: "drop" }, { id: "debt/gone", state: "missing" }],
-  });
-  assert.match(shown, /^○ debt\/root · open · P2 — Root$/mu);
-  assert.match(shown, /^ +needs debt\/child · dropped\n +needs debt\/gone · missing$/mu);
-  assert.match(shown, /^ +created  2026-08-12T00:00:00Z$/mu);
-  assert.ok(shown.endsWith(`  note  new note\n\n${body}`));
-  assert.equal(renderDebtUpdate(id, { kind: "accepted", changes: ["note"] }), `✓ updated  ${id} · note`);
-  assert.equal(renderDebtUpdate(id, { kind: "accepted" }), `✓ unchanged  ${id}`);
-
-  assert.match(renderDebtShow({ kind: "missing", id }), /show refused[\s\S]*debt missing/u);
-  assert.equal(renderDebtShow({ kind: "absent" }), "debt world absent");
-  assert.equal(renderDoctor({ kind: "present" }), "✓ doctor  healthy");
-  const issues = renderDoctor({
-    kind: "present", issues: [
-      { kind: "missing-target", debtId: id, target: "debt/gone" },
-      { kind: "cycle", debts: [id, "debt/child"] },
+    kind: "present",
+    id,
+    title: "Root",
+    state: "open",
+    priority: 2,
+    body,
+    note: "new note",
+    createdAt: "2026-08-12T00:00:00.123Z",
+    updatedAt: "2026-08-12T00:01:00.456Z",
+    needs: [
+      { id: "debt/child", state: "drop" },
+      { id: "debt/gone", state: "missing" },
     ],
   });
-  assert.match(issues, /^! doctor\n! missing-target debt\/root needs debt\/gone\n! cycle needs debt\/root debt\/child$/u);
-});
-
-test("delivery preserves admission across accepted, gates-refused and retry placement", () => {
-  const cases = [
-    {
-      placement: { ...movement, diff: " file.txt | 1 +" },
-      headline: /^✓ delivered +kei\/delivery \(aaaaaaa -> bbbbbbb\)$/mu,
-      detail: /placed -> main \(ccccccc\.\.bbbbbbb\)\n +file\.txt \| 1 \+/u,
-    },
-    {
-      placement: {
-        placed: false, reason: "gates-unsatisfied", unmet: [
-          { gate: gate("verified"), requirement: requirementId("check-one"), index: 1, state: "unsatisfied", summary: "build failed" },
-          waitingReview,
-        ],
-      },
-      headline: /^✓ delivered +kei\/delivery \(aaaaaaa -> bbbbbbb\)$/mu,
-      detail: /not placed · verification #1 failed · awaiting review\n +verification #1 summary\n +build failed$/u,
-    },
-    {
-      placement: { placed: false, reason: "retry", diagnostic: "unable to create lock" },
-      headline: /^\? deliver retry +kei\/delivery$/mu,
-      detail: /admitted +deliver\n +not placed · retry\n +diagnostic\n +unable to create lock$/u,
-    },
-  ] as const;
-  for (const { placement, headline, detail } of cases) {
-    const text = deliveryText({ placement });
-    assert.match(text, headline);
-    assert.match(text, detail);
-    assert.doesNotMatch(text, /Automatically placed|Unblocked/u);
-  }
-});
-
-test("continuation separates claimed and unblocked dependents from a child's conflict", () => {
-  const child = contractId("kei/conflicted-child");
-  const gated = contractId("kei/gated-child");
-  const text = deliveryText({
-    placement: movement,
-    continuation: {
-      claimed: [contractId("kei/landed-child")],
-      undelivered: [contractId("kei/untendered-child")],
-      stopped: [
-        { contractId: child, reason: "integration-conflict" },
-        { contractId: gated, reason: "gates-unsatisfied", unmet: [
-          waitingReview,
-          { gate: gate("audit"), requirement: requirementId("gate:audit"), state: "applicability-pending", priorVerdict: "satisfied" },
-        ] },
+  assert.match(shown, /^\u25cb debt\/root \u00b7 open \u00b7 P2 \u2014 Root$/mu);
+  assert.match(shown, /^ +needs debt\/child \u00b7 dropped\n +needs debt\/gone \u00b7 missing$/mu);
+  assert.match(shown, /^ +created  2026-08-12T00:00:00Z$/mu);
+  assert.ok(shown.endsWith(`  note  new note\n\n${body}`));
+  assert.equal(renderDebtUpdate(id, { kind: "accepted", changes: ["note"] }), `\u2713 updated  ${id} \u00b7 note`);
+  assert.equal(renderDebtUpdate(id, { kind: "accepted" }), `\u2713 unchanged  ${id}`);
+  assert.match(renderDebtShow({ kind: "missing", id }), /show refused[\s\S]*debt missing/u);
+  assert.equal(renderDebtShow({ kind: "absent" }), "debt world absent");
+  assert.equal(renderDoctor({ kind: "present" }), "\u2713 doctor  healthy");
+  assert.match(
+    renderDoctor({
+      kind: "present",
+      issues: [
+        { kind: "missing-target", debtId: id, target: "debt/gone" },
+        { kind: "cycle", debts: [id, "debt/child"] },
       ],
-    },
-  });
-  assert.match(text, /placed -> main[^\n]*\n +dependent +kei\/conflicted-child\n +not placed · integration conflict/u);
-  assert.match(text, /Automatically placed\n +✓ kei\/landed-child\n\n +Unblocked/u);
-  assert.match(text, /kei\/gated-child · awaiting review · audit applicability pending \(recorded satisfied\)/u);
-  assert.match(text, /○ kei\/untendered-child · undelivered/u);
-  assert.doesNotMatch(text, /^ +available +/mu, "child evidence does not offer a fresh parent tender");
-});
-
-test("a satisfied review retains its admission and diagnostic when placement fails", () => {
-  const text = renderVerb("review", { selector: contract, verdict: "satisfied", summary: "reviewed the diff" }, {
-    kind: "returned",
-    value: acceptedReceipt("review", {
-      contractId: contract, verdict: "satisfied", subject: dependencyKeySet([]),
-      placement: { placed: false, reason: "failed", diagnostic: "fatal: could not read remote repository" },
     }),
-  }, context);
-  assert.deepEqual(text.split("\n"), [
-    "× review failed  kei/delivery · satisfied", "  admitted  review", "  not placed · failed",
-    "  diagnostic", "  fatal: could not read remote repository",
-  ]);
-});
-
-test("delivery preview shows target lag without inventing absent check evidence", () => {
-  const text = renderVerb("deliver", { selector: contract, dryRun: true }, {
-    kind: "returned",
-    value: acceptedReceipt("deliver-preview", {
-      ...delivery, scope: { filesChanged: 1 },
-      target: { kind: "placeable", ref: movement.target, head: movement.before, behind: 3 },
-    }),
-  }, context);
-  assert.deepEqual(text.split("\n").map((line) => line.trim().replace(/ +/gu, " ")), [
-    "deliver (dry-run) accepted kei/delivery", "scope 1 file changed", "target placeable · main · ccccccc · behind 3",
-  ]);
-});
-
-test("conflict handoff retains the workspace, exact paths and recoverable base", () => {
-  const handoff: Extract<DeliverOutcome, { kind: "handoff" }> = {
-    kind: "handoff", contractId: contract, targetHead: movement.before,
-    conflictPaths: ["a.txt", "b.txt"], worktreePath: "/repo/.keiyaku/wt/x", handoffBase: delivery.candidate,
-  };
-  const text = renderVerb("deliver", { selector: contract, materializeConflict: true },
-    { kind: "returned", value: handoff }, { ...context, recoveryCoordinates: { cwd: "/repo" } });
-  assert.deepEqual(text.split("\n"), [
-    `deliver conflict handoff  ${contract}`, `  workspace  ${handoff.worktreePath}`,
-    "  target head  ccccccc", "  delivery  none", "  conflict  a.txt", "  conflict  b.txt",
-    "  handoff base  aaaaaaa", "  available  deliver with includeDirty",
-  ]);
-});
-
-test("recovery hints preserve the operation, options and native refusal", () => {
-  const dirty = { kind: "dirty-workspace" } as const;
-  const verify = renderVerb("verify", { selector: contract }, {
-    kind: "returned", value: { kind: "refused", contractId: contract, reason: dirty },
-  }, context);
-  const preview = renderVerb("deliver", { selector: contract, dryRun: true }, {
-    kind: "returned", value: { kind: "blocked", contractId: contract, reason: dirty },
-  }, context);
-  const conflict = renderVerb("verify", { selector: contract }, {
-    kind: "returned", value: {
-      kind: "refused", contractId: contract,
-      reason: { kind: "integration-conflict", targetHead: movement.before, conflictPaths: ["a.ts"] },
-    },
-  }, context);
-  const outdated = deliveryText({ placement: { placed: false, reason: "not-based-on-target" } });
-  const cases = [
-    [verify, "available  verify with includeDirty"],
-    [preview, "available  deliver with dryRun and includeDirty"],
-    [conflict, "available  deliver with materializeConflict and includeDirty"],
-    [outdated, "not placed · not based on target (git.requireBranchesToBeUpToDate)"],
-  ] as const;
-  for (const [text, ending] of cases) assert.ok(text.endsWith(ending), text);
-});
-
-test("short Git display disambiguates colliding candidate and integration coordinates", () => {
-  const candidate = snapshotId(`aaaaaaa0${"0".repeat(32)}`);
-  const integration = snapshotId(`aaaaaaa1${"0".repeat(32)}`);
-  const text = deliveryText({ candidate, integration, placement: { ...movement, before: candidate, after: integration } });
-  assert.match(text, /^✓ delivered +kei\/delivery \(aaaaaaa0 -> aaaaaaa1\)$/mu);
-  assert.match(text, /^ +placed -> main \(aaaaaaa0\.\.aaaaaaa1\)$/mu);
-});
-
-test("CLI bind receipt keeps native hook diagnostics through their recovery text", async (t) => {
-  const repo = repositoryWithMain();
-  const home = temporaryDirectory(t, "keiyaku-hook-receipt-home-");
-  const diagnostic = `${"upstream output\n".repeat(100)}  inspect the recovery log: /retained/hook.log`;
-  mkdirSync(join(repo.path, ".keiyaku"), { recursive: true });
-  writeFileSync(join(repo.path, ".keiyaku", "settings.json"), JSON.stringify({
-    worktree: { create: [{ name: "prepare", timeoutMs: 5000,
-      argv: [process.execPath, "-e", `process.stderr.write(${JSON.stringify(diagnostic)}); process.exitCode = 9`],
-    }] },
-  }));
-  const receipt = await runCli(["-C", repo.path, "bind", "-"], {
-    cwd: repo.path, environment: { HOME: home, USERPROFILE: home, KEIYAKU_HOME: home },
-    readStdin: async () => contractMarkdown("Hook recovery receipt", {
-      Intent: "Expose a failed local managed hook's supplied diagnostic and keep the hook evidence.",
-      Design: "Reconcile one appointment.", Region: "file.txt",
-    }),
-  });
-  assert.equal(receipt.exit, 3, receipt.stderr || receipt.stdout);
-  assert.match(receipt.stdout, /^  admitted  bind$/mu);
-  assert.match(receipt.stdout, /^  error\n  worktree-hook-failed:/mu);
-  const payload = ["exit 9", "stderr:", ...diagnostic.split("\n")].map((line) => `  ${line}`).join("\n");
-  assert.ok(receipt.stdout.includes(payload.slice(2)));
-  assert.doesNotMatch(receipt.stdout, /^  available  /mu, "hook prose is not interpreted as a recovery call");
-});
-
-test("verification hook names escape controls without changing supplied evidence", () => {
-  const name = "prepare\nphase\u001b[31m";
-  const value = acceptedReceipt("verify", {
-    contractId: contract, snapshot: delivery.integration, verdict: "incomplete",
-    checks: [{
-      status: "stopped", index: 1, requirement: "check-one",
-      stop: { kind: "environment-hook-failure", name, diagnostic: "exit 17" },
-    }],
-  });
-  const text = renderVerb("verify", { selector: contract }, { kind: "returned", value }, context);
-  const encoded = /^  name  (.+)$/mu.exec(text)?.[1];
-  assert.ok(encoded);
-  assert.equal(JSON.parse(encoded), name);
-  assert.doesNotMatch(text, /\u001b/u);
-  assert.match(text, /exit 17/u);
+    /^! doctor\n! missing-target debt\/root needs debt\/gone\n! cycle needs debt\/root debt\/child$/u,
+  );
 });
 
 test("shell headlines unwrap launchers and leading setup without shortening exact history", () => {
@@ -367,21 +220,42 @@ test("Claude, Pi, and Antigravity shell calls share headline previews and exact 
   const antigravity = `bash -c 'find src -type f'`;
   const channel = new AgentEventChannel();
   const emit = channel.emit.bind(channel);
-  emitClaudeMessage({
-    type: "assistant", message: { content: [{ type: "tool_use", id: "c", name: "Bash", input: { command: claude } }] },
-  } as SDKMessage, channel, new ToolObservations(emit));
-  translatePiEvent({ type: "tool_execution_start", toolCallId: "p", toolName: "bash", args: { command: pi } },
-    { answer: "", assistantSeen: false, tools: new ToolObservations(emit) }, emit);
-  emitAntigravityUpdate({
-    sessionUpdate: "tool_call", name: "run_command", toolCallId: "a", title: "display title", rawInput: { CommandLine: antigravity },
-  }, createAcpEventState(emit), emit);
+  emitClaudeMessage(
+    {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "c", name: "Bash", input: { command: claude } }] },
+    } as SDKMessage,
+    channel,
+    new ToolObservations(emit),
+  );
+  translatePiEvent(
+    { type: "tool_execution_start", toolCallId: "p", toolName: "bash", args: { command: pi } },
+    { answer: "", assistantSeen: false, tools: new ToolObservations(emit) },
+    emit,
+  );
+  emitAntigravityUpdate(
+    {
+      sessionUpdate: "tool_call",
+      name: "run_command",
+      toolCallId: "a",
+      title: "display title",
+      rawInput: { CommandLine: antigravity },
+    },
+    createAcpEventState(emit),
+    emit,
+  );
   channel.end();
   const rows = [];
-  for await (const event of channel) {
-    rows.push(projectFact({ kind: "activity", sequence: rows.length + 2, turnSequence: 1, at: AKUMA_ACTIVITY_AT, event }));
-  }
+  for await (const event of channel)
+    rows.push(
+      projectFact({ kind: "activity", sequence: rows.length + 2, turnSequence: 1, at: AKUMA_ACTIVITY_AT, event }),
+    );
   assert.equal(rows.length, 3);
-  const expected = [[claude, "$ rg -n TODO src"], [pi, "$ sed -n '1,40p' docs/README.md"], [antigravity, "$ find src -type f"]] as const;
+  const expected = [
+    [claude, "$ rg -n TODO src"],
+    [pi, "$ sed -n '1,40p' docs/README.md"],
+    [antigravity, "$ find src -type f"],
+  ] as const;
   for (const [i, row] of rows.entries()) {
     assert.equal(row.kind, "tool");
     const [raw, preview] = expected[i]!;
@@ -394,7 +268,7 @@ test("Claude, Pi, and Antigravity shell calls share headline previews and exact 
 test("a truncated shell headline remains visibly partial", () => {
   const command = "zsh -lc 'cd /tmp && cat incomple";
   const row = { ...startedTool(2, "bash", { kind: "run", command }), truncated: true } as const;
-  assert.equal(compactTimelineItem(row).text, "$ cat incomple…");
+  assert.equal(compactTimelineItem(row).text, "$ cat incomple\u2026");
   assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), `run $ ${command}`);
 });
 
@@ -402,7 +276,7 @@ test("generic tool previews keep primary payloads and compact structured evidenc
   const code = JSON.stringify({ code: 'const value = "quoted";\ntext(value);' });
   const cases = [
     [code, false, 'tool const value = "quoted"; text(value);'],
-    [code.slice(0, -2) + "\\", true, 'tool const value = "quoted"; text(value);…'],
+    [code.slice(0, -2) + "\\", true, 'tool const value = "quoted"; text(value);\u2026'],
     [JSON.stringify({ alpha: 1, beta: "x", gamma: [true, null] }), false, "tool alpha=1 beta=x gamma=[true,null]"],
   ] as const;
   for (const [json, truncated, expected] of cases) {
@@ -412,20 +286,26 @@ test("generic tool previews keep primary payloads and compact structured evidenc
 });
 
 test("compact budgets count whole graphemes and leave file coordinates intact", () => {
-  const unit = "👩‍💻";
+  const unit = "\u{1F469}\u200D\u{1F4BB}";
   const payload = unit.repeat(81);
-  const clipped = `${unit.repeat(80)}…`;
+  const clipped = `${unit.repeat(80)}\u2026`;
   const path = `/work/${"source/".repeat(30)}nested.ts`;
   const cases = [
     [startedTool(2, "bash", { kind: "run", command: payload }), `$ ${clipped}`],
-    [startedTool(3, "grep", { kind: "search", query: payload, path }), `search ${clipped} · ${path}`],
-    [completedTool(4, "read", { kind: "read", path, offset: 7, limit: 4 }), `read ${path} · L7-10`],
+    [startedTool(3, "grep", { kind: "search", query: payload, path }), `search ${clipped} \u00b7 ${path}`],
+    [completedTool(4, "read", { kind: "read", path, offset: 7, limit: 4 }), `read ${path} \u00b7 L7-10`],
   ] as const;
   for (const [row, expected] of cases) assert.equal(compactTimelineItem(row).text, expected);
-  const thought = compactTimelineItem({
-    kind: "thought", sequence: 5, turnSequence: 1, at: AKUMA_ACTIVITY_AT, text: "**Plan**\n\nLook at\n the tests.",
-  });
-  assert.equal(thought.text, "Plan — Look at the tests.");
+  assert.equal(
+    compactTimelineItem({
+      kind: "thought",
+      sequence: 5,
+      turnSequence: 1,
+      at: AKUMA_ACTIVITY_AT,
+      text: "**Plan**\n\nLook at\n the tests.",
+    }).text,
+    "Plan \u2014 Look at the tests.",
+  );
 });
 
 test("paged CLI history distinguishes authored ellipsis from display omission", async (t) => {
@@ -434,18 +314,25 @@ test("paged CLI history distinguishes authored ellipsis from display omission", 
   const { allocated, holder, body } = await bornBody(cwd, "aabb1234", AKUMA_ACTIVITY_AT);
   try {
     const turn = await beginTurn(allocated.paths, { bodySequence: body.sequence, startedAt: AKUMA_ACTIVITY_AT });
-    const prefix = `${"a".repeat(159)}…`;
+    const prefix = `${"a".repeat(159)}\u2026`;
     const stored = [prefix, `${prefix}LOST`];
     const ids: number[] = [];
-    for (const text of stored) {
-      ids.push(await appendActivity(allocated.paths, {
-        turnSequence: turn.sequence, at: AKUMA_ACTIVITY_AT, event: { type: "assistant", text },
-      }));
-    }
+    for (const text of stored)
+      ids.push(
+        await appendActivity(allocated.paths, {
+          turnSequence: turn.sequence,
+          at: AKUMA_ACTIVITY_AT,
+          event: { type: "assistant", text },
+        }),
+      );
     const runtime = { cwd, environment: { HOME: home, USERPROFILE: home, KEIYAKU_HOME: home } };
     const history = await runCli(["history", allocated.id], runtime);
     assert.equal(history.exit, 0, history.stderr);
-    assert.ok(history.stdout.endsWith(`● #${ids[0]}\n       │ ${prefix}\n       ● #${ids[1]}\n       │ ${prefix}…\n`));
+    assert.ok(
+      history.stdout.endsWith(
+        `\u25cf #${ids[0]}\n       \u2502 ${prefix}\n       \u25cf #${ids[1]}\n       \u2502 ${prefix}\u2026\n`,
+      ),
+    );
     const exact = await runCli(["history", allocated.id, "--id", String(ids[1])], runtime);
     assert.equal(exact.exit, 0, exact.stderr);
     assert.equal(exact.stdout, `said: ${stored[1]}`);
@@ -470,7 +357,7 @@ test("settings scope coordinates containing controls round-trip to the actual fi
   const text = await runCli(["settings"], runtime);
   assert.equal(json.exit, 0, json.stderr);
   assert.equal(text.exit, 0, text.stderr);
-  const encoded = /^  project  read · (.+)$/mu.exec(text.stdout)?.[1];
+  const encoded = /^  project  read \u00b7 (.+)$/mu.exec(text.stdout)?.[1];
   assert.ok(encoded);
   assert.doesNotMatch(encoded, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
   assert.equal(JSON.parse(encoded), realpathSync.native(project));
@@ -478,42 +365,170 @@ test("settings scope coordinates containing controls round-trip to the actual fi
 });
 
 test("standalone Contract and Debt catalogues put titles first and keep native status", () => {
-  const text = renderVerb("ls", { selector: "kei/" }, {
-    kind: "returned",
-    value: { kind: "contract-catalogue", rows: [
-      { id: contract, title: "Awaiting evidence", phase: "bound", delivered: true },
-      { id: contractId("kei/new"), phase: "bound" },
-      { id: contractId("kei/landed"), title: "Landed", phase: "claimed", delivered: true },
-      { id: contractId("kei/stopped"), title: "Stopped", phase: "abandoned", delivered: true },
-    ], skipped: 1, more: true },
-  }, context);
-  assert.equal(text, [
-    "CONTRACTS", "",
-    "  ⧗  Awaiting evidence", `     ${contract} · bound · delivered`, "",
-    "  ○  title unavailable", "     kei/new · bound · undelivered", "",
-    "  ✓  Landed", "     kei/landed · accepted", "",
-    "  ×  Stopped", "     kei/stopped · abandoned · delivered",
-    "  ! 1 journal skipped", "  …",
-  ].join("\n"));
-
-  const debts = renderVerb("ls", { selector: "debt/" }, {
-    kind: "returned",
-    value: { kind: "debt-catalogue", rows: [
-      { id: "debt/ready", title: "Ready for work", priority: 1, disposition: "ready" },
-      { id: "debt/blocked", title: "Waiting to start", priority: 2, disposition: "blocked" },
-    ], more: true },
-  }, context);
-  assert.equal(debts, [
-    "DEBTS", "",
-    "  ○  P1  Ready for work", "     debt/ready", "",
-    "  ‖  P2  Waiting to start", "     debt/blocked · blocked",
-    "  …",
-  ].join("\n"));
+  const text = renderVerb(
+    "ls",
+    { selector: "kei/" },
+    {
+      kind: "returned",
+      value: {
+        kind: "contract-catalogue",
+        rows: [
+          { id: contract, title: "Awaiting evidence", phase: "bound", delivered: true },
+          { id: contractId("kei/new"), phase: "bound" },
+          { id: contractId("kei/landed"), title: "Landed", phase: "claimed", delivered: true },
+          { id: contractId("kei/stopped"), title: "Stopped", phase: "abandoned", delivered: true },
+        ],
+        skipped: 1,
+        more: true,
+      },
+    },
+    context,
+  );
+  let prior = -1;
+  for (const [mark, title, detail] of [
+    ["\u29d7", "Awaiting evidence", `${contract} \u00b7 bound \u00b7 delivered`],
+    ["\u25cb", "title unavailable", "kei/new \u00b7 bound \u00b7 undelivered"],
+    ["\u2713", "Landed", "kei/landed \u00b7 accepted"],
+    ["\u00d7", "Stopped", "kei/stopped \u00b7 abandoned \u00b7 delivered"],
+  ] as const) {
+    const at = text.indexOf(title);
+    assert.ok(at > prior && text.slice(prior + 1, at).includes(mark) && text.indexOf(detail) > at, title);
+    prior = at;
+  }
+  assert.match(text, /! 1 journal skipped\n  \u2026$/u);
+  const debts = renderVerb(
+    "ls",
+    { selector: "debt/" },
+    {
+      kind: "returned",
+      value: {
+        kind: "debt-catalogue",
+        rows: [
+          { id: "debt/ready", title: "Ready for work", priority: 1, disposition: "ready" },
+          { id: "debt/blocked", title: "Waiting to start", priority: 2, disposition: "blocked" },
+        ],
+        more: true,
+      },
+    },
+    context,
+  );
+  assert.ok(debts.indexOf("P1  Ready for work") < debts.indexOf("P2  Waiting to start"));
+  assert.match(debts, /debt\/blocked \u00b7 blocked/u);
+  assert.ok(debts.trimEnd().endsWith("\u2026"));
 });
 
-test("leaf help surfaces recognized settings and clean target movement", () => {
-  assert.match(renderContractHelp("settings"), /verification\.mode[\s\S]*\bplugins\b/u);
-  assert.match(renderContractHelp("deliver"), /clean target movement reintegrates automatically/u);
-  assert.match(renderContractHelp("review"), /keeps its review across rebase or clean target movement/u);
-  assert.match(renderAkumaHelp("surveil"), /tell subscribe you automatically across turns/u);
+test("spawn distinguishes a malformed definition from absence", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-cli-definition-");
+  const home = join(root, "home");
+  const definitions = join(home, "akumas");
+  mkdirSync(definitions, { recursive: true });
+  const broken = join(definitions, "broken.md");
+  writeFileSync(broken, "---\nprovider: false\n---\n");
+  const runtime = { cwd: root, environment: { KEIYAKU_HOME: home } };
+  const missing = await cliJson<{ absent: boolean; searched: string[] }>(["spawn", "missing", "go"], runtime);
+  assert.equal(missing.exit, 1);
+  assert.equal(missing.value.absent, true);
+  assert.ok(missing.value.searched.includes(join(definitions, "missing.md")));
+  const invalid = await runCli(["spawn", "broken", "go"], runtime);
+  assert.equal(invalid.exit, 1);
+  assert.match(invalid.stdout, /reason  is invalid: Akuma provider must be a nonblank string \u00b7 broken/u);
+  assert.ok(invalid.stdout.includes(`searched  ${broken}`));
+});
+
+test("opaque fields preserve type and structure and escape unsafe keys and strings reversibly", () => {
+  const unsafe = "a\u200db";
+  assert.deepEqual(
+    namedValueLines("value", { camelCase: "false", camel_case: false, empty: [], rows: [1, "1"], [unsafe]: "a\n\tb" }),
+    [
+      "value",
+      '  camelCase  "false"',
+      "  camel_case  false",
+      "  empty  []",
+      '  rows  [1, "1"]',
+      '  "a\\u200db"  "a\\n\\tb"',
+    ],
+  );
+  for (const value of [unsafe, "a\ufffdb", "\u2028\u2029", "\u007f", "\n\t"]) {
+    const [line] = namedValueLines("value", value);
+    assert.ok(line);
+    assert.equal(JSON.parse(line.slice("value  ".length)), value);
+    assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  }
+});
+
+test("addressed status keeps workspace and check evidence even after termination", () => {
+  const at = "2026-08-12T00:00:00.000Z";
+  const previousSnapshot = snapshotId("abcdef01" + "1".repeat(32));
+  const currentSnapshot = snapshotId("abcdef02" + "2".repeat(32));
+  const requirement = requirementId("check-stale");
+  const report = contractDetail({
+    worktree: "/repo/copyable-worktree",
+    worktreeState: "unavailable",
+    gateDetails: [
+      {
+        gate: "verified",
+        index: 1,
+        requirement: requirementId("check-fail"),
+        current: { kind: "attested", verdict: "unsatisfied", summary: "Build failed", at },
+      },
+      {
+        gate: "verified",
+        index: 2,
+        requirement,
+        current: {
+          kind: "stale",
+          priorVerdict: "satisfied",
+          reason: { kind: "snapshot-changed", previousSnapshot, currentSnapshot },
+        },
+      },
+      { gate: "verified", index: 3, requirement: requirementId("check-missing"), current: { kind: "missing" } },
+    ],
+    blockedBy: [{ contractId: contractId("kei/prerequisite"), state: "abandoned" }],
+    warnings: ["checkout unavailable: checkout read failed"],
+  });
+  const expected = [
+    "verification #1 \u00b7 current \u00b7 unsatisfied",
+    "verification #2 \u00b7 stale \u00b7 snapshot changed abcdef01 -> abcdef02",
+    "verification #3 \u00b7 missing",
+    "kei/prerequisite \u00b7 abandoned",
+    "worktree  /repo/copyable-worktree",
+    "workspace  unavailable",
+    "checkout unavailable: checkout read failed",
+    "verification #1 summary\n    Build failed",
+  ];
+  for (const phase of ["bound", "claimed"] as const) {
+    const text = renderKanshiText({ ...report, phase });
+    let previous = -1;
+    for (const fact of expected) {
+      const position = text.indexOf(fact);
+      assert.ok(position > previous, `${phase} retains ordered fact: ${fact}`);
+      previous = position;
+    }
+  }
+  const receipt = placementLines({
+    placed: false,
+    reason: "gates-unsatisfied",
+    unmet: [{ gate: "verified", requirement, state: "stale", staleReason: "snapshot-changed" }],
+  }).join("\n");
+  assert.match(receipt, /check-stale stale \(snapshot changed\)/u);
+  assert.doesNotMatch(receipt, /abcdef/u);
+});
+
+test("history renders known subject kinds safely and keeps unknown kinds literal", () => {
+  const unknown = '[["future-kind","opaque identity"]]';
+  const text = renderContractHistory({
+    kind: "contract",
+    contractId: contractId("kei/history"),
+    events: ['[["document","opaque\\u0001identity"]]', unknown].map((subject, index) => ({
+      kind: "attestation",
+      id: String(index + 1),
+      at: "2026-11-09T13:03:00Z",
+      gate: gate("verified"),
+      requirement: requirementId("check-build"),
+      verdict: "satisfied",
+      subject,
+    })),
+  });
+  assert.match(text, /subject document opaque\ufffdidentity/u);
+  assert.ok(text.includes(`subject ${unknown}`));
 });

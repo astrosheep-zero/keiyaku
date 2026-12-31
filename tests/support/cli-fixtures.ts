@@ -11,15 +11,8 @@ import type {
 } from "../../src/library/contract-outcomes.js";
 import { parseArgv } from "../../src/cli/parse.js";
 import { runCliCommand, type CliRuntimeInput } from "../../src/cli/runtime.js";
-import type { ContractCatalogue, ContractSummary } from "../../src/protocol/read/status.js";
-import type { ContractKanshiDetail, KanshiContractReport, KanshiReport } from "../../src/kanshi/index.js";
-
-/** One parsed executable invocation; a help-only argv never reaches a product operation. */
-export function executable(argv: readonly string[]) {
-  const parsed = parseArgv(argv);
-  if (!("command" in parsed)) throw new Error("expected command invocation");
-  return parsed;
-}
+import type { ContractSummary } from "../../src/protocol/read/status.js";
+import type { ContractKanshiDetail, KanshiReport } from "../../src/kanshi/index.js";
 
 /** Run one full in-process CLI invocation and capture its process classification and streams. */
 export async function runCli(
@@ -135,14 +128,6 @@ export function contractDetail(overrides: Partial<ContractKanshiDetail> = {}): C
   };
 }
 
-/** One exact selected Contract report over an owner detail. */
-export function contractReport(
-  detail: ContractKanshiDetail,
-  overrides: Partial<ContractKanshiDetail> = {},
-): KanshiContractReport {
-  return { ...detail, ...overrides };
-}
-
 /** One Kanshi report skeleton with only the named section present. */
 export function kanshiReport(
   contracts: KanshiReport["contracts"],
@@ -154,18 +139,6 @@ export function kanshiReport(
     contracts,
     debts: { kind: "absent" },
     akumas: { kind: "absent" },
-    ...overrides,
-  };
-}
-
-/** One Contract catalogue over fresh summaries; scenario deltas remain explicit overrides. */
-export function contractCatalog(
-  rows: readonly ContractSummary[],
-  overrides: Partial<Omit<ContractCatalogue, "rows">> = {},
-): ContractCatalogue {
-  return {
-    kind: "contract-catalogue",
-    ...(rows.length === 0 ? {} : { rows }),
     ...overrides,
   };
 }

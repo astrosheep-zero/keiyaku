@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -11,6 +11,7 @@ import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Keis, Repo, World } from "../src/index.js";
 import { bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
+import { temporaryDirectory } from "./support/process.js";
 
 type TestEnvironmentModule = {
   isolatedTestEnvironment(inherited: NodeJS.ProcessEnv, home: string): Record<string, string>;
@@ -20,26 +21,30 @@ const { isolatedTestEnvironment } = (await import(
   pathToFileURL(resolve("scripts/test-environment.mjs")).href
 )) as TestEnvironmentModule;
 
+const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+const bin = resolve(manifest.bin["keiyaku-mcp"]);
+const clientFor = () => new Client({ name: "stdio-test", version: "1" });
+
+async function connect(t: TestContext, cwd: string, env: Record<string, string>, client = clientFor()) {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [bin], cwd, env, stderr: "pipe" });
+  t.after(() => client.close());
+  await client.connect(transport);
+  return { client, transport };
+}
+
 function snapshotFiles(root: string): Map<string, Buffer> {
-  const snapshot = new Map<string, Buffer>();
-  const visit = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile()) snapshot.set(relative(root, path), readFileSync(path));
-    }
-  };
-  visit(root);
-  return snapshot;
+  return new Map(readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const path = join(entry.parentPath, entry.name);
+      return [relative(root, path), readFileSync(path)];
+    }));
 }
 
 test("packaged stdio server launches from its documented standalone configuration", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "kei-mcp-stdio-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+  const root = temporaryDirectory(t, "kei-mcp-stdio-");
   assert.equal(manifest.bin["keiyaku-mcp"], "build/src/mcp/index.js");
   assert.ok(manifest.dependencies["@modelcontextprotocol/sdk"]);
-  const bin = resolve(manifest.bin["keiyaku-mcp"]);
   const environment = isolatedTestEnvironment(process.env, root);
   const help = execFileSync(process.execPath, [bin, "--help"], { cwd: root, encoding: "utf8", env: environment });
   const config = JSON.parse(help.slice(help.indexOf("{\n"), help.indexOf("\n\nExposure")));
@@ -58,46 +63,32 @@ test("packaged stdio server launches from its documented standalone configuratio
     env: environment,
     stderr: "pipe",
   });
-  const client = new Client({ name: "test", version: "1" });
+  const client = clientFor();
+  t.after(() => client.close());
   await client.connect(transport);
-  t.after(async () => {
-    await client.close();
-  });
   const status = await client.callTool({ name: "status", arguments: {} });
   assert.equal(status.isError, true);
   assert.equal(status.structuredContent, undefined);
   await client.close();
   const processOnEof = spawn(process.execPath, [bin], { cwd: root, stdio: ["pipe", "pipe", "pipe"], env: environment });
   let stdout = "";
-  processOnEof.stdout.setEncoding("utf8");
-  processOnEof.stdout.on("data", (chunk: string) => {
-    stdout += chunk;
-  });
-  const exit = new Promise<number | null>((resolveExit, reject) => {
-    processOnEof.once("error", reject);
-    processOnEof.once("exit", resolveExit);
-  });
+  processOnEof.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+  const closed = once(processOnEof, "close");
   processOnEof.stdin.end();
-  assert.equal(await exit, 0);
+  assert.deepEqual(await closed, [0, null]);
   assert.equal(stdout, "");
 });
 
 test("Antigravity plugin scopes each stdio request to its own native conversation", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "kei-agy-stdio-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryDirectory(t, "kei-agy-stdio-");
   const config = JSON.parse(readFileSync("build/plugins/antigravity/mcp_config.json", "utf8")).mcpServers.tools;
+  assert.equal(config.command, "keiyaku-mcp");
   assert.equal(config.timeoutSeconds, -1);
-  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
   const work = mkdirSync(join(root, "work tree"), { recursive: true })!;
   const roots = [{ uri: pathToFileURL(work).href }];
   const client = new Client({ name: "test", version: "1" }, { capabilities: { roots: {} } });
   client.setRequestHandler(ListRootsRequestSchema, () => ({ roots }));
-  const transport = new StdioClientTransport({
-    command: process.execPath, args: [resolve(manifest.bin[config.command])], cwd: root, stderr: "pipe",
-    env: { ...isolatedTestEnvironment(process.env, root), CODEX_THREAD_ID: "stale", ...config.env },
-  });
-  await client.connect(transport);
-  t.after(() => client.close());
+  await connect(t, root, { ...isolatedTestEnvironment(process.env, root), CODEX_THREAD_ID: "stale", ...config.env }, client);
   const meta = (id: string) => ({ "antigravity.google/conversation_id": id });
   const ids = ["8626cb66-f010-4d82-90b9-50e40452f8fd", "3976dc68-aacc-474c-b331-44a4fa818ab0"] as const;
   const child = await bornLineageAkuma({
@@ -123,8 +114,7 @@ test("Antigravity plugin scopes each stdio request to its own native conversatio
 });
 
 test("packaged stdio fixture cannot reach the launching caller's actor World", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "kei-mcp-isolation-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = temporaryDirectory(t, "kei-mcp-isolation-");
   const poisonedWorld = await World.at(mkdirSync(join(root, "poisoned"), { recursive: true })!);
   const world = await World.at(mkdirSync(join(root, "fixture-world"), { recursive: true })!);
   const createdAt = "2026-08-08T00:00:00.000Z";
@@ -164,17 +154,9 @@ export default {
   const environment = { ...baseEnv, PATH: [squareBin, baseEnv.PATH].filter(Boolean).join(delimiter) };
 
   for (const explicit of [false, true]) {
-    const client = new Client({ name: "test", version: "1" });
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve("build/src/mcp/index.js")],
-      cwd: world,
-      env: explicit ? {
-        ...environment, KEIYAKU_ACTOR_ID: fixture.id, KEIYAKU_ACTOR_WORLD: world, PI_SESSION_ID: "fixture-session",
-      } : environment,
-      stderr: "pipe",
-    });
-    await client.connect(transport);
+    const { client } = await connect(t, world, explicit ? {
+      ...environment, KEIYAKU_ACTOR_ID: fixture.id, KEIYAKU_ACTOR_WORLD: world, PI_SESSION_ID: "fixture-session",
+    } : environment);
     try {
       const result = await client.callTool({ name: "whoami", arguments: {} });
       assert.equal(result.isError, false, JSON.stringify(result));
@@ -199,28 +181,16 @@ export default {
 
 test("SIGTERM retires a pending stdio wait without changing its Contract", async (t) => {
   if (process.platform === "win32") return;
-  const repository = repositoryWithMain();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  const repo = await Repo.at(repository.path);
-  const bound = accepted(
-    await Keis.of(repo).bind({ terms: document(), target: null, gates: ["reviewed"] }),
-  );
-  const before = present(await bound.kei.state());
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve("build/src/mcp/index.js")],
-    cwd: repository.path,
-    env: isolatedTestEnvironment(process.env, repository.path),
-    stderr: "pipe",
-  });
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(transport);
+  const { path } = repositoryWithMain();
+  const { kei } = accepted(await Keis.of(await Repo.at(path)).bind({ terms: document(), gates: ["reviewed"] }));
+  const before = present(await kei.state());
+  const { client, transport } = await connect(t, path, isolatedTestEnvironment(process.env, path));
   const wait = client.callTool({ name: "wait", arguments: { selectors: [before.id] } });
+  const rejected = assert.rejects(wait);
   await new Promise((resolveDelay) => setTimeout(resolveDelay, 200));
-  assert.ok(transport.pid);
-  process.kill(transport.pid, "SIGTERM");
-  const settlement = await wait.then(value => ({ value }), error => ({ error }));
-  assert.ok("error" in settlement, JSON.stringify(settlement));
-  await client.close();
-  assert.deepEqual(present(await bound.kei.state()), before);
+  const pid = transport.pid;
+  assert.ok(pid && process.kill(pid, "SIGTERM"));
+  await rejected;
+  assert.equal(transport.pid, null);
+  assert.deepEqual(present(await kei.state()), before);
 });

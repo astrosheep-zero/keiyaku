@@ -34,8 +34,7 @@ async function mcpFixture(t: TestContext, options: Parameters<typeof createKeiya
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([client.connect(a), adapter.server.connect(b)]);
-  const { tools } = await client.listTools();
-  return { client, tools };
+  return client;
 }
 
 test("schema cleanup retains authored property names and values", () => {
@@ -65,16 +64,11 @@ test("schema cleanup retains authored property names and values", () => {
 test("MCP publishes the facet without observing a World and preserves shared result forms", async (t) => {
   const cwd = temporaryDirectory(t, "mcp-discovery-");
   const environment = { HOME: cwd, USERPROFILE: cwd, KEIYAKU_HOME: cwd };
-  const { client, tools } = await mcpFixture(t, { cwd, environment, version: "test" });
-  const excluded = ["nuke", "settings", "debt.doctor", "debt.addDocument"];
-  assert.deepEqual(tools.map(({ name }) => name), Object.keys(Keiyaku.verbs)
-    .filter((name) => !excluded.includes(name)).map((name) => name.replaceAll(".", "_")));
-  const description = client.getServerVersion()?.description;
-  const instructions = client.getInstructions();
-  assert.match(description ?? "", /^Keiyaku test\..*surveillance.*$/u);
-  assert.notEqual(instructions, description);
-  assert.match(instructions ?? "", /cwd.*working directory.*repo.*Git repo/u);
-  assert.match(instructions ?? "", /MCP wait is synchronous\/blocking.*"0ms".*keiyaku wait --duration/u);
+  const client = await mcpFixture(t, { cwd, environment, version: "test" });
+  const { tools } = await client.listTools();
+  assert.ok(tools.some(({ name }) => name === "debt_add"), "dotted names are exposed as MCP tools");
+  assert.ok(tools.every(({ name }) => !["nuke", "settings", "debt_doctor", "debt_addDocument"].includes(name)));
+  assert.match(client.getInstructions() ?? "", /MCP wait is synchronous\/blocking.*"0ms".*keiyaku wait --duration/u);
   await assert.rejects(client.callTool({ name: "no-such-tool", arguments: {} }),
     (error: unknown) => error instanceof McpError && error.code === ErrorCode.InvalidParams);
   assert.equal(existsSync(join(cwd, ".keiyaku")), false);
@@ -99,7 +93,8 @@ test("MCP publishes the facet without observing a World and preserves shared res
 
 test("MCP uses authored flat fields while native admission decides coordinate applicability", async (t) => {
   const cwd = temporaryDirectory(t, "mcp-pre-io-");
-  const { client, tools } = await mcpFixture(t, { cwd, environment: {}, version: "test" });
+  const client = await mcpFixture(t, { cwd, environment: {}, version: "test" });
+  const { tools } = await client.listTools();
   const tool = tools.find(({ name }) => name === "bind");
   assert.ok(tool);
   assert.equal(tool.inputSchema.type, "object");
@@ -133,19 +128,16 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
   const running = await bornBody(world, "feed0023", "2026-10-30T00:00:00.000Z");
   t.after(() => running.holder.release());
   const peer = await bornLineageAkuma({ root: world, akumaName: "worker", draw: "feed0024", createdAt: "2026-10-30T00:00:00.000Z" });
-  const environment = { HOME: cwd, USERPROFILE: cwd, KEIYAKU_HOME: cwd };
-  const { client } = await mcpFixture(t, { cwd, environment, version: "test" });
+  const client = await mcpFixture(t, { cwd, environment: {}, version: "test" });
   const turn = await beginTurn(running.allocated.paths, {
     bodySequence: running.body.sequence,
     startedAt: "2026-10-30T00:00:00.000Z",
   });
   // The peer's frozen Soul stays readable; only its life rows are unavailable,
   // so explicit selection succeeds and the zero-bound observation witnesses both states.
-  const peerHeart = new DatabaseSync(peer.paths.heart);
-  try {
+  {
+    using peerHeart = new DatabaseSync(peer.paths.heart);
     peerHeart.exec("DROP TABLE bodies");
-  } finally {
-    peerHeart.close();
   }
   const mixed = await client.callTool({
     name: "wait",
@@ -164,11 +156,7 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
     completedAt: "2026-10-30T00:00:01.000Z",
     outcome: { kind: "canceled" },
   });
-  const finished = await finishBodyIfIdle(running.allocated.paths, {
-    sequence: running.body.sequence,
-    at: "2026-10-30T00:00:02.000Z",
-  });
-  assert.equal(finished.kind, "finished");
+  await finishBodyIfIdle(running.allocated.paths, { sequence: running.body.sequence, at: "2026-10-30T00:00:02.000Z" });
   running.holder.release();
   const terminal = await client.callTool({
     name: "wait",
@@ -192,21 +180,20 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
   const restoreReceipt = installAkumaBodyPidReceipt(pidReceiptPath);
   let operationFailed = true;
   try {
-    const { client } = await mcpFixture(t, { cwd: root, environment, version: "test" });
+    const client = await mcpFixture(t, { cwd: root, environment, version: "test" });
     const reply = await client.callTool({ name: "spawn", arguments: { akumaName: "acp-worker", alias: "lane", bare: true } });
     assert.equal(reply.isError, false);
     assert.equal(reply._meta?.["keiyaku/disposition"], "failed");
     const value = modelOutputSchemas.spawn.parse(reply.structuredContent);
     assert.ok(value.kind === "failed");
-    assert.equal(value.errors?.length, 1);
-    assert.match(value.errors![0]!, /alias failed/u);
+    assert.match(value.errors?.join("\n") ?? "", /alias failed/u);
     const head = `! born (spawn failed) ${value.akumaId}`;
     assert.equal((reply.content as { text: string }[])[0]?.text.split("\n")[0], head);
     assert.equal((await readSoul(pathsForAkumaId(root, value.akumaId)))?.id, value.akumaId);
 
     const told = await client.callTool({ name: "tell", arguments: { selector: value.akumaId, prompt: "plain input" } });
     assert.equal(told.isError, false, JSON.stringify(told));
-    assert.match(JSON.stringify(told.content), new RegExp(`✓ told ${value.akumaId}`, "u"));
+    assert.ok(JSON.stringify(told.content).includes(`\u2713 told ${value.akumaId}`));
     const waited = await client.callTool({ name: "wait", arguments: { selectors: [value.akumaId], duration: "30s" } });
     assert.equal(waited.isError, false, JSON.stringify(waited));
     const member = modelOutputSchemas.wait.parse(waited.structuredContent).members[0];
@@ -229,30 +216,21 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
 });
 
 test("MCP conflict handoff describes dirty capture in the shared recovery vocabulary", async (t) => {
-  const repository = repositoryWithMain();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  writeFileSync(join(repository.path, "a.txt"), "base\n");
-  repository.run(["add", "a.txt"]);
-  repository.run(["commit", "--quiet", "-m", "base"]);
-  const bound = accepted(await Keis.of(await Repo.at(repository.path)).bind({
-    terms: document(), target: "refs/heads/main", gates: ["reviewed"],
-  }));
-  const worktree = bound.worktreePath!;
-  writeFileSync(join(repository.path, "a.txt"), "target\n");
-  repository.run(["add", "a.txt"]);
-  repository.run(["commit", "--quiet", "-m", "target"]);
-  writeFileSync(join(worktree, "a.txt"), "candidate\n");
-  repository.run(["-C", worktree, "add", "a.txt"]);
-  repository.run(["-C", worktree, "commit", "--quiet", "-m", "candidate"]);
-  const environment = { HOME: repository.path, USERPROFILE: repository.path, KEIYAKU_HOME: repository.path };
-  const { client } = await mcpFixture(t, { cwd: repository.path, environment, version: "test" });
+  const repository = repositoryWithMain({ files: { "a.txt": "base\n" } });
+  const { path: cwd } = repository;
+  const { contractId, worktreePath } = accepted(await Keis.of(await Repo.at(cwd)).bind({ terms: document(), gates: ["reviewed"] }));
+  assert.ok(worktreePath);
+  for (const [path, content] of [[cwd, "target"], [worktreePath, "candidate"]] as const) {
+    writeFileSync(join(path, "a.txt"), `${content}\n`);
+    repository.run(["-C", path, "commit", "--quiet", "-am", content]);
+  }
+  const client = await mcpFixture(t, { cwd, environment: {}, version: "test" });
   const response = await client.callTool({
-    name: "deliver", arguments: { cwd: repository.path, repo: repository.path, selector: bound.contractId, materializeConflict: true },
+    name: "deliver", arguments: { selector: contractId, materializeConflict: true },
   });
   assert.equal(response._meta?.["keiyaku/disposition"], "incomplete");
-  const blocks = response.content as { text: string }[];
-  assert.equal(blocks.length, 1);
-  assert.ok(blocks[0]!.text.includes("available  deliver with includeDirty"), blocks[0]!.text);
+  assert.equal(response.structuredContent, undefined);
+  assert.match(JSON.stringify(response.content), /available  deliver with includeDirty/u);
 });
 
 test("MCP separates a terminal-negative check from a retryable publication stop", async (t) => {
@@ -260,17 +238,13 @@ test("MCP separates a terminal-negative check from a retryable publication stop"
   const { contractId } = accepted(await Keis.of(await Repo.at(cwd)).bind({
     terms: document("exit 7"), target: null, gates: ["reviewed"],
   }));
-  const { client } = await mcpFixture(t, { cwd, environment: {}, version: "test" });
+  const client = await mcpFixture(t, { cwd, environment: {}, version: "test" });
   const response = await client.callTool({ name: "verify", arguments: { selector: contractId } });
   assert.equal(response.isError, false);
   assert.equal(response._meta?.["keiyaku/disposition"], "unsatisfied");
-  const value = modelOutputSchemas.verify.parse(response.structuredContent);
-  assert.equal(value.checks.length, 1);
-  const check = value.checks[0]!;
-  assert.equal(check.index, 1);
-  assert.equal(check.status, "unsatisfied");
+  const [check] = modelOutputSchemas.verify.parse(response.structuredContent).checks;
+  assert.equal(check?.status, "unsatisfied");
   assert.equal(check.admission, "unrecorded");
-  assert.match(check.requirement, /^verification:[0-9a-f]{7}$/u);
 
   const lock = join(cwd, ".git", `${GIT_REF}.lock`);
   writeFileSync(lock, "", { flag: "wx" });

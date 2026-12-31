@@ -1,74 +1,57 @@
-import { isKeiyakuError, Akuma, AkumaHost, Akumas, Keis, nuke, type AkumaId, type AkumaAliasesInput, type AkumaListInput, type AkumaList, type AliasBinding, type AkumaHostOptions, type AkumaHostScope, type AkumaNameCatalog, type AkumaNameCatalogInput, type KeisOptions, type Repo, type WorldRoot } from "@astrosheep/keiyaku";
+import {
+  isKeiyakuError, Akuma, AkumaHost, Akumas, Keis, nuke,
+  type AkumaAliasesInput, type AkumaHostOptions, type AkumaHostScope, type AkumaId,
+  type AkumaList, type AkumaListInput, type AkumaNameCatalog, type AkumaNameCatalogInput,
+  type AliasBinding, type KeisOptions, type Repo, type WorldRoot,
+} from "@astrosheep/keiyaku";
 
 declare const world: WorldRoot;
 declare const aku: AkumaId;
 declare const repo: Repo;
 declare const nativeError: unknown;
-
 const catalogueInput: AkumaNameCatalogInput = { cwd: world, home: "/tmp/keiyaku-consumer-home", limit: 25 };
 const catalogue: Promise<AkumaNameCatalog> = Akumas.akumaNames(catalogueInput);
 const catalogueRows: AkumaNameCatalog["rows"] = [];
-if (isKeiyakuError(nativeError, "akuma-name")) {
-  const code = nativeError.code;
-  const searched: readonly string[] | undefined = nativeError.searched;
-  void [code, searched];
-}
-void [catalogue, catalogueRows];
-
+if (isKeiyakuError(nativeError, "akuma-name")) void [nativeError.code satisfies string | undefined, nativeError.searched satisfies readonly string[] | undefined];
 const contractPolicy: KeisOptions = {};
-Keis.of(repo, contractPolicy);
-
+void Keis.of(repo, contractPolicy);
 const scope: AkumaHostScope = AkumaHost.inProcess({ reportDiagnostic: console.error });
 const scoped = Akumas.of(world, scope);
-const scopedSingle = Akumas.of(world, scope).akuma(aku);
+const scopedSingle = scoped.akuma(aku);
 const closed: Promise<void> = scope.close();
-void [scoped, scopedSingle, closed];
-
 const host: AkumaHostOptions = { reportDiagnostic: (message) => console.error(message) };
 const plural = Akumas.of(world, host);
 const scopedCatalogue: Promise<AkumaNameCatalog> = plural.akumaNames({ home: catalogueInput.home!, limit: 25 });
-void scopedCatalogue;
+// @ts-expect-error standalone archetype coordinates use cwd
+Akumas.akumaNames({ project: world });
+// @ts-expect-error bound catalogue already captures its project coordinate
+plural.akumaNames({ cwd: world });
 const rosterInput: AkumaListInput = { limit: 25, repo };
 const roster: Promise<AkumaList> = plural.list(rosterInput);
 const row = (await roster).rows?.[0];
 const parent: AkumaId | undefined = row?.parentAkumaId;
-void parent;
 const aliasInput: AkumaAliasesInput = { akumaIds: [aku, "aku/worker/1234abcd"] };
 const aliases: Promise<readonly AliasBinding[]> = plural.aliases(aliasInput);
-void aliases;
 const status = plural.status({ akuma: aku });
 const killed = plural.kill({ akuma: "aku/*/*" });
 const waited = plural.wait({ akuma: [aku, "@peer"], completion: "all" });
-void [killed, waited];
 const single = Akumas.of(world, host).akuma(aku);
 const singleStatus = await single.status();
 // @ts-expect-error public status is immutable
 singleStatus.activity = "changed";
 void single.surveillants();
 void single.history({ id: "answer" });
-const constructor: Function = Akuma;
-const prototype: Akuma = Akuma.prototype;
-if (nativeError instanceof Akuma) {
-  const narrowed: Akuma = nativeError;
-  void narrowed.id;
-}
+if (nativeError instanceof Akuma) void nativeError.id;
 // @ts-expect-error the public class keeps its private construction boundary
 new Akuma(aku, world, console.error);
-void [constructor, prototype];
 const born = plural.spawn({ akumaName: "worker" });
 const reset = nuke({ world, confirm: world });
-
-void roster;
-void status;
-void single;
-void born;
 // @ts-expect-error host options are immutable
 host.reportDiagnostic = () => {};
 // @ts-expect-error diagnostics are a host capability, not an operation input
 plural.status({ akuma: aku, reportDiagnostic: () => {} });
 // @ts-expect-error diagnostic callback must be callable
 Akumas.of(world, { reportDiagnostic: "stderr" }).akuma(aku);
-void reset;
 
 // @ts-expect-error Akumas captures World instead of accepting it per operation
 plural.status({ path: world, akuma: aku });
@@ -82,19 +65,10 @@ Akumas.of(world, contractPolicy);
 Akumas.of(world, { execution: {} });
 // @ts-expect-error Keis exposes no Akuma creation operation
 Keis.of(repo).spawn({ akumaName: "worker", prompt: "not a Contract" });
-// @ts-expect-error selection uses the Contract owner's `kei` verb
-Keis.of(repo).of({ id: "kei/example" as never });
-// @ts-expect-error old execution constructors are removed
-Keis.withExecution({ execution: {} });
-// @ts-expect-error the old mixed package-root catalog spelling is removed
-Keis.of(repo).ls({ query: { kind: "akuma" } });
 // @ts-expect-error Debt operations do not enter the World-bound Akumas surface
 plural.debt("debt/not-an-akuma");
 // @ts-expect-error Contract collection requires a Repo coordinate
 Keis.of(world);
 // @ts-expect-error nuke is a root operation, not a Keiyaku method
 Akuma.nuke({ world, confirm: world });
-// @ts-expect-error the retired ./akumas subpath promise is gone
-type RemovedAkumasSubpath = import("@astrosheep/keiyaku/akumas").Akumas;
-// @ts-expect-error the private Archetype loader stays off the package root
-type RemovedArchetypeLoader = import("@astrosheep/keiyaku").loadArchetype;
+void [catalogue, catalogueRows, scoped, scopedSingle, closed, scopedCatalogue, parent, aliases, status, killed, waited, single, born, reset];

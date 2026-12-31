@@ -1,146 +1,72 @@
-import { accepted } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { Akumas, Debts, Kei, Keis, KeiyakuError, Repo, World } from "../src/index.js";
-import { makeGitRepository, withGitShim } from "./support/git.js";
+import { Akumas, Debts, Keis, KeiyakuError, Repo, World, type DebtId } from "../src/index.js";
+import { debtAuthorityFile } from "./support/debt.js";
+import { withGitShim } from "./support/git.js";
+import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 
-function invalidInput(error: unknown, message?: string): boolean {
-  assert.ok(error instanceof KeiyakuError);
-  assert.equal(error.category, "invalid-input");
-  if (message !== undefined) assert.equal(error.message, message);
-  return true;
-}
-
-test("Akumas.tell refuses unknown options in caller field order", async () => {
-  const repository = makeGitRepository();
-  const akumas = Akumas.of(await World.at(repository.path));
-  await assert.rejects(
-    () => akumas.tell({ extra: true, schema: {} } as never),
-    (error: unknown) => invalidInput(error, "Akumas.tell input has unknown field: extra"),
-  );
-  await assert.rejects(
-    () => akumas.tell({ schema: {}, extra: true } as never),
-    (error: unknown) => invalidInput(error, "Akumas.tell input has unknown field: schema"),
-  );
+test("malformed product inputs refuse before Git or Debt authority is read", async () => {
+  const raw = repositoryWithMain();
+  const marker = join(raw.path, ".git", "unexpected-validation-read");
+  const world = await World.at(raw.path);
+  const debtPath = join(world, ".keiyaku", "debts");
+  mkdirSync(debtPath, { recursive: true });
+  writeFileSync(debtAuthorityFile(world, "debt/bad" as DebtId), "not Debt authority\n");
+  const debts = Debts.of(world);
+  await assert.rejects(debts.list(), { code: "debt-authority-corruption" });
+  const akumas = Akumas.of(world);
+  await withGitShim([
+    'if [ -f "$ARMED" ]; then touch "$OBSERVED"; exit 99; fi',
+    'exec "$KEIYAKU_REAL_GIT" "$@"',
+  ].join("\n"), { ARMED: `${marker}.armed`, OBSERVED: marker }, async (gitPath) => {
+    const repo = await Repo.at(raw.path, { gitPath });
+    const keis = Keis.of(repo);
+    const { kei } = accepted(await keis.bind({ terms: document(), gates: ["reviewed"] }));
+    writeFileSync(`${marker}.armed`, "");
+    for (const [run, diagnostic] of [
+      [() => Keis.of(null as never), /Repo/u],
+      [() => Keis.of(repo, { actor: "operator" } as never), /unknown field: actor/u],
+      [() => Akumas.of(null as never), /World/u],
+      [() => keis.kei({ repo, id: kei.id } as never), /contract ID must be a string/u],
+      [() => keis.kei("bad" as never), /contract ID must be kei\//u],
+      [() => keis.list(null as never), /Keis.list input must be an object/u],
+      [() => keis.bind({ terms: null } as never), /terms/u],
+      [() => keis.bind({ terms: document(), actor: "operator" } as never), /unknown field: actor/u],
+      [() => keis.bind({ terms: document(), targetSelection: { kind: "current-branch" } } as never), /unknown field: targetSelection/u],
+      [() => keis.bind({ repo, terms: document() } as never), /unknown field: repo/u],
+      [() => keis.resolve({ repo } as never), /unknown field: repo/u],
+      [() => keis.list({ repo } as never), /unknown field: repo/u],
+      [() => keis.wait({ repo, contracts: [kei.id] } as never), /unknown field: repo/u],
+      [() => keis.reconcile({ repo } as never), /unknown field: repo/u],
+      [() => kei.amend({ actor: "operator" } as never), /(?:unknown field: actor|Unrecognized key: "actor")/u],
+      [() => kei.review({ verdict: "satisfied", actor: "operator" } as never), /(?:unknown field: actor|Unrecognized key: "actor")/u],
+      [() => kei.abandon({ actor: "operator" } as never), /(?:unknown field: actor|Unrecognized key: "actor")/u],
+      [() => kei.deliver({ actor: " " } as never), /unknown field: actor/u],
+      [() => kei.review({ verdict: "satisfied", hooks: {} } as never), /(?:unknown field: hooks|Unrecognized key: "hooks")/u],
+      [() => kei.previewDelivery({ requireBranchesToBeUpToDate: true } as never), /unknown field: requireBranchesToBeUpToDate/u],
+      [() => debts.add({ title: "Unwritten", actor: "operator" } as never), /Unrecognized key.*actor/su],
+      [() => debts.addDocument({ markdown: "---\ntitle: Unwritten\n---\n", actor: "operator" } as never), /unknown field: actor/u],
+      [() => akumas.status({ path: world, akuma: "aku/worker/1234abcd" } as never), /unknown field: path/u],
+      [() => akumas.wait({ akuma: [kei.id] }), /invalid Akuma: kei\//u],
+      [() => akumas.tell({ extra: true, schema: {} } as never), /unknown field: extra$/u],
+      [() => akumas.tell({ schema: {}, extra: true } as never), /unknown field: schema$/u],
+    ] as const) {
+      await assert.rejects(async () => run(), (error: unknown) => {
+        assert.ok(error instanceof KeiyakuError);
+        assert.equal(error.category, "invalid-input");
+        assert.match(error.message, diagnostic);
+        return true;
+      }, String(diagnostic));
+    }
+    assert.equal(existsSync(marker), false, "validation must not invoke Git");
+  });
 });
 
-test("Contract and Debt boundaries reject actor before reading product authority", async () => {
-  const repository = makeGitRepository();
-  const repo = await Repo.at(repository.path);
-  const contracts = Keis.of(repo);
-  const contract = contracts.kei("kei/missing" as never);
-  assert.throws(() => Keis.of(repo, { actor: "operator" } as never), /unknown field: actor/u);
-  await assert.rejects(
-    () => withGitShim("exit 99", {}, () => contracts.bind({ terms: "terms", actor: "operator" } as never)),
-    /unknown field: actor/u,
-  );
-  for (const call of [
-    () => contract.amend({ edits: [{ old: "old", new: "new" }], actor: "operator" } as never),
-    () => contract.review({ verdict: "satisfied", summary: "ok", actor: "operator" } as never),
-    () => contract.abandon({ actor: "operator" } as never),
-  ]) {
-    await assert.rejects(
-      () => withGitShim("exit 99", {}, async () => { await call(); }),
-      (error: unknown) => { invalidInput(error); assert.match((error as Error).message, /actor/u); return true; },
-    );
-  }
-  const debts = Debts.of(await World.at(repository.path));
-  assert.throws(() => debts.add({ title: "Unwritten", actor: "operator" } as never), /Unrecognized key.*actor/su);
-  assert.throws(
-    () => debts.addDocument({ markdown: "---\ntitle: Unwritten\n---\n", actor: "operator" } as never),
-    /unknown field: actor/u,
-  );
-});
-
-test("package boundary rejects malformed runtime inputs before journal mutation", async () => {
-  const repository = makeGitRepository();
-  repository.run(["config", "user.name", "Boundary Test"]);
-  repository.run(["config", "user.email", "boundary@example.test"]);
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at(repository.path);
-  const before = (await Keis.of(repo).list({  })).rows;
-
-  await assert.rejects(
-    () => withGitShim("exit 99", {}, () => Reflect.apply(Repo.at, Repo, [null])),
-    (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input",
-  );
-  assert.throws(
-    () => withGitShim("exit 99", {}, () => Keis.of(repo).kei(null as never)),
-    (error: unknown) => invalidInput(error, "contract ID must be a string"),
-  );
-  await assert.rejects(
-    () => withGitShim("exit 99", {}, () => Keis.of(repo).list(null as never)),
-    (error: unknown) => invalidInput(error, "Keis.list input must be an object"),
-  );
-  assert.throws(
-    () => withGitShim("exit 99", {}, () => Keis.of(repo).kei("bad" as never).observe()),
-    (error: unknown) => invalidInput(error, "contract ID must be kei/<contract-segment>"),
-  );
-  await assert.rejects(
-    () =>
-      withGitShim("exit 99", {}, () => Keis.of(repo).bind({ terms: null } as never)),
-    invalidInput,
-  );
-
-  assert.deepEqual((await Keis.of(repo).list({  })).rows, before);
-});
-
-test("boundary validation precedes Git and unrepresentable targets stay typed", async () => {
-  const repository = makeGitRepository();
-  repository.run(["config", "user.name", "Boundary Test"]);
-  repository.run(["config", "user.email", "boundary@example.test"]);
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const repo = await Repo.at(repository.path);
-  const refused = await Keis.of(repo).bind({
-      terms: [
-        "# T",
-        "",
-        "## Intent",
-        "I",
-        "",
-        "## Design",
-        "D",
-        "",
-        "## Region",
-        "~~~",
-        "src/**",
-        "~~~",
-        "",
-      ].join("\n"),
-      target: "bad\0target",
-    });
+test("an unrepresentable target remains a typed bind refusal", async () => {
+  const keis = Keis.of(await Repo.at(repositoryWithMain().path));
+  const refused = await keis.bind({ terms: document(), target: "bad\0target" });
   assert.ok(refused.kind === "refused");
   assert.deepEqual(refused.reason, { kind: "invalid-target" });
-
-  const bound = accepted(await Keis.of(repo).bind({
-    terms: [
-      "# T",
-      "",
-      "## Intent",
-      "I",
-      "",
-      "## Design",
-      "D",
-      "",
-      "## Region",
-      "~~~",
-      "src/**",
-      "~~~",
-      "",
-    ].join("\n"),
-    gates: ["reviewed"],
-  }));
-  assert.ok(bound.kei instanceof Kei);
-  await assert.rejects(
-    () => withGitShim("exit 99", {}, () => bound.kei.deliver({ actor: " " } as never)),
-    (error: unknown) => invalidInput(error, "deliver input has unknown field: actor"),
-  );
-  await assert.rejects(
-    () => bound.kei.review({ verdict: "satisfied", summary: "Boundary review", hooks: { create: [], destroy: [] } } as never),
-    (error: unknown) => invalidInput(error, "review input has unknown field: hooks"),
-  );
-  await assert.rejects(
-    () => bound.kei.previewDelivery({ requireBranchesToBeUpToDate: true } as never),
-    (error: unknown) => invalidInput(error, "delivery preview input has unknown field: requireBranchesToBeUpToDate"),
-  );
 });
