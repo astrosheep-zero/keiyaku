@@ -7,7 +7,10 @@ import { join } from "node:path";
 function run(command, args, env = process.env) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: "inherit", env });
-    child.once("error", (error) => console.error(error));
+    child.once("error", (error) => {
+      console.error(error);
+      resolve(1);
+    });
     child.once("close", (code) => resolve(code ?? 1));
   });
 }
