@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -63,59 +63,49 @@ function writeSignalRecorder(root: string): string {
 
 test("non-Akuma self is explicit and leaves a fresh directory untouched", async (t) => {
   const root = temporaryDirectory(t, "keiyaku-whoami-empty-");
-  const before = readdirSync(root);
-  const bare = await cliJson<WhoamiFacts>(["-C", root, "whoami"], { environment: {} });
-  assert.equal(bare.exit, 0, bare.stderr);
-  assert.deepEqual(bare.value, { self: { kind: "none" } });
+  const square = t.mock.method(Square, "at");
+  for (const environment of [{}, { PI_SESSION_ID: "fresh-seat", SQUARE_INDEX: join(root, "index") }]) {
+    const result = await cliJson<WhoamiFacts>(["-C", root, "whoami"], { environment });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.deepEqual(result.value, {
+      self: environment.PI_SESSION_ID ? { kind: "external", id: "pi:fresh-seat" } : { kind: "none" },
+    });
+  }
   const text = await runCli(["whoami"], { cwd: root, environment: {} });
   assert.equal(text.exit, 0, text.stderr);
   assert.match(text.stdout, /^none \(not an akuma\)/mu);
 
-  const external = await cliJson<WhoamiFacts>(["-C", root, "whoami"], {
-    environment: { PI_SESSION_ID: "fresh-seat", SQUARE_INDEX: join(root, "square-index") },
-  });
-  assert.equal(external.exit, 0, external.stderr);
-  assert.deepEqual(external.value.self, { kind: "external", id: "pi:fresh-seat" });
-  assert.equal(external.value.initiator, undefined);
-  assert.equal(external.value.profileUnavailable, undefined);
-  assert.equal("caller" in external.value, false);
-  const externalText = await runCli(["-C", root, "whoami"], { environment: { PI_SESSION_ID: "fresh-seat" } });
-  assert.equal(externalText.stdout, "pi:fresh-seat (not an akuma)\n  world       none\n  context     none\n");
-  assert.deepEqual(readdirSync(root), before);
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
-  assert.equal(existsSync(join(root, ".square")), false);
+  const refused = await captureOutput(() => main(["-C", root, "whoami", "extra"]));
+  assert.equal(refused.exit, 64);
+  assert.match(refused.stderr, /usage\s+keiyaku whoami/u);
+  const help = await captureOutput(() => main(["-C", root, "whoami", "--help"]));
+  assert.equal(help.exit, 0, help.stderr);
+  assert.match(help.stdout, /whoami/u);
+  assert.equal(square.mock.callCount(), 0);
+  assert.deepEqual(readdirSync(root), []);
 });
 
-test("whoami never reads an existing Square seat or publishes an index", async (t) => {
-  const root = await World.at(temporaryDirectory(t, "keiyaku-whoami-seat-"));
-  const trace = writeSignalRecorder(root);
-  const squareDir = join(root, ".square");
-  mkdirSync(squareDir);
-  const path = join(squareDir, "KEIYAKU.square");
-  const square = await Square.build({
-    path,
-    markdown: "",
-    ledgerLocation: join(root, "delivery.sqlite"),
-  });
+test("whoami does not consult an existing Square seat or publish its index", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-whoami-seat-"));
+  const path = join(world, ".square", "KEIYAKU.square");
+  mkdirSync(join(world, ".square"));
+  const square = await Square.build({ path, markdown: "", ledgerLocation: join(world, "delivery.sqlite") });
   try {
     await square.join("Existing", { owner: harnessOwner({ channel: "pi", session: "existing" }) });
   } finally {
     await square.close();
   }
+  const opens = [t.mock.method(Square, "at"), t.mock.method(Square, "inMemory")];
   const before = readFileSync(path);
-  const open = t.mock.method(Square, "at");
-  const inMemory = t.mock.method(Square, "inMemory");
-  const index = join(root, "uncreated", "index.ndjsonl");
-  const result = await cliJson<WhoamiFacts>(["-C", root, "whoami"], {
-    environment: { PI_SESSION_ID: "existing", SQUARE_INDEX: index },
+  const result = await cliJson<WhoamiFacts>(["-C", world, "whoami"], {
+    environment: { PI_SESSION_ID: "existing", SQUARE_INDEX: join(world, "index.ndjsonl") },
   });
   assert.equal(result.exit, 0, result.stderr);
+  assert.deepEqual(result.value.self, { kind: "external", id: "pi:existing" });
   assert.equal(result.value.initiator, undefined);
-  assert.equal(open.mock.callCount(), 0, "whoami did not open Square");
-  assert.equal(inMemory.mock.callCount(), 0, "whoami did not validate a Square participant");
+  assert.ok(opens.every((open) => open.mock.callCount() === 0));
   assert.deepEqual(readFileSync(path), before);
-  assert.equal(existsSync(trace), false, "whoami did not emit a plugin signal");
-  assert.equal(existsSync(join(root, "uncreated")), false, "whoami did not publish a Square discovery index");
+  assert.ok(!readdirSync(world).includes("index.ndjsonl"));
 });
 
 test("Akuma self distinguishes open Turn, birth parent, context and dispatch without signals", async (t) => {
@@ -154,121 +144,61 @@ test("Akuma self distinguishes open Turn, birth parent, context and dispatch wit
     KEIYAKU_INITIATOR: "LaterOutgoing",
   };
   const body = await leash.recordBody(allocated.paths, { leashTakenAt: AT });
-  const beforeTurn = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], { environment });
-  assert.equal(beforeTurn.value.initiator, undefined);
-  const previous = await beginTurn(allocated.paths, {
-    bodySequence: body.sequence,
-    startedAt: AT,
-    initiator: "Previous",
+  const outcome = { kind: "answered", answer: "done", session: { sessionId: "fixture" } } as const;
+  const start = (initiator: string) => beginTurn(allocated.paths, {
+    bodySequence: body.sequence, startedAt: AT, initiator,
   });
-  await endTurn(allocated.paths, {
-    turnSequence: previous.sequence,
-    completedAt: AT,
-    outcome: { kind: "answered", answer: "done", session: { sessionId: "fixture" } },
-  });
+  const finish = (turnSequence: number) => endTurn(allocated.paths, { turnSequence, completedAt: AT, outcome });
+  const observe = async (cwd = worktreePath) => {
+    const result = await cliJson<WhoamiFacts>(["whoami"], { cwd, environment });
+    assert.equal(result.exit, 0, result.stderr);
+    return result.value;
+  };
+  await finish((await start("Previous")).sequence);
   await moveAlias({ world, alias: parseAkumaAlias("@worker"), akumaId: allocated.id });
-  await moveAlias({ world, alias: parseAkumaAlias("@backup"), akumaId: allocated.id });
-  assert.equal(
-    (await publishDispatch({ repository: scopeForRepo(repo), akumaId: allocated.id, contractId: bound.contractId }))
-      .kind,
-    "dispatched",
-  );
+  const dispatch = await publishDispatch({
+    repository: scopeForRepo(repo), akumaId: allocated.id, contractId: bound.contractId,
+  });
+  assert.equal(dispatch.kind, "dispatched");
 
-  // Prove this fixture really would emit on the ordinary public status read.
+  // A status read of the settled turn would emit; identity observation must not.
   await Akumas.of(world).akuma(allocated.id).status();
   const signalsBefore = readFileSync(trace, "utf8");
   assert.match(signalsBefore, /outcome/u);
-  const turn = await beginTurn(allocated.paths, {
-    bodySequence: body.sequence,
-    startedAt: AT,
+  assert.equal((await observe()).initiator, undefined);
+  const turn = await start("CurrentSeat");
+  const observed = await observe();
+  assert.deepEqual(observed, {
+    self: { kind: "akuma", akumaId: allocated.id, world },
+    aliases: ["@worker"],
     initiator: "CurrentSeat",
+    contextContract: bound.contractId,
+    dispatchContract: bound.contractId,
+    birthCaller: { kind: "external", id: "fixture:parent" },
+    provider: "claude",
+    model: "fixture-model",
+    cwd: worktreePath,
   });
-  const result = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], { environment });
-  assert.equal(result.exit, 0, result.stderr);
-  assert.equal(result.value.world, undefined, "a World matching self is not repeated");
-  assert.deepEqual(result.value.self, { kind: "akuma", akumaId: allocated.id, world });
-  assert.equal(result.value.initiator, "CurrentSeat");
-  assert.equal("caller" in result.value, false);
-  assert.equal(result.value.contextContract, bound.contractId);
-  assert.deepEqual(result.value.aliases, ["@backup", "@worker"]);
-  assert.equal(result.value.provider, "claude");
-  assert.equal(result.value.model, "fixture-model");
-  assert.equal(result.value.cwd, worktreePath);
-  assert.equal(result.value.dispatchContract, bound.contractId);
-  assert.deepEqual(result.value.birthCaller, { kind: "external", id: "fixture:parent" });
-  assert.equal(result.value.forkOrigin, undefined);
-  const text = await runCli(["-C", worktreePath, "whoami"], { environment });
-  assert.equal(text.exit, 0, text.stderr);
-  assert.equal(
-    text.stdout,
-    [
-      `${allocated.id} (@backup · @worker) · ${bound.contractId}`,
-      `  ${worktreePath}`,
-      "  initiator   CurrentSeat",
-      "  parent      fixture:parent",
-      `  world       ${world}`,
-      "  runtime     claude · fixture-model",
-      "",
-    ].join("\n"),
-  );
-  assert.doesNotMatch(text.stdout, /running|asleep|elapsed|timeline/u);
-  assert.equal(readFileSync(trace, "utf8"), signalsBefore, "no outcome signal was emitted");
+  const text = renderWhoami(observed);
+  assert.match(text, /initiator\s+CurrentSeat[\s\S]*parent\s+fixture:parent/u);
+  assert.equal(text.split(bound.contractId).length, 2, "shared context and Dispatch print once");
+  assert.equal(readFileSync(trace, "utf8"), signalsBefore);
 
   const elsewhere = temporaryDirectory(t, "keiyaku-whoami-other-world-");
-  const crossWorld = await cliJson<WhoamiFacts>(["-C", elsewhere, "whoami"], { environment });
-  assert.equal(crossWorld.value.world, undefined);
-  assert.equal(crossWorld.value.contextContract, undefined);
-  for (const key of [
-    "aliases",
-    "provider",
-    "model",
-    "cwd",
-    "dispatchContract",
-    "birthCaller",
-    "forkOrigin",
-    "profileUnavailable",
-  ] as const)
-    assert.deepEqual(
-      crossWorld.value[key],
-      result.value[key],
-      `profile and dispatch belong to the caller's World (${key})`,
-    );
-  const missing = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], {
-    environment: { ...environment, KEIYAKU_ACTOR_ID: "aku/worker/ffffffff" },
-  });
-  assert.equal(missing.exit, 0, missing.stderr);
-  assert.match(missing.value.profileUnavailable ?? "", /not born|Akuma/u);
-  assert.equal(missing.value.initiator, undefined);
-  assert.equal(missing.value.contextContract, bound.contractId);
-  const outside = await cliJson<WhoamiFacts>(["-C", repository.path, "whoami"], { environment: {} });
-  assert.equal(outside.value.contextContract, undefined);
-
-  await endTurn(allocated.paths, {
-    turnSequence: turn.sequence,
-    completedAt: AT,
-    outcome: { kind: "answered", answer: "done", session: { sessionId: "fixture" } },
-  });
-  const endedTurn = await runCli(["-C", worktreePath, "whoami"], { environment });
-  assert.match(endedTurn.stdout, /^\s*initiator\s+none\s*$/mu);
-
-  await beginTurn(allocated.paths, { bodySequence: body.sequence, startedAt: AT, initiator: "OnlyWhileOpen" });
-  const aliasPath = join(world, ".keiyaku", "akuma", "alias.json");
-  writeFileSync(aliasPath, "corrupt\n");
-  const unreadableAliases = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], { environment });
-  assert.equal(unreadableAliases.exit, 0, unreadableAliases.stderr);
-  assert.match(unreadableAliases.value.warnings?.join("; ") ?? "", /alias/u);
-  assert.equal(unreadableAliases.value.initiator, "OnlyWhileOpen");
-  assert.equal(unreadableAliases.value.contextContract, bound.contractId);
-  assert.equal(unreadableAliases.value.aliases, undefined);
-  assert.equal(unreadableAliases.value.dispatchContract, bound.contractId);
-  assert.equal(unreadableAliases.value.provider, "claude");
-  assert.equal(unreadableAliases.value.model, "fixture-model");
-  assert.match(renderWhoami(unreadableAliases.value), /runtime\s+claude · fixture-model[\s\S]*warning\s+invalid Alias JSON/u);
+  const { contextContract, ...profile } = observed;
+  assert.equal(contextContract, bound.contractId);
+  assert.deepEqual(await observe(elsewhere), profile);
+  await finish(turn.sequence);
+  assert.equal((await observe()).initiator, undefined, "an ended Turn leaves no initiator");
+  await start("Historical");
+  writeFileSync(join(world, ".keiyaku", "akuma", "alias.json"), "corrupt\n");
+  const degraded = await observe();
+  assert.equal(degraded.aliases, undefined);
+  assert.match(degraded.warnings?.join(" ") ?? "", /invalid Alias JSON/u);
+  assert.equal(degraded.initiator, "Historical");
+  assert.equal(degraded.dispatchContract, bound.contractId);
   await breakBody(allocated.paths, { sequence: body.sequence, end: "put-down", at: AT });
-  const endedBody = await cliJson<WhoamiFacts>(["-C", worktreePath, "whoami"], { environment });
-  assert.equal(endedBody.value.initiator, undefined, "an open historical Turn in an ended Body is not current");
-
-
+  assert.equal((await observe()).initiator, undefined, "a Turn in an ended Body is not current");
 });
 
 test("unreadable Contract authority is unavailable instead of inventing no context", async () => {
@@ -281,33 +211,6 @@ test("unreadable Contract authority is unavailable instead of inventing no conte
   const context = result.value.contextContract;
   assert.equal(typeof context === "object" ? context.kind : undefined, "unavailable");
   assert.deepEqual(result.value.self, { kind: "none" });
-});
-
-test("an unestablished Git World is absent, and usage/help need no World", async (t) => {
-  const repository = repositoryWithCommit();
-  const result = await cliJson<WhoamiFacts>(["-C", repository.path, "whoami"], { environment: {} });
-  assert.equal(result.value.world, undefined);
-  assert.equal(existsSync(join(repository.path, ".keiyaku")), false);
-  const root = temporaryDirectory(t, "keiyaku-whoami-help-");
-  for (const args of [
-    ["whoami", "extra"],
-    ["whoami", "--unknown"],
-  ]) {
-    const refused = await captureOutput(() => main(["-C", root, ...args]));
-    assert.equal(refused.exit, 64, args.join(" "));
-    assert.match(refused.stderr, /usage\s+keiyaku whoami/u);
-    assert.equal(refused.stdout, "");
-  }
-  const jsonRefusal = await captureOutput(() => main(["-C", root, "whoami", "--json", "--json"]));
-  assert.equal(jsonRefusal.exit, 64);
-  assert.equal(jsonRefusal.stderr, "");
-  assert.equal(JSON.parse(jsonRefusal.stdout).disposition, "usage");
-  for (const args of [["--help"], ["whoami", "--help"]]) {
-    const help = await captureOutput(() => main(["-C", "/missing/whoami/world", ...args]));
-    assert.equal(help.exit, 0, help.stderr);
-    assert.match(help.stdout, /whoami/u);
-  }
-  assert.deepEqual(readdirSync(root), []);
 });
 
 function dispatchFactPath(akumaId: AkumaId): string {

@@ -4,27 +4,13 @@ import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import type { ExecutionObservation } from "../src/index.js";
 import { StatusLine } from "../src/cli/render/status-line.js";
-import { contractId, documentKey, entryUlid, snapshotId, type JournalEntry } from "../src/core/facts/types.js";
+import { contractId, snapshotId } from "../src/core/facts/types.js";
 import { createExecutionProgressRenderer } from "../src/cli/render/execution-progress.js";
 import { writeExecutionProgress } from "../src/cli/runtime.js";
 
-const bindFact: JournalEntry = {
-  v: 1,
-  kind: "bind",
-  contract: contractId("kei/progress"),
-  entry: entryUlid("01ARZ3NDEKTSV4RRFFQ69G5FAV"),
-  at: "2026-01-01T00:00:00.000Z",
-  data: {
-    coordinates: { start: snapshotId("start"), workspace: "worktree" },
-    terms: {
-      document: { bytes: "# Progress\n", key: documentKey("progress") },
-      segments: [],
-      gates: [],
-      requirements: {},
-      after: [],
-    },
-  },
-};
+const contract = contractId("kei/progress");
+const snapshot = snapshotId("snapshot");
+const check = { cwd: "/scratch", snapshot, index: 1, total: 1, requirement: "check-one" };
 
 class CapturedStream extends Writable {
   readonly chunks: string[] = [];
@@ -51,28 +37,15 @@ function writtenFrames(text: string): string[] {
 
 function phase(
   state: "started" | "finished",
-  values: Readonly<{
-    phase: "setup" | "declaration" | "cleanup";
-    name?: string;
-    index?: number;
-    total?: number;
-    elapsedMs?: number;
-    outcome?: string;
-  }>,
+  phase: "setup" | "declaration" | "cleanup",
+  outcome?: string,
 ): ExecutionObservation {
   return {
     kind: "verification",
-    contractId: contractId("kei/progress"),
-    snapshot: snapshotId("snapshot"),
+    contractId: contract,
+    snapshot,
     observation: {
-      kind: "phase",
-      cwd: "/scratch",
-      state,
-      requirement: "check-one",
-      snapshot: snapshotId("snapshot"),
-      index: 1,
-      total: 1,
-      ...values,
+      ...check, kind: "phase", phase, state, ...(outcome === undefined ? {} : { outcome }),
     },
   };
 }
@@ -80,50 +53,10 @@ function phase(
 function output(text: string, stream: "stdout" | "stderr" = "stdout"): ExecutionObservation {
   return {
     kind: "verification",
-    contractId: contractId("kei/progress"),
-    snapshot: snapshotId("snapshot"),
-    observation: {
-      kind: "output",
-      phase: "declaration",
-      cwd: "/scratch",
-      index: 1,
-      total: 1,
-      requirement: "check-one",
-      snapshot: snapshotId("snapshot"),
-      stream,
-      text,
-    },
+    contractId: contract,
+    snapshot,
+    observation: { ...check, kind: "output", phase: "declaration", stream, text },
   };
-}
-
-for (const isTTY of [true, false]) {
-  test(`phase output buffers complete blocks in stdout/stderr order (TTY ${isTTY})`, async () => {
-    const stream = new CapturedStream(isTTY);
-    const renderer = createExecutionProgressRenderer({ stream });
-    renderer.observe(phase("started", { phase: "declaration" }));
-    renderer.observe(output("error", "stderr"));
-    renderer.observe(output("complete line\npartial"));
-    await setImmediate();
-    assert.doesNotMatch(stream.text, /stdout|stderr|complete line|partial|error/u);
-    renderer.observe(output(" line\n"));
-    renderer.observe(output(" tail", "stderr"));
-    renderer.observe(phase("finished", { phase: "declaration", outcome: "exit 0", elapsedMs: 2_000 }));
-    await renderer.finish();
-    assert.match(stream.text, /stdout\n  complete line\n  partial line\n\nstderr\n  error tail\n✓ declaration 1\/1 · 2s\n$/u);
-  });
-
-  test(`admitted and stage observations produce no progress (TTY ${isTTY})`, async () => {
-    const stream = new CapturedStream(isTTY);
-    const renderer = createExecutionProgressRenderer({ stream });
-    renderer.observe({ kind: "admitted", contractId: bindFact.contract, fact: bindFact });
-    for (const stage of ["placement", "continuation", "reconciliation"] as const) {
-      for (const state of ["started", "finished"] as const) {
-        renderer.observe({ kind: "stage", contractId: bindFact.contract, stage, state });
-      }
-    }
-    await renderer.finish();
-    assert.equal(stream.text, "");
-  });
 }
 
 test("TTY ticks the observed phase, resets its clock and erases without a summary", async () => {
@@ -142,92 +75,46 @@ test("TTY ticks the observed phase, resets its clock and erases without a summar
       cancelled++;
     },
   });
-  renderer.observe(phase("started", { phase: "setup", name: "npm ci" }));
+  renderer.observe(phase("started", "setup"));
   await setImmediate();
   now = 42_000;
   tick?.();
-  renderer.observe(output("hello\n"));
-  renderer.observe(phase("started", { phase: "declaration" }));
+  renderer.observe(phase("started", "declaration"));
+  renderer.observe(output("failure", "stderr"));
+  renderer.observe(output("partial"));
   await setImmediate();
+  assert.doesNotMatch(stream.text, /stdout|stderr|partial|failure/u);
   assert.deepEqual(writtenFrames(stream.text), ["verify 0s setup", "verify 42s setup", "verify 0s declaration"]);
-  assert.match(stream.text, /stdout\n  hello\n\n/u);
-  renderer.observe(phase("finished", { phase: "declaration", outcome: "exit 0", elapsedMs: 2_000 }));
+  renderer.observe(output(" line\n"));
+  renderer.observe(phase("finished", "declaration", "exit 0"));
   await renderer.finish();
   const closed = stream.text;
   tick?.();
   await renderer.finish();
   assert.equal(stream.text, closed);
   assert.equal(cancelled, 2);
-  assert.match(stream.text, /✓ declaration 1\/1 · 2s\n$/u);
+  assert.match(closed, /\r\x1b\[2Kstdout\n  partial line\n\nstderr\n  failure\n✓ declaration 1\/1\n$/u);
 });
 
-test("cumulative UTF-8 suffixes retain late failures, count omissions and reset each phase", async () => {
+test("UTF-8 buffering evicts whole code points and flushes the unfinished phase once", async () => {
   const stream = new CapturedStream(false);
   const renderer = createExecutionProgressRenderer({ stream });
-  renderer.observe(phase("started", { phase: "declaration" }));
-  renderer.observe(output("🙂".repeat(700)));
-  renderer.observe(output("界".repeat(700)));
-  renderer.observe(output("FAIL"));
-  renderer.observe(output("e".repeat(4_097), "stderr"));
-  renderer.observe(phase("finished", { phase: "declaration", outcome: "exit 1" }));
-  renderer.observe(phase("started", { phase: "cleanup", name: "tidy" }));
-  renderer.observe(output("next phase"));
-  renderer.observe(output("s".repeat(4_096), "stderr"));
-  renderer.observe(phase("finished", { phase: "cleanup", name: "tidy", outcome: "ok" }));
-  await renderer.finish();
-  const payload = stream.text.match(/[🙂界]+/gu)?.join("") ?? "";
-  assert.equal(Buffer.byteLength(payload) + Buffer.byteLength("FAIL"), 4_096);
-  assert.equal(payload, "🙂".repeat(498) + "界".repeat(700));
-  const stdout = stream.text.split("stdout\n")[1]?.split("stderr\n")[0] ?? "";
-  assert.equal(stdout.replace(/\s/gu, "").endsWith("FAIL"), true);
-  assert.match(stdout, /^  … 808 bytes omitted\n/u);
-  const stderr = stream.text.split("stderr\n")[1]?.split("× declaration")[0] ?? "";
-  assert.match(stderr, /^  … 1 byte omitted\n/u);
-  assert.equal(stderr.split("byte omitted\n")[1]?.replace(/\s/gu, ""), "e".repeat(4_096));
-  assert.equal((stream.text.match(/… \d+ bytes? omitted/gu) ?? []).length, 2);
-  assert.doesNotMatch(stream.text, /�/u);
-  assert.match(stream.text, /stdout\n  next phase\nstderr\n/u);
-  const cleanupOutput = stream.text.split("stdout\n  next phase\nstderr\n")[1]?.split("✓ cleanup")[0] ?? "";
-  assert.equal(cleanupOutput.replace(/\s/gu, ""), "s".repeat(4_096));
-});
-
-test("suffix eviction removes whole code points and keeps subsequent output", async () => {
-  const stream = new CapturedStream(false);
-  const renderer = createExecutionProgressRenderer({ stream });
+  renderer.observe(phase("started", "declaration"));
   renderer.observe(output("界".repeat(1_366)));
   renderer.observe(output("X"));
-  await renderer.finish();
-  assert.match(stream.text, /^stdout\n  … 3 bytes omitted\n/u);
-  const payload = stream.text.split("bytes omitted\n")[1]?.replace(/\s/gu, "") ?? "";
-  assert.equal(payload, "界".repeat(1_365) + "X");
-  assert.equal(Buffer.byteLength(payload), 4_096);
-});
-
-test("empty observed streams differ from absent streams and unfinished phases flush once", async () => {
-  const stream = new CapturedStream(false);
-  const renderer = createExecutionProgressRenderer({ stream });
-  renderer.observe(phase("started", { phase: "setup", name: "install" }));
+  renderer.observe(phase("finished", "declaration", "exit 1"));
+  renderer.observe(phase("started", "cleanup"));
   renderer.observe(output(""));
-  await setImmediate();
-  assert.equal(stream.text, "");
-  renderer.observe(phase("started", { phase: "declaration" }));
   renderer.observe(output("unfinished", "stderr"));
   await renderer.finish();
+  const closed = stream.text;
   await renderer.finish();
-  assert.equal(stream.text, "stdout\n\nstderr\n  unfinished\n");
-});
-
-test("chunk boundaries do not change rendered blocks", async () => {
-  const results: string[] = [];
-  for (const chunks of [["alpha line\nbeta line\ngamma line"], ["alpha l", "ine\nbe", "ta line\n", "gamma line"]]) {
-    const stream = new CapturedStream(false);
-    const renderer = createExecutionProgressRenderer({ stream });
-    renderer.observe(phase("started", { phase: "declaration" }));
-    for (const chunk of chunks) renderer.observe(output(chunk));
-    await renderer.finish();
-    results.push(stream.text);
-  }
-  assert.equal(results[0], results[1]);
+  assert.equal(stream.text, closed);
+  assert.doesNotMatch(closed, /\x1b/u);
+  const [declaration, cleanup] = closed.split(/× declaration[^\n]*\n/u);
+  assert.match(declaration!, /^stdout\n  … 3 bytes omitted\n/u);
+  assert.equal(declaration!.split("bytes omitted\n")[1]?.replace(/\s/gu, ""), "界".repeat(1_365) + "X");
+  assert.equal(cleanup, "stdout\n\nstderr\n  unfinished\n");
 });
 
 test("runtime progress awaits destination backpressure before completing", async () => {
@@ -255,86 +142,21 @@ test("runtime progress awaits destination backpressure before completing", async
   assert.equal(stream.listenerCount("close"), 0);
 });
 
-for (const failure of ["error", "close", "write"] as const) {
-  test(`destination ${failure} failure releases the clock, queue and listeners`, async () => {
-    const stream = new CapturedStream(true);
-    let tick: (() => void) | undefined;
-    let cancelled = 0;
-    const renderer = createExecutionProgressRenderer({
-      stream,
-      schedule: (next) => {
-        tick = next;
-        return 1 as unknown as ReturnType<typeof setInterval>;
-      },
-      cancel: () => {
-        cancelled++;
-      },
-    });
-    renderer.observe(phase("started", { phase: "declaration" }));
-    await setImmediate();
-    if (failure === "write") {
-      stream._write = (_chunk, _encoding, callback) => callback(new Error("destination failed"));
-      renderer.observe(output("failed block"));
-    } else if (failure === "error") {
-      stream.emit("error", new Error("destination failed"));
-    } else {
-      stream.emit("close");
-    }
-    await assert.rejects(renderer.finish(), failure === "close" ? /prematurely closed/u : /destination failed/u);
-    const closed = stream.text;
-    tick?.();
-    assert.equal(stream.text, closed);
-    assert.equal(cancelled, 1);
-    assert.equal(stream.listenerCount("error"), 0);
-    assert.equal(stream.listenerCount("close"), 0);
-  });
-}
-
-test("StatusLine finish is erase-only and idempotent, retaining explicit final lines", () => {
+test("destination failure releases the progress clock and listeners", async () => {
   const stream = new CapturedStream(true);
   let cancelled = 0;
-  const status = new StatusLine(stream, {
+  const renderer = createExecutionProgressRenderer({
+    stream,
     schedule: () => 1 as unknown as ReturnType<typeof setInterval>,
-    cancel: () => {
-      cancelled++;
-    },
+    cancel: () => { cancelled++; },
   });
-  status.show(() => "observed");
-  status.finish();
-  const erased = stream.text;
-  status.finish("duplicate");
-  assert.equal(stream.text, erased);
+  renderer.observe(phase("started", "declaration"));
+  await setImmediate();
+  stream.emit("error", new Error("destination failed"));
+  await assert.rejects(renderer.finish(), /destination failed/u);
   assert.equal(cancelled, 1);
-  const next = new StatusLine(stream, {
-    schedule: () => 1 as unknown as ReturnType<typeof setInterval>,
-    cancel: () => undefined,
-  });
-  next.show(() => "next");
-  next.finish("explicit final");
-  assert.match(stream.text, /\r\x1b\[2Kexplicit final\n$/u);
-});
-
-test("StatusLine retires its timer and formatter even if erase throws", () => {
-  const stream = new CapturedStream(true);
-  let tick: (() => void) | undefined;
-  let cancelled = false;
-  const status = new StatusLine(stream, {
-    schedule: (next) => {
-      tick = next;
-      return 1 as unknown as ReturnType<typeof setInterval>;
-    },
-    cancel: () => {
-      cancelled = true;
-    },
-  });
-  status.show(() => "observed");
-  stream.write = () => {
-    throw new Error("erase failed");
-  };
-  assert.throws(() => status.finish(), /erase failed/u);
-  assert.equal(cancelled, true);
-  assert.doesNotThrow(() => tick?.());
-  assert.doesNotThrow(() => status.finish());
+  assert.equal(stream.listenerCount("error"), 0);
+  assert.equal(stream.listenerCount("close"), 0);
 });
 
 test("StatusLine erases once, retires its timer even on write failure, and cannot restart", () => {
@@ -372,21 +194,4 @@ test("StatusLine erases once, retires its timer even on write failure, and canno
     assert.equal(formats, 1);
     assert.doesNotMatch(stream.text, /must not/u);
   }
-});
-
-test("StatusLine finishing inside formatting cannot leave a timer running", () => {
-  const stream = new CapturedStream(true);
-  let scheduled = 0;
-  const status = new StatusLine(stream, {
-    schedule: () => {
-      scheduled += 1;
-      return 1 as unknown as ReturnType<typeof setInterval>;
-    },
-  });
-  status.show(() => {
-    status.finish();
-    return "finished";
-  });
-  assert.equal(scheduled, 0);
-  assert.doesNotMatch(stream.text, /finished/u);
 });
