@@ -32,13 +32,28 @@ reads; refresh uses one read at a time and coalesces requests. Counts describe
 membership, not health or readiness. The board keeps the complete supplied
 observation reachable even on a small terminal.
 
-Tool presentations share the invocation receipt. Native calls and mirrors
-distinguish requested intent, observed outcomes and diagnostic evidence.
-A compact view favors the subject, result and exceptions over repeating
-the request. Neither host completion nor successful placement cancels a
-warning or proves another outcome. Expanded views separate input from the
-receipt and make omissions visible. Partial or unreadable capture is not
-permission to infer missing arguments, identity or success.
+## Host And Graphical UI Presentation
+
+Host integrations (Pi status/overlay, Paseo composer capsule, live Kanshi
+workspace panel/popover, and Keiyaku timeline tool cards) are read-only
+presentations over the same product authorities as the CLI, never a second
+decision layer.
+
+- **Structured source only.** Graphical boards and tool cards consume structured
+  native results or structured plugin RPCs directly. They never regex-scrape
+  rendered CLI text to recover counts, gate states, or summaries.
+- **Hierarchy and restraint.** Compact views foreground subject, live state or
+  settled verdict, and warnings/failures over repeating request inputs. Read-only
+  observation tool calls stay compact single-row entries; write and dispatch
+  cards separate structured receipts from authored Markdown inputs and keep
+  identities copyable without cluttering body text.
+- **Honesty across viewports.** Graphical boards honor the same zero-noise
+  honesty as [cli-output.md](cli-output.md): omit zero-change diffs and empty
+  defaults, keep live/faulted associations and blockers explicit, adapt cleanly
+  between desktop panels and narrow/mobile popovers, and never infer missing
+  arguments, identity, or success from partial or unreadable capture. Neither
+  host completion nor successful placement cancels a warning or proves another
+  outcome.
 
 ## Contract And Selection
 
@@ -70,8 +85,11 @@ not a product failure.
 Plugin identity is declared by the activated package and must equal the exact
 selected name, which is unique within a process's World selection. Selected
 plugins activate independently, with no start or completion ordering guarantee.
-Compatibility and instance admission are all-or-nothing: unsupported contracts,
-mismatched identities, or invalid hooks expose no part of that plugin.
+Compatibility and instance admission are all-or-nothing: the host validates the
+package, its declarations, and the complete activated instance before retaining
+it for direct hook invocation with its original receiver. Import, package,
+capability, or activation failures produce one attributed activation diagnostic
+preserving the underlying cause without blocking other selected plugins.
 
 ## Activation And Capabilities
 
@@ -88,20 +106,31 @@ Plugin-owned paths are outside Keiyaku management custody unless an owner later
 adopts them. They are not Heart facts, Git facts, Settlement facts, Contract
 worktree material, or reset targets merely because a plugin uses them.
 
-An optional mirror may need to retain a host runtime even when the host labels
-its local session idle, because the mirrored execution can continue or begin
-independently. A missed registration boundary may be repaired only from a fresh
-observation of the exact existing execution after the host has registered the
-session; this restores presentation, never execution. Closing or archiving the
-host session, or deactivating the plugin, releases only the observer's own
-subscription and does not stop the underlying execution. Recovery requires a
-complete directory view and a fresh match of persistent identity and world; an
-incomplete view or stale or changed mapping does nothing. When an Akuma starts
-new active work, recovery unarchives its existing archived mirror and reloads
-its closed session so live observation resumes; terminal outcome and body-end
-refreshes still skip already-archived mirrors. Recovery checks for an existing
-local live session before reloading and never submits input or creates a
-duplicate.
+An optional execution mirror (such as the Paseo bridge; see
+`plugins/paseo/README.md` for operational details) observes through public SDK
+APIs over an authenticated local owner connection, never falling back to an
+external listener. Mirror attachment and runtime refresh are opportunity-driven
+at Turn start, Turn outcome, and Body end (never at birth or public reads), with
+no persistent index, repair store, or background retry daemon:
+
+- **Canonical identity only.** Mirrors and parents match only persisted
+  canonical World and Akuma identity (or unique, fresh, unarchived native host
+  session identity for external callers), never titles, cwds, aliases, fork
+  ancestry, or opaque resume handles. Incomplete, ambiguous, cyclic, or deep
+  ancestry refuses attachment without blocking independent runtime refresh.
+- **Lifecycle independence.** Existing mirrors (including detached or archived
+  entries) prevent duplication and are never reparented or executed by
+  attachment. Closing or archiving a host session releases only observation and
+  never stops the underlying Akuma. Active-work recovery (`akuma.turn-started`)
+  may unarchive and reload a unique existing archived mirror so live observation
+  resumes; terminal outcome and body-end refreshes still skip archived mirrors.
+- **Aliases stay presentation.** Observers never use aliases for identity,
+  routing, or execution authority; they read from narrow World-bound Alias
+  observations rather than bounded rosters or composite reports. Mirror titles
+  converge to current bindings on ordinary refresh or explicit sync without
+  watchers or retry queues; Square cards retain one event-time name snapshot;
+  unavailable Alias reads preserve existing titles or fall back to complete
+  identity without blocking delivery or refresh.
 
 The Square observer posts finished notification cards directly to the
 host delivery ledger. It owns no Square participant, notification artifact,
@@ -141,84 +170,19 @@ Body endings have distinct identities. Each directed notice identifies how
 the recipient can unsubscribe from that exact Akuma, independently of alias
 movement or the author's message.
 
-Aliases are observer presentation, never identity, routing, or execution
-authority. Observers prefer all current bindings without inventing a primary
-alias, while preserving complete Akuma identity. Names come from the narrow
-World-bound Alias observation, not a bounded roster or composite observation.
-Square cards retain one consistent event-time name snapshot after alias moves;
-unaddressed notices need no name observation. Alias failure is diagnostic-only
-and cannot prevent an addressed notice from using complete identity.
+Within one activation, same-Body notifications serialize: a committed or
+suppressed failed/canceled Turn card suppresses a redundant abnormal Body card
+for that recipient alone. Failed posting never claims notification; cancellation
+fences handler participation without recalling accepted external custody, and
+ledger connections settle asynchronously without retry queues, daemons, or
+delivery guarantees.
 
-Paseo mirror forwarding uses the host's authenticated local owner connection.
-Unavailability is diagnostic and never falls back to an external connection.
-Attachment is attempted at Turn start, Turn outcome, and Body end through one
-ensure-and-refresh operation. Birth and public reads do not attach mirrors.
-Attachment follows only the exact Akuma's immutable birth caller, never the
-current environment, Turn initiator, alias, execution directory, or fork lineage.
-Missing Akuma parent mirrors may first be repaired from their own retained callers.
-One activation owns an ephemeral directory index shared by attachment and
-read-only recovery. Its complete current-connection observation includes inactive,
-archived and background candidates; discovery order never narrows identity or
-ambiguity. A bounded subscription snapshot alone proves no absence or uniqueness.
-Connection replacement, incomplete discovery or conflicting evidence invalidates
-that observation, and only ordinary demand may rebuild it. Concurrent callers
-share discovery without sharing caller cancellation. Activation retirement releases
-its observation and fences late discovery and identity reads. No persistent index
-or background repair is introduced.
-Each attempt freezes candidate evidence across the subject and its caller ancestry
-and freshly validates selected exact identities before effects. Membership changes
-invalidate that evidence. Recovered parents carry public creation evidence into
-the shared index and remain subject to fresh identity validation before child
-creation. Incomplete, unreadable, ambiguous, cyclic, or
-excessively deep ancestry proves no attachment. Recovery creates no external
-parent and recognizes only supported native host identities. Generic external
-attribution remains valid even when the mirror does not support that integration.
-
-Existing mirrors, including detached and archived entries, prevent recreation;
-attachment never reparents or executes them, and only active-work recovery
-unarchives an existing mirror. Creation retains its stable
-World and Akuma identity and immutable title fingerprint. Attachment and title
-failure cannot prevent an independent runtime refresh. All attempts stay bounded,
-non-authoritative, and opportunity-driven, without a repair store or retry daemon.
-
-Paseo native parent matching uses the host's persisted native session identity,
-not a configured provider alias. A custom provider preserves its underlying
-native identity when the host records it; absent that evidence, only its recorded
-provider identity is available. For Antigravity, only the persisted native
-conversation establishes the session. An opaque host resume handle cannot
-substitute for that evidence. Matching still requires a unique exact session
-and a fresh, unchanged, unarchived parent before attachment.
-
-Paseo mirrors instead converge to current bindings at their next ordinary
-refresh or explicit title synchronization. Alias moves promise no immediate
-update, signal, watcher, or retry queue. Names never change mirror creation
-identity or persistent matching. Unavailable Alias authority preserves known
-titles; title failures remain diagnostic-only and independent of runtime refresh
-and observer resource retirement.
-
-Within one activation, same-Body notifications serialize. A committed or
-suppressed failed or canceled Turn card prevents a redundant abnormal Body card
-for that recipient alone. Failed posting never claims a recipient was notified.
-Cancellation fences the handler's participation, and accepted external custody
-is never recalled. Ledger connections remain owned through asynchronous external
-settlement even when a bounded notification attempt has returned. This creates
-no retry queue, daemon, second store, or delivery guarantee.
-
-Activation is all-or-nothing for each plugin. The host validates the package,
-its declarations, and the complete activated instance before retaining that
-original instance for direct hook invocation with its original receiver. Import,
-package, capability, and activation failures produce one activation diagnostic
-attributed to that plugin, preserving the underlying cause. Activation and
-handler attempts are bounded by the five-second attempt limit; their failures
-are diagnostic-only and do not prevent other selected plugins from proceeding.
-Each activation and each invocation attempt has one bounded participation
-lifetime and its own cancellation signal. A signal shares one five-second
-lifetime across eligibility and delivery for all selected plugins, which proceed
-independently. Waiting for eligibility never cancels or restarts the process-local
-activation. A non-cooperative attempt that outlives its limit loses authority to
-participate; this is not a promise to physically retire arbitrary same-process
-code. A signal whose activation misses that lifetime is diagnosed and dropped,
-never replayed.
+Activation and handler attempts share a five-second bounded lifetime with their
+own cancellation signals; failures are diagnostic-only and never block peer
+plugins. A signal shares one five-second budget across eligibility and delivery
+(waiting for eligibility never cancels or restarts activation); non-cooperative
+work loses participation authority on expiry, and missed signals are diagnosed
+and dropped rather than replayed.
 
 ## Host Diagnostics
 
@@ -281,90 +245,49 @@ from ambient parent identity. Core adds no registry or watcher.
 
 ## Signals And Boundaries
 
-A process emits a complete owned signal at most once for that occurrence. Its
-producer awaits one bounded delivery invocation: applicable handlers begin
-independently and that invocation settles after every one succeeds, fails, or
-times out. No later process-finally drain or cross-signal ownership remains.
-Handler failure or timeout is non-authoritative silence apart from its
-diagnostic: it changes neither Heart truth, lifecycle, leash, public result, nor
-later Tell semantics. Keiyaku creates no retry queue, persistence record,
-compensating action, or generic event bus for plugins.
+A process emits each complete owned signal at most once per occurrence and
+awaits one bounded delivery invocation across applicable handlers independently
+(no process-finally drain, retry queue, persistence record, rollback, or generic
+event bus). Handler failure or timeout is diagnostic-only silence that never
+alters Heart truth, lifecycle, leash, public results, or later Tell semantics.
+Signals expose no provider, lifecycle, Settlement, or continuation custody.
 
-Normal Akuma birth attempts `akuma.born` after Soul is durable and its first
-Body has been recorded, before supervisor or Turn work. It carries frozen
-origin and caller attribution, the recorded Body identity, and any submitting
-initiator and Contract association already known to that launch. Absent caller
-projects unknown. Spawns and forks share this Body-owned producer; wake and succession never replay it. Sealed unborn coordinates emit
-nothing. Loss or failed preparation after Soul durability but before this point
-may leave zero notification. Delivery is best effort, not exactly once or proof
-of provider startup, and cannot roll back birth. This deliberately replaces
-`akuma.called` without an alias or dual emission; the plugin contract version
-stays unchanged for this coordinated replacement.
+- **`akuma.born`:** attempted on normal birth (spawn and fork, never wake,
+  succession, or sealed unborn coordinates) after Soul durability and first Body
+  recording, before supervisor or Turn work. Carries frozen origin, caller
+  attribution (unknown when absent), recorded Body identity, and known
+  initiator/Contract association. Best-effort only; never proves provider
+  startup or rolls back birth.
+- **`akuma.reported`:** emitted once after durable Heart admission of an
+  explicit progress report, carrying its identity, content, time, Akuma/Body/Turn
+  correlation, and captured Heart audience. Report custody stays with Akuma;
+  unavailable audience is diagnostic-only with no fallback recipient.
+- **`akuma.turn-started`:** emitted after Turn start and Tell bindings are
+  durable, before provider work, carrying Akuma/Turn identity and optional
+  initiator; awaited on the Body's critical path.
+- **`akuma.turn-outcome`:** emitted after every durable terminal Turn
+  (including later-Tell Turns), carrying the committed outcome (no answer or
+  failure reason on cancellation) and captured Heart audience. Native outcomes
+  await one bounded attempt before the next Turn; Body control cancellation ends
+  the attempt without canceling activation, recalling accepted delivery, or
+  blocking provider retirement. Terminal-cleanup outcomes emit in commit order
+  before Body-end delivery without holding failure settlement or leash release.
+- **`akuma.outcome-observed`:** emitted in the observing process when public
+  Akuma reads (status, wait/idle, history, stream, Tell observation, bounded
+  spawn; never roster, board, incidental reads, or lifecycle production)
+  establish an exact retained answered, failed, or canceled outcome. Knowing it
+  exists neither consumes its body nor judges idle; each operation deduplicates
+  within itself and delivers concurrent bounded attempts over only its observed
+  view (Wait uses compact native evidence without reading answer text). Missing
+  or pruned evidence and deadlines invent no identity, decoding failure never
+  undoes established observation, and later reads never replay it.
+- **`akuma.body-ended`:** emitted after durable Body termination, carrying the
+  Akuma, Body sequence, and terminal reason (including hung custody) for that
+  Body alone (never an Akuma-wide idle signal). Abnormal endings address only
+  their exact captured Heart audience; normal completions notify mirrors without
+  a directed card.
 
-A committed explicit progress report emits `akuma.reported` once after its Heart
-admission. The signal carries that exact report's identity, content, time, and
-Akuma, Body, and Turn correlation, and the Heart audience observed with admission.
-Its unavailability is diagnostic; it neither refuses the report nor supplies a
-fallback recipient. Delivery remains one bounded attempt: no rollback, replay
-queue, receipt guarantee, or change to completion and outcome observation.
-Report custody belongs to Akuma, not to an observer plugin.
-
-A started Turn emits `akuma.turn-started` after its start and Tell bindings are
-durable, before provider work. It carries Akuma/Turn identity and optional
-initiator, correlating with the later outcome even if that Turn fails. Without a
-committed start it emits nothing. The Body awaits one bounded delivery on this
-critical path.
-
-Every committed terminal Turn emits `akuma.turn-outcome` after durability,
-including later-Tell Turns. It carries the exact committed outcome and the
-Heart audience captured at the terminal transition. Cancellation carries no
-answer or failure reason. A native outcome's producing Body awaits its one
-bounded attempt before proceeding to another Turn. Body control cancellation
-ends the attempt immediately and cancels handler participation; the dropped
-participation is diagnostic only. This does not cancel plugin activation or
-other notifications, recall accepted external delivery, or create a duty to
-join noncooperative hook work. It changes neither the committed outcome nor
-the independent proof needed for provider retirement. Newly committed outcomes
-from terminal cleanup are attempted in commit order before Body-end delivery,
-without holding failure settlement or leash release for those attempts. Signals
-expose no provider or continuation custody; plugins neither participate in providers,
-lifecycle verbs, inputs, or Settlement, nor make birth reversible, add pre-Body
-listeners, or create rollback or cross-process continuations.
-
-Public Akuma observation emits `akuma.outcome-observed` when it establishes an
-exact retained answered, failed, or canceled outcome. Knowing it exists neither
-consumes its body nor judges idle. Status, wait and idle, history, stream, Tell
-observation, and bounded spawn participate; roster, board, incidental reads, and lifecycle
-production do not. Running execution may have an observed past outcome. Missing
-or pruned evidence and deadlines invent no identity; decoding failure never
-undoes an established observation.
-
-Each operation owns delivery and deduplicates the same Akuma/outcome only within
-that operation. Status and wait observe their selected views, never incidental
-history. History observes its returned page or chosen result; stream observes
-its emitted window; input-bound observation uses only its exact admission's
-outcome. Wait delivers the exact identities established by its compact final
-native evidence without reading answer text for notification; completion probes
-establish no observation. Results established together receive
-concurrent bounded attempts, awaited without a detached queue or multiplied
-timeout.
-
-Observation occurs in the process returning the result that establishes
-identity. Later reads never reconstruct or replay it. These observations are
-neither Keiyaku acknowledgment facts nor
-cross-operation receipts. The observing integration uses its own local
-ownership; attribution grants no permission and changes no public result.
-
-The Square observer applies exact suppression solely to the observed Owner and
-retained Turn identity. Its full success notice carries the exact committed
-answer; failed-Turn and abnormal-Body notices retain readable markers. Attribution
-is opaque and never parsed as a participant name. Missing integration or
-attribution stays silence, and failed delivery never changes outcome truth.
-
-Every Body that reaches a durable terminal state emits `akuma.body-ended` after
-that Body fact is durable. The signal identifies the Akuma and Body sequence
-and carries the terminal reason, including hung custody. It observes that Body
-only; a successor may already be running when the signal is delivered, and the
-signal does not redefine it as an Akuma-wide idle notification. An abnormal end
-carries only its exact Heart audience, with no fallback. Normal completion still
-notifies the mirror without a directed card.
+The Square observer suppresses only the exact observed Owner and retained Turn
+identity; full success notices carry the committed answer, while failed-Turn and
+abnormal-Body notices keep readable markers. Missing integration or attribution
+stays silent.

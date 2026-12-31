@@ -31,9 +31,11 @@ Text helps a caller scan complete Debt identity, current disposition, priority,
 and title, then follows an entity with owned relationship and evidence detail
 when requested. Complete identifiers and opaque evidence remain copyable; the
 renderer may wrap prose but must not silently truncate or invent Debt facts.
-Bounded Debt catalogues distinguish a complete observation from one with more
-matching rows, but do not turn that distinction into counts, recovery advice,
-or another traversal interface.
+Standalone bounded Debt catalogues distinguish a complete observation from one
+with more matching rows without inventing counts, recovery advice, or another
+traversal interface (the composite World Debt board separately carries exact
+observed totals and remaining counts under [kanshi.md](kanshi.md) and
+[cli-output.md](cli-output.md)).
 Debt text makes accepted work, a substantive refusal, retryable contention,
 absence, and infrastructure failure distinguishable. JSON remains the same
 public Debt value, not a reduced text-derived format. Addressed receipts use the

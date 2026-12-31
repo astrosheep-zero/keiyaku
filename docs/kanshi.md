@@ -52,24 +52,18 @@ Debts. Holder failure leaves that association unavailable while independently
 readable World Debt rows remain visible.
 
 The World Contract section retains every readable active Contract in native
-recent-journal order, independent of the standalone catalogue's aperture,
-without splitting membership into delivery sub-groups.
-The board exposes every declared gate in declared order (with compact unmet
-requirement evidence when unsatisfied, missing, stale, or pending applicability)
-and direct prerequisite evidence throughout, using the lifecycle owner's
-judgment rather than judging placement. A pending applicability decision is not
-missing, stale, or denied testimony. A known unresolved prerequisite affects
-placement, not permission to start work. No reverse or transitive dependency
-discovery belongs on this board. Referenced endpoints share the same journal
-snapshot; only distinct required journals beyond the active set are read. An
-unproved endpoint is unknown, not missing, and does not establish a blocker.
-Delivered rows retain the current recorded delivery fact's observation instant
-from the same journal observation as their displayed candidate. Reusing that
-recorded delivery, or later verification, review, reintegration, or amendment
-without replacing it, keeps the same instant; a replacement delivery records a
-new one. Undelivered rows carry no delivered-candidate instant. Any presented
-age reads against the report observation time, not a per-row clock or a new
-persisted fact.
+recent-journal order, independent of the standalone catalogue's aperture. Each
+row carries declared gates in declared order (using the lifecycle owner's
+per-requirement judgment, keeping pending applicability distinct from missing,
+stale, or denied testimony) and direct prerequisite evidence without reverse or
+transitive discovery. Referenced endpoints share the same journal snapshot; only
+distinct required journals beyond the active set are read, and an unproved
+endpoint stays unknown rather than missing or blocking. Delivered rows retain
+the current recorded delivery fact's observation instant from that same journal
+observation (reused delivery or later testimony/reintegration/amendment keeps
+it; replacement records a new one; undelivered rows carry none). Any displayed
+age reads against the report observation time, not a per-row clock or persisted
+fact.
 
 Board counts describe the observed Contracts, not requirements. Delivered and
 undelivered counts partition membership without making delivery a lifecycle
@@ -108,15 +102,14 @@ Unmerged index evidence remains visible even without a live merge operation;
 an unavailable index never proves a conflict-free workspace.
 Contract wait observes the journal without enriching it with physical evidence.
 Akuma rows preserve the roster's standing surveillance or its diagnostic.
-Membership never selects or orders the board. A separate current-work
-observation adds the native semantic frontier and concrete current-action summary
-for every visible born World Akuma row from the same read. Optional recent detail never controls approval or pending-input
-evidence. No terminal-chat timeline or answer preview belongs in the World report.
-Unborn allocations have no frontier, and failed frontier observation remains
-explicit without changing roster membership. The bounded World report retains
-owner order, exact readable totals observed before bounding, skipped counts when
-unreadable members exist, and whether more rows remain without supplying a
-complete selector set.
+Membership never selects or orders the board. A separate current-work observation adds the native semantic frontier and
+concrete current-action summary for every visible born World Akuma row from the
+same read; optional recent detail never controls approval or pending-input
+evidence. Unborn allocations have no frontier, and failed frontier observation
+remains explicit without changing roster membership. The bounded World report
+retains owner order, exact readable totals observed before bounding, skipped
+counts when unreadable members exist, and whether more rows remain without
+supplying a complete selector set.
 
 The separate running-count observation observes the complete owner-classified running Akumas and
 open Debts, and counts active Contract journal membership in the observed Git
