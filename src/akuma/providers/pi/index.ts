@@ -22,7 +22,6 @@ import type { ResumeCoordinate } from "../../coordinate.js";
 import { abortable } from "../../abort.js";
 import { akumaExecutionEnvironment } from "../execution-environment.js";
 import {
-  AgentEventChannel,
   createProviderAttempt,
   launchPrompt,
   modelEvent,
@@ -35,7 +34,7 @@ import {
   type TellSubmission,
   type TurnResult,
 } from "../../provider.js";
-import { providerLifecycle } from "../lifecycle.js";
+import { providerLifecycle, type DriveSessionInput } from "../lifecycle.js";
 import { ToolObservations } from "../tool-observations.js";
 import { providerTurn } from "../turn.js";
 import { piSessionModel, piTerminalFailure, translatePiEvent, type PiEventState } from "./events.js";
@@ -92,7 +91,7 @@ function admitPiOptions(options: ProviderOptions): ReturnType<ProviderAdapter["a
 
 function piCreateOptions(
   sdk: PiSdk,
-  input: PiDriveInput,
+  input: DriveSessionInput,
   services: AgentSessionServices,
 ): CreateAgentSessionFromServicesOptions {
   let model: CreateAgentSessionOptions["model"];
@@ -126,8 +125,6 @@ function piCreateOptions(
   };
 }
 
-type PiDriveInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
-
 type PiCreatedSession = Awaited<ReturnType<PiSdk["createAgentSessionFromServices"]>>;
 type PiSessionSetup = Readonly<{
   created: PiCreatedSession;
@@ -136,7 +133,7 @@ type PiSessionSetup = Readonly<{
 }>;
 type PiNativeSession = PiCreatedSession["session"];
 type PiNativeMessage = Parameters<PiNativeSession["agent"]["steer"]>[0];
-async function createPiSession(sdk: PiSdk, execution: ProviderExecution, input: PiDriveInput): Promise<PiSessionSetup> {
+async function createPiSession(sdk: PiSdk, execution: ProviderExecution, input: DriveSessionInput): Promise<PiSessionSetup> {
   if (execution.config !== undefined) {
     throw new KeiyakuError(
       "invalid-input",
@@ -219,16 +216,13 @@ async function retirePiSession(native: PiNativeSession): Promise<void> {
 async function drivePi(
   sdk: PiSdk,
   execution: ProviderExecution,
-  input: PiDriveInput,
+  input: DriveSessionInput,
   custody: AttemptCustody,
 ): Promise<Session> {
   const { signal } = custody;
   const { created, extensionErrors, stopActorRequests } = await createPiSession(sdk, execution, input);
   const { session: native } = created;
   const { agent } = native;
-  const events = new AgentEventChannel();
-  const emit = events.emit.bind(events);
-  const eventState: PiEventState = { answer: "", assistantSeen: false, tools: new ToolObservations(emit) };
   const tells = tellRegistry<PiNativeMessage>((id) => `${native.sessionId}:${id}`);
   const subscriptions: Array<() => void> = [];
   let terminalFailure: string | null = null;
@@ -240,7 +234,7 @@ async function drivePi(
   const retired = new Promise<void>((resolve) => {
     retainRetirement = resolve;
   });
-  const turn = providerTurn(events, () => {
+  const turn = providerTurn(() => {
     tells.end();
     for (const unsubscribe of subscriptions) {
       try {
@@ -250,6 +244,9 @@ async function drivePi(
       }
     }
   });
+  const { events } = turn;
+  const emit = events.emit.bind(events);
+  const eventState: PiEventState = { answer: "", assistantSeen: false, tools: new ToolObservations(emit) };
   const retire = async (): Promise<void> => {
     // Binding may acquire extension resources; dispose only requests abort of
     // outstanding tool work. Both binding and the prompt itself must retire.
@@ -336,9 +333,7 @@ async function drivePi(
     }
   });
   return {
-    admission: { fence: native.sessionId },
-    events,
-    completion: turn.completion,
+    ...turn.session(native.sessionId),
     tell: (tell: Readonly<{ id: string; text: string }>): Promise<TellSubmission> => {
       if (turn.terminal) return Promise.resolve({ kind: "turn-ended" });
       const message: PiNativeMessage = {

@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import crossSpawn from "cross-spawn";
 import { spawnOptionsFor, type DetachedProcessInput } from "./launch.js";
-import { detachedExitStatus, retainDetachedExitEvidence } from "./process-exit.js";
+import { detachedExitEvidence } from "./process-exit.js";
 import { createProcessLifecycle } from "./lifecycle.js";
 import { terminateOwnedProcess } from "./termination.js";
 import type { DetachedProcessExit, OwnedProcess } from "./types.js";
@@ -36,18 +36,13 @@ type ProcessSpawner = (command: string, args: readonly string[], options: Proces
 
 type ProcessEnd =
   | Readonly<{ kind: "closed"; code: number | null }>
-  | Readonly<{ kind: "spawn-error"; error: Error }>
-  | Readonly<{ kind: "termination-error"; error: unknown }>;
+  | Readonly<{ kind: "spawn-error"; error: Error }>;
 
-function waitForProcessEnd(
-  child: ChildProcess,
-  terminationFailure: Promise<Readonly<{ kind: "termination-error"; error: unknown }>>,
-): Promise<ProcessEnd> {
-  const childEnd = new Promise<Exclude<ProcessEnd, { kind: "termination-error" }>>((resolve) => {
+function waitForProcessEnd(child: ChildProcess): Promise<ProcessEnd> {
+  return new Promise((resolve) => {
     child.once("close", (code) => resolve({ kind: "closed", code }));
     child.once("error", (error) => resolve({ kind: "spawn-error", error }));
   });
-  return Promise.race([childEnd, terminationFailure]);
 }
 
 export type CancellableProcess = Readonly<{
@@ -58,9 +53,7 @@ export type CancellableProcess = Readonly<{
   waitTermination(): Promise<void>;
 }>;
 
-export function spawnCancellableProcess(input: ProcessLaunch): CancellableProcess {
-  const child = spawn(input.argv[0]!, input.argv.slice(1), spawnOptionsFor(input, ["pipe", "pipe", "pipe"]));
-  let cancelled = false;
+function terminationRequest(child: ChildProcess) {
   let termination: Promise<void> | undefined;
   let reportTerminationFailure!: (error: unknown) => void;
   const terminationFailure = new Promise<never>((_resolve, reject) => {
@@ -74,21 +67,28 @@ export function spawnCancellableProcess(input: ProcessLaunch): CancellableProces
     }
     return termination;
   };
+  return { terminate, terminationFailure, waitTermination: () => termination };
+}
+
+export function spawnCancellableProcess(input: ProcessLaunch): CancellableProcess {
+  const child = spawn(input.argv[0]!, input.argv.slice(1), spawnOptionsFor(input, ["pipe", "pipe", "pipe"]));
+  const termination = terminationRequest(child);
+  let cancelled = false;
   const cancel = (): void => {
     if (cancelled) return;
     cancelled = true;
-    void terminate();
+    void termination.terminate();
   };
   input.signal?.addEventListener("abort", cancel, { once: true });
   if (input.signal?.aborted === true) cancel();
   return {
     child,
     cancelled: () => cancelled,
-    terminationFailure,
-    terminate,
+    terminationFailure: termination.terminationFailure,
+    terminate: termination.terminate,
     async waitTermination(): Promise<void> {
       input.signal?.removeEventListener("abort", cancel);
-      await termination;
+      await termination.waitTermination();
     },
   };
 }
@@ -190,27 +190,7 @@ export async function spawnDetachedProcess(input: DetachedProcessInput): Promise
       child.once("close", (code, signal) => {
         void (async () => {
           await lifecycle.terminate();
-          const status = detachedExitStatus(code, signal);
-          let failure: unknown;
-          let result: DetachedProcessExit | undefined;
-          let exitLog: Awaited<ReturnType<typeof open>> | undefined;
-          try {
-            exitLog = await open(input.log, "r+");
-            result = await retainDetachedExitEvidence(exitLog, input.log, from, code, signal);
-          } catch (error) {
-            failure = error;
-          }
-          try {
-            await exitLog?.close();
-          } catch (error) {
-            failure ??= error;
-          }
-          if (failure !== undefined) {
-            throw new Error(
-              `pre-admission ${status}: run-log evidence unavailable: ${failure instanceof Error ? failure.message : String(failure)}`,
-            );
-          }
-          resolve(result!);
+          resolve(await detachedExitEvidence(input.log, from, code, signal));
         })().catch(reject);
       });
     });
@@ -299,18 +279,7 @@ async function executeProcess(
 
   let stop: "timeout" | "cancelled" | undefined;
   let streamError: unknown;
-  let termination: Promise<void> | undefined;
-  let reportTerminationFailure!: (error: unknown) => void;
-  const terminationFailure = new Promise<Readonly<{ kind: "termination-error"; error: unknown }>>((resolve) => {
-    reportTerminationFailure = (error) => resolve({ kind: "termination-error", error });
-  });
-  const terminate = (): Promise<void> => {
-    if (termination === undefined) {
-      termination = terminateOwnedProcess(child);
-      void termination.catch(reportTerminationFailure);
-    }
-    return termination;
-  };
+  const { terminate, terminationFailure } = terminationRequest(child);
   const requestStop = (reason: "timeout" | "cancelled"): void => {
     if (stop !== undefined) return;
     stop = reason;
@@ -345,19 +314,21 @@ async function executeProcess(
   input.signal?.addEventListener("abort", cancel, { once: true });
   const timeout = timeoutMs === undefined ? undefined : setTimeout(() => requestStop("timeout"), timeoutMs);
 
-  const retire = (): void => {
+  const stopObserving = (): void => {
     if (timeout !== undefined) clearTimeout(timeout);
     input.signal?.removeEventListener("abort", cancel);
+  };
+  const retire = (): void => {
+    stopObserving();
     void terminate();
   };
   // Descendants can retain the output pipes after leader exit, so cleanup must
   // start at exit rather than waiting for close. Close still drains the output.
   child.once("exit", retire);
-  const terminal = await waitForProcessEnd(child, terminationFailure);
-  if (timeout !== undefined) clearTimeout(timeout);
-  input.signal?.removeEventListener("abort", cancel);
-  child.removeListener("exit", retire);
-  if (terminal.kind === "termination-error") throw terminal.error;
+  const terminal = await Promise.race([waitForProcessEnd(child), terminationFailure]).finally(() => {
+    stopObserving();
+    child.removeListener("exit", retire);
+  });
   await terminate();
   output.finish();
 
@@ -366,7 +337,7 @@ async function executeProcess(
 }
 
 function processConsumption(
-  terminal: Exclude<ProcessEnd, { kind: "termination-error" }>,
+  terminal: ProcessEnd,
   capture: ProcessCapture,
   pid: number | null,
   streamError: unknown,

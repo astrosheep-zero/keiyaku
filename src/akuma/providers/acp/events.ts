@@ -1,5 +1,5 @@
 import type { SessionUpdate, ToolCallLocation } from "@agentclientprotocol/sdk";
-import { otherToolCall, type AgentEvent, type ToolCall } from "../../provider.js";
+import { otherToolCall, type AgentEvent, type ToolCall, type ToolResult } from "../../provider.js";
 import {
   nonblank,
   object,
@@ -55,7 +55,7 @@ function locationCall(locations: readonly ToolCallLocation[] | null | undefined)
 }
 
 /** Only native text blocks or a raw string are observed output. */
-function verifiedToolOutput(update: AcpToolUpdate): string | undefined {
+export function acpToolOutput(update: AcpToolUpdate): string | undefined {
   const blocks = update.content?.flatMap((entry) => (entry.type === "content" ? [entry.content] : []));
   return observedTextBlocks(blocks, "") ?? stringValue(update.rawOutput);
 }
@@ -70,15 +70,34 @@ function standardCall(update: AcpToolUpdate): ToolCall | undefined {
   return command === undefined ? undefined : { kind: "run", command };
 }
 
-function toolContinuation(update: AcpToolUpdate, state: AcpEventState) {
-  const previous = state.tools.get(update.toolCallId);
-  if (previous?.phase === "completed") return undefined;
-  const finished = update.status === "completed" || update.status === "failed";
-  if (!finished && previous === undefined && update.sessionUpdate === "tool_call_update") return undefined;
-  return { previous, finished };
+export type AcpToolRefinement = (
+  update: AcpToolUpdate,
+  previous: ReturnType<ToolObservations["get"]>,
+  finished: boolean,
+) => { name: string; call: ToolCall | undefined; result?: ToolResult } | undefined;
+
+function standardObservation(update: AcpToolUpdate, previous?: string): NonNullable<ReturnType<AcpToolRefinement>> {
+  const name = nonblank(update.name) ?? nonblank(update.title) ?? previous ?? "ACP tool";
+  return { name, call: standardCall(update) ?? otherToolCall(name, update.rawInput) };
 }
 
-export function emitAcpUpdate(update: SessionUpdate, state: AcpEventState, emit: Emit): void {
+function emitAcpTool(update: AcpToolUpdate, state: AcpEventState, emit: Emit, refine?: AcpToolRefinement): void {
+  const id = update.toolCallId;
+  const previous = state.tools.get(id);
+  const finished = update.status === "completed" || update.status === "failed";
+  if (previous?.phase === "completed" || (!finished && !previous && update.sessionUpdate === "tool_call_update"))
+    return;
+  const { name, call, result } = refine?.(update, previous, finished) ?? standardObservation(update, previous?.name);
+  const observed = call === undefined ? undefined : { name, call };
+  if (finished || previous?.phase !== "started") flushAcpEvents(state, emit);
+  if (finished) {
+    state.tools.finish(id, observed, result ?? toolResult(
+      update.status === "completed" ? "ok" : "error", acpToolOutput(update),
+    ));
+  } else if (observed) state.tools.start(id, observed);
+}
+
+export function emitAcpUpdate(update: SessionUpdate, state: AcpEventState, emit: Emit, refine?: AcpToolRefinement): void {
   switch (update.sessionUpdate) {
     case "agent_message_chunk":
       if (update.content.type === "text")
@@ -88,20 +107,8 @@ export function emitAcpUpdate(update: SessionUpdate, state: AcpEventState, emit:
       if (update.content.type === "text") appendBlock(state, "thought", update.content.text, emit);
       return;
     case "tool_call":
-    case "tool_call_update": {
-      const continuation = toolContinuation(update, state);
-      if (continuation === undefined) return;
-      const { previous, finished } = continuation;
-      const name = nonblank(update.name) ?? nonblank(update.title) ?? previous?.name ?? "ACP tool";
-      const call = standardCall(update) ?? otherToolCall(name, update.rawInput);
-      const observed = { name, call };
-      if (finished || previous?.phase !== "started") flushAcpEvents(state, emit);
-      if (finished) {
-        const result = toolResult(update.status === "completed" ? "ok" : "error", verifiedToolOutput(update));
-        state.tools.finish(update.toolCallId, observed, result);
-      } else state.tools.start(update.toolCallId, observed);
-      return;
-    }
+    case "tool_call_update":
+      return emitAcpTool(update, state, emit, refine);
     case "user_message_chunk":
       flushAcpEvents(state, emit);
       return;

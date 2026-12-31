@@ -1,6 +1,6 @@
 import { createProviderAttempt, type AttemptCustody, type ProviderAdapter, type Session } from "../provider.js";
 
-type DriveInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
+export type DriveSessionInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
 
 /**
  * Start and resume share one custody descriptor: each creates one attempt whose
@@ -8,9 +8,9 @@ type DriveInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullab
  * cancellation notification.
  */
 export function providerLifecycle(
-  drive: (input: DriveInput, custody: AttemptCustody) => Promise<Session>,
+  drive: (input: DriveSessionInput, custody: AttemptCustody) => Promise<Session>,
 ): Pick<ProviderAdapter, "start" | "resume"> {
-  const attempt = (input: DriveInput) =>
-    createProviderAttempt(input.signal, async (custody) => await drive({ ...input, signal: custody.signal }, custody));
+  const attempt = (input: DriveSessionInput) =>
+    createProviderAttempt(input.signal, (custody) => drive({ ...input, signal: custody.signal }, custody));
   return { start: attempt, resume: attempt };
 }

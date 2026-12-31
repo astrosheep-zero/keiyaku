@@ -1,6 +1,6 @@
 import type * as Acp from "@agentclientprotocol/sdk";
 import {
-  AgentEventChannel,
+  type AgentEventChannel,
   launchPrompt,
   modelEvent,
   type AttemptCustody,
@@ -10,13 +10,13 @@ import {
   type TurnResult,
 } from "../../provider.js";
 import { createAcpEventState, flushAcpEvents, type AcpEventState } from "../acp/events.js";
-import { acpDiagnostic } from "../acp/transport.js";
+import { acpDiagnostic, promptAcp, successfulAcpStop, type AcpConnection } from "../acp/transport.js";
 import { nonblank, object } from "../decode.js";
+import type { DriveSessionInput } from "../lifecycle.js";
 import { providerTurn } from "../turn.js";
 import { answerResult, emitAntigravityUpdate } from "./events.js";
-import { connect, openSession, type Launch, type PermissionHandler, type StartInput } from "./native.js";
+import { connect, openSession, type Launch, type PermissionHandler } from "./native.js";
 
-type Connection = Awaited<ReturnType<typeof connect>>;
 type Handoff = {
   prevSeq: number;
   nextSeq: number;
@@ -26,13 +26,13 @@ type Handoff = {
 const ended = { kind: "turn-ended" } as const;
 
 function promptDriver(
-  native: Connection,
+  native: AcpConnection,
   sessionId: string,
   turn: ReturnType<typeof providerTurn>,
   narration: AcpEventState,
   finish: (outcome: TurnResult) => void,
 ) {
-  const { agent, acp, signal } = native;
+  const { acp, signal } = native;
   let activeSeq = 0;
   let inFlight = 0;
   let handoff: Handoff | undefined;
@@ -54,7 +54,7 @@ function promptDriver(
       return;
     }
     if ("error" in outcome) failure ??= acpDiagnostic(acp, outcome.error);
-    else if (!["end_turn", "max_tokens", "max_turn_requests"].includes(outcome.stopReason))
+    else if (!successfulAcpStop(outcome.stopReason))
       failure ??= `Antigravity prompt ended ${outcome.stopReason}`;
     else if (seq === activeSeq) latest = outcome.stopReason;
 
@@ -71,15 +71,10 @@ function promptDriver(
   };
   const send = (seq: number, text: string) => {
     inFlight++;
-    void agent
-      .request(acp.methods.agent.session.prompt, {
-        sessionId,
-        prompt: [{ type: "text", text }],
-      })
-      .then(
-        (response) => settle(seq, response),
-        (error: unknown) => settle(seq, { error }),
-      );
+    void promptAcp(native, sessionId, text).then(
+      (response) => settle(seq, response),
+      (error: unknown) => settle(seq, { error }),
+    );
   };
   const tell: NonNullable<Session["tell"]> = ({ id, text }) => {
     const submission = queue.then(() => {
@@ -136,17 +131,17 @@ function permissionHandler(events: AgentEventChannel, interactive: boolean, reti
   };
 }
 
-export async function startSession(launch: Launch, input: StartInput, custody: AttemptCustody): Promise<Session> {
-  const events = new AgentEventChannel();
-  const emit = events.emit.bind(events);
-  const narration = createAcpEventState(emit);
+export async function startSession(launch: Launch, input: DriveSessionInput, custody: AttemptCustody): Promise<Session> {
   const retired = new AbortController();
   let prompts: ReturnType<typeof promptDriver> | undefined;
-  const turn = providerTurn(events, () => {
+  const turn = providerTurn(() => {
     prompts?.end();
     retired.abort();
     flushAcpEvents(narration, emit);
   });
+  const { events } = turn;
+  const emit = events.emit.bind(events);
+  const narration = createAcpEventState(emit);
   const finish = (result: TurnResult) => {
     if (turn.finish(result)) void native.close();
   };
@@ -157,7 +152,7 @@ export async function startSession(launch: Launch, input: StartInput, custody: A
     stop: (diagnostic) => turn.finish({ kind: "failed", diagnostic }),
     permission: permissionHandler(events, launch.config.dangerouslySkipPermissions === false, retired.signal),
     update(update) {
-      if (turn.terminal || !prompts) return;
+      if (!prompts) return;
       try {
         emitAntigravityUpdate(update, narration, emit);
       } catch (error) {
@@ -178,7 +173,7 @@ export async function startSession(launch: Launch, input: StartInput, custody: A
         diagnostic: exit.stderr || `Antigravity process exited (${exit.code ?? exit.signal})`,
       }),
     );
-    return { admission: { fence: sessionId }, events, completion: turn.completion, tell: prompts.tell };
+    return { ...turn.session(sessionId), tell: prompts.tell };
   } catch (error) {
     if (turn.fail(error) && !custody.signal.aborted) void native.close();
     throw error;

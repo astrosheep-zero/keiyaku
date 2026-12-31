@@ -1,6 +1,6 @@
 import { LineRpcProcess } from "../../../runtime/proc/line-rpc.js";
 import {
-  AgentEventChannel,
+  type AgentEventChannel,
   createProviderAttempt,
   launchPrompt,
   modelEvent,
@@ -12,13 +12,11 @@ import {
 } from "../../provider.js";
 import { nonblank, object } from "../decode.js";
 import { akumaActorEnvironment, akumaExecutionEnvironment } from "../execution-environment.js";
-import { providerLifecycle } from "../lifecycle.js";
+import { providerLifecycle, type DriveSessionInput } from "../lifecycle.js";
 import { ToolObservations } from "../tool-observations.js";
 import { providerTurn } from "../turn.js";
 import type { ProviderExecution } from "../../provider-recipe.js";
 import { codexNotificationResult, type CodexTurnState } from "./events.js";
-
-type StartInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
 
 async function initializeCodex(server: LineRpcProcess): Promise<void> {
   await server.request("initialize", {
@@ -46,12 +44,6 @@ function turnId(result: unknown): string {
   const id = nonblank(turn?.id);
   if (id === undefined) throw new Error("codex app-server did not return a turn id");
   return id;
-}
-
-/** Thread admission answers with the model the server actually loaded. */
-function emitAdmittedModel(result: unknown, events: AgentEventChannel): void {
-  const model = nonblank(object(result)?.model);
-  if (model !== undefined) events.emit(modelEvent(model));
 }
 
 async function steerTurn(
@@ -120,7 +112,7 @@ function forwardedEnvVars(
 
 async function codexThreadConfig(
   server: LineRpcProcess,
-  input: StartInput,
+  input: DriveSessionInput,
   config?: Readonly<Record<string, unknown>>,
 ): Promise<Readonly<Record<string, unknown>> | undefined> {
   if (input.execution === undefined) return config;
@@ -143,7 +135,7 @@ async function codexThreadConfig(
 
 async function admitTurn(
   server: LineRpcProcess,
-  input: StartInput,
+  input: DriveSessionInput,
   state: CodexTurnState,
   events: AgentEventChannel,
   config?: Readonly<Record<string, unknown>>,
@@ -161,16 +153,13 @@ async function admitTurn(
         ? { baseInstructions: input.options.systemPrompt }
         : { developerInstructions: input.options.systemPrompt }),
   };
-  if (input.session.kind === "fresh") {
-    const admitted = await server.request("thread/start", threadParams);
-    state.threadId = threadId(admitted);
-    emitAdmittedModel(admitted, events);
-  } else {
-    const resumed = input.session.coordinate.sessionId;
-    const admitted = await server.request("thread/resume", { threadId: resumed, ...threadParams });
-    state.threadId = threadId(admitted, resumed);
-    emitAdmittedModel(admitted, events);
-  }
+  const resumed = input.session.kind === "resume" ? input.session.coordinate.sessionId : undefined;
+  const admitted = input.session.kind === "fresh"
+    ? await server.request("thread/start", threadParams)
+    : await server.request("thread/resume", { threadId: resumed, ...threadParams });
+  state.threadId = threadId(admitted, resumed);
+  const model = nonblank(object(admitted)?.model);
+  if (model !== undefined) events.emit(modelEvent(model));
   input.signal?.throwIfAborted();
   events.emit({ type: "session", coordinate: { sessionId: state.threadId } });
   state.turnId = turnId(
@@ -200,18 +189,7 @@ async function forkCodex(
   if (!("sessionId" in input.session)) throw new Error("Codex app-server fork requires sessionId");
   const { signal } = custody;
   signal.throwIfAborted();
-  const server = new LineRpcProcess({
-    argv: [execution.executable ?? "codex", "app-server", "--listen", "stdio://"],
-    cwd: input.cwd,
-    env: akumaExecutionEnvironment(process.env, execution.env),
-  });
-  let retire!: () => void;
-  const closed = new Promise<void>((resolve) => { retire = resolve; }).then(() => server.endInputAndDrain());
-  custody.own({
-    closed,
-    abort: () => { retire(); return closed; },
-    forceDispose: () => server.close(true),
-  });
+  const { server, retire } = ownCodexServer(execution, input, custody);
   try {
     await initializeCodex(server);
     signal.throwIfAborted();
@@ -230,24 +208,45 @@ async function forkCodex(
   }
 }
 
-function codexServer(execution: ProviderExecution, input: StartInput): LineRpcProcess {
-  return new LineRpcProcess({
+function ownCodexServer(
+  execution: ProviderExecution,
+  input: Pick<DriveSessionInput, "cwd" | "execution">,
+  custody: AttemptCustody,
+  stopTurn?: (diagnostic: string) => void,
+) {
+  const server = new LineRpcProcess({
     argv: [execution.executable ?? "codex", "app-server", "--listen", "stdio://"],
     cwd: input.cwd,
     env: akumaExecutionEnvironment(process.env, execution.env, [], input.execution),
   });
+  let retainRetirement!: (operation: Promise<void>) => void;
+  const retired = new Promise<void>((resolve) => {
+    retainRetirement = resolve;
+  });
+  let closing: Promise<void> | undefined;
+  let forcing: Promise<void> | undefined;
+  const retire = (force = false): Promise<void> => {
+    // Control may escalate even after terminal evidence started graceful drain.
+    if (force) forcing ??= server.close(true);
+    if (closing === undefined) retainRetirement((closing = forcing ?? server.endInputAndDrain()));
+    return force ? forcing! : closing;
+  };
+  const stop = (forced: boolean) => {
+    stopTurn?.(`codex app-server ${forced ? "force-disposed" : "interrupted"}`);
+    return retire(forced || stopTurn !== undefined);
+  };
+  custody.own({ closed: retired.finally(() => server.exited), abort: () => stop(false), forceDispose: () => stop(true) });
+  return { server, retire };
 }
 
-async function startCodex(execution: ProviderExecution, input: StartInput, custody: AttemptCustody): Promise<Session> {
+async function startCodex(execution: ProviderExecution, input: DriveSessionInput, custody: AttemptCustody): Promise<Session> {
   const { signal } = custody;
   if (input.session.kind === "resume" && !("sessionId" in input.session.coordinate))
     throw new Error("Codex app-server resume requires sessionId");
   signal.throwIfAborted();
-  const turn = providerTurn(new AgentEventChannel());
-  const server = codexServer(execution, input);
-  let retainRetirement!: (operation: Promise<void>) => void;
-  const retired = new Promise<void>((resolve) => {
-    retainRetirement = resolve;
+  const turn = providerTurn();
+  const { server, retire } = ownCodexServer(execution, input, custody, (diagnostic) => {
+    turn.finish({ kind: "failed", diagnostic });
   });
   const state: CodexTurnState = {
     get settled() {
@@ -256,26 +255,15 @@ async function startCodex(execution: ProviderExecution, input: StartInput, custo
     tools: new ToolObservations((event) => turn.events.emit(event)),
   };
   const finish = (result: TurnResult): void => {
-    if (turn.finish(result)) retainRetirement(server.endInputAndDrain());
+    if (turn.finish(result)) void retire();
   };
-  const stop = (diagnostic: string): Promise<void> => {
-    const won = turn.finish({ kind: "failed", diagnostic });
-    const closing = server.close(true);
-    if (won) retainRetirement(closing);
-    return closing;
-  };
-  custody.own({
-    closed: retired.finally(() => server.exited),
-    abort: () => stop("codex app-server interrupted"),
-    forceDispose: () => stop("codex app-server force-disposed"),
-  });
   server.onNotification((notification) => {
     if (turn.terminal) return;
     try {
       const result = codexNotificationResult(notification, state, turn.events);
       if (result !== undefined) finish(result);
     } catch (error) {
-      if (turn.fail(error)) retainRetirement(server.endInputAndDrain());
+      if (turn.fail(error)) void retire();
     }
   });
   void server.exited.then(
@@ -295,14 +283,12 @@ async function startCodex(execution: ProviderExecution, input: StartInput, custo
     await admitTurn(server, input, state, turn.events, execution.config);
     signal.throwIfAborted();
   } catch (error) {
-    if (turn.fail(error)) retainRetirement(server.close(true));
+    if (turn.fail(error)) void retire(true);
     if (signal.aborted) throw signal.reason;
     throw error instanceof Error ? error : new Error(diagnostic(error));
   }
   return {
-    admission: { fence: state.turnId! },
-    events: turn.events,
-    completion: turn.completion,
+    ...turn.session(state.turnId!),
     tell: (tell) => steerTurn(server, state, tell),
   };
 }

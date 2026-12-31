@@ -1,12 +1,11 @@
-import type { SessionConfigOption, SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk";
+import type { SessionConfigOption, SessionUpdate } from "@agentclientprotocol/sdk";
 import { modelEvent, otherToolCall, type AgentEvent, type ToolCall, type TurnResult } from "../../provider.js";
-import { emitAcpUpdate, flushAcpEvents, type AcpEventState } from "../acp/events.js";
+import { acpToolOutput, emitAcpUpdate, type AcpEventState, type AcpToolRefinement } from "../acp/events.js";
 import {
   fileChangeToolCall,
   finiteNumber,
   nonblank,
   object,
-  observedTextBlocks,
   readToolCall,
   searchToolCall,
   stringValue,
@@ -55,18 +54,21 @@ function nativeCall(name: string, input: Readonly<Record<string, unknown>> | und
   return undefined;
 }
 
-function nativeResult(update: ToolCallUpdate, name: string) {
-  const command = name === "run_command" ? object(update.rawOutput) : undefined;
-  const blocks = update.content?.flatMap((entry) => (entry.type === "content" ? [entry.content] : []));
-  const output = stringValue(command?.output) ?? observedTextBlocks(blocks, "") ?? stringValue(update.rawOutput);
-  return toolResult(update.status === "completed" ? "ok" : "error", output, undefined, command?.exit_code);
-}
-
 const relayed = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:.+$/iu;
 
-function toolName(update: ToolCallUpdate, previous?: string) {
-  return nonblank(update.name) ?? previous ?? nonblank(update.title) ?? "ACP tool";
-}
+const refineTool: AcpToolRefinement = (update, previous, finished) => {
+  const name = nonblank(update.name) ?? previous?.name ?? nonblank(update.title) ?? "ACP tool";
+  const call = nativeCall(name, object(update.rawInput));
+  if (!call && !(finished && previous?.call)) return undefined;
+  if (!finished) return { name, call };
+  const command = name === "run_command" ? object(update.rawOutput) : undefined;
+  return { name, call, result: toolResult(
+    update.status === "completed" ? "ok" : "error",
+    stringValue(command?.output) ?? acpToolOutput(update),
+    undefined,
+    command?.exit_code,
+  ) };
+};
 
 export function emitAntigravityUpdate(update: SessionUpdate, state: AcpEventState, emit: Emit): void {
   if (update.sessionUpdate === "config_option_update") {
@@ -74,31 +76,9 @@ export function emitAntigravityUpdate(update: SessionUpdate, state: AcpEventStat
     if (model !== undefined) emit(modelEvent(model));
     return;
   }
-  // Standard ACP owns text assembly, including answer reset at each new message id.
-  if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
-    return emitTool(update, state, emit);
-  emitAcpUpdate(update, state, emit);
-}
-
-function emitTool(
-  update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>,
-  state: AcpEventState,
-  emit: Emit,
-): void {
-  const id = update.toolCallId;
-  const previous = state.tools.get(id);
-  if (relayed.test(id) || previous?.phase === "completed") return;
-  const name = toolName(update, previous?.name);
-  const call = nativeCall(name, object(update.rawInput));
-  const finished = update.status === "completed" || update.status === "failed";
-  if (!call && !(finished && previous?.call)) return emitAcpUpdate(update, state, emit);
-  if (finished) {
-    flushAcpEvents(state, emit);
-    state.tools.finish(id, call ? { name, call } : undefined, nativeResult(update, name));
-  } else if (call && (previous || update.sessionUpdate === "tool_call")) {
-    if (!previous) flushAcpEvents(state, emit);
-    state.tools.start(id, { name, call });
-  }
+  if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+    relayed.test(update.toolCallId)) return;
+  emitAcpUpdate(update, state, emit, refineTool);
 }
 
 export function parseTurnError(answer: string): string | undefined {

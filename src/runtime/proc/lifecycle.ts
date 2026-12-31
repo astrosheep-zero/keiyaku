@@ -8,24 +8,22 @@ export function createProcessLifecycle(
   runTermination: (force: boolean) => Promise<void>,
   releaseCustody: () => void,
 ): ProcessLifecycle {
-  let state: "active" | "terminating" | "inert" = "active";
+  let inert = false;
   let termination: Promise<void> | undefined;
   return {
     markInert(): void {
-      state = "inert";
+      inert = true;
     },
     terminate(force = false): Promise<void> {
-      if (state === "inert") return Promise.resolve();
-      if (termination !== undefined) return termination;
-      state = "terminating";
-      termination = runTermination(force).finally(() => {
-        state = "inert";
+      if (inert) return Promise.resolve();
+      termination ??= runTermination(force).finally(() => {
+        inert = true;
       });
       return termination;
     },
     release(): void {
-      if (state === "inert") return;
-      state = "inert";
+      if (inert) return;
+      inert = true;
       releaseCustody();
     },
   };

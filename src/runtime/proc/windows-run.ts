@@ -1,7 +1,7 @@
-import { open, type FileHandle } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { createInterface, type Interface } from "node:readline";
 import { launchFailure, spawnWindowsLauncher, type DetachedProcessInput } from "./launch.js";
-import { detachedExitStatus, retainDetachedExitEvidence } from "./process-exit.js";
+import { detachedExitEvidence } from "./process-exit.js";
 import { createProcessLifecycle, type ProcessLifecycle } from "./lifecycle.js";
 import { settleWindowsTermination, terminateWindowsTree } from "./termination.js";
 import type { DetachedProcessExit, OwnedProcess } from "./types.js";
@@ -99,31 +99,13 @@ function recordWindowsExit(context: WindowsContext, code: number): void {
   context.finished = true;
   context.lifecycle?.markInert();
   void (async () => {
-    let failure: unknown;
-    let result: DetachedProcessExit | undefined;
-    let exitLog: FileHandle | undefined;
-    try {
-      exitLog = await open(context.input.log, "r+");
-      result = await retainDetachedExitEvidence(exitLog, context.input.log, context.from, code, null);
-    } catch (error) {
-      failure = error;
-    }
-    try {
-      await exitLog?.close();
-    } catch (error) {
-      failure ??= error;
-    }
-    context.reader.close();
-    context.child.stdin?.end();
-    context.child.stdout?.resume();
-    if (failure !== undefined) {
-      const status = detachedExitStatus(code, null);
-      throw new Error(
-        `pre-admission ${status}: run-log evidence unavailable: ${failure instanceof Error ? failure.message : String(failure)}`,
-      );
-    }
+    const result = await detachedExitEvidence(context.input.log, context.from, code, null).finally(() => {
+      context.reader.close();
+      context.child.stdin?.end();
+      context.child.stdout?.resume();
+    });
     await settleWindowsTermination(Promise.resolve());
-    context.exitResolve(result!);
+    context.exitResolve(result);
   })().catch(context.exitReject);
 }
 

@@ -1,11 +1,35 @@
 import { open, type FileHandle } from "node:fs/promises";
 import type { DetachedProcessExit } from "./types.js";
 
-export function detachedExitStatus(code: number | null, signal: NodeJS.Signals | null): string {
+function detachedExitStatus(code: number | null, signal: NodeJS.Signals | null): string {
   return code === null ? `signal ${signal ?? "unknown"}` : `exit ${code}`;
 }
 
-export async function retainDetachedExitEvidence(
+export async function detachedExitEvidence(
+  path: string,
+  from: number,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+): Promise<DetachedProcessExit> {
+  try {
+    const log = await open(path, "r+");
+    let result: DetachedProcessExit;
+    try {
+      result = await retainDetachedExitEvidence(log, path, from, code, signal);
+    } catch (error) {
+      await log.close().catch(() => undefined);
+      throw error;
+    }
+    await log.close();
+    return result;
+  } catch (error) {
+    throw new Error(
+      `pre-admission ${detachedExitStatus(code, signal)}: run-log evidence unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+async function retainDetachedExitEvidence(
   log: FileHandle,
   path: string,
   from: number,

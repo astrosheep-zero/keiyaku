@@ -1,7 +1,6 @@
 import type { ModelRef, V2Event } from "@opencode/client";
 import { SessionMessage } from "@opencode/schema/session-message";
 import {
-  AgentEventChannel,
   createProviderAttempt,
   launchPrompt,
   tellRegistry,
@@ -12,12 +11,11 @@ import {
 import type { ResumeCoordinate } from "../../heart/index.js";
 import type { ProviderExecution, ProviderOptions } from "../../provider-recipe.js";
 import { nonblank, object } from "../decode.js";
-import { providerLifecycle } from "../lifecycle.js";
+import { providerLifecycle, type DriveSessionInput } from "../lifecycle.js";
 import { providerTurn } from "../turn.js";
 import { createEventState, diagnostic, mapEvent } from "./events.js";
 import { NativeOpencodeRuntime, type RuntimeOpener } from "./session.js";
 
-type Input = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
 
 function sessionId(value: ResumeCoordinate): string {
   if (!("sessionId" in value) || value.sessionId === undefined) throw new Error("OpenCode resume requires sessionId");
@@ -191,7 +189,7 @@ async function observe(
 
 async function acquireSession(
   runtime: NativeOpencodeRuntime,
-  input: Input,
+  input: DriveSessionInput,
   resumeID: string | undefined,
   model: ModelRef | undefined,
 ): Promise<{ sessionID: string; info: Awaited<ReturnType<NativeOpencodeRuntime["client"]["session"]["get"]>> }> {
@@ -256,7 +254,7 @@ async function writeInstructions(
 
 async function openSession(
   runtime: NativeOpencodeRuntime,
-  input: Input,
+  input: DriveSessionInput,
   resumeID: string | undefined,
 ): Promise<string> {
   const { model: requested, effort } = input.options;
@@ -270,10 +268,10 @@ async function openSession(
   return sessionID;
 }
 
-async function openTurn(input: Input, runtime: NativeOpencodeRuntime, sessionID: string): Promise<Session> {
+async function openTurn(input: DriveSessionInput, runtime: NativeOpencodeRuntime, sessionID: string): Promise<Session> {
   const initial = SessionMessage.ID.create();
   const admission = liveAdmission(initial);
-  const turn = providerTurn(new AgentEventChannel(), admission.end);
+  const turn = providerTurn(admission.end);
   runtime.onControl((kind) => {
     turn.finish({
       kind: "failed",
@@ -290,10 +288,8 @@ async function openTurn(input: Input, runtime: NativeOpencodeRuntime, sessionID:
   // Broadcasts may precede HTTP admission. Observe now, but don't retire the
   // connection to a fast terminal until that exact admission is confirmed.
   let admitted = false;
-  let retirement: Promise<void> | undefined;
-  const retire = (): Promise<void> => (retirement ??= runtime.finish());
   const retireAdmitted = (): void => {
-    if (admitted) void retire().catch(() => undefined);
+    if (admitted) void runtime.finish().catch(() => undefined);
   };
   try {
     signal.throwIfAborted();
@@ -316,14 +312,11 @@ async function openTurn(input: Input, runtime: NativeOpencodeRuntime, sessionID:
     if (turn.terminal) retireAdmitted();
   } catch (error) {
     turn.fail(error);
-    void retire().catch(() => undefined);
     throw error;
   }
   let submissions: Promise<unknown> = admission.initial;
   return {
-    admission: { fence: initial },
-    events: turn.events,
-    completion: turn.completion,
+    ...turn.session(initial),
     tell(tell) {
       const next = submissions.then(async () => {
         if (turn.terminal || signal.aborted) return { kind: "turn-ended" } as const;

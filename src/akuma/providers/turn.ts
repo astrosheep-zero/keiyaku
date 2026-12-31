@@ -1,7 +1,8 @@
-import type { AgentEventChannel, TurnResult } from "../provider.js";
+import { AgentEventChannel, type Session, type TurnResult } from "../provider.js";
 
 /** The native outcome, not proof that the attempt's resources retired. */
-export function providerTurn(events: AgentEventChannel, beforeEnd: () => void = () => undefined) {
+export function providerTurn(beforeEnd?: () => void) {
+  const events = new AgentEventChannel();
   let resolve!: (result: TurnResult) => void;
   let reject!: (error: unknown) => void;
   const completion = new Promise<TurnResult>((yes, no) => {
@@ -13,7 +14,7 @@ export function providerTurn(events: AgentEventChannel, beforeEnd: () => void = 
     if (terminal) return false;
     terminal = true;
     try {
-      beforeEnd();
+      beforeEnd?.();
       publish();
     } catch (error) {
       reject(error);
@@ -27,6 +28,9 @@ export function providerTurn(events: AgentEventChannel, beforeEnd: () => void = 
   return {
     events,
     completion,
+    session(fence: Session["admission"]["fence"]): Session {
+      return { admission: { fence }, events, completion };
+    },
     get terminal() {
       return terminal;
     },

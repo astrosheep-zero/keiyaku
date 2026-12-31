@@ -299,7 +299,7 @@ class PaseoDrive {
     });
     this.admitted = true;
     this.retireSettledTurn();
-    return { admission: { fence }, events, completion };
+    return this.turn.outcome.session(fence);
   }
 
   private async existingAgent(coordinate: ResumeCoordinate, signal: AbortSignal): Promise<AgentSnapshotPayload> {

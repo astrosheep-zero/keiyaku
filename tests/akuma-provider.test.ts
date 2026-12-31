@@ -191,16 +191,15 @@ test("parent cancellation retains a failed retirement separately from the cancel
 });
 
 test("a throwing terminal flush fences duplicates, ends narration, and still wins retirement", async () => {
-  const events = new AgentEventChannel();
   const failure = new Error("terminal flush failed");
-  const turn = providerTurn(events, () => {
-    events.emit({ type: "assistant", text: "final narration" });
+  const turn = providerTurn(() => {
+    turn.events.emit({ type: "assistant", text: "final narration" });
     throw failure;
   });
   assert.equal(turn.finish({ kind: "answered", answer: "final narration" }), true);
   assert.equal(turn.fail(new Error("late failure")), false);
   await assert.rejects(turn.completion, (error) => error === failure);
-  assert.deepEqual(await drainChannel(events), [{ type: "assistant", text: "final narration" }]);
+  assert.deepEqual(await drainChannel(turn.events), [{ type: "assistant", text: "final narration" }]);
 });
 
 function fakeAcp(
@@ -258,10 +257,9 @@ const app = acp.agent({ name: "fake-acp" })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     log({ kind: "prompt", params, argv: process.argv.slice(2) });
     if (process.env.ACP_TEST_MODE === "cancel") return await new Promise(() => {});
-    const update = (update) => client.notify(acp.methods.client.session.update, {
-      sessionId: params.sessionId,
-      update,
-    });
+    const update = (update, sessionId = params.sessionId) =>
+      client.notify(acp.methods.client.session.update, { sessionId, update });
+    await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wrong answer" } }, "foreign");
     for (const text of ["complete ", "answer"]) {
       await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
     }
@@ -1151,6 +1149,8 @@ test("Codex start, fork and resume keep exact native coordinates and separate ex
   const fork = provider.fork!({ session, at: answered.historyId, cwd: fake.cwd });
   const child = await fork.result;
   await fork.closed;
+  assert.equal(fake.environment().KEIYAKU_ACTOR_ID, undefined);
+  assert.equal(fake.environment().KEIYAKU_ACTOR_WORLD, undefined);
   const bare = "Any inherited Keiyaku execution context is inactive for this execution.";
   const resumed = provider.resume!({
     ...freshInput("continue", { cwd: fake.cwd, execution, options, runtimeInstructions: bare }),

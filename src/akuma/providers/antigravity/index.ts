@@ -1,6 +1,6 @@
-import { spawnStdioProcess } from "../../../runtime/proc/stdio.js";
 import { createProviderAttempt, type ProviderAdapter } from "../../provider.js";
 import type { ProviderExecution } from "../../provider-recipe.js";
+import type { AcpDependencies } from "../acp/transport.js";
 import { providerLifecycle } from "../lifecycle.js";
 import { antigravityArgv, decodeAntigravityConfig } from "./config.js";
 import { forkSession } from "./native.js";
@@ -8,14 +8,14 @@ import { startSession } from "./session.js";
 
 export function createAntigravityProvider(
   execution: ProviderExecution,
-  dependencies: { spawnProcess?: typeof spawnStdioProcess } = {},
+  dependencies: AcpDependencies = {},
 ): ProviderAdapter {
   const config = decodeAntigravityConfig(execution.config);
   const launch = {
     argv: antigravityArgv(execution, config),
     env: execution.env,
     config,
-    spawn: dependencies.spawnProcess ?? spawnStdioProcess,
+    spawnProcess: dependencies.spawnProcess,
   };
   return {
     admitOptions(options) {

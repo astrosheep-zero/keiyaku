@@ -1,6 +1,6 @@
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentRuntimeInfo, AgentTimelineItem } from "@getpaseo/protocol/agent-types";
-import { AgentEventChannel, otherToolCall, type AgentEvent, type ToolCall } from "../../provider.js";
+import { otherToolCall, type AgentEvent, type ToolCall } from "../../provider.js";
 import {
   fileChangeToolCall,
   nonblank,
@@ -105,7 +105,7 @@ function timelineNarration(item: AgentTimelineItem, tools: ToolObservations, emi
 
 /** Live fragments belong to a canonical admitted turn, not agent-wide status. */
 export class PaseoTurn {
-  readonly outcome = providerTurn(new AgentEventChannel());
+  readonly outcome = providerTurn();
   readonly admission: Promise<string>;
   private admit!: (turnId: string) => void;
   private rejectAdmission!: (error: unknown) => void;

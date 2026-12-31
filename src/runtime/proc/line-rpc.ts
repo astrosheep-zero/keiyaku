@@ -37,10 +37,9 @@ export class LineRpcProcess {
       cwd: string;
       env?: NodeJS.ProcessEnv;
       requestTimeoutMs?: number;
-      timeoutMs?: number;
     }>,
   ) {
-    this.requestTimeoutMs = input.requestTimeoutMs ?? input.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.requestTimeoutMs = input.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     if (!Number.isFinite(this.requestTimeoutMs) || this.requestTimeoutMs < 0) {
       throw new TypeError("line RPC request timeout must be a nonnegative finite millisecond duration");
     }

@@ -3,7 +3,6 @@ import spawn from "cross-spawn";
 import { abortable } from "../../abort.js";
 import type { Options, Query, SDKMessage, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import {
-  AgentEventChannel,
   createProviderAttempt,
   launchPrompt,
   type AttemptCustody,
@@ -14,7 +13,7 @@ import {
   type TurnResult,
 } from "../../provider.js";
 import { akumaExecutionEnvironment } from "../execution-environment.js";
-import { providerLifecycle } from "../lifecycle.js";
+import { providerLifecycle, type DriveSessionInput } from "../lifecycle.js";
 import { ToolObservations } from "../tool-observations.js";
 import { providerTurn } from "../turn.js";
 import type { ProviderOptions } from "../../provider-recipe.js";
@@ -26,7 +25,6 @@ type ClaudeExecution = Readonly<{
   config?: Readonly<Record<string, unknown>>;
   env?: Readonly<Record<string, string>>;
 }>;
-type ClaudeDriveInput = Parameters<ProviderAdapter["start"]>[0] | Parameters<NonNullable<ProviderAdapter["resume"]>>[0];
 
 type ClaudeSdk = Readonly<{
   query(input: Readonly<{ prompt: string | AsyncIterable<SDKUserMessage>; options?: Options }>): Query;
@@ -53,7 +51,7 @@ function claudeSessionId(coordinate: ResumeCoordinate): string {
   return coordinate.sessionId;
 }
 
-function claudeSessionBinding(input: ClaudeDriveInput, config: Options | undefined) {
+function claudeSessionBinding(input: DriveSessionInput, config: Options | undefined) {
   const resume = input.session.kind === "resume" ? claudeSessionId(input.session.coordinate) : config?.resume;
   // The bundled hook checks this intended coordinate against the exact
   // top-level tool call. Continue and unspecified native fork IDs are unknown.
@@ -65,7 +63,7 @@ function claudeSessionBinding(input: ClaudeDriveInput, config: Options | undefin
 }
 
 function claudeQueryOptions(
-  input: ClaudeDriveInput,
+  input: DriveSessionInput,
   execution: ClaudeExecution,
   abortController: AbortController,
 ): Options {
@@ -276,21 +274,20 @@ function ownClaudeQuery(
 async function driveClaude(
   load: () => Promise<ClaudeSdk>,
   execution: ClaudeExecution,
-  drive: ClaudeDriveInput,
+  drive: DriveSessionInput,
   custody: AttemptCustody,
 ): Promise<Session> {
   const { signal } = custody;
   signal.throwIfAborted();
   const sdk = await abortable(load(), signal);
   signal.throwIfAborted();
-  const events = new AgentEventChannel();
   const input = createClaudeInput();
   const abortController = new AbortController();
   const options = claudeQueryOptions(drive, execution, abortController);
   const run = randomUUID();
   let submission = 0;
   const evidence: ClaudeQueryEvidence = { stderr: "", nativeResult: false };
-  const turn = providerTurn(events, input.end);
+  const turn = providerTurn(input.end);
   const launch = input.push(claudeUserMessage(launchPrompt(drive.launchTells)));
   void launch.catch(() => undefined);
   let query: Query;
@@ -318,9 +315,7 @@ async function driveClaude(
     throw error;
   }
   return {
-    admission: { fence: `claude:${run}:0` },
-    events,
-    completion: turn.completion,
+    ...turn.session(`claude:${run}:0`),
     async tell(tell) {
       if (turn.terminal || input.closed) return { kind: "turn-ended" };
       const fence = `claude:${run}:${++submission}`;
@@ -335,15 +330,15 @@ async function driveClaude(
   };
 }
 
+async function loadClaude(): Promise<ClaudeSdk> {
+  return await import("@anthropic-ai/claude-agent-sdk");
+}
+
 export function createClaudeProvider(
-  loadOrExecution: (() => Promise<ClaudeSdk>) | ClaudeExecution = async () =>
-    (await import("@anthropic-ai/claude-agent-sdk")) as ClaudeSdk,
+  loadOrExecution: (() => Promise<ClaudeSdk>) | ClaudeExecution = loadClaude,
   execution: ClaudeExecution = {},
 ): ProviderAdapter {
-  const load =
-    typeof loadOrExecution === "function"
-      ? loadOrExecution
-      : async () => (await import("@anthropic-ai/claude-agent-sdk")) as ClaudeSdk;
+  const load = typeof loadOrExecution === "function" ? loadOrExecution : loadClaude;
   const selectedExecution = typeof loadOrExecution === "function" ? execution : loadOrExecution;
   return {
     admitOptions: admitClaudeOptions,
@@ -353,6 +348,4 @@ export function createClaudeProvider(
   };
 }
 
-export const claudeProvider = createClaudeProvider(
-  async () => (await import("@anthropic-ai/claude-agent-sdk")) as ClaudeSdk,
-);
+export const claudeProvider = createClaudeProvider();

@@ -1,13 +1,20 @@
 import type * as AcpSdk from "@agentclientprotocol/sdk";
 import { Readable, Writable } from "node:stream";
-import type { StdioProcess } from "../../../runtime/proc/stdio.js";
-import type { AttemptCustody } from "../../provider.js";
+import { spawnStdioProcess, type StdioProcess } from "../../../runtime/proc/stdio.js";
+import { abortable } from "../../abort.js";
+import type { AttemptCustody, DriveInput } from "../../provider.js";
+import type { ProviderExecution } from "../../provider-recipe.js";
+import { akumaExecutionEnvironment } from "../execution-environment.js";
 
-export type AcpModule = typeof import("@agentclientprotocol/sdk");
+type AcpModule = typeof import("@agentclientprotocol/sdk");
 
-export function loadAcp(): Promise<AcpModule> {
-  return import("@agentclientprotocol/sdk");
-}
+export type AcpDependencies = Readonly<{ spawnProcess?: typeof spawnStdioProcess }>;
+
+export type AcpLaunch = {
+  argv: readonly [string, ...string[]];
+  env: ProviderExecution["env"];
+  spawnProcess: AcpDependencies["spawnProcess"];
+};
 
 export function acpDiagnostic(acp: AcpModule, error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -21,7 +28,7 @@ export function acpDiagnostic(acp: AcpModule, error: unknown): string {
   return data.length === 0 ? `${error.message} [${error.code}]` : `${error.message} [${error.code}]: ${data}`;
 }
 
-export function ownAcpTransport(
+function ownAcpTransport(
   acp: AcpModule,
   child: StdioProcess,
   custody: AttemptCustody,
@@ -71,14 +78,7 @@ export function ownAcpTransport(
     }),
   });
   return {
-    connect(
-      onUpdate: (notification: AcpSdk.SessionNotification) => void,
-      setup?: (client: AcpSdk.ClientApp) => void,
-    ): AcpSdk.ClientContext {
-      const client = acp
-        .client({ name: "keiyaku" })
-        .onNotification(acp.methods.client.session.update, ({ params }) => onUpdate(params));
-      setup?.(client);
+    connect(client: AcpSdk.ClientApp): AcpSdk.ClientContext {
       connection = client.connect(
         acp.ndJsonStream(
           Writable.toWeb(child.input) as WritableStream<Uint8Array>,
@@ -89,4 +89,124 @@ export function ownAcpTransport(
     },
     close,
   };
+}
+
+export type AcpObserver = {
+  update(update: AcpSdk.SessionUpdate): void;
+  stop(diagnostic: string): void;
+  readonly terminal: boolean;
+};
+
+type AcpClientHooks = {
+  configure?(acp: AcpModule, client: AcpSdk.ClientApp, attached: (id: string) => boolean): void;
+  closeSession?: true;
+};
+
+export async function connectAcp(
+  launch: AcpLaunch,
+  input: Pick<DriveInput, "cwd" | "execution">,
+  custody: AttemptCustody,
+  observer?: AcpObserver,
+  hooks?: AcpClientHooks,
+) {
+  const acp = await import("@agentclientprotocol/sdk");
+  const { signal } = custody;
+  signal.throwIfAborted();
+  const child = (launch.spawnProcess ?? spawnStdioProcess)({
+    argv: launch.argv,
+    cwd: input.cwd,
+    env: akumaExecutionEnvironment(process.env, launch.env, [], input.execution),
+  });
+  let sessionId: string | undefined;
+  let capabilities: AcpSdk.InitializeResponse["agentCapabilities"];
+  const attached = (id: string) => id === sessionId && observer !== undefined && !observer.terminal;
+  const transport = ownAcpTransport(acp, child, custody, {
+    stop: (diagnostic) => observer?.stop(diagnostic),
+    cancel: () =>
+      sessionId !== undefined && attached(sessionId)
+        ? agent.notify(acp.methods.agent.session.cancel, { sessionId })
+        : undefined,
+    ...(hooks?.closeSession
+      ? {
+          async beforeClose() {
+            if (sessionId === undefined || !capabilities?.sessionCapabilities?.close) return;
+            // An optional native close cannot retain the owned child indefinitely.
+            await abortable(
+              agent.request(acp.methods.agent.session.close, { sessionId }),
+              AbortSignal.timeout(1_000),
+            ).catch(() => undefined);
+          },
+        }
+      : {}),
+  });
+  const client = acp.client({ name: "keiyaku" }).onNotification(acp.methods.client.session.update, ({ params }) => {
+    if (attached(params.sessionId)) observer?.update(params.update);
+  });
+  hooks?.configure?.(acp, client, attached);
+  const agent = transport.connect(client);
+  const initialized = await abortable(
+    agent.request(acp.methods.agent.initialize, {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      clientInfo: { name: "keiyaku", version: "4" },
+    }),
+    signal,
+  );
+  signal.throwIfAborted();
+  capabilities = initialized.agentCapabilities;
+  return {
+    acp,
+    agent,
+    capabilities,
+    signal,
+    exited: child.exited,
+    attach(id: string) {
+      sessionId = id;
+    },
+    close: () => transport.close(false),
+  };
+}
+
+export type AcpConnection = Awaited<ReturnType<typeof connectAcp>>;
+
+export function successfulAcpStop(reason: AcpSdk.StopReason): boolean {
+  return reason === "end_turn" || reason === "max_tokens" || reason === "max_turn_requests";
+}
+
+export function promptAcp({ acp, agent }: AcpConnection, sessionId: string, text: string) {
+  return agent.request(acp.methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] });
+}
+
+type Selection = readonly [id: string | undefined, value: string | undefined];
+
+export async function selectAcpOptions(
+  { acp, agent, signal }: AcpConnection,
+  sessionId: string,
+  options: AcpSdk.SessionConfigOption[] | null | undefined,
+  selections: readonly Selection[],
+  { provider, cumulative }: { provider: string; cumulative?: true },
+): Promise<typeof options> {
+  const required = new Map<string, string>();
+  for (const [id, value] of selections) {
+    if (id === undefined || value === undefined) continue;
+    const option = options?.find((item) => item.id === id);
+    if (option?.type !== "select") throw new Error(`${provider} option '${id}' is unavailable`);
+    if (!cumulative) required.clear();
+    required.set(id, value);
+    if (option.currentValue === value) continue;
+    const choices = option.options.flatMap((item) => ("options" in item ? item.options : [item]));
+    if (!choices.some((choice) => choice.value === value))
+      throw new Error(`${provider} ${id} value '${value}' is unavailable`);
+    signal.throwIfAborted();
+    const updated = await abortable(
+      agent.request(acp.methods.agent.session.setConfigOption, { sessionId, configId: id, value }),
+      signal,
+    );
+    options = updated.configOptions;
+    // The reply replaces the full list and can invalidate an earlier selection.
+    for (const [key, expected] of required) {
+      if (options.find((item) => item.id === key)?.currentValue !== expected)
+        throw new Error(`${provider} did not confirm ${key} '${expected}'`);
+    }
+  }
+  return options;
 }
