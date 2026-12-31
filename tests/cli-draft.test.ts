@@ -14,7 +14,7 @@ import { captureOutput, runCli } from "./support/cli-fixtures.js";
 import { renderBindDraftReceipt } from "../src/cli/render/refusal.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { World, type WorldRoot } from "../src/world.js";
-import { Keiyaku, KeiyakuError } from "../src/index.js";
+import { Keiyaku } from "../src/index.js";
 import { document, repositoryWithMain } from "./support/library-verbs.js";
 
 async function draftWorld(): Promise<WorldRoot> {
@@ -64,13 +64,11 @@ test("malformed bind terms fail as a document error before Repo discovery", asyn
   const root = mkdtempSync(join(tmpdir(), "keiyaku-bind-document-"));
   try {
     const facet = Keiyaku.for({ cwd: root, environment: {} });
-    await assert.rejects(
-      facet.run("bind", { terms: "invalid markdown" }),
-      (error: unknown) =>
-        error instanceof KeiyakuError &&
-        error.category === "invalid-input" &&
-        /exactly one H1 title/u.test(error.message),
-    );
+    await assert.rejects(facet.run("bind", { terms: "invalid markdown" }), {
+      code: "contract-document", category: "invalid-input", message: /exactly one H1 title/u,
+    });
+    const badRegion = "# Work\n\n## Intent\nWork\n\n## Design\nDesign\n\n## Region\n../outside\n";
+    await assert.rejects(facet.run("bind", { terms: badRegion }), { code: "contract-document" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -98,8 +96,25 @@ test("CLI preserves malformed bind terms in the invocation directory without a R
   const receipt = JSON.parse(json.stdout);
   assert.equal(json.exit, cliExitCode(receipt.disposition));
   assert.equal(receipt.disposition, "refused");
+  assert.equal(receipt.code, "contract-document");
   assert.match(receipt.diagnostic, /H1/u);
   assert.ok(receipt.draft.path);
+});
+
+test("CLI bind reports an unknown gate as usage without writing a draft", async (context) => {
+  const { path: cwd } = repositoryWithMain();
+  context.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const result = await runCli(["bind", "-", "--gates", "reveiw", "--json"], {
+    cwd,
+    environment: { KEIYAKU_HOME: join(cwd, "empty-home") },
+    readStdin: async () => document(),
+  });
+  const receipt = JSON.parse(result.stdout);
+  assert.equal(result.exit, cliExitCode("usage"));
+  assert.equal(receipt.disposition, "usage");
+  assert.match(receipt.diagnostic, /Unknown gate 'reveiw'/u);
+  assert.equal(receipt.draft, undefined);
+  assert.equal(existsSync(join(cwd, ".keiyaku", "draft")), false);
 });
 
 test("BindDraftError keeps the original failure when draft custody is a warning", async (context) => {

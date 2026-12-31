@@ -232,7 +232,8 @@ export function decodeRegionOrRefusal(document: DocumentNode, section: SectionNo
   try {
     return decodeRegion(document, section);
   } catch (error) {
-    if (error instanceof RegionDocumentError) throw new KeiyakuError("invalid-input", error.message, { cause: error });
+    if (error instanceof RegionDocumentError)
+      throw new KeiyakuError("invalid-input", error.message, { code: "contract-document", cause: error });
     throw error;
   }
 }

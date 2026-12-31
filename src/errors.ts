@@ -9,6 +9,7 @@ export type KeiyakuErrorCode =
   | "settings"
   | "usage"
   | "arc-document"
+  | "contract-document"
   | "akuma-name"
   | "akuma-address"
   | "akuma-busy"

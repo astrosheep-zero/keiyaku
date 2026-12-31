@@ -3,7 +3,7 @@ import type { PaseoAgent } from "@getpaseo/client";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
 import type { attachRpc } from "../shared/attach-rpc.js";
-import { raceAbort, type StatusReader } from "./transport.js";
+import { raceAbort, type CallerReader } from "./transport.js";
 import { matchesCanonicalMirror, persistedNativeIdentity } from "./mirror-identity.js";
 import { StaleDirectory, type DirectoryEvidence, type DirectoryIndex } from "./directory.js";
 
@@ -16,7 +16,7 @@ function skip(reason: string) {
 }
 
 /** Each attempt owns its ancestry; daemon creation owns concurrency/idempotency. */
-export async function attach(input: Input, { paseo }: PluginHandlerContext, directory: DirectoryIndex, readStatus?: StatusReader) {
+export async function attach(input: Input, { paseo }: PluginHandlerContext, directory: DirectoryIndex, readCaller?: CallerReader) {
   // The installed RPC context has no cancellation signal. Keep the existing local bound.
   const signal = AbortSignal.timeout(4000);
   let evidence: DirectoryEvidence;
@@ -47,8 +47,8 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
     }
 
     let caller = target.caller;
-    if (caller === undefined && readStatus !== undefined) {
-      const retained = (await readStatus(world, target.akuId, signal)).caller;
+    if (caller === undefined && readCaller !== undefined) {
+      const retained = await readCaller(world, target.akuId, signal);
       evidence.assertCurrent();
       caller = retained?.kind === "akuma"
         ? { kind: "akuma", world: retained.world, akuId: retained.akumaId } : retained;
@@ -57,7 +57,7 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
       const parentWorld = await realpath(caller.world);
       const candidates = await evidence.mirrors(parentWorld, caller.akuId);
       let candidate = candidates[0];
-      if (candidates.length === 0 && readStatus !== undefined) {
+      if (candidates.length === 0 && readCaller !== undefined) {
         candidate = await ensure({ world: parentWorld, akuId: caller.akuId });
         if (!candidate) return undefined;
       }

@@ -753,15 +753,34 @@ test("the live observation publishes intermediate activity, keeps its display th
   assert.equal(turns(h.events).filter((event) => event.state === "started").length, 2, "only real Turn identities start");
 });
 
+test("steering follows a later live Turn whose start scrolled out of the stream window", async (t) => {
+  let rows: Row[] = [turn(1)];
+  const h = await harness(t, {
+    window: async () => page(rows, { hasEarlier: rows[0]?.kind !== "turn" }),
+    status: async () => ({ activeTurnSequence: 1 }),
+    tell: async () => tellReceipt(),
+  });
+  await h.open({ history: "skip" });
+  h.push([...rows, answer(2, 1)]);
+  await tick();
+  rows = [{ kind: "said", sequence: 90, turnSequence: 3, at, text: "working on the next Turn" }];
+  h.push(page(rows, { hasEarlier: true }));
+  await tick();
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
+    ["session:turn/1", "started"], ["session:turn/1", "completed"], ["session:turn/3", "started"],
+  ]);
+  await h.connection.send(promptInput());
+  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "steer", turnId: "session:turn/3" });
+});
+
 test("an active Turn scrolled out of the bounded window seeds from status, reannounces on sync, and uses a fresh session turnId on reopen", async (t) => {
-  let rows: Row[] = [
-    { kind: "tool", sequence: 38471, turnSequence: 11085, toolId: "run-1", at, name: "bash", call: { kind: "run", command: "work" }, phase: "started" },
-  ];
+  let rows: Row[] = [];
   const h = await harness(t, {
     window: async () => rows,
     status: async () => ({ provider: "pi", model: "gpt", activeTurnSequence: 11085 }),
   });
   await h.open({ sessionId: "session-a" });
+  rows = [{ kind: "tool", sequence: 38471, turnSequence: 11085, toolId: "run-1", at, name: "bash", call: { kind: "run", command: "work" }, phase: "started" }];
   await h.sync();
   assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
     ["session-a:turn/11085", "started"],

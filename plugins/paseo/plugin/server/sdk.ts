@@ -4,16 +4,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { historySchema, tellSchema, type History } from "./keiyaku.js";
 import { stopAttempt } from "./stop.js";
-import { raceAbort, type AkumaTransport } from "./transport.js";
+import { raceAbort, type AkumaTransport, type CallerReader } from "./transport.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const PACKAGE_NAME = "@astrosheep/keiyaku";
 const stopEvidence = z.string();
-const birth = z.object({ caller: z.discriminatedUnion("kind", [
+const callerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("akuma"), world: z.string(), akumaId: z.string() }),
   z.object({ kind: z.literal("external"), integration: z.string(), id: z.string() }),
   z.object({ kind: z.literal("unknown") }),
-]) });
+]);
 
 type PublicAkuma = {
   tell(text: string, options: Readonly<{ signal: AbortSignal }>): Promise<unknown>;
@@ -111,11 +111,16 @@ export type KanshiReport = Readonly<{
   debts: BoardRows<DebtRow>;
 }>;
 
+type Origin = Readonly<{ caller?: z.input<typeof callerSchema> }> | null;
+
 export type KeiyakuSdk = {
   Akuma: {
     prototype: { stream: unknown };
   };
   Akumas: { of(world: string): { akuma(akuId: string): PublicAkuma } };
+  Attribution?: { of(world: string): {
+    origin(akuId: string): Origin | PromiseLike<Origin>;
+  } };
   Repo?: {
     at(path: string): Promise<KeiyakuRepo>;
   };
@@ -243,7 +248,7 @@ export async function loadInstalledKeiyakuSdk(explicit?: string): Promise<Keiyak
  * Adapt the installed public SDK in this plugin process. Each request owns its
  * cancellation and timeout; a stream owns one signal across its idle frames.
  */
-export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport {
+export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport & Readonly<{ caller: CallerReader }> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let closed = false;
   let loading: Promise<KeiyakuSdk> | undefined;
@@ -284,8 +289,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
   }
 
   async function request<T>(
-    world: string, akuId: string, signal: AbortSignal,
-    operation: (akuma: PublicAkuma, signal: AbortSignal) => T | PromiseLike<T>,
+    signal: AbortSignal, operation: (sdk: KeiyakuSdk, signal: AbortSignal) => T | PromiseLike<T>,
   ): Promise<T> {
     const scope = createScope(signal,
       "Keiyaku SDK transport closed while the request was in flight; its outcome is uncertain");
@@ -293,7 +297,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
       return await withTimeout(scope, "any admitted work's outcome is uncertain", async () => {
         const installed = await loadSdk();
         scope.signal.throwIfAborted();
-        return await operation(installed.Akumas.of(world).akuma(akuId), scope.signal);
+        return await operation(installed, scope.signal);
       });
     } finally {
       scope.dispose();
@@ -301,7 +305,8 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
   }
 
   const tell: AkumaTransport["tell"] = async (world, akuId, signal, text) => {
-    const value = await request(world, akuId, signal, (akuma, requestSignal) => akuma.tell(text, { signal: requestSignal }));
+    const value = await request(signal, (sdk, requestSignal) =>
+      sdk.Akumas.of(world).akuma(akuId).tell(text, { signal: requestSignal }));
     const decoded = tellSchema.parse(value);
     if (decoded.akumaId !== akuId)
       throw new Error("Keiyaku Tell outcome is uncertain: the admission receipt did not name the selected Akuma");
@@ -309,22 +314,29 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
   };
 
   const stop: AkumaTransport["stop"] = async (world, akuId, signal) => {
-    const value = await request(world, akuId, signal, (akuma, requestSignal) => akuma.kill({ signal: requestSignal }));
+    const value = await request(signal, (sdk, requestSignal) =>
+      sdk.Akumas.of(world).akuma(akuId).kill({ signal: requestSignal }));
     return stopAttempt(stopEvidence.parse(value), akuId);
   };
 
   const status: AkumaTransport["status"] = async (world, akuId, signal) => {
-    const value = await request(world, akuId, signal, (akuma) => akuma.status());
-    const fields = record(value);
-    const retained = birth.safeParse(fields?.birth);
+    const fields = record(await request(signal, (sdk) => sdk.Akumas.of(world).akuma(akuId).status()));
     const activeTurn = fields?.life === "running" && typeof fields.turn === "string"
       ? /^turn\/([1-9][0-9]*)$/u.exec(fields.turn) : null;
     return {
-      ...(retained.success ? { caller: retained.data.caller } : {}),
       ...(typeof fields?.provider === "string" ? { provider: fields.provider } : {}),
       ...(typeof fields?.model === "string" ? { model: fields.model } : {}),
       ...(activeTurn ? { activeTurnSequence: Number(activeTurn[1]) } : {}),
     };
+  };
+
+  const caller: CallerReader = async (world, akuId, signal) => {
+    const value = await request(signal, async (sdk) => {
+      if (sdk.Attribution !== undefined) return (await sdk.Attribution.of(world).origin(akuId))?.caller;
+      const status = record(await sdk.Akumas.of(world).akuma(akuId).status());
+      return record(status?.birth)?.caller;
+    });
+    return callerSchema.safeParse(value).data;
   };
 
   const stream: AkumaTransport["stream"] = (world, akuId, signal) => ({
@@ -403,5 +415,5 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
     for (const scope of [...active]) scope.abort(new Error(scope.closeMessage));
   }
 
-  return Object.freeze({ stream, tell, stop, status, close });
+  return Object.freeze({ stream, tell, stop, status, caller, close });
 }

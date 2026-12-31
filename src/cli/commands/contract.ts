@@ -114,7 +114,7 @@ async function runBind(request: VerbRequest<"bind">, runtime: CliRuntime): Promi
       disposition,
     );
   } catch (error) {
-    if (classifyVerb("bind", { kind: "threw", error }) !== "refused") throw error;
+    if (!isKeiyakuError(error, "contract-document")) throw error;
     throw new BindDraftError(
       error,
       await bindDraftReceipt(() => resolveInvocationCwd(runtime.recoveryCoordinates), markdown),
@@ -130,11 +130,12 @@ export async function runContractRequest(request: VerbRequest, runtime: CliRunti
     } catch (error) {
       if (!isKeiyakuError(error, "arc-document")) throw error;
       const completion = { kind: "threw" as const, error };
-      const disposition = classifyVerb("arc", completion);
+      const failure = failureReceipt(error, "arc", runtime.signal);
+      const { disposition } = failure;
       return emit(
         request.output,
-        failureReceipt(error, "arc"),
-        () => renderVerb("arc", request.input, completion, { ...displayContext(), disposition }),
+        failure,
+        () => renderVerb("arc", request.input, completion, { ...displayContext(), disposition, failure }),
         disposition,
       );
     }

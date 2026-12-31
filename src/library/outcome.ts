@@ -509,19 +509,11 @@ export function withSpawnFailureReceipt(reason: unknown, spawn: SpawnResult, sig
 export function classifyThrown(name: string | undefined, error: unknown): "refused" | "usage" | "failed" {
   if (name === "spawn" && error instanceof KeiyakuError && error.spawn?.kind === "failed") return "failed";
   if (
-    name === "bind" &&
-    error instanceof KeiyakuError &&
-    error.category === "invalid-input" &&
-    error.outcome === undefined &&
-    error.code === undefined &&
-    !isKeiyakuError(error.cause, "settings")
-  )
-    return "refused";
-  if (
     isKeiyakuError(error, "akuma-address") ||
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-workdir-missing") ||
     isKeiyakuError(error, "arc-document") ||
+    isKeiyakuError(error, "contract-document") ||
     (name === "spawn" && isKeiyakuError(error, "akuma-name"))
   )
     return "refused";
@@ -559,7 +551,7 @@ function presentEvidence<T extends object, K extends keyof T>(source: T, keys: r
   >;
 }
 
-export function failureReceipt(error: unknown, verb?: string): FailureReceipt {
+export function failureReceipt(error: unknown, verb?: string, signal?: AbortSignal): FailureReceipt {
   let cause = error;
   while (
     cause instanceof KeiyakuError &&
@@ -570,7 +562,7 @@ export function failureReceipt(error: unknown, verb?: string): FailureReceipt {
     cause = cause.cause;
   return {
     disposition: classifyThrown(verb, error),
-    category: errorCategory(error),
+    category: errorCategory(error, signal),
     diagnostic: errorDiagnostic(error),
     ...(cause instanceof Error ? { causeClass: cause.name, causeDiagnostic: cause.message } : {}),
     ...(error instanceof KeiyakuError ? presentEvidence(error, [...retainedKeys, ...ownerKeys]) : {}),

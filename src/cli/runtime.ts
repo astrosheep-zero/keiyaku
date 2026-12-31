@@ -1,10 +1,10 @@
-import { errorCategory, isKeiyakuError } from "../errors.js";
+import { isKeiyakuError } from "../errors.js";
 import { resolve } from "node:path";
 import { Keiyaku } from "../index.js";
 import { debtBodyEditsSchema } from "../debt/input.js";
 import type { DebtBodyEdit } from "../debt/index.js";
-import { failureReceipt, KeiyakuError } from "../library/outcome.js";
-import { classifyVerb, type VerbInput, type VerbName } from "../library/keiyaku-verbs.js";
+import { failureReceipt, KeiyakuError, type FailureReceipt } from "../library/outcome.js";
+import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
 import type { ExecutionObserver } from "../protocol/execution-observation.js";
 import { acquireAkumaRequest, runAkumaHistory } from "./commands/akuma.js";
 import { acquireContractRequest, runContractRequest } from "./commands/contract.js";
@@ -84,60 +84,53 @@ function cliCancellation(signal: AbortSignal | undefined): Readonly<{ signal: Ab
 }
 
 // Acquisition may fail before the parsed input has all its required fields.
-function thrownCompletion(
+function renderThrownCompletion(
   error: unknown,
-  command: Exclude<ParsedCommand, { command: "install" }>,
+  command: ParsedCommand,
   recoveryCoordinates: RecoveryCoordinates,
-) {
-  const name = command.name;
-  const input = command.input as VerbInput<VerbName>;
-  const completion = { kind: "threw", error } as const;
-  const outcome = classifyVerb(name, completion);
-  return {
-    outcome,
-    text: () => renderVerb(name, input, completion, { ...displayContext(), disposition: outcome, recoveryCoordinates }),
-  };
+  failure: FailureReceipt,
+): string {
+  if (!("name" in command)) return `\u00d7 install failed\n  reason  ${safeText(failure.diagnostic)}`;
+  return renderVerb(command.name, command.input as VerbInput<VerbName>, { kind: "threw", error }, {
+    ...displayContext(), disposition: failure.disposition, recoveryCoordinates, failure,
+  });
 }
 
-function writeBindDraftFailure(error: BindDraftError, command: ParsedCommand): CliOutcome {
+function writeBindDraftFailure(error: BindDraftError, command: ParsedCommand, signal: AbortSignal): CliOutcome {
   const refusal = {
     kind: "invalid-document" as const,
     diagnostic: error.original instanceof Error ? error.original.message : String(error.original),
   };
-  const receipt = failureReceipt(error.original, "bind");
+  const receipt = failureReceipt(error.original, "bind", signal);
   if (command.output === "json") writeJson({ ...receipt, draft: error.draft });
   else writeStdout(renderRefusal({ operation: "bind", refusal }, error.draft));
   return receipt.disposition;
 }
 
-function writeFailure(error: unknown, command: ParsedCommand, recoveryCoordinates: RecoveryCoordinates): CliOutcome {
-  if (error instanceof BindDraftError) return writeBindDraftFailure(error, command);
-  const shared = !("name" in command)
-    ? {
-        outcome: errorCategory(error) === "invalid-input" ? ("usage" as const) : ("failed" as const),
-        text: () => `× install failed\n  reason  ${safeText(error instanceof Error ? error.message : String(error))}`,
-      }
-    : thrownCompletion(error, command, recoveryCoordinates);
-  if (command.output === "json") writeJson(failureReceipt(error, "name" in command ? command.name : command.command));
+function writeFailure(error: unknown, command: ParsedCommand, recoveryCoordinates: RecoveryCoordinates, signal: AbortSignal): CliOutcome {
+  if (error instanceof BindDraftError) return writeBindDraftFailure(error, command, signal);
+  const failure = failureReceipt(error, "name" in command ? command.name : command.command, signal);
+  const text = () => renderThrownCompletion(error, command, recoveryCoordinates, failure);
+  if (command.output === "json") writeJson(failure);
   else if (
     isKeiyakuError(error, "akuma-not-born") ||
     isKeiyakuError(error, "akuma-address") ||
     isKeiyakuError(error, "akuma-observation")
   ) {
     const guide = isKeiyakuError(error, "akuma-observation") ? [] : usageAcceptanceLines(usageGuideForCommand(command));
-    writeStderr([shared.text(), ...guide].join("\n"));
+    writeStderr([text(), ...guide].join("\n"));
   } else if (isKeiyakuError(error, "akuma-name") && "name" in command && command.name === "spawn") {
-    writeStdout([shared.text(), ...usageAcceptanceLines(usageGuideForCommand(command))].join("\n"));
-  } else if (error instanceof KeiyakuError && error.outcome !== undefined) writeStdout(shared.text());
-  else if (shared.outcome === "usage")
+    writeStdout([text(), ...usageAcceptanceLines(usageGuideForCommand(command))].join("\n"));
+  } else if (error instanceof KeiyakuError && error.outcome !== undefined) writeStdout(text());
+  else if (failure.disposition === "usage")
     writeStderr(
       renderUsageMessage(
         error instanceof Error ? error.message : String(error),
         error instanceof CliUsageError ? (error.guide ?? usageGuideForCommand(command)) : usageGuideForCommand(command),
       ),
     );
-  else writeStderr(shared.text());
-  return shared.outcome;
+  else writeStderr(text());
+  return failure.disposition;
 }
 
 function parseDebtEditsJson(bytes: string): readonly DebtBodyEdit[] {
@@ -243,7 +236,7 @@ async function runCommand(invocation: ParsedCommandInvocation, input: CliRuntime
       return await runAkumaHistory(request, runtime);
     return await runContractRequest(request, runtime);
   } catch (error) {
-    return writeFailure(error, command, recoveryCoordinates);
+    return writeFailure(error, command, recoveryCoordinates, cancellation.signal);
   } finally {
     cancellation.close();
   }

@@ -28,13 +28,15 @@ export function raceAbort<T>(
 }
 
 /** The public Akuma configuration one read-only observation reports, when it is known. */
-export type StatusObservation = Readonly<{ provider?: string; model?: string; activeTurnSequence?: number; caller?:
+export type StatusObservation = Readonly<{ provider?: string; model?: string; activeTurnSequence?: number }>;
+/** Read one Akuma's public status projection for display; failure rejects. */
+export type StatusReader = (world: string, akuId: string, signal: AbortSignal) => Promise<StatusObservation>;
+export type CallerReader = (world: string, akuId: string, signal: AbortSignal) => Promise<
   | Readonly<{ kind: "akuma"; world: string; akumaId: string }>
   | Readonly<{ kind: "external"; integration: string; id: string }>
   | Readonly<{ kind: "unknown" }>
-}>;
-/** Read one Akuma's public status projection for display; failure rejects. */
-export type StatusReader = (world: string, akuId: string, signal: AbortSignal) => Promise<StatusObservation>;
+  | undefined
+>;
 /**
  * Observe one Akuma's current retained window continuously, including while it is
  * idle and across later Turns. Each frame is a complete bounded window, never a

@@ -44,7 +44,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             // The opening window seeds retained state instead of announcing it.
             const skipRetained = input.history === "skip";
             let opening = true;
-            let activeTurnSequence: number | undefined;
+            let initialTurnSequence: number | undefined;
             let pending = false;
             let pendingReannounce = false;
             let running: Promise<void> | undefined;
@@ -79,8 +79,8 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
               observed = entry;
               const publish = (history: History, reannounce: boolean): void => {
                 if (cancellation.signal.aborted || observed !== entry) return;
-                if (opening && skipRetained) mirror.seed(history, activeTurnSequence);
-                else mirror.publish(history, reannounce, activeTurnSequence);
+                if (opening && skipRetained) mirror.seed(history, initialTurnSequence);
+                else mirror.publish(history, reannounce, opening ? initialTurnSequence : undefined);
               };
               try {
                 const first = await iterator.next();
@@ -229,7 +229,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             {
               try {
                 const observed = await transport.status(world, target.akuId, cancellation.signal);
-                activeTurnSequence = observed.activeTurnSequence;
+                initialTurnSequence = observed.activeTurnSequence;
                 if (!cancellation.signal.aborted) emit({ type: "session.config", sessionId: input.sessionId, config: modelConfig(observed) });
               } catch (error) {
                 if (!cancellation.signal.aborted) emit({ type: "session.notice", sessionId: input.sessionId, notice: {

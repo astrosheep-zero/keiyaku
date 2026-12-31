@@ -62,7 +62,7 @@ export default function contribute(server: PluginServerContext & { readonly pase
   });
   server.handle(attachRpc, (input, context) => {
     if (!service) start(context.paseo);
-    return attach(input, context, directory, transport.status);
+    return attach(input, context, directory, transport.caller);
   });
   server.handle(kanshiCountsRpc, ({ cwd }) => readKanshiCounts(cwd));
   server.handle(kanshiBoardRpc, ({ cwd }, context) => readKanshiBoard(cwd, directory.peekMirror, async (id, world, akuId) => {

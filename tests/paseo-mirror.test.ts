@@ -75,6 +75,19 @@ test("an admitted Tell keeps its unknown sequence until the producer witnesses t
     ["keiyaku:tell/tell/pending"]);
 });
 
+test("a bounded window seeds the latest open Turn and never reopens it after terminal evidence", () => {
+  const { events, mirror } = collect();
+  const activity = tool(12, "started", "live", 10);
+  mirror.seed(window([activity]), 1);
+  assert.equal(mirror.currentTurnId(), "session:turn/10");
+
+  const finished = { ...window([activity]), lostTurns: [{ turnSequence: 10, reason: "hung" as const }] };
+  mirror.publish(finished, false, 1);
+  mirror.publish(window([activity]), false, 1);
+  assert.equal(mirror.currentTurnId(), undefined);
+  assert.deepEqual(events.flatMap((event) => event.type === "session.turn" ? [event.state] : []), ["started", "failed"]);
+});
+
 test("Tell correlation requires its own delivery and an open start in the held fresh window", () => {
   const { mirror } = collect();
   const delivered: Extract<Row, { kind: "tell" }> = { kind: "tell", sequence: 2, at, tellId: "exact",

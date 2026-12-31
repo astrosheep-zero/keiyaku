@@ -386,6 +386,30 @@ test("PATH discovery retries failed loads, names incompatible versions, and cach
   assert.deepEqual(await transport.status("/world", "aku/test/1", signal), {}, "a successful load is retained for this plugin");
 });
 
+test("caller lookup reads installed Attribution and falls back only on older SDKs", async (t) => {
+  const entry = join(temporaryDirectory(t, "paseo-sdk-origin-"), "sdk.mjs");
+  await writeFile(entry, `
+    export class Akuma { stream() {} }
+    export const Akumas = { of() { throw new Error("must not read status with Attribution"); } };
+    export const Attribution = { of(world) { return { async origin(akuId) {
+      if (akuId === "missing") return null;
+      if (akuId === "unreadable") throw new Error("origin read failed");
+      return { caller: { kind: "akuma", world, akumaId: akuId } };
+    } }; } };
+  `);
+  const modern = createSdkTransport({ entry });
+  t.after(() => modern.close());
+  const world = "/world", akuId = "aku/child/12345678";
+  assert.deepEqual(await modern.caller(world, akuId, t.signal), { kind: "akuma", world, akumaId: akuId });
+  assert.equal(await modern.caller(world, "missing", t.signal), undefined);
+  await assert.rejects(modern.caller(world, "unreadable", t.signal), /origin read failed/u);
+
+  const { transport: legacy, set } = await fakeTransport(t);
+  const caller = { kind: "external", integration: "pi", id: "parent-session" };
+  await set({ status: { birth: { caller } } });
+  assert.deepEqual(await legacy.caller(world, akuId, t.signal), caller);
+});
+
 test("a bounded stream opening never submits a subscription after cancellation", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "paseo-sdk-opening-"));
   const entry = join(directory, "sdk.mjs");

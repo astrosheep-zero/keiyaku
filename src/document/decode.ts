@@ -15,7 +15,7 @@ type RequiredSectionName = {
 }[ContractSectionName];
 
 function refusal(message: string): never {
-  throw new KeiyakuError("invalid-input", message);
+  throw new KeiyakuError("invalid-input", message, { code: "contract-document" });
 }
 
 function digest(value: string): string {

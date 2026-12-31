@@ -163,7 +163,7 @@ test("CLI bind rejects unknown gate names without changing Contract authority", 
     readStdin: async () => document(),
   });
   assert.notEqual(rejected.exit, 0);
-  assert.match(rejected.stdout, /Unknown gate 'reveiw'\. Known gate names: reviewed, verified/u);
+  assert.match(rejected.stderr, /Unknown gate 'reveiw'\. Known gate names: reviewed, verified/u);
   assert.equal(refs(), before);
 });
 

@@ -4,6 +4,7 @@ import test from "node:test";
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withGitShim } from "./support/git.js";
+import { cliJson } from "./support/cli-fixtures.js";
 import { KeiyakuError, Repo, Keis } from "../src/index.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { createKeiHandle } from "../src/library/kei.js";
@@ -100,6 +101,15 @@ test("native review publications survive observer mutation and preserve independ
   assert.equal(projected.causeClass, "KeiyakuError");
   assert.equal(projected.diagnostic, "conflicting invocation receipt");
   assert.deepEqual(conflict.outcome, expected);
+});
+
+test("failure receipts identify a plain Error cancellation by its invocation signal", async () => {
+  const reason = new Error("caller stopped observation");
+  const signal = AbortSignal.abort(reason);
+  assert.equal(failureReceipt(reason, "status", signal).category, "aborted");
+  assert.equal(failureReceipt(new Error(reason.message), "status", signal).category, "internal");
+  const { value } = await cliJson(["status"], { environment: {}, signal });
+  assert.deepEqual(value, failureReceipt(reason, "status", signal));
 });
 
 test("exceptional evidence attachment preserves classification, owner evidence and its original cause", () => {

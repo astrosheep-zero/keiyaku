@@ -63,8 +63,6 @@ test("execution refresh repairs missing mirrors and parents using retained calle
     },
     async createAgent(options: Parameters<DaemonClient["createAgent"]>[0]) {
       const target = options.config!.providerOptions as { world: string; akuId: string };
-      const status = await transport.status(target.world, target.akuId, t.signal);
-      assert.ok(status.caller);
       const stream = transport.stream(target.world, target.akuId, t.signal)[Symbol.asyncIterator]();
       await stream.next();
       await stream.return?.();
@@ -83,7 +81,7 @@ test("execution refresh repairs missing mirrors and parents using retained calle
     async invokePluginRpc(_plugin: string, method: string, input: unknown) {
       rpc.push(method);
       const target = input as Parameters<typeof attach>[0];
-      if (method === "attach") return attach(target, { paseo }, directory, transport.status);
+      if (method === "attach") return attach(target, { paseo }, directory, transport.caller);
       await transport.status(target.world, target.akuId, t.signal);
       return { woken: 1 };
     },
@@ -146,7 +144,7 @@ test("retained caller cycles terminate without pending-ensure deadlock or invent
   let reads = 0;
   assert.deepEqual(await attach({ world, akuId: firstId }, { paseo }, directory, async (...args) => {
     reads++;
-    return transport.status(...args);
+    return transport.caller(...args);
   }), { attached: false });
   assert.equal(reads, 2);
   assert.equal(creates, 0);

@@ -222,7 +222,7 @@ test("recursive parent and child accept their exact own upserts before create re
   const h = harness(t);
   h.onCreate(value => h.stream.update({ kind: "upsert", agent: value }));
   const result = await attach({ world, akuId: "aku/child/2", caller: { kind: "akuma", world, akuId: "aku/parent/1" } },
-    { paseo: h.paseo }, h.directory, async () => ({ caller: { kind: "external", integration: "pi", id: "native" } }));
+    { paseo: h.paseo }, h.directory, async () => ({ kind: "external", integration: "pi", id: "native" }));
   assert.deepEqual(result, { attached: true });
   assert.deepEqual(h.created, ["aku/parent/1", "aku/child/2"]);
   assert.equal(h.lists.length, 2, "own stream upserts consume no retry or rebootstrap");

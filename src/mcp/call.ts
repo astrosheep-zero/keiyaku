@@ -42,7 +42,7 @@ export async function callModelTool(
     completion = { kind: "threw", error };
   }
   const disposition = classifyVerb(name, completion);
-  const failure = completion.kind === "threw" ? failureReceipt(completion.error, name) : undefined;
+  const failure = completion.kind === "threw" ? failureReceipt(completion.error, name, signal) : undefined;
   const actor = invocation.environment.KEIYAKU_ACTOR_ID;
   const owner =
     name === "ls" || name === "kanshi" || name === "status"

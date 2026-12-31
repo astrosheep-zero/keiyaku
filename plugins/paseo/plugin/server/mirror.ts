@@ -11,6 +11,15 @@ function ended(history: History, sequence: number): boolean {
     history.lostTurns?.some((lost) => lost.turnSequence === sequence) === true;
 }
 
+function rowTurn(row: Row): number {
+  return row.kind === "turn" ? row.sequence : "turnSequence" in row ? row.turnSequence : 0;
+}
+
+function latestTurn(history: History, hint = 0): number {
+  const latest = history.rows.reduce((sequence, row) => Math.max(sequence, rowTurn(row)), hint);
+  return (history.lostTurns ?? []).reduce((sequence, lost) => Math.max(sequence, lost.turnSequence), latest);
+}
+
 export function createMirror(sessionId: string, emit: Emit) {
   let covered: { high: number; signatures: Map<number, string> } | undefined;
   let turn: Turn | undefined;
@@ -48,6 +57,14 @@ export function createMirror(sessionId: string, emit: Emit) {
       finish(target, "failed", message);
     }
   };
+  const advance = (history: History, sequence: number, closed = false) => {
+    if (sequence <= (turn?.sequence ?? 0)) return;
+    failLost(history);
+    turn = { sequence, closed };
+    if (closed) return;
+    openTurns.set(sequence, turn);
+    emit({ type: "session.turn", sessionId, turnId: turnId(sequence), state: "started" });
+  };
   const userMessage = (row: AdmittedMessage, clientMessageId?: string) => {
     if (displayedTells.has(row.tellId)) {
       if (row.sequence !== undefined) displayedTells.set(row.tellId, row.sequence);
@@ -66,19 +83,8 @@ export function createMirror(sessionId: string, emit: Emit) {
         if (row.kind === "tell") displayedTells.set(row.tellId, row.sequence);
         else if (row.kind === "adapter-diagnostic") observationWarning(row);
       }
-      const latest = rows.filter((row) => row.kind === "turn").sort((a, b) => a.sequence - b.sequence).at(-1);
-      const fallbackActive = activeTurnSequence !== undefined && !ended(history, activeTurnSequence)
-        ? activeTurnSequence : undefined;
-      const sequence = latest?.kind === "turn"
-        ? (fallbackActive !== undefined && fallbackActive > latest.sequence ? fallbackActive : latest.sequence)
-        : fallbackActive;
-      if (sequence !== undefined) {
-        turn = { sequence, closed: ended(history, sequence) };
-        if (!turn.closed) {
-          openTurns.set(turn.sequence, turn);
-          emit({ type: "session.turn", sessionId, turnId: turnId(turn.sequence), state: "started" });
-        }
-      }
+      const sequence = latestTurn(history, activeTurnSequence);
+      advance(history, sequence, ended(history, sequence));
     },
     hold() {
       submissions++;
@@ -136,19 +142,12 @@ export function createMirror(sessionId: string, emit: Emit) {
         return;
       }
       const rows = [...input.rows].sort((a, b) => a.sequence - b.sequence);
-      // A long-running Turn's start row can scroll past the bounded recent window;
-      // open it from the authoritative running status before emitting its rows.
-      if (
-        activeTurnSequence !== undefined &&
-        (!turn || activeTurnSequence > turn.sequence) &&
-        !ended(input, activeTurnSequence) &&
-        !rows.some((row) => row.kind === "turn" && row.sequence >= activeTurnSequence)
-      ) {
-        failLost(input);
-        turn = { sequence: activeTurnSequence, closed: false };
-        openTurns.set(turn.sequence, turn);
-        emit({ type: "session.turn", sessionId, turnId: turnId(turn.sequence), state: "started" });
-      }
+      const previous = turn;
+      const latest = latestTurn(input, activeTurnSequence);
+      const latestEnded = ended(input, latest);
+      // When the newest start is outside the window, its own activity can
+      // identify an open Turn. Do not fabricate starts for settled history.
+      const latestStartMissing = !rows.some((row) => row.kind === "turn" && row.sequence === latest);
       const lowest = rows[0]?.sequence;
       // Public history metadata, not projected sequence holes, owns coverage.
       // Neither missing retention nor a bounded read is an execution outcome.
@@ -163,6 +162,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       }
       coverageNotice = noticeKey;
       for (const row of rows) {
+        if (latestStartMissing && !latestEnded && rowTurn(row) === latest) advance(input, latest);
         if (covered?.signatures.get(row.sequence) === JSON.stringify(row)) continue;
         if (row.kind === "tell") {
           userMessage(row);
@@ -171,12 +171,7 @@ export function createMirror(sessionId: string, emit: Emit) {
         } else if (row.kind === "turn") {
           // Publish retained starts even when their outcomes arrive in this read.
           // Older starts must not reopen a sealed or superseded Turn.
-          if (!turn || row.sequence > turn.sequence) {
-            failLost(input);
-            turn = { sequence: row.sequence, closed: false };
-            openTurns.set(turn.sequence, turn);
-            emit({ type: "session.turn", sessionId, turnId: turnId(turn.sequence), state: "started" });
-          }
+          advance(input, row.sequence);
         } else if (row.kind === "tool") {
           const toolIdentity = `${row.turnSequence}/${row.toolId}`;
           const result = row.result;
@@ -234,6 +229,7 @@ export function createMirror(sessionId: string, emit: Emit) {
             row.outcome.kind === "failed" ? row.outcome.diagnostic : undefined);
         }
       }
+      advance(input, latest, latestEnded);
       failLost(input);
       covered = { high: Math.max(covered?.high ?? 0, input.highest ?? 0),
         signatures: new Map(rows.map((row) => [row.sequence, JSON.stringify(row)])) };
@@ -242,11 +238,7 @@ export function createMirror(sessionId: string, emit: Emit) {
       }
       unhealthy = false;
       const current = turn;
-      const present = current !== undefined && (
-        rows.some((row) => row.kind === "turn" && row.sequence === current.sequence) ||
-        (activeTurnSequence === current.sequence && !ended(input, current.sequence))
-      );
-      if (reannounce && current && !current.closed && present)
+      if (reannounce && current && current === previous && !current.closed && current.sequence === latest)
         emit({ type: "session.turn", sessionId, turnId: turnId(current.sequence), state: "started" });
     },
   };
