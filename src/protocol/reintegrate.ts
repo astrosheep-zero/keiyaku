@@ -3,7 +3,6 @@ import { contractState } from "../core/facts/observation.js";
 import {
   targetName,
   sameTarget,
-  type ContractHead,
   type ContractId,
   type ContractState,
   type ContractTarget,
@@ -24,7 +23,7 @@ import type { GitDecodeChannel } from "../git/read-observation.js";
 import { admitIntent } from "./intent.js";
 import { timestamp } from "./operations.js";
 import { deliveryIntegrationSnapshots } from "./deliver.js";
-import { runBoundedAttempts, spentPreparation, type ProtocolTerminal } from "./run.js";
+import { retryAttempts, spentPreparation, type ProtocolTerminal } from "./run.js";
 import { runUnderTargetPlacementFence, type PlacementExecutionFailure } from "./placement.js";
 import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
 
@@ -48,12 +47,6 @@ type ReintegrationInput = Readonly<{
 }>;
 
 type ReintegrationPreparation = ReintegrateInput<ReintegrationRefusal>["preparation"];
-type PreparedReintegration = Readonly<{
-  expectedHead: ContractHead | null;
-  expectedRef?: TargetObservation;
-  preparation: ReintegrationPreparation;
-}>;
-
 async function prepareReintegration(
   repository: GitRepository,
   state: ContractState | null,
@@ -65,7 +58,7 @@ async function prepareReintegration(
   if (state.delivery === null) return { kind: "refused", refusal: { kind: "delivery-missing" } };
   const planned = await planIntegration(
     repository,
-    { coordinates: state.coordinates },
+    state.coordinates,
     await persistedTender(repository, state.delivery.data.tenderSnapshot),
     state.delivery.data.policy.requireBranchesToBeUpToDate,
     targetObservation,
@@ -81,9 +74,9 @@ async function prepareReintegration(
 export async function reintegrateOperation(input: ReintegrationInput): Promise<ReintegrationResult> {
   const { repository, channel, contractId, target, progress } = input;
   return await runUnderTargetPlacementFence(repository, targetName(target), async () => {
-    const result = await runBoundedAttempts<PreparedReintegration, AcceptedAdmission, ReintegrationRefusal>(
+    const result = await retryAttempts<AcceptedAdmission, ReintegrationRefusal>(
       mintAttempts({ entryCount: 1 }),
-      async () => {
+      async (attempt) => {
         const before = await observeContractsAt(repository, channel, [contractId]);
         const state = contractState(before.decision, contractId);
         if (state?.terminal === null && !sameTarget(state.coordinates.target, target)) return spentPreparation;
@@ -95,28 +88,14 @@ export async function reintegrateOperation(input: ReintegrationInput): Promise<R
           deliveryIntegrationSnapshots(contractJournal(before.journals, contractId).entries),
           expectedRef,
         );
-        return {
-          kind: "prepared",
-          prepared: {
-            expectedHead: state?.head ?? null,
-            ...(expectedRef === undefined ? {} : { expectedRef }),
-            preparation,
-          },
-        };
-      },
-      async (prepared, attempt) =>
-        await admitIntent(
+        return admitIntent(
           channel,
           repository,
-          { contractId, at: timestamp(), preparation: prepared.preparation },
+          { contractId, at: timestamp(), preparation },
           decideReintegrate<ReintegrationRefusal>,
-          {
-            attempt,
-            expectedHead: prepared.expectedHead,
-            ...(prepared.expectedRef === undefined ? {} : { expectedRef: prepared.expectedRef }),
-            ...(progress === undefined ? {} : { progress }),
-          },
-        ),
+          { ...input, attempt, expectedHead: state?.head ?? null, expectedRef },
+        );
+      },
     );
     if (result.kind === "accepted") progress?.recordResidue(contractId, result);
     if (result.kind === "accepted" || result.kind === "refused") return result;

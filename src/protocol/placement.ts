@@ -12,7 +12,6 @@ import {
   type SnapshotId,
 } from "../core/facts/types.js";
 import { decidePlacement, type PlacementRefusal } from "../core/verbs/placement.js";
-import { observeContractsAt } from "../git/observe.js";
 import { observeTarget } from "../git/target.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
 import { reconcileEffectFailure } from "../git/reconcile.js";
@@ -23,14 +22,9 @@ import {
   recoverTargetPlacement,
   type TargetPlacementRefusal,
 } from "../git/target-placement.js";
-import { admitDecidedOffer, mintAttempts, type AcceptedAdmission } from "./attempt.js";
-import {
-  privateStateSeatAttempt,
-  runBoundedAttempts,
-  spentPreparation,
-  type ProtocolResult,
-  type SpentPreparation,
-} from "./run.js";
+import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
+import { withIntentSeat } from "./intent.js";
+import { retryAttempts, spentPreparation, type ProtocolResult, type SpentPreparation } from "./run.js";
 
 export type PlacementExecutionFailure = Readonly<{
   kind: "placement-failed";
@@ -122,15 +116,14 @@ export function confirmPlacement(progress: ProtocolProgress, state: ContractStat
 async function runPlacement(input: PlacementAdmissionInput): Promise<PlacementProtocolResult> {
   const { repository, channel, target, placement, progress } = input;
   const { contractId } = placement;
-  const result = await runBoundedAttempts<undefined, PlacedAdmission | TargetMovedStop, ObservedPlacementRefusal>(
+  const result = await retryAttempts<PlacedAdmission | TargetMovedStop, ObservedPlacementRefusal>(
     mintAttempts({ entryCount: 1 }),
-    async () => ({ kind: "prepared", prepared: undefined }),
-    async (_, attempt) =>
-      await privateStateSeatAttempt<PlacedAdmission | TargetMovedStop | PlacementDecision | SpentPreparation>(
-        repository,
-        async (seat) => {
-          const observation = await observeContractsAt(repository, channel, [contractId], { after: true });
-          const state = contractState(observation.decision, contractId);
+    (attempt) =>
+      withIntentSeat<never, PlacedAdmission | TargetMovedStop | PlacementDecision | SpentPreparation>(
+        { scope: repository, channel, contractId },
+        { attempt, progress, observationSelection: { after: true } },
+        async ({ decision: observation }, publish) => {
+          const state = contractState(observation, contractId);
           if (state?.terminal === null && !sameTarget(state.coordinates.target, target)) return spentPreparation;
           const destinationStop =
             target !== undefined && state?.terminal === null && state.currentIntegration !== null
@@ -138,29 +131,17 @@ async function runPlacement(input: PlacementAdmissionInput): Promise<PlacementPr
               : undefined;
           const decision = decidePlacement({
             input: { ...placement, ...(destinationStop === undefined ? {} : { destinationStop }) },
-            observation: observation.decision,
+            observation,
             attempt,
           });
           if (decision.kind === "refused") {
             const { refusal } = decision;
             if (refusal.kind === "target-moved") return refusal;
-            if (refusal.kind === "gates-unsatisfied") {
-              if (state === null) throw new Error("gate refusal requires the observed Contract");
-              return { kind: "refused", refusal: { ...refusal, document: state.terms.document.bytes } };
-            }
-            return { kind: "refused", refusal };
+            if (refusal.kind !== "gates-unsatisfied") return { kind: "refused", refusal };
+            if (state === null) throw new Error("gate refusal requires the observed Contract");
+            return { kind: "refused", refusal: { ...refusal, document: state.terms.document.bytes } };
           }
-          const { offer } = decision;
-          const admitted = await admitDecidedOffer({
-            scope: repository,
-            channel,
-            contractId,
-            seat,
-            observation,
-            attempt,
-            offer,
-            progress,
-          });
+          const admitted = await publish(decision.offer);
           return admitted.kind === "accepted"
             ? { ...admitted, placement: confirmPlacement(progress, admitted.state) }
             : admitted;

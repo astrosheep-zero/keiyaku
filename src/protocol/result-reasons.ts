@@ -1,7 +1,6 @@
-import { z } from "zod";
 import type { ContractId, SnapshotId } from "../core/facts/types.js";
 import type { IntegrationPreparationRefusal } from "../git/integration.js";
-import { targetWorkspaceCauseSchema, type TargetWorkspaceRefusal } from "../git/target.js";
+import type { TargetWorkspaceRefusal } from "../git/target.js";
 import type { MechanicalPreparationRefusal } from "./deliver.js";
 import type { ProtocolTerminal } from "./run.js";
 
@@ -19,7 +18,7 @@ export type TargetLifecycleReason = Readonly<{
 export type TargetWorkspaceReason = Readonly<{
   kind: "target-workspace-unavailable";
   targetContractId: ContractId;
-  reason: z.output<typeof targetWorkspaceCauseSchema>;
+  reason: TargetWorkspaceRefusal["reason"];
 }>;
 export type Retry =
   | Readonly<{ kind: "retry"; reason: "exhausted" | "collision" }>

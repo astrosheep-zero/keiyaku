@@ -1,14 +1,15 @@
 import { worktreeChangeId } from "../git/integration.js";
-import { captureTender, type TenderCapture } from "../git/tender.js";
+import { captureTender } from "../git/tender.js";
+import { worktreePath, type WorkspaceTree } from "../git/workspace.js";
 import { observeContractsAt } from "../git/observe.js";
 import { dependencyKeySet } from "../core/subject.js";
 import { contractState, type ActiveContractRefusal } from "../core/facts/observation.js";
-import { gate, type AttestationData, type ContractHead, type ContractState } from "../core/facts/types.js";
+import { gate, type AttestationData } from "../core/facts/types.js";
 import { singletonRequirement } from "../verification/declaration.js";
 import { decideAttestation, type AttestationInput } from "../core/verbs/attestation.js";
 import { admitIntent } from "./intent.js";
 import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
-import { runBoundedAttempts, spentPreparation } from "./run.js";
+import { retryAttempts, spentPreparation } from "./run.js";
 import { readPlaceRegister } from "../workspace-place.js";
 import { timestamp, type MutationOperationInput } from "./operations.js";
 
@@ -33,35 +34,7 @@ export type ReviewAdmissionValue = Readonly<{
   }>;
 }>;
 
-type ReviewCapture =
-  | Readonly<{ kind: "captured"; tender: TenderCapture }>
-  | Readonly<{ kind: "refused"; refusal: ReviewPreparationRefusal }>;
-
-type PreparedReview = Readonly<{
-  expectedHead: ContractHead | null;
-  preparation?: AttestationInput<ReviewPreparationRefusal>["preparation"];
-  value?: ReviewAdmissionValue;
-}>;
-
-/**
- * Capture the invocation's immutable worktree bytes once, outside custody. Later fresh attempts
- * reuse this exact capture and never recapture the mutable worktree.
- */
-async function captureReviewInvocation(input: ReviewOperationInput, state: ContractState): Promise<ReviewCapture> {
-  const { scope, contractId } = input;
-  const stage = { contractId, coordinates: state.coordinates };
-  const place =
-    state.coordinates.workspace === "worktree" ? (await readPlaceRegister(scope)).get(contractId) : undefined;
-  const tender = await captureTender(scope, { ...stage, ...(place === undefined ? {} : { place }) });
-  if (tender.kind === "refused") return tender;
-  const { submodules } = tender.data.changes;
-  if (submodules.length > 0) {
-    return { kind: "refused", refusal: { kind: "dirty-submodules", paths: submodules } };
-  }
-  return { kind: "captured", tender: tender.data };
-}
-
-function reviewValue(tender: TenderCapture): Pick<ReviewAdmissionValue, "worktreeChanges"> {
+function reviewValue(tender: WorkspaceTree): Pick<ReviewAdmissionValue, "worktreeChanges"> {
   const {
     changes: { staged, unstaged, untracked },
     unmergedPaths,
@@ -75,84 +48,60 @@ function reviewValue(tender: TenderCapture): Pick<ReviewAdmissionValue, "worktre
   return staged.length + unstaged.length + untracked.length + unmergedPaths.length === 0 ? {} : { worktreeChanges };
 }
 
-/** Derive one attempt's testimony from the immutable capture and fresh Contract authority. */
-async function prepareReviewAttempt(
-  input: ReviewOperationInput,
-  state: ContractState,
-  capture: TenderCapture,
-): Promise<{ preparation: AttestationInput<ReviewPreparationRefusal>["preparation"]; value: ReviewAdmissionValue }> {
-  const { scope, contractId } = input;
-  const stage = { contractId, coordinates: state.coordinates };
-  const subject = dependencyKeySet([
-    { kind: "document", value: state.terms.document.key },
-    { kind: "change", value: await worktreeChangeId(scope, stage, capture) },
-  ]);
-  return {
-    preparation: {
-      kind: "prepared",
-      data: {
-        gate: REVIEWED,
-        requirement: singletonRequirement(REVIEWED),
-        subject,
-        verdict: input.verdict,
-        ...(input.summary === undefined ? {} : { summary: input.summary }),
-      },
-    },
-    value: { ...reviewValue(capture), verdict: input.verdict, subject },
-  };
-}
-
 export async function admitReviewOperation(input: ReviewOperationInput) {
   const { scope, channel, contractId, progress } = input;
   const initial = await observeContractsAt(scope, channel, [contractId]);
   const initialState = contractState(initial.decision, contractId);
+  const place = initialState?.terminal === null ? (await readPlaceRegister(scope)).get(contractId) : undefined;
   const capture =
-    initialState === null || initialState.terminal !== null
-      ? undefined
-      : await captureReviewInvocation(input, initialState);
-  const result = await runBoundedAttempts<
-    PreparedReview,
-    AcceptedAdmission & Readonly<{ value: ReviewAdmissionValue }>,
-    ReviewRefusal
-  >(
+    initialState?.terminal === null
+      ? await captureTender(scope, place === undefined ? undefined : worktreePath(scope, place))
+      : undefined;
+  const result = await retryAttempts<AcceptedAdmission & Readonly<{ value: ReviewAdmissionValue }>, ReviewRefusal>(
     mintAttempts({ entryCount: 1 }),
-    async () => {
+    async (attempt) => {
       const before = await observeContractsAt(scope, channel, [contractId]);
       const state = contractState(before.decision, contractId);
-      if (state === null || state.terminal !== null) {
-        return { kind: "prepared", prepared: { expectedHead: state?.head ?? null } };
+      let preparation: AttestationInput<ReviewPreparationRefusal>["preparation"];
+      if (state?.terminal === null) {
+        if (capture === undefined) return spentPreparation;
+        if (capture.kind === "refused") preparation = capture;
+        else if (capture.data.changes.submodules.length > 0) {
+          preparation = {
+            kind: "refused",
+            refusal: { kind: "dirty-submodules", paths: capture.data.changes.submodules },
+          };
+        } else {
+          const subject = dependencyKeySet([
+            { kind: "document", value: state.terms.document.key },
+            { kind: "change", value: await worktreeChangeId(scope, state, capture.data) },
+          ]);
+          preparation = {
+            kind: "prepared",
+            data: {
+              gate: REVIEWED,
+              requirement: singletonRequirement(REVIEWED),
+              subject,
+              verdict: input.verdict,
+              ...(input.summary === undefined ? {} : { summary: input.summary }),
+            },
+          };
+        }
       }
-      if (capture === undefined) return spentPreparation;
-      if (capture.kind === "refused") {
-        return {
-          kind: "prepared",
-          prepared: {
-            expectedHead: state.head,
-            preparation: { kind: "refused", refusal: capture.refusal },
-          },
-        };
-      }
-      const prepared = await prepareReviewAttempt(input, state, capture.tender);
-      return {
-        kind: "prepared",
-        prepared: { expectedHead: state.head, preparation: prepared.preparation, value: prepared.value },
-      };
-    },
-    async (prepared, attempt) => {
       const admitted = await admitIntent(
         channel,
         scope,
-        {
-          contractId,
-          at: timestamp(),
-          ...(prepared.preparation === undefined ? {} : { preparation: prepared.preparation }),
-        },
+        { contractId, at: timestamp(), ...(preparation === undefined ? {} : { preparation }) },
         decideAttestation<ReviewPreparationRefusal>,
-        { attempt, expectedHead: prepared.expectedHead, ...(progress === undefined ? {} : { progress }) },
+        { ...input, attempt, expectedHead: state?.head ?? null },
       );
       if (admitted.kind !== "accepted") return admitted;
-      if (prepared.value === undefined) throw new Error("review admission lacks captured subject");
-      return { ...admitted, value: prepared.value };
+      if (preparation?.kind !== "prepared" || capture?.kind !== "prepared")
+        throw new Error("review admission lacks captured subject");
+      return {
+        ...admitted,
+        value: { ...reviewValue(capture.data), verdict: input.verdict, subject: preparation.data.subject },
+      };
     },
   );
   if (result.kind === "accepted") {

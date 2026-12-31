@@ -1,5 +1,5 @@
 import { contractState } from "../core/facts/observation.js";
-import type { BindData, ContractHead, ContractId, ContractTarget, SnapshotId } from "../core/facts/types.js";
+import type { BindData, ContractId, ContractTarget, SnapshotId } from "../core/facts/types.js";
 import { decideBind, type BindInput, type BindRefusal } from "../core/verbs/bind.js";
 import { gitObjectIdForSnapshot } from "../git/identity.js";
 import {
@@ -20,7 +20,7 @@ import {
 } from "../verification/declaration.js";
 import { admitIntent, type IntentAdmissionOptions } from "./intent.js";
 import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
-import { runBoundedAttempts, type CompanionDecorator, type ObservedRef, type ProtocolResult } from "./run.js";
+import { retryAttempts, type CompanionDecorator, type ObservedRef, type ProtocolResult } from "./run.js";
 import type { ProtocolProgress } from "./progress.js";
 
 export type { BindRefusal } from "../core/verbs/bind.js";
@@ -50,12 +50,6 @@ type BindFailure =
   | Readonly<{ kind: "target-missing" | "unborn-head" | "fork-source-moved" }>;
 export type BindOperationRefusal = BindRefusal | BindFailure | Readonly<{ kind: "invalid-target" }>;
 type BindPreparation = BindInput<BindFailure>["preparation"];
-type PreparedBind = Readonly<{
-  preparation: BindPreparation;
-  expectedHead: ContractHead | null;
-  expectedRef?: ObservedRef;
-  targetWarning?: string;
-}>;
 type AcceptedBind = AcceptedAdmission & Readonly<{ targetWarning?: string }>;
 export type BindOperationResult = AcceptedBind | Exclude<ProtocolResult<BindOperationRefusal>, AcceptedAdmission>;
 
@@ -97,7 +91,8 @@ async function prepareBind(
   if (selection.kind === "contract") {
     const resolved = await resolveContractTarget(input.scope, selection.contractId, selection.inherited);
     if (resolved.kind === "refused") return { preparation: resolved };
-    ({ start, target } = { start: resolved.head, target: resolved.target });
+    start = resolved.head;
+    target = resolved.target;
     if (fixedStart === undefined) {
       targetWarning = await observeDirtyTargetWorkspace(
         input.scope,
@@ -176,24 +171,11 @@ export async function bindOperation(input: BindOperationInput): Promise<BindOper
   const targetContract = selection.kind === "contract" ? selection.contractId : undefined;
   const incoming = targetContract === undefined ? undefined : await acquireTargetPlacementFence(scope, targetContract);
   try {
-    const result = await runBoundedAttempts<PreparedBind, AcceptedBind, BindRefusal | BindFailure>(
+    const result = await retryAttempts<AcceptedBind, BindRefusal | BindFailure>(
       mintAttempts({ entryCount: 1 }),
-      async () => {
+      async (attempt) => {
         const before = await observeContractsAt(scope, channel, [contractId]);
-        const expectedHead = contractState(before.decision, contractId)?.head ?? null;
         const { preparation, expectedRef, targetWarning } = await prepareBind(input, selection);
-        return {
-          kind: "prepared",
-          prepared: {
-            preparation,
-            expectedHead,
-            ...(expectedRef === undefined ? {} : { expectedRef }),
-            ...(targetWarning === undefined ? {} : { targetWarning }),
-          },
-        };
-      },
-      async (prepared, attempt) => {
-        const { preparation, expectedHead, expectedRef, targetWarning } = prepared;
         const target = preparation.kind === "prepared" ? preparation.data.coordinates.target : undefined;
         const admitted = await admitIntent(
           channel,
@@ -206,9 +188,10 @@ export async function bindOperation(input: BindOperationInput): Promise<BindOper
           },
           decideBind,
           {
+            ...input,
             attempt,
-            expectedHead,
-            ...(expectedRef === undefined ? {} : { expectedRef }),
+            expectedHead: contractState(before.decision, contractId)?.head ?? null,
+            expectedRef,
             observedContracts: [
               contractId,
               ...input.terms.after,
@@ -216,8 +199,6 @@ export async function bindOperation(input: BindOperationInput): Promise<BindOper
               ...(source === undefined ? [] : [source.contractId]),
             ],
             validateAdmission: bindAdmissionValidator(scope, source, target),
-            ...(input.decorateOffer === undefined ? {} : { decorateOffer: input.decorateOffer }),
-            ...(input.progress === undefined ? {} : { progress: input.progress }),
           },
         );
         return admitted.kind === "accepted" && targetWarning !== undefined ? { ...admitted, targetWarning } : admitted;

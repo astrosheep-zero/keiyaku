@@ -102,22 +102,29 @@ function foldEntry(state: ContractState, entry: JournalEntry, attestations: Atte
   }
 }
 
+export function foldAppend(
+  id: ContractState["id"],
+  prior: Readonly<{ state: ContractState | null; entries: readonly JournalEntry[] }>,
+  entries: readonly JournalEntry[],
+): ContractState {
+  const seen = new Set(prior.entries.map(({ entry }) => entry));
+  const attestations = [...(prior.state?.attestations ?? [])];
+  let state = prior.state;
+  for (const entry of entries) {
+    if (seen.has(entry.entry)) foldError(`duplicate entry ${entry.entry}`);
+    seen.add(entry.entry);
+    if (state !== null) state = foldEntry(state, entry, attestations);
+    else if (entry.kind === "bind") state = stateFromBind(id, null, entry, attestations);
+    else foldError("journal must begin with bind");
+  }
+  if (state === null) foldError("journal must begin with bind");
+  return state;
+}
+
 export function foldJournal(
   id: ContractState["id"],
   entries: readonly JournalEntry[],
   head: ContractState["head"] = null,
 ): ContractState {
-  const first = entries[0];
-  if (first === undefined || first.kind !== "bind") foldError("journal must begin with bind");
-  const seen = new Set<string>();
-  const attestations: AttestationEntry[] = [];
-  seen.add(first.entry);
-  let state = stateFromBind(id, head, first, attestations);
-  for (let index = 1; index < entries.length; index += 1) {
-    const entry = entries[index]!;
-    if (seen.has(entry.entry)) foldError(`duplicate entry ${entry.entry}`);
-    seen.add(entry.entry);
-    state = foldEntry(state, entry, attestations);
-  }
-  return state;
+  return { ...foldAppend(id, { state: null, entries: [] }, entries), head };
 }

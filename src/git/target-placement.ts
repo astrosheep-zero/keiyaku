@@ -1,54 +1,43 @@
 import { isUtf8 } from "node:buffer";
 import { resolve } from "node:path";
-import { z } from "zod";
 import {
   acquireSqliteTransactionLock,
   type HeldSqliteTransactionLock,
 } from "../coordination/sqlite-transaction-lock.js";
-import { targetName, type ContractState, type ContractTarget, type SnapshotId } from "../core/facts/types.js";
-import { contractIdSchema, gitObjectId, gitRefLocator, mintSnapshotId } from "./identity.js";
+import {
+  targetName,
+  type ContractId,
+  type ContractState,
+  type ContractTarget,
+  type SnapshotId,
+} from "../core/facts/types.js";
+import { gitObjectId, gitRefLocator, mintSnapshotId } from "./identity.js";
 import { executeGit, GitPlumbingError, type GitRepository } from "./process.js";
 import { commonGitDirectory, decodeGitNameOnly, readRef, registeredWorktrees } from "./repository.js";
-import {
-  resolveContractTarget,
-  targetRef,
-  targetRepository,
-  targetWorkspaceCauseSchema,
-  type TargetWorkspaceRefusal,
-} from "./target.js";
+import { resolveContractTarget, targetRef, targetRepository, type TargetWorkspaceRefusal } from "./target.js";
 import { carryCheckoutEdits } from "./checkout-merge.js";
 import { workspaceMergeStatePresent } from "./workspace.js";
 
 export type TargetPlacementRefusal = TargetWorkspaceRefusal;
-export const targetCheckoutLagSchema = z
-  .object({
-    kind: z.literal("target-checkout-retained"),
-    path: z.string().refine((value) => value.trim() !== ""),
-    target: z.string().refine((value) => value.trim() !== ""),
-    diagnostic: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-export const targetWorkspaceLagSchema = z
-  .object({
-    kind: z.literal("target-workspace-retained"),
-    targetContractId: contractIdSchema,
-    reason: targetWorkspaceCauseSchema,
-  })
-  .strict()
-  .readonly();
+export type TargetCheckoutLag = Readonly<{
+  kind: "target-checkout-retained";
+  path: string;
+  target: string;
+  diagnostic: string;
+}>;
+export type TargetWorkspaceLag = Readonly<{
+  kind: "target-workspace-retained";
+  targetContractId: ContractId;
+  reason: TargetWorkspaceRefusal["reason"];
+}>;
 type TargetPlacementPhysicalResult = Readonly<{
   effects: readonly Readonly<{ kind: "target-checkout"; path: string; target: string }>[];
-  lag: readonly (
-    | z.infer<typeof targetCheckoutLagSchema>
-    | z.infer<typeof targetWorkspaceLagSchema>
-    | { kind: "reconcile-failed"; diagnostic: string }
-  )[];
+  lag: readonly (TargetCheckoutLag | TargetWorkspaceLag | Readonly<{ kind: "reconcile-failed"; diagnostic: string }>)[];
 }>;
 
 type Movement = Readonly<{ target: ContractTarget; predecessor: SnapshotId; candidate: SnapshotId }>;
 
-export async function observeTargetHead(repository: GitRepository, target: ContractTarget): Promise<SnapshotId | null> {
+async function observeTargetHead(repository: GitRepository, target: ContractTarget): Promise<SnapshotId | null> {
   const value = await readRef(targetRepository(repository, target), targetRef(target));
   return value === null ? null : mintSnapshotId(value);
 }
@@ -66,18 +55,21 @@ export async function observedTreeEqualsCandidate(
   return observed !== null && (await commitTree(repository, observed)) === (await commitTree(repository, snapshot));
 }
 
-async function resolveTargetCheckouts(repository: GitRepository, target: ContractTarget) {
-  if (typeof target !== "string") {
-    const resolved = await resolveContractTarget(repository, target.contractId, target);
-    return resolved.kind === "refused" ? resolved : { kind: "resolved" as const, paths: [resolved.path] };
-  }
-  return {
-    kind: "resolved" as const,
-    paths: (await registeredWorktrees(repository))
+async function observeCheckoutMovement(repository: GitRepository, movement: Movement) {
+  const { target } = movement;
+  let paths: readonly string[];
+  if (typeof target === "string") {
+    paths = (await registeredWorktrees(repository))
       .filter((worktree) => worktree.branch === target)
       .map((worktree) => worktree.path)
-      .sort((left, right) => left.localeCompare(right)),
-  };
+      .sort((left, right) => left.localeCompare(right));
+  } else {
+    const resolved = await resolveContractTarget(repository, target.contractId, target);
+    if (resolved.kind === "refused") return resolved;
+    paths = [resolved.path];
+  }
+  let trees: ReturnType<typeof movementTrees> | undefined;
+  return { kind: "resolved" as const, paths, trees: () => (trees ??= movementTrees(repository, movement)) };
 }
 
 async function movementTrees(repository: GitRepository, movement: Movement) {
@@ -296,22 +288,18 @@ function checkoutDiagnostic(repository: GitRepository, error: unknown): string {
   throw error;
 }
 
-async function inspectCheckout(
+async function checkoutObstruction(
   repository: GitRepository,
   path: string,
   trees: Awaited<ReturnType<typeof movementTrees>>,
-): Promise<CheckoutShape> {
+): Promise<string | undefined> {
   try {
     const shape = await classifyCheckout(repository, path, trees);
-    if (
-      shape.kind === "retained" &&
-      shape.edits &&
-      (await carryCheckoutEdits(repository, path, trees, shape.edits, true))
-    )
-      return { kind: "followable" };
-    return shape;
+    if (shape.kind !== "retained") return undefined;
+    if (shape.edits && (await carryCheckoutEdits(repository, path, trees, shape.edits, true))) return undefined;
+    return shape.diagnostic;
   } catch (error) {
-    return { kind: "retained", diagnostic: checkoutDiagnostic(repository, error) };
+    return checkoutDiagnostic(repository, error);
   }
 }
 
@@ -335,11 +323,13 @@ export type PreviewTargetMoved = Readonly<{
   observed: SnapshotId | null;
 }>;
 export type PreviewTargetFailed = Readonly<{ kind: "failed"; diagnostic: string }>;
-type CheckoutObservation =
-  | Readonly<{ kind: "followable"; path: string }>
-  | Readonly<{ kind: "not-followable"; path: string; diagnostic: string }>;
 type PreviewTargetAnswer =
-  | Readonly<{ kind: "placeable"; ref: string; head: SnapshotId; checkouts: readonly CheckoutObservation[] }>
+  | Readonly<{
+      kind: "placeable";
+      ref: string;
+      head: SnapshotId;
+      checkouts?: readonly Readonly<{ path: string; diagnostic: string }>[];
+    }>
   | Readonly<{ kind: "refused"; refusal: TargetWorkspaceRefusal }>
   | PreviewTargetMoved
   | PreviewTargetFailed;
@@ -353,22 +343,19 @@ export async function adjudicatePreviewTarget(
   try {
     const head = await observeTargetHead(repository, target);
     if (head !== expected) return { kind: "moved", ref, expected, observed: head };
-    const resolved = await resolveTargetCheckouts(repository, target);
-    const checkouts: CheckoutObservation[] = [];
-    if (resolved.kind === "resolved" && resolved.paths.length > 0) {
-      const trees = await movementTrees(repository, movement);
+    const resolved = await observeCheckoutMovement(repository, movement);
+    const checkouts: { path: string; diagnostic: string }[] = [];
+    if (resolved.kind === "resolved") {
       for (const path of resolved.paths) {
-        const shape = await inspectCheckout(repository, path, trees);
-        checkouts.push(
-          shape.kind === "retained"
-            ? { kind: "not-followable", path, diagnostic: shape.diagnostic }
-            : { kind: "followable", path },
-        );
+        const diagnostic = await checkoutObstruction(repository, path, await resolved.trees());
+        if (diagnostic !== undefined) checkouts.push({ path, diagnostic });
       }
     }
     const observed = await observeTargetHead(repository, target);
     if (observed !== expected) return { kind: "moved", ref, expected, observed };
-    return resolved.kind === "refused" ? resolved : { kind: "placeable", ref, head, checkouts };
+    return resolved.kind === "refused"
+      ? resolved
+      : { kind: "placeable", ref, head, ...(checkouts.length === 0 ? {} : { checkouts }) };
   } catch (error) {
     if (!(error instanceof GitPlumbingError)) throw error;
     repository.signal?.throwIfAborted();
@@ -381,24 +368,15 @@ export async function observeTargetCheckoutShape(
   repository: GitRepository,
   movement: Movement,
 ): Promise<CheckoutShape> {
-  const resolved = await resolveTargetCheckouts(repository, movement.target);
+  const resolved = await observeCheckoutMovement(repository, movement);
   if (resolved.kind === "refused") return { kind: "retained", diagnostic: resolved.refusal.reason };
-  if (resolved.paths.length === 0) return { kind: "complete" };
-  const trees = await movementTrees(repository, movement);
   let result: CheckoutShape = { kind: "complete" };
   for (const path of resolved.paths) {
-    const shape = await classifyCheckout(repository, path, trees);
+    const shape = await classifyCheckout(repository, path, await resolved.trees());
     if (shape.kind === "retained") return shape;
     if (shape.kind === "followable" || result.kind === "complete") result = shape;
   }
   return result;
-}
-
-function claimedMovement(state: ContractState) {
-  const { target } = state.coordinates;
-  const integration = state.currentIntegration;
-  if (state.terminal?.kind !== "claimed" || target === undefined || integration === null) return undefined;
-  return { target, integration };
 }
 
 async function followCheckout(
@@ -430,16 +408,19 @@ export async function recoverTargetPlacement(
   state: ContractState,
   onPhysical?: (report: TargetPlacementPhysicalResult) => void,
 ): Promise<TargetPlacementPhysicalResult> {
-  const claimed = claimedMovement(state);
+  const {
+    coordinates: { target },
+    currentIntegration,
+  } = state;
   const effects: TargetPlacementPhysicalResult["effects"][number][] = [];
   const lag: TargetPlacementPhysicalResult["lag"][number][] = [];
-  if (claimed === undefined) return { effects, lag };
-  const { target, integration } = claimed;
-  const { predecessor, snapshot: candidate } = integration;
+  if (state.terminal?.kind !== "claimed" || target === undefined || currentIntegration === null)
+    return { effects, lag };
+  const { predecessor, snapshot: candidate } = currentIntegration;
   // If the ref is unavailable, still distinguish an unavailable Contract destination from branch drift.
   const current = await observeTargetHead(repository, target);
   if (typeof target === "string" && current !== candidate) return { effects, lag };
-  const resolved = await resolveTargetCheckouts(repository, target);
+  const resolved = await observeCheckoutMovement(repository, { target, predecessor, candidate });
   if (resolved.kind === "refused") {
     const issue = {
       kind: "target-workspace-retained" as const,
@@ -449,12 +430,11 @@ export async function recoverTargetPlacement(
     onPhysical?.({ effects: [], lag: [issue] });
     return { effects, lag: [issue] };
   }
-  if (current !== candidate || resolved.paths.length === 0) return { effects, lag };
-  const trees = movementTrees(repository, { target, predecessor, candidate });
+  if (current !== candidate) return { effects, lag };
   for (const path of resolved.paths) {
     let result;
     try {
-      result = await followCheckout(repository, path, await trees);
+      result = await followCheckout(repository, path, await resolved.trees());
     } catch (error) {
       const failure = {
         kind: "reconcile-failed" as const,

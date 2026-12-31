@@ -1,25 +1,18 @@
 import { boundedListLimit, type LifecycleSelection } from "../bounded-list.js";
 import type { DecideInput, OfferDecision } from "../core/decide.js";
 import type { ContractId, ContractState, DeliverData, DocumentKey } from "../core/facts/types.js";
-export {
-  gateSchema,
-  verdictSchema,
-  gateCurrentSchema,
-  requirementIdSchema,
-  requirementReportSchema,
-} from "./result-leaves.js";
 import { observeContractAt } from "../git/observe.js";
 import type { GitRepository } from "../git/process.js";
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
 import type { VerificationDeclarationPreparation } from "../verification/declaration.js";
 import { admitIntent, type IntentAdmissionOptions } from "./intent.js";
 import { mintAttempts, type AcceptedAdmission } from "./attempt.js";
-import { runBoundedAttempts, type ProtocolResult } from "./run.js";
+import { retryAttempts, type ProtocolResult } from "./run.js";
 import type { ProtocolProgress } from "./progress.js";
 import { readDocuments, type ContractDocumentProjection } from "./read/documents.js";
 import { readContractCatalogue, type ContractCatalogue } from "./read/status.js";
 
-export { changeIdSchema, contractIdSchema, snapshotIdSchema } from "../git/identity.js";
+export { contractIdSchema } from "../git/identity.js";
 
 type OperationInput = Readonly<{
   scope: RepositoryScope;
@@ -43,15 +36,8 @@ export async function admitSimpleIntent<Payload extends object, Refusal>(
     at: timestamp(),
     ...payload,
   };
-  const result = await runBoundedAttempts<undefined, AcceptedAdmission, Refusal>(
-    mintAttempts({ entryCount: 1 }),
-    async () => ({ kind: "prepared", prepared: undefined }),
-    async (_prepared, attempt) =>
-      await admitIntent(input.channel, input.scope, decisionInput, decide, {
-        ...options,
-        attempt,
-        ...(input.progress === undefined ? {} : { progress: input.progress }),
-      }),
+  const result = await retryAttempts<AcceptedAdmission, Refusal>(mintAttempts({ entryCount: 1 }), (attempt) =>
+    admitIntent(input.channel, input.scope, decisionInput, decide, { ...options, ...input, attempt }),
   );
   if (result.kind === "accepted") input.progress?.recordResidue(input.contractId, result);
   return result;

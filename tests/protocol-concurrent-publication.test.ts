@@ -55,20 +55,30 @@ test("a bind stalled in its seat-external preparation does not hold the publicat
   assert.equal(released.kind, "accepted");
 });
 
-test("unknown publication never confirms an entry whose persisted bytes differ", async () => {
+async function withUncertainArcPublication(
+  installed: boolean,
+  whileUncertain: (
+    receipt: Readonly<{
+      repository: Awaited<ReturnType<typeof cachedRepositoryAt>>;
+      planned: import("../src/core/facts/types.js").ArcEntry;
+      observation: Awaited<ReturnType<typeof observeContractsAt>>;
+    }>,
+  ) => Promise<void>,
+) {
   const repository = repositoryWithMain();
   const contract = await bind(repository);
   const contractId = present(await contract.state()).id;
   const raw = await cachedRepositoryAt(repository.path);
   const attempt = mintAttempt(1);
   const input = { contractId, at: "2026-08-06T00:00:03Z" };
-  const entry = journalEntry("arc", input, attempt.entryUlids[0]!, { seq: 1, title: "Planned", body: "Exact bytes" });
-  const offer = { facts: [{ contractId, entries: [entry] }] };
+  const planned = journalEntry("arc", input, attempt.entryUlids[0]!, { seq: 1, title: "Planned", body: "Exact bytes" });
+  const offer = { facts: [{ contractId, entries: [planned] }] };
   const marker = join(repository.path, ".git", "publication-started");
   const release = join(repository.path, ".git", "release-publication");
-  await withGitShim(
+  return withGitShim(
     [
       'if [ "$1 $2" = "update-ref --stdin" ]; then',
+      ...(installed ? ['  "$KEIYAKU_REAL_GIT" "$@" || exit $?'] : []),
       '  printf "publication\\n" >> "$KEIYAKU_STARTED"',
       '  i=0; until [ -e "$KEIYAKU_RELEASE" ]; do i=$((i+1)); [ "$i" -lt 3000 ] || exit 42; sleep 0.02; done',
       "  kill -TERM $$",
@@ -78,7 +88,6 @@ test("unknown publication never confirms an entry whose persisted bytes differ",
     { KEIYAKU_STARTED: marker, KEIYAKU_RELEASE: release },
     async (gitPath) => {
       const scope = await cachedRepositoryAt(repository.path, gitPath);
-      // Keep fixture observation retirement separate from the publisher cancellation being tested.
       const publication = withGitDecodeChannel(raw, async (channel) => {
         const { value } = await withPrivateStatePublicationSeat(scope, async (seat) => {
           const observation = await observeContractsAt(scope, channel, [contractId]);
@@ -87,16 +96,52 @@ test("unknown publication never confirms an entry whose persisted bytes differ",
         return value;
       });
       try {
-        await Promise.race([waitForFile(marker), publication]);
-        // A writer outside the cooperating seat publishes the same identity with different bytes.
-        const observed = await withGitDecodeChannel(raw, (channel) => observeContractsAt(raw, channel, [contractId]));
-        const foreign = { ...entry, data: { ...entry.data, title: "Another fact" } };
-        assert.equal((await admit(raw, { facts: [{ contractId, entries: [foreign] }] }, observed)).kind, "accepted");
+        await Promise.race([
+          waitForFile(marker),
+          publication.then(() => assert.fail("CAS settled before readback window")),
+        ]);
+        const observation = await withGitDecodeChannel(raw, (channel) =>
+          observeContractsAt(raw, channel, [contractId]),
+        );
+        await whileUncertain({ repository: raw, planned, observation });
       } finally {
         writeFileSync(release, "go");
+        await publication.catch(() => undefined);
       }
-      assert.deepEqual(await publication, { kind: "collision" });
       assert.equal(readFileSync(marker, "utf8"), "publication\n");
+      return await publication;
     },
   );
+}
+
+test("unknown publication never confirms an entry whose persisted bytes differ", async () => {
+  const result = await withUncertainArcPublication(false, async ({ repository, planned, observation }) => {
+    // A writer outside the cooperating seat publishes the same identity with different bytes.
+    const foreign = { ...planned, data: { ...planned.data, title: "Another fact" } };
+    assert.equal(
+      (await admit(repository, { facts: [{ contractId: planned.contract, entries: [foreign] }] }, observation)).kind,
+      "accepted",
+    );
+  });
+  assert.deepEqual(result, { kind: "collision" });
+});
+
+test("exact readback returns the offered checkpoint even when the same journal advanced", async () => {
+  const expected = await withUncertainArcPublication(true, async ({ repository, planned, observation }) => {
+    const next = journalEntry("arc", { contractId: planned.contract, at: planned.at }, mintAttempt().entryUlids[0]!, {
+      seq: 2,
+      title: "Later",
+      body: "A different invocation's publication",
+    });
+    const admission = await admit(
+      repository,
+      { facts: [{ contractId: planned.contract, entries: [next] }] },
+      observation,
+    );
+    assert.equal(admission.kind, "accepted");
+  });
+  assert.equal(expected.kind, "accepted");
+  assert.equal(expected.state.currentArc?.data.seq, 1);
+  assert.equal(expected.journal.length, 2);
+  assert.deepEqual(expected.facts, [expected.state.currentArc]);
 });

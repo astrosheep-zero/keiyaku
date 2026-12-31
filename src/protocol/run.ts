@@ -49,12 +49,12 @@ export function preparationAssertions(premise: RefPremise | undefined) {
 }
 
 /** One attempt's seat-external preparation: usable artifacts, a real refusal, or a spent premise. */
-export type PreparedAttempt<Prepared, Refusal> =
+type PreparedAttempt<Prepared, Refusal> =
   | Readonly<{ kind: "prepared"; prepared: Prepared }>
   | Readonly<{ kind: "refused"; refusal: Refusal }>
   | SpentPreparation;
 
-export type BoundedAttemptResult<Final, Refusal> =
+type BoundedAttemptResult<Final, Refusal> =
   | Final
   | Readonly<{ kind: "refused"; refusal: Refusal }>
   | SpentPreparation
@@ -70,29 +70,29 @@ type BoundedFinalKind =
   | "target-moved"
   | "unchanged";
 
-/**
- * Run one seat-external preparation and one in-seat admission per fresh attempt until an attempt
- * reaches a final result. A spent preparation retires only its own attempt: the next attempt
- * observes and prepares again outside custody and mints fresh entry identities, so no offer is
- * rebuilt or replayed. Budget exhaustion alone yields `exhausted`; identity collision keeps its own
- * category, and a publication failure whose premise did not move is returned without retry.
- */
+/** Retry only a spent premise or identity collision, with fresh attempt identities. */
+export async function retryAttempts<Final extends Readonly<{ kind: BoundedFinalKind }>, Refusal>(
+  attempts: readonly AttemptContext[],
+  run: (attempt: AttemptContext) => Promise<BoundedAttemptResult<Final, Refusal>>,
+): Promise<Final | Readonly<{ kind: "refused"; refusal: Refusal }> | ProtocolTerminal> {
+  for (const [index, attempt] of attempts.entries()) {
+    const result = await run(attempt);
+    if (result.kind === "spent" || (result.kind === "collision" && index + 1 < attempts.length)) continue;
+    return result;
+  }
+  return { kind: "exhausted" };
+}
+
 export async function runBoundedAttempts<Prepared, Final extends Readonly<{ kind: BoundedFinalKind }>, Refusal>(
   attempts: readonly AttemptContext[],
   prepare: (attempt: AttemptContext, index: number) => Promise<PreparedAttempt<Prepared, Refusal>>,
   attempt: (prepared: Prepared, attempt: AttemptContext) => Promise<BoundedAttemptResult<Final, Refusal>>,
 ): Promise<Final | Readonly<{ kind: "refused"; refusal: Refusal }> | ProtocolTerminal> {
-  for (let index = 0; index < attempts.length; index += 1) {
-    const current = attempts[index]!;
-    const prepared = await prepare(current, index);
-    if (prepared.kind === "refused") return prepared;
-    if (prepared.kind === "spent") continue;
-    const result = await attempt(prepared.prepared, current);
-    if (result.kind === "spent") continue;
-    if (result.kind === "collision" && index + 1 < attempts.length) continue;
-    return result;
-  }
-  return { kind: "exhausted" };
+  let index = 0;
+  return retryAttempts<Final, Refusal>(attempts, async (current) => {
+    const prepared = await prepare(current, index++);
+    return prepared.kind === "prepared" ? attempt(prepared.prepared, current) : prepared;
+  });
 }
 
 /** Check whether immutable artifacts still apply, not whether publication will succeed. */

@@ -2,21 +2,26 @@ import { authorityCorruptionError } from "../core/facts/errors.js";
 import type { Preparation } from "../core/decide.js";
 import type { ChangeId, ContractCoordinates, SnapshotId } from "../core/facts/types.js";
 import { gitObjectId, gitObjectIdForSnapshot, mintChangeId, mintSnapshotId, type GitObjectId } from "./identity.js";
-import { decodeGitNameOnly, decodeGitNumstat } from "./repository.js";
+import { currentBranch, decodeGitNameOnly, decodeGitNumstat, readRef } from "./repository.js";
 import { executeGit, GitPlumbingError, runGitPipe, type GitRepository } from "./process.js";
 import {
   deliveryEnvironment,
   materializeSnapshotCommit,
   type DeliveryCommitMetadata,
-  type TenderCapture,
+  type DeliveryTender,
 } from "./tender.js";
-import { workspaceMergeHead, workspaceMergeStatePresent } from "./workspace.js";
+import {
+  installConflictHandoffBase,
+  recordConflictHandoff,
+  retireConflictHandoff,
+  workspaceMergeHead,
+  workspaceMergeStatePresent,
+  type WorkspaceTree,
+} from "./workspace.js";
 import { readLiteralObjects } from "./read-observation.js";
 import { observeTarget, type TargetObservation, type TargetWorkspaceRefusal } from "./target.js";
 
-export { workspaceMergeStatePresent };
-
-type IntegrationTender = Pick<TenderCapture, "head" | "tree">;
+type IntegrationTender = Pick<WorkspaceTree, "head" | "tree">;
 
 async function runAllowingNonzero(
   repository: GitRepository,
@@ -57,7 +62,7 @@ type IntegrationPlan = Readonly<{
 export async function worktreeChangeId(
   repository: GitRepository,
   input: IntegrationCoordinates,
-  tender: TenderCapture,
+  tender: Pick<WorkspaceTree, "tree">,
 ): Promise<ChangeId> {
   const result = await runGitPipe(
     repository,
@@ -302,9 +307,30 @@ export async function materializeJudgedConflict(
   }
 }
 
+/** Project only the judged conflict, preserving the later live worktree bytes. */
+export async function projectTenderConflict(
+  repository: GitRepository,
+  tender: DeliveryTender,
+  handoffBase: SnapshotId,
+  mergeHead: SnapshotId,
+): Promise<"merge-state-present" | "workspace-moved" | "projected" | "refused"> {
+  const { workspace, head } = tender;
+  if (await workspaceMergeStatePresent(repository, workspace)) return "merge-state-present";
+  if (
+    (await currentBranch(repository, workspace)) !== null ||
+    (await readRef({ ...repository, effectiveCwd: workspace }, "HEAD")) !== gitObjectIdForSnapshot(head)
+  )
+    return "workspace-moved";
+  if (head !== handoffBase) await installConflictHandoffBase(repository, workspace, head, handoffBase);
+  await recordConflictHandoff(repository, { ...tender, head: handoffBase, mergeHead });
+  if (await materializeJudgedConflict(repository, workspace, mergeHead)) return "projected";
+  await retireConflictHandoff(repository, { ...tender, consumeUnconsumed: true });
+  return "refused";
+}
+
 export async function planIntegration(
   repository: GitRepository,
-  input: IntegrationCoordinates,
+  coordinates: ContractCoordinates,
   tender: IntegrationTender,
   requireBranchesToBeUpToDate: boolean,
   observedTarget?: TargetObservation,
@@ -314,12 +340,12 @@ export async function planIntegration(
     Readonly<{ kind: "target-missing" }> | IntegrationPreparationRefusal | TargetWorkspaceRefusal
   >
 > {
-  const target = input.coordinates.target;
+  const { target, start } = coordinates;
   if (target === undefined) {
     return {
       kind: "prepared",
       data: {
-        predecessor: input.coordinates.start,
+        predecessor: start,
         tree: tender.tree,
       },
     };

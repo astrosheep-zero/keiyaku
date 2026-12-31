@@ -30,37 +30,18 @@ import {
   type GitTreeSelection,
 } from "./read-observation.js";
 
-type TargetObservation = Readonly<{ head: SnapshotId | null; drift: boolean }>;
-
-/** Reuse exact target evidence only within this read, while judging each Contract's own drift. */
-export function deliveryTargetObserver(
+/** Observe the selected target; targetless and unproved destinations are distinct. */
+export async function observeDeliveryTarget(
   observation: GitReadObservation,
-): (state: ContractState) => Promise<TargetObservation | null> {
-  const targets = new Map<string, Promise<Readonly<{ head: SnapshotId | null; unavailable: boolean }>>>();
-  return async (state) => {
-    const target = state.coordinates.target;
-    if (target === undefined) return null;
-    const key =
-      typeof target === "string" ? target : `${target.contractId}\0${target.worktree.id}\0${target.worktree.identity}`;
-    let pending = targets.get(key);
-    if (pending === undefined) {
-      pending = (async () => {
-        if (typeof target !== "string") {
-          const resolved = await resolveContractTarget(observation.repository, target.contractId, target);
-          return resolved.kind === "refused"
-            ? { head: null, unavailable: true }
-            : { head: resolved.head, unavailable: false };
-        }
-        const value = await observation.resolveRef(target);
-        return { head: value === null ? null : mintSnapshotId(value), unavailable: false };
-      })();
-      targets.set(key, pending);
-    }
-    const { head, unavailable } = await pending;
-    const integration = state.currentIntegration;
-    const expected = state.terminal?.kind === "claimed" ? integration?.snapshot : integration?.predecessor;
-    return { head, drift: unavailable || (integration !== null && head !== expected) };
-  };
+  target: ContractTarget | undefined,
+): Promise<SnapshotId | null | undefined> {
+  if (target === undefined) return undefined;
+  if (typeof target !== "string") {
+    const resolved = await resolveContractTarget(observation.repository, target.contractId, target);
+    return resolved.kind === "refused" ? null : resolved.head;
+  }
+  const head = await observation.resolveRef(target);
+  return head === null ? null : mintSnapshotId(head);
 }
 
 type PresentJournalRecord = Readonly<{
@@ -180,8 +161,6 @@ export async function observeBindCoordinates(
 
 const CONTRACT_JOURNAL_PATH = /^contracts\/(active|terminal)\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{60}\.jsonl$/u;
 type JournalSelection = ContractJournalClass | readonly ContractId[];
-type PresentJournalBlob = Readonly<{ kind: "present"; bytes: Buffer }>;
-type DecodedJournal = Readonly<{ id: ContractId; entries: readonly JournalEntry[] }>;
 
 function journalSources(paths: GitSnapshot["paths"], journalClass?: ContractJournalClass) {
   return [...paths].filter(([path]) => {
@@ -193,29 +172,6 @@ function journalSources(paths: GitSnapshot["paths"], journalClass?: ContractJour
 function journalOid(path: string, entry: TreeEntry): GitOid {
   if (entry.type !== "blob") throw authorityCorruptionError(`journal path is not a blob: ${path}`);
   return entry.oid;
-}
-
-function decodeJournalEntries(path: string, blob: PresentJournalBlob): DecodedJournal {
-  if (!isUtf8(blob.bytes)) throw authorityCorruptionError(`journal is not UTF-8: ${path}`);
-  const entries = decodeJournal(blob.bytes.toString("utf8"));
-  const id = entries[0]?.contract;
-  if (id === undefined || !contractJournalPaths(id).includes(path)) {
-    throw authorityCorruptionError(`journal path does not match canonical contract identity: ${path}`);
-  }
-  return { id, entries };
-}
-
-function foldJournalRecord(
-  path: string,
-  oid: GitOid,
-  blob: PresentJournalBlob,
-  decoded: DecodedJournal,
-): PresentJournalRecord {
-  const state = foldJournal(decoded.id, decoded.entries, mintContractHead(oid));
-  if (path !== contractJournalPath(decoded.id, state.terminal === null ? "active" : "terminal")) {
-    throw authorityCorruptionError(`journal path class does not match folded state: ${path}`);
-  }
-  return { path, oid, bytes: blob.bytes, entries: decoded.entries, state };
 }
 
 export function countActiveContractJournals(observation: GitReadObservation): number {
@@ -251,53 +207,75 @@ async function collectJournals(
           // A class-selected record proves its own path, not absence from the other class.
           return journals.has(id) ? [] : matches;
         });
-  const selected = sources.map(([path, entry]) => [path, journalOid(path, entry)] as const);
-  const blobs = await read.readBlobs(selected.map(([, oid]) => oid));
-  for (const [path, oid] of selected) {
-    const blob = blobs.get(oid);
-    if (blob === undefined) throw new Error(`missing batched journal result: ${path}`);
-    if (blob.kind === "missing") throw authorityCorruptionError(`missing Git journal object: ${path}`);
-    const decoded = decodeJournalEntries(path, blob);
-    if (journals.has(decoded.id)) {
-      throw authorityCorruptionError(`duplicate contract journal identity: ${decoded.id}`);
-    }
-    journals.set(decoded.id, foldJournalRecord(path, oid, blob, decoded));
-  }
+  await readJournalBatch(
+    read,
+    sources,
+    (id) => journals.has(id),
+    (record) => journals.set(record.state.id, record),
+  );
   for (const id of requested ?? []) if (!journals.has(id)) journals.set(id, { entries: [], state: null });
   return journals;
 }
 
 type ReadableJournals = Readonly<{ journals: ReadonlyMap<ContractId, PresentJournalRecord>; skipped: number }>;
 
-async function readReadableJournals(
+async function readJournalBatch(
   read: GitReadObservation,
-  paths: GitSnapshot["paths"],
   sources: Iterable<readonly [string, TreeEntry]>,
-): Promise<ReadableJournals> {
+  duplicate: (id: ContractId, path: string) => boolean,
+  collect: (record: PresentJournalRecord) => void,
+  readableOnly = false,
+): Promise<number> {
   let skipped = 0;
+  const localCorruption = (error: unknown) => {
+    if (!readableOnly || !isKeiyakuError(error, "authority-corruption")) throw error;
+    skipped++;
+  };
   const selected: Array<readonly [string, GitOid]> = [];
   for (const [path, entry] of sources) {
-    if (entry.type !== "blob") skipped += 1;
-    else selected.push([path, entry.oid]);
+    try {
+      selected.push([path, journalOid(path, entry)]);
+    } catch (error) {
+      localCorruption(error);
+    }
   }
   const blobs = await read.readBlobs(selected.map(([, oid]) => oid));
-  const journals = new Map<ContractId, PresentJournalRecord>();
   for (const [path, oid] of selected) {
     const blob = blobs.get(oid);
     if (blob === undefined) throw new Error(`missing batched journal result: ${path}`);
     try {
       if (blob.kind === "missing") throw authorityCorruptionError(`missing Git journal object: ${path}`);
-      const decoded = decodeJournalEntries(path, blob);
-      if (contractJournalPaths(decoded.id).some((other) => other !== path && paths.has(other))) {
-        skipped += 1;
-        continue;
-      }
-      journals.set(decoded.id, foldJournalRecord(path, oid, blob, decoded));
+      const { bytes } = blob;
+      if (!isUtf8(bytes)) throw authorityCorruptionError(`journal is not UTF-8: ${path}`);
+      const entries = decodeJournal(bytes.toString("utf8"));
+      const id = entries[0]?.contract;
+      if (id === undefined || !contractJournalPaths(id).includes(path))
+        throw authorityCorruptionError(`journal path does not match canonical contract identity: ${path}`);
+      if (duplicate(id, path)) throw authorityCorruptionError(`duplicate contract journal identity: ${id}`);
+      const state = foldJournal(id, entries, mintContractHead(oid));
+      if (path !== contractJournalPath(id, state.terminal === null ? "active" : "terminal"))
+        throw authorityCorruptionError(`journal path class does not match folded state: ${path}`);
+      collect({ path, oid, bytes, entries, state });
     } catch (error) {
-      if (!isKeiyakuError(error, "authority-corruption")) throw error;
-      skipped += 1;
+      localCorruption(error);
     }
   }
+  return skipped;
+}
+
+async function readReadableJournals(
+  read: GitReadObservation,
+  paths: GitSnapshot["paths"],
+  sources: Iterable<readonly [string, TreeEntry]>,
+): Promise<ReadableJournals> {
+  const journals = new Map<ContractId, PresentJournalRecord>();
+  const skipped = await readJournalBatch(
+    read,
+    sources,
+    (id, path) => contractJournalPaths(id).some((other) => other !== path && paths.has(other)),
+    (record) => journals.set(record.state.id, record),
+    true,
+  );
   return { journals, skipped };
 }
 

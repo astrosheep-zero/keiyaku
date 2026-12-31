@@ -1,5 +1,4 @@
 import { isKeiyakuError } from "../errors.js";
-import type { z } from "zod";
 import { lstat, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -33,8 +32,8 @@ import { removeCollectableScratchWorktrees } from "./scratch.js";
 import {
   acquireTargetPlacementFence,
   recoverTargetPlacement,
-  type targetCheckoutLagSchema,
-  type targetWorkspaceLagSchema,
+  type TargetCheckoutLag,
+  type TargetWorkspaceLag,
 } from "./target-placement.js";
 import {
   removeSealedTerminalWorktree,
@@ -42,6 +41,7 @@ import {
   repairDetachedTerminalCustody,
   updateRef,
 } from "./terminal-reconcile.js";
+import type { UnsealedBytes } from "./terminal-seal.js";
 import { retireConflictHandoff, worktreePath } from "./workspace.js";
 
 class WorktreeCustodyError extends Error {
@@ -61,9 +61,9 @@ export type Effect =
   | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>;
 export type ReconcileLag =
   | Readonly<{ kind: "worktree-retained"; path: string; diagnostic?: string }>
-  | Readonly<{ kind: "unsealed-bytes"; path: string }>
-  | z.infer<typeof targetCheckoutLagSchema>
-  | z.infer<typeof targetWorkspaceLagSchema>
+  | UnsealedBytes
+  | TargetCheckoutLag
+  | TargetWorkspaceLag
   | WorktreeHookLag
   | Readonly<{ kind: "reconcile-failed"; diagnostic: string; retryable?: true }>;
 export type ReconcileResult = Readonly<{ effects: readonly Effect[]; lag: readonly ReconcileLag[] }>;
@@ -191,8 +191,10 @@ export function withContractEffectLock<Value>(
   onPhysical?: ReconcileInput["onPhysical"],
 ): Promise<Value | undefined> {
   const acc = reconcileAccumulation(repository, onPhysical);
-  return withReconcileLock(() => acquireEffectLock(repository, contractId), acc, () =>
-    work((options, before) => repairContractEffects({ ...options, repository, contractId }, before, acc)),
+  return withReconcileLock(
+    () => acquireEffectLock(repository, contractId),
+    acc,
+    () => work((options, before) => repairContractEffects({ ...options, repository, contractId }, before, acc)),
   );
 }
 

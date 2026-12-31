@@ -18,9 +18,9 @@ import {
   observeTerminalWorkspace,
   observedSnapshotTree,
   type TerminalSealExpectations,
-  type TerminalWorkspace,
 } from "./terminal-seal.js";
 import { GitPlumbingError, executeGit, type GitRepository } from "./process.js";
+import type { WorkspaceTree } from "./workspace.js";
 import type { ReconcileAccumulation } from "./reconcile.js";
 
 type Custodian = Readonly<{ ref: string; oid: SnapshotId }>;
@@ -168,10 +168,12 @@ async function sealThroughDestroyHook({
   if (terminal === null) throw new Error(`terminal worktree cleanup received active Contract ${state.id}`);
   const canRecover = terminal.kind === "abandoned";
   const expected = await terminalSealExpectations(channel, state);
-  const mustRetain = (workspace: TerminalWorkspace): boolean | Promise<boolean> =>
-    !canRecover || workspace.submodules.length > 0 || hasIncomingLanding(repository, channel, state, workspace.head);
+  const mustRetain = (workspace: WorkspaceTree): boolean | Promise<boolean> =>
+    !canRecover ||
+    workspace.changes.submodules.length > 0 ||
+    hasIncomingLanding(repository, channel, state, workspace.head);
   let recovery: SnapshotId | undefined;
-  const recordRecovery = async (workspace: TerminalWorkspace): Promise<void> => {
+  const recordRecovery = async (workspace: WorkspaceTree): Promise<void> => {
     recovery = mintSnapshotId(
       await writeCommit({
         repository,
@@ -187,11 +189,11 @@ async function sealThroughDestroyHook({
 
   const before = await observeTerminalWorkspace(repository, path, expected);
   if (before.unsealed !== null) {
-    if (await mustRetain(before.workspace)) {
+    if (await mustRetain(before)) {
       acc.recordLag(before.unsealed);
       return false;
     }
-    await recordRecovery(before.workspace);
+    await recordRecovery(before);
   }
   const hook = await runDestroyHooks(path, hooks);
   if (hook.lag !== null) {
@@ -199,15 +201,12 @@ async function sealThroughDestroyHook({
     return false;
   }
   const after = await observeTerminalWorkspace(repository, path, expected);
-  if (after.unsealed !== null && (await mustRetain(after.workspace))) {
+  if (after.unsealed !== null && (await mustRetain(after))) {
     acc.recordLag(after.unsealed);
     return false;
   }
-  if (
-    canRecover &&
-    (before.workspace.head !== after.workspace.head || before.workspace.tree !== after.workspace.tree)
-  ) {
-    await recordRecovery(after.workspace);
+  if (canRecover && (before.head !== after.head || before.tree !== after.tree)) {
+    await recordRecovery(after);
   }
   return true;
 }

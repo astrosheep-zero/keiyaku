@@ -10,8 +10,7 @@ import type { GitDecodeChannel } from "../git/read-observation.js";
 import { GitPlumbingError, type GitRepository } from "../git/process.js";
 import { SqliteTransactionLockError, type HeldSqliteTransactionLock } from "../coordination/sqlite-transaction-lock.js";
 import { settleDebt, type SettledDebtResult } from "../debt/operations.js";
-import { observeDebtHolder, publishDebtHolderRelease, type DebtHolder } from "./holder.js";
-import { acquireDebtSettlementFence } from "./fence.js";
+import { acquireDebtSettlementFence, observeDebtHolder, publishDebtHolderRelease, type DebtHolder } from "./holder.js";
 import { World } from "../world.js";
 
 export type SettlementAction = Readonly<{ kind: "debt"; debtId: DebtId; action: "done" }>;
@@ -81,12 +80,16 @@ export async function settle(
   const contractId = state.id;
   const repository = { ...input.repository, effectiveCwd: input.repository.primaryWorktree };
   const observe = () => observeDebtHolder(repository, channel, contractId);
+  const record = (evidence: Partial<SettlementReport>): void => {
+    if (evidence.actions !== undefined) report.actions.push(...evidence.actions);
+    if (evidence.lags !== undefined) report.lags.push(...evidence.lags);
+    if (evidence.seatClose !== undefined) report.seatClose = evidence.seatClose;
+    progress?.recordSettlement(contractId, { actions: [], lags: [], ...evidence });
+  };
   let coordinate: Pick<SettlementLag, "surface" | "debtId"> = { surface: "debt-holder" };
   const recordLag = (diagnostic: string, retryable = false, at = coordinate): void => {
     const base = { kind: "settlement-failed" as const, contractId, ...at, diagnostic };
-    const lag: SettlementLag = retryable ? { ...base, retryable: true } : base;
-    report.lags.push(lag);
-    progress?.recordSettlement(contractId, { actions: [], lags: [lag] });
+    record({ lags: [retryable ? { ...base, retryable: true } : base] });
   };
 
   let fence: HeldSqliteTransactionLock | undefined;
@@ -105,9 +108,7 @@ export async function settle(
     coordinate = { surface: "debt", debtId };
     const result = await settleDebt(await World.at(repository.primaryWorktree), debtId);
     if (result.kind === "changed") {
-      const action: SettlementAction = { kind: "debt", debtId, action: "done" };
-      report.actions.push(action);
-      progress?.recordSettlement(contractId, { actions: [action], lags: [] });
+      record({ actions: [{ kind: "debt", debtId, action: "done" }] });
       if (result.cleanup !== undefined) recordLag(result.cleanup);
     } else if (result.kind !== "unchanged") {
       recordLag(debtFailure(result), result.kind === "retry");
@@ -115,10 +116,7 @@ export async function settle(
     }
 
     coordinate = closeCoordinate;
-    const onCloseLag = (lag: PrivateStateSeatCloseLag): void => {
-      report.seatClose = [lag];
-      progress?.recordSettlement(contractId, { actions: [], lags: [], seatClose: report.seatClose });
-    };
+    const onCloseLag = (lag: PrivateStateSeatCloseLag) => record({ seatClose: [lag] });
     const outcome = await withPrivateStatePublicationSeat(
       repository,
       async (seat) => {

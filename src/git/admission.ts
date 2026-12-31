@@ -1,40 +1,37 @@
-import { authorityCorruptionError } from "../core/facts/errors.js";
-import { decodeJournal, encodeEntry } from "../core/facts/codec.js";
-import { foldJournal } from "../core/facts/fold.js";
+import { encodeValidatedEntry } from "../core/facts/codec.js";
+import { foldAppend } from "../core/facts/fold.js";
 import type { ContractJournalAppend, Offer, RefOperation, TreeUpdate } from "../core/facts/offer.js";
 import { contractJournal, type ContractReadView } from "./observe.js";
 import {
   CANDIDATE_PIN_REF_NAMESPACE,
-  GIT_FORMAT_BYTES,
   GIT_FORMAT_PATH,
-  GIT_REF,
+  publishPrivateState,
   type GitRefAssertion,
   type GitRefUpdate,
-  type GitSnapshot,
-  type RefPublication,
   type TreeChange,
   readRef,
-  updateGitTree,
-  updateRefsAtomically,
   writeBlob,
-  writeStateCommit,
 } from "./repository.js";
 import type { GitRepository } from "./process.js";
-import { type ContractHead, type ContractId } from "../core/facts/types.js";
+import type { ContractHead, ContractId, ContractState, JournalEntry } from "../core/facts/types.js";
 import {
   contractJournalPath,
   contractJournalPaths,
   contractPhysicalName,
   gitObjectIdForSnapshot,
   mintContractHead,
-  mintSnapshotId,
 } from "./identity.js";
 import { validPath } from "./tree.js";
 import { targetRef } from "./target.js";
 
+type Candidate = Readonly<{
+  state: ContractState & Readonly<{ head: ContractHead }>;
+  journal: readonly JournalEntry[];
+  appended: readonly ReturnType<typeof encodeValidatedEntry>[];
+}>;
 type Publication = Readonly<{
   kind: "accepted" | "unknown";
-  heads: Readonly<Record<string, ContractHead>>;
+  candidates: ReadonlyMap<ContractId, Candidate>;
 }>;
 
 export type PublicationFailed = Readonly<{ kind: "publication-failed"; diagnostic: string }>;
@@ -84,30 +81,18 @@ async function buildOffer(
   companions: readonly TreeUpdate[],
 ): Promise<{
   readonly changes: ReadonlyMap<string, TreeChange>;
-  readonly heads: Readonly<Record<string, ContractHead>>;
+  readonly candidates: ReadonlyMap<ContractId, Candidate>;
 }> {
   const changes = new Map<string, TreeChange>();
-  const heads: Record<string, ContractHead> = {};
-
-  const candidates = appends.map((append) => {
-    const current = contractJournal(view.journals, append.contractId);
-    const encoded = append.entries.map(encodeEntry).join("");
-    const appended = decodeJournal(encoded);
-    const foreign = appended.find((entry) => entry.contract !== append.contractId);
-    if (foreign !== undefined) {
-      throw authorityCorruptionError(
-        `candidate journal entry belongs to ${foreign.contract}, not ${append.contractId}`,
-      );
-    }
-    const state = foldJournal(append.contractId, [...current.entries, ...appended]);
-    const bytes = Buffer.from(encoded);
-    const journal = current.state === null ? bytes : Buffer.concat([current.bytes, bytes]);
-    return { append, current, journal, state };
+  const candidates = new Map<ContractId, Candidate>();
+  const planned = appends.map(({ contractId, entries }) => {
+    const current = contractJournal(view.journals, contractId);
+    const appended = entries.map(encodeValidatedEntry);
+    const validated = appended.map(({ entry }) => entry);
+    const state = foldAppend(contractId, current, validated);
+    const bytes = Buffer.from(appended.map(({ line }) => line).join(""));
+    return { current, appended, state, validated, bytes };
   });
-
-  if (view.epoch.commit === null) {
-    changes.set(GIT_FORMAT_PATH, { oid: await writeBlob(repository, GIT_FORMAT_BYTES), mode: "100644", type: "blob" });
-  }
 
   for (const companion of companions) {
     changes.set(companion.path, {
@@ -117,55 +102,37 @@ async function buildOffer(
     });
   }
 
-  for (const candidate of candidates) {
-    const { append, current, journal, state } = candidate;
-    const blob = await writeBlob(repository, journal);
-    const terminal = state.terminal !== null;
-    const destination = contractJournalPath(append.contractId, terminal ? "terminal" : "active");
+  for (const { current, appended, state, validated, bytes } of planned) {
+    const oid = await writeBlob(repository, current.state === null ? bytes : Buffer.concat([current.bytes, bytes]));
+    const destination = contractJournalPath(state.id, state.terminal === null ? "active" : "terminal");
     if (current.state !== null && current.path !== destination) changes.set(current.path, null);
-    changes.set(destination, { oid: blob, mode: "100644", type: "blob" });
-    heads[append.contractId] = mintContractHead(blob);
+    changes.set(destination, { oid, mode: "100644", type: "blob" });
+    candidates.set(state.id, {
+      state: { ...state, head: mintContractHead(oid) },
+      journal: [...current.entries, ...validated],
+      appended,
+    });
   }
-
-  return { changes, heads };
+  return { changes, candidates };
 }
 
-// eslint-disable-next-line max-params -- Publication keeps its seat-bound inputs explicit.
-async function publishOffer(
+async function companionRefUpdates(
   repository: GitRepository,
-  snapshot: GitSnapshot,
-  target: RefOperation | null,
-  changes: ReadonlyMap<string, TreeChange>,
-  assertions: readonly GitRefAssertion[],
+  target: RefOperation | undefined,
   owner: ContractId,
   refCompanion: GitRefUpdate | undefined,
-): Promise<RefPublication> {
-  if (target !== null && refCompanion !== undefined) throw new Error("ref companion cannot accompany target placement");
-  const gitTree = await updateGitTree(repository, snapshot.tree, changes);
-  const gitCommit = mintSnapshotId(
-    await writeStateCommit({
-      repository,
-      tree: gitTree,
-      parent: snapshot.commit,
-    }),
-  );
+): Promise<readonly GitRefUpdate[]> {
+  if (target === undefined) return refCompanion === undefined ? [] : [refCompanion];
+  if (refCompanion !== undefined) throw new Error("ref companion cannot accompany target placement");
+  const newOid = gitObjectIdForSnapshot(target.newOid);
   const updates: GitRefUpdate[] = [
-    { ref: GIT_REF, newOid: gitObjectIdForSnapshot(gitCommit), expectedOid: snapshot.commit },
+    { ref: targetRef(target.target), newOid, expectedOid: gitObjectIdForSnapshot(target.expectedOid) },
   ];
-  const managedTarget = target !== null && typeof target.target !== "string";
-  if (target !== null) {
-    const newOid = gitObjectIdForSnapshot(target.newOid);
-    updates.push({ ref: targetRef(target.target), newOid, expectedOid: gitObjectIdForSnapshot(target.expectedOid) });
-    if (managedTarget) {
-      const ref = `${CANDIDATE_PIN_REF_NAMESPACE}/${contractPhysicalName(owner)}`;
-      updates.push({ ref, newOid, expectedOid: await readRef(repository, ref) });
-    }
-  } else if (refCompanion !== undefined) {
-    updates.push(refCompanion);
+  if (typeof target.target !== "string") {
+    const ref = `${CANDIDATE_PIN_REF_NAMESPACE}/${contractPhysicalName(owner)}`;
+    updates.push({ ref, newOid, expectedOid: await readRef(repository, ref) });
   }
-  const crossWorktree = managedTarget || assertions.some((assertion) => assertion.ref.startsWith("worktrees/"));
-  const stable = crossWorktree ? { ...repository, effectiveCwd: repository.primaryWorktree } : repository;
-  return await updateRefsAtomically(stable, updates, assertions);
+  return updates;
 }
 
 export async function admit(
@@ -181,21 +148,12 @@ export async function admit(
 
   const appends = assertAppendStructure(offer.facts);
   const companions = assertCompanionStructure(offer.companions ?? [], appends);
-  const target = offer.target ?? null;
-
-  const attempt = await buildOffer(repository, view, appends, companions);
-  const owner = appends[0]!.contractId;
-  const publication = await publishOffer(
-    repository,
-    view.epoch,
-    target,
-    attempt.changes,
-    assertions,
-    owner,
-    refCompanion,
-  );
+  const { target } = offer;
+  const { changes, candidates } = await buildOffer(repository, view, appends, companions);
+  const updates = await companionRefUpdates(repository, target, appends[0]!.contractId, refCompanion);
+  const publication = await publishPrivateState(repository, view.epoch, changes, { updates, assertions });
   if (publication.kind !== "non-published") {
-    return { kind: publication.kind === "published" ? "accepted" : "unknown", heads: attempt.heads };
+    return { kind: publication.kind === "published" ? "accepted" : "unknown", candidates };
   }
   return {
     kind: "publication-failed",

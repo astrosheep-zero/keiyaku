@@ -1,4 +1,3 @@
-import { authorityCorruptionError } from "../core/facts/errors.js";
 import { randomUUID } from "node:crypto";
 import { access, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -17,12 +16,10 @@ import {
   HANDOFF_RECEIPT_REF_NAMESPACE,
   readBlob,
   readRef,
-  readRefs,
   worktreeGitDirectory,
   writeBlob,
   type GitRefUpdate,
 } from "./repository.js";
-import type { GitReadObservation } from "./read-observation.js";
 
 const WORKTREE_DIRECTORY = [".keiyaku", "wt"] as const;
 
@@ -83,7 +80,8 @@ async function linkedWorkspaceAdmin(repository: GitRepository, workspace: string
   if (
     dirname(admin) !== join(repository.commonDirectory, "worktrees") ||
     (await realpath(workspace)) !== resolve(workspace)
-  ) return null;
+  )
+    return null;
   const reverse = (await readFile(join(admin, "gitdir"), "utf8")).trim();
   return (await realpath(resolve(admin, reverse))) === join(workspace, ".git") ? admin : null;
 }
@@ -109,9 +107,9 @@ async function workspaceOperationState(
       }
     }),
   );
-  const unmerged = (
-    await executeGit(repository, [...workspaceAdminArgs(workspace, gitDirectory), "ls-files", "--unmerged", "-z"])
-  ).length > 0;
+  const unmerged =
+    (await executeGit(repository, [...workspaceAdminArgs(workspace, gitDirectory), "ls-files", "--unmerged", "-z"]))
+      .length > 0;
   return { other: other.some(Boolean), unmerged };
 }
 
@@ -209,11 +207,6 @@ export async function workspaceMergeStatePresent(repository: GitRepository, work
   return operation.other || operation.unmerged;
 }
 
-/** Sorted unique unmerged index paths from porcelain status. */
-export async function unmergedWorkspacePaths(repository: GitRepository, workspace: string): Promise<readonly string[]> {
-  return (await workspaceStatus(repository, workspace)).unmergedPaths;
-}
-
 export type ConflictRecovery = Readonly<{
   materialize: Readonly<{ kind: "deliver"; materializeConflict: true; includeDirty: true }>;
   deliver: Readonly<{ kind: "deliver"; includeDirty: true }>;
@@ -229,11 +222,6 @@ export type ContractWorkspaceObservation =
   | Readonly<{ kind: "clean" | "dirty"; conflicts?: readonly string[] }>
   | Readonly<{ kind: "unavailable" }>
   | Readonly<{ kind: "failed"; diagnostic: string }>;
-export type ContractTargetLag =
-  | Readonly<{ kind: "none" }>
-  | Readonly<{ kind: "unknown"; subject?: WorktreeWorkspace }>
-  | Readonly<{ kind: "counted"; behind: number; subject?: WorktreeWorkspace }>;
-
 export async function observeWorkspace(
   repository: GitRepository,
   workspace: string,
@@ -271,19 +259,16 @@ export async function observeTargetLag(
   repository: GitRepository,
   workspace: string,
   head: SnapshotId | null | undefined,
-): Promise<ContractTargetLag> {
-  if (head === undefined) return { kind: "none" };
-  const subject = { kind: "worktree" as const, path: resolve(workspace) };
-  if (head === null) return { kind: "unknown", subject };
+): Promise<number | "unknown" | undefined> {
+  if (head == null) return head === null ? "unknown" : undefined;
   try {
     const text = (await executeGit(repository, ["-C", workspace, "rev-list", "--count", `HEAD..${head}`]))
       .toString("utf8")
       .trim();
-    if (!/^[0-9]+$/u.test(text)) return { kind: "unknown", subject };
-    return { kind: "counted", behind: Number(text), subject };
+    return /^[0-9]+$/u.test(text) ? Number(text) : "unknown";
   } catch (error) {
     if (!(error instanceof GitPlumbingError)) throw error;
-    return { kind: "unknown", subject };
+    return "unknown";
   }
 }
 
@@ -363,8 +348,6 @@ export type HandoffReceiptCoordinate = Readonly<{
   place: string;
   workspace: string;
 }>;
-
-export type ConflictHandoff = Readonly<{ base: SnapshotId; mergeHead: SnapshotId }>;
 
 type HandoffRetirement =
   | Readonly<{ kind: "absent" | "active" | "orphan-retired" | "retired" }>
@@ -450,30 +433,6 @@ export async function recordConflictHandoff(
   await executeGit(repository, ["update-ref", "--no-deref", ref, oid, "0".repeat(oid.length)]);
 }
 
-/** Read selected handoff refs once and decode their receipts through the call's blob channel. */
-export async function readConflictHandoffs(
-  repository: GitRepository,
-  readBlobs: GitReadObservation["readBlobs"],
-  coordinates: readonly HandoffReceiptCoordinate[],
-): Promise<ReadonlyMap<ContractId, ConflictHandoff>> {
-  const byRef = new Map<string, HandoffReceiptCoordinate>();
-  for (const coordinate of coordinates) byRef.set(handoffRefFor(coordinate.contractId, coordinate.place), coordinate);
-  if (byRef.size === 0) return new Map();
-  const resolved = await readRefs(repository, [...byRef.keys()]);
-  const present = [...resolved].flatMap(([ref, oid]) => (oid === null ? [] : [{ ref, oid }]));
-  const blobs = await readBlobs(present.map(({ oid }) => oid));
-  const handoffs = new Map<ContractId, ConflictHandoff>();
-  for (const { ref, oid } of present) {
-    const result = blobs.get(oid);
-    if (result?.kind !== "present") throw authorityCorruptionError(`Git handoff receipt is missing: ${ref}`);
-    const receipt = receiptFor(JSON.parse(result.bytes.toString("utf8")));
-    const coordinate = byRef.get(ref)!;
-    if (!receiptMatches(receipt, coordinate)) continue;
-    handoffs.set(coordinate.contractId, { base: receipt.head, mergeHead: receipt.mergeHead });
-  }
-  return handoffs;
-}
-
 type ObservedHandoff =
   | Readonly<{ kind: "absent" }>
   | Readonly<{ kind: "active"; stored: StoredHandoffReceipt; gitDirectory: string }>
@@ -551,25 +510,14 @@ export type ConflictHandoffWitness = Readonly<{
   mergeHead: SnapshotId;
 }>;
 
-export type ConflictHandoffOwnership =
-  | Readonly<{ kind: "unowned" }>
-  | Readonly<{ kind: "owned"; witness?: ConflictHandoffWitness }>;
-
-/**
- * Prove the captured operation is this Contract's own handoff and, while it is still unconsumed,
- * materialize the exact consumed receipt that admission publishes atomically.
- */
+/** Materialize the consumed receipt only for a proved active, unconsumed handoff. */
 export async function witnessConflictHandoff(
   repository: GitRepository,
-  input: HandoffReceiptCoordinate,
-  captured: Readonly<{ head: SnapshotId; mergeHead: SnapshotId }>,
-): Promise<ConflictHandoffOwnership> {
-  const observed = await observeConflictHandoff(repository, input, captured);
-  if (observed.kind !== "active") return { kind: "unowned" };
-  const { receipt, ref, oid } = observed.stored;
-  if (receipt.consumed) return { kind: "owned" };
+  { stored: { receipt, ref, oid } }: Extract<ObservedHandoff, { kind: "active" }>,
+): Promise<ConflictHandoffWitness | undefined> {
+  if (receipt.consumed) return undefined;
   const consumedOid = await writeBlob(repository, handoffReceiptBytes(receipt, true));
-  return { kind: "owned", witness: { ref, oid, consumedOid, head: captured.head, mergeHead: captured.mergeHead } };
+  return { ref, oid, consumedOid, head: receipt.head, mergeHead: receipt.mergeHead };
 }
 
 /**
@@ -580,7 +528,7 @@ export async function consumeConflictHandoff(
   repository: GitRepository,
   input: HandoffReceiptCoordinate,
   captured: ConflictHandoffWitness,
-): Promise<Readonly<{ kind: "consume"; update: GitRefUpdate }> | Readonly<{ kind: "skip" }>> {
+): Promise<GitRefUpdate | undefined> {
   const observed = await observeConflictHandoff(repository, input, {
     head: captured.head,
     mergeHead: captured.mergeHead,
@@ -591,11 +539,8 @@ export async function consumeConflictHandoff(
     observed.stored.ref !== captured.ref ||
     observed.stored.oid !== captured.oid
   )
-    return { kind: "skip" };
-  return {
-    kind: "consume",
-    update: { ref: captured.ref, newOid: captured.consumedOid, expectedOid: captured.oid },
-  };
+    return undefined;
+  return { ref: captured.ref, newOid: captured.consumedOid, expectedOid: captured.oid };
 }
 
 export type ContractDiffStat = Readonly<{

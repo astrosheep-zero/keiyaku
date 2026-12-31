@@ -34,7 +34,6 @@ const placeAuthorityFence: unique symbol = Symbol("place-authority-fence");
 export type Place = string & { readonly [placeBrand]: "Place" };
 declare const placeBrand: unique symbol;
 
-export type PlaceAppointment = Readonly<{ place: Place; contract: ContractId }>;
 export type PlaceRegister = ReadonlyMap<ContractId, Place>;
 type PlaceState = Readonly<{ register: PlaceRegister; lastUsed: string | undefined }>;
 export type ManagedWorktreeAppointment =
@@ -135,11 +134,6 @@ async function readPlaceState(path: string): Promise<Readonly<{ state: PlaceStat
 
 export async function readPlaceRegister(repository: GitRepository): Promise<PlaceRegister> {
   return (await readPlaceState(placeRegisterPath(repository))).state.register;
-}
-
-export function appointmentFor(register: PlaceRegister, contract: ContractId): PlaceAppointment | undefined {
-  const place = register.get(contract);
-  return place === undefined ? undefined : { place, contract };
 }
 
 export async function withPlaceAuthorityFence<T>(
@@ -261,10 +255,10 @@ export async function readManagedWorktreeAppointment(
 ): Promise<ManagedWorktreeAppointment> {
   try {
     const snapshot = register ?? (await readPlaceRegister(repository));
-    const appointed = appointmentFor(snapshot, contract);
+    const appointed = snapshot.get(contract);
     return appointed === undefined
       ? { kind: "unappointed" }
-      : { kind: "appointed", place: appointed.place, path: worktreePath(repository, appointed.place) };
+      : { kind: "appointed", place: appointed, path: worktreePath(repository, appointed) };
   } catch (error) {
     return { kind: "failed", diagnostic: error instanceof Error ? error.message : String(error) };
   }

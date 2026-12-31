@@ -1,8 +1,7 @@
 import { authorityCorruptionError } from "../core/facts/errors.js";
 import type { ProtocolProgress } from "./progress.js";
 import { randomBytes } from "node:crypto";
-import { encodeEntry } from "../core/facts/codec.js";
-import { admit, type PublicationFailed } from "../git/admission.js";
+import { admit, type Admission, type PublicationFailed } from "../git/admission.js";
 import { contractJournal, observeContractsAt, type ContractReadView } from "../git/observe.js";
 import {
   confirmPrivateStatePublication,
@@ -14,8 +13,7 @@ import { GIT_REF, readRefs, type GitRefAssertion, type GitRefUpdate } from "../g
 import { targetRef } from "../git/target.js";
 import type { GitRepository } from "../git/process.js";
 import type { AttemptContext } from "../core/decide.js";
-import { foldJournal } from "../core/facts/fold.js";
-import type { ContractJournalAppend, Offer } from "../core/facts/offer.js";
+import type { Offer } from "../core/facts/offer.js";
 import {
   type ContractId,
   type ContractState,
@@ -67,16 +65,6 @@ export type DecidedOfferResult<Refusal = never> =
   | AttemptTerminal
   | typeof spentPreparation
   | Readonly<{ kind: "refused"; refusal: Refusal }>;
-
-function offerEntries(offer: Offer): readonly JournalEntry[] {
-  return offer.facts.flatMap((append) => append.entries);
-}
-
-function primaryAppend(offer: Offer, primary: ContractId): ContractJournalAppend {
-  const append = offer.facts.find((candidate) => candidate.contractId === primary);
-  if (append === undefined) throw new Error(`offer is missing its primary contract: ${primary}`);
-  return append;
-}
 
 function validateOffer(offer: Offer, attempt: AttemptContext): void {
   const expectedEntries = new Set(attempt.entryUlids);
@@ -147,7 +135,9 @@ export async function admitDecidedOffer<Refusal = never>(
   const repository = input.scope;
   const assertions = input.assertions ?? [];
   validateOffer(offer, attempt);
-  const primary = primaryAppend(offer, primaryContract);
+  if (!offer.facts.some(({ contractId }) => contractId === primaryContract)) {
+    throw new Error(`offer is missing its primary contract: ${primaryContract}`);
+  }
   if (input.validateAdmission !== undefined) {
     const refusal = await input.validateAdmission(decisionObservation);
     if (refusal !== undefined) return { kind: "refused", refusal };
@@ -170,16 +160,14 @@ export async function admitDecidedOffer<Refusal = never>(
         offer.facts.map((append) => append.contractId),
       ),
     );
-    const recoveredKind = classifyUnknownAttempt(recovered.journals, offer);
+    const recoveredKind = classifyUnknownAttempt(recovered.journals, admission.candidates);
     if (recoveredKind === "collision") return { kind: "collision" };
     if (recoveredKind === "redecide") return spentPreparation;
   }
   confirmPrivateStatePublication(seat);
-  const head = admission.heads[primaryContract]!;
-  const facts = offerEntries(offer);
-  input.progress?.recordPublication(primaryContract, head, facts);
-  const journal = [...contractJournal(decisionObservation.journals, primaryContract).entries, ...primary.entries];
-  const state = foldJournal(primaryContract, journal, head);
+  const { state, journal } = admission.candidates.get(primaryContract)!;
+  const facts = [...admission.candidates.values()].flatMap(({ appended }) => appended.map(({ entry }) => entry));
+  input.progress?.recordPublication(primaryContract, state.head, facts);
   input.progress?.recordCheckpoint({ state, journal });
   return { kind: "accepted", facts, state, journal };
 }
@@ -187,19 +175,19 @@ export async function admitDecidedOffer<Refusal = never>(
 /** Classify an unknown atomic-publication outcome using only a captured Git observation. */
 function classifyUnknownAttempt(
   journals: ContractReadView["journals"],
-  offer: Offer,
+  candidates: Exclude<Admission, PublicationFailed>["candidates"],
 ): "accepted" | "collision" | "redecide" {
   let exact = 0;
   let missing = 0;
 
-  for (const append of offer.facts) {
-    const record = contractJournal(journals, append.contractId);
+  for (const [id, { appended }] of candidates) {
+    const record = contractJournal(journals, id);
     const lines = record.state === null ? [] : record.bytes.toString("utf8").split("\n");
     const entries = new Map(record.entries.map(({ entry }, index) => [entry, lines[index]!]));
-    for (const planned of append.entries) {
-      const observed = entries.get(planned.entry);
+    for (const { entry, line } of appended) {
+      const observed = entries.get(entry.entry);
       if (observed === undefined) missing += 1;
-      else if (`${observed}\n` !== encodeEntry(planned)) return "collision";
+      else if (`${observed}\n` !== line) return "collision";
       else exact += 1;
     }
   }

@@ -1,18 +1,20 @@
 import { access } from "node:fs/promises";
 import type { Preparation } from "../core/decide.js";
-import type { ContractCoordinates, ContractId, SnapshotId } from "../core/facts/types.js";
+import type { ContractId, SnapshotId } from "../core/facts/types.js";
 import { gitObjectIdForSnapshot, mintSnapshotId, type GitObjectId } from "./identity.js";
 import { registeredWorktreePaths } from "./repository.js";
 import { executeGit, GitPlumbingError, type GitRepository } from "./process.js";
-import { captureWorkspaceTree, workspaceMergeHead, worktreePath, type WorkspaceTree } from "./workspace.js";
-
-type TenderCaptureCoordinates = Readonly<{
-  contractId: ContractId;
-  coordinates: ContractCoordinates;
-  place?: string;
-  workspacePath?: string;
-  captureMergeState?: boolean;
-}>;
+import {
+  captureWorkspaceTree,
+  observeConflictHandoff,
+  retireConflictHandoff,
+  witnessConflictHandoff,
+  workspaceMergeHead,
+  workspaceMergeStatePresent,
+  type ConflictHandoffWitness,
+  type HandoffReceiptCoordinate,
+  type WorkspaceTree,
+} from "./workspace.js";
 
 export type DirtyWorkspaceRefusal = Readonly<{
   kind: "dirty-workspace";
@@ -29,29 +31,76 @@ async function workspaceExists(repository: GitRepository, path: string): Promise
   return exists && (await registeredWorktreePaths(repository)).includes(path);
 }
 
-function workspaceFor(repository: GitRepository, input: TenderCaptureCoordinates): string | undefined {
-  if (input.workspacePath !== undefined) return input.workspacePath;
-  return input.place === undefined ? undefined : worktreePath(repository, input.place);
-}
-
 /** Capture the complete workspace tree through Git's private index mechanics. */
 export async function captureTender(
   repository: GitRepository,
-  input: TenderCaptureCoordinates,
-): Promise<Preparation<TenderCapture, Readonly<{ kind: "worktree-missing" }>>> {
-  const workspace = workspaceFor(repository, input);
+  workspace: string | undefined,
+): Promise<Preparation<WorkspaceTree, Readonly<{ kind: "worktree-missing" }>>> {
   if (workspace === undefined || !(await workspaceExists(repository, workspace))) {
     return { kind: "refused", refusal: { kind: "worktree-missing" } };
   }
-  const captured = await captureWorkspaceTree(repository, workspace);
-  const mergeHead = input.captureMergeState === true ? await workspaceMergeHead(repository, workspace) : undefined;
+  return { kind: "prepared", data: await captureWorkspaceTree(repository, workspace) };
+}
+
+export type DeliveryTender = TenderCapture &
+  HandoffReceiptCoordinate &
+  Readonly<{
+    ownedHandoff: boolean;
+    handoff?: ConflictHandoffWitness;
+  }>;
+export type DeliveryCaptureRefusal =
+  | DirtyWorkspaceRefusal
+  | Readonly<{ kind: "worktree-missing" }>
+  | Readonly<{ kind: "merge-state-present"; worktreePath: string }>;
+
+/** Preview and delivery share one capture; only delivery can retire or witness handoff custody. */
+export async function captureDeliveryTender(
+  repository: GitRepository,
+  coordinate: HandoffReceiptCoordinate | undefined,
+  {
+    targeted,
+    includeDirty,
+    mode,
+  }: Readonly<{
+    targeted: boolean;
+    includeDirty: boolean;
+    mode: "observe" | "deliver" | "materialize";
+  }>,
+): Promise<Preparation<DeliveryTender, DeliveryCaptureRefusal>> {
+  if (coordinate === undefined) return { kind: "refused", refusal: { kind: "worktree-missing" } };
+  const { workspace } = coordinate;
+  const result = await captureTender(repository, workspace);
+  if (result.kind === "refused") return result;
+  const { data } = result;
+  let mergeHead = await workspaceMergeHead(repository, workspace);
+  if (mode === "materialize") {
+    const retired = await retireConflictHandoff(repository, { ...coordinate, consumeUnconsumed: true });
+    if (retired.kind === "retained" || (await workspaceMergeStatePresent(repository, workspace)))
+      return { kind: "refused", refusal: { kind: "merge-state-present", worktreePath: workspace } };
+    // Retirement changes operation metadata only; the captured tree still applies.
+    mergeHead = undefined;
+  }
+  if (((data.dirty || mergeHead !== undefined) && !includeDirty) || data.changes.submodules.length > 0)
+    return { kind: "refused", refusal: dirtyTenderRefusal(data) };
+  const observed =
+    targeted && mergeHead !== undefined
+      ? await observeConflictHandoff(repository, coordinate, { head: data.head, mergeHead })
+      : undefined;
+  const ownedHandoff = observed?.kind === "active";
+  const handoff = ownedHandoff && mode !== "observe" ? await witnessConflictHandoff(repository, observed) : undefined;
   return {
     kind: "prepared",
-    data: { ...captured, ...(mergeHead === undefined ? {} : { mergeHead }) },
+    data: {
+      ...coordinate,
+      ...data,
+      ownedHandoff,
+      ...(mergeHead === undefined ? {} : { mergeHead }),
+      ...(handoff === undefined ? {} : { handoff }),
+    },
   };
 }
 
-export function dirtyTenderRefusal(tender: TenderCapture): DirtyWorkspaceRefusal {
+function dirtyTenderRefusal(tender: WorkspaceTree): DirtyWorkspaceRefusal {
   const paths = [...new Set([...tender.changes.staged, ...tender.changes.unstaged, ...tender.changes.untracked])];
   return {
     kind: "dirty-workspace",

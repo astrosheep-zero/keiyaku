@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { processDiagnostic } from "../runtime/proc/diagnostic.js";
 import { runProcess, type ProcessOutcome } from "../runtime/proc/run.js";
 import { type Settings, settingsError, settingsNamespaceFailure } from "../settings.js";
@@ -13,17 +12,13 @@ export type HookFailure =
   | Readonly<{ kind: "timeout"; stdout?: string; stderr?: string; truncated?: boolean }>
   | Readonly<{ kind: "unknown-exit"; stdout?: string; stderr?: string; truncated?: boolean }>
   | Readonly<{ kind: "spawn-error"; diagnostic: string }>;
-export const worktreeHookLagSchema = z
-  .object({
-    kind: z.literal("worktree-hook-failed"),
-    phase: z.enum(["create", "destroy"]),
-    path: z.string().refine((value) => value.trim() !== ""),
-    name: z.string().refine((value) => value.trim() !== ""),
-    diagnostic: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-export type WorktreeHookLag = z.infer<typeof worktreeHookLagSchema>;
+export type WorktreeHookLag = Readonly<{
+  kind: "worktree-hook-failed";
+  phase: HookPhase;
+  path: string;
+  name: string;
+  diagnostic: string;
+}>;
 type HookPhase = "create" | "destroy";
 type WorktreeHooksFromInput = Readonly<{ settings: Settings }>;
 

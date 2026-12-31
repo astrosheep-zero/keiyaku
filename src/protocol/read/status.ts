@@ -11,7 +11,7 @@ import type { CompactUnmetRequirement } from "../result-leaves.js";
 import {
   contractJournal,
   countActiveContractJournals,
-  deliveryTargetObserver,
+  observeDeliveryTarget,
   observeContractJournals,
   observeContractView,
   observeReadableActiveContracts,
@@ -27,7 +27,7 @@ import {
   type ContractDiffStat,
 } from "../../git/workspace.js";
 import { readPlaceRegister, type PlaceRegister } from "../../workspace-place.js";
-import type { ContractWorkspaceObservation, HandoffReceiptCoordinate } from "../../git/workspace.js";
+import type { ContractWorkspaceObservation } from "../../git/workspace.js";
 import type { GitRepository } from "../../git/process.js";
 import {
   withGitTargetedReadObservation,
@@ -50,10 +50,6 @@ import { observeCurrentPhysicalIssue } from "./observation.js";
 
 const phaseSchema = z.enum(["bound", "claimed", "abandoned"]);
 export type ContractPhase = z.output<typeof phaseSchema>;
-
-export function contractLifecycle(phase: ContractPhase): "active" | "settled" {
-  return phase === "bound" ? "active" : "settled";
-}
 
 export const contractJournalSummarySchema = z
   .strictObject({
@@ -137,15 +133,12 @@ export async function readContractMembership(
   const register = await readPlaceRegister(observation.repository);
   return [...contracts.values()].flatMap(({ state }) => {
     if (state === null) return [];
-    const appointed = appointedWorkspace(observation.repository, register, state);
+    const path = appointedPath(observation.repository, register, state.id);
     return [
       {
         id: state.id,
         phase: phaseFor(state),
-        workspace:
-          appointed === undefined
-            ? { kind: "unappointed" as const }
-            : { kind: "present" as const, path: appointed.workspace },
+        workspace: path === undefined ? { kind: "unappointed" } : { kind: "present", path },
       },
     ];
   });
@@ -214,33 +207,26 @@ function summaryFor(state: ContractState, document: ReturnType<typeof documentFo
   };
 }
 
-function appointedWorkspace(
-  repository: GitRepository,
-  register: PlaceRegister,
-  state: ContractState,
-): HandoffReceiptCoordinate | undefined {
-  const place = register.get(state.id);
-  return place === undefined ? undefined : { contractId: state.id, place, workspace: worktreePath(repository, place) };
+function appointedPath(repository: GitRepository, register: PlaceRegister, id: ContractId): string | undefined {
+  const place = register.get(id);
+  return place === undefined ? undefined : worktreePath(repository, place);
 }
-
-type RawTargetObservation = Readonly<{ head: SnapshotId | null; drift: boolean }> | null;
 
 async function managedWorkspaceFacts(
   repository: GitRepository,
   state: ContractState,
-  appointed: HandoffReceiptCoordinate | undefined,
-  targetObservation: RawTargetObservation,
+  path: string | undefined,
+  targetHead: SnapshotId | null | undefined,
 ): Promise<Pick<ContractDetail, "worktree" | "worktreeState" | "conflicts" | "targetBehind" | "warnings">> {
-  if (appointed === undefined) {
+  if (path === undefined) {
     return {
       worktreeState: "unappointed",
       ...(state.terminal !== null || state.coordinates.target === undefined ? {} : { targetBehind: "unknown" }),
     };
   }
-  const path = appointed.workspace;
   const [workspace, lag] = await Promise.all([
     observeWorkspace(repository, path),
-    observeTargetLag(repository, path, targetObservation?.head),
+    observeTargetLag(repository, path, targetHead),
   ]);
   return {
     worktree: path,
@@ -249,24 +235,20 @@ async function managedWorkspaceFacts(
     ...((workspace.kind === "clean" || workspace.kind === "dirty") && workspace.conflicts !== undefined
       ? { conflicts: workspace.conflicts }
       : {}),
-    ...(lag.kind === "counted"
-      ? { targetBehind: lag.behind }
-      : lag.kind === "unknown"
-        ? { targetBehind: "unknown" }
-        : {}),
+    ...(lag === undefined ? {} : { targetBehind: lag }),
   };
 }
 
 function targetSnapshotFacts(
   state: ContractState,
-  observed: RawTargetObservation,
+  observed: SnapshotId | null | undefined,
 ): Pick<ContractDetail, "target" | "targetHead" | "expectedTargetHead"> {
   if (state.coordinates.target === undefined) return {};
   const integration = state.currentIntegration;
   const expected = state.terminal?.kind === "claimed" ? integration?.snapshot : integration?.predecessor;
   return {
     target: targetName(state.coordinates.target),
-    ...(observed?.head == null ? {} : { targetHead: observed.head }),
+    ...(observed == null ? {} : { targetHead: observed }),
     ...(expected === undefined ? {} : { expectedTargetHead: expected }),
   };
 }
@@ -293,13 +275,12 @@ export async function readContractObservation(
   const state = contractState(decision, id);
   if (state === null) return { kind: "missing", id };
   const repository = observation.repository;
-  const register = await readPlaceRegister(repository);
-  const workspace = appointedWorkspace(repository, register, state);
-  const rawTargetObservation = await deliveryTargetObserver(observation)(state);
+  const workspace = appointedPath(repository, await readPlaceRegister(repository), id);
+  const targetHead = await observeDeliveryTarget(observation, state.coordinates.target);
   const after = unmetPrerequisites(state.terms.after, decision);
   const document = documentFor(state);
   const indexes = verificationPositions(document?.verification);
-  const facts = await managedWorkspaceFacts(repository, state, workspace, rawTargetObservation);
+  const facts = await managedWorkspaceFacts(repository, state, workspace, targetHead);
   const reports = gateReports(state).reports;
   const gates = reports.map(compactGate);
   const gateDetails = reports.flatMap(({ gate, requirements }) =>
@@ -316,7 +297,7 @@ export async function readContractObservation(
     ...(title === undefined ? {} : { title }),
     phase: phaseFor(state),
     ...facts,
-    ...targetSnapshotFacts(state, rawTargetObservation),
+    ...targetSnapshotFacts(state, targetHead),
     ...(state.delivery === null
       ? {}
       : {
@@ -330,7 +311,7 @@ export async function readContractObservation(
       ? { abandonNote: state.terminal.data.note }
       : {}),
   };
-  return await selectedDetailWithIssue(repository, state, row, rawTargetObservation);
+  return await selectedDetailWithIssue(repository, state, row, targetHead);
 }
 
 type SelectedContractState = Readonly<{
@@ -372,13 +353,7 @@ export async function readContractCatalogue(
 ): Promise<ContractCatalogue> {
   const journalSelection = selection === "all" ? undefined : selection === "active" ? "active" : "terminal";
   const { journals: contracts, skipped } = await observeReadableContractJournals(observation, journalSelection, ids);
-  const matching = selectedContractStates(contracts)
-    .filter(
-      ({ state }) =>
-        (selection === "all" || contractLifecycle(phaseFor(state)) === selection) &&
-        (ids === undefined || ids.has(state.id)),
-    )
-    .sort(compareRecentContracts);
+  const matching = selectedContractStates(contracts).sort(compareRecentContracts);
   const selected = limit === undefined ? { rows: matching, hasMore: false } : projectBoundedList(matching, limit);
   const rows = selected.rows.map(({ state }) => summaryFor(state, documentFor(state)));
   return {
@@ -461,10 +436,10 @@ export async function readContractBoard(observation: GitReadObservation) {
       const edge = unresolved.get(contractId);
       return edge === undefined ? [] : [edge];
     });
-    const appointed = appointedWorkspace(observation.repository, register, state);
+    const path = appointedPath(observation.repository, register, state.id);
     const targetRef = typeof state.coordinates.target === "string" ? state.coordinates.target : undefined;
     const workspace = await observeBoardWorkspace(observation.repository, {
-      ...(appointed === undefined ? {} : { workspace: appointed.workspace }),
+      ...(path === undefined ? {} : { workspace: path }),
       start: state.coordinates.start,
       ...(targetRef === undefined ? {} : { targetRef }),
       ...(state.delivery === null ? {} : { delivered: state.delivery.data.tenderSnapshot }),
@@ -498,7 +473,7 @@ async function selectedDetailWithIssue(
   repository: GitRepository,
   state: ContractState,
   row: ContractDetail,
-  targetObservation: RawTargetObservation,
+  targetHead: SnapshotId | null | undefined,
 ): Promise<ContractDetail> {
   const delivery = state.delivery;
   if (delivery === null) return row;
@@ -510,7 +485,7 @@ async function selectedDetailWithIssue(
         phase: row.phase,
         target: state.coordinates.target,
         integration: row.integration,
-        observedHead: targetObservation?.head ?? null,
+        observedHead: targetHead ?? null,
       },
       integration.predecessor,
     );

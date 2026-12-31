@@ -12,17 +12,7 @@ import {
   type PrivateStateSeatCloseLag,
   type PrivateStateSeatOutcome,
 } from "../git/private-state-seat.js";
-import {
-  GIT_FORMAT_BYTES,
-  GIT_FORMAT_PATH,
-  GIT_REF,
-  updateGitTree,
-  updateRefsAtomically,
-  writeBlob,
-  writeStateCommit,
-  type GitSnapshot,
-  type TreeChange,
-} from "../git/repository.js";
+import { GIT_REF, publishPrivateState, writeBlob, type GitSnapshot } from "../git/repository.js";
 import type { GitRepository } from "../git/process.js";
 import type { TreeEntry } from "../git/tree.js";
 import {
@@ -119,9 +109,13 @@ function assertDispatchRoot(paths: GitSnapshot["paths"]): void {
   if (root !== undefined && root.type !== "tree") corruption(`Dispatch authority root is not a tree: ${DISPATCH_ROOT}`);
 }
 
-function readObjectsAt(observation: GitReadObservation, entries: Iterable<TreeEntry | undefined>) {
+async function readObjectsAt(observation: GitReadObservation, entries: Iterable<TreeEntry | undefined>) {
   observation.repository.signal?.throwIfAborted();
-  return observation.readObjects(Array.from(entries).flatMap((entry) => (entry?.type === "blob" ? [entry.oid] : [])));
+  const objects = await observation.readObjects(
+    Array.from(entries).flatMap((entry) => (entry?.type === "blob" ? [entry.oid] : [])),
+  );
+  observation.repository.signal?.throwIfAborted();
+  return objects;
 }
 
 function dispatchAt(path: string, entry: TreeEntry, objects: ReadonlyMap<string, GitObjectResult>): Dispatch {
@@ -133,17 +127,29 @@ function dispatchAt(path: string, entry: TreeEntry, objects: ReadonlyMap<string,
   return decode(path, object.bytes);
 }
 
-function readDispatchSlot(repository: GitRepository, path: string) {
+function withDispatchSlots<T>(
+  repository: GitRepository,
+  paths: readonly string[],
+  read: (snapshot: GitSnapshot, dispatchAtPath: (path: string) => Dispatch | null) => T,
+): Promise<T> {
   return withGitDecodeChannel(repository, (channel) =>
-    withGitTargetedReadObservation(repository, channel, { paths: [path] }, async (observation) => {
+    withGitTargetedReadObservation(repository, channel, { paths }, async (observation) => {
       const { snapshot } = observation;
       assertDispatchRoot(snapshot.paths);
-      const entry = snapshot.paths.get(path);
-      const objects = await readObjectsAt(observation, [entry]);
-      observation.repository.signal?.throwIfAborted();
-      return { snapshot, dispatch: entry === undefined ? null : dispatchAt(path, entry, objects) };
+      const objects = await readObjectsAt(
+        observation,
+        paths.map((path) => snapshot.paths.get(path)),
+      );
+      return read(snapshot, (path) => {
+        const entry = snapshot.paths.get(path);
+        return entry === undefined ? null : dispatchAt(path, entry, objects);
+      });
     }),
   );
+}
+
+function readDispatchSlot(repository: GitRepository, path: string) {
+  return withDispatchSlots(repository, [path], (snapshot, at) => ({ snapshot, dispatch: at(path) }));
 }
 
 export async function readDispatch(repository: GitRepository, value: AkumaId): Promise<Dispatch | null> {
@@ -162,7 +168,6 @@ async function projectDispatchesAt(observation: GitReadObservation, strict: bool
   assertDispatchRoot(observation.snapshot.paths);
   const entries = await observation.readDirectory(DISPATCH_ROOT);
   const objects = await readObjectsAt(observation, entries.values());
-  observation.repository.signal?.throwIfAborted();
   const facts: Dispatch[] = [];
   let count = 0;
   let example: string | undefined;
@@ -190,13 +195,13 @@ export function observeDispatchesAt(observation: GitReadObservation): Promise<Di
   return projectDispatchesAt(observation, false);
 }
 
-export async function readDispatchesAt(observation: GitReadObservation): Promise<readonly Dispatch[]> {
-  return (await projectDispatchesAt(observation, true)).facts;
-}
-
 export async function readDispatches(repository: GitRepository): Promise<readonly Dispatch[]> {
   return await withGitDecodeChannel(repository, (channel) =>
-    withGitReadObservation(repository, channel, readDispatchesAt),
+    withGitReadObservation(
+      repository,
+      channel,
+      async (observation) => (await projectDispatchesAt(observation, true)).facts,
+    ),
   );
 }
 
@@ -268,26 +273,11 @@ export async function publishDispatch(
           return { kind: "dispatched", dispatch: current };
         }
 
-        const changes = new Map<string, TreeChange>();
-        if (snapshot.commit === null) {
-          changes.set(GIT_FORMAT_PATH, { oid: await writeBlob(input.repository, GIT_FORMAT_BYTES) });
-        }
-        changes.set(path, { oid: await writeBlob(input.repository, bytesFor(intended)) });
-        const tree = await updateGitTree(input.repository, snapshot.tree, changes);
-        const commit = await writeStateCommit({
-          repository: input.repository,
-          tree,
-          parent: snapshot.commit,
+        const oid = await writeBlob(input.repository, bytesFor(intended));
+        const publication = await publishPrivateState(input.repository, snapshot, new Map([[path, { oid }]]), {
           message: `dispatch ${akumaId}`,
           at: intended.dispatchedAt,
         });
-        const publication = await updateRefsAtomically(input.repository, [
-          {
-            ref: GIT_REF,
-            newOid: commit,
-            expectedOid: snapshot.commit,
-          },
-        ]);
         if (publication.kind === "non-published") {
           throw new DispatchPublicationRefusal(
             { kind: "publication-failed", diagnostic: diagnostic(publication.error) },
@@ -299,7 +289,7 @@ export async function publishDispatch(
           try {
             // Only the exact offered commit proves the whole transaction without decoding a replacement object.
             const recovery = { ...input.repository, signal: AbortSignal.timeout(5_000) };
-            if ((await readRef(recovery, GIT_REF)) === commit) {
+            if ((await readRef(recovery, GIT_REF)) === publication.commit) {
               confirmPrivateStatePublication(seat);
               return { kind: "dispatched", dispatch: intended };
             }
@@ -333,29 +323,21 @@ export async function observeDispatchAssociations(
   );
   if (repository === undefined || requested.length === 0) return associations;
   try {
-    await withGitDecodeChannel(repository, (channel) =>
-      withGitTargetedReadObservation(repository, channel, { paths: requested.map(pathFor) }, async (observation) => {
-        const { paths } = observation.snapshot;
-        assertDispatchRoot(paths);
-        const entries = requested.map((akumaId) => {
-          const path = pathFor(akumaId);
-          return [akumaId, path, paths.get(path)] as const;
-        });
-        const objects = await readObjectsAt(
-          observation,
-          entries.map(([, , entry]) => entry),
-        );
-        observation.repository.signal?.throwIfAborted();
-        for (const [akumaId, path, entry] of entries) {
-          if (entry === undefined) continue;
+    const slots = requested.map((id) => [id, pathFor(id)] as const);
+    await withDispatchSlots(
+      repository,
+      slots.map(([, path]) => path),
+      (_snapshot, at) => {
+        for (const [akumaId, path] of slots) {
           try {
-            associations.set(akumaId, { kind: "associated", contractId: dispatchAt(path, entry, objects).contractId });
+            const dispatch = at(path);
+            if (dispatch !== null) associations.set(akumaId, { kind: "associated", contractId: dispatch.contractId });
           } catch (error) {
             if (!isKeiyakuError(error, "authority-corruption")) throw error;
             associations.set(akumaId, { kind: "failed", diagnostic: error.message });
           }
         }
-      }),
+      },
     );
   } catch (error) {
     if (repository.signal?.aborted) throw error;

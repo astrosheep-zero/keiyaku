@@ -1,4 +1,4 @@
-import { consumeProcessStdout, spawnCancellableProcess } from "../runtime/proc/run.js";
+import { consumeProcessStdout, spawnCancellableProcess, type CancellableProcess } from "../runtime/proc/run.js";
 import { pipeline } from "node:stream/promises";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -117,7 +117,19 @@ function commandError(command: readonly string[], error: unknown, options?: Erro
   );
 }
 
-async function retireFiniteGit(owned: ReturnType<typeof spawnCancellableProcess>) {
+function startFiniteGit(repository: GitRepository, args: readonly string[], environment?: NodeJS.ProcessEnv) {
+  const owned = spawnCancellableProcess(gitProcessOptions(repository, args, environment));
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  owned.child.stderr!.on("data", (chunk: Buffer) => {
+    const kept = chunk.subarray(0, GIT_STDERR_BYTES - bytes);
+    if (kept.length > 0) chunks.push(kept);
+    bytes += kept.length;
+  });
+  return { owned, stderr: () => Buffer.concat(chunks), finished: retireFiniteGit(owned) };
+}
+
+async function retireFiniteGit(owned: CancellableProcess) {
   const { child } = owned;
   type Terminal = Readonly<{ code: number | null; error?: Error }>;
   let exit: Terminal | undefined;
@@ -161,23 +173,18 @@ export async function executeGit(
     throw commandError(args, { message: "git process cancelled", status: null }, { cause: signal.reason });
   }
   const stdout: Buffer[] = [];
-  const stderr: Buffer[] = [];
-  let stderrBytes = 0;
   let inputError: Error | undefined;
-  const owned = spawnCancellableProcess(gitProcessOptions(repository, args, environment));
-  const child = owned.child;
+  const {
+    owned: { child },
+    stderr,
+    finished,
+  } = startFiniteGit(repository, args, environment);
   child.stdout!.on("data", (chunk: Buffer) => stdout.push(chunk));
-  child.stderr!.on("data", (chunk: Buffer) => {
-    if (stderrBytes >= GIT_STDERR_BYTES) return;
-    const retained = chunk.subarray(0, GIT_STDERR_BYTES - stderrBytes);
-    stderr.push(retained);
-    stderrBytes += retained.length;
-  });
   child.stdin!.on("error", (error: Error) => {
     inputError = error;
   });
   child.stdin!.end(input);
-  const { terminal, retirement, cancelledExit } = await retireFiniteGit(owned);
+  const { terminal, retirement, cancelledExit } = await finished;
   const status = terminal?.code ?? null;
   const problem = terminal?.error ?? inputError;
   const cancelled = cancelledExit && status === null && problem === undefined;
@@ -190,7 +197,7 @@ export async function executeGit(
     {
       message: gitExitDiagnostic(status, cancelled, problem),
       stdout: Buffer.concat(stdout),
-      stderr: Buffer.concat(stderr),
+      stderr: stderr(),
       status,
       pid: child.pid,
     },
@@ -207,10 +214,7 @@ export function executeLiteralGit(repository: GitRepository, args: readonly stri
   return executeGit(repository, args, input, { GIT_NO_REPLACE_OBJECTS: "1" });
 }
 
-function boundedPipeOutput(
-  child: ReturnType<typeof spawnCancellableProcess>["child"],
-  args: readonly string[],
-): Promise<Buffer> {
+function boundedPipeOutput(child: CancellableProcess["child"], args: readonly string[]): Promise<Buffer> {
   const stdout: Buffer[] = [];
   let bytes = 0;
   let settled = false;
@@ -242,37 +246,30 @@ export async function runGitPipe(
   sinkArgs: readonly string[],
 ): Promise<Buffer> {
   if (repository.signal?.aborted) throw commandError(sourceArgs, { message: "git process cancelled" });
-  const processes: ReturnType<typeof spawnCancellableProcess>[] = [];
+  const processes: CancellableProcess[] = [];
   const pending: Promise<unknown>[] = [];
   const start = (args: readonly string[]) => {
-    const owned = spawnCancellableProcess(gitProcessOptions(repository, args));
+    const { owned, stderr, finished } = startFiniteGit(repository, args);
     processes.push(owned);
     const { child } = owned;
-    const stderr: Buffer[] = [];
-    let bytes = 0;
-    child.stderr!.on("data", (chunk: Buffer) => {
-      const kept = chunk.subarray(0, GIT_STDERR_BYTES - bytes);
-      if (kept.length > 0) stderr.push(kept);
-      bytes += kept.length;
-    });
-    const terminal = new Promise<void>((resolve, reject) => {
-      const fail = (error: unknown): void =>
-        reject(
-          commandError(args, {
-            message: owned.cancelled() ? "git process cancelled" : (error as Error).message,
-            stderr: Buffer.concat(stderr),
-            status: child.exitCode,
-            pid: child.pid,
-          }),
-        );
-      child.once("error", fail);
-      child.stdin!.on("error", fail);
-      child.once("close", (code) => {
-        if (code === 0 && !owned.cancelled()) resolve();
-        else fail(new Error(`git exited with status ${code ?? "unknown"}`));
+    const failure = (error?: Error) =>
+      commandError(args, {
+        message: gitExitDiagnostic(child.exitCode, owned.cancelled(), owned.cancelled() ? undefined : error),
+        stderr: stderr(),
+        status: child.exitCode,
+        pid: child.pid,
       });
-    });
-    const completed = Promise.race([terminal, owned.terminationFailure]);
+    const inputFailure = new Promise<never>((_, reject) =>
+      child.stdin!.once("error", (error) => reject(failure(error))),
+    );
+    const completed = Promise.race([
+      inputFailure,
+      finished.then(({ terminal, retirement }) => {
+        if (terminal !== undefined && (terminal.code !== 0 || owned.cancelled())) throw failure(terminal.error);
+        if (retirement !== undefined) throw retirement.error;
+        if (terminal === undefined) throw failure();
+      }),
+    ]);
     pending.push(completed);
     // A later spawn can fail synchronously before the common await is installed.
     void completed.catch(() => undefined);
@@ -287,7 +284,6 @@ export async function runGitPipe(
     pending.push(pipeline(source.stdout!, sink.stdin!));
     source.stdin!.end();
     await Promise.all(pending);
-    await Promise.all(processes.map((owned) => owned.waitTermination()));
     return await output;
   } catch (error) {
     const cleanup = await Promise.allSettled(

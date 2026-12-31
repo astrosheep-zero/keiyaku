@@ -1,35 +1,16 @@
-import { z } from "zod";
 import type { ContractState, SnapshotId } from "../core/facts/types.js";
 import { gitObjectId, gitObjectIdForSnapshot, mintSnapshotId, type GitObjectId } from "./identity.js";
 import type { GitOid } from "./repository.js";
 import { type GitRepository } from "./process.js";
-import { captureWorkspaceTree } from "./workspace.js";
+import { captureWorkspaceTree, type WorkspaceTree } from "./workspace.js";
 
-export const unsealedBytesSchema = z
-  .object({
-    kind: z.literal("unsealed-bytes"),
-    path: z.string().refine((value) => value.trim() !== ""),
-  })
-  .strict()
-  .readonly();
-type UnsealedBytes = z.infer<typeof unsealedBytesSchema>;
+export type UnsealedBytes = Readonly<{ kind: "unsealed-bytes"; path: string }>;
 export type TerminalSealExpectations = Readonly<{
   heads: readonly SnapshotId[];
   trees: readonly GitObjectId[];
 }>;
 type TerminalSealObject = Readonly<{ kind: "present"; type: string; bytes: Buffer }> | Readonly<{ kind: "missing" }>;
 type CommitMetadata = Readonly<{ tree: GitObjectId; parents: readonly SnapshotId[] }>;
-type WorkspaceTree = Awaited<ReturnType<typeof captureWorkspaceTree>>;
-export type TerminalWorkspace = Readonly<{
-  tree: GitObjectId;
-  head: SnapshotId;
-  submodules: readonly string[];
-}>;
-type TerminalWorkspaceObservation = Readonly<{
-  workspace: TerminalWorkspace;
-  unsealed: UnsealedBytes | null;
-}>;
-
 export function terminalSealSnapshots(state: ContractState): readonly SnapshotId[] {
   return [
     ...new Set([
@@ -95,29 +76,15 @@ export function terminalSealExpectations(
   };
 }
 
-async function unsealedWorkspaceBytes(
-  path: string,
-  expected: TerminalSealExpectations,
-  workspace: WorkspaceTree,
-): Promise<UnsealedBytes | null> {
-  const headIsSealed = expected.heads.includes(workspace.head);
-  if (workspace.changes.submodules.length > 0) return { kind: "unsealed-bytes", path };
-  if (headIsSealed && expected.trees.includes(workspace.tree)) return null;
-  return { kind: "unsealed-bytes", path };
-}
-
 export async function observeTerminalWorkspace(
   repository: GitRepository,
   path: string,
   expected: TerminalSealExpectations,
-): Promise<TerminalWorkspaceObservation> {
-  const captured = await captureWorkspaceTree(repository, path);
-  return {
-    workspace: {
-      tree: captured.tree,
-      head: captured.head,
-      submodules: captured.changes.submodules,
-    },
-    unsealed: await unsealedWorkspaceBytes(path, expected, captured),
-  };
+): Promise<WorkspaceTree & Readonly<{ unsealed: UnsealedBytes | null }>> {
+  const workspace = await captureWorkspaceTree(repository, path);
+  const sealed =
+    workspace.changes.submodules.length === 0 &&
+    expected.heads.includes(workspace.head) &&
+    expected.trees.includes(workspace.tree);
+  return { ...workspace, unsealed: sealed ? null : { kind: "unsealed-bytes", path } };
 }

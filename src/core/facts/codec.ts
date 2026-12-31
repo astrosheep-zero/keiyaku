@@ -317,9 +317,13 @@ function canonicalValue(value: unknown): string {
   throw authorityCorruptionError("canonical JSON accepts only JSON values");
 }
 
+export function encodeValidatedEntry(value: JournalEntry): Readonly<{ entry: JournalEntry; line: string }> {
+  const entry = validateEntry(value);
+  return { entry, line: `${canonicalValue(entry)}\n` };
+}
+
 export function encodeEntry(entry: JournalEntry): string {
-  const validated = validateEntry(entry);
-  return `${canonicalValue(validated)}\n`;
+  return encodeValidatedEntry(entry).line;
 }
 
 function decodeEntry(body: string): JournalEntry {

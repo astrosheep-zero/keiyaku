@@ -1,16 +1,16 @@
 import { authorityCorruptionError } from "../core/facts/errors.js";
 import { isKeiyakuError } from "../errors.js";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { acquireSqliteTransactionLock } from "../coordination/sqlite-transaction-lock.js";
 import type { TreeUpdate } from "../core/facts/offer.js";
 import { contractId, type ContractId } from "../core/facts/types.js";
 import {
-  GIT_REF,
+  commonGitDirectory,
+  publishPrivateState,
   readBlob,
   readGitPaths,
-  updateGitTree,
-  updateRefsAtomically,
   writeBlob,
-  writeStateCommit,
   type GitSnapshot,
 } from "../git/repository.js";
 import {
@@ -27,7 +27,6 @@ import {
   type GitTreeSelection,
 } from "../git/read-observation.js";
 import { canonicalDebtId, type DebtId } from "../debt/identity.js";
-import { acquireDebtSettlementFence } from "./fence.js";
 
 // The private persisted spelling predates the product rename. Keep its bytes
 // and path stable so an existing held association still settles after upgrade.
@@ -128,6 +127,15 @@ export function claimDebtHolder(debtId: DebtId, owner: ContractId): TreeUpdate {
   return update({ version: 1, debtId, contractId: owner, disposition: "held" });
 }
 
+export function settlementFencePath(repository: GitRepository, debtId: DebtId): string {
+  const locator = createHash("sha256").update(debtId).digest("hex");
+  return resolve(commonGitDirectory(repository), "keiyaku", "locks", "settlement", `${locator}.sqlite`);
+}
+
+export function acquireDebtSettlementFence(repository: GitRepository, debtId: DebtId) {
+  return acquireSqliteTransactionLock({ path: settlementFencePath(repository, debtId), mode: "immediate" });
+}
+
 type AdmissionOutcome = Readonly<{ kind: string }>;
 
 type FenceReleaseWarning = (diagnostic: string) => void;
@@ -215,16 +223,9 @@ export async function publishDebtHolderRelease(
 ): Promise<string | undefined> {
   const release = update({ ...holder, disposition: "released" });
   const oid = await writeBlob(repository, release.bytes);
-  const tree = await updateGitTree(repository, snapshot.tree, new Map([[release.path, { oid }]]));
-  const commit = await writeStateCommit({
-    repository,
-    tree,
-    parent: snapshot.commit,
+  const publication = await publishPrivateState(repository, snapshot, new Map([[release.path, { oid }]]), {
     message: `release held Debt completion: ${holder.contractId}`,
   });
-  const publication = await updateRefsAtomically(repository, [
-    { ref: GIT_REF, newOid: commit, expectedOid: snapshot.commit },
-  ]);
   if (publication.kind === "non-published") return detail(publication.error);
   if (publication.kind === "unknown") return confirmRecoveredRelease(repository, release, seat);
   confirmPrivateStatePublication(seat);

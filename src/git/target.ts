@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { contractId, type ContractId, type ContractTarget, type SnapshotId } from "../core/facts/types.js";
@@ -10,16 +9,14 @@ import { commonGitDirectory, currentBranch, readRef, registeredWorktrees, worktr
 import { workspaceMergeStatePresent, worktreePath } from "./workspace.js";
 
 export type ContractDestination = Exclude<ContractTarget, string>;
-export const targetWorkspaceCauseSchema = z.enum([
-  "unappointed",
-  "missing",
-  "association",
-  "replaced",
-  "attached",
-  "uncommitted",
-  "operation",
-]);
-type TargetWorkspaceReason = z.output<typeof targetWorkspaceCauseSchema>;
+type TargetWorkspaceReason =
+  | "unappointed"
+  | "missing"
+  | "association"
+  | "replaced"
+  | "attached"
+  | "uncommitted"
+  | "operation";
 export type TargetWorkspaceRefusal = Readonly<{
   kind: "target-workspace-unavailable";
   contractId: ContractId;

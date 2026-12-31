@@ -9,6 +9,8 @@ import {
   assertAssertionRef,
   assertRef,
   GIT_REF,
+  GIT_FORMAT_BYTES,
+  GIT_FORMAT_PATH,
   withGitDecodeChannel,
   withGitTargetedReadObservation,
   readRef,
@@ -394,37 +396,6 @@ export async function updateGitTree(
   });
 }
 
-async function writeCommitObject(
-  input: Readonly<{
-    repository: GitRepository;
-    tree: GitOid;
-    parents: readonly GitOid[];
-    message: string;
-    actor: string;
-    email: string;
-    at?: string;
-  }>,
-): Promise<GitOid> {
-  const { repository, tree, parents, message, actor, email, at } = input;
-  gitObjectId(tree, "commit tree");
-  for (const parent of parents) gitObjectId(parent, "commit parent");
-  const args = ["commit-tree", tree];
-  for (const parent of parents) args.push("-p", parent);
-  const commit = (
-    await executeGit(repository, args, `${message}\n`, {
-      GIT_AUTHOR_NAME: actor,
-      GIT_AUTHOR_EMAIL: email,
-      GIT_COMMITTER_NAME: actor,
-      GIT_COMMITTER_EMAIL: email,
-      ...(at === undefined ? {} : { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }),
-    })
-  )
-    .toString("utf8")
-    .trim();
-  gitObjectId(commit, "written Git commit");
-  return commit;
-}
-
 type WriteCommitInput = Readonly<{
   repository: GitRepository;
   tree: GitOid;
@@ -434,16 +405,30 @@ type WriteCommitInput = Readonly<{
   at?: string;
 }>;
 
-export async function writeCommit(input: WriteCommitInput): Promise<GitOid> {
-  return await writeCommitObject({
-    repository: input.repository,
-    tree: input.tree,
-    parents: input.parent === null ? [] : [input.parent],
-    message: input.message ?? "keiyaku facts transaction",
-    actor: input.actor ?? "Keiyaku Git",
-    email: "keiyaku@localhost",
-    ...(input.at === undefined ? {} : { at: input.at }),
-  });
+export async function writeCommit({
+  repository,
+  tree,
+  parent,
+  message = "keiyaku facts transaction",
+  actor = "Keiyaku Git",
+  at,
+}: WriteCommitInput): Promise<GitOid> {
+  gitObjectId(tree, "commit tree");
+  const args = ["commit-tree", tree];
+  if (parent !== null) args.push("-p", gitObjectId(parent, "commit parent"));
+  const commit = (
+    await executeGit(repository, args, `${message}\n`, {
+      GIT_AUTHOR_NAME: actor,
+      GIT_AUTHOR_EMAIL: "keiyaku@localhost",
+      GIT_COMMITTER_NAME: actor,
+      GIT_COMMITTER_EMAIL: "keiyaku@localhost",
+      ...(at === undefined ? {} : { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }),
+    })
+  )
+    .toString("utf8")
+    .trim();
+  gitObjectId(commit, "written Git commit");
+  return commit;
 }
 
 /** Write a commit that will become the canonical keiyaku-state tip. */
@@ -452,6 +437,37 @@ export async function writeStateCommit(input: WriteCommitInput): Promise<GitOid>
   const message =
     detail === undefined || detail.length === 0 ? STATE_COMMIT_SUBJECT : `${STATE_COMMIT_SUBJECT}\n\n${detail}`;
   return await writeCommit({ ...input, message });
+}
+
+/** Publish one private state commit and its companion reference operations atomically. */
+export async function publishPrivateState(
+  repository: GitRepository,
+  epoch: GitSnapshot,
+  changes: ReadonlyMap<string, TreeChange>,
+  options: Readonly<{
+    updates?: readonly GitRefUpdate[];
+    assertions?: readonly GitRefAssertion[];
+    message?: string;
+    at?: string;
+  }> = {},
+): Promise<RefPublication & Readonly<{ commit: GitOid }>> {
+  const leaves =
+    epoch.commit === null
+      ? new Map([...changes, [GIT_FORMAT_PATH, { oid: await writeBlob(repository, GIT_FORMAT_BYTES) }]])
+      : changes;
+  const tree = await updateGitTree(repository, epoch.tree, leaves);
+  const { message, at } = options;
+  const commit = await writeStateCommit({
+    repository,
+    tree,
+    parent: epoch.commit,
+    ...(message === undefined ? {} : { message }),
+    ...(at === undefined ? {} : { at }),
+  });
+  const updates = [{ ref: GIT_REF, newOid: commit, expectedOid: epoch.commit }, ...(options.updates ?? [])];
+  const crossWorktree = [...updates, ...(options.assertions ?? [])].some(({ ref }) => ref.startsWith("worktrees/"));
+  const stable = crossWorktree ? { ...repository, effectiveCwd: repository.primaryWorktree } : repository;
+  return { ...(await updateRefsAtomically(stable, updates, options.assertions)), commit };
 }
 
 function refAssertionLine(assertion: GitRefAssertion): string {

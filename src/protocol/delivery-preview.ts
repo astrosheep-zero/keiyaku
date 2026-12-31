@@ -14,7 +14,7 @@ import { activeContract, targetContractRefusal } from "../core/facts/observation
 import { gateReports } from "../core/facts/gate.js";
 import { unmetPrerequisites } from "../core/verbs/placement.js";
 import type { ContractState, DeliverData } from "../core/facts/types.js";
-import { observeTargetLag, type ContractTargetLag } from "../git/workspace.js";
+import { observeTargetLag } from "../git/workspace.js";
 import { readManagedWorktreeAppointment } from "../workspace-place.js";
 import { deliveryIntegrationSnapshots, prepareDelivery } from "./deliver.js";
 import type { MechanicalPreparationRefusal } from "./deliver.js";
@@ -68,11 +68,6 @@ type DeliveryPreviewOperationInput = Readonly<{
   showDiff?: boolean;
 }>;
 
-function deliveryRelation(state: ContractState, candidate: DeliverData): ReadyPreview["previousContentId"] {
-  const contentId = state.delivery?.data.integration.changeId;
-  return contentId === undefined || contentId === candidate.integration.changeId ? undefined : contentId;
-}
-
 async function targetAnswer(
   repository: RepositoryScope,
   state: ContractState,
@@ -85,23 +80,11 @@ async function targetAnswer(
     predecessor: candidate.integration.predecessor,
     candidate: candidate.integration.snapshot,
   });
-  if (answer.kind === "refused") return { kind: "refused", reason: compactReason(answer.refusal) };
-  if (answer.kind !== "placeable") return answer;
-  const checkouts = answer.checkouts
-    .filter((checkout) => checkout.kind === "not-followable")
-    .map(({ path, diagnostic }) => ({ path, diagnostic }));
-  return { kind: "placeable", ref: answer.ref, head: answer.head, ...(checkouts.length === 0 ? {} : { checkouts }) };
+  return answer.kind === "refused" ? { kind: "refused", reason: compactReason(answer.refusal) } : answer;
 }
 
 function blockedPreview(contractId: ContractState["id"], reason: MechanicalPreparationRefusal): DeliveryPreviewReport {
   return { kind: "blocked", contractId, reason: compactPreparationReason(reason) };
-}
-
-function compactTargetLag(
-  lag: ContractTargetLag | undefined,
-): Extract<NonNullable<ReadyPreview["target"]>, { kind: "placeable" }>["behind"] {
-  if (lag === undefined || lag.kind === "none" || (lag.kind === "counted" && lag.behind === 0)) return undefined;
-  return lag.kind === "unknown" ? "unknown" : lag.behind;
 }
 
 async function observeReadyPreview(
@@ -124,11 +107,11 @@ async function observeReadyPreview(
   const prospective = { ...state, currentIntegration: candidate.integration };
   const unmetGates = unmetGateProblems(gateReports(prospective).reports);
   const prerequisites = unmetPrerequisites(state.terms.after, decision);
-  const previousContentId = deliveryRelation(state, candidate);
+  const previousContentId = state.delivery?.data.integration.changeId;
   const requirements = {
     ...(unmetGates.length === 0 ? {} : { unmetGates }),
     ...(prerequisites.length === 0 ? {} : { unmetPrerequisites: prerequisites }),
-    ...(previousContentId === undefined ? {} : { previousContentId }),
+    ...(previousContentId === undefined || previousContentId === identity.contentId ? {} : { previousContentId }),
   };
   const scope = compactScope(
     await readDeliveryScope(
@@ -149,7 +132,7 @@ async function observeReadyPreview(
   const target = await targetAnswer(input.scope, state, candidate);
   const lag =
     target?.kind === "placeable" ? await observeTargetLag(input.scope, workspacePath, target.head) : undefined;
-  const targetLag = compactTargetLag(lag);
+  const targetLag = lag === 0 ? undefined : lag;
   return {
     ...identity,
     scope,
