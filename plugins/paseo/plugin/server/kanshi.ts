@@ -10,7 +10,7 @@ import type {
   KanshiDebtRowData,
   KanshiGateData,
 } from "../shared/kanshi-rpc.js";
-import { loadInstalledKeiyakuSdk, type KanshiCountsReport, type KanshiReport, type KeiyakuSdk } from "./sdk.js";
+import { loadInstalledKeiyakuSdk, type KanshiCountsReport, type KanshiReport } from "./sdk.js";
 import { raceAbort } from "./transport.js";
 
 type BoardSection = KanshiReport["contracts" | "akumas" | "debts"];
@@ -98,11 +98,11 @@ function contractMarkFor(
   const hasBlocker = row.prerequisites?.some(({ state }) => state !== "unknown");
   if (!row.delivered) {
     if (akumas.length > 0) {
-      if (akumas.some((item) => item.life === undefined || item.life === "running")) return "●";
+      if (akumas.some((item) => item.life === "running")) return "●";
       if (akumas.some((item) => item.life === "stranded" || item.life === "untidy" || item.life === "stillborn")) return "!";
       if (akumas.some((item) => item.life === "hung")) return "?";
     }
-    if (dispatchIncomplete || (akumas.length > 0 && akumasUnavailable)) return "?";
+    if (dispatchIncomplete || akumas.some((link) => link.life === undefined) || (akumas.length > 0 && akumasUnavailable)) return "?";
     return hasBlocker ? "‖" : "○";
   }
   if (gates.some((gate) => gate.box === "!")) return "✗";
@@ -119,12 +119,19 @@ function sectionMeta(section: BoardSection): Pick<KanshiBoardData["contracts"], 
   return { status: "unavailable", diagnostic: coordinate ? `${coordinate} · ${diagnostic}` : diagnostic, warnings };
 }
 
+function pagedMeta(section: KanshiReport["akumas" | "debts"]) {
+  const meta = sectionMeta(section);
+  if ("kind" in section) return meta;
+  const { total, skipped, more } = section;
+  return { ...meta, ...(total === undefined ? {} : { total }),
+    ...(skipped === undefined ? {} : { skipped }), ...(more ? { more } : {}) };
+}
+
 function projectContractRow(
   row: ContractRow,
   observedAt: string,
   dispatchIncomplete: boolean,
   akumasUnavailable: boolean,
-  akumaLifeById: ReadonlyMap<string, string>,
 ): KanshiContractRowData {
   const { id, title = "title unavailable", delivered = false, diffStat } = row;
   const activityAge = formatAgo(row.lastActivityAt, observedAt);
@@ -137,11 +144,10 @@ function projectContractRow(
   const extraGates = row.gates?.map(projectGate) ?? [];
 
   const akumas: KanshiContractRowData["akumas"] = [];
-  for (const link of row.akumas ?? []) {
-    const life = link.life ?? akumaLifeById.get(link.id);
+  for (const { id, aliases = [id], life } of row.akumas ?? []) {
     if (!akumasUnavailable && (life === "asleep" || life === "killed" || life === "stillborn")) continue;
-    for (const label of link.aliases ?? [link.id]) {
-      akumas.push({ label, ...(life && life !== "running" ? { life } : {}) });
+    for (const label of aliases) {
+      akumas.push({ label, ...(life === undefined ? {} : { life }) });
     }
   }
 
@@ -256,16 +262,20 @@ async function resolveCwd(cwd: string): Promise<string | null> {
   }
 }
 
-async function resolveScope(sdk: KeiyakuSdk, realCwd: string | null) {
-  if (!realCwd || !sdk.Kanshi || !sdk.World || !sdk.Repo) return null;
-  const repo = await sdk.Repo.at(realCwd).catch((error: unknown) => {
+async function scopedKanshi(realCwd: string | null) {
+  if (realCwd === null) return null;
+  const { Kanshi, World, Repo } = await loadInstalledKeiyakuSdk();
+  if (typeof Kanshi?.of !== "function" || typeof World?.locate !== "function" ||
+      typeof World.established !== "function" || typeof Repo?.at !== "function") {
+    throw new Error("Installed Keiyaku SDK does not expose the Kanshi workspace observation surface");
+  }
+  const repo = await Repo.at(realCwd).catch((error: unknown) => {
     if (errorCode(error) !== "no-git-world") throw error;
     return undefined;
   });
-  const located = await sdk.World.locate(repo ? { cwd: realCwd, repositoryRoot: repo.root } : realCwd);
-  const world = located !== null && await sdk.World.established(located) ? located : null;
-  if (world === null && repo === undefined) return null;
-  return { world, ...(repo ? { repo } : {}) };
+  const located = await World.locate(repo ? { cwd: realCwd, repositoryRoot: repo.root } : realCwd);
+  const world = located !== null && await World.established(located) ? located : null;
+  return world === null && repo === undefined ? null : { world, kanshi: Kanshi.of({ world, ...(repo ? { repo } : {}) }) };
 }
 
 const absentCounts = (): KanshiCountsData => ({ present: false, contracts: 0, runningAkumas: 0, debts: 0 });
@@ -276,10 +286,9 @@ export async function readKanshiCounts(cwd: string): Promise<KanshiCountsData> {
 }
 
 async function readResolvedCounts(realCwd: string): Promise<KanshiCountsData> {
-  const sdk = await loadInstalledKeiyakuSdk();
-  const scope = await resolveScope(sdk, realCwd);
-  if (!scope || !sdk.Kanshi) return absentCounts();
-  const counts = await sdk.Kanshi.of(scope).counts();
+  const scope = await scopedKanshi(realCwd);
+  if (!scope) return absentCounts();
+  const counts = await scope.kanshi.counts();
   const unavailable: NonNullable<KanshiCountsData["unavailable"]> = [];
   const issues: string[] = [];
   function count(field: typeof unavailable[number], value: KanshiCountsReport["contracts" | "akuma" | "debts"]) {
@@ -435,9 +444,8 @@ export async function readKanshiBoard(
 ): Promise<KanshiBoardData> {
   const observedAt = new Date().toISOString();
   const emptySection = { status: "absent" as const, warnings: [] as string[], rows: [] };
-  const sdk = await loadInstalledKeiyakuSdk();
-  const scope = await resolveScope(sdk, await resolveCwd(cwd));
-  if (!scope || !sdk.Kanshi) {
+  const scope = await scopedKanshi(await resolveCwd(cwd));
+  if (!scope) {
     return {
       present: false,
       observedAt,
@@ -446,8 +454,7 @@ export async function readKanshiBoard(
       debts: emptySection,
     };
   }
-  const report = await sdk.Kanshi.of(scope).board();
-  const { observedAt: reportObservedAt, akumas, contracts, debts } = report;
+  const { observedAt: reportObservedAt, akumas, contracts, debts } = await scope.kanshi.board();
   const akumaSection = "kind" in akumas ? undefined : akumas;
   const contractSection = "kind" in contracts ? undefined : contracts;
   const debtSection = "kind" in debts ? undefined : debts;
@@ -472,7 +479,6 @@ export async function readKanshiBoard(
   for (let i = 0; i < akumaRowsRaw.length; i += 4) {
     akumaRows.push(...await Promise.all(akumaRowsRaw.slice(i, i + 4).map(project)));
   }
-  const akumaLifeById = new Map(akumaRows.map((row) => [row.id, row.life]));
   const dispatchPartial = contractSection?.dispatchPartial;
   const dispatchIncomplete = dispatchPartial !== undefined || contractSection?.dispatchUnavailable === true;
 
@@ -485,22 +491,10 @@ export async function readKanshiBoard(
       ...(contractSection?.skipped !== undefined ? { skipped: contractSection.skipped } : {}),
       ...(dispatchPartial !== undefined ? { dispatchPartial } : {}),
       rows: contractSection?.rows?.map((row) =>
-        projectContractRow(row, reportObservedAt, dispatchIncomplete, akumaSection === undefined, akumaLifeById),
+        projectContractRow(row, reportObservedAt, dispatchIncomplete, akumaSection === undefined),
       ) ?? [],
     },
-    akumas: {
-      ...sectionMeta(akumas),
-      ...(akumaSection?.total !== undefined ? { total: akumaSection.total } : {}),
-      ...(akumaSection?.skipped !== undefined ? { skipped: akumaSection.skipped } : {}),
-      ...(akumaSection?.more ? { more: true } : {}),
-      rows: akumaRows,
-    },
-    debts: {
-      ...sectionMeta(debts),
-      ...(debtSection?.total !== undefined ? { total: debtSection.total } : {}),
-      ...(debtSection?.skipped !== undefined ? { skipped: debtSection.skipped } : {}),
-      ...(debtSection?.more ? { more: true } : {}),
-      rows: debtSection?.rows?.map(projectDebtRow) ?? [],
-    },
+    akumas: { ...pagedMeta(akumas), rows: akumaRows },
+    debts: { ...pagedMeta(debts), rows: debtSection?.rows?.map(projectDebtRow) ?? [] },
   };
 }

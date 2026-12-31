@@ -10,7 +10,6 @@ type Attempt = {
   unsubscribeContext: () => void;
   subscription?: Awaited<ReturnType<PaseoApi["agents"]["list"]>>["subscription"];
   session?: ObservedSession;
-  idleObserved: boolean;
   syncing: boolean;
   active: boolean;
   cleanup?: Promise<void>;
@@ -40,19 +39,14 @@ export function createRegistrationHandoff() {
     }) ?? Promise.resolve();
     return attempt.cleanup;
   };
-  const synchronize = (attempt: Attempt): void => {
-    if (!attempt.active || attempt.syncing || !attempt.idleObserved || !attempt.session) return;
+  const update = (attempt: Attempt, message: SessionOutboundMessage): void => {
+    if (!attempt.active || attempt.syncing || !attempt.session || message.type !== "agent_update" || message.payload.kind !== "upsert") return;
+    const { agent } = message.payload;
+    if (agent.id !== attempt.agentId || agent.provider !== "keiyaku" || agent.status !== "idle" || agent.archivedAt) return;
     attempt.syncing = true;
     void attempt.session.observe(true).catch((error: unknown) => {
       console.warn(`Keiyaku mirror registration synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
     }).finally(async () => { await release(attempt); });
-  };
-  const update = (attempt: Attempt, message: SessionOutboundMessage): void => {
-    if (!attempt.active || !attempt.session || message.type !== "agent_update" || message.payload.kind !== "upsert") return;
-    const { agent } = message.payload;
-    if (agent.id !== attempt.agentId || agent.provider !== "keiyaku" || agent.status !== "idle" || agent.archivedAt) return;
-    attempt.idleObserved = true;
-    synchronize(attempt);
   };
 
   return {
@@ -69,7 +63,7 @@ export function createRegistrationHandoff() {
       attempt = {
         agentId, controller, timer: setTimeout(() => release(attempt), ATTEMPT_TIMEOUT_MS),
         unsubscribeContext: () => context.signal.removeEventListener("abort", abortFromContext),
-        idleObserved: false, syncing: false, active: true,
+        syncing: false, active: true,
       };
       attempts.set(agentId, attempt);
       if (context.signal.aborted) {
@@ -97,7 +91,6 @@ export function createRegistrationHandoff() {
       const attempt = attempts.get(agentId);
       if (!attempt?.active) return;
       attempt.session = session;
-      synchronize(attempt);
     },
     providerClosed(agentId: string | undefined, session: ObservedSession): Promise<void> {
       const attempt = agentId ? attempts.get(agentId) : undefined;

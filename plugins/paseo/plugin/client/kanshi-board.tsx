@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { fontWeights, withAlpha } from "@astrosheep/paseo-ui/theme";
@@ -267,7 +267,6 @@ function AkumaRowView({
   const turn = row.facts[0]?.startsWith("turn/") ? row.facts[0] : undefined;
   const rightFacts = turn ? row.facts.slice(1) : row.facts;
   const rightTone = isRunning ? p.muted : row.life === "hung" ? p.warning : p.vermilion;
-  const canOpenMirror = Boolean(row.mirrorAgentId && onOpenAgent);
 
   return (
     <View
@@ -322,7 +321,7 @@ function AkumaRowView({
               {rightFacts.join(" · ")}
             </Text>
           ) : null}
-          {canOpenMirror && row.mirrorAgentId && onOpenAgent ? (
+          {row.mirrorAgentId && onOpenAgent ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Open ${row.primary}`}
@@ -547,7 +546,53 @@ function moreFooter(shown: number, total?: number): string {
   return total !== undefined && total > shown ? `… ${total - shown} more` : "…";
 }
 
-export type KanshiBoardFilter = "all" | "contracts" | "akumas" | "debts";
+type SectionName = "contracts" | "akumas" | "debts";
+export type KanshiBoardFilter = "all" | SectionName;
+
+const sections = ["contracts", "akumas", "debts"] as const;
+const sectionLabels = { contracts: "CONTRACTS", akumas: "AKUMA", debts: "DEBTS" };
+
+function SectionFrame({ name, section, p, header, first, shown, footer, children }: {
+  name: SectionName;
+  section: KanshiBoardData[SectionName];
+  p: Palette;
+  header: boolean;
+  first: boolean;
+  shown: number;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const unavailable = section.status === "unavailable";
+  const more = "more" in section && section.more;
+  const count = name === "contracts" ? section.total || section.rows.length : section.total;
+  const countText = [
+    sectionCountLabel(section.rows.length, count, more, section.skipped),
+    "dispatchPartial" in section && section.dispatchPartial !== undefined ? "Dispatch partial" : undefined,
+  ].filter(Boolean).join(" · ");
+  return (
+    <View>
+      {header ? <SectionHeader label={sectionLabels[name]} countText={unavailable ? "unavailable" : countText || undefined}
+        tone={unavailable ? "danger" : "normal"} p={p} first={first} /> : null}
+      {section.diagnostic ? (
+        <Text selectable style={{ ...p.monoSmall, color: p.vermilion, paddingVertical: 4 }}>! {section.diagnostic}</Text>
+      ) : null}
+      {children}
+      {section.skipped !== undefined ? (
+        <Text style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 4 }}>
+          ! {section.skipped}{name === "contracts" ? (section.skipped === 1 ? " journal" : " journals") : ""} skipped
+        </Text>
+      ) : null}
+      {section.warnings.map((warning, index) => (
+        <Text key={index} selectable style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 3 }}>! {warning}</Text>
+      ))}
+      {footer ?? (more ? (
+        <Text style={{ ...p.monoSmall, color: p.faint, paddingTop: 4, paddingLeft: ROW_CONTENT_INSET }}>
+          {moreFooter(shown, section.total)}
+        </Text>
+      ) : null)}
+    </View>
+  );
+}
 
 export function KanshiBoardView({
   board,
@@ -568,27 +613,12 @@ export function KanshiBoardView({
   onShowAllDebts?: () => void;
   onOpenAgent?: ((agentId: string) => void) | undefined;
 }) {
-  const hasContracts =
-    board.contracts.status === "unavailable" ||
-    board.contracts.rows.length > 0 ||
-    board.contracts.warnings.length > 0 ||
-    board.contracts.skipped !== undefined;
-  const hasAkumas =
-    board.akumas.status === "unavailable" ||
-    board.akumas.rows.length > 0 ||
-    board.akumas.warnings.length > 0 ||
-    board.akumas.skipped !== undefined;
-  const hasDebts =
-    board.debts.status === "unavailable" ||
-    board.debts.rows.length > 0 ||
-    board.debts.warnings.length > 0 ||
-    board.debts.skipped !== undefined;
-
-  const showContracts = hasContracts && (filter === "all" || filter === "contracts");
-  const showAkumas = hasAkumas && (filter === "all" || filter === "akumas");
-  const showDebts = hasDebts && (filter === "all" || filter === "debts");
-
-  if (!showContracts && !showAkumas && !showDebts) {
+  const visible = sections.filter((name) => {
+    const section = board[name];
+    return (filter === "all" || filter === name) && (section.status === "unavailable" ||
+      section.rows.length > 0 || section.warnings.length > 0 || section.skipped !== undefined);
+  });
+  if (!visible.length) {
     return (
       <View style={{ paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: MARK_GAP }}>
         <StatusMark mark="○" p={p} />
@@ -597,218 +627,58 @@ export function KanshiBoardView({
     );
   }
 
-  let firstSection = true;
-  const takeFirst = () => {
-    const current = firstSection;
-    firstSection = false;
-    return current;
-  };
-
-  const contractCount = [
-    sectionCountLabel(board.contracts.rows.length, board.contracts.total || board.contracts.rows.length, false, board.contracts.skipped),
-    board.contracts.dispatchPartial !== undefined ? "Dispatch partial" : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  const runningAkumas = board.akumas.rows.filter((row) => row.life === "running");
-  const otherAkumas = board.akumas.rows.filter((row) => row.life !== "running");
-  const splitAkumaGroups = runningAkumas.length > 0 && otherAkumas.length > 0;
-
-  const visibleDebts =
-    filter === "all" && debtPreviewLimit !== undefined && board.debts.rows.length > debtPreviewLimit
-      ? board.debts.rows.slice(0, debtPreviewLimit)
-      : board.debts.rows;
-  const hiddenDebtsPreview = board.debts.rows.length > visibleDebts.length;
-  const totalDebts = board.debts.total ?? board.debts.rows.length;
+  const running = board.akumas.rows.filter((row) => row.life === "running");
+  const other = board.akumas.rows.filter((row) => row.life !== "running");
+  const renderAkumas = (rows: KanshiAkumaRowData[], prefix: string) => rows.map((row, index) => (
+    <AkumaRowView key={row.id || `${prefix}-${index}`} row={row} p={p} ruled={index > 0} compact={compact} onOpenAgent={onOpenAgent} />
+  ));
+  const debts = board.debts.rows;
+  const shown = filter === "all" && debtPreviewLimit !== undefined && debts.length > debtPreviewLimit
+    ? debts.slice(0, debtPreviewLimit) : debts;
+  const totalDebts = board.debts.total ?? debts.length;
+  const debtFooter = shown.length < debts.length && onShowAllDebts ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`View all ${totalDebts} debts`}
+      hitSlop={hitSlop}
+      onPress={onShowAllDebts}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        paddingTop: 6,
+        paddingLeft: ROW_CONTENT_INSET,
+        opacity: pressed ? 0.55 : 1,
+      })}
+    >
+      <Text style={{ ...p.monoSmall, color: p.muted }}>
+        View all {totalDebts} debts
+      </Text>
+      <Icon name="ChevronRight" size={11} color={p.faint} />
+    </Pressable>
+  ) : undefined;
 
   return (
     <View>
-      {showContracts ? (
-        <View>
-          {filter === "all" ? (
-            <SectionHeader
-              label="CONTRACTS"
-              countText={board.contracts.status === "unavailable" ? "unavailable" : contractCount || undefined}
-              tone={board.contracts.status === "unavailable" ? "danger" : "normal"}
-              p={p}
-              first={takeFirst()}
-            />
-          ) : null}
-          {board.contracts.diagnostic ? (
-            <Text selectable style={{ ...p.monoSmall, color: p.vermilion, paddingVertical: 4 }}>
-              ! {board.contracts.diagnostic}
-            </Text>
-          ) : null}
-          {board.contracts.rows.map((row, index) => (
-            <ContractRowView
-              key={row.id || `c-${index}`}
-              row={row}
-              p={p}
-              ruled={index > 0}
-              compact={compact}
-              clampTitles={clampTitles}
-            />
-          ))}
-          {board.contracts.skipped !== undefined ? (
-            <Text style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 4 }}>
-              ! {board.contracts.skipped} journal{board.contracts.skipped === 1 ? "" : "s"} skipped
-            </Text>
-          ) : null}
-          {board.contracts.warnings.map((w, i) => (
-            <Text key={i} selectable style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 3 }}>
-              ! {w}
-            </Text>
-          ))}
-        </View>
-      ) : null}
-
-      {showAkumas ? (
-        <View>
-          {filter === "all" ? (
-            <SectionHeader
-              label="AKUMA"
-              countText={
-                board.akumas.status === "unavailable"
-                  ? "unavailable"
-                  : sectionCountLabel(board.akumas.rows.length, board.akumas.total, board.akumas.more, board.akumas.skipped)
-              }
-              tone={board.akumas.status === "unavailable" ? "danger" : "normal"}
-              p={p}
-              first={takeFirst()}
-            />
-          ) : null}
-          {board.akumas.diagnostic ? (
-            <Text selectable style={{ ...p.monoSmall, color: p.vermilion, paddingVertical: 4 }}>
-              ! {board.akumas.diagnostic}
-            </Text>
-          ) : null}
-          {splitAkumaGroups ? (
+      {visible.map((name, index) => (
+        <SectionFrame key={name} name={name} section={board[name]} p={p} header={filter === "all"} first={index === 0}
+          shown={name === "debts" ? shown.length : board[name].rows.length} footer={name === "debts" ? debtFooter : undefined}>
+          {name === "contracts" ? board.contracts.rows.map((row, i) => (
+            <ContractRowView key={row.id || `c-${i}`} row={row} p={p} ruled={i > 0} compact={compact} clampTitles={clampTitles} />
+          )) : name === "debts" ? shown.map((row, i) => (
+            <DebtRowView key={row.id || `d-${i}`} row={row} p={p} ruled={i > 0} compact={compact} clampTitles={clampTitles} />
+          )) : running.length && other.length ? (
             <>
-              {runningAkumas.map((row, index) => (
-                <AkumaRowView
-                  key={row.id || `ar-${index}`}
-                  row={row}
-                  p={p}
-                  ruled={index > 0}
-                  compact={compact}
-                  onOpenAgent={onOpenAgent}
-                />
-              ))}
+              {renderAkumas(running, "ar")}
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 6, paddingBottom: 2 }}>
-                <Text style={{ ...p.monoSmall, color: p.faint, letterSpacing: 0.4 }}>
-                  attention · {otherAkumas.length}
-                </Text>
+                <Text style={{ ...p.monoSmall, color: p.faint, letterSpacing: 0.4 }}>attention · {other.length}</Text>
                 <View style={{ flex: 1, height: hairlineWidth, backgroundColor: p.divider }} />
               </View>
-              {otherAkumas.map((row, index) => (
-                <AkumaRowView
-                  key={row.id || `ao-${index}`}
-                  row={row}
-                  p={p}
-                  ruled={index > 0}
-                  compact={compact}
-                  onOpenAgent={onOpenAgent}
-                />
-              ))}
+              {renderAkumas(other, "ao")}
             </>
-          ) : (
-            board.akumas.rows.map((row, index) => (
-              <AkumaRowView
-                key={row.id || `a-${index}`}
-                row={row}
-                p={p}
-                ruled={index > 0}
-                compact={compact}
-                onOpenAgent={onOpenAgent}
-              />
-            ))
-          )}
-          {board.akumas.skipped !== undefined ? (
-            <Text style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 4 }}>
-              ! {board.akumas.skipped} skipped
-            </Text>
-          ) : null}
-          {board.akumas.warnings.map((w, i) => (
-            <Text key={i} selectable style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 3 }}>
-              ! {w}
-            </Text>
-          ))}
-          {board.akumas.more ? (
-            <Text style={{ ...p.monoSmall, color: p.faint, paddingTop: 4, paddingLeft: ROW_CONTENT_INSET }}>
-              {moreFooter(board.akumas.rows.length, board.akumas.total)}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      {showDebts ? (
-        <View>
-          {filter === "all" ? (
-            <SectionHeader
-              label="DEBTS"
-              countText={
-                board.debts.status === "unavailable"
-                  ? "unavailable"
-                  : sectionCountLabel(board.debts.rows.length, board.debts.total, board.debts.more, board.debts.skipped)
-              }
-              tone={board.debts.status === "unavailable" ? "danger" : "normal"}
-              p={p}
-              first={takeFirst()}
-            />
-          ) : null}
-          {board.debts.diagnostic ? (
-            <Text selectable style={{ ...p.monoSmall, color: p.vermilion, paddingVertical: 4 }}>
-              ! {board.debts.diagnostic}
-            </Text>
-          ) : null}
-          {visibleDebts.map((row, index) => (
-            <DebtRowView
-              key={row.id || `d-${index}`}
-              row={row}
-              p={p}
-              ruled={index > 0}
-              compact={compact}
-              clampTitles={clampTitles}
-            />
-          ))}
-          {board.debts.skipped !== undefined ? (
-            <Text style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 4 }}>
-              ! {board.debts.skipped} skipped
-            </Text>
-          ) : null}
-          {board.debts.warnings.map((w, i) => (
-            <Text key={i} selectable style={{ ...p.monoSmall, color: p.vermilion, paddingTop: 3 }}>
-              ! {w}
-            </Text>
-          ))}
-          {hiddenDebtsPreview && onShowAllDebts ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`View all ${totalDebts} debts`}
-              hitSlop={hitSlop}
-              onPress={onShowAllDebts}
-              style={({ pressed }) => ({
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-                paddingTop: 6,
-                paddingLeft: ROW_CONTENT_INSET,
-                opacity: pressed ? 0.55 : 1,
-              })}
-            >
-              <Text style={{ ...p.monoSmall, color: p.muted }}>
-                View all {totalDebts} debts
-              </Text>
-              <Icon name="ChevronRight" size={11} color={p.faint} />
-            </Pressable>
-          ) : board.debts.more ? (
-            <Text style={{ ...p.monoSmall, color: p.faint, paddingTop: 4, paddingLeft: ROW_CONTENT_INSET }}>
-              {moreFooter(visibleDebts.length, board.debts.total)}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
+          ) : renderAkumas(board.akumas.rows, "a")}
+        </SectionFrame>
+      ))}
     </View>
   );
 }

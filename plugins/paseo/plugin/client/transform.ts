@@ -10,16 +10,6 @@ export const keiyakuToolTimelineTransformer: PluginTimelineTransformerContributi
   query: { itemType: "tool_call" },
   transform({ item, phase }) {
     const data = buildKeiyakuToolCard(item, phase);
-    if (data === null) return undefined;
-    return {
-      items: [
-        {
-          type: "plugin",
-          kind: KEIYAKU_TOOL_KIND,
-          version: KEIYAKU_TOOL_VERSION,
-          data,
-        },
-      ],
-    };
+    return data ? { items: [{ type: "plugin", kind: KEIYAKU_TOOL_KIND, version: KEIYAKU_TOOL_VERSION, data }] } : undefined;
   },
 };

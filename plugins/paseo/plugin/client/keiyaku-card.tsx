@@ -188,53 +188,34 @@ export function KeiyakuToolCard({
     />
   ) : null;
 
-  const copyOnPrompt = canFloatCopyOnSection && (promptFirst || !hasBody);
-  const copyOnReceipt = canFloatCopyOnSection && !copyOnPrompt;
-
-  const renderBodySection = (ruled: boolean) =>
-    hasBody && data.body ? (
-      compactReceiptFooter ? (
-        <View style={ruled ? { paddingTop: 6, borderTopWidth: 0.5, borderTopColor: p.divider } : undefined}>
-          <Text selectable style={{ ...p.monoSmall, color: p.faint }}>
-            {data.body.trim()}
-          </Text>
-        </View>
-      ) : (
-        <View style={{ gap: 4, ...(ruled ? { paddingTop: 7, borderTopWidth: 0.5, borderTopColor: p.divider } : {}) }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <Text style={{ ...p.monoSmall, color: p.faint }}>{bodyLabel}</Text>
-            {copyOnReceipt ? copyIdButton : null}
-          </View>
-          <ScrollView
-            style={{ maxHeight: useMarkdown ? (layout.compact ? 320 : 420) : (layout.compact ? 240 : 320) }}
-            nestedScrollEnabled
-          >
-            {useMarkdown ? (
-              <MarkdownBlock text={data.body} tokens={mdTokens} type={type} />
-            ) : (
-              <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.body}</Text>
-            )}
-          </ScrollView>
-        </View>
-      )
-    ) : null;
-
-  const renderPromptSection = (ruled: boolean) =>
-    data.prompt ? (
-      <View style={{ gap: 4, ...(ruled ? { paddingTop: 7, borderTopWidth: 0.5, borderTopColor: p.divider } : {}) }}>
+  const sections = [
+    ...(hasBody && data.body ? [{ label: bodyLabel, value: data.body, markdown: useMarkdown,
+      height: useMarkdown ? (layout.compact ? 320 : 420) : (layout.compact ? 240 : 320),
+      copy: canFloatCopyOnSection && !promptFirst, footer: compactReceiptFooter }] : []),
+    ...(data.prompt ? [{ label: promptLabelForVerb(data.verb), value: data.prompt, markdown: promptUsesMarkdown,
+      height: layout.compact ? 260 : 340, copy: canFloatCopyOnSection && (promptFirst || !hasBody), footer: false }] : []),
+  ];
+  if (promptFirst) sections.reverse();
+  const renderSection = ({ label, value, markdown, height, copy, footer }: typeof sections[number], i: number) => {
+    const ruled = i > 0 || data.rows.length > 0;
+    if (footer) return (
+      <View key={label} style={ruled ? { paddingTop: 6, borderTopWidth: 0.5, borderTopColor: p.divider } : undefined}>
+        <Text selectable style={{ ...p.monoSmall, color: p.faint }}>{value.trim()}</Text>
+      </View>
+    );
+    return (
+      <View key={label} style={{ gap: 4, ...(ruled ? { paddingTop: 7, borderTopWidth: 0.5, borderTopColor: p.divider } : {}) }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text style={{ ...p.monoSmall, color: p.faint }}>{promptLabelForVerb(data.verb)}</Text>
-          {copyOnPrompt ? copyIdButton : null}
+          <Text style={{ ...p.monoSmall, color: p.faint }}>{label}</Text>
+          {copy ? copyIdButton : null}
         </View>
-        <ScrollView style={{ maxHeight: layout.compact ? 260 : 340 }} nestedScrollEnabled>
-          {promptUsesMarkdown ? (
-            <MarkdownBlock text={data.prompt} tokens={mdTokens} type={type} />
-          ) : (
-            <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{data.prompt}</Text>
-          )}
+        <ScrollView style={{ maxHeight: height }} nestedScrollEnabled>
+          {markdown ? <MarkdownBlock text={value} tokens={mdTokens} type={type} />
+            : <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{value}</Text>}
         </ScrollView>
       </View>
-    ) : null;
+    );
+  };
 
   const header = (
     <View style={{ gap: 1.5, paddingVertical: layout.compact ? 1.5 : 1 }}>
@@ -323,8 +304,7 @@ export function KeiyakuToolCard({
               ))}
             </View>
           ) : null}
-          {promptFirst ? renderPromptSection(data.rows.length > 0) : renderBodySection(data.rows.length > 0)}
-          {promptFirst ? renderBodySection(Boolean(data.prompt) || data.rows.length > 0) : renderPromptSection(hasBody || data.rows.length > 0)}
+          {sections.map(renderSection)}
         </View>
       </DisclosureRow>
     </View>

@@ -86,9 +86,12 @@ export function createDirectoryIndex(activation?: PaseoApi) {
     if (subscription) void release(subscription);
     generation.buffered.clear();
   }
+  const connected = (generation: Generation) => Boolean(generation.subscriptionId) &&
+    generation.subscription?.subscriptionId === generation.subscriptionId;
+
   function check(generation: Generation): void {
     generation.controller.signal.throwIfAborted();
-    if (!generation.subscriptionId || generation.subscription?.subscriptionId !== generation.subscriptionId) {
+    if (!connected(generation)) {
       retire(generation);
       throw new StaleDirectory("Paseo directory connection changed");
     }
@@ -229,6 +232,11 @@ export function createDirectoryIndex(activation?: PaseoApi) {
         watched.set(key, { revision: generation.revisions.get(key) ?? 0, count: members?.size ?? 0 });
         return membersOf(generation, key);
       }
+      function changed(message: string): never {
+        assertCurrent();
+        retire(generation);
+        throw new StaleDirectory(message);
+      }
       return {
         signal: generation.controller.signal,
         assertCurrent,
@@ -252,7 +260,14 @@ export function createDirectoryIndex(activation?: PaseoApi) {
           assertCurrent();
           return matching;
         },
-        changed(message?: string): never { assertCurrent(); retire(generation); throw new StaleDirectory(message ?? "Paseo exact agent identity changed"); },
+        async refresh(id: string, role: "parent" | "mirror"): Promise<PaseoAgent> {
+          const result = await raceAbort(signal, () => paseo.agents.ref(id).refresh());
+          assertCurrent();
+          if (!result) return changed(`${role} ${id} ${role === "parent" ? "does not exist" : "disappeared"}`);
+          if (result.agent.id !== id) return changed(`${role} ${id} changed identity`);
+          return result.agent;
+        },
+        changed,
         created(agent: PaseoAgent): void {
           signal.throwIfAborted();
           check(generation);
@@ -277,11 +292,11 @@ export function createDirectoryIndex(activation?: PaseoApi) {
     /** Local discovery only. Never bootstrap or reconnect on a board read. */
     async peekMirror(world: string, akuId: string): Promise<string | undefined> {
       const generation = current;
-      if (!generation?.complete || generation.subscription?.subscriptionId !== generation.subscriptionId) return undefined;
+      if (!generation?.complete || !connected(generation)) return undefined;
       const key = mirrorKey(akuId);
       const revision = generation.revisions.get(key);
       const matches = await matchingMirrors(membersOf(generation, key), world, akuId).catch(() => []);
-      if (!generation.complete || generation.subscription?.subscriptionId !== generation.subscriptionId ||
+      if (!generation.complete || !connected(generation) ||
         generation.revisions.get(key) !== revision || matches.length !== 1) return undefined;
       return matches[0]!.archivedAt ? undefined : matches[0]!.id;
     },

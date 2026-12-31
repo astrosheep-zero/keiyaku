@@ -21,13 +21,10 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
   const signal = AbortSignal.timeout(4000);
   let evidence: DirectoryEvidence;
   const seen = new Set<string>();
-  async function fresh(candidate: { id: string; archivedAt?: PaseoAgent["archivedAt"] }) {
-    const result = await raceAbort(signal, () => paseo.agents.ref(candidate.id).refresh());
-    evidence.assertCurrent();
-    if (!result) evidence.changed(`parent ${candidate.id} does not exist`);
-    if (result.agent.id !== candidate.id || result.agent.archivedAt !== candidate.archivedAt)
-      evidence.changed(`parent ${candidate.id} changed identity or archive state`);
-    return result.agent;
+  async function fresh(candidate: Pick<PaseoAgent, "id" | "archivedAt">, role: "parent" | "mirror") {
+    const agent = await evidence.refresh(candidate.id, role);
+    if (agent.archivedAt !== candidate.archivedAt) evidence.changed(`${role} ${agent.id} changed archive state`);
+    return agent;
   }
   async function ensure(target: Input): Promise<PaseoAgent | undefined> {
     evidence.assertCurrent();
@@ -40,7 +37,7 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
     const existing = await evidence.mirrors(world, target.akuId);
     if (existing.length > 1) return skip(`ambiguous mirror for ${target.akuId}`);
     if (existing.length === 1) {
-      const agent = await fresh(existing[0]!);
+      const agent = await fresh(existing[0]!, "mirror");
       if (!(await matchesCanonicalMirror(agent, world, target.akuId, true))) evidence.changed(`mirror ${agent.id} changed identity`);
       evidence.assertCurrent();
       return agent;
@@ -64,7 +61,7 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
       if (candidates.length > 1 || !candidate) return skip(candidates.length
         ? `ambiguous Akuma parent ${caller.akuId}: multiple mirrors`
         : `no mirror for Akuma parent ${caller.akuId}`);
-      const parent = await fresh(candidate);
+      const parent = await fresh(candidate, "parent");
       if (parent.archivedAt) return skip(`Akuma parent mirror ${parent.id} is archived`);
       if (!(await matchesCanonicalMirror(parent, parentWorld, caller.akuId))) evidence.changed(`Akuma parent mirror ${parent.id} changed identity`);
       return create(world, target.akuId, parent);
@@ -76,7 +73,7 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
     if (candidates.length > 1) return skip(`ambiguous ${caller.integration} session ${caller.id}: multiple parents`);
     const candidate = candidates[0];
     if (!candidate) return skip(`no parent for ${caller.integration} session ${caller.id}`);
-    const parent = await fresh(candidate);
+    const parent = await fresh(candidate, "parent");
     if (parent.archivedAt) return skip(`parent ${parent.id} is archived`);
     const native = persistedNativeIdentity(parent);
     if (native?.provider !== caller.integration || native.sessionId !== caller.id)

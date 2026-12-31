@@ -170,117 +170,58 @@ function invocation(raw: unknown) {
   return { notice: "input unavailable" };
 }
 
-function extractInputFields(verb: string, input: Record<string, unknown> | undefined) {
-  if (!input) return {};
-  let target: string | undefined;
-  if (verb === "spawn") {
-    const alias = shortAlias(asString(input.alias));
-    const name = asString(input.akumaName);
-    target = alias && name ? `${alias} (${name})` : (alias ?? name);
-  } else if (verb === "wait") {
-    const sels = asStrings(input.selectors);
-    target = sels.length === 0 ? undefined : sels.length <= 2 ? sels.join(", ") : `${sels[0]} +${sels.length - 1}`;
-  } else if (verb === "debt.add") {
-    target = asString(input.title);
-  } else if (verb === "bind") {
-    const forkOf = asString(input.forkOf);
-    target = forkOf ? `fork ${forkOf}` : heading(input.terms);
-  } else if (verb === "region") {
-    if (input.shared !== true) {
-      const paths = asStrings(input.paths);
-      target = paths.length > 2 ? `${paths[0]} +${paths.length - 1}`
-        : paths.join(", ") || (asString(input.selector) ?? asString(input.contract));
-    }
-  } else if (verb === "report") {
-    const line = firstLine(asString(input.text));
-    target = line ? clip(line, 72) : undefined;
-  } else {
-    target = asString(input.selector) ?? asString(input.debt) ?? asString(input.contract) ?? asString(input.akuma);
-  }
+const dispatchKinds = { spawn: "spawned", tell: "told", fork: "forked" } as const;
+const isDispatch = (verb: Verb): verb is keyof typeof dispatchKinds => Object.hasOwn(dispatchKinds, verb);
+const listPreview = (items: string[]) => items.length > 2 ? `${items[0]} +${items.length - 1}` : items.join(", ");
+const aliasAndName = (alias?: string, name?: string) => alias && name ? `${alias} (${name})` : alias ?? name;
+const authoredField: Partial<Record<Verb, string>> = { bind: "terms", report: "text", review: "summary", abandon: "note", deliver: "message" };
 
-  const subParts: string[] = [];
-  if (verb === "spawn") {
-    if (asString(input.contract)) subParts.push(asString(input.contract)!);
-    if (input.bare === true) subParts.push("bare");
-  } else if (verb === "tell") {
-    if (input.interrupt === true) subParts.push("interrupt");
-    if (asString(input.wait)) subParts.push(`wait ${asString(input.wait)}`);
-  } else if (verb === "fork") {
-    if (asString(input.at)) subParts.push(`at ${asString(input.at)}`);
-    if (asString(input.alias)) subParts.push(asString(input.alias)!);
-    if (input.bare === true) subParts.push("bare");
-  } else if (verb === "bind") {
-    if (input.target === null) subParts.push("→ targetless");
-    else if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
-    if (Array.isArray(input.gates)) {
-      const gates = asStrings(input.gates);
-      subParts.push(gates.length === 0 ? "gates: none" : `gates: ${gates.join(", ")}`);
-    }
-  } else if (verb === "amend") {
-    if (Array.isArray(input.edits) && input.edits.length > 0)
-      subParts.push(`${input.edits.length} edit${input.edits.length === 1 ? "" : "s"}`);
-    if (input.target === null) subParts.push("→ targetless");
-    else if (asString(input.target)) subParts.push(`→ ${shortRef(asString(input.target))}`);
-    if (Array.isArray(input.gates)) {
-      const gates = asStrings(input.gates);
-      subParts.push(gates.length === 0 ? "gates: none" : `gates: ${gates.join(", ")}`);
-    }
-    if (Array.isArray(input.after)) {
-      const after = asStrings(input.after);
-      subParts.push(after.length === 0 ? "after: none" : after.length <= 2 ? `after ${after.join(", ")}` : `after ${after[0]} +${after.length - 1}`);
-    }
-  } else if (verb === "history") {
-    const item = asString(input.item);
-    if (item && !/^[1-9][0-9]*$/u.test(item)) subParts.push(item);
-    if (input.full === true) subParts.push("full");
-  } else if (verb === "region") {
-    if (input.shared === true) subParts.push("shared");
-  } else if (verb === "verify") {
-    if (typeof input.index === "number") subParts.push(`check #${input.index}`);
-    if (input.includeDirty === true) subParts.push("include dirty");
-  } else if (verb === "deliver") {
-    if (input.includeDirty === true) subParts.push("include dirty");
-  } else if (verb === "wait") {
-    if (asString(input.completion)) subParts.push(asString(input.completion)!);
-    const dur = asString(input.duration) ?? asString(input.for);
-    if (dur) subParts.push(dur);
-  } else if (verb === "debt.update") {
-    if (asString(input.state)) subParts.push(asString(input.state)!);
-    if (typeof input.priority === "number") subParts.push(`P${input.priority}`);
-    if (Array.isArray(input.edits) && input.edits.length > 0)
-      subParts.push(`${input.edits.length} edit${input.edits.length === 1 ? "" : "s"}`);
-  } else if (verb === "ls") {
-    if (asString(input.lifecycle)) subParts.push(asString(input.lifecycle)!);
-    if (input.mine === true) subParts.push("mine");
-  }
-
-  const editsPreview = (verb === "amend" || verb === "debt.update") && Array.isArray(input.edits)
-    ? input.edits
-        .map((entry) => {
-          const item = asRecord(entry);
-          return typeof item?.old === "string" && typeof item?.new === "string"
-            ? `- ${item.old}\n+ ${item.new}`
-            : undefined;
-        })
-        .filter((line): line is string => line !== undefined)
-        .join("\n\n") || undefined
-    : undefined;
-  const prompt =
-    verb === "spawn" || verb === "tell" || verb === "fork"
-      ? asString(input.prompt)
-      : verb === "amend" || verb === "debt.update"
-        ? editsPreview
-        : verb === "report"
-        ? asString(input.text)
-        : verb === "review"
-          ? asString(input.summary)
-          : verb === "abandon"
-            ? asString(input.note)
-            : verb === "deliver"
-              ? asString(input.message)
-              : undefined;
-
-  return { target, subtitle: subParts.join(" · ") || undefined, prompt: verb === "bind" ? asString(input.terms) : prompt };
+function extractInputFields(verb: Verb, input: Record<string, unknown> = {}) {
+  const read = (key: string) => asString(input[key]);
+  const flag = (key: string, label: string) => input[key] === true ? label : undefined;
+  const qualify = (key: string, prefix: string) => {
+    const value = read(key);
+    return value ? prefix + value : undefined;
+  };
+  const selector = read("selector") ?? read("debt") ?? read("contract") ?? read("akuma");
+  const edits = (verb === "amend" || verb === "debt.update") && Array.isArray(input.edits) ? input.edits : [];
+  const editCount = edits.length ? `${edits.length} edit${edits.length === 1 ? "" : "s"}` : undefined;
+  const branch = shortRef(read("target"));
+  const placement = input.target === null ? "→ targetless" : branch === undefined ? undefined : `→ ${branch}`;
+  const gateNames = Array.isArray(input.gates) ? asStrings(input.gates) : undefined;
+  const gates = gateNames && `gates: ${gateNames.length ? gateNames.join(", ") : "none"}`;
+  const after = Array.isArray(input.after) ? asStrings(input.after) : undefined;
+  const afterLabel = after && (after.length ? `after ${listPreview(after)}` : "after: none");
+  const priority = typeof input.priority === "number" ? `P${input.priority}` : undefined;
+  const selectors = asStrings(input.selectors);
+  const target = verb === "spawn" ? aliasAndName(shortAlias(read("alias")), read("akumaName"))
+    : verb === "wait" ? (selectors.length ? listPreview(selectors) : undefined)
+    : verb === "debt.add" ? read("title")
+    : verb === "bind" ? qualify("forkOf", "fork ") ?? heading(input.terms)
+    : verb === "region" ? (input.shared === true ? undefined : listPreview(asStrings(input.paths)) || (read("selector") ?? read("contract")))
+    : verb === "report" ? firstLine(read("text")) : selector;
+  const item = read("item");
+  const qualifiers: Partial<Record<Verb, (string | undefined)[]>> = {
+    spawn: [read("contract"), flag("bare", "bare")],
+    tell: [flag("interrupt", "interrupt"), qualify("wait", "wait ")],
+    fork: [qualify("at", "at "), read("alias"), flag("bare", "bare")],
+    bind: [placement, gates],
+    amend: [editCount, placement, gates, afterLabel],
+    history: [item && !/^[1-9][0-9]*$/u.test(item) ? item : undefined, flag("full", "full")],
+    region: [flag("shared", "shared")],
+    verify: [typeof input.index === "number" ? `check #${input.index}` : undefined, flag("includeDirty", "include dirty")],
+    deliver: [flag("includeDirty", "include dirty")],
+    wait: [read("completion"), read("duration") ?? read("for")],
+    "debt.update": [read("state"), priority, editCount],
+    ls: [read("lifecycle"), flag("mine", "mine")],
+  };
+  const field = isDispatch(verb) ? "prompt" : authoredField[verb];
+  const prompt = field ? read(field)
+    : edits.flatMap((value) => {
+      const edit = asRecord(value);
+      return typeof edit?.old === "string" && typeof edit?.new === "string" ? [`- ${edit.old}\n+ ${edit.new}`] : [];
+    }).join("\n\n") || undefined;
+  return { target: verb === "report" && target ? clip(target, 72) : target, subtitle: facts(...qualifiers[verb] ?? []), prompt };
 }
 
 interface StructuredFields {
@@ -443,45 +384,35 @@ function extractStructuredFields(
     return { target: heading(input?.terms) ?? id, copyId: id, subtitle, summary: subtitle, badges, rows };
   }
 
-  if (verb === "spawn") {
-    const id = asString(s.akumaId);
-    const alias = shortAlias(asString(s.alias) ?? asString(input?.alias));
-    const name = asString(input?.akumaName);
-    if (asString(s.turn)) badges.push({ label: asString(s.turn)!, tone: "muted" });
-    if (s.kind === "spawned" && id) badges.push({ label: "spawned", tone: "success" });
-    if (s.undelivered === true) badges.push({ label: "undelivered", tone: "warning" });
-    const target = alias && name ? `${alias} (${name})` : (alias ?? id);
+  if (isDispatch(verb)) {
+    const tell = verb === "tell";
+    const id = asString(verb === "fork" ? s.childAkumaId : s.akumaId);
+    const selector = asString(input?.selector);
+    const alias = tell ? (selector?.startsWith("@") ? selector : undefined)
+      : shortAlias(asString(s.alias) ?? asString(input?.alias));
+    const turn = asString(s.turn);
+    const kind = dispatchKinds[verb];
+    const accepted = s.kind === kind && id ? { label: kind, tone: "success" } as const : undefined;
+    if (tell && accepted) badges.push(accepted);
+    if (turn) badges.push({ label: turn, tone: "muted" });
+    if (!tell && accepted) badges.push(accepted);
+    if (verb !== "fork" && s.undelivered === true) badges.push({ label: "undelivered", tone: "warning" });
+    if (tell) {
+      const outcomeState = asString(asRecord(s.outcome)?.state);
+      if (outcomeState) badges.push({ label: outcomeState, tone: toneOf(stateTones, outcomeState) });
+      const observation = asString(s.observation);
+      if (observation) badges.push({ label: observation, tone: "warning" });
+      const summary = observation ?? (s.undelivered === true ? "input undelivered" : undefined);
+      return { target: alias ?? id, copyId: id, subtitle: alias ? id : undefined, summary, badges, rows };
+    }
+    if (verb === "fork") {
+      const parent = asString(s.parentAkumaId);
+      return { target: alias ?? id, copyId: id, subtitle: facts(alias ? id : undefined, parent ? `from ${parent}` : undefined), badges, rows };
+    }
     const contract = asString(s.contract) ?? asString(input?.contract);
     const cwd = contract ? undefined : shortPath(asString(s.cwd) ?? asString(input?.cwd));
     const subtitle = facts(id, contract, cwd);
-    return { target, copyId: id, subtitle, summary: subtitle, badges, rows };
-  }
-
-  if (verb === "tell") {
-    const id = asString(s.akumaId);
-    const selector = asString(input?.selector);
-    const alias = selector?.startsWith("@") ? selector : undefined;
-    const turn = asString(s.turn);
-    if (s.kind === "told" && id) badges.push({ label: "told", tone: "success" });
-    if (turn) badges.push({ label: turn, tone: "muted" });
-    if (s.undelivered === true) badges.push({ label: "undelivered", tone: "warning" });
-    const outcome = asRecord(s.outcome);
-    const outcomeState = asString(outcome?.state);
-    if (outcomeState) badges.push({ label: outcomeState, tone: toneOf(stateTones, outcomeState) });
-    const observation = asString(s.observation);
-    if (observation) badges.push({ label: observation, tone: "warning" });
-    const summary = observation ?? (s.undelivered === true ? "input undelivered" : undefined);
-    return { target: alias ?? id, copyId: id, subtitle: alias ? id : undefined, summary, badges, rows };
-  }
-
-  if (verb === "fork") {
-    const child = asString(s.childAkumaId);
-    const parent = asString(s.parentAkumaId);
-    const alias = shortAlias(asString(s.alias) ?? asString(input?.alias));
-    if (asString(s.turn)) badges.push({ label: asString(s.turn)!, tone: "muted" });
-    if (s.kind === "forked" && child) badges.push({ label: "forked", tone: "success" });
-    const subtitle = facts(alias ? child : undefined, parent ? `from ${parent}` : undefined);
-    return { target: alias ?? child, copyId: child, subtitle, badges, rows };
+    return { target: aliasAndName(alias, alias ? asString(input?.akumaName) : undefined) ?? id, copyId: id, subtitle, summary: subtitle, badges, rows };
   }
 
   if (verb === "debt.add") {
@@ -548,16 +479,12 @@ function shellInvocation(command: unknown) {
   else if (verb === "report") input.text = text ?? first;
   else if (verb === "wait") input.selectors = [first, ...tail];
   else input.selector = first;
-  if (verb === "spawn" || verb === "tell" || verb === "fork") input.prompt = text ?? tail[0];
+  if (isDispatch(verb)) input.prompt = text ?? tail[0];
   if (verb === "review") input.summary = text;
   return { verb, input, json, command };
 }
 
-/** Deterministically project a Paseo `tool_call` timeline item from `details` + `structuredContent`, else plain text. */
-export function buildKeiyakuToolCard(
-  item: TimelineToolCallLike,
-  phase: "streaming" | "complete",
-): KeiyakuToolCardData | null {
+function normalizeCapture(item: TimelineToolCallLike) {
   const { detail: call } = item;
   const shell = call.type === "shell" ? shellInvocation(call.command) : undefined;
   if (shell === null) return null;
@@ -571,14 +498,26 @@ export function buildKeiyakuToolCard(
   const input = shell?.input ?? (dispatched ? asRecord(params?.Arguments) : params);
   const output = shell || call.type === "unknown" ? call.output : undefined;
   const envelope = extractToolEnvelope(output, item.error);
-  const details = extractDetails(envelope.details);
-  const rawText = envelope.text ?? asString(asRecord(output)?.message);
   const direct = asRecord(output);
-  const result = shell && !shell.json ? undefined : envelope.structured ?? (typeof direct?.kind === "string" ? direct : undefined);
+  return { verb, input, notice, shell, envelope,
+    rawText: envelope.text ?? asString(direct?.message),
+    result: shell && !shell.json ? undefined : envelope.structured ?? (typeof direct?.kind === "string" ? direct : undefined) };
+}
+
+/** Deterministically project a Paseo `tool_call` timeline item from `details` + `structuredContent`, else plain text. */
+export function buildKeiyakuToolCard(
+  item: TimelineToolCallLike,
+  phase: "streaming" | "complete",
+): KeiyakuToolCardData | null {
+  const capture = normalizeCapture(item);
+  if (!capture) return null;
+  const { verb, input, notice, shell, envelope, rawText, result } = capture;
+  const details = extractDetails(envelope.details);
   const structured = extractStructuredFields(verb, result, input);
   const inputFields = extractInputFields(verb, input);
-  const failedDispatch = (verb === "spawn" || verb === "fork" || verb === "tell") && result?.kind === "failed";
-  const shellFailed = shell && typeof call.exitCode === "number" && call.exitCode !== 0;
+  const failedDispatch = isDispatch(verb) && result?.kind === "failed";
+  const exitCode = item.detail.exitCode;
+  const shellFailed = shell && typeof exitCode === "number" && exitCode !== 0;
   const status = item.status === "completed" && (envelope.isError || failedDispatch || shellFailed) ? "failed" : item.status;
   const errorDisposition = asString(asRecord(asRecord(item.error)?.details)?.disposition) ?? details.disposition;
   const errorText = envelope.errorText ?? (failedDispatch ? asStrings(result?.errors)[0] : undefined) ??
@@ -611,9 +550,8 @@ export function buildKeiyakuToolCard(
     ?? (result ? JSON.stringify(result, null, 2) : undefined);
   const bodyKind: KeiyakuBodyKind = (!shell && dispatchAnswer) || (verb === "history" && input?.item === "answer") ? "answer"
     : verb === "show" ? "document" : verb === "wait" ? "output" : "receipt";
-  const isDispatch = verb === "tell" || verb === "spawn" || verb === "fork";
   const preview = !READ_ONLY_VERBS.has(verb) && status === "completed"
-    ? (isDispatch ? prompt : undefined) ?? (shell || result ? undefined : firstLine(rawText)) : undefined;
+    ? (isDispatch(verb) ? prompt : undefined) ?? (shell || result ? undefined : firstLine(rawText)) : undefined;
   const summary = warning ?? structured.summary ?? dispatchAnswer ?? details.summary
     ?? (preview ? clip(singleLine(preview), 160) : undefined) ?? subtitle
     ?? (shell && status === "running" && !target ? extractCommandHeadline(shell.command) : undefined);

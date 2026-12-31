@@ -74,6 +74,40 @@ function imagePreview(row: ToolRow, cwd?: string): string | undefined {
   return `\n\n![${alt}](${destination})\n\n`;
 }
 
+type Json = z.output<ReturnType<typeof z.json>>;
+function toolDetail(row: ToolRow, callJson: Json, resultJson: Json | undefined): ToolDetail {
+  const result = row.result;
+  // The result's own output is the observed text; its diagnostic message is
+  // only the stand-in an older producer wrote instead, so an honestly empty
+  // output is never replaced by its diagnostic.
+  const output = result?.output ?? result?.message;
+  return (row.call.kind === "run"
+    ? { type: "shell", command: row.call.command,
+      ...(output === undefined ? {} : { output }),
+      ...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }) }
+    : row.call.kind === "read"
+      ? { type: "read", filePath: row.call.path,
+        ...(row.call.offset === undefined ? {} : { offset: row.call.offset }),
+        ...(row.call.limit === undefined ? {} : { limit: row.call.limit }),
+        ...(output === undefined ? {} : { content: output }) }
+      : row.call.kind === "search"
+        ? { type: "search", query: row.call.query,
+          ...(row.call.scope === undefined ? {} : { toolName: searchToolNames[row.call.scope] }),
+          ...(output === undefined ? {} : { content: output }),
+          ...(row.truncated === undefined ? {} : { truncated: row.truncated }) }
+        : row.call.kind === "fileChange" ? fileChangeDetail(row.call.changes, row.phase) : undefined)
+    ?? { type: "unknown", input: callJson, output: resultJson ?? null };
+}
+
+function orderedFrame(history: History, high = 0) {
+  const rows = [...history.rows].sort((a, b) => a.sequence - b.sequence)
+    .map((row) => ({ row, signature: JSON.stringify(row) }));
+  return { rows, coverage: {
+    high: Math.max(high, history.highest ?? 0),
+    signatures: new Map(rows.map(({ row, signature }) => [row.sequence, signature])),
+  } };
+}
+
 function ended(history: History, sequence: number): boolean {
   return history.rows.some((row) => row.kind === "outcome" && row.turnSequence === sequence) ||
     history.lostTurns?.some((lost) => lost.turnSequence === sequence) === true;
@@ -89,15 +123,13 @@ function latestTurn(history: History, hint = 0): number {
 }
 
 export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
-  let covered: { high: number; signatures: Map<number, string> } | undefined;
+  let covered: ReturnType<typeof orderedFrame>["coverage"] | undefined;
   let turn: Turn | undefined;
   const openTurns = new Map<number, Turn>();
   let unhealthy = false;
   let coverageNotice = "";
   let submissions = 0;
-  let deferred: History | undefined;
-  let deferredReannounce = false;
-  let deferredActiveTurnSequence: number | undefined;
+  let deferred: { history: History; reannounce: boolean; active?: number | undefined } | undefined;
   const displayedTells = new Map<string, number | undefined>();
   const trailingSaid = new Map<number, Readonly<{ row: SaidRow; seeded: boolean }>>();
   function trackSaid(row: Row, seeded = false) {
@@ -156,11 +188,10 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
   const mirror = {
     setCwd(path: string) { cwd = path; },
     seed(history: History, activeTurnSequence?: number) {
-      const rows = [...history.rows].sort((a, b) => a.sequence - b.sequence);
-      covered = { high: history.highest ?? 0,
-        signatures: new Map(rows.map((row) => [row.sequence, JSON.stringify(row)])) };
+      const { rows, coverage } = orderedFrame(history);
+      covered = coverage;
       trailingSaid.clear();
-      for (const row of rows) {
+      for (const { row } of rows) {
         trackSaid(row, true);
         if (row.kind === "tell") displayedTells.set(row.tellId, row.sequence);
         else if (row.kind === "adapter-diagnostic") observationWarning(row);
@@ -173,23 +204,19 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
       return (publish = true) => {
         submissions--;
         if (submissions === 0) {
-          const rows = deferred;
-          const reannounce = deferredReannounce;
-          const active = deferredActiveTurnSequence;
+          const frame = deferred;
           deferred = undefined;
-          deferredReannounce = false;
-          deferredActiveTurnSequence = undefined;
-          if (rows && publish) mirror.publish(rows, reannounce, active);
+          if (frame && publish) mirror.publish(frame.history, frame.reannounce, frame.active);
         }
       };
     },
     currentTurnId: () => turn && !turn.closed ? turnId(turn.sequence) : undefined,
     refreshedTurnId(tellId: string) {
-      const rows = deferred?.rows;
+      const rows = deferred?.history.rows;
       const tell = rows?.find((row) => row.kind === "tell" && row.tellId === tellId);
       const delivered = tell?.kind === "tell" ? tell.deliveries.at(-1)?.turnSequence : undefined;
       if (delivered === undefined || !rows?.some((row) => row.kind === "turn" && row.sequence === delivered)) return undefined;
-      if (deferred && ended(deferred, delivered)) return undefined;
+      if (deferred && ended(deferred.history, delivered)) return undefined;
       if (turn?.sequence === delivered && turn.closed) return undefined;
       return turnId(delivered);
     },
@@ -203,13 +230,12 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
       if (!turn || turn.closed) return undefined;
       const observed = turn;
       return { cancel(reason: string) {
-        if (deferred && ended(deferred, observed.sequence)) return;
+        if (deferred && ended(deferred.history, observed.sequence)) return;
         finish(observed, "canceled", reason);
       } };
     },
     unreadable() {
-      deferredReannounce = false;
-      deferredActiveTurnSequence = undefined;
+      if (deferred) deferred = { history: deferred.history, reannounce: false };
       if (!unhealthy) item({ type: "notification", level: "warning",
         id: `keiyaku:unreadable/${covered ? Math.min(...covered.signatures.keys()) : 0}`,
         message: "Keiyaku read surface unavailable; retaining the previous mirror." });
@@ -218,19 +244,18 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
     publish(input: History, reannounce = false, activeTurnSequence?: number) {
       // Hold racing reads until native Tell identity can replace the optimistic item.
       if (submissions > 0) {
-        deferred = input;
-        deferredReannounce ||= reannounce;
-        if (activeTurnSequence !== undefined) deferredActiveTurnSequence = activeTurnSequence;
+        deferred = { history: input, reannounce: reannounce || deferred?.reannounce === true,
+          active: activeTurnSequence ?? deferred?.active };
         return;
       }
-      const rows = [...input.rows].sort((a, b) => a.sequence - b.sequence);
+      const { rows, coverage } = orderedFrame(input, covered?.high);
       const previous = turn;
       const latest = latestTurn(input, activeTurnSequence);
       const latestEnded = ended(input, latest);
       // When the newest start is outside the window, its own activity can
       // identify an open Turn. Do not fabricate starts for settled history.
-      const latestStartMissing = !rows.some((row) => row.kind === "turn" && row.sequence === latest);
-      const lowest = rows[0]?.sequence;
+      const latestStartMissing = !input.rows.some((row) => row.kind === "turn" && row.sequence === latest);
+      const lowest = rows[0]?.row.sequence;
       // Public history metadata, not projected sequence holes, owns coverage.
       // Neither missing retention nor a bounded read is an execution outcome.
       const uncoveredEarlier = input.hasEarlier && (!covered || lowest === undefined || lowest > covered.high);
@@ -245,48 +270,26 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
       coverageNotice = noticeKey;
       if (covered && (input.hasEarlier || input.historyLost) &&
         (lowest === undefined || lowest > covered.high + 1)) trailingSaid.clear();
-      for (const row of rows) {
+      for (const { row, signature } of rows) {
         if (latestStartMissing && !latestEnded && rowTurn(row) === latest) advance(input, latest);
-        if (covered?.signatures.get(row.sequence) === JSON.stringify(row)) continue;
+        if (covered?.signatures.get(row.sequence) === signature) continue;
         const said = trackSaid(row);
         if (row.kind === "tell") {
           userMessage(row);
-        } else if (row.kind === "call") {
-          item({ type: "user_message", id: `keiyaku:call/${row.sequence}`, text: row.text }, row.at);
         } else if (row.kind === "turn") {
           // Publish retained starts even when their outcomes arrive in this read.
           // Older starts must not reopen a sealed or superseded Turn.
           advance(input, row.sequence);
         } else if (row.kind === "tool") {
           const toolIdentity = `${row.turnSequence}/${row.toolId}`;
-          const result = row.result;
-          // The result's own output is the observed text; its diagnostic message is
-          // only the stand-in an older producer wrote instead, so an honestly empty
-          // output is never replaced by its diagnostic.
-          const output = result === undefined ? undefined : result.output === undefined ? result.message : result.output;
-          const detail: ToolDetail = (row.call.kind === "run"
-            ? { type: "shell", command: row.call.command,
-              ...(output === undefined ? {} : { output }),
-              ...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }) }
-            : row.call.kind === "read"
-              ? { type: "read", filePath: row.call.path,
-                ...(row.call.offset === undefined ? {} : { offset: row.call.offset }),
-                ...(row.call.limit === undefined ? {} : { limit: row.call.limit }),
-                ...(output === undefined ? {} : { content: output }) }
-              : row.call.kind === "search"
-                ? { type: "search", query: row.call.query,
-                  ...(row.call.scope === undefined ? {} : { toolName: searchToolNames[row.call.scope] }),
-                  ...(output === undefined ? {} : { content: output }),
-                  ...(row.truncated === undefined ? {} : { truncated: row.truncated }) }
-                : row.call.kind === "fileChange" ? fileChangeDetail(row.call.changes, row.phase) : undefined)
-            ?? { type: "unknown", input: z.json().parse(row.call), output: result === undefined ? null : z.json().parse(result) };
+          const call = z.json().parse(row.call);
+          const result = row.result && z.json().parse(row.result);
+          const failed = row.result?.status === "error";
           item({ type: "tool_call", id: `keiyaku:tool/${toolIdentity}`, callId: `tool/${toolIdentity}`, name: row.name,
-            detail, metadata: { turnSequence: row.turnSequence, sequence: row.sequence,
-              ...(row.truncated === undefined ? {} : { truncated: row.truncated }),
-              call: z.json().parse(row.call), phase: row.phase,
-              ...(result === undefined ? {} : { result: z.json().parse(result) }) },
-            ...(result?.status === "error"
-              ? { status: "failed", error: z.json().parse(result) }
+            detail: toolDetail(row, call, result), metadata: { turnSequence: row.turnSequence, sequence: row.sequence,
+              ...(row.truncated === undefined ? {} : { truncated: row.truncated }), call, phase: row.phase,
+              ...(result === undefined ? {} : { result }) },
+            ...(failed ? { status: "failed", error: result ?? null }
               : { status: row.phase === "started" ? "running" : "completed", error: null }) }, row.at);
           const preview = imagePreview(row, cwd);
           if (preview !== undefined)
@@ -330,8 +333,7 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
       }
       advance(input, latest, latestEnded);
       failLost(input);
-      covered = { high: Math.max(covered?.high ?? 0, input.highest ?? 0),
-        signatures: new Map(rows.map((row) => [row.sequence, JSON.stringify(row)])) };
+      covered = coverage;
       if (lowest !== undefined) for (const [id, sequence] of displayedTells) {
         if (sequence !== undefined && sequence < lowest) displayedTells.delete(id);
       }

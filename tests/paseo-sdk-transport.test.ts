@@ -15,7 +15,7 @@ import { soulFixture } from "./support/akuma-fixtures.js";
 import { accepted, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
-import { createCountsHub, readKanshiCounts } from "../plugins/paseo/plugin/server/kanshi.js";
+import { createCountsHub, readKanshiBoard, readKanshiCounts } from "../plugins/paseo/plugin/server/kanshi.js";
 import { kanshiBoardOutputSchema, type CountsEvent, type KanshiBoardData } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import { historySchema, tellSchema, type History } from "../plugins/paseo/plugin/server/keiyaku.js";
 import { Keis, Repo, type AkumaTellResult } from "../src/index.js";
@@ -203,6 +203,7 @@ export class Akuma {
   }
 }
 export const Akumas = { of: (_world) => ({ akuma: (aku) => new Akuma(aku) }) };
+export const Attribution = { of: () => ({ origin: () => null }) };
 export const Repo = { async at() {
   if ((await control()).failure === "repo") throw new Error("repo failed");
   throw Object.assign(new Error("no repository"), { code: "no-git-world" });
@@ -217,7 +218,10 @@ export const World = {
     return true;
   },
 };
-export const Kanshi = { of: () => ({ counts: async () => ({ contracts: 0, akuma: 3, debts: 0 }) }) };
+export const Kanshi = { of: () => ({
+  counts: async () => ({ contracts: 0, akuma: 3, debts: 0 }),
+  board: async () => (await control()).board,
+}) };
 `;
 
 async function fakeTransport(t: TestContext, options: Readonly<{ timeoutMs?: number }> = {}) {
@@ -277,6 +281,23 @@ test("Kanshi keeps missing workspaces subscribed and reports discovery failures 
   }
   await set({});
   assert.deepEqual(await next(), { present: true, contracts: 0, runningAkumas: 3, debts: 0 });
+  await t.test("board links preserve owner life outside the roster and do not infer missing life", async () => {
+    const linked = "aku/test/12345678", unknown = "aku/test/11111111";
+    await set({ board: {
+      kind: "world", observedAt: at,
+      contracts: { counts: { delivered: 0, undelivered: 2 }, rows: [
+        { id: "kei/linked", akumas: [{ id: linked, life: "running" }] },
+        { id: "kei/unknown", akumas: [{ id: unknown }] },
+      ] },
+      akumas: { rows: [{ id: unknown, life: "running" }], more: true, total: 2 },
+      debts: { kind: "absent" },
+    } });
+    const board = kanshiBoardOutputSchema.parse(await readKanshiBoard(cwd));
+    assert.deepEqual(board.contracts.rows.map(({ mark, akumas }) => ({ mark, akumas })), [
+      { mark: "\u25cf", akumas: [{ label: linked, life: "running" }] },
+      { mark: "?", akumas: [{ label: unknown }] },
+    ]);
+  });
 });
 
 test("count subscriptions keep lexical parents distinct from physical symlink parents", async t => {
@@ -386,7 +407,7 @@ test("PATH discovery retries failed loads, names incompatible versions, and cach
   assert.deepEqual(await transport.status("/world", "aku/test/1", signal), {}, "a successful load is retained for this plugin");
 });
 
-test("caller lookup reads installed Attribution and falls back only on older SDKs", async (t) => {
+test("caller lookup reads installed Attribution and refuses an SDK without it", async (t) => {
   const entry = join(temporaryDirectory(t, "paseo-sdk-origin-"), "sdk.mjs");
   await writeFile(entry, `
     export class Akuma { stream() {} }
@@ -404,10 +425,16 @@ test("caller lookup reads installed Attribution and falls back only on older SDK
   assert.equal(await modern.caller(world, "missing", t.signal), undefined);
   await assert.rejects(modern.caller(world, "unreadable", t.signal), /origin read failed/u);
 
-  const { transport: legacy, set } = await fakeTransport(t);
-  const caller = { kind: "external", integration: "pi", id: "parent-session" };
-  await set({ status: { birth: { caller } } });
-  assert.deepEqual(await legacy.caller(world, akuId, t.signal), caller);
+  const unsupported = join(temporaryDirectory(t, "paseo-sdk-no-attribution-"), "sdk.mjs");
+  await writeFile(unsupported, `
+    export class Akuma { stream() {} }
+    export const Akumas = { of() { return { akuma: () => ({ status: () => ({
+      birth: { caller: { kind: "external", integration: "pi", id: "parent-session" } },
+    }) }) }; } };
+  `);
+  const legacy = createSdkTransport({ entry: unsupported });
+  t.after(() => legacy.close());
+  await assert.rejects(legacy.caller(world, akuId, t.signal), /does not expose Attribution\.of/u);
 });
 
 test("a bounded stream opening never submits a subscription after cancellation", async (t) => {
@@ -439,7 +466,7 @@ test("SDK isolates bad records within trusted windows and continues to a real ou
   const { transport, set } = await fakeTransport(t);
   const raw = { ...frame(1), rows: [
     { kind: "turn", sequence: 1, bodySequence: 1, at },
-    { kind: "future_" + "x".repeat(200), sequence: 2, at, secret: "never expose" },
+    { kind: "call", sequence: 2, turnSequence: 1, at, text: "never expose" },
     { kind: "outcome", sequence: 3, at, turnSequence: 1, outcome: { kind: "answered", answer: 42, secret: "never expose" } },
   ], highest: 3 };
   await set({ streamHistory: raw });

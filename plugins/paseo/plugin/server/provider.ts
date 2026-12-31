@@ -1,6 +1,5 @@
 import { realpath } from "node:fs/promises";
 import { negotiateProviderCapabilities, type ProviderConnection, type ProviderEvent, type ProviderPrompt, type ProviderRegistration } from "@getpaseo/plugin/server/provider";
-import type { History } from "./keiyaku.js";
 import type { AkumaTransport } from "./transport.js";
 import { messageText, tellPresentation } from "./message.js";
 import { createMirror } from "./mirror.js";
@@ -15,6 +14,12 @@ type RegistrationHandoff = Readonly<{
 export function createProvider(transport: AkumaTransport, handoff?: RegistrationHandoff,
   isReopening?: (agentId: string | undefined, world: string, akuId: string) => boolean) {
   const sessions = new Set<{ agentId: string | undefined; world: string; akuId: string; observe(reannounce?: boolean): Promise<void>; stop(): Promise<void> }>();
+  const matches = (session: { world: string; akuId: string }, { world, akuId }: { world: string; akuId: string }) =>
+    session.world === world && session.akuId === akuId;
+  async function select(input: { world: string; akuId: string }) {
+    const target = { ...input, world: await realpath(input.world) };
+    return [...sessions].filter((session) => matches(session, target));
+  }
   const provider: ProviderRegistration = {
     id: "keiyaku", label: "Keiyaku", description: "Akuma runtime mirror",
     async connect(request): Promise<ProviderConnection> {
@@ -51,69 +56,30 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             let observed: Readonly<{ cancel(): void; pulling: Promise<void> }> | undefined;
             const submissions = new Set<Promise<void>>();
             let stopping: Promise<StopAttempt> | undefined;
-            // Release the live subscription. Its pending frame settles as
-            // released and is never published into the next observation.
-            const releaseObservation = (): void => {
-              const current = observed;
-              observed = undefined;
-              current?.cancel();
-            };
-            /**
-             * Observe the current window once, then keep pulling its changes.
-             * A slow pull only bounds the next frame: no producer queue exists
-             * here and no timer retries a failure. A failed or ended
-             * subscription keeps the previous display and waits for the next
-             * explicit refresh, which opens a fresh observation.
-             */
-            async function observeWindow(announce: boolean): Promise<void> {
-              releaseObservation();
-              if (cancellation.signal.aborted) return;
+            function observeWindow(announce: boolean): Promise<void> {
+              observed?.cancel();
               const controller = new AbortController();
-              const relay = () => controller.abort(cancellation.signal.reason);
-              cancellation.signal.addEventListener("abort", relay, { once: true });
-              const iterator = transport.stream(world, target.akuId, controller.signal)[Symbol.asyncIterator]();
-              const entry = { cancel: () => {
-                cancellation.signal.removeEventListener("abort", relay);
-                controller.abort();
-              }, pulling: Promise.resolve() };
-              observed = entry;
-              const publish = (history: History, reannounce: boolean): void => {
-                if (cancellation.signal.aborted || observed !== entry) return;
-                if (opening && skipRetained) mirror.seed(history, initialTurnSequence);
-                else mirror.publish(history, reannounce, opening ? initialTurnSequence : undefined);
-              };
-              try {
-                const first = await iterator.next();
-                if (first.done) {
-                  if (observed === entry) mirror.unreadable();
-                  return;
+              const signal = AbortSignal.any([controller.signal, cancellation.signal]);
+              async function pump(ready: () => void) {
+                try {
+                  for await (const frame of transport.stream(world, target.akuId, signal)) {
+                    if (signal.aborted) return;
+                    if (opening && skipRetained) mirror.seed(frame, initialTurnSequence);
+                    else mirror.publish(frame, announce, opening ? initialTurnSequence : undefined);
+                    opening = false;
+                    announce = false;
+                    ready();
+                  }
+                } catch { /* A failed pull supplies no execution evidence. */ }
+                finally {
+                  opening = false;
+                  ready();
+                  if (!signal.aborted) mirror.unreadable();
                 }
-                publish(first.value, announce);
-              } catch {
-                if (observed === entry && !cancellation.signal.aborted) mirror.unreadable();
-                return;
-              } finally {
-                opening = false;
               }
-              entry.pulling = (async () => {
-                for (;;) {
-                  let frame: IteratorResult<History>;
-                  try {
-                    frame = await iterator.next();
-                  } catch {
-                    // A released or failed observation never reports itself over
-                    // the one that replaced it.
-                    if (observed === entry && !cancellation.signal.aborted) mirror.unreadable();
-                    return;
-                  }
-                  if (observed !== entry) return;
-                  if (frame.done) {
-                    mirror.unreadable();
-                    return;
-                  }
-                  publish(frame.value, false);
-                }
-              })();
+              return new Promise<void>((ready) => {
+                observed = { cancel: () => controller.abort(), pulling: pump(ready) };
+              });
             }
             // Every explicit refresh, Tell and Stop synchronization reopens the
             // one observation instead of reading beside it, so a late result can
@@ -183,7 +149,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
                 mirror.cancel("Observation closed; Akuma was not interrupted");
                 cancellation.abort();
                 const closing = observed;
-                releaseObservation();
+                closing?.cancel();
                 sessions.delete(session);
                 local.delete(input.sessionId);
                 await handoff?.providerClosed(agentId, session);
@@ -278,24 +244,15 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
   return {
     provider,
     hasSession(id: string, world: string, akuId: string) {
-      for (const session of sessions) {
-        if (session.agentId === id || (session.world === world && session.akuId === akuId)) return true;
-      }
-      return false;
+      return [...sessions].some((session) => session.agentId === id || matches(session, { world, akuId }));
     },
     async refresh(input: { world: string; akuId: string }) {
-      const world = await realpath(input.world);
-      let woken = 0;
-      for (const session of sessions) if (session.world === world && session.akuId === input.akuId) {
-        void session.observe();
-        woken++;
-      }
-      return { woken };
+      const selected = await select(input);
+      for (const session of selected) void session.observe();
+      return { woken: selected.length };
     },
     async sync(input: { world: string; akuId: string }) {
-      const world = await realpath(input.world);
-      await Promise.all([...sessions].filter((session) => session.world === world && session.akuId === input.akuId)
-        .map((session) => session.observe(true)));
+      await Promise.all((await select(input)).map((session) => session.observe(true)));
     },
     async close() { await Promise.all([...sessions].map((session) => session.stop())); },
   };

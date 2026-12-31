@@ -75,35 +75,26 @@ export const kanshiDebtRowSchema = z.object({
 
 const sectionStatusSchema = z.enum(["ok", "absent", "unavailable"]);
 
-export const kanshiContractsSectionSchema = z.object({
+const sectionFields = {
   status: sectionStatusSchema,
-  total: z.number().int().nonnegative(),
   skipped: z.number().int().nonnegative().optional(),
-  dispatchPartial: z.number().int().nonnegative().optional(),
   diagnostic: z.string().optional(),
   warnings: z.array(z.string()),
+};
+const pagedSectionFields = {
+  ...sectionFields,
+  total: z.number().int().nonnegative().optional(),
+  more: z.boolean().optional(),
+};
+
+export const kanshiContractsSectionSchema = z.object({
+  ...sectionFields,
+  total: z.number().int().nonnegative(),
+  dispatchPartial: z.number().int().nonnegative().optional(),
   rows: z.array(kanshiContractRowSchema),
 });
-
-export const kanshiAkumasSectionSchema = z.object({
-  status: sectionStatusSchema,
-  total: z.number().int().nonnegative().optional(),
-  skipped: z.number().int().nonnegative().optional(),
-  more: z.boolean().optional(),
-  diagnostic: z.string().optional(),
-  warnings: z.array(z.string()),
-  rows: z.array(kanshiAkumaRowSchema),
-});
-
-export const kanshiDebtsSectionSchema = z.object({
-  status: sectionStatusSchema,
-  total: z.number().int().nonnegative().optional(),
-  skipped: z.number().int().nonnegative().optional(),
-  more: z.boolean().optional(),
-  diagnostic: z.string().optional(),
-  warnings: z.array(z.string()),
-  rows: z.array(kanshiDebtRowSchema),
-});
+export const kanshiAkumasSectionSchema = z.object({ ...pagedSectionFields, rows: z.array(kanshiAkumaRowSchema) });
+export const kanshiDebtsSectionSchema = z.object({ ...pagedSectionFields, rows: z.array(kanshiDebtRowSchema) });
 
 export const kanshiBoardOutputSchema = z.object({
   present: z.boolean(),

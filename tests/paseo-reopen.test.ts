@@ -93,6 +93,15 @@ test("refresh reopens only the canonical persisted mirror through reload", async
   assert.deepEqual(h.reloaded, ["mirror"]);
 });
 
+test("directory movement after reload does not repeat the mutation", async t => {
+  const h = await harness(t, { async reload(id) {
+    h.stream.update({ kind: "remove", agentId: id });
+    h.stream.update({ kind: "upsert", agent: snapshot(id, h.world, "aku/test/1") });
+  } });
+  assert.deepEqual(await h.refreshOrReopen(h.paseo, { world: h.world, akuId: "aku/test/1" }, h.refreshLocal), { woken: 0 });
+  assert.deepEqual(h.reloaded, ["mirror"]);
+});
+
 test("unarchive: true reopens and unarchives an archived mirror even when directory receives the unarchive update", async t => {
   const world = await mkdtemp(join(tmpdir(), "paseo-reopen-unarchive-"));
   const archived = snapshot("mirror", world, "aku/test/1", "2026-10-01T00:00:00.000Z", "closed");
@@ -199,6 +208,7 @@ async function rpcHarness(t: TestContext) {
       async *stream() { yield { rows: [], omitted: 0, hasEarlier: false, hasLater: false, historyLost: false, lowestRetained: null, highest: 0 }; }
     }
     export const Akumas = { of: () => ({ akuma: () => new Akuma() }) };
+    export const Attribution = { of: () => ({ origin: () => null }) };
   `);
   await symlink(entry, join(world, "keiyaku"));
   const sdk = await import(pathToFileURL(entry).href) as { stops: number };

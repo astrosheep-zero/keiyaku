@@ -118,7 +118,7 @@ export type KeiyakuSdk = {
     prototype: { stream: unknown };
   };
   Akumas: { of(world: string): { akuma(akuId: string): PublicAkuma } };
-  Attribution?: { of(world: string): {
+  Attribution: { of(world: string): {
     origin(akuId: string): Origin | PromiseLike<Origin>;
   } };
   Repo?: {
@@ -198,51 +198,42 @@ function declaredEntry(pkg: PackageRoot): string | undefined {
 }
 
 async function resolveEntry(explicit?: string): Promise<ResolvedEntry> {
-  if (explicit !== undefined && explicit !== "") {
-    const entry = explicit.startsWith("file:") ? fileURLToPath(explicit) : path.resolve(explicit);
-    const pkg = await packageRoot(entry);
-    return { entry, version: typeof pkg?.manifest.version === "string" ? pkg.manifest.version : "unknown" };
-  }
-  const bin = await findOnPath("keiyaku");
-  if (bin === undefined) throw new Error("the keiyaku executable is not on PATH; the Paseo bridge cannot locate its public package");
-  const pkg = await packageRoot(bin);
-  if (pkg === undefined) throw new Error(`no ${PACKAGE_NAME} package owns ${bin}`);
-  const entry = declaredEntry(pkg);
-  if (entry === undefined) throw new Error(`the installed ${PACKAGE_NAME} package declares no public entry`);
-  return { entry, version: typeof pkg.manifest.version === "string" ? pkg.manifest.version : "unknown" };
+  const direct = explicit ? (explicit.startsWith("file:") ? fileURLToPath(explicit) : path.resolve(explicit)) : undefined;
+  const file = direct ?? await findOnPath("keiyaku");
+  if (file === undefined) throw new Error("the keiyaku executable is not on PATH; the Paseo bridge cannot locate its public package");
+  const pkg = await packageRoot(file);
+  const entry = direct ?? (pkg && declaredEntry(pkg));
+  if (entry === undefined) throw new Error(pkg ? `the installed ${PACKAGE_NAME} package declares no public entry`
+    : `no ${PACKAGE_NAME} package owns ${file}`);
+  return { entry, version: typeof pkg?.manifest.version === "string" ? pkg.manifest.version : "unknown" };
 }
 
-function assertSdkSurface(sdk: KeiyakuSdk, version: string): void {
-  if (typeof sdk.Akumas?.of !== "function")
-    throw new Error(`Installed ${PACKAGE_NAME} version ${version} does not expose Akumas.of`);
-  if (typeof sdk.Akuma?.prototype?.stream !== "function")
-    throw new Error(`Installed ${PACKAGE_NAME} version ${version} does not expose Akuma.prototype.stream`);
+async function loadSdk(explicit?: string): Promise<KeiyakuSdk> {
+  const { entry, version } = await resolveEntry(explicit);
+  const sdk = await import(pathToFileURL(entry).href) as KeiyakuSdk;
+  for (const [name, method] of [
+    ["Akumas.of", sdk.Akumas?.of],
+    ["Akuma.prototype.stream", sdk.Akuma?.prototype?.stream],
+    ["Attribution.of", sdk.Attribution?.of],
+  ]) {
+    if (typeof method !== "function") throw new Error(`Installed ${PACKAGE_NAME} version ${version} does not expose ${name}`);
+  }
+  return sdk;
 }
 
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason ?? "Keiyaku SDK request was cancelled"));
 }
 
-let sharedSdkPromise: Promise<KeiyakuSdk> | undefined;
-
-export async function loadInstalledKeiyakuSdk(explicit?: string): Promise<KeiyakuSdk> {
-  if (explicit !== undefined) {
-    const resolved = await resolveEntry(explicit);
-    const loaded = await import(pathToFileURL(resolved.entry).href) as KeiyakuSdk;
-    assertSdkSurface(loaded, resolved.version);
-    return loaded;
-  }
-  sharedSdkPromise ??= (async () => {
-    const resolved = await resolveEntry();
-    const loaded = await import(pathToFileURL(resolved.entry).href) as KeiyakuSdk;
-    assertSdkSurface(loaded, resolved.version);
-    return loaded;
-  })().catch((error: unknown) => {
-    sharedSdkPromise = undefined;
+function retainedSdk(entry?: string): () => Promise<KeiyakuSdk> {
+  let loading: Promise<KeiyakuSdk> | undefined;
+  return () => loading ??= loadSdk(entry).catch((error: unknown) => {
+    loading = undefined;
     throw error;
   });
-  return await sharedSdkPromise;
 }
+
+export const loadInstalledKeiyakuSdk = retainedSdk();
 
 /**
  * Adapt the installed public SDK in this plugin process. Each request owns its
@@ -251,21 +242,8 @@ export async function loadInstalledKeiyakuSdk(explicit?: string): Promise<Keiyak
 export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport & Readonly<{ caller: CallerReader }> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let closed = false;
-  let loading: Promise<KeiyakuSdk> | undefined;
+  const load = retainedSdk(options.entry);
   const active = new Set<ActiveScope>();
-
-  async function loadSdk(): Promise<KeiyakuSdk> {
-    loading ??= (async () => {
-      const resolved = await resolveEntry(options.entry);
-      const loaded = await import(pathToFileURL(resolved.entry).href) as KeiyakuSdk;
-      assertSdkSurface(loaded, resolved.version);
-      return loaded;
-    })().catch((error: unknown) => {
-      loading = undefined;
-      throw error;
-    });
-    return await loading;
-  }
 
   function createScope(signal: AbortSignal, closeMessage: string): ActiveScope {
     signal.throwIfAborted();
@@ -295,7 +273,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
       "Keiyaku SDK transport closed while the request was in flight; its outcome is uncertain");
     try {
       return await withTimeout(scope, "any admitted work's outcome is uncertain", async () => {
-        const installed = await loadSdk();
+        const installed = await load();
         scope.signal.throwIfAborted();
         return await operation(installed, scope.signal);
       });
@@ -332,11 +310,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
   };
 
   const caller: CallerReader = async (world, akuId, signal) => {
-    const value = await request(signal, async (sdk) => {
-      if (sdk.Attribution !== undefined) return (await sdk.Attribution.of(world).origin(akuId))?.caller;
-      const status = record(await sdk.Akumas.of(world).akuma(akuId).status());
-      return record(status?.birth)?.caller;
-    });
+    const value = await request(signal, async (sdk) => (await sdk.Attribution.of(world).origin(akuId))?.caller);
     return callerSchema.safeParse(value).data;
   };
 
@@ -380,7 +354,7 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
             const currentScope = observation();
             if (iterator === undefined) {
               await withTimeout(currentScope, "the observation was released", async () => {
-                const installed = await loadSdk();
+                const installed = await load();
                 currentScope.signal.throwIfAborted();
                 iterator = installed.Akumas.of(world).akuma(akuId).stream({ signal: currentScope.signal })[Symbol.asyncIterator]();
               });

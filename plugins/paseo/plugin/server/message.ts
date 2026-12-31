@@ -32,8 +32,7 @@ export function messageText(prompt: ProviderPrompt): string {
  */
 export function tellPresentation(admitted: TellAdmission, text: string, steerTurnId?: string): { row: AdmittedMessage; result: PromptResult } {
   const row = { tellId: admitted.tellId, text };
-  for (const warning of admitted.warnings ?? []) console.warn(`Keiyaku Tell ${admitted.tellId} recorded; ${warning}`);
-  if (admitted.kind === "failed") for (const error of admitted.errors)
-    console.warn(`Keiyaku Tell ${admitted.tellId} recorded; ${error}`);
+  const diagnostics = [...admitted.warnings ?? [], ...(admitted.kind === "failed" ? admitted.errors : [])];
+  for (const detail of diagnostics) console.warn(`Keiyaku Tell ${admitted.tellId} recorded; ${detail}`);
   return { row, result: steerTurnId === undefined ? { type: "completed" } : { type: "steer", turnId: steerTurnId } };
 }

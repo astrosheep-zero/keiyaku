@@ -213,118 +213,75 @@ export function createKanshiStore(client: KanshiStoreClient, options: KanshiStor
       entry.inFlight = false;
       updateBoard(entry, { data: undefined, error: errorMessage(cause), fetching: false, updatedAt: null });
     } finally {
-      if (!disposed && isBoardIdle(entry)) {
-        if (entry.snapshot.data === undefined) boardEntries.delete(entry.cwd);
-        else pruneIdle(boardEntries, maxEntries, isBoardIdle);
-      }
+      if (!disposed) pruneBoard(entry);
     }
   }
 
   function stopBoardPolling(entry: BoardEntry): void {
     entry.graceTimer = undefined;
     if (disposed || entry.listeners.size > 0) return;
-    if (entry.pollTimer !== undefined) {
-      clearInterval(entry.pollTimer);
-      entry.pollTimer = undefined;
-    }
-    if (!entry.inFlight) {
-      if (entry.snapshot.data === undefined) boardEntries.delete(entry.cwd);
-      else pruneIdle(boardEntries, maxEntries, isBoardIdle);
-    }
+    clearInterval(entry.pollTimer);
+    entry.pollTimer = undefined;
+    pruneBoard(entry);
+  }
+
+  function pruneBoard(entry: BoardEntry): void {
+    if (!isBoardIdle(entry)) return;
+    if (entry.snapshot.data === undefined) boardEntries.delete(entry.cwd);
+    else pruneIdle(boardEntries, maxEntries, isBoardIdle);
+  }
+
+  function listen<T extends { listeners: Set<() => void>; graceTimer: ReturnType<typeof setTimeout> | undefined }>(
+    entries: Map<string, T>, cwd: string, entry: T, listener: () => void, isIdle: (entry: T) => boolean,
+    start: (subscribe: () => void) => void, stop: () => void,
+  ): () => void {
+    touchLru(entries, cwd, entry);
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
+    start(() => entry.listeners.add(listener));
+    pruneIdle(entries, maxEntries, isIdle);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      entry.listeners.delete(listener);
+      if (!disposed && entry.listeners.size === 0) stop();
+    };
   }
 
   return {
-    getCountsSnapshot(cwd: string): KanshiCountsSnapshot {
-      if (!cwd) return EMPTY_COUNTS;
-      return countsEntries.get(cwd)?.snapshot ?? EMPTY_COUNTS;
-    },
-
-    subscribeCounts(cwd: string, listener: () => void): () => void {
+    getCountsSnapshot: (cwd) => countsEntries.get(cwd)?.snapshot ?? EMPTY_COUNTS,
+    subscribeCounts(cwd, listener) {
       if (disposed || !cwd) return NOOP;
-      let entry = countsEntries.get(cwd);
-      if (!entry) {
-        entry = {
-          cwd,
-          listeners: new Set(),
-          snapshot: EMPTY_COUNTS,
-          handle: undefined,
-          graceTimer: undefined,
-          generation: 0,
-        };
-      }
-      touchLru(countsEntries, cwd, entry);
-      if (entry.graceTimer !== undefined) {
-        clearTimeout(entry.graceTimer);
-        entry.graceTimer = undefined;
-      }
-      if (entry.handle === undefined && entry.snapshot.error !== undefined) {
-        updateCounts(entry, { data: entry.snapshot.data, error: undefined });
-      }
-      entry.listeners.add(listener);
-      if (entry.handle === undefined) connectCounts(entry);
-      pruneIdle(countsEntries, maxEntries, isCountsIdle);
-
-      let active = true;
-      return () => {
-        if (!active) return;
-        active = false;
-        entry.listeners.delete(listener);
-        if (disposed || entry.listeners.size > 0) return;
-        if (entry.handle !== undefined) {
-          entry.graceTimer = setTimeout(() => teardownCounts(entry), countsGraceMs);
-        } else if (entry.snapshot.data === undefined) {
-          countsEntries.delete(cwd);
-        } else {
-          pruneIdle(countsEntries, maxEntries, isCountsIdle);
-        }
+      const entry: CountsEntry = countsEntries.get(cwd) ?? {
+        cwd, listeners: new Set(), snapshot: EMPTY_COUNTS, handle: undefined, graceTimer: undefined, generation: 0,
       };
+      return listen(countsEntries, cwd, entry, listener, isCountsIdle, (subscribe) => {
+        if (entry.handle === undefined && entry.snapshot.error !== undefined) updateCounts(entry, EMPTY_COUNTS);
+        subscribe();
+        if (entry.handle === undefined) connectCounts(entry);
+      }, () => {
+        if (entry.handle !== undefined) entry.graceTimer = setTimeout(() => teardownCounts(entry), countsGraceMs);
+        else if (entry.snapshot.data === undefined) countsEntries.delete(cwd);
+        else pruneIdle(countsEntries, maxEntries, isCountsIdle);
+      });
     },
 
-    getBoardSnapshot(cwd: string): KanshiBoardSnapshot {
-      if (!cwd) return EMPTY_BOARD;
-      return boardEntries.get(cwd)?.snapshot ?? EMPTY_BOARD;
-    },
-
-    subscribeBoard(cwd: string, listener: () => void): () => void {
+    getBoardSnapshot: (cwd) => boardEntries.get(cwd)?.snapshot ?? EMPTY_BOARD,
+    subscribeBoard(cwd, listener) {
       if (disposed || !cwd) return NOOP;
-      let entry = boardEntries.get(cwd);
-      if (!entry) {
-        entry = {
-          cwd,
-          listeners: new Set(),
-          snapshot: EMPTY_BOARD,
-          pollTimer: undefined,
-          graceTimer: undefined,
-          inFlight: false,
-        };
-      }
-      touchLru(boardEntries, cwd, entry);
-      if (entry.graceTimer !== undefined) {
-        clearTimeout(entry.graceTimer);
-        entry.graceTimer = undefined;
-      }
-      const stale =
-        entry.snapshot.data === undefined ||
-        entry.snapshot.updatedAt === null ||
-        now() - entry.snapshot.updatedAt >= boardFreshMs;
-      if (stale && !entry.inFlight) void fetchBoard(entry);
-      entry.listeners.add(listener);
-      entry.pollTimer ??= setInterval(() => {
-        void fetchBoard(entry);
-      }, boardPollMs);
-      pruneIdle(boardEntries, maxEntries, isBoardIdle);
-
-      let active = true;
-      return () => {
-        if (!active) return;
-        active = false;
-        entry.listeners.delete(listener);
-        if (disposed || entry.listeners.size > 0) return;
-        entry.graceTimer = setTimeout(() => stopBoardPolling(entry), boardGraceMs);
+      const entry: BoardEntry = boardEntries.get(cwd) ?? {
+        cwd, listeners: new Set(), snapshot: EMPTY_BOARD, pollTimer: undefined, graceTimer: undefined, inFlight: false,
       };
+      return listen(boardEntries, cwd, entry, listener, isBoardIdle, (subscribe) => {
+        const { data, updatedAt } = entry.snapshot;
+        if (data === undefined || updatedAt === null || now() - updatedAt >= boardFreshMs) void fetchBoard(entry);
+        subscribe();
+        entry.pollTimer ??= setInterval(() => void fetchBoard(entry), boardPollMs);
+      }, () => { entry.graceTimer = setTimeout(() => stopBoardPolling(entry), boardGraceMs); });
     },
 
-    refreshBoard(cwd: string): void {
+    refreshBoard(cwd) {
       if (disposed || !cwd) return;
       const entry = boardEntries.get(cwd);
       if (!entry) return;
@@ -332,22 +289,21 @@ export function createKanshiStore(client: KanshiStoreClient, options: KanshiStor
       void fetchBoard(entry);
     },
 
-    dispose(): void {
+    dispose() {
       if (disposed) return;
       disposed = true;
       for (const entry of countsEntries.values()) {
-        if (entry.graceTimer !== undefined) clearTimeout(entry.graceTimer);
-        entry.generation += 1;
+        entry.generation++;
         closeHandle(entry.handle);
-        entry.listeners.clear();
       }
-      for (const entry of boardEntries.values()) {
-        if (entry.graceTimer !== undefined) clearTimeout(entry.graceTimer);
-        if (entry.pollTimer !== undefined) clearInterval(entry.pollTimer);
-        entry.listeners.clear();
+      for (const entry of boardEntries.values()) clearInterval(entry.pollTimer);
+      for (const entries of [countsEntries, boardEntries]) {
+        for (const entry of entries.values()) {
+          clearTimeout(entry.graceTimer);
+          entry.listeners.clear();
+        }
+        entries.clear();
       }
-      countsEntries.clear();
-      boardEntries.clear();
     },
   };
 }
