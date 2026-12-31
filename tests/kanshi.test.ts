@@ -201,6 +201,42 @@ test("World ranks Akumas by recency across lifecycles and retains proven links t
   assert.match(failed.akumas.warnings?.[0] ?? "", /akuma association unavailable.*Dispatch/iu);
 });
 
+test("board isolates Contract read and Git channel failures from World rows", async (t) => {
+  const { world, repository, debts, bind, dispatch } = await fixture();
+  const debt = accepted(await debts.add({ title: "Held" }));
+  const bound = await bind("Associated", { debt: debt.id });
+  const worker = await bornBody(world, "dead0010", at);
+  t.after(() => worker.holder.release());
+  await dispatch(worker.allocated.id, bound.contractId);
+  const journal = contractJournalPath(bound.contractId, "active");
+  const oid = repository.run(["rev-parse", `refs/heads/keiyaku-state:${journal}`]).trim();
+  await withGitShim(
+    'if [ "$1" = cat-file ] && [ "$2" = --batch ]; then input=$(mktemp); /bin/cat > "$input"; if /usr/bin/grep -qx "$JOURNAL" "$input"; then rm "$input"; echo board-read-failed >&2; exit 1; fi; "$KEIYAKU_REAL_GIT" "$@" < "$input"; result=$?; rm "$input"; exit "$result"; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
+    { JOURNAL: oid }, async (gitPath) => {
+      const view = Kanshi.of({ world, repo: await Repo.at(repository.path, { gitPath }) });
+      const report = await view.board();
+      assert.ok("kind" in report.contracts && report.contracts.kind === "failed");
+      assert.match(report.contracts.diagnostic, /board-read-failed/u);
+      assert.ok(!("kind" in report.akumas) && !("kind" in report.debts));
+      assert.equal(report.akumas.rows?.[0]?.contract, bound.contractId);
+      assert.deepEqual(report.debts.rows?.[0]?.contract, { kind: "associated", contractId: bound.contractId });
+    },
+  );
+  await withGitShim(
+    'if [ "$1" = rev-parse ] && [ "$2" = --verify ]; then echo channel-failed >&2; exit 2; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
+    {}, async (gitPath) => {
+      const view = Kanshi.of({ world, repo: await Repo.at(repository.path, { gitPath }) });
+      const report = await view.board();
+      assert.ok("kind" in report.contracts && report.contracts.kind === "failed");
+      assert.ok(!("kind" in report.akumas) && !("kind" in report.debts));
+      assert.equal(report.akumas.rows?.[0]?.id, worker.allocated.id);
+      assert.equal(report.debts.rows?.[0]?.id, debt.id);
+      assert.match(report.akumas.warnings?.join(" ") ?? "", /akuma association unavailable.*channel-failed/iu);
+      assert.match(report.debts.warnings?.join(" ") ?? "", /holder.*channel-failed/iu);
+    },
+  );
+});
+
 test("addressed Contract keeps Dispatch links when their Akuma lives cannot be read", async () => {
   const { world, bind, dispatch, view } = await fixture();
   const { contractId } = await bind("Unobserved Akumas");

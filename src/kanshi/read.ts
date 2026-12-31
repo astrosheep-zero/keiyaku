@@ -259,51 +259,60 @@ type ActiveAkumaIndex = ReadonlyMap<
   Readonly<{ life: AkumaKanshiRow["life"]; activityAt?: string }>
 >;
 
-async function contractsAt(
-  observation: GitReadObservation,
+type RawContractBoard =
+  | Readonly<{ kind: "present"; value: Awaited<ReturnType<typeof readContractBoard>> }>
+  | Readonly<{ kind: "failed"; section: Extract<ContractBoardSection, { kind: "failed" }> }>;
+
+async function rawContractBoardAt(observation: GitReadObservation): Promise<RawContractBoard> {
+  try {
+    return { kind: "present", value: await readContractBoard(observation) };
+  } catch (error) {
+    return { kind: "failed", section: boardFailure(error) };
+  }
+}
+
+function projectContractBoard(
+  raw: RawContractBoard,
   links: AssociationSources,
   activeAkumas?: ActiveAkumaIndex,
-): Promise<ContractBoardSection> {
-  try {
-    const board = await readContractBoard(observation);
-    const associations = contractAssociations(links);
-    const rows = board.rows.map((row): ContractKanshiRow => {
-      const associated = associations(row.id);
-      const akumas =
-        activeAkumas === undefined
-          ? associated.akumas
-          : associated.akumas?.flatMap((link) => {
-              const observed = activeAkumas.get(link.id);
-              if (observed === undefined) return [];
-              return observed.life === "running" ? [link] : [{ ...link, life: observed.life }];
-            });
-      let lastActivityAt = row.lastActivityAt;
-      if (activeAkumas !== undefined && akumas !== undefined) {
-        for (const { id } of akumas) lastActivityAt = latestActivity(lastActivityAt, activeAkumas.get(id)?.activityAt);
-      }
-      return {
-        ...row,
-        ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
-        ...(associated.debt === undefined ? {} : { debt: associated.debt }),
-        ...(akumas === undefined || akumas.length === 0 ? {} : { akumas }),
-      };
-    });
+): ContractBoardSection {
+  if (raw.kind === "failed") return raw.section;
+  const board = raw.value;
+  const associations = contractAssociations(links);
+  const rows = board.rows.map((row): ContractKanshiRow => {
+    const associated = associations(row.id);
+    const akumas =
+      activeAkumas === undefined
+        ? associated.akumas
+        : associated.akumas?.flatMap((link) => {
+            const observed = activeAkumas.get(link.id);
+            if (observed === undefined) return [];
+            return observed.life === "running" ? [link] : [{ ...link, life: observed.life }];
+          });
+    let lastActivityAt = row.lastActivityAt;
+    if (activeAkumas !== undefined && akumas !== undefined) {
+      for (const { id } of akumas) lastActivityAt = latestActivity(lastActivityAt, activeAkumas.get(id)?.activityAt);
+    }
     return {
-      ...(rows.length === 0 ? {} : { rows }),
-      counts: countContractBoard(rows),
-      ...(board.skipped === 0 ? {} : { skipped: board.skipped }),
-      ...(links.dispatches.kind !== "present"
-        ? { dispatchUnavailable: true }
-        : links.dispatches.value.partial === undefined
-          ? {}
-          : { dispatchPartial: links.dispatches.value.partial.count }),
-      ...(board.prerequisiteFailure === undefined
-        ? {}
-        : { warnings: warning("prerequisite journals", failure(board.prerequisiteFailure)) }),
+      ...row,
+      ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
+      ...(associated.debt === undefined ? {} : { debt: associated.debt }),
+      ...(akumas === undefined || akumas.length === 0 ? {} : { akumas }),
     };
-  } catch (error) {
-    return boardFailure(error);
-  }
+  });
+  return {
+    ...(rows.length === 0 ? {} : { rows }),
+    counts: countContractBoard(rows),
+    ...(board.skipped === 0 ? {} : { skipped: board.skipped }),
+    ...(links.dispatches.kind !== "present"
+      ? { dispatchUnavailable: true }
+      : links.dispatches.value.partial === undefined
+        ? {}
+        : { dispatchPartial: links.dispatches.value.partial.count }),
+    ...(board.prerequisiteFailure === undefined
+      ? {}
+      : { warnings: warning("prerequisite journals", failure(board.prerequisiteFailure)) }),
+  };
 }
 async function selectedContract(
   observation: GitReadObservation,
@@ -413,16 +422,52 @@ export async function observeKanshi(
   const board = record(options, "board options");
   exactKeys(board, ["akumaLimit"], "board options");
   const akumaLimit = board.akumaLimit === undefined ? ROSTER_VISIBLE_ROWS : boundedListLimit(board.akumaLimit);
+  if (contract !== undefined) {
+    if (repo === undefined) return { kind: "contract-absent", id: contract };
+    const aliases = await aliasesAt(world);
+    const scope = scopeForRepo(repo);
+    const repository = signal === undefined ? scope : { ...scope, signal };
+    try {
+      return await withGitDecodeChannel(repository, (channel) =>
+        withGitReadObservation(repository, channel, async (observation) => {
+          const [holders, dispatches] = await Promise.all([holdersAt(observation), dispatchesAt(observation)]);
+          return await selectedContract(observation, contract, { holders, dispatches, aliases }, world);
+        }),
+      );
+    } catch (error) {
+      if (repository.signal?.aborted) throw error;
+      return { kind: "contract-failed", id: contract, diagnostic: failure(error).failure.message };
+    }
+  }
   const observedAt = new Date().toISOString();
-  const [aliases, akumaObservation, debts] = await Promise.all([
+  let captured: { holders: Holders; dispatches: DispatchSection; rawBoard: RawContractBoard } | undefined;
+  const gitBoard =
+    repo !== undefined
+      ? withGitDecodeChannel(scopeForRepo(repo), (channel) =>
+          withGitReadObservation(scopeForRepo(repo), channel, async (observation) => {
+            const [holders, dispatches, rawBoard] = await Promise.all([
+              holdersAt(observation),
+              dispatchesAt(observation),
+              rawContractBoardAt(observation),
+            ]);
+            captured = { holders, dispatches, rawBoard };
+            return captured;
+          }),
+        ).then(
+          (value) => ({ kind: "present" as const, value }),
+          (error: unknown) => ({ kind: "failed" as const, error }),
+        )
+      : Promise.resolve({ kind: "absent" as const });
+  const [aliases, akumaObservation, debts, git] = await Promise.all([
     aliasesAt(world),
-    contract === undefined && world !== null
+    world !== null
       ? akumaRowsAt(world, akumaLimit).then(
           ({ board, active }) => ({ kind: "present" as const, board, active }),
           (error) => ({ kind: "unavailable" as const, section: boardFailure(error) }),
         )
       : Promise.resolve({ kind: "unavailable" as const, section: absent }),
-    contract === undefined ? debtRowsAt(world) : Promise.resolve(absent),
+    debtRowsAt(world),
+    gitBoard,
   ]);
   const akumaProduct: BoardSection<AkumaKanshiRow> =
     akumaObservation.kind === "present" ? akumaObservation.board : akumaObservation.section;
@@ -444,29 +489,15 @@ export async function observeKanshi(
       akumas,
     };
   };
-  if (repo === undefined)
-    return contract === undefined ? worldReport(absent, absent, absent) : { kind: "contract-absent", id: contract };
-  const scope = scopeForRepo(repo);
-  const repository = signal === undefined ? scope : { ...scope, signal };
-  let observed: KanshiReport | KanshiContractReport | undefined;
-  try {
-    return await withGitDecodeChannel(repository, (channel) =>
-      withGitReadObservation(repository, channel, async (observation) => {
-        const [holders, dispatches] = await Promise.all([holdersAt(observation), dispatchesAt(observation)]);
-        const links = { holders, dispatches, aliases };
-        observed =
-          contract !== undefined
-            ? await selectedContract(observation, contract, links, world)
-            : worldReport(await contractsAt(observation, links, activeAkumas), holders, dispatches);
-        return observed;
-      }),
-    );
-  } catch (error) {
-    if (contract !== undefined && repository.signal?.aborted) throw error;
-    const failed = failure(error);
-    if (observed !== undefined && "contracts" in observed) return { ...observed, contracts: boardFailure(error) };
-    return contract === undefined
-      ? worldReport(boardFailure(error), failed, failed)
-      : { kind: "contract-failed", id: contract, diagnostic: failed.failure.message };
+  if (git.kind === "absent") return worldReport(absent, absent, absent);
+  if (git.kind === "failed") {
+    const failed = failure(git.error);
+    return worldReport(boardFailure(git.error), captured?.holders ?? failed, captured?.dispatches ?? failed);
   }
+  const { holders, dispatches, rawBoard } = git.value;
+  return worldReport(
+    projectContractBoard(rawBoard, { holders, dispatches, aliases }, activeAkumas),
+    holders,
+    dispatches,
+  );
 }

@@ -10,6 +10,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import url from "node:url";
 import { isAbsolute, join, relative } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -18,7 +20,7 @@ import { boundedMap, PAGE_POOL_SIZE } from "../src/akuma/read-pool.js";
 import { breakBody, finishBodyIfIdle, readSoul, recordTell } from "../src/akuma/heart/index.js";
 import { Debts, Kanshi, Keis, Keiyaku, KeiyakuError, Repo, World } from "../src/index.js";
 import type { AkumaCaller, BindOutcome, KanshiCountsOptions, KanshiScopeInput } from "../src/index.js";
-import { bornDirectAkuma } from "./support/akuma-fixtures.js";
+import { allocatedHeart, bornDirectAkuma } from "./support/akuma-fixtures.js";
 import { makeGitRepository } from "./support/git.js";
 import { accepted, commitCandidate, document, repositoryWithMain } from "./support/library-verbs.js";
 import { captureOutput } from "./support/cli-fixtures.js";
@@ -313,6 +315,45 @@ test("addressed status retains unmerged index evidence after merge metadata is r
     assert.equal(existsSync(index), false);
   } finally {
     renameSync(`${index}.fixture`, index);
+  }
+});
+
+test("caller counts read only held candidates and their sleeping ancestry", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "counts-sparse-"));
+  const createdAt = "2026-08-09T00:00:00.000Z";
+  const root = await allocatedHeart(world, "worker", "00000001");
+  const rootCaller: AkumaCaller = { kind: "akuma", world, akumaId: root.id };
+  const parent = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "00000002", createdAt, caller: rootCaller });
+  const parentBody = await parent.leash.recordBody(parent.paths, { leashTakenAt: createdAt });
+  await finishBodyIfIdle(parent.paths, { sequence: parentBody.sequence, at: createdAt });
+  parent.leash.release();
+  const child = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "00000003", createdAt,
+    caller: { kind: "akuma", world, akumaId: parent.id } });
+  t.after(() => child.leash.release());
+  await child.leash.recordBody(child.paths, { leashTakenAt: createdAt });
+  const unrelated = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "00000004", createdAt });
+  unrelated.leash.release();
+  const pathToFileURL = url.pathToFileURL;
+  const opened: string[] = [];
+  const spy = t.mock.method(url, "pathToFileURL", (path: string, options?: { windows?: boolean }) => {
+    opened.push(path);
+    return pathToFileURL(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    const counts = () => Kanshi.of({ world }).counts({ akumaCaller: rootCaller });
+    assert.equal((await counts()).akuma, 1);
+    assert.ok(opened.includes(parent.paths.heart));
+    assert.ok(opened.includes(child.paths.heart));
+    assert.ok(!opened.includes(unrelated.paths.heart));
+    assert.ok(!opened.includes(root.paths.heart));
+    child.leash.release();
+    opened.length = 0;
+    assert.equal((await counts()).akuma, 0);
+    assert.ok(!opened.some((path) => path.endsWith("heart.db")));
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 

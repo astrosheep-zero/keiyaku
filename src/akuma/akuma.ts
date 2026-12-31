@@ -7,7 +7,7 @@ import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
-import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, readSoul, upgradeHeartIfNeeded } from "./heart/index.js";
+import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, probeLeash, readSoul, upgradeHeartIfNeeded } from "./heart/index.js";
 import {
   akumaIdFromDirectoryName,
   akumaIdSchema,
@@ -302,10 +302,46 @@ export async function countRunningAkuma(path: WorldRoot): Promise<number> {
 /** Readable running subset of the same frozen caller tree used by listing. */
 export async function countCallerRunningAkuma(path: WorldRoot, caller: AkumaCaller): Promise<number> {
   const known = await knownAkuma(path);
-  const { edges } = await observeCallerEdges(known.rows);
+  if (caller.kind === "akuma" && caller.world !== path) return 0;
+  const byId = new Map(known.rows.map((row) => [row.id, row]));
+  const candidates = (
+    await boundedMap(known.rows, async (row) => {
+      try {
+        return (await probeLeash(row.paths)) === "held" ? row : null;
+      } catch {
+        return null;
+      }
+    })
+  ).filter((row): row is KnownAkuma => row !== null);
+  if (candidates.length === 0) return 0;
+  const edges = new Map<AkumaId, AkumaCaller | null>();
+  const rootKey = akumaCallerKey(caller);
+  let frontier = candidates.map(({ id }) => id);
+  const visited = new Set<AkumaId>(frontier);
+  while (frontier.length > 0) {
+    const observed = await boundedMap(frontier, (id) => observeSoulEdge(byId.get(id)!));
+    const next: AkumaId[] = [];
+    observed.forEach((edge, index) => {
+      if (edge.kind !== "born") return;
+      edges.set(frontier[index]!, edge.caller);
+      const parent = edge.caller;
+      if (
+        parent !== null &&
+        akumaCallerKey(parent) !== rootKey &&
+        parent.kind === "akuma" &&
+        parent.world === path &&
+        byId.has(parent.akumaId) &&
+        !visited.has(parent.akumaId)
+      ) {
+        visited.add(parent.akumaId);
+        next.push(parent.akumaId);
+      }
+    });
+    frontier = next;
+  }
   const members = callerClosure(edges, caller, path);
   const running = await boundedMap(
-    known.rows.filter(({ id }) => members.has(id)),
+    candidates.filter(({ id }) => members.has(id)),
     async ({ id, paths }) => {
       try {
         return (await isCoordinateRunning(paths, id)) ? 1 : 0;

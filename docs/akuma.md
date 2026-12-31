@@ -162,8 +162,10 @@ hidden by a second store or automatic defense.
 
 Caller ancestry is observed directly from frozen Souls for the answer that needs
 it; no persistent lineage record stands beside Heart custody. A caller-scoped
-answer therefore costs one Soul observation per recognized identity in its World,
-and no file timestamp or stored edge substitutes for that evidence. An absent
+roster observes frozen Souls across the recognized World to establish its extent,
+while a caller-scoped running count may limit direct Soul observation to the
+ancestry needed to prove its running descendants; no file timestamp or stored
+edge substitutes for direct Soul evidence. An absent
 Soul is unborn evidence, an unreadable Soul is uncertainty rather than absence,
 and a readable downstream edge cannot bridge an unreadable one above it. The
 observation neither repairs nor rewrites Heart or Soul bytes. Confirmed World
