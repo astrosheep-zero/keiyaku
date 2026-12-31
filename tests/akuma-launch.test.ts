@@ -109,9 +109,11 @@ test("a public spawn admits its first Turn and queues more input until provider 
     assert.equal(settled.latestBody?.end, "exited");
     assert.deepEqual(settled.pending, []);
     for (const id of tellIds) {
-      const delivery = (await readTell(paths, id))?.deliveries[0];
-      assert.ok(delivery && delivery.turnSequence > opening.turnSequence);
-      assert.equal((await readTurn(paths, delivery.turnSequence))?.bodySequence, bodySequence);
+      const tell = await readTell(currentPaths, id);
+      const delivery = tell?.deliveries[0];
+      assert.ok(delivery);
+      assert.ok(delivery.turnSequence > opening.turnSequence);
+      assert.equal((await readTurn(currentPaths, delivery.turnSequence))?.bodySequence, bodySequence);
     }
   } finally {
     answer.resolve();

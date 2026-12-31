@@ -219,7 +219,7 @@ test("tool start and completion keep distinct rows and a shared native identity"
     const completed = await appendActivity(paths, {
       turnSequence: turn.sequence, event: { ...tool, phase: "completed", result: { status: "ok" } }, at: AT,
     });
-    const tools = (await pull(stream, "the completed tool")).rows.filter(({ kind }) => kind === "tool");
+    const tools = (await pull(stream, "the completed tool")).rows.filter((row) => row.kind === "tool");
     assert.deepEqual(tools.map(({ sequence, phase, toolId }) => ({ sequence, phase, toolId })), [
       { sequence: started, phase: "started", toolId: tool.id },
       { sequence: completed, phase: "completed", toolId: tool.id },

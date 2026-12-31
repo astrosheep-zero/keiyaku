@@ -81,7 +81,7 @@ test("stop-only verification preserves the distinction between retry and failure
       continuation: { stopped: [{ contractId: contractId("kei/child"), reason, diagnostic: "dependent stopped" }] },
     } as const satisfies VerbOutput<"verify">;
     const result = project<VerbOutput<"verify">>(new InvocationAccumulator().snapshot(), value);
-    assert.ok(result.kind === "returned");
+    assert.ok(result.kind === "returned" && result.outcome.kind === "accepted");
     const completion = { kind: "returned", value: result.outcome } as const;
     assert.equal(classifyVerb("verify", completion), disposition);
     assert.deepEqual(modelToolOutput("verify", completion, disposition), { isError: true });

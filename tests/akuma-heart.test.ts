@@ -312,7 +312,7 @@ test("a missing frozen directory refuses new input but not an exact Tell replay"
   assert.ok(prior.kind === "recorded");
   rmdirSync(cwd);
   await assert.rejects(owner.admitTell("new", { tellId: "never-admitted" }), /frozen execution directory/u);
-  const replay = await owner.tell("retain me", "original", at, { spawn: noBodyLaunch });
+  const replay = await owner.tell("retain me", "original", at, { spawn: (p) => noBodyLaunch({ paths: p }) });
   assert.deepEqual(replay.admission, { tellId: "original" });
   assert.deepEqual((await readHeart(paths)).pending, [prior.tell]);
   assert.equal(await readTell(paths, "never-admitted"), null);
@@ -386,17 +386,16 @@ test("ordinary Tell recovers binding-before-delivery loss without fabricating pr
 
 test("interrupts share one stable frontier and free custody alone cannot consume it", async (t) => {
   const { paths, at, leash, body, takeLeash, openTurn } = await running(t);
-  const submit = (id: string, interrupt = false) => recordTell(paths, {
-    kind: "tell", id, body: id, recordedAt: at,
-  }, { interrupt });
+  const submit = (id: string) => recordTell(paths, { kind: "tell", id, body: id, recordedAt: at });
+  const interrupt = (id: string) => recordTell(paths, { kind: "tell", id, body: id, recordedAt: at }, { interrupt: true });
   await submit("earlier");
   const turn = await openTurn();
-  const [first, second] = await Promise.all([submit("one", true), submit("two", true)]);
+  const [first, second] = await Promise.all([interrupt("one"), interrupt("two")]);
   assert.ok(first.kind === "recorded" && first.barrier && second.kind === "recorded");
   const barrier = first.barrier;
   assert.equal(barrier.bodySequence, body.sequence);
   assert.deepEqual(second.barrier, barrier);
-  assert.deepEqual(await submit(first.tell.id, true), first);
+  assert.deepEqual(await interrupt(first.tell.id), first);
   await submit("later");
   const { pending, pause } = await readHeart(paths);
   assert.deepEqual(pause, barrier);
@@ -413,7 +412,7 @@ test("interrupts share one stable frontier and free custody alone cannot consume
   await cancelBodyTurns(paths, { bodySequence: body.sequence, at });
   assert.equal((await next.completeInterruptBarrier(paths, barrier)).kind, "completed");
   const successor = await next.recordBody(paths, { leashTakenAt: at });
-  const newer = await submit("successor-interrupt", true);
+  const newer = await interrupt("successor-interrupt");
   assert.ok(newer.kind === "recorded" && newer.barrier?.bodySequence === successor.sequence);
   await next.completeInterruptBarrier(paths, barrier);
   assert.deepEqual((await readHeart(paths)).pause, newer.barrier);
