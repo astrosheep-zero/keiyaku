@@ -3,11 +3,11 @@ import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createPaseoApi, type PaseoAgent } from "@getpaseo/client";
+import { createPaseoApi, type PaseoAgent, type PaseoAgentListOptions } from "@getpaseo/client";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { attach } from "../plugins/paseo/plugin/server/attach.js";
 import { createDirectoryIndex } from "../plugins/paseo/plugin/server/directory.js";
-import { directorySubscriptions } from "./support/paseo-directory.js";
+import { directorySubscriptions, page } from "./support/paseo-directory.js";
 
 type Parent = ReturnType<typeof parent>;
 const parent = (id: string, provider: string, sessionId: string, metadata?: Record<string, unknown>) => ({
@@ -16,10 +16,11 @@ const parent = (id: string, provider: string, sessionId: string, metadata?: Reco
 });
 type AttachmentAgent = Parent | PaseoAgent;
 type RefreshParent = (id: string) => AttachmentAgent | null | Promise<AttachmentAgent | null>;
+type Caller = NonNullable<Parameters<typeof attach>[0]["caller"]>;
 
-async function harness(t: TestContext, pages: readonly (readonly AttachmentAgent[])[], refresh: RefreshParent, childWorld?: string) {
-  const world = childWorld ?? await mkdtemp(join(tmpdir(), "native-parent-"));
-  if (childWorld === undefined) t.after(() => rm(world, { recursive: true, force: true }));
+async function lookup(t: TestContext, pages: readonly (readonly AttachmentAgent[])[], refresh: RefreshParent, world?: string) {
+  const root = world ?? await mkdtemp(join(tmpdir(), "native-parent-"));
+  world === undefined && t.after(() => rm(root, { recursive: true, force: true }));
   const listed: unknown[] = [], fetched: string[] = [];
   const directory = createDirectoryIndex();
   const stream = directorySubscriptions(async () => ({ requestId: "sub", entries: [],
@@ -27,33 +28,38 @@ async function harness(t: TestContext, pages: readonly (readonly AttachmentAgent
   t.after(() => directory.close());
   const paseo = createPaseoApi({
     observeAgents: stream.observeAgents,
-    async fetchAgents(options: { filter: { statuses?: string[] }; page: { limit: number; cursor?: string }; scope?: string }) {
+    async fetchAgents(options: PaseoAgentListOptions) {
       listed.push(options);
-      assert.deepEqual(options.filter, { includeArchived: true, includeBackground: true, statuses: options.filter.statuses });
-      assert.equal(options.scope, undefined, "do not narrow to active agents");
-      assert.ok(options.page.limit > 0, "request a bounded page");
-      if (options.filter.statuses?.includes("running")) return { requestId: "list", entries: [],
-        pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } };
-      const index = options.page.cursor ? Number(options.page.cursor) : 0;
-      return { requestId: "list", entries: pages[index]!.map(agent => ({ agent, project: null })),
-        pageInfo: { hasMore: index + 1 < pages.length,
-          nextCursor: index + 1 < pages.length ? String(index + 1) : null, prevCursor: null } };
+      assert.deepEqual([options.filter, options.scope, options.page!.limit > 0],
+        [{ includeArchived: true, includeBackground: true, statuses: options.filter!.statuses }, undefined, true]);
+      return page(options, options.filter!.statuses?.includes("running") ? [] : pages.flat() as unknown as PaseoAgent[]);
     },
-    async fetchAgent({ agentId }: { agentId: string }) {
+    async fetchAgent({ agentId }: Record<"agentId", string>) {
       fetched.push(agentId);
       const agent = await refresh(agentId);
       return agent ? { agent, project: null } : null;
     },
     getLastServerInfoMessage() { return { serverId: "test-server" }; },
-    async createAgent(options: { config?: { providerOptions?: { akuId?: string } } }) {
-      return mirrorParent("child", world, options.config?.providerOptions?.akuId ?? "aku/test/1234abcd");
+    async createAgent(options: Parameters<DaemonClient["createAgent"]>[0]) {
+      return mirrorParent("child", root, (options.config?.providerOptions as Record<string, string> | undefined)?.akuId ?? "aku/test/1234abcd");
     },
   } as unknown as DaemonClient);
   const create = t.mock.method(paseo.agents, "create");
   t.after(() => paseo.dispose());
-  const run = (integration: string, id = "native-session") => attach({ world, akuId: "aku/test/1234abcd",
-    caller: { kind: "external", integration, id } }, { paseo }, directory);
+  const run = (caller: Caller, targetWorld = root, akuId = "aku/test/1234abcd") =>
+    attach({ world: targetWorld, akuId, caller }, { paseo }, directory);
   return { run, listed, fetched, create, paseo, directory };
+}
+
+async function refused(t: TestContext, pages: readonly (readonly AttachmentAgent[])[], refresh: RefreshParent,
+  caller: Caller, reason?: RegExp, world?: string, akuId?: string) {
+  const h = await lookup(t, pages, refresh, world);
+  const warning = t.mock.method(console, "warn", () => {});
+  assert.deepEqual([await h.run(caller, world, akuId), h.create.mock.callCount()], [{ attached: false }, 0]);
+  if (reason !== undefined) {
+    assert.equal(warning.mock.callCount(), 1);
+    assert.match(String(warning.mock.calls[0]?.arguments[0]), reason);
+  }
 }
 
 const conversation = "8626cb66-f010-4d82-90b9-50e40452f8fd";
@@ -63,17 +69,14 @@ function antigravityParent(id: string, conversationId = conversation, field = "c
 }
 
 test("Antigravity attaches by persisted conversation, ignoring opaque handles and unrelated providers", async t => {
-  for (const [format, field] of [["legacy", "conversationId"], ["ACP", "sessionId"]] as const) {
-    await t.test(format, async t => {
-      const selected = antigravityParent("parent", conversation, field);
-      const decoy = parent("handle", "antigravity", selected.persistence.sessionId);
-      const other = parent("other", "other", conversation, selected.persistence.metadata);
-      const h = await harness(t, [[decoy, other], [selected]], () => selected);
-      assert.deepEqual(await h.run("antigravity", conversation), { attached: true });
-      assert.deepEqual(h.fetched, ["parent"]);
-      assert.equal(h.create.mock.calls[0]?.arguments[0]?.parent, "parent");
-    });
-  }
+  for (const [format, field] of [["legacy", "conversationId"], ["ACP", "sessionId"]] as const) await t.test(format, async t => {
+    const selected = antigravityParent("parent", conversation, field);
+    const h = await lookup(t, [[parent("handle", "antigravity", selected.persistence.sessionId),
+      parent("other", "other", conversation, selected.persistence.metadata)], [selected]], () => selected);
+    assert.deepEqual(await h.run({ kind: "external", integration: "antigravity", id: conversation }), { attached: true });
+    assert.deepEqual(h.fetched, ["parent"]);
+    assert.equal(h.create.mock.calls[0]?.arguments[0]?.parent, "parent");
+  });
 });
 
 test("Antigravity requires one freshly confirmed, unarchived conversation", async t => {
@@ -91,20 +94,15 @@ test("Antigravity requires one freshly confirmed, unarchived conversation", asyn
     ["archived", [[archived]], archived],
     ["unknown persistence version", [[invalid]], invalid],
     ["conflicting IDs in persistence", [[conflicting]], conflicting],
-  ] as const) await t.test(name, async t => {
-    const h = await harness(t, pages, () => refreshed);
-    t.mock.method(console, "warn", () => {});
-    assert.deepEqual(await h.run("antigravity", conversation), { attached: false });
-    assert.equal(h.create.mock.callCount(), 0);
-  });
+  ] as const) await t.test(name, t => refused(t, pages, () => refreshed,
+    { kind: "external", integration: "antigravity", id: conversation }));
 });
 
 test("custom Claude provider attaches by native persistence metadata and exact session", async t => {
   const selected = parent("parent", "wwz", "native-session", { provider: "claude" });
-  const wrongSession = parent("wrong-session", "wwz", "other-session", { provider: "claude" });
-  const wrongNative = parent("wrong-native", "wwz", "native-session", { provider: "codex" });
-  const h = await harness(t, [[wrongSession, wrongNative], [selected]], () => selected);
-  assert.deepEqual(await h.run("claude"), { attached: true });
+  const h = await lookup(t, [[parent("wrong-session", "wwz", "other-session", { provider: "claude" }),
+    parent("wrong-native", "wwz", "native-session", { provider: "codex" })], [selected]], () => selected);
+  assert.deepEqual(await h.run({ kind: "external", integration: "claude", id: "native-session" }), { attached: true });
   assert.deepEqual(h.fetched, ["parent"]);
   assert.equal(h.create.mock.calls[0]?.arguments[0]?.parent, "parent");
 });
@@ -118,13 +116,8 @@ test("custom native identity still refuses ambiguous and changed mappings", asyn
       refreshed: parent("parent", "wwz", "native-session", { provider: "codex" }), reason: /changed native identity/u },
     { name: "native metadata lost on refresh", pages: [[selected]],
       refreshed: parent("parent", "wwz", "native-session"), reason: /changed native identity/u },
-  ]) await t.test(scenario.name, async t => {
-    const h = await harness(t, scenario.pages, () => scenario.refreshed);
-    const warning = t.mock.method(console, "warn", () => {});
-    assert.deepEqual(await h.run("claude"), { attached: false });
-    assert.equal(h.create.mock.callCount(), 0);
-    assert.match(String(warning.mock.calls[0]?.arguments[0]), scenario.reason);
-  });
+  ]) await t.test(scenario.name, t => refused(t, scenario.pages, () => scenario.refreshed,
+    { kind: "external", integration: "claude", id: "native-session" }, scenario.reason));
 });
 
 const mirrorParent = (id: string, world: string, akuId: string, archivedAt: string | null = null) => ({
@@ -146,14 +139,12 @@ test("nested Akuma attaches beneath the unique persisted parent across canonical
   t.after(() => rm(alias, { force: true }));
   const parentId = "aku/parent/1234abcd", childId = "aku/child/5678abcd";
   const matching = mirrorParent("parent-mirror", parentWorld, parentId);
-  const directory = [mirrorParent("wrong-world", childWorld, parentId), ...Array.from({ length: 3497 }, (_, index) =>
-    parent(`unrelated-${index}`, "pi", `unrelated-${index}`)), matching];
-  const pages = Array.from({ length: Math.ceil(directory.length / 200) }, (_, index) => directory.slice(index * 200, (index + 1) * 200));
-  const h = await harness(t, pages, id => id === matching.id ? matching : null, childWorld);
-  assert.deepEqual(await attach({ world: childWorld, akuId: childId,
-    caller: { kind: "akuma", world: alias, akuId: parentId } }, { paseo: h.paseo }, h.directory), { attached: true });
-  assert.ok(h.listed.length > 2, "attachment follows continuation pages to the final-page mirror");
-  assert.deepEqual(h.fetched, ["parent-mirror"]);
+  const entries = [mirrorParent("wrong-world", childWorld, parentId),
+    ...Array.from({ length: 3497 }, (_, index) => parent(`unrelated-${index}`, "pi", `unrelated-${index}`)), matching];
+  const pages = Array.from({ length: Math.ceil(entries.length / 200) }, (_, index) => entries.slice(index * 200, (index + 1) * 200));
+  const h = await lookup(t, pages, id => id === matching.id ? matching : null, childWorld);
+  assert.deepEqual([await h.run({ kind: "akuma", world: alias, akuId: parentId }, childWorld, childId), h.listed.length > 2, h.fetched],
+    [{ attached: true }, true, ["parent-mirror"]], "attachment follows continuation pages to the final-page mirror");
   const canonicalChild = await realpath(childWorld);
   assert.deepEqual(h.create.mock.calls[0]?.arguments[0], {
     parent: "parent-mirror", cwd: "/cwd/parent-mirror", title: childId,
@@ -169,7 +160,7 @@ test("nested attachment refuses missing, ambiguous, archived, changed, or unread
   const parentId = "aku/parent/1234abcd", childId = "aku/child/5678abcd";
   const selected = mirrorParent("parent-mirror", parentWorld, parentId);
   const archived = mirrorParent("archived-mirror", parentWorld, parentId, "2026-10-15T00:00:00Z");
-  const scenarios: Array<{ name: string; pages: PaseoAgent[][]; refreshed: RefreshParent; reason: RegExp }> = [
+  const scenarios = [
     { name: "missing", pages: [[]], refreshed: () => null, reason: /no mirror for Akuma parent/u },
     { name: "ambiguous including archived mapping", pages: [[selected], [archived]], refreshed: () => selected, reason: /ambiguous Akuma parent/u },
     { name: "archived", pages: [[archived]], refreshed: () => archived, reason: /is archived/u },
@@ -177,54 +168,40 @@ test("nested attachment refuses missing, ambiguous, archived, changed, or unread
     { name: "changed identity on refresh", pages: [[selected]], refreshed: () => mirrorParent("parent-mirror", parentWorld, "aku/other/1234abcd"), reason: /changed identity/u },
     { name: "unreadable refresh", pages: [[selected]], refreshed: () => { throw new Error("parent read failed"); }, reason: /parent read failed/u },
   ];
-  for (const scenario of scenarios) await t.test(scenario.name, async t => {
-    const h = await harness(t, scenario.pages, scenario.refreshed, childWorld);
-    const warning = t.mock.method(console, "warn", () => {});
-    assert.deepEqual(await attach({ world: childWorld, akuId: childId,
-      caller: { kind: "akuma", world: parentWorld, akuId: parentId } }, { paseo: h.paseo }, h.directory), { attached: false });
-    assert.equal(h.create.mock.callCount(), 0);
-    assert.equal(warning.mock.callCount(), 1);
-    assert.match(String(warning.mock.calls[0]?.arguments[0]), scenario.reason);
-  });
+  for (const scenario of scenarios) await t.test(scenario.name, t => refused(t, scenario.pages, scenario.refreshed,
+    { kind: "akuma", world: parentWorld, akuId: parentId }, scenario.reason, childWorld, childId));
 });
 
 test("incomplete attachment directory cannot authorize creation even with a matching native parent", async t => {
   const selected = parent("parent", "pi", "native-session");
-  const h = await harness(t, [[selected]], () => selected);
+  const h = await lookup(t, [[selected]], () => selected);
   const originalList = h.paseo.agents.list.bind(h.paseo.agents);
   t.mock.method(h.paseo.agents, "list", (options: Parameters<typeof originalList>[0]) => options?.subscribe ? originalList({ ...options, subscribe: {} }) : Promise.resolve({ requestId: "list",
     entries: [{ agent: selected as unknown as PaseoAgent, project: null }],
     pageInfo: { hasMore: true, nextCursor: null, prevCursor: null } }));
   const warning = t.mock.method(console, "warn", () => {});
-  assert.deepEqual(await h.run("pi"), { attached: false });
-  assert.equal(h.create.mock.callCount(), 0);
-  assert.deepEqual(h.fetched, []);
+  assert.deepEqual([await h.run({ kind: "external", integration: "pi", id: "native-session" }), h.create.mock.callCount(), h.fetched],
+    [{ attached: false }, 0, []]);
   assert.match(String(warning.mock.calls[0]?.arguments[0]), /incomplete Paseo agent directory pagination/u);
 });
 
-test("existing detached and archived child mappings suppress creation and parent lookup", async t => {
+test("existing detached and archived child mappings and foreign callers refuse attachment", async t => {
   const world = await mkdtemp(join(tmpdir(), "existing-child-world-"));
   t.after(() => rm(world, { recursive: true, force: true }));
   const akuId = "aku/child/5678abcd";
   for (const archivedAt of [null, "2026-11-01T00:00:00Z"]) {
     const existing = mirrorParent("existing-child", world, akuId, archivedAt);
-    const h = await harness(t, [[existing]], () => existing, world);
-    assert.deepEqual(await attach({ world, akuId,
-      caller: { kind: "external", integration: "pi", id: "new-parent" } }, { paseo: h.paseo }, h.directory), { attached: true });
-    assert.equal(h.create.mock.callCount(), 0);
-    assert.deepEqual(h.fetched, ["existing-child"]);
+    const h = await lookup(t, [[existing]], () => existing, world);
+    assert.deepEqual([await h.run({ kind: "external", integration: "pi", id: "new-parent" }, world, akuId),
+      h.create.mock.callCount(), h.fetched], [{ attached: true }, 0, ["existing-child"]]);
   }
-});
-
-test("Paseo and unknown external callers do not attach, even when their ID names a host agent", async t => {
   const selected = parent("legacy-parent", "pi", "native-session");
-  const h = await harness(t, [[selected]], () => selected);
+  const h = await lookup(t, [[selected]], () => selected);
   const warning = t.mock.method(console, "warn", () => {});
-  for (const integration of ["paseo", "other"]) {
-    assert.deepEqual(await h.run(integration, "legacy-parent"), { attached: false });
-  }
-  assert.deepEqual(h.fetched, []);
-  assert.equal(h.create.mock.callCount(), 0);
-  assert.equal(warning.mock.callCount(), 2);
+  const results = [];
+  for (const integration of ["paseo", "other"])
+    results.push(await h.run({ kind: "external", integration, id: "legacy-parent" }));
+  assert.deepEqual([results, h.fetched, h.create.mock.callCount(), warning.mock.callCount()],
+    [[{ attached: false }, { attached: false }], [], 0, 2]);
   assert.match(String(warning.mock.calls[0]?.arguments[0]), /unsupported caller integration paseo/u);
 });

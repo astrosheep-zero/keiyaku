@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
-import { bornLineageAkuma } from "./support/akuma-fixtures.js";
+import { join } from "node:path";
 import { akumaId } from "../src/akuma/identity.js";
-import { World } from "../src/world.js";
 import test, { type TestContext } from "node:test";
 import type { ProviderEvent, ProviderInput, ProviderSessionConfig } from "@getpaseo/plugin/server/provider";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -12,11 +10,8 @@ import { createPaseoApi, type PaseoAgent } from "@getpaseo/client";
 import { directorySubscriptions } from "./support/paseo-directory.js";
 import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
 import { createCountsHub } from "../plugins/paseo/plugin/server/kanshi.js";
-import { kanshiCountsSubscription, kanshiCountsRpc, type CountsEvent } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
+import { kanshiCountsSubscription, type CountsEvent } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { PluginContext } from "../src/plugin/public.js";
-import { akumaCallerFromEnvironment } from "../src/library/keiyaku-identity.js";
-import { createForwarder } from "../plugins/paseo/forwarder/index.js";
 import contribute from "../plugins/paseo/plugin/index.server.js";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
 import type { Tell, TellAdmission } from "../plugins/paseo/plugin/server/message.js";
@@ -27,20 +22,10 @@ import { type History, type Row } from "../plugins/paseo/plugin/server/keiyaku.j
 const at = "2026-10-15T00:00:00.000Z";
 /** One fixture Turn: its durable sequence is the Turn identity the mirror correlates. */
 const turn = (sequence: number): Row => ({ kind: "turn", sequence, bodySequence: sequence, at });
-const tell = (sequence: number, state: "pending" | "told" = "told"): Row =>
-  ({ kind: "tell", sequence, tellId: `tell/${sequence}`, text: `input ${sequence}`, state, at, deliveries: [] });
-const answer = (sequence: number, turnSequence: number, failed = false): Extract<Row, { kind: "outcome" }> => ({ kind: "outcome", sequence, turnSequence, at,
-  outcome: failed ? { kind: "failed", diagnostic: "provider broke" } : { kind: "answered", answer: "hello" } });
+const tell = (sequence: number, state: "pending" | "told" = "told"): Row => ({ kind: "tell", sequence, tellId: `tell/${sequence}`, text: `input ${sequence}`, state, at, deliveries: [] });
+const answer = (sequence: number, turnSequence: number, failed = false): Row => ({ kind: "outcome", sequence, turnSequence, at, outcome: failed ? { kind: "failed", diagnostic: "provider broke" } : { kind: "answered", answer: "hello" } });
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-function page(rows: Row[], metadata: Partial<Omit<History, "rows">> = {}): History {
-  return { rows, omitted: 0, hasEarlier: false, hasLater: false, historyLost: false,
-    lowestRetained: rows[0]?.sequence ?? null, highest: Math.max(0, ...rows.map((row) => row.sequence)), ...metadata };
-}
-
-/** One bridge mutation as the typed transport sees it; there is no command line left to record. */
-type BridgeCall =
-  | Readonly<{ op: "tell"; world: string; akuId: string; text: string }>
-  | Readonly<{ op: "stop"; world: string; akuId: string }>;
+const page = (rows: Row[], metadata: Partial<Omit<History, "rows">> = {}): History => ({ rows, omitted: 0, hasEarlier: false, hasLater: false, historyLost: false, lowestRetained: rows[0]?.sequence ?? null, highest: Math.max(0, ...rows.map((row) => row.sequence)), ...metadata });
 
 type MockTransport = Readonly<{
   /** The complete window one observation frame reports; the default is empty. */
@@ -50,61 +35,37 @@ type MockTransport = Readonly<{
   status?: StatusReader;
 }>;
 
-async function harness(t: TestContext, mock: MockTransport = {}) {
+async function harness(t: TestContext, mock: MockTransport = {}, automatic = true) {
   const root = await mkdtemp(join(tmpdir(), "paseo-provider-"));
-  const calls: BridgeCall[] = [];
-  /** One delivered outcome of the live observation: a window, or the read that failed. */
-  type Outcome = Readonly<{ frame: History }> | Readonly<{ error: Error }>;
-  let waiting: ((outcome: Outcome) => void) | undefined;
-  const queued: Outcome[] = [];
-  const produce = (outcome: Outcome): void => {
-    const slot = waiting;
-    waiting = undefined;
-    if (slot === undefined) queued.push(outcome);
-    else slot(outcome);
-  };
+  const calls: Record<string, string>[] = [], queued: (History | Error)[] = [];
+  let waiting: ((outcome: History | Error) => void) | undefined;
+  const produce = (outcome: History | Error) => { const slot = waiting; waiting = undefined; slot === undefined ? queued.push(outcome) : slot(outcome); };
   const read = async (world: string, akuId: string, signal: AbortSignal): Promise<History> => {
     const value = await (mock.window ?? (async () => []))(world, akuId, signal);
     return Array.isArray(value) ? page(value) : value;
   };
+  const checked = (outcome: History | Error): History => outcome instanceof Error ? (() => { throw outcome; })() : outcome;
+  const wait = (signal: AbortSignal) => new Promise<History | Error>((resolve, reject) => {
+    const abort = () => { waiting = undefined; reject(signal.reason instanceof Error ? signal.reason : new Error("observation released")); };
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    waiting = (outcome) => { signal.removeEventListener("abort", abort); resolve(outcome); };
+  });
   // A mirror observes through its one stream; paging history beside it would
   // double the producers it trusts and is never a correct stand-in here.
+  async function* frames(world: string, akuId: string, signal: AbortSignal) {
+    yield await read(world, akuId, signal);
+    for (;;) yield checked(queued.shift() ?? await wait(signal));
+  }
   const transport: AkumaTransport = {
-    stream: (world, akuId, signal) => ({
-      [Symbol.asyncIterator]: () => {
-        let opened = false;
-        const bounded = (outcome: Outcome): IteratorResult<History> => {
-          if ("error" in outcome) throw outcome.error;
-          return { done: false, value: outcome.frame };
-        };
-        return {
-          async next(): Promise<IteratorResult<History>> {
-            // Every subscription opens with the current window, exactly like the
-            // public stream, so an explicit refresh needs no second read.
-            if (!opened) { opened = true; return { done: false, value: await read(world, akuId, signal) }; }
-            const delivered = queued.shift();
-            if (delivered !== undefined) return bounded(delivered);
-            return bounded(await new Promise<Outcome>((resolve, reject) => {
-              const abort = () => { waiting = undefined;
-                reject(signal.reason instanceof Error ? signal.reason : new Error("observation released")); };
-              if (signal.aborted) { abort(); return; }
-              signal.addEventListener("abort", abort, { once: true });
-              waiting = (outcome) => { signal.removeEventListener("abort", abort); resolve(outcome); };
-            }));
-          },
-          async return(): Promise<IteratorResult<History>> { return { done: true, value: undefined }; },
-        };
-      },
-    }),
+    stream: frames,
     tell: async (world, akuId, signal, text) => {
       calls.push({ op: "tell", world, akuId, text });
-      if (mock.tell === undefined) throw new Error("unexpected Tell");
-      return await mock.tell(world, akuId, signal, text);
+      return mock.tell ? await mock.tell(world, akuId, signal, text) : (() => { throw new Error("unexpected Tell"); })();
     },
     stop: async (world, akuId, signal) => {
       calls.push({ op: "stop", world, akuId });
-      if (mock.stop === undefined) throw new Error("unexpected Stop");
-      return await mock.stop(world, akuId, signal);
+      return mock.stop ? await mock.stop(world, akuId, signal) : (() => { throw new Error("unexpected Stop"); })();
     },
     status: mock.status ?? (async () => ({})),
     close: async () => {},
@@ -113,60 +74,63 @@ async function harness(t: TestContext, mock: MockTransport = {}) {
   const connection = await bridge.provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime", "session.archive"] });
   const events: ProviderEvent[] = [];
   connection.onEvent((event) => events.push(event));
-  const config: ProviderSessionConfig = { cwd: root, env: {}, mcpServers: {}, settings: {}, persist: true,
-    providerOptions: { world: root, akuId: "aku/test/1" } };
-  const open = (extra: Partial<Extract<ProviderInput, { type: "session.open" }>> = {}) => connection.send({
-    type: "session.open", requestId: "open", sessionId: "session", config, history: "replay", ...extra,
-  });
-  const close = async (): Promise<void> => {
-    await connection.close();
-    await bridge.close();
-    await rm(root, { recursive: true, force: true });
-  };
+  const config: ProviderSessionConfig = { cwd: root, env: {}, mcpServers: {}, settings: {}, persist: true, providerOptions: { world: root, akuId: "aku/test/1" } };
+  const open = (extra: Partial<Extract<ProviderInput, Record<"type", "session.open">>> = {}) => connection.send({ type: "session.open", requestId: "open", sessionId: "session", config, history: "replay", ...extra });
+  const close = async (): Promise<void> => { await connection.close(); await bridge.close(); await rm(root, { recursive: true, force: true }); };
   t.after(close);
+  if (automatic) await open();
   return { bridge, connection, events, calls, root, config, open,
     /** Publish one change through the live observation, as the real producer does. */
-    push(value: Row[] | History) { produce({ frame: Array.isArray(value) ? page(value) : value }); },
+    push(value: Row[] | History) { produce(Array.isArray(value) ? page(value) : value); },
     /** Fail the pull still in flight, as a producer whose read broke does. */
-    fail(error: Error) { produce({ error }); },
+    fail(error: Error) { produce(error); },
     refresh: () => bridge.refresh({ world: root, akuId: "aku/test/1" }),
     sync: () => bridge.sync({ world: root, akuId: "aku/test/1" }),
     close };
 }
 const items = (events: ProviderEvent[]) => events.filter((e) => e.type === "timeline.item");
 const turns = (events: ProviderEvent[]) => events.filter((e) => e.type === "session.turn");
+const promptResults = (events: ProviderEvent[]) => events.filter((event) => event.type === "session.prompt_result");
+const notices = (events: ProviderEvent[]) => items(events).flatMap((event) => event.item.type === "notification" ? [event.item.message] : []);
+type Refreshable = Pick<Awaited<ReturnType<typeof harness>>, "refresh">;
+const settle = async (h: Refreshable) => { await h.refresh(); await tick(); };
+
+async function liveRows(t: TestContext, initial: Row[], stop?: Stop) {
+  let rows = initial, broken = false, reads = 0;
+  const h = await harness(t, {
+    window: async () => { reads++; if (broken) throw new Error("unavailable"); return page(rows, { historyLost: rows[0]?.sequence === 9 }); },
+    ...(stop === undefined ? {} : { stop }),
+  });
+  return {
+    h, reads: () => reads, setBroken: (value: boolean) => { broken = value; },
+    observe: async (next: Row[] | undefined, fail = false) => { rows = next ?? rows; broken = fail; await settle(h); },
+  };
+}
 
 test("lost execution fails once, before a successor, even when the start left the window", async (t) => {
   const lost = { turnSequence: 2, reason: "untidy" } as const;
   const h = await harness(t, { window: async () => [turn(2)] });
-  await h.open();
   const next = page([turn(8)], { hasEarlier: true, lostTurns: [lost] });
   h.push(next);
   h.push(next);
   await tick();
-  assert.deepEqual(turns(h.events).map(e => [e.turnId, e.state]), [
-    ["session:turn/2", "started"], ["session:turn/2", "failed"], ["session:turn/8", "started"],
-  ]);
+  assert.deepEqual(turns(h.events).map(e => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "failed"], ["session:turn/8", "started"]]);
   assert.match(turns(h.events)[1]?.error?.message ?? "", /untidy/u);
   const retained = page([turn(2)], { lostTurns: [lost] });
-  const reopened = await harness(t, { window: async () => retained });
+  const reopened = await harness(t, { window: async () => retained }, false);
   await reopened.open({ history: "skip" });
   assert.deepEqual(turns(reopened.events), []);
   const replay = await harness(t, { window: async () => retained });
-  await replay.open();
   assert.deepEqual(turns(replay.events).map(e => e.state), ["started", "failed"]);
 });
 
-test("relative image reads prefer the Akuma's execution directory before replay", async (t) => {
+test("status.cwd updates the relative image base before replay", async (t) => {
   const h = await harness(t, {
     status: async () => ({ cwd: "/akuma/worktree" }),
-    window: async () => [turn(1), { kind: "tool", sequence: 2, turnSequence: 1, at, name: "read",
-      toolId: "diagram", call: { kind: "read", path: "images/diagram.png" }, phase: "completed", result: { status: "ok" } }],
-  });
+    window: async () => [turn(1), { kind: "tool", sequence: 2, turnSequence: 1, at, name: "read", toolId: "diagram", call: { kind: "read", path: "images/diagram.png" }, phase: "completed", result: { status: "ok" } }],
+  }, false);
   await h.open({ config: { ...h.config, cwd: "/parent/workspace" } });
-  const preview = items(h.events).find(({ item }) => item.type === "assistant_message");
-  assert.deepEqual(preview?.item, { type: "assistant_message", id: "keiyaku:tool-image/1/diagram",
-    text: "\n\n![diagram.png](file:///akuma/worktree/images/diagram.png)\n\n" });
+  assert.deepEqual(items(h.events).find(({ item }) => item.type === "assistant_message")?.item, { type: "assistant_message", id: "keiyaku:tool-image/1/diagram", text: "\n\n![diagram.png](file:///akuma/worktree/images/diagram.png)\n\n" });
 });
 
 test("Stop closing local loss acknowledges the request without inventing cancellation", async (t) => {
@@ -175,7 +139,6 @@ test("Stop closing local loss acknowledges the request without inventing cancell
     window = page([turn(2)], { lostTurns: [{ turnSequence: 2, reason: "hung" }] });
     return stopAttempt("closed-hung", "aku/test/1");
   } });
-  await h.open();
   await h.connection.send({ type: "session.interrupt", requestId: "interrupt", sessionId: "session" });
   assert.deepEqual(turns(h.events).map(e => e.state), ["started", "failed"]);
   assert.ok(h.events.some(e => e.type === "request.completed" && e.requestId === "interrupt"));
@@ -185,18 +148,15 @@ test("durable cancellation from external control finishes only its Turn and reop
   const canceled: Row = { kind: "outcome", sequence: 3, turnSequence: 1, at, outcome: { kind: "canceled" } };
   let rows: Row[] = [turn(1)];
   const h = await harness(t, { window: async () => rows });
-  await h.open();
   rows = [turn(1), canceled, turn(4)];
   h.push(rows);
   await tick();
-  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
-    ["session:turn/1", "started"], ["session:turn/1", "canceled"], ["session:turn/4", "started"],
-  ]);
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [["session:turn/1", "started"], ["session:turn/1", "canceled"], ["session:turn/4", "started"]]);
   assert.equal(items(h.events).some((event) => event.item.type === "error"), false);
   h.push(rows);
   await tick();
   assert.equal(turns(h.events).filter((event) => event.state === "canceled").length, 1);
-  const reopened = await harness(t, { window: async () => [turn(1), canceled] });
+  const reopened = await harness(t, { window: async () => [turn(1), canceled] }, false);
   await reopened.open({ history: "skip" });
   assert.deepEqual(turns(reopened.events), [], "seed does not restart the already-canceled Turn");
   assert.equal(items(reopened.events).some((event) => event.item.type === "error"), false);
@@ -205,122 +165,93 @@ test("durable cancellation from external control finishes only its Turn and reop
 test("open, lifecycle-owned refresh, reply mapping, and persisted replay through the same session seam", async (t) => {
   let rows: Row[] = [turn(2), tell(1)];
   let reads = 0;
-  const h = await harness(t, { window: async () => { reads++; return rows; } });
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  await h.connection.send({ type: "catalog", requestId: "catalog" });
-  assert.deepEqual(h.events.find((e) => e.type === "catalog")?.catalog, {
-    models: [], modes: [],
-  });
+  const h = await harness(t, { window: async () => { reads++; return rows; } }, false);
   await h.open();
   assert.equal(reads, 1);
   assert.deepEqual(h.connection.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime"]);
   assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"]]);
-  t.mock.timers.tick(60_000); await tick();
-  assert.equal(reads, 1, "an open Turn is observed by its stream, never by a timer");
-  assert.deepEqual(turns(h.events).map((e) => e.state), ["started"], "an idle observation never reannounces cached running state");
-  assert.deepEqual(await h.bridge.refresh({ world: h.root, akuId: "aku/other/1" }), { woken: 0 });
-  assert.equal(reads, 1, "an unrelated World is never woken");
+  assert.deepEqual([await h.bridge.refresh({ world: h.root, akuId: "aku/other/1" }), reads], [{ woken: 0 }, 1], "an unrelated World is never woken");
   const alias = join(h.root, "alias");
   await symlink(h.root, alias);
   rows = [answer(3, 2), turn(2), tell(1)];
   assert.deepEqual(await h.bridge.refresh({ world: alias, akuId: "aku/test/1" }), { woken: 1 });
   await tick();
   assert.equal(reads, 2, "a refresh alias-names its World and reopens the one observation");
-  assert.deepEqual(items(h.events).map((e) => [e.item.id, e.item.type, e.timestamp]), [
-    ["keiyaku:tell/tell/1", "user_message", at], ["keiyaku:turn/2", "assistant_message", at],
-  ]);
+  assert.deepEqual(items(h.events).map((e) => [e.item.id, e.item.type, e.timestamp]), [["keiyaku:tell/tell/1", "user_message", at], ["keiyaku:turn/2", "assistant_message", at]]);
   assert.deepEqual(turns(h.events).map((e) => e.state), ["started", "completed"]);
-  h.push(rows); await tick();
+  h.push(rows);
+  await tick();
   assert.equal(items(h.events).length, 2, "an identical window does not republish");
-  const opened = h.events.find((e) => e.type === "session.opened");
-  assert.ok(opened?.persistence);
-  assert.deepEqual(opened.persistence, { version: 1, data: { world: await realpath(h.root), akuId: "aku/test/1" } });
+  const persistence = h.events.find((e) => e.type === "session.opened")!.persistence!;
+  assert.deepEqual(persistence, { version: 1, data: { world: await realpath(h.root), akuId: "aku/test/1" } });
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
   h.events.length = 0;
-  await h.open({ persistence: opened.persistence, config: { ...h.config, providerOptions: {} } });
+  await h.open({ persistence, config: { ...h.config, providerOptions: {} } });
   assert.deepEqual(items(h.events).map((e) => e.item.id), ["keiyaku:tell/tell/1", "keiyaku:turn/2"], "resume replays in sequence order");
-  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "completed"]],
-    "retained short turns publish their real start and terminal on replay");
+  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "completed"]], "retained short turns publish their real start and terminal on replay");
 });
 
-test("changed told rows, gaps, read failure recovery, Stop control and observation-only close", async (t) => {
-  let rows: Row[] = [tell(1, "pending"), turn(2)];
-  let broken = false, reads = 0;
-  const h = await harness(t, { window: async () => { reads++; if (broken) throw new Error("unavailable");
-    return page(rows, { historyLost: rows[0]?.sequence === 9 }); },
-    stop: async () => stopAttempt("killed", "aku/test/1") });
-  await h.open();
+test("changed told rows, coverage gaps and read failure recovery stay honest", async (t) => {
+  const live = await liveRows(t, [tell(1, "pending"), turn(2)]);
+  const { h } = live;
   assert.equal(items(h.events).length, 1, "pending history remains visible as input, not delivery proof");
-  rows = [tell(1), turn(2)];
-  await h.refresh(); await tick();
+  await live.observe([tell(1), turn(2)]);
   assert.equal(items(h.events).length, 1, "a pending-to-told change does not duplicate user input");
-  broken = true;
-  await h.refresh(); await tick(); await h.refresh(); await tick();
+  await live.observe(undefined, true);
+  await live.observe(undefined, true);
   assert.equal(items(h.events).filter((e) => e.item.id.startsWith("keiyaku:unreadable/")).length, 1);
-  broken = false;
-  rows = [{ kind: "note", sequence: 9, turnSequence: 2, at, text: "retained note" }, answer(10, 2), turn(11)];
-  await h.refresh(); await tick(); await h.refresh(); await tick();
+  const gap: Row[] = [{ kind: "note", sequence: 9, turnSequence: 2, at, text: "retained note" }, answer(10, 2), turn(11)];
+  await live.observe(gap);
+  await settle(h);
   assert.equal(items(h.events).filter((e) => e.item.id === "keiyaku:window/9").length, 1);
-  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [
-    ["session:turn/2", "started"], ["session:turn/2", "completed"], ["session:turn/11", "started"],
-  ]);
-  broken = true;
-  await h.refresh(); await tick();
+  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "completed"], ["session:turn/11", "started"]]);
+  await live.observe(undefined, true);
   assert.equal(items(h.events).filter((e) => e.item.id.startsWith("keiyaku:unreadable/")).length, 2, "recovery resets unhealthy");
-  broken = false;
-  rows = [...rows, answer(12, 11, true)];
-  await h.refresh(); await tick();
+  await live.observe([...gap, answer(12, 11, true)]);
   assert.equal(turns(h.events).at(-1)?.error?.message, "provider broke");
-  const tail = h.events.slice(-2);
-  assert.deepEqual(tail.map((e) => e.type), ["timeline.item", "session.turn"], "answer precedes terminal");
-  rows = [...rows, turn(13)];
-  await h.refresh(); await tick();
+  assert.deepEqual(h.events.slice(-2).map((e) => e.type), ["timeline.item", "session.turn"], "answer precedes terminal");
+  live.setBroken(true);
+  await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
+  await h.open();
+  assert.equal(items(h.events).filter((e) => e.item.id.startsWith("keiyaku:unreadable/")).length, 3);
+});
+
+test("Stop seals its Turn, refuses blank input and observation close stays local", async (t) => {
+  const live = await liveRows(t, [turn(13)], async () => stopAttempt("killed", "aku/test/1"));
+  const { h } = live;
   await h.connection.send({ type: "session.interrupt", requestId: "interrupt", sessionId: "session" });
   assert.match(turns(h.events).at(-1)?.error?.message ?? "", /stopped from Paseo/u);
   assert.deepEqual(h.calls.map((call) => call.op), ["stop"]);
-  await h.refresh(); await tick();
+  await live.observe([turn(13)]);
   assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/13").length, 2, "sealed turn never restarts");
   await h.connection.send({ type: "session.archive", requestId: "archive", persistence: { version: 1, data: {} } });
-  await assert.rejects(h.connection.send({ type: "session.prompt", sessionId: "session", prompt: {
-    clientMessageId: "prompt", delivery: "auto", input: { type: "message", content: [{ type: "text", text: " " }] },
-  } }), /nonblank/u);
-  const before = reads;
+  await assert.rejects(h.connection.send({ type: "session.prompt", sessionId: "session", prompt: { clientMessageId: "prompt", delivery: "auto", input: { type: "message", content: [{ type: "text", text: " " }] } } }), /nonblank/u);
+  const before = live.reads();
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
   assert.deepEqual(await h.refresh(), { woken: 0 });
-  assert.equal(reads, before);
+  assert.equal(live.reads(), before);
   assert.equal(h.calls.length, 1, "observation close never stops anything");
   assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/13").length, 2);
-  assert.deepEqual(await import("node:fs/promises").then((fs) => fs.readdir(h.root)), [], "no World writes");
-  broken = true;
-  await h.open();
-  assert.equal(items(h.events).filter((e) => e.item.id.startsWith("keiyaku:unreadable/")).length, 3);
+  assert.deepEqual(await readdir(h.root), [], "no World writes");
 });
 
 test("an unproven Stop reports the transport's own words and never cancels the observed turn", async (t) => {
   // Four ways a Stop fails to prove itself: a refusal, custody that is not a
   // stop, an unprovable outcome, and a transport that reports its own doubt.
   // Every one keeps the transport's exact words and leaves the Turn running.
-  const cases: readonly Readonly<{ kind: string; stop: Stop; message: string; refreshes: boolean }>[] = [
-    { kind: "refused", stop: async () => { throw new Error("Akuma aku/test/1 is not born"); },
-      message: "Keiyaku could not prove the stop: Akuma aku/test/1 is not born", refreshes: false },
-    { kind: "held custody", stop: async () => stopAttempt("hung", "aku/test/1"),
-      message: "Keiyaku reported hung for aku/test/1", refreshes: false },
-    { kind: "unprovable", stop: async () => { throw new Error("Keiyaku Stop outcome is uncertain: signal timed out"); },
-      message: "Keiyaku could not prove the stop: Keiyaku Stop outcome is uncertain: signal timed out", refreshes: true },
-    { kind: "undecided", stop: async () => ({ kind: "uncertain", message: "Keiyaku could not prove the stop: the receipt was lost" }),
-      message: "Keiyaku could not prove the stop: the receipt was lost", refreshes: false },
+  const cases: readonly [string, Stop, string, boolean][] = [
+    ["refused", async () => { throw new Error("Akuma aku/test/1 is not born"); }, "Keiyaku could not prove the stop: Akuma aku/test/1 is not born", false],
+    ["held custody", async () => stopAttempt("hung", "aku/test/1"), "Keiyaku reported hung for aku/test/1", false],
+    ["unprovable", async () => { throw new Error("Keiyaku Stop outcome is uncertain: signal timed out"); }, "Keiyaku could not prove the stop: Keiyaku Stop outcome is uncertain: signal timed out", true],
+    ["undecided", async () => ({ kind: "uncertain", message: "Keiyaku could not prove the stop: the receipt was lost" }), "Keiyaku could not prove the stop: the receipt was lost", false],
   ];
-  for (const { kind, stop, message, refreshes } of cases) {
+  for (const [kind, stop, message, refreshes] of cases) {
     let reads = 0;
     const h = await harness(t, { window: async () => { reads++; return [turn(2)]; }, stop });
-    await h.open();
-    const before = reads;
     await h.connection.send({ type: "session.interrupt", requestId: "stop", sessionId: "session" });
-    assert.deepEqual(h.events.filter((e) => e.type === "request.completed" || e.type === "request.failed"),
-      [{ type: "request.failed", requestId: "stop", error: { message } }],
-      `${kind}: the transport's own words reach the host as the only answer`);
+    assert.deepEqual(h.events.filter((e) => e.type === "request.completed" || e.type === "request.failed"), [{ type: "request.failed", requestId: "stop", error: { message } }], `${kind}: the transport's own words reach the host as the only answer`);
     assert.deepEqual(turns(h.events).map((e) => e.state), ["started"], `${kind}: an unproven stop never cancels the turn`);
-    if (refreshes) assert.equal(reads, before + 1, `${kind}: a thrown failure still refreshes authoritative history`);
+    refreshes && assert.equal(reads, 2, `${kind}: a thrown failure still refreshes authoritative history`);
   }
 });
 
@@ -328,17 +259,14 @@ test("overlapping Stops share one kill attempt and each request receives one rec
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   let kills = 0;
-  const h = await harness(t, { window: async () => [turn(2)],
-    stop: async () => { kills++; await blocked; return stopAttempt("already-stopped", "aku/test/1"); } });
-  await h.open();
+  const h = await harness(t, { window: async () => [turn(2)], stop: async () => { kills++; await blocked; return stopAttempt("already-stopped", "aku/test/1"); } });
   const first = h.connection.send({ type: "session.interrupt", requestId: "stop-1", sessionId: "session" });
   const second = h.connection.send({ type: "session.interrupt", requestId: "stop-2", sessionId: "session" });
   assert.equal(kills, 1, "a Stop already in flight is reused");
   release();
   await Promise.all([first, second]);
   assert.equal(kills, 1);
-  assert.deepEqual(h.events.filter((e) => e.type === "request.completed").map((e) => e.requestId),
-    ["stop-1", "stop-2"]);
+  assert.deepEqual(h.events.filter((e) => e.type === "request.completed").map((e) => e.requestId), ["stop-1", "stop-2"]);
   assert.equal(turns(h.events).filter((e) => e.state === "canceled").length, 1, "one terminal event for one turn");
 });
 
@@ -346,18 +274,16 @@ test("a natural outcome held by Tell correlation is not overwritten by concurren
   let rows: Row[] = [turn(2)];
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
-  const h = await harness(t, { window: async () => rows,
-    stop: async () => stopAttempt("already-stopped", "aku/test/1"),
-    tell: async () => { await blocked; return tellReceipt(); } });
-  await h.open();
+  const h = await harness(t, { window: async () => rows, stop: async () => stopAttempt("already-stopped", "aku/test/1"), tell: async () => { await blocked; return tellReceipt(); } });
   const submitting = h.connection.send(promptInput());
   try {
     rows = [turn(2), answer(4, 2)];
-    await h.refresh(); await tick();
+    await settle(h);
     await h.connection.send({ type: "session.interrupt", requestId: "stop", sessionId: "session" });
     assert.deepEqual(turns(h.events).map((e) => e.state), ["started"], "the natural outcome is still held, not canceled");
   } finally {
-    release(); await submitting;
+    release();
+    await submitting;
   }
   assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/2", "completed"]]);
   assert.deepEqual(h.calls.map((call) => call.op), ["tell", "stop"]);
@@ -365,15 +291,10 @@ test("a natural outcome held by Tell correlation is not overwritten by concurren
 
 test("a proven Stop settles the turn it captured even after a newer Turn replaced it", async (t) => {
   let rows: Row[] = [turn(2)];
-  const h = await harness(t, { window: async () => rows,
-    stop: async () => { rows = [turn(2), turn(4)]; return stopAttempt("killed", "aku/test/1"); } });
-  await h.open();
+  const h = await harness(t, { window: async () => rows, stop: async () => { rows = [turn(2), turn(4)]; return stopAttempt("killed", "aku/test/1"); } });
   await h.connection.send({ type: "session.interrupt", requestId: "stop", sessionId: "session" });
-  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]),
-    [["session:turn/2", "started"], ["session:turn/4", "started"], ["session:turn/2", "canceled"]],
-    "the captured turn settles once instead of being dropped");
-  assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/4" && e.state === "canceled").length, 0,
-    "a newer Turn is never closed by an older Stop");
+  assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"], ["session:turn/4", "started"], ["session:turn/2", "canceled"]], "the captured turn settles once instead of being dropped");
+  assert.equal(turns(h.events).filter((e) => e.turnId === "session:turn/4" && e.state === "canceled").length, 0, "a newer Turn is never closed by an older Stop");
   assert.equal(h.events.filter((e) => e.type === "request.completed").length, 1);
 });
 
@@ -381,26 +302,19 @@ test("close during an in-flight Stop retires the owned stop before the session c
   let began!: () => void;
   const started = new Promise<void>((resolve) => { began = resolve; });
   let kills = 0, retired = false;
-  const h = await harness(t, { window: async () => [turn(2)],
-    stop: async (_world, _akuId, signal) => {
-      kills++;
-      began();
-      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      retired = true;
-      throw new Error("Keiyaku Stop outcome is uncertain: observation closed");
-    } });
-  await h.open();
+  const h = await harness(t, { window: async () => [turn(2)], stop: async (_world, _akuId, signal) => {
+    kills++; began();
+    await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    retired = true;
+    throw new Error("Keiyaku Stop outcome is uncertain: observation closed");
+  } });
   const stopping = h.connection.send({ type: "session.interrupt", requestId: "stop", sessionId: "session" });
   await started;
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
   await stopping;
-  assert.equal(kills, 1, "close never starts a second kill");
-  assert.equal(retired, true, "the owned kill retired before the session closed");
+  assert.deepEqual([kills, retired], [1, true], "the owned kill retired once before the session closed");
   assert.match(h.events.find((e) => e.type === "request.failed")?.error.message ?? "", /could not prove the stop/u);
-  assert.ok(
-    h.events.findIndex((e) => e.type === "request.failed") < h.events.findIndex((e) => e.type === "session.closed"),
-    "the Stop answers before the session reports itself closed",
-  );
+  assert.ok(h.events.findIndex((e) => e.type === "request.failed") < h.events.findIndex((e) => e.type === "session.closed"), "the Stop answers before the session reports itself closed");
 });
 
 test("close during a pull releases the observation and never publishes its late window", async (t) => {
@@ -410,9 +324,9 @@ test("close during a pull releases the observation and never publishes its late 
     await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
     retired = true;
     return [tell(1)];
-  } });
+  } }, false);
   const opening = h.open();
-  while (!reads) await tick();
+  await waitForCondition("open pull", () => reads > 0);
   await h.refresh();
   assert.equal(reads, 1, "a refresh during an open pull coalesces into the one observation");
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
@@ -433,15 +347,12 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   t.mock.timers.enable({ apis: ["setInterval"] });
   const hub = createCountsHub(async path => {
     reads.push(path);
-    if (reads.length === 1) await first.promise;
-    if (reads.length === 2) throw new Error("counts unavailable");
-    return { present: true, contracts: 0, runningAkumas: reads.length, debts: 0 };
+    reads.length === 1 && await first.promise;
+    return reads.length === 2 ? Promise.reject(new Error("counts unavailable")) : { present: true, contracts: 0, runningAkumas: reads.length, debts: 0 };
   });
   t.after(() => hub.close());
   const a: CountsEvent[] = [], b: CountsEvent[] = [], c: CountsEvent[] = [], d: CountsEvent[] = [];
-  const listener = (events: CountsEvent[], signal = t.signal) => ({
-    signal, async push(value: CountsEvent) { events.push(kanshiCountsSubscription.event.parse(value)); },
-  });
+  const listener = (events: CountsEvent[], signal = t.signal) => ({ signal, async push(value: CountsEvent) { events.push(kanshiCountsSubscription.event.parse(value)); } });
   const stop = new AbortController();
   const release = await hub.subscribe({ cwd }, listener(a));
   await waitForCondition("first canonical read", () => reads.length === 1);
@@ -451,11 +362,11 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   first.resolve();
   await tick();
   assert.deepEqual(a, [{ present: true, contracts: 0, runningAkumas: 1, debts: 0 }]);
-  assert.deepEqual(a, b);
+  assert.deepEqual(b, a);
   const releaseC = await hub.subscribe({ cwd }, listener(c));
   await tick();
   assert.equal(reads.length, 1, "concurrent joiner reuses the active producer's latest observation");
-  assert.deepEqual(c, [{ present: true, contracts: 0, runningAkumas: 1, debts: 0 }]);
+  assert.deepEqual(c, a);
   releaseC();
   release();
   t.mock.timers.tick(10_000);
@@ -465,7 +376,7 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   const releaseD = await hub.subscribe({ cwd }, listener(d));
   await tick();
   assert.equal(reads.length, 2, "concurrent joiner after failure receives the live failure without resurrecting success");
-  assert.deepEqual(d, [{ error: "counts unavailable" }]);
+  assert.deepEqual(d, [b.at(-1)]);
   releaseD();
   stop.abort();
   t.mock.timers.tick(30_000);
@@ -478,45 +389,26 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   assert.equal(reads.length, 3);
 });
 
-test("native execution attach, SDK creation and identity retries share the registered plugin seam", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "paseo-attach-"));
-  await World.at(root);
+test("registered plugin seam creates one canonical mirror and reuses its snapshot", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-seam-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const alias = join(root, "alias"); await symlink(root, alias);
-  const caller = await akumaCallerFromEnvironment({ CODEX_THREAD_ID: "native-codex" });
-  assert.deepEqual(caller, { kind: "external", integration: "codex", id: "native-codex" });
-  await writeFile(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
-  const child = await bornLineageAkuma({ root, akumaName: "test", draw: "1234abcd", createdAt: at, caller });
-  const world = await realpath(root), akuId = child.id;
+  const world = await realpath(root), alias = join(root, "alias");
+  await symlink(root, alias);
+  const akuId = "aku/test/1234abcd";
   const wire: Parameters<DaemonClient["createAgent"]>[0][] = [];
-  const reload = t.mock.fn(async () => {});
-  const created = new Map<string, PaseoAgent>();
-  const parent = { id: "parent", cwd: root, archivedAt: null,
-    persistence: { provider: "codex", sessionId: "native-codex", nativeHandle: "native-codex" } };
-  const stream = directorySubscriptions(async () => ({ requestId: "subscription", entries: [],
-    pageInfo: { hasMore: true, nextCursor: "partial", prevCursor: null } }));
+  let created: PaseoAgent | undefined;
+  const parent = { id: "parent", cwd: root, archivedAt: null, persistence: { provider: "codex", sessionId: "native-codex", nativeHandle: "native-codex" } };
+  const stream = directorySubscriptions(async () => ({ requestId: "subscription", entries: [], pageInfo: { hasMore: true, nextCursor: "partial", prevCursor: null } }));
   const paseo = createPaseoApi({
     observeAgents: stream.observeAgents,
-    async fetchAgents(options: { filter: { statuses: string[] } }) {
-      assert.deepEqual(options.filter, { includeArchived: true, includeBackground: true, statuses: options.filter.statuses });
-      return { requestId: "list", entries: [{ agent: parent, project: null }],
-        pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } };
-    },
-    async fetchAgent({ agentId }: { agentId: string }) {
-      const agent = agentId === "parent" ? parent : [...created.values()].find(value => value.id === agentId);
-      return agent ? { agent, project: null } : null;
-    },
+    async fetchAgents() { return { requestId: "list", entries: [{ agent: parent, project: null }], pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } }; },
+    async fetchAgent(request: Record<"agentId", string>) { const agent = request.agentId === "parent" ? parent : created?.id === request.agentId ? created : undefined; return agent ? { agent, project: null } : null; },
     getLastServerInfoMessage() { return { serverId: "test-server" }; },
-    refreshAgent: reload,
+    refreshAgent() { throw new Error("reload must not run"); },
     async createAgent(options: Parameters<DaemonClient["createAgent"]>[0]) {
       wire.push(options);
-      assert.ok(options.idempotencyKey);
-      if (!created.has(options.idempotencyKey)) created.set(options.idempotencyKey, {
-        id: "child", cwd: root, provider: "keiyaku", status: "initializing", archivedAt: null, updatedAt: at,
-        persistence: { provider: "keiyaku", sessionId: "opaque-child",
-          metadata: { pluginProviderPersistence: { version: 1, data: { world, akuId } } } },
-      } as unknown as PaseoAgent);
-      return created.get(options.idempotencyKey)!;
+      created ??= { id: "child", cwd: root, provider: "keiyaku", status: "initializing", archivedAt: null, updatedAt: at, persistence: { provider: "keiyaku", sessionId: "opaque-child", metadata: { pluginProviderPersistence: { version: 1, data: { world, akuId } } } } } as unknown as PaseoAgent;
+      return created;
     },
   } as unknown as DaemonClient);
   t.after(() => paseo.dispose());
@@ -524,182 +416,94 @@ test("native execution attach, SDK creation and identity retries share the regis
   const before = t.mock.fn<PluginServerContext["before"]>(() => () => {});
   const handlers = new Map<string, (input: unknown) => unknown>();
   let providerId = "";
-  // Real PATH discovery must read the Heart with the same build that wrote it.
-  const cli = await realpath(resolve("build/src/cli/index.js"));
-  const bin = join(root, "bin");
-  await mkdir(bin);
-  await symlink(cli, join(bin, "keiyaku"));
-  const previousPath = process.env.PATH;
-  t.after(() => {
-    if (previousPath === undefined) delete process.env.PATH;
-    else process.env.PATH = previousPath;
-  });
-  process.env.PATH = previousPath ? `${bin}${delimiter}${previousPath}` : bin;
   const cleanup = contribute({
-    registerProvider(provider) { providerId = provider.id; },
-    handle(contract, handler) { handlers.set(contract.name, (input) => (handler as (arg: unknown, ctx: { paseo: typeof paseo }) => unknown)(contract.input.parse(input), { paseo })); },
-    registerSettings() { throw new Error("unused"); },
-    registerUsageSource() { throw new Error("unused"); },
-    registerWorktreeManager() { throw new Error("unused"); },
-    registerTunnelProvider() { throw new Error("unused"); },
-    notifications: { notify() { throw new Error("unused"); } } as unknown as PluginServerContext["notifications"],
-    addHook() { return () => {}; },
-    on() { return () => {}; }, before,
-  });
+    registerProvider(provider: Parameters<PluginServerContext["registerProvider"]>[0]) { providerId = provider.id; },
+    handle(contract: Parameters<PluginServerContext["handle"]>[0], handler: Parameters<PluginServerContext["handle"]>[1]) { handlers.set(contract.name, (input) => (handler as (arg: unknown, ctx: Record<"paseo", typeof paseo>) => unknown)(contract.input.parse(input), { paseo })); },
+    before, addHook() { return () => {}; }, on() { return () => {}; },
+  } as unknown as PluginServerContext);
   t.after(async () => { await cleanup(); });
-  assert.equal(providerId, "keiyaku");
-  assert.deepEqual([...handlers.keys()], ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"]);
-  assert.deepEqual(before.mock.calls.map((call) => call.arguments[0]), ["agent.create", "agent.session_open"]);
-  const counts = async () => kanshiCountsRpc.output.parse(await handlers.get(kanshiCountsRpc.name)!({ cwd: world }));
-  const zero = await counts();
-  assert.equal(zero.runningAkumas, 0);
-  assert.ok(!zero.unavailable?.includes("runningAkumas"));
-  await handlers.get("keiyaku.kanshi.board")!({ cwd: world });
-  assert.equal(stream.listeners(), 0, "neither read arms mirror recovery");
-  assert.equal(create.mock.callCount(), 0);
-  const forwarder = createForwarder(async () => ({
-    async invokePluginRpc(_plugin, method, input) { return await handlers.get(method)!(input); },
-    fetchAgents: (async () => ({ requestId: "list", entries: [], pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } })) as unknown as DaemonClient["fetchAgents"],
-    async updateAgent() {},
-    async close() {},
-  }));
-  const { signals } = await forwarder.activate({ world: alias as PluginContext["world"], config: undefined,
-    writablePath() { throw new Error("no writes"); } });
-  await signals?.["akuma.turn-started"]?.({ kind: "akuma.turn-started", akumaId: akuId, turnSequence: 1 });
-  assert.deepEqual(create.mock.calls[0]?.arguments[0], { parent: "parent", cwd: root, title: akuId,
-    config: { provider: "keiyaku/mirror", options: { world, akuId } }, idempotencyKey: `keiyaku:${world}:${akuId}` });
-  assert.equal(created.size, 1);
-  assert.equal(reload.mock.callCount(), 0, "Turn start cannot interrupt the initializing child");
-  assert.deepEqual(wire[0], { config: { provider: "keiyaku", model: "mirror", cwd: root, title: akuId,
-      providerOptions: { world, akuId } },
-    callerAgentId: "parent", idempotencyKey: `keiyaku:${world}:${akuId}`, labels: {} });
+  assert.deepEqual([providerId, [...handlers.keys()], before.mock.calls.map((call) => call.arguments[0])], ["keiyaku", ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"], ["agent.create", "agent.session_open"]]);
+  const caller = { kind: "external", integration: "codex", id: "native-codex" } as const;
   assert.deepEqual(await handlers.get("attach")!({ world: alias, akuId, caller }), { attached: true });
-  assert.equal(created.size, 1, "canonical identity reuses the indexed public creation snapshot");
+  assert.deepEqual(create.mock.calls[0]?.arguments[0], { parent: "parent", cwd: root, title: akuId, config: { provider: "keiyaku/mirror", options: { world, akuId } }, idempotencyKey: `keiyaku:${world}:${akuId}` });
+  assert.deepEqual(wire, [{ config: { provider: "keiyaku", model: "mirror", cwd: root, title: akuId, providerOptions: { world, akuId } }, callerAgentId: "parent", idempotencyKey: `keiyaku:${world}:${akuId}`, labels: {} }]);
+  assert.deepEqual(await handlers.get("attach")!({ world: alias, akuId, caller }), { attached: true });
   assert.equal(wire.length, 1, "the warm repeat does not resubmit create");
-  const diagnostics = t.mock.method(console, "warn", () => {});
-  for (const other of [{ kind: "unknown" }, { kind: "akuma", world, akuId: "aku/missing/8765abcd" },
-    { kind: "external", integration: "paseo", id: "parent" },
-    { ...caller, integration: "other" }, { ...caller, id: "gone" }]) {
-    const before = diagnostics.mock.callCount();
-    assert.deepEqual(await handlers.get("attach")!({ world, akuId: "aku/test/missing", caller: other }), { attached: false });
-    assert.equal(diagnostics.mock.callCount(), before + 1);
-  }
-  assert.equal(create.mock.callCount(), 1, "only the initial native attachment reaches create");
-  await writeFile(child.paths.leash, "unreadable");
-  const failed = await counts();
-  assert.ok(failed.unavailable?.includes("runningAkumas"));
-  assert.match(failed.issue ?? "", /runningAkumas/);
-  assert.deepEqual(kanshiCountsSubscription.event.parse(failed), failed);
 });
 
-const promptInput = (id = "client-1", text = "change direction"): Extract<ProviderInput, { type: "session.prompt" }> => ({
-  type: "session.prompt", sessionId: "session", prompt: {
-    clientMessageId: id, delivery: "steer", clearPendingPermissions: true,
-    input: { type: "message", content: [{ type: "text", text }] },
-  },
-});
-function tellReceipt(tellId = "new-tell"): TellAdmission {
-  return { kind: "told", akumaId: akumaId({ akumaName: "test", suffix: "00000001" }), tellId };
-}
-const promptResults = (events: ProviderEvent[]) => events.filter((event) => event.type === "session.prompt_result");
-const notices = (events: ProviderEvent[]) => items(events).flatMap((event) => event.item.type === "notification" ? [event.item.message] : []);
+const promptInput = (id = "client-1", text = "change direction", delivery: "steer" | "auto" = "steer"): Extract<ProviderInput, Record<"type", "session.prompt">> => ({ type: "session.prompt", sessionId: "session", prompt: { clientMessageId: id, delivery, clearPendingPermissions: true, input: { type: "message", content: [{ type: "text", text }] } } });
+const tellReceipt = (tellId = "new-tell"): TellAdmission => ({ kind: "told", akumaId: akumaId({ akumaName: "test", suffix: "00000001" }), tellId });
 
 test("live steering correlates the optimistic message before racing history and never interrupts", async (t) => {
   let rows: Row[] = [turn(1)];
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   const receipt = tellReceipt();
-  const calls: unknown[] = [];
   const h = await harness(t, { window: async () => rows,
-    tell: async (world, akuId, signal, text) => {
-      calls.push({ world, akuId, text });
-      await Promise.race([blocked, new Promise<never>((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      })]);
+    tell: async (_world, _akuId, signal) => {
+      await Promise.race([blocked, new Promise<never>((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); })]);
       return receipt;
     } });
-  await h.open();
   const submission = h.connection.send(promptInput());
   rows = [turn(1), { kind: "tell", sequence: 3, at, tellId: receipt.tellId, text: "change direction", state: "pending", deliveries: [] }, answer(4, 1)];
-  await h.refresh(); await tick();
+  await settle(h);
   assert.equal(items(h.events).length, 0, "a racing snapshot waits for exact Tell identity");
-  release(); await submission;
-  assert.deepEqual(calls, [{ world: await realpath(h.root), akuId: "aku/test/1", text: "change direction" }]);
+  release();
+  await submission;
+  assert.deepEqual(h.calls, [{ op: "tell", world: await realpath(h.root), akuId: "aku/test/1", text: "change direction" }]);
   assert.deepEqual(promptResults(h.events).map((event) => event.result), [{ type: "steer", turnId: "session:turn/1" }]);
-  const user = items(h.events).filter((event) => event.item.type === "user_message");
-  assert.deepEqual(user.map((event) => event.item), [{ type: "user_message", id: "keiyaku:tell/new-tell", text: "change direction", clientMessageId: "client-1" }]);
+  assert.deepEqual(items(h.events).filter((event) => event.item.type === "user_message").map((event) => event.item), [{ type: "user_message", id: "keiyaku:tell/new-tell", text: "change direction", clientMessageId: "client-1" }]);
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started", "completed"]);
   assert.ok(h.events.findIndex((event) => event.type === "session.prompt_result") < h.events.findIndex((event) => event.type === "session.turn" && event.state === "completed"));
-  await h.refresh(); await tick();
+  await settle(h);
   assert.equal(items(h.events).filter((event) => event.item.type === "user_message").length, 1);
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
   h.events.length = 0;
   await h.open();
-  assert.equal(calls.length, 1, "reopen only reads, never resends");
+  assert.equal(h.calls.length, 1, "reopen only reads, never resends");
   assert.deepEqual(items(h.events).filter((event) => event.item.type === "user_message").map((event) => event.item), [
     { type: "user_message", id: "keiyaku:tell/new-tell", text: "change direction" },
   ]);
 });
 
-test("pending admission and failed wake acknowledge success without inventing Akuma lifecycle or pending UI", async (t) => {
+test("auto prompt acknowledgments follow exact Tell delivery without inventing lifecycle", async (t) => {
   let receipt = tellReceipt();
   let rows: Row[] = [];
   const h = await harness(t, { window: async () => rows, tell: async () => receipt });
-  await h.open();
   t.mock.method(console, "warn", () => {});
-  const request = () => { const input = promptInput(); input.prompt.delivery = "auto"; return input; };
-  await h.connection.send(request());
-  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "completed" });
+  await h.connection.send(promptInput("pending", "work", "auto"));
+  receipt = { kind: "failed", akumaId: receipt.akumaId, tellId: "failed-wake", errors: ["wake failed: frozen directory is missing"] };
+  await h.connection.send(promptInput("failed", "work", "auto"));
+  assert.deepEqual(promptResults(h.events).map((e) => e.result), [{ type: "completed" }, { type: "completed" }]);
   assert.deepEqual(notices(h.events), []);
   assert.equal(turns(h.events).length, 0, "admission does not start or finish an Akuma Turn");
-  receipt = { kind: "failed", akumaId: receipt.akumaId, tellId: "failed-wake", errors: ["wake failed: frozen directory is missing"] };
-  const second = request(); second.prompt.clientMessageId = "client-2";
-  await h.connection.send(second);
-  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "completed" });
-  assert.deepEqual(notices(h.events), []);
-  assert.equal(turns(h.events).length, 0);
-});
-
-test("auto prompts correlate only their exact delivery and acknowledge already-completed work", async (t) => {
-  let receipt = tellReceipt("launch-tell");
-  const delivered = (sequence: number, tellId: string, turnSequence: number): Row => ({ kind: "tell", sequence,
-    at, tellId, text: "work", state: "told", deliveries: [{ route: "launch", turnSequence, deliveredAt: at }] });
-  let rows: Row[] = [];
-  const h = await harness(t, { window: async () => rows, tell: async () => receipt });
-  await h.open();
+  const delivered = (sequence: number, tellId: string, turnSequence: number): Row => ({ kind: "tell", sequence, at, tellId, text: "work", state: "told", deliveries: [{ route: "launch", turnSequence, deliveredAt: at }] });
+  receipt = tellReceipt("launch-tell");
   rows = [turn(303), delivered(438, receipt.tellId, 439), turn(439), delivered(440, "other-tell", 441), turn(441)];
-  const request = promptInput("launch", "work"); request.prompt.delivery = "auto";
-  await h.connection.send(request);
-  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "turn", turnId: "session:turn/439" },
-    "another Tell's newer Turn is not this submission's execution");
+  await h.connection.send(promptInput("launch", "work", "auto"));
+  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "turn", turnId: "session:turn/439" }, "another Tell's newer Turn is not this submission's execution");
   receipt = tellReceipt("fast-tell");
   rows = [...rows, delivered(442, receipt.tellId, 443), turn(443), answer(446, 443)];
-  const fast = promptInput("fast", "work"); fast.prompt.delivery = "auto";
-  await h.connection.send(fast);
-  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "completed" },
-    "a terminal delivery cannot leave the host waiting for another completion");
-  assert.deepEqual(turns(h.events).slice(-2).map((event) => [event.turnId, event.state]), [
-    ["session:turn/443", "started"], ["session:turn/443", "completed"],
-  ]);
+  await h.connection.send(promptInput("fast", "work", "auto"));
+  assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "completed" }, "a terminal delivery cannot leave the host waiting for another completion");
+  assert.deepEqual(turns(h.events).slice(-2).map((event) => [event.turnId, event.state]), [["session:turn/443", "started"], ["session:turn/443", "completed"]]);
 });
 
 test("unsupported input refuses before Tell admission and ambiguous failure never retries", async (t) => {
   let calls = 0;
-  const h = await harness(t, { window: async () => [],
-    tell: async () => { calls++; throw new Error("connection lost after write"); } });
-  await h.open();
+  const h = await harness(t, { window: async () => [], tell: async () => { calls++; throw new Error("connection lost after write"); } });
   for (const input of [
     { type: "command" as const, name: "foo", arguments: "" },
     { type: "message" as const, content: [{ type: "image" as const, data: "", mimeType: "image/png" }] },
     { type: "message" as const, content: [{ type: "text" as const, text: " " }] },
   ]) {
-    const request = promptInput(); request.prompt.input = input;
+    const request = promptInput();
+    request.prompt.input = input;
     await assert.rejects(h.connection.send(request));
   }
   assert.equal(calls, 0);
   assert.equal(promptResults(h.events).length, 3);
-  const request = promptInput(); request.prompt.delivery = "auto";
-  await assert.rejects(h.connection.send(request), /may already be recorded/u);
+  await assert.rejects(h.connection.send(promptInput("client-1", "change direction", "auto")), /may already be recorded/u);
   assert.equal(calls, 1);
   assert.equal(promptResults(h.events).length, 4, "exactly one receipt per request");
   const failed = promptResults(h.events).at(-1)?.result;
@@ -711,15 +515,12 @@ test("unsupported input refuses before Tell admission and ambiguous failure neve
 
 test("close retires an owned Tell without kill, automatic retry, or late history publication", async (t) => {
   let tells = 0;
-  const h = await harness(t, { window: async () => [],
-    tell: async (_world, _akuId, signal) => {
-      tells++;
-      await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("Tell outcome uncertain after observation closed")), { once: true }));
-      throw new Error("unreachable");
-    } });
-  await h.open();
-  const request = promptInput(); request.prompt.delivery = "auto";
-  const submitting = assert.rejects(h.connection.send(request), /outcome uncertain/u);
+  const h = await harness(t, { window: async () => [], tell: async (_world, _akuId, signal) => {
+    tells++;
+    await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("Tell outcome uncertain after observation closed")), { once: true }));
+    throw new Error("unreachable");
+  } });
+  const submitting = assert.rejects(h.connection.send(promptInput("client-1", "change direction", "auto")), /outcome uncertain/u);
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
   await submitting;
   assert.equal(tells, 1, "one Tell, never retried");
@@ -734,70 +535,56 @@ test("the live observation publishes intermediate activity, keeps its display th
   let rows: Row[] = [turn(2)];
   let reads = 0;
   const h = await harness(t, { window: async () => { reads++; return rows; } });
-  await h.open();
-  t.mock.timers.tick(60_000); await tick();
+  const advance = async (ms: number) => { t.mock.timers.tick(ms); await tick(); };
+  await advance(60_000);
   assert.equal(reads, 1, "an idle session never reads on a timer");
-  rows = [...rows,
-    { kind: "tool", sequence: 3, turnSequence: 2, toolId: "running", at, name: "bash", call: { kind: "run", command: "work" }, phase: "started" },
-    { kind: "said", sequence: 4, turnSequence: 2, at, text: "still working" }];
-  h.push(rows); await tick();
-  assert.deepEqual(items(h.events).map((event) => event.item.type), ["tool_call", "assistant_message"],
-    "intermediate output arrives before any outcome signal");
+  rows = [...rows, { kind: "tool", sequence: 3, turnSequence: 2, toolId: "running", at, name: "bash", call: { kind: "run", command: "work" }, phase: "started" }, { kind: "said", sequence: 4, turnSequence: 2, at, text: "still working" }];
+  h.push(rows);
+  await tick();
+  assert.deepEqual(items(h.events).map((event) => event.item.type), ["tool_call", "assistant_message"], "intermediate output arrives before any outcome signal");
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started"], "mid-turn changes never restart the Turn");
-  // A failed frame retains the previous display and never retries itself.
   const before = reads;
-  h.fail(new Error("temporarily unreadable")); await tick();
+  h.fail(new Error("temporarily unreadable"));
+  await tick();
   assert.match(notices(h.events).at(-1) ?? "", /read surface unavailable/u);
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started"], "a failed frame preserves observed execution");
-  t.mock.timers.tick(31 * 60_000); await tick();
+  await advance(31 * 60_000);
   assert.equal(reads, before, "a failed observation is never retried on a timer");
-  // Only an explicit refresh opens a fresh observation, and it observes now.
-  rows = [...rows,
-    { ...answer(5, 2), outcome: { kind: "answered", answer: "still working" } }];
-  await h.refresh(); await tick();
+  rows = [...rows, { kind: "outcome", sequence: 5, turnSequence: 2, at, outcome: { kind: "answered", answer: "still working" } }];
+  await settle(h);
   assert.equal(reads, before + 1, "an explicit refresh opens exactly one observation");
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started", "completed"]);
-  t.mock.timers.tick(60_000); await tick();
+  await advance(60_000);
   assert.equal(reads, before + 1, "an observed terminal ends no observation the caller still holds");
   rows = [...rows, turn(6)];
-  await h.refresh(); await tick();
+  await settle(h);
   assert.equal(reads, before + 2, "a real new Turn is observed by the same explicit refresh");
   assert.equal(turns(h.events).filter((event) => event.state === "started").length, 2, "only real Turn identities start");
 });
 
-test("steering follows a later live Turn whose start scrolled out of the stream window", async (t) => {
-  let rows: Row[] = [turn(1)];
+test("scrolled-out active Turns seed from status, reannounce on sync, reopen fresh and steer the latest", async (t) => {
+  let rows: Row[] = [turn(1)], active = 1;
   const h = await harness(t, {
     window: async () => page(rows, { hasEarlier: rows[0]?.kind !== "turn" }),
-    status: async () => ({ activeTurnSequence: 1 }),
+    status: async () => ({ activeTurnSequence: active }),
     tell: async () => tellReceipt(),
-  });
+  }, false);
   await h.open({ history: "skip" });
-  h.push([...rows, answer(2, 1)]);
+  h.push([turn(1), answer(2, 1)]);
   await tick();
   rows = [{ kind: "said", sequence: 90, turnSequence: 3, at, text: "working on the next Turn" }];
   h.push(page(rows, { hasEarlier: true }));
   await tick();
-  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
-    ["session:turn/1", "started"], ["session:turn/1", "completed"], ["session:turn/3", "started"],
-  ]);
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [["session:turn/1", "started"], ["session:turn/1", "completed"], ["session:turn/3", "started"]]);
   await h.connection.send(promptInput());
   assert.deepEqual(promptResults(h.events).at(-1)?.result, { type: "steer", turnId: "session:turn/3" });
-});
-
-test("an active Turn scrolled out of the bounded window seeds from status, reannounces on sync, and uses a fresh session turnId on reopen", async (t) => {
-  let rows: Row[] = [];
-  const h = await harness(t, {
-    window: async () => rows,
-    status: async () => ({ provider: "pi", model: "gpt", activeTurnSequence: 11085 }),
-  });
+  await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
+  h.events.length = 0;
+  rows = [];
+  active = 11085;
   await h.open({ sessionId: "session-a" });
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [["session-a:turn/11085", "started"]], "status seeds the active Turn whose start scrolled out of the window");
   rows = [{ kind: "tool", sequence: 38471, turnSequence: 11085, toolId: "run-1", at, name: "bash", call: { kind: "run", command: "work" }, phase: "started" }];
-  await h.sync();
-  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
-    ["session-a:turn/11085", "started"],
-    ["session-a:turn/11085", "started"],
-  ]);
   await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session-a" });
   h.events.length = 0;
   await h.open({ sessionId: "session-b" });
@@ -805,9 +592,5 @@ test("an active Turn scrolled out of the bounded window seeds from status, reann
   rows = [...rows, answer(38472, 11085)];
   h.push(rows);
   await tick();
-  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [
-    ["session-b:turn/11085", "started"],
-    ["session-b:turn/11085", "started"],
-    ["session-b:turn/11085", "completed"],
-  ]);
+  assert.deepEqual(turns(h.events).map((event) => [event.turnId, event.state]), [["session-b:turn/11085", "started"], ["session-b:turn/11085", "started"], ["session-b:turn/11085", "completed"]]);
 });

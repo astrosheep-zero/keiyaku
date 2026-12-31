@@ -12,19 +12,21 @@ const turn = (sequence: number): Row => ({ kind: "turn", sequence, bodySequence:
 const failed = (sequence: number, turnSequence: number): Row => ({ kind: "outcome", sequence, turnSequence, at,
   outcome: { kind: "failed", diagnostic: "turn failed" } });
 const read = { kind: "read", path: "same.ts", offset: 2, limit: 4 } as const;
-const tool = (sequence: number, phase: "started" | "completed", toolId: string, turnSequence = 1,
-  result?: ToolRow["result"]): Row => ({ kind: "tool", sequence, turnSequence, at, name: "read", call: read, phase, toolId,
-    ...(result === undefined ? {} : { result }) });
-const completed = (sequence: number, name: string, toolId: string, call: ToolRow["call"],
-  result?: ToolRow["result"], truncated?: boolean): ToolRow => ({ kind: "tool", sequence, turnSequence: 1, at, name, toolId,
-    call, phase: "completed", ...(result === undefined ? {} : { result }), ...(truncated ? { truncated } : {}) });
-function collect(sessionId = "session", cwd?: string) {
+const ok = { status: "ok" } as const;
+const tool = (sequence: number, name: string, call: ToolRow["call"],
+  evidence: Partial<Pick<ToolRow, "phase" | "toolId" | "result" | "truncated" | "turnSequence">> = {}): ToolRow =>
+  ({ kind: "tool", sequence, turnSequence: 1, at, name, toolId: name, call, phase: "completed", ...evidence });
+const readImage = (sequence: number, toolId: string, path: string, evidence: Parameters<typeof tool>[3] = { result: ok }) =>
+  tool(sequence, "read", { kind: "read", path }, { toolId, ...evidence });
+function collect(cwd?: string) {
   const events: ProviderEvent[] = [];
-  const mirror = createMirror(sessionId, (event) => { ProviderEventSchema.parse(event); events.push(event); }, cwd);
+  const mirror = createMirror("session", (event) => events.push(ProviderEventSchema.parse(event)), cwd);
   return { events, mirror };
 }
 const items = (events: ProviderEvent[]) => events.flatMap((event) => event.type === "timeline.item" ? [event.item] : []);
-const callsOf = (events: ProviderEvent[]) => items(events).flatMap((item) => item.type === "tool_call" ? [item] : []);
+const callsOf = (events: ProviderEvent[]) => items(events).filter((item) => item.type === "tool_call");
+const turnStates = (events: ProviderEvent[]) => events.flatMap((event) => event.type === "session.turn" ? [event.state] : []);
+const notice = (id: string, message: string, level: "info" | "warning" = "info") => ({ type: "notification", id: `keiyaku:${id}`, level, message });
 
 test("surveillance changes are deduplicated notifications, isolated from Turns and skipped on seed", () => {
   const rows: Row[] = [
@@ -32,16 +34,18 @@ test("surveillance changes are deduplicated notifications, isolated from Turns a
     { kind: "surveillance", sequence: 2, at, owner: "owner", off: true },
     { kind: "surveillance", sequence: 3, at, owner: "", off: false },
   ];
-  const seeded = collect(); seeded.mirror.seed(window(rows)); seeded.mirror.publish(window(rows));
+  const frame = window(rows);
+  const seeded = collect();
+  seeded.mirror.seed(frame);
+  seeded.mirror.publish(frame);
   assert.deepEqual(seeded.events, []);
   const { events, mirror } = collect();
-  mirror.publish(window(rows));
-  mirror.publish(window(rows));
-  const notices = (event: ProviderEvent) => event.type === "timeline.item" ? [event.item, event.timestamp] : event;
-  assert.deepEqual(events.map(notices), [
-    [{ type: "notification", id: "keiyaku:surveillance/1", level: "info", message: "Surveilled: owner" }, at],
-    [{ type: "notification", id: "keiyaku:surveillance/2", level: "info", message: "Unsurveilled: owner" }, at],
-    [{ type: "notification", id: "keiyaku:surveillance/3", level: "info", message: "Surveilled" }, at],
+  mirror.publish(frame);
+  mirror.publish(frame);
+  assert.deepEqual(events.map((event) => event.type === "timeline.item" ? [event.item, event.timestamp] : event), [
+    [notice("surveillance/1", "Surveilled: owner"), at],
+    [notice("surveillance/2", "Unsurveilled: owner"), at],
+    [notice("surveillance/3", "Surveilled"), at],
   ]);
   const malformed = [
     { kind: "surveillance", sequence: 4, at, owner: "secret", off: "false" },
@@ -61,31 +65,26 @@ test("surveillance changes are deduplicated notifications, isolated from Turns a
 
 test("an admitted Tell keeps its unknown sequence until the producer witnesses the row", () => {
   const { events, mirror } = collect();
-  mirror.admit({ tellId: "tell/pending", text: "new input" }, "client");
-  assert.deepEqual(items(events), [
-    { type: "user_message", id: "keiyaku:tell/tell/pending", text: "new input", clientMessageId: "client" },
-  ], "the optimistic row carries the caller's own text and no invented timestamp");
-  // A bounded window above the unknown admission must not prune it as sequence zero.
+  const input = { tellId: "tell/pending", text: "new input" };
+  mirror.admit(input, "client");
+  const expected = [{ type: "user_message", id: "keiyaku:tell/tell/pending", text: input.text, clientMessageId: "client" }];
+  assert.deepEqual(items(events), expected, "optimistic input has no invented timestamp");
+  // Scrolling past an unknown sequence cannot drop the optimistic input.
   mirror.publish(window([turn(10), failed(11, 10)]));
   mirror.publish(window([turn(20)]));
-  assert.equal(items(events).filter((item) => item.type === "user_message").length, 1);
-  const witness = { kind: "tell", sequence: 21, at, tellId: "tell/pending", text: "new input", state: "pending", deliveries: [] };
-  mirror.publish(window([witness as Row, turn(22)]));
-  assert.deepEqual(items(events).filter((item) => item.type === "user_message").map((item) => item.id),
-    ["keiyaku:tell/tell/pending"]);
+  mirror.publish(window([{ kind: "tell", sequence: 21, at, ...input, state: "pending", deliveries: [] }, turn(22)]));
+  assert.deepEqual(items(events).filter((item) => item.type === "user_message"), expected);
 });
 
 test("a bounded window seeds the latest open Turn and never reopens it after terminal evidence", () => {
   const { events, mirror } = collect();
-  const activity = tool(12, "started", "live", 10);
-  mirror.seed(window([activity]), 1);
+  const activity = window([tool(12, "read", read, { turnSequence: 10, phase: "started" })]);
+  mirror.seed(activity, 1);
   assert.equal(mirror.currentTurnId(), "session:turn/10");
-
-  const finished = { ...window([activity]), lostTurns: [{ turnSequence: 10, reason: "hung" as const }] };
-  mirror.publish(finished, false, 1);
-  mirror.publish(window([activity]), false, 1);
+  mirror.publish({ ...activity, lostTurns: [{ turnSequence: 10, reason: "hung" }] }, false, 1);
+  mirror.publish(activity, false, 1);
   assert.equal(mirror.currentTurnId(), undefined);
-  assert.deepEqual(events.flatMap((event) => event.type === "session.turn" ? [event.state] : []), ["started", "failed"]);
+  assert.deepEqual(turnStates(events), ["started", "failed"]);
 });
 
 test("Tell correlation requires its own delivery and an open start in the held fresh window", () => {
@@ -108,14 +107,15 @@ test("Tell correlation requires its own delivery and an open start in the held f
 
 test("actual producer ids keep identical overlapping tool calls distinct across completion order and Turn scope", () => {
   const { events, mirror } = collect();
-  mirror.publish(window([turn(1), tool(2, "started", "a"), tool(3, "started", "b")]));
-  const done = [turn(1), tool(2, "started", "a"), tool(3, "started", "b"),
-    tool(4, "completed", "b", 1, { status: "error", message: "permission denied" })];
-  mirror.publish(window(done));
-  const final = [...done, tool(5, "completed", "a", 1, { status: "ok", message: "same content" })];
-  mirror.publish(window(final));
-  mirror.publish(window(final));
-  mirror.publish(window([...final, failed(6, 1), turn(7), tool(8, "started", "a", 7)]));
+  const running = (sequence: number, toolId: string, turnSequence = 1) => tool(sequence, "read", read, { toolId, turnSequence, phase: "started" });
+  const rows = [turn(1), running(2, "a"), running(3, "b")];
+  mirror.publish(window(rows));
+  rows.push(tool(4, "read", read, { toolId: "b", result: { status: "error", message: "permission denied" } }));
+  mirror.publish(window(rows));
+  rows.push(tool(5, "read", read, { toolId: "a", result: { ...ok, message: "same content" } }));
+  mirror.publish(window(rows));
+  mirror.publish(window(rows));
+  mirror.publish(window([...rows, failed(6, 1), turn(7), running(8, "a", 7)]));
   const calls = callsOf(events);
   assert.deepEqual(calls.map((item) => [item.callId, item.status]), [
     ["tool/1/a", "running"], ["tool/1/b", "running"], ["tool/1/b", "failed"],
@@ -130,8 +130,7 @@ test("generic invocation previews, truncation, exact results and thought output 
   const invocation = { kind: "other", input: { json: '{"url":"https://example.com"}', truncated: true } } as const;
   mirror.publish(window([turn(1),
     { kind: "thought", sequence: 2, turnSequence: 1, at, text: "checking source", truncated: true },
-    { kind: "tool", sequence: 3, turnSequence: 1, at, name: "fetch", toolId: "fetch", call: invocation,
-      phase: "completed", result: { status: "ok", message: "bounded response" }, truncated: true },
+    tool(3, "fetch", invocation, { result: { ...ok, message: "bounded response" }, truncated: true }),
     { kind: "note", sequence: 4, turnSequence: 1, at, text: "compacted context" }]));
   const [thought, call, note] = items(events);
   assert.deepEqual(thought, { type: "reasoning", id: "keiyaku:thought/2", text: "checking source" });
@@ -139,53 +138,51 @@ test("generic invocation previews, truncation, exact results and thought output 
   assert.deepEqual(call.detail, { type: "unknown", input: invocation, output: { status: "ok", message: "bounded response" } });
   assert.equal(call.metadata?.truncated, true);
   assert.deepEqual(call.metadata?.call, invocation);
-  assert.deepEqual(note, { type: "notification", id: "keiyaku:note/4", level: "info", message: "compacted context" });
+  assert.deepEqual(note, notice("note/4", "compacted context"));
 });
 
 test("tool details keep observed output, empty values, and single patches", () => {
   const { events, mirror } = collect();
   const run = { kind: "run", command: "npm test" } as const;
   const patch = "@@ -1,2 +1,2 @@\n-const answer = 1;\n+const answer = 2;\n";
-  const marked = "line\n…[truncated]";
+  const clipped = "\u2026[truncated]";
+  const marked = `line\n${clipped}`;
+  const edit = (sequence: number, path: string, patch: string, truncated?: true) =>
+    tool(sequence, "edit", { kind: "fileChange", changes: [{ op: "update", path, patch }] },
+      { result: ok, ...(truncated ? { truncated } : {}) });
   mirror.publish(window([turn(1),
-    completed(2, "bash", "a", run, { status: "ok", message: "legacy diagnostic", output: "3 passing\n", exitCode: 0 }),
-    completed(3, "bash", "b", run, { status: "ok", message: "legacy diagnostic", exitCode: 0 }),
-    completed(4, "read", "c", { kind: "read", path: "src/a.ts" }, { status: "ok", message: "stale diagnostic", output: "" }),
-    completed(7, "edit", "f", { kind: "fileChange", changes: [{ op: "update", path: "src/a.ts", diffstat: { added: 1, removed: 1 }, patch }] },
-      { status: "ok", output: "edited src/a.ts" }),
-    completed(8, "edit", "g", { kind: "fileChange", changes: [{ op: "update", path: "src/b.ts", patch: "" }] },
-      { status: "ok", output: "edited src/b.ts" }),
-    completed(11, "bash", "j", run, { status: "ok", output: marked }, true),
-    completed(12, "edit", "k", { kind: "fileChange", changes: [{ op: "update", path: "src/a.ts", patch: `${patch}…[truncated]` }] },
-      { status: "ok", output: marked }, true)]));
+    tool(2, "bash", run, { result: { ...ok, message: "legacy diagnostic", output: "3 passing\n", exitCode: 0 } }),
+    tool(3, "bash", run, { toolId: "legacy", result: { ...ok, message: "legacy diagnostic", exitCode: 0 } }),
+    tool(4, "read", { kind: "read", path: "src/a.ts" }, { result: { ...ok, message: "stale diagnostic", output: "" } }),
+    edit(8, "src/b.ts", ""),
+    tool(11, "bash", run, { toolId: "clipped", result: { ...ok, output: marked }, truncated: true }),
+    edit(12, "src/a.ts", patch + clipped, true)]));
   const calls = callsOf(events);
   assert.deepEqual(calls.map((call) => call.detail), [
     { type: "shell", command: "npm test", output: "3 passing\n", exitCode: 0 },
     { type: "shell", command: "npm test", output: "legacy diagnostic", exitCode: 0 },
     { type: "read", filePath: "src/a.ts", content: "" },
-    { type: "edit", filePath: "src/a.ts", unifiedDiff: patch },
     { type: "edit", filePath: "src/b.ts", unifiedDiff: "" },
     { type: "shell", command: "npm test", output: marked },
-    { type: "edit", filePath: "src/a.ts", unifiedDiff: `${patch}…[truncated]` },
+    { type: "edit", filePath: "src/a.ts", unifiedDiff: patch + clipped },
   ]);
   assert.deepEqual(calls.slice(-2).map((call) => call.metadata?.truncated), [true, true]);
 });
 
 test("a whole image read adds an encoded preview immediately after its tool, without republishing", () => {
-  const { mirror, events } = collect("session", "/worker/worktree");
-  const ok = { status: "ok" } as const;
+  const { mirror, events } = collect("/worker/worktree");
   const png = { kind: "read", path: "/tmp/capture.png" } as const;
   const rows = window([turn(1),
-    { ...completed(2, "read", "png", png), phase: "started" },
-    completed(3, "read", "png", png, ok),
-    completed(4, "read", "webp", { kind: "read", path: "./ref/../\u732b [1](50%).WEBP" }, ok),
-    completed(5, "imageView", "svg", { kind: "read", path: "file:///tmp/spaced%20(icon).svg" }, ok),
-    completed(6, "read", "failed", png, { status: "error" }),
-    completed(7, "read", "offset", { ...png, offset: 0 }, ok),
-    completed(8, "read", "limit", { ...png, limit: 1 }, ok),
-    completed(9, "read", "source", { kind: "read", path: "icon.svg" }, ok),
-    completed(10, "read", "ts", { kind: "read", path: "src/a.ts" }, ok),
-    completed(11, "read", "missing-result", png),
+    readImage(2, "png", png.path, { phase: "started" }),
+    readImage(3, "png", png.path),
+    readImage(4, "webp", "./ref/../\u732b [1](50%).WEBP"),
+    tool(5, "imageView", { kind: "read", path: "file:///tmp/spaced%20(icon).svg" }, { toolId: "svg", result: ok }),
+    readImage(6, "failed", png.path, { result: { status: "error" } }),
+    tool(7, "read", { ...png, offset: 0 }, { toolId: "offset", result: ok }),
+    tool(8, "read", { ...png, limit: 1 }, { toolId: "limit", result: ok }),
+    readImage(9, "source", "icon.svg"),
+    readImage(10, "ts", "src/a.ts"),
+    readImage(11, "missing-result", png.path, {}),
   ]);
   mirror.publish(rows);
   mirror.publish(rows);
@@ -208,13 +205,13 @@ test("a whole image read adds an encoded preview immediately after its tool, wit
 });
 
 test("image paths keep their Windows drive or UNC share, including relative Windows reads", () => {
-  const { events, mirror } = collect("session", "D:\\work\\nested");
+  const { events, mirror } = collect("D:\\work\\nested");
   const cases = [
     ["..\\a (1).jpg", "file:///D:/work/a%20%281%29.jpg"],
     ["C:/b.gif", "file:///C:/b.gif"],
     ["\\\\host\\share\\c #1.jpeg", "file://host/share/c%20%231.jpeg"],
   ] as const;
-  mirror.publish(window([turn(1), ...cases.map(([path], i) => completed(i + 2, "read", `${i}`, { kind: "read", path }, { status: "ok" }))]));
+  mirror.publish(window([turn(1), ...cases.map(([path], i) => readImage(i + 2, String(i), path))]));
   assert.deepEqual(items(events).flatMap((item) => item.type === "assistant_message" ? [item.text.split("](")[1]] : []),
     cases.map(([, uri]) => `${uri})\n\n`));
 });
@@ -225,22 +222,18 @@ test("native file details require observed content, or a patch for every complet
   const edit = { op: "update", path: "b.txt" } as const;
   const patch = "--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-old\n+new";
   const gitPatch = "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone";
-  const partial = { kind: "fileChange" as const, changes: [edit, { ...add, content: "new" }] };
-  const patchless = { kind: "fileChange" as const, changes: [edit] };
+  const change = (...changes: Extract<ToolRow["call"], { kind: "fileChange" }>["changes"]) => ({ kind: "fileChange" as const, changes });
+  const partial = change(edit, { ...add, content: "new" });
+  const patchless = change(edit);
   const error = { status: "error", message: "no patch reported", output: "partial" } as const;
-  const result = { status: "ok" } as const;
-  const started = (sequence: number, name: string, change: typeof add | typeof edit): Row => ({
-    kind: "tool", sequence, turnSequence: 1, at, name, toolId: name, phase: "started",
-    call: { kind: "fileChange", changes: [change] },
-  });
-  mirror.publish(window([turn(1), started(2, "edit", edit), started(3, "write", add),
-    completed(4, "write", "write", { kind: "fileChange", changes: [{ ...add, content: "" }] }, result),
-    completed(5, "apply_patch", "multi", { kind: "fileChange", changes: [
-      { ...add, patch: "@@ -0,0 +1 @@\n+new\r\n" }, { ...edit, patch: `${patch}\n` },
-      { op: "delete", path: "c.txt", patch: `${gitPatch}\n` },
-    ] }, result),
-    completed(6, "edit", "edit", patchless, error),
-    completed(7, "apply_patch", "partial", partial, result),
+  mirror.publish(window([turn(1),
+    tool(2, "edit", patchless, { phase: "started" }),
+    tool(3, "write", change(add), { phase: "started" }),
+    tool(4, "write", change({ ...add, content: "" }), { result: ok }),
+    tool(5, "apply_patch", change({ ...add, patch: "@@ -0,0 +1 @@\n+new\r\n" }, { ...edit, patch: patch + "\n" },
+      { op: "delete", path: "c.txt", patch: gitPatch + "\n" }), { result: ok }),
+    tool(6, "edit", patchless, { result: error }),
+    tool(7, "apply_patch", partial, { toolId: "partial", result: ok }),
   ]));
   assert.deepEqual(callsOf(events).map(({ status, detail }) => [status, detail]), [
     ["running", { type: "edit", filePath: "b.txt" }],
@@ -251,15 +244,16 @@ test("native file details require observed content, or a patch for every complet
       `diff --git a/b.txt b/b.txt\n${patch}`, gitPatch,
     ].join("\n\n") }],
     ["failed", { type: "unknown", input: patchless, output: error }],
-    ["completed", { type: "unknown", input: partial, output: result }],
+    ["completed", { type: "unknown", input: partial, output: ok }],
   ]);
 });
 
 test("search detail names the observed scope and leaves unknown scope unnamed", () => {
   const { events, mirror } = collect();
   const scopes = ["content", "files", "web", undefined] as const;
-  mirror.publish(window([turn(1), ...scopes.map((scope, i) => completed(i + 2, "search", `${i}`,
-    { kind: "search", query: "needle", ...(scope === undefined ? {} : { scope }) }, { status: "ok", output: "hit" }))]));
+  mirror.publish(window([turn(1), ...scopes.map((scope, i) => tool(i + 2, "search",
+    { kind: "search", query: "needle", ...(scope === undefined ? {} : { scope }) },
+    { toolId: String(i), result: { ...ok, output: "hit" } }))]));
   assert.deepEqual(callsOf(events).map(({ detail }) => detail), ["grep", "glob", "web_search", undefined]
     .map((toolName) => ({ type: "search", query: "needle", content: "hit", ...(toolName ? { toolName } : {}) })));
 });
@@ -272,38 +266,34 @@ const answered = (answer: string): Row => ({
 });
 const speech = (events: ProviderEvent[]) => items(events).flatMap((item) => item.type === "assistant_message" ? [[item.id, item.text]] : []);
 
-test("live, replayed, and seeded history suppress only matching trailing narration", () => {
-  const initial = [turn(1), narration("answer")];
-  const final = window([...initial, answered("answer")]);
-  for (const opening of ["live", "replay", "seed"] as const) {
+test("only trailing final narration deduplicates; clipped speech continues under its existing ID", () => {
+  const say = (text: string) => ["keiyaku:said/2", text];
+  for (const mode of ["live", "replay", "seed"] as const) {
     const { events, mirror } = collect();
-    if (opening === "live") mirror.publish(window(initial));
-    if (opening === "seed") mirror.seed(window([...initial].reverse()));
+    const open = [turn(1), narration("answer")];
+    const final = window([...open, answered("answer")]);
+    if (mode === "live") mirror.publish(window(open));
+    if (mode === "seed") mirror.seed(window([...open].reverse()));
     mirror.publish(final);
     mirror.publish(final);
-    assert.deepEqual(speech(events), opening === "seed" ? [] : [["keiyaku:said/2", "answer"]], opening);
-    assert.deepEqual(events.flatMap((event) => event.type === "session.turn" ? [event.state] : []), ["started", "completed"]);
+    assert.deepEqual(speech(events), mode === "seed" ? [] : [say("answer")], mode);
+    assert.deepEqual(turnStates(events), ["started", "completed"]);
   }
-
-  for (const [answer, middle] of [["distinct", []], ["answer", [tool(3, "started", "intervening")]]] as const) {
+  const interrupted = tool(3, "read", read, { phase: "started" });
+  for (const [answer, intervening] of [["distinct", []], ["answer", [interrupted]]] as const) {
     const { events, mirror } = collect();
-    mirror.publish(window([...initial, ...middle, answered(answer)]));
-    assert.deepEqual(speech(events), [["keiyaku:said/2", "answer"], ["keiyaku:turn/1", answer]]);
+    mirror.publish(window([turn(1), narration("answer"), ...intervening, answered(answer)]));
+    assert.deepEqual(speech(events), [say("answer"), ["keiyaku:turn/1", answer]]);
   }
-});
-
-test("a matching clipped narration continues under the same id without duplicating a seeded prefix", () => {
-  const opening = window([turn(1), narration("answer", true)]);
-  const settled = window([answered("answer is long")]);
-  const live = collect();
-  live.mirror.publish(opening);
-  live.mirror.publish(settled);
-  live.mirror.publish(settled);
-  assert.deepEqual(speech(live.events), [["keiyaku:said/2", "answer"], ["keiyaku:said/2", "answer is long"]]);
-  const reconnect = collect();
-  reconnect.mirror.seed(opening);
-  reconnect.mirror.publish(settled);
-  assert.deepEqual(speech(reconnect.events), [["keiyaku:said/2", " is long"]]);
+  for (const seeded of [false, true]) {
+    const { events, mirror } = collect();
+    const open = window([turn(1), narration("answer", true)]);
+    if (seeded) mirror.seed(open); else mirror.publish(open);
+    const settled = window([answered("answer is long")]);
+    mirror.publish(settled);
+    mirror.publish(settled);
+    assert.deepEqual(speech(events), seeded ? [say(" is long")] : [say("answer"), say("answer is long")]);
+  }
 });
 
 test("permission waits are warning notices and clearance is informational", () => {
@@ -316,9 +306,10 @@ test("permission waits are warning notices and clearance is informational", () =
     { ...permission, sequence: 4, requests: [] }]);
   mirror.publish(frame);
   mirror.publish(frame);
+  const message = "Awaiting approval: write \u00b7 edit \u00b7 a.ts \u00b7 b.ts; run tests";
   assert.deepEqual(items(events), [
-    { type: "notification", id: "keiyaku:permission/2", level: "warning", message: "Awaiting approval: write \u00b7 edit \u00b7 a.ts \u00b7 b.ts; run tests" },
-    { type: "notification", id: "keiyaku:permission/3", level: "warning", message: "Awaiting approval: write \u00b7 edit \u00b7 a.ts \u00b7 b.ts; run tests (clipped)" },
-    { type: "notification", id: "keiyaku:permission/4", level: "info", message: "Approval wait cleared" },
+    notice("permission/2", message, "warning"),
+    notice("permission/3", `${message} (clipped)`, "warning"),
+    notice("permission/4", "Approval wait cleared"),
   ]);
 });

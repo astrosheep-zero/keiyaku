@@ -9,7 +9,7 @@ import test, { type TestContext } from "node:test";
 import pino from "pino";
 import type { AgentTimelineItem, PaseoDaemon } from "@getpaseo/server";
 import type { PaseoAgent } from "@getpaseo/client";
-import type { PluginBeforeRequests, PluginHookContext, PluginLifecycleEvents } from "@getpaseo/plugin/server";
+import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import type { ProviderEvent, ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import { directorySubscriptions } from "./support/paseo-directory.js";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
@@ -17,7 +17,7 @@ import { createRegistrationHandoff, registerRegistrationHooks } from "../plugins
 import { projectFact } from "../src/akuma/projection.js";
 import { akumaId } from "../src/akuma/identity.js";
 import { activityFact, turnEndFact } from "./support/akuma-fixtures.js";
-import { expectBodySettles, waitForCondition } from "./support/process.js";
+import { deferred, expectBodySettles, waitForCondition } from "./support/process.js";
 import type { TimelineFact } from "../src/akuma/heart/index.js";
 import { historySchema, type History, type Row } from "../plugins/paseo/plugin/server/keiyaku.js";
 import type { Tell, TellAdmission } from "../plugins/paseo/plugin/server/message.js";
@@ -50,40 +50,32 @@ function receipt(id: string, failed = false): TellAdmission {
     : { kind: "told", ...subject };
 }
 /** One bridge mutation as the typed transport sees it; there is no command line left to record. */
-type BridgeCall =
-  | Readonly<{ op: "tell"; world: string; akuId: string; text: string }>
-  | Readonly<{ op: "stop"; world: string; akuId: string }>;
+type BridgeCall = Readonly<Record<"op" | "world" | "akuId" | "text", string>>;
 type MockTransport = Readonly<{
   tell?: Tell;
   stop?: Stop;
 }>;
-async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Row[] = [], withResidency = false) {
+type DirectoryListOptions = { filter?: unknown; signal?: AbortSignal };
+async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Row[] = []) {
   const root = await mkdtemp(join(tmpdir(), "paseo-best-effort-consumer-"));
   let rows: Row[] = initialRows;
   const calls: BridgeCall[] = [];
   const providerEvents: ProviderEvent[] = [];
-  let waiting: ((frame: History) => void) | undefined;
+  let feed: ReadableStreamDefaultController<History> | undefined;
   const queued: History[] = [];
-  const handoff = withResidency ? createRegistrationHandoff() : undefined;
+  const handoff = createRegistrationHandoff();
   const bridge = createProvider({
-    stream: (_world, _akuId, signal) => ({
-      async *[Symbol.asyncIterator](): AsyncGenerator<History> {
-        yield page(rows);
-        for (;;) {
-          const delivered = queued.shift();
-          if (delivered !== undefined) { yield delivered; continue; }
-          yield await new Promise<History>((resolve, reject) => {
-            const abort = () => { waiting = undefined;
-              reject(signal.reason instanceof Error ? signal.reason : new Error("observation released")); };
-            if (signal.aborted) { abort(); return; }
-            signal.addEventListener("abort", abort, { once: true });
-            waiting = (frame) => {
-              signal.removeEventListener("abort", abort);
-              resolve(frame);
-            };
-          });
-        }
+    stream: (_world, _akuId, signal) => new ReadableStream<History>({
+      start(controller) {
+        feed = controller;
+        controller.enqueue(page(rows));
+        for (const frame of queued.splice(0)) controller.enqueue(frame);
+        signal.addEventListener("abort", () => {
+          if (feed === controller) feed = undefined;
+          controller.close();
+        }, { once: true });
       },
+      cancel() { feed = undefined; },
     }),
     tell: async (world, akuId, signal, text) => {
       calls.push({ op: "tell", world, akuId, text });
@@ -91,7 +83,7 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
       return await mock.tell(world, akuId, signal, text);
     },
     stop: async (world, akuId, signal) => {
-      calls.push({ op: "stop", world, akuId });
+      calls.push({ op: "stop", world, akuId, text: "" });
       if (mock.stop === undefined) throw new Error("unexpected Stop");
       return await mock.stop(world, akuId, signal);
     },
@@ -101,49 +93,42 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
   const registry = new PluginAgentClientRegistry(logger);
   registry.replace([{ ...bridge.provider, async connect(request) {
     const connection = await bridge.provider.connect(request);
-    return { ...connection, onEvent(listener) {
-      return connection.onEvent(event => {
-        providerEvents.push(event);
-        listener(event);
-      });
-    } };
+    return { ...connection, onEvent: (listener: (event: ProviderEvent) => void) =>
+      connection.onEvent(event => { providerEvents.push(event); listener(event); }) };
   } } satisfies ProviderRegistration]);
   let directoryOpens = 0;
-  const hooks = withResidency ? new PluginHookHandlers(() => {}) : undefined;
-  const directory = withResidency ? directorySubscriptions(async () => ({ requestId: "directory", entries: [],
-    pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } })) : undefined;
-  const paseo = directory ? {
+  const hooks = new PluginHookHandlers(() => {});
+  const directory = directorySubscriptions(async () => ({ requestId: "directory", entries: [],
+    pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } }));
+  const paseo = {
     agents: {
-      async list(options: { filter?: unknown; signal?: AbortSignal }) {
+      async list(options: DirectoryListOptions) {
         directoryOpens++;
         assert.deepEqual(options.filter, { includeArchived: true, includeBackground: true });
         const subscription = directory.observeAgents({ signal: options.signal } as Parameters<typeof directory.observeAgents>[0]);
         return { ...(await subscription.ready), subscription };
       },
     },
-  } as unknown as PluginHookContext["paseo"] : undefined;
-  let manager!: AgentManager;
-  const removeHandoff = hooks && handoff ? registerRegistrationHooks(hooks, handoff) : undefined;
-  const pluginLifecycle = hooks && paseo ? {
-    before<Name extends keyof PluginBeforeRequests>(name: Name, request: PluginBeforeRequests[Name]) {
-      return hooks.invoke("keiyaku-paseo", name, request, paseo);
-    },
-    emit<Name extends keyof PluginLifecycleEvents>(name: Name, event: PluginLifecycleEvents[Name]) {
-      void hooks.invoke("keiyaku-paseo", name, event, paseo);
-    },
-  } : undefined;
-  const pluginSessions = hooks && paseo ? {
-    async openSession(request: PluginBeforeRequests["agent.session_open"]) {
-      const result = await hooks.invoke("keiyaku-paseo", "agent.open.before", request, paseo) as Record<string, unknown>;
+  } as unknown as PluginHookContext["paseo"];
+  const removeHandoff = registerRegistrationHooks(hooks, handoff);
+  const invoke = (name: string, input: unknown) => hooks.invoke("keiyaku-paseo", name, input, paseo);
+  const pluginLifecycle = {
+    before: (name: string, request: unknown) => invoke(name, request),
+    emit: (name: string, event: unknown) => { void invoke(name, event); },
+  };
+  const pluginSessions = {
+    async openSession(request: unknown) {
+      const result = await invoke("agent.open.before", request) as Record<string, unknown>;
       return { ...result, mcpServerOwners: new Map() };
     },
-    sessionTools: () => [], sessionLaunched() {}, sessionLaunchFailed() {}, closeSession() {},
-  } : undefined;
-  const storage: PaseoDaemon["agentStorage"] | undefined = withResidency ? new AgentStorage(join(root, "agents"), logger) : undefined;
-  await storage?.initialize();
-  manager = new AgentManager({ logger, clients: registry.clients(), providerDefinitions: { keiyaku: { enabled: true } },
-    ...(storage ? { registry: storage } : {}), ...(pluginLifecycle ? { pluginLifecycle } : {}), ...(pluginSessions ? { pluginSessions } : {}) });
-  if (directory) manager.subscribe(event => {
+    refreshSession: async () => ({ stale: false }), sessionTools: () => [],
+    sessionLaunched() {}, sessionLaunchFailed() {}, closeSession() {},
+  };
+  const storage = new AgentStorage(join(root, "agents"), logger);
+  await storage.initialize();
+  const manager = new AgentManager({ logger, clients: registry.clients(), providerDefinitions: { keiyaku: { enabled: true } },
+    registry: storage, pluginLifecycle, pluginSessions }) as AgentManager;
+  manager.subscribe(event => {
     if (event.type !== "agent_state") return;
     const { id, provider, lifecycle } = event.agent;
     directory.update({ kind: "upsert", agent: { id, provider, status: lifecycle, archivedAt: null } as PaseoAgent });
@@ -159,27 +144,25 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
   const close = () => closing ??= (async () => {
     manager.prepareForShutdown();
     await manager.closeAgent(agent.id);
-    await handoff?.close();
-    removeHandoff?.();
+    await handoff.close();
+    removeHandoff();
     await registry.shutdown();
     await manager.flushForShutdown();
-    await storage?.flush();
+    await storage.flush();
     await rm(root, { recursive: true, force: true });
   })();
   t.after(close);
-  return { agent, manager, storage, calls, events, providerEvents, root, drain,
+  return { agent, manager, storage, calls, events, providerEvents, root, drain, handoff, hookPaseo: paseo,
     setRows(value: Row[]) { rows = value; },
     waitForLifecycle(status: string) {
       return waitForCondition(`agent lifecycle ${status}`, () => manager.getAgent(agent.id)?.lifecycle === status, { budgetMs: 3_000 });
     },
     getDirectoryOpens() { return directoryOpens; },
-    getDirectoryListeners() { return directory?.listeners() ?? 0; },
+    getDirectoryListeners() { return directory.listeners(); },
+    getDirectoryReleases() { return directory.releases(); },
     push(value: Row[]) {
-      const frame = page(value);
-      const deliver = waiting;
-      waiting = undefined;
-      if (deliver === undefined) queued.push(frame);
-      else deliver(frame);
+      if (feed) feed.enqueue(page(value));
+      else queued.push(page(value));
     },
     async refresh() {
       await bridge.refresh({ world: root, akuId: AKUMA_ID });
@@ -192,7 +175,7 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
 const page = (rows: Row[]): History => ({ rows, omitted: 0, hasEarlier: false, hasLater: false, historyLost: false,
   lowestRetained: rows[0]?.sequence ?? null, highest: Math.max(0, ...rows.map((row) => row.sequence)) });
 
-const sessionTurn = (h: { providerEvents: readonly ProviderEvent[] }, sequence: number): string => {
+const sessionTurn = (h: Record<"providerEvents", readonly ProviderEvent[]>, sequence: number): string => {
   const opened = h.providerEvents.findLast((event) => event.type === "session.opened");
   assert.ok(opened && opened.type === "session.opened", "mirror session must have opened");
   return `${opened.sessionId}:turn/${sequence}`;
@@ -217,12 +200,12 @@ test("bad records keep observation incomplete until a genuine outcome", async (t
   assert.ok(h.events.some((event) => event.type === "turn_completed" && event.turnId === sessionTurn(h, 2)));
 });
 
-test("installed AgentManager registration automatically recovers the missed open Turn through the real handoff hook", async t => {
+test("installed AgentManager recovers missed registration, survives idle GC, and follows a later Turn", async t => {
   const snapshot = [
     { kind: "tell" as const, sequence: 10, at, tellId: "old", text: "old input", state: "told" as const, deliveries: [] },
     turn(11), answer(11, 12, "old answer"), turn(13),
   ];
-  const h = await harness(t, {}, snapshot, true);
+  const h = await harness(t, {}, snapshot);
   await h.waitForLifecycle("running");
   await h.drain();
   assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 13));
@@ -234,13 +217,12 @@ test("installed AgentManager registration automatically recovers the missed open
   assert.deepEqual(h.calls, [], "registration handoff does not tell or stop the Akuma");
   assert.equal(await h.manager.getAgent(h.agent.id)!.session!.canStopRuntime?.(), false,
     "the real PluginAgentSession refuses runtime collection while the mirror is open");
-});
-
-test("installed AgentManager refresh keeps an idle mirror through actual GC and later follows a new Turn", async t => {
-  const h = await harness(t, {}, [], true);
-  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
-  assert.equal(h.getDirectoryOpens(), 1);
+  const settled = [...snapshot, answer(13, 14)];
+  h.setRows(settled);
+  h.push(settled);
   await h.drain();
+  await h.waitForLifecycle("idle");
+  assert.equal(h.getDirectoryOpens(), 1);
   const session = h.manager.getAgent(h.agent.id)!.session;
   const candidates = h.manager.getRuntimeCleanupCandidates();
   assert.equal(candidates.length, 1, "a persisted mirror must actually enter the host's cleanup candidate set");
@@ -256,18 +238,16 @@ test("installed AgentManager refresh keeps an idle mirror through actual GC and 
   await cleanup.close();
   await h.manager.reloadAgentSession(h.agent.id);
   await h.drain();
+  assert.notEqual(h.manager.getAgent(h.agent.id)!.session, session, "explicit reload replaces the retained session");
   assert.equal(h.getDirectoryOpens(), 2, "refresh arms a new registration observation before session open");
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
-  const storage = h.storage!;
+  const storage = h.storage;
   const applySnapshot = storage.applySnapshot.bind(storage);
-  let entered!: () => void;
-  let release!: () => void;
+  const entered = deferred(), gate = deferred();
   let snapshotFinished = false;
-  const started = new Promise<void>(resolve => { entered = resolve; });
-  const gate = new Promise<void>(resolve => { release = resolve; });
   t.mock.method(storage, "applySnapshot", async (...args: Parameters<typeof storage.applySnapshot>) => {
-    entered();
-    await gate;
+    entered.resolve();
+    await gate.promise;
     const result = await applySnapshot(...args);
     snapshotFinished = true;
     return result;
@@ -275,20 +255,29 @@ test("installed AgentManager refresh keeps an idle mirror through actual GC and 
   let closed = false;
   let closing: Promise<void> | undefined;
   try {
-    h.push([turn(2)]);
+    h.push([turn(15)]);
     await h.waitForLifecycle("running");
-    await expectBodySettles(started, "snapshot did not start");
-    assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 2));
+    await expectBodySettles(entered.promise, "snapshot did not start");
+    assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 15));
     assert.deepEqual(h.calls, [], "idle cleanup, refresh and later external execution never interrupt the Akuma");
     closing = h.close().then(() => { closed = true; });
     await tick();
     assert.equal(closed, false, "shutdown waits for the owned persistence");
     assert.equal(existsSync(h.root), true, "the fixture remains until its writer retires");
-  } finally { release(); }
+  } finally { gate.resolve(); }
   await closing;
   assert.equal(snapshotFinished, true, "owned persistence finishes before fixture removal");
   assert.equal(existsSync(h.root), false);
   assert.equal(h.getDirectoryListeners(), 0, "the owned manager subscription is released on shutdown");
+});
+
+test("installed AgentManager registration does not resurrect a completed retained Turn", async t => {
+  const h = await harness(t, {}, [turn(11), answer(11, 12)]);
+  await waitForCondition("registration handoff released", () => h.getDirectoryListeners() === 0, { budgetMs: 3_000 });
+  await h.drain();
+  assert.equal(h.providerEvents.filter(event => event.type === "session.turn" && event.state === "started").length, 0);
+  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
+  assert.deepEqual(h.calls, []);
 });
 
 test("failed wake does not retry a recorded Steer; explicit Stop and later Tell keep the same Akuma", async (t) => {
@@ -356,4 +345,38 @@ test("installed consumer separates speech and outcome and folds tool work by pro
   await publish();
   assert.deepEqual(said(), ["keiyaku:said/5", "keiyaku:turn/2"]);
   assert.equal(h.events.filter((event) => event.type === "turn_completed").length, 1);
+});
+
+test("registration handoff releases pre-aborted, failed, replaced and unloaded attempts", async t => {
+  const h = await harness(t);
+  await waitForCondition("initial registration handoff released", () => h.getDirectoryListeners() === 0);
+  const request = { agentId: "host-agent", provider: "keiyaku" } as PluginSessionOpenRequest;
+  const opens = h.getDirectoryOpens(), released = h.getDirectoryReleases();
+  await h.handoff.beforeOpen(request, { paseo: h.hookPaseo, signal: AbortSignal.abort() });
+  assert.equal(h.getDirectoryOpens(), opens, "an already-aborted hook starts no subscription");
+  const warning = t.mock.method(console, "warn", () => {});
+  const failing = { agents: { list: async (options: DirectoryListOptions) => {
+    assert.deepEqual(options.filter, { includeArchived: true, includeBackground: true });
+    throw new Error("directory unavailable");
+  } } } as unknown as PluginHookContext["paseo"];
+  await h.handoff.beforeOpen(request, { paseo: failing, signal: new AbortController().signal });
+  assert.equal(h.getDirectoryReleases(), released, "failed establishment owns nothing to release");
+  assert.equal(warning.mock.callCount(), 1, "failed establishment is diagnosed and does not block open");
+  const controller = new AbortController();
+  const open = () => h.handoff.beforeOpen(request, { paseo: h.hookPaseo, signal: controller.signal });
+  await open();
+  assert.equal(h.getDirectoryListeners(), 1);
+  await open();
+  assert.equal(h.getDirectoryReleases(), released + 1, "a later open releases the prior attempt before replacing it");
+  assert.equal(h.getDirectoryListeners(), 1);
+  await h.handoff.close();
+  assert.equal(h.getDirectoryReleases(), released + 2, "plugin teardown awaits release of the current owned subscription");
+  assert.equal(h.getDirectoryListeners(), 0, "plugin teardown leaves no owned listener behind");
+  await open();
+  assert.equal(h.getDirectoryListeners(), 1);
+  controller.abort();
+  await tick();
+  assert.equal(h.getDirectoryReleases(), released + 3, "hook context abort releases the established subscription");
+  await h.handoff.close();
+  assert.equal(h.getDirectoryReleases(), released + 3, "abort cleanup is idempotent");
 });
