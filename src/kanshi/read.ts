@@ -406,6 +406,29 @@ function withParentAliases(
   return { ...section, rows };
 }
 
+async function observeSelectedContract(
+  world: WorldRoot | null,
+  repo: Repo | undefined,
+  contract: ContractId,
+  signal: AbortSignal | undefined,
+): Promise<KanshiContractReport> {
+  if (repo === undefined) return { kind: "contract-absent", id: contract };
+  const aliases = await aliasesAt(world);
+  const scope = scopeForRepo(repo);
+  const repository = signal === undefined ? scope : { ...scope, signal };
+  try {
+    return await withGitDecodeChannel(repository, (channel) =>
+      withGitReadObservation(repository, channel, async (observation) => {
+        const [holders, dispatches] = await Promise.all([holdersAt(observation), dispatchesAt(observation)]);
+        return await selectedContract(observation, contract, { holders, dispatches, aliases }, world);
+      }),
+    );
+  } catch (error) {
+    if (repository.signal?.aborted) throw error;
+    return { kind: "contract-failed", id: contract, diagnostic: failure(error).failure.message };
+  }
+}
+
 export function observeKanshi(
   input: KanshiInput & Readonly<{ contract: ContractId }>,
   options?: KanshiBoardOptions,
@@ -422,23 +445,7 @@ export async function observeKanshi(
   const board = record(options, "board options");
   exactKeys(board, ["akumaLimit"], "board options");
   const akumaLimit = board.akumaLimit === undefined ? ROSTER_VISIBLE_ROWS : boundedListLimit(board.akumaLimit);
-  if (contract !== undefined) {
-    if (repo === undefined) return { kind: "contract-absent", id: contract };
-    const aliases = await aliasesAt(world);
-    const scope = scopeForRepo(repo);
-    const repository = signal === undefined ? scope : { ...scope, signal };
-    try {
-      return await withGitDecodeChannel(repository, (channel) =>
-        withGitReadObservation(repository, channel, async (observation) => {
-          const [holders, dispatches] = await Promise.all([holdersAt(observation), dispatchesAt(observation)]);
-          return await selectedContract(observation, contract, { holders, dispatches, aliases }, world);
-        }),
-      );
-    } catch (error) {
-      if (repository.signal?.aborted) throw error;
-      return { kind: "contract-failed", id: contract, diagnostic: failure(error).failure.message };
-    }
-  }
+  if (contract !== undefined) return observeSelectedContract(world, repo, contract, signal);
   const observedAt = new Date().toISOString();
   let captured: { holders: Holders; dispatches: DispatchSection; rawBoard: RawContractBoard } | undefined;
   const gitBoard =
