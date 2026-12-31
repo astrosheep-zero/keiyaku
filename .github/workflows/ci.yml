@@ -162,7 +162,6 @@ jobs:
               "tests/dependency-currentness.test.ts",
               "tests/fold.test.ts",
               "tests/markdown-ast.test.ts",
-              "tests/model-impact.test.ts",
               "tests/normalized-identity.test.ts",
               "tests/observation.test.ts",
               "tests/runtime-proc.test.ts",

@@ -11,4 +11,3 @@ coverage/
 .keiyaku/runtime/
 .keiyaku/wt/
 .test-build/
-.test-logs/

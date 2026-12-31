@@ -6,7 +6,6 @@ on:
       - '.github/workflows/completion-regressions.yml'
       - 'src/**'
       - 'tests/**'
-      - 'scripts/test-manifests.mjs'
       - 'scripts/run-tests.mjs'
       - 'package.json'
       - 'package-lock.json'

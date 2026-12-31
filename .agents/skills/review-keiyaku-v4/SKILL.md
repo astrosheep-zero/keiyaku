@@ -83,21 +83,13 @@ unreachable defense, avoidable fan-out, or a simpler ownership boundary.
 
 ## Model change impact
 
-For every complete diff, choose the actual review base before judging model
-fan-out. Run `npm run review:model-impact` for working-tree changes, or
-`npm run review:model-impact -- --base <base> --head HEAD` for committed
-changes. Never interpret an empty report until the selected base and head cover
-the candidate.
-
-Treat the report as evidence, never as a numeric gate. Inspect every exported
-field change that crosses owners and distinguish required fact/protocol flow
-from duplicated construction, writes, destructuring, serialization, rendering,
-or compatibility translation. A high count alone is not a finding. Report a
-finding only when the owning documents or one-way dependency direction show
-that a consumer interprets state outside its owner, creates a second authority,
-or makes the next model change cross an avoidable boundary. If the command
-cannot run, state that limitation and inspect changed model declarations and
-their consumers manually; never infer that impact is absent.
+Choose the actual review base before judging model fan-out. Inspect changed
+model declarations and trace their consumers across owners. Distinguish required
+fact and protocol flow from duplicated construction, writes, destructuring,
+serialization, rendering, or compatibility translation. Report a finding when a
+consumer interprets state outside its owner, creates a second authority, or makes
+the next model change cross an avoidable boundary. Cite the owning law and the
+concrete consumer, not a count of affected files.
 
 ## Report
 
