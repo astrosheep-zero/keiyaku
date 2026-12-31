@@ -630,7 +630,8 @@ test("the observed runtime model survives narration overflow and configures the 
 test("proven provider retirement leaves no deadline retaining the subprocess", async (t) => {
   const { world } = await bodyFixture(t);
   const compiled = import.meta.url.endsWith(".js");
-  const fixture = new URL(`./support/owned-wait-retirement.${compiled ? "js" : "ts"}`, import.meta.url);
+  const fixture = new URL("./support/owned-wait-retirement.js", import.meta.url);
+  if (!compiled) fixture.pathname = fixture.pathname.replace(/\.js$/u, ".ts");
   const result = await runProcess({
     argv: [process.execPath, ...(compiled ? [] : ["--import", "tsx"]), fileURLToPath(fixture), "retirement", world],
     cwd: process.cwd(),
