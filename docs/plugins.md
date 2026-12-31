@@ -54,10 +54,13 @@ decision layer.
   arguments, identity, or success from partial or unreadable capture. Neither
   host completion nor successful placement cancels a warning or proves another
   outcome.
-- **Shared demand.** Paseo views of the same canonical workspace share fresh
-  count observations while subscribed. Polling ends with the last observer.
-  A failed observation never stands for a witnessed zero or preserves a
-  previous success as current.
+- **Shared demand.** Paseo views of the same canonical workspace share live
+  observations while subscribed, delivering an active producer's latest
+  observation to concurrent joiners. Polling ends once observers leave (after
+  any brief client handoff across view switches); client views may keep the
+  last observed snapshot as a reconnecting placeholder, but a failed
+  observation never stands for a witnessed zero or preserves a previous success
+  as current.
 
 ## Contract And Selection
 

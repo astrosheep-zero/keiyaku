@@ -26,18 +26,23 @@ blocking Keiyaku.
 All Paseo graphical surfaces read structured data directly from Keiyaku's public
 SDK and structured plugin RPCs (never regex-scraping rendered CLI text):
 
-- **Composer capsule & mobile popover**. Tabs subscribe to
-  `keiyaku.kanshi.counts.watch`. Each canonical workspace directory shares
-  one 10-second poll and at most one SDK read at a time. The last disconnect
-  stops polling. New subscribers receive a fresh observation with no TTL
-  cache. The counts RPC retains its numeric fields. Fields listed in
-  `unavailable` have no observed value, even when the placeholder is zero.
-  The capsule marks failures with `!` and hides old counts during reconnect.
-  Polling continues when a workspace temporarily disappears. The popover
-  links to a unique unarchived mirror when the host supplies navigation
-  (0.23.2+) and the caller can fetch that exact mirror.
-- **Live Kanshi workspace panel (`useWorkspaceLayout`)**: renders the full
-  World board from the same structured `readKanshiBoard` RPC, keeping full
+- **Composer capsule & mobile popover**. Client surfaces for the same
+  workspace share one activation-owned store (`keiyaku.kanshi.counts.watch`
+  plus `keiyaku.kanshi.board`) with a brief release grace across agent and
+  popover/panel switches and a bounded in-memory last-seen snapshot so views
+  paint immediately without flashing blank. On the server, each canonical
+  workspace directory shares one 10-second count poll and at most one SDK read
+  at a time, pushing the active producer's latest observation immediately to
+  concurrent joiners and stopping polling as soon as the last subscriber
+  disconnects (no server TTL cache). The counts RPC retains its numeric fields.
+  Fields listed in `unavailable` have no observed value, even when the
+  placeholder is zero. Any failed observation or closed/errored subscription
+  clears cached success and marks the capsule with `!` (or shows the board
+  error immediately). Polling continues when a workspace temporarily
+  disappears. The popover links to a unique unarchived mirror when the host
+  supplies navigation (0.23.2+) and the caller can fetch that exact mirror.
+- **Live Kanshi workspace panel (`useWorkspaceLayout`)**: shares the same
+  workspace board store and `readKanshiBoard` RPC as the popover, keeping full
   titles, delivery and gate checklists, non-zero diff stats, live/faulted
   attached Akumas, direct prerequisites, copyable identities, and explicit
   section diagnostics.

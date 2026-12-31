@@ -11,6 +11,8 @@ import {
   normalizeKeiyakuToolName,
 } from "../plugins/paseo/plugin/shared/timeline-tool.js";
 import { keiyakuToolTimelineTransformer } from "../plugins/paseo/plugin/client/transform.js";
+import { createKanshiStore, type KanshiStoreClient } from "../plugins/paseo/plugin/client/kanshi-store.js";
+import type { CountsEvent, KanshiBoardData } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 
 const nodeRequire = createRequire(import.meta.url);
 const PLUGIN_DIRECTORY = resolve("plugins/paseo/plugin");
@@ -633,10 +635,12 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
   };
   const zod = await import("zod");
   const plugin = await import("@getpaseo/plugin");
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   let state: unknown[] = [], cursor = 0;
-  let subscriptionStatus = "connecting";
-  let publish!: (event: unknown) => void;
   let openAgent: ((id: string) => void) | undefined;
+  const resetOpenAgent = () => { openAgent = undefined; };
+  const readOpenAgent = () => openAgent;
+  let activeCleanup: (() => void) | undefined;
   const mod = factory((name) => {
     if (name === "zod") return zod;
     if (name === "@getpaseo/plugin") return plugin;
@@ -644,13 +648,6 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
       useAgent: () => null,
       useWorkspace: () => "/workspace",
       useWorkspaceLayout: () => ({ open() {} }),
-      useRpc: () => async () => ({}),
-      useSubscription(contract: { name: string }, input: unknown, onEvent: typeof publish) {
-        assert.equal(contract.name, "keiyaku.kanshi.counts.watch");
-        assert.deepEqual(input, { cwd: "/workspace" });
-        publish = onEvent;
-        return { status: subscriptionStatus };
-      },
     };
     if (name === "react") return {
       useCallback: (fn: unknown) => fn,
@@ -662,12 +659,15 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
         if (!(slot in state)) state[slot] = initial;
         return [state[slot], (next: unknown) => { state[slot] = next; }];
       },
+      useSyncExternalStore(subscribe: (listener: () => void) => () => void, getSnapshot: () => unknown) {
+        if (!activeCleanup) activeCleanup = subscribe(() => {});
+        return getSnapshot();
+      },
     };
     if (name === "react/jsx-runtime") {
       const jsx = (type: unknown, props: { children?: unknown; header?: unknown; text?: unknown; expanded?: boolean;
-        onOpenAgent?: typeof openAgent }) => {
+        onOpenAgent?: (id: string) => void }) => {
         if (type === "ComposerPill") return props;
-        if (typeof type === "function" && type.name === "CountsPill") return type(props);
         if (typeof type === "function" && type.name === "KanshiBoardView") openAgent = props.onOpenAgent;
         const { children, header, text, expanded } = props;
         return header === undefined ? (children ?? text) : expanded ? [header, children] : header;
@@ -683,6 +683,21 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
   const transformers: (typeof keiyakuToolTimelineTransformer)[] = [];
   const renderers: { Component(props: unknown): unknown }[] = [];
   let pill!: { Component(props: unknown): { label: string; onPress(): void } | null };
+  let panel!: { Component(props: unknown): unknown };
+  interface MockSub {
+    publish(event: CountsEvent): void;
+    close(error?: Error): void;
+    released: boolean;
+  }
+  const subscriptions: MockSub[] = [];
+  const boardPayload: KanshiBoardData = {
+    present: true,
+    observedAt: "2026-12-31T00:00:00.000Z",
+    contracts: { status: "ok", total: 0, warnings: [], rows: [] },
+    akumas: { status: "ok", warnings: [], rows: [] },
+    debts: { status: "ok", warnings: [], rows: [] },
+  };
+  let boardCalls = 0;
   const cleanup = mod.default({
     addTimelineTransformer(contribution: typeof keiyakuToolTimelineTransformer) {
       transformers.push(contribution);
@@ -696,8 +711,33 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
       pill = contribution;
       return track("pill");
     },
-    addWorkspacePanel: () => track("panel"),
+    addWorkspacePanel(contribution: typeof panel) {
+      panel = contribution;
+      return track("panel");
+    },
     addCommandCenterItem: () => track("command"),
+    subscribe(contract: { name: string }, input: unknown, onEvent: (event: CountsEvent) => void,
+      options?: { onClosed?: (closed: { error?: Error }) => void }) {
+      assert.equal(contract.name, "keiyaku.kanshi.counts.watch");
+      assert.deepEqual(input, { cwd: "/workspace" });
+      const sub: MockSub = {
+        publish: onEvent,
+        close(error?: Error) { options?.onClosed?.(error ? { error } : {}); },
+        released: false,
+      };
+      subscriptions.push(sub);
+      const handle = Object.assign(() => { sub.released = true; }, {
+        ready: Promise.resolve(),
+        async release() { sub.released = true; },
+      });
+      return handle;
+    },
+    async rpc(contract: { name: string }, input: unknown) {
+      assert.equal(contract.name, "keiyaku.kanshi.board");
+      assert.deepEqual(input, { cwd: "/workspace" });
+      boardCalls += 1;
+      return boardPayload;
+    },
   });
   assert.deepEqual(added.sort(), ["command", "panel", "pill", "renderer", "transformer"]);
   const item = transformers[0]?.transform({ item: observedTell, phase: "complete" })?.items[0];
@@ -708,39 +748,151 @@ test("Paseo bundles both entries and registers a renderable timeline contributio
   assert.match(JSON.stringify(expanded), /"Prompt".*Summarize.*"Answer".*\*\*All green\.\*\*/u);
   const props = { theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: true } };
   let popover!: (props: unknown) => void;
-  state = [];
-  const render = (status: string) => {
+  const renderPill = () => {
     cursor = 0;
-    subscriptionStatus = status;
+    state = [];
     return pill.Component({ ...props, openPopover: (component: typeof popover) => { popover = component; } });
   };
+  const unmountSurface = () => {
+    activeCleanup?.();
+    activeCleanup = undefined;
+  };
   const counts = (runningAkumas: number) => ({ present: true, contracts: 0, runningAkumas, debts: 0 });
-  assert.equal(render("connecting"), null);
-  publish(counts(2));
-  assert.equal(render("connecting"), null);
-  const capsule = render("live");
-  assert.equal(capsule?.label, "2 live", "an event may arrive before ready");
+  assert.equal(renderPill(), null);
+  assert.equal(subscriptions.length, 1);
+  subscriptions[0]!.publish(counts(2));
+  const capsule = renderPill();
+  assert.equal(capsule?.label, "2 live");
   capsule.onPress();
-  assert.equal(render("closed")?.label, "!");
-  assert.equal(render("connecting"), null);
-  assert.equal(render("live"), null, "the replacement handle is ready but has no observation yet");
-  publish(counts(3));
-  assert.equal(render("live")?.label, "3 live");
-  assert.equal(render("closed")?.label, "!");
-  publish(counts(4));
-  assert.equal(render("connecting"), null);
-  assert.equal(render("live")?.label, "4 live", "an event batched with reconnection survives until ready");
-  publish({ error: "unreadable" });
-  assert.equal(render("live")?.label, "!");
+  // Unmount and remount within the grace window keeps the live subscription and paints immediately.
+  unmountSurface();
+  t.mock.timers.tick(1_000);
+  assert.equal(subscriptions[0]!.released, false);
+  assert.equal(renderPill()?.label, "2 live");
+  assert.equal(subscriptions.length, 1);
+  // Leaving past the grace window releases the subscription, while keeping last-seen paint for reconnect.
+  unmountSurface();
+  t.mock.timers.tick(5_000);
+  assert.equal(subscriptions[0]!.released, true);
+  assert.equal(renderPill()?.label, "2 live", "last observed counts paint immediately while reconnecting");
+  assert.equal(subscriptions.length, 2);
+  subscriptions[1]!.publish(counts(3));
+  assert.equal(renderPill()?.label, "3 live");
+  // Any live failure or close clears cached success and surfaces "!" without resurrecting stale counts.
+  subscriptions[1]!.publish({ error: "unreadable" });
+  assert.equal(renderPill()?.label, "!");
+  subscriptions[1]!.publish(counts(4));
+  assert.equal(renderPill()?.label, "4 live");
+  subscriptions[1]!.close();
+  assert.equal(renderPill()?.label, "!");
+  unmountSurface();
+  assert.equal(renderPill(), null, "reconnect after failure waits for fresh counts rather than resurrecting old success");
+  assert.equal(subscriptions.length, 3);
+  unmountSurface();
+  t.mock.timers.tick(5_000);
+  // Popover and workspace panel share one cached board entry across handoff.
   const actions: string[] = [];
   for (const navigation of [undefined, { openAgent: ({ agentId }: { agentId: string }) => actions.push(agentId) }]) {
+    resetOpenAgent();
     cursor = 0;
-    state = [{ present: true }, null, false, "/workspace"];
+    state = [];
     popover({ ...props, navigation, close: () => actions.push("close") });
-    assert.equal(typeof openAgent, navigation ? "function" : "undefined");
-    openAgent?.("child");
+    await Promise.resolve();
+    cursor = 0;
+    state = [];
+    popover({ ...props, navigation, close: () => actions.push("close") });
+    assert.equal(typeof readOpenAgent(), navigation ? "function" : "undefined");
+    readOpenAgent()?.("child");
+    unmountSurface();
   }
-  assert.deepEqual(actions, ["close", "child"]);
+  assert.equal(boardCalls, 1, "popover reopen within freshness window reuses the shared board snapshot");
+  resetOpenAgent();
+  cursor = 0;
+  state = [];
+  panel.Component({ ...props, navigation: { openAgent: ({ agentId }: { agentId: string }) => actions.push(`panel:${agentId}`) } });
+  assert.equal(typeof readOpenAgent(), "function", "workspace panel immediately renders the cached board from popover");
+  readOpenAgent()?.("child");
+  assert.equal(boardCalls, 1);
+  unmountSurface();
+  assert.deepEqual(actions, ["close", "child", "panel:child"]);
   cleanup();
   assert.deepEqual(removed.sort(), added);
+});
+
+test("createKanshiStore shares board revalidation, surfaces errors honestly, and bounds idle LRU entries", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let clock = 1_000;
+  let boardSeq = 0;
+  let failNextBoard = false;
+  const subHandles: { cwd: string; released: boolean; publish(event: CountsEvent): void }[] = [];
+  const makeBoard = (total: number): KanshiBoardData => ({
+    present: true,
+    observedAt: `2026-12-31T00:00:0${total}.000Z`,
+    contracts: { status: "ok", total, warnings: [], rows: [] },
+    akumas: { status: "ok", warnings: [], rows: [] },
+    debts: { status: "ok", warnings: [], rows: [] },
+  });
+  const client: KanshiStoreClient = {
+    subscribe(_contract, input, onEvent) {
+      const rec = { cwd: (input as { cwd: string }).cwd, released: false, publish: onEvent as (event: CountsEvent) => void };
+      subHandles.push(rec);
+      return Object.assign(() => { rec.released = true; }, {
+        ready: Promise.resolve(),
+        async release() { rec.released = true; },
+      });
+    },
+    rpc: (async () => {
+      boardSeq += 1;
+      if (failNextBoard) throw new Error("board failed");
+      return makeBoard(boardSeq);
+    }) as KanshiStoreClient["rpc"],
+  };
+  const store = createKanshiStore(client, {
+    countsGraceMs: 5_000,
+    boardGraceMs: 3_000,
+    boardPollMs: 15_000,
+    boardFreshMs: 3_000,
+    maxEntries: 2,
+    now: () => clock,
+  });
+  t.after(() => store.dispose());
+
+  // Board cache renders cached data while revalidating after freshness window, and clears data on failure.
+  const unsub1 = store.subscribeBoard("/w1", () => {});
+  await Promise.resolve();
+  assert.equal(store.getBoardSnapshot("/w1").data?.contracts.total, 1);
+  assert.equal(boardSeq, 1);
+  unsub1();
+  t.mock.timers.tick(3_000);
+  clock += 4_000;
+  const unsub2 = store.subscribeBoard("/w1", () => {});
+  assert.equal(store.getBoardSnapshot("/w1").data?.contracts.total, 1, "cached board stays visible while refreshing");
+  assert.equal(store.getBoardSnapshot("/w1").fetching, true);
+  await Promise.resolve();
+  assert.equal(store.getBoardSnapshot("/w1").data?.contracts.total, 2);
+  failNextBoard = true;
+  store.refreshBoard("/w1");
+  await Promise.resolve();
+  assert.equal(store.getBoardSnapshot("/w1").data, undefined, "failed board refresh never preserves stale data");
+  assert.equal(store.getBoardSnapshot("/w1").error, "board failed");
+  unsub2();
+  t.mock.timers.tick(3_000);
+
+  // Idle counts entries follow LRU cap without evicting active workspaces.
+  const counts = (n: number): CountsEvent => ({ present: true, contracts: n, runningAkumas: 0, debts: 0 });
+  const a = store.subscribeCounts("/a", () => {});
+  subHandles.at(-1)!.publish(counts(1));
+  const b = store.subscribeCounts("/b", () => {});
+  subHandles.at(-1)!.publish(counts(2));
+  a();
+  t.mock.timers.tick(5_000); // /a becomes idle
+  const c = store.subscribeCounts("/c", () => {});
+  subHandles.at(-1)!.publish(counts(3));
+  assert.equal(store.getCountsSnapshot("/a").data, undefined, "oldest idle workspace is evicted beyond maxEntries");
+  assert.equal(store.getCountsSnapshot("/b").data?.contracts, 2, "active workspace stays intact");
+  assert.equal(store.getCountsSnapshot("/c").data?.contracts, 3);
+  b();
+  c();
+  store.dispose();
+  assert.ok(subHandles.every((handle) => handle.released), "dispose releases all subscriptions");
 });

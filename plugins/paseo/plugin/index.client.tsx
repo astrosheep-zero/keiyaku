@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { KANSHI_PANEL_ID, KanshiWorkspacePanel, KeiyakuComposerCapsule } from "./client/kanshi-capsule.js";
+import { KANSHI_PANEL_ID, createKeiyakuKanshiSurfaces } from "./client/kanshi-capsule.js";
+import { createKanshiStore } from "./client/kanshi-store.js";
 import { KeiyakuToolCard } from "./client/keiyaku-card.js";
 import { keiyakuToolTimelineTransformer } from "./client/transform.js";
 import {
@@ -9,6 +10,8 @@ import {
 } from "./shared/timeline-tool.js";
 
 export default function contribute(client: PluginClientContext) {
+  const store = createKanshiStore(client);
+  const { KeiyakuComposerCapsule, KanshiWorkspacePanel } = createKeiyakuKanshiSurfaces(store);
   const removals = [
     client.addTimelineTransformer(keiyakuToolTimelineTransformer),
     client.addTimelineRenderer({
@@ -42,5 +45,6 @@ export default function contribute(client: PluginClientContext) {
   ];
   return () => {
     for (const remove of removals.reverse()) remove();
+    store.dispose();
   };
 }

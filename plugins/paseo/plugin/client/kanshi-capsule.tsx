@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   useAgent,
-  useRpc,
-  useSubscription,
   useWorkspace,
   useWorkspaceLayout,
   type PluginComposerPillItemProps,
@@ -13,96 +11,40 @@ import {
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon } from "@getpaseo/plugin/client/ui";
 import { fontWeights } from "@astrosheep/paseo-ui/theme";
-import {
-  kanshiBoardRpc,
-  kanshiCountsSubscription,
-  type CountsEvent,
-  type KanshiBoardData,
-  type KanshiCountsData,
-} from "../shared/kanshi-rpc.js";
+import type { KanshiBoardData, KanshiCountsData } from "../shared/kanshi-rpc.js";
 import { KanshiBoardView, type KanshiBoardFilter } from "./kanshi-board.js";
+import type { KanshiBoardSnapshot, KanshiCountsSnapshot, KanshiStore } from "./kanshi-store.js";
 import { buildPalette, hairlineWidth, hitSlop, SealStamp, type Palette } from "./palette.js";
 
 export const KANSHI_PANEL_ID = "keiyaku-kanshi";
 
-interface PollState<T> {
-  data: T | undefined;
-  error: string | null;
-  pending: boolean;
-  fetching: boolean;
-  updatedAt: number | null;
-  refresh: () => void;
+const NOOP = () => {};
+
+function useKanshiCounts(store: KanshiStore, cwd: string): KanshiCountsSnapshot {
+  const subscribe = useCallback(
+    (listener: () => void) => (cwd ? store.subscribeCounts(cwd, listener) : NOOP),
+    [store, cwd],
+  );
+  const getSnapshot = useCallback(() => store.getCountsSnapshot(cwd), [store, cwd]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-function usePolledRpc<T>(
+function useKanshiBoard(
+  store: KanshiStore,
   cwd: string,
-  fetcher: (input: { cwd: string }) => Promise<T>,
-  intervalMs: number,
-): PollState<T> {
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
-  const [fetching, setFetching] = useState(false);
-  const [loadedCwd, setLoadedCwd] = useState<string | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const [tick, setTick] = useState(0);
-  const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
-
+): KanshiBoardSnapshot & { readonly pending: boolean; readonly refresh: () => void } {
+  const subscribe = useCallback(
+    (listener: () => void) => (cwd ? store.subscribeBoard(cwd, listener) : NOOP),
+    [store, cwd],
+  );
+  const getSnapshot = useCallback(() => store.getBoardSnapshot(cwd), [store, cwd]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const refresh = useCallback(() => {
-    setTick((n) => n + 1);
-  }, []);
-
-  useEffect(() => {
-    if (!cwd) {
-      setData(undefined);
-      setError(null);
-      setFetching(false);
-      setLoadedCwd(null);
-      setUpdatedAt(null);
-      return;
-    }
-    let cancelled = false;
-    let inFlight = false;
-
-    const run = async () => {
-      if (inFlight || cancelled) return;
-      inFlight = true;
-      setFetching(true);
-      try {
-        const result = await fetcherRef.current({ cwd });
-        if (!cancelled) {
-          setData(result);
-          setError(null);
-          setLoadedCwd(cwd);
-          setUpdatedAt(Date.now());
-        }
-      } catch (cause: unknown) {
-        if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : String(cause));
-          setLoadedCwd(cwd);
-        }
-      } finally {
-        inFlight = false;
-        if (!cancelled) setFetching(false);
-      }
-    };
-
-    void run();
-    const timer = setInterval(() => {
-      void run();
-    }, intervalMs);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [cwd, intervalMs, tick]);
-
+    if (cwd) store.refreshBoard(cwd);
+  }, [store, cwd]);
   return {
-    data: loadedCwd === cwd ? data : undefined,
-    error: loadedCwd === cwd ? error : null,
-    pending: Boolean(cwd) && loadedCwd !== cwd,
-    fetching,
-    updatedAt: loadedCwd === cwd ? updatedAt : null,
+    ...snapshot,
+    pending: Boolean(cwd) && snapshot.data === undefined && snapshot.error === null,
     refresh,
   };
 }
@@ -306,242 +248,228 @@ function SectionFilterBar({
   );
 }
 
-function KanshiPopover({ workspaceId, agentId, theme, layout, close, navigation }:
-  PluginComposerPillPopoverProps & Pick<PluginWorkspacePanelProps, "navigation">) {
-  const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
-  const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
-  const workspaceName = useWorkspace(workspaceId, (ws) => ws.title ?? ws.name);
-  const agentCwd = useAgent(agentId, (agent) => agent.cwd);
-  const cwd = workspaceDir ?? agentCwd ?? "";
-  const fetchBoard = useRpc(kanshiBoardRpc);
-  const workspaceLayout = useWorkspaceLayout(workspaceId);
-  const board = usePolledRpc(cwd, fetchBoard, 15_000);
-  const [filter, setFilter] = useState<KanshiBoardFilter>("all");
-  const freshness = useFreshnessLabel(board.updatedAt, board.fetching);
+export function createKeiyakuKanshiSurfaces(store: KanshiStore) {
+  function KanshiPopover({ workspaceId, agentId, theme, layout, close, navigation }:
+    PluginComposerPillPopoverProps & Pick<PluginWorkspacePanelProps, "navigation">) {
+    const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
+    const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
+    const workspaceName = useWorkspace(workspaceId, (ws) => ws.title ?? ws.name);
+    const agentCwd = useAgent(agentId, (agent) => agent.cwd);
+    const cwd = workspaceDir ?? agentCwd ?? "";
+    const workspaceLayout = useWorkspaceLayout(workspaceId);
+    const board = useKanshiBoard(store, cwd);
+    const [filter, setFilter] = useState<KanshiBoardFilter>("all");
+    const freshness = useFreshnessLabel(board.updatedAt, board.fetching);
 
-  const openPanel = useCallback(() => {
-    close();
-    workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
-  }, [close, workspaceLayout]);
+    const openPanel = useCallback(() => {
+      close();
+      workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
+    }, [close, workspaceLayout]);
 
-  const compactActions = (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Refresh Kanshi board"
-        hitSlop={hitSlop}
-        disabled={board.fetching}
-        onPress={board.refresh}
-        style={({ pressed }) => ({
-          paddingHorizontal: 5,
-          paddingVertical: 4,
-          borderRadius: 4,
-          opacity: board.fetching ? 0.45 : pressed ? 0.55 : 1,
-        })}
-      >
-        <Icon name="RefreshCw" size={12} color={p.muted} />
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Open Kanshi board panel"
-        hitSlop={hitSlop}
-        onPress={openPanel}
-        style={({ pressed }) => ({
-          paddingHorizontal: 5,
-          paddingVertical: 4,
-          borderRadius: 4,
-          opacity: pressed ? 0.55 : 1,
-        })}
-      >
-        <Icon name="ArrowUpRight" size={13} color={p.muted} />
-      </Pressable>
-    </>
-  );
+    const compactActions = (
+      <>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh Kanshi board"
+          hitSlop={hitSlop}
+          disabled={board.fetching}
+          onPress={board.refresh}
+          style={({ pressed }) => ({
+            paddingHorizontal: 5,
+            paddingVertical: 4,
+            borderRadius: 4,
+            opacity: board.fetching ? 0.45 : pressed ? 0.55 : 1,
+          })}
+        >
+          <Icon name="RefreshCw" size={12} color={p.muted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Kanshi board panel"
+          hitSlop={hitSlop}
+          onPress={openPanel}
+          style={({ pressed }) => ({
+            paddingHorizontal: 5,
+            paddingVertical: 4,
+            borderRadius: 4,
+            opacity: pressed ? 0.55 : 1,
+          })}
+        >
+          <Icon name="ArrowUpRight" size={13} color={p.muted} />
+        </Pressable>
+      </>
+    );
 
-  return (
-    <View style={{ width: layout.compact ? undefined : 540, maxWidth: "100%", backgroundColor: p.surface0 }}>
-      {layout.compact ? (
-        <SectionFilterBar
-          board={board.data}
-          active={filter}
-          onSelect={setFilter}
-          p={p}
-          compact
-          fallbackLabel={[workspaceName, freshness].filter(Boolean).join(" · ")}
-          rightSlot={compactActions}
-        />
-      ) : (
-        <>
-          <BoardHeader
-            title="Kanshi"
-            subtitle={[workspaceName, freshness].filter(Boolean).join(" · ")}
+    return (
+      <View style={{ width: layout.compact ? undefined : 540, maxWidth: "100%", backgroundColor: p.surface0 }}>
+        {layout.compact ? (
+          <SectionFilterBar
+            board={board.data}
+            active={filter}
+            onSelect={setFilter}
             p={p}
-            fetching={board.fetching}
-            onRefresh={board.refresh}
-            extraAction={
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open Kanshi board panel"
-                hitSlop={hitSlop}
-                onPress={openPanel}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 3,
-                  paddingHorizontal: 6,
-                  paddingVertical: 3,
-                  borderRadius: 4,
-                  opacity: pressed ? 0.55 : 1,
-                })}
-              >
-                <Text style={{ ...p.uiSmall, fontWeight: fontWeights.medium, color: p.ink }}>Board</Text>
-                <Icon name="ArrowUpRight" size={12} color={p.muted} />
-              </Pressable>
-            }
+            compact
+            fallbackLabel={[workspaceName, freshness].filter(Boolean).join(" · ")}
+            rightSlot={compactActions}
           />
-          {board.data ? (
-            <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
+        ) : (
+          <>
+            <BoardHeader
+              title="Kanshi"
+              subtitle={[workspaceName, freshness].filter(Boolean).join(" · ")}
+              p={p}
+              fetching={board.fetching}
+              onRefresh={board.refresh}
+              extraAction={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Kanshi board panel"
+                  hitSlop={hitSlop}
+                  onPress={openPanel}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 3,
+                    paddingHorizontal: 6,
+                    paddingVertical: 3,
+                    borderRadius: 4,
+                    opacity: pressed ? 0.55 : 1,
+                  })}
+                >
+                  <Text style={{ ...p.uiSmall, fontWeight: fontWeights.medium, color: p.ink }}>Board</Text>
+                  <Icon name="ArrowUpRight" size={12} color={p.muted} />
+                </Pressable>
+              }
+            />
+            {board.data ? (
+              <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
+            ) : null}
+          </>
+        )}
+        <ScrollView
+          style={{ maxHeight: layout.compact ? 500 : 520 }}
+          contentContainerStyle={{ paddingHorizontal: layout.compact ? 12 : 14, paddingVertical: layout.compact ? 8 : 10 }}
+        >
+          {board.pending ? (
+            <Text style={{ ...p.monoSmall, color: p.faint, paddingVertical: 14 }}>loading board…</Text>
+          ) : board.error ? (
+            <Text selectable style={{ ...p.monoSmall, color: p.vermilion, paddingVertical: 8 }}>
+              ! {board.error}
+            </Text>
+          ) : board.data ? (
+            <KanshiBoardView
+              board={board.data}
+              p={p}
+              compact={layout.compact}
+              filter={filter}
+              clampTitles
+              debtPreviewLimit={4}
+              onShowAllDebts={() => setFilter("debts")}
+              onOpenAgent={navigation ? (agentId) => { close(); navigation.openAgent({ agentId }); } : undefined}
+            />
           ) : null}
-        </>
-      )}
-      <ScrollView
-        style={{ maxHeight: layout.compact ? 500 : 520 }}
-        contentContainerStyle={{ paddingHorizontal: layout.compact ? 12 : 14, paddingVertical: layout.compact ? 8 : 10 }}
-      >
-        {board.pending ? (
-          <Text style={{ ...p.monoSmall, color: p.faint, paddingVertical: 14 }}>loading board…</Text>
-        ) : board.error ? (
-          <Text selectable style={{ ...p.monoSmall, color: p.vermilion, paddingVertical: 8 }}>
-            ! {board.error}
-          </Text>
-        ) : board.data ? (
-          <KanshiBoardView
-            board={board.data}
-            p={p}
-            compact={layout.compact}
-            filter={filter}
-            clampTitles
-            debtPreviewLimit={4}
-            onShowAllDebts={() => setFilter("debts")}
-            onOpenAgent={navigation ? (agentId) => { close(); navigation.openAgent({ agentId }); } : undefined}
-          />
-        ) : null}
-      </ScrollView>
-    </View>
-  );
-}
-
-export function KeiyakuComposerCapsule({ workspaceId, agentId, ...props }: PluginComposerPillItemProps) {
-  const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
-  const agentCwd = useAgent(agentId, (agent) => agent.cwd);
-  const cwd = workspaceDir ?? agentCwd ?? "";
-  return cwd ? <CountsPill key={cwd} cwd={cwd} {...props} /> : null;
-}
-
-function CountsPill({ cwd, theme, layout, openPopover }:
-  Pick<PluginComposerPillItemProps, "theme" | "layout" | "openPopover"> & { cwd: string }) {
-  const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
-  const [event, setEvent] = useState<CountsEvent>();
-  const subscription = useSubscription(kanshiCountsSubscription, { cwd }, setEvent);
-  const [previousStatus, setPreviousStatus] = useState(subscription.status);
-  if (previousStatus !== subscription.status) {
-    setPreviousStatus(subscription.status);
-    // Drop the previous handle's value. The new handle can push before ready.
-    if (previousStatus === "live") setEvent(undefined);
+        </ScrollView>
+      </View>
+    );
   }
-  const counts = subscription.status === "live" && event && "present" in event ? event : undefined;
-  const error = subscription.status === "error" ? subscription.error.message
-    : subscription.status === "closed" ? "Kanshi subscription closed"
-    : subscription.status === "live" && event && "error" in event ? event.error : undefined;
-  const label = error !== undefined ? "!" : counts?.present ? formatCapsuleLabel(counts) : null;
-  const sealColor = error !== undefined ? p.vermilion : counts ? capsuleToneColor(counts, p) : p.muted;
-  const filled = error !== undefined || Boolean(counts && (counts.runningAkumas > 0 || counts.issue));
 
-  const CapsuleIcon = useMemo(
-    () =>
-      function KeiyakuCapsuleIcon({ size }: PluginIconProps) {
-        return (
-          <SealStamp
-            char="契"
-            color={sealColor}
-            filled={filled}
-            size={Math.max(13, Math.min(15, size))}
-            radius={3}
-            p={p}
-          />
-        );
-      },
-    [sealColor, filled, p],
-  );
+  function KeiyakuComposerCapsule({ workspaceId, agentId, theme, layout, openPopover }: PluginComposerPillItemProps) {
+    const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
+    const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
+    const agentCwd = useAgent(agentId, (agent) => agent.cwd);
+    const cwd = workspaceDir ?? agentCwd ?? "";
+    const { data: counts, error } = useKanshiCounts(store, cwd);
+    const label = error !== undefined ? "!" : counts?.present ? formatCapsuleLabel(counts) : null;
+    const sealColor = error !== undefined ? p.vermilion : counts ? capsuleToneColor(counts, p) : p.muted;
+    const filled = error !== undefined || Boolean(counts && (counts.runningAkumas > 0 || counts.issue));
 
-  if (!label) return null;
+    const CapsuleIcon = useMemo(
+      () =>
+        function KeiyakuCapsuleIcon({ size }: PluginIconProps) {
+          return (
+            <SealStamp
+              char="契"
+              color={sealColor}
+              filled={filled}
+              size={Math.max(13, Math.min(15, size))}
+              radius={3}
+              p={p}
+            />
+          );
+        },
+      [sealColor, filled, p],
+    );
 
-  return (
-    <ComposerPill
-      icon={CapsuleIcon}
-      label={label}
-      title={error ?? counts?.issue ?? "Keiyaku Kanshi"}
-      onPress={() => openPopover(KanshiPopover)}
-    />
-  );
-}
+    if (!cwd || !label) return null;
 
-export function KanshiWorkspacePanel({ workspaceId, theme, layout, navigation }: PluginWorkspacePanelProps) {
-  const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
-  const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
-  const workspaceName = useWorkspace(workspaceId, (ws) => ws.title ?? ws.name);
-  const cwd = workspaceDir ?? "";
-  const fetchBoard = useRpc(kanshiBoardRpc);
-  const board = usePolledRpc(cwd, fetchBoard, 15_000);
-  const [filter, setFilter] = useState<KanshiBoardFilter>("all");
-  const freshness = useFreshnessLabel(board.updatedAt, board.fetching);
-  const onOpenAgent = useMemo(
-    () => (navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined),
-    [navigation],
-  );
-
-  return (
-    <View style={{ flex: 1, backgroundColor: p.surface0 }}>
-      <BoardHeader
-        title="Keiyaku Kanshi"
-        subtitle={[workspaceName, freshness].filter(Boolean).join(" · ")}
-        p={p}
-        fetching={board.fetching}
-        onRefresh={board.refresh}
+    return (
+      <ComposerPill
+        icon={CapsuleIcon}
+        label={label}
+        title={error ?? counts?.issue ?? "Keiyaku Kanshi"}
+        onPress={() => openPopover(KanshiPopover)}
       />
-      {board.data ? (
-        <View style={{ maxWidth: 860, width: "100%", alignSelf: "center" }}>
-          <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
-        </View>
-      ) : null}
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{
-          paddingHorizontal: layout.compact ? 14 : 24,
-          paddingVertical: layout.compact ? 12 : 18,
-          maxWidth: 860,
-          width: "100%",
-          alignSelf: "center",
-        }}
-      >
-        {!cwd ? (
-          <Text style={{ ...p.monoSmall, color: p.faint }}>no workspace directory</Text>
-        ) : board.pending ? (
-          <Text style={{ ...p.monoSmall, color: p.faint }}>loading board…</Text>
-        ) : board.error ? (
-          <Text selectable style={{ ...p.monoSmall, color: p.vermilion }}>
-            ! {board.error}
-          </Text>
-        ) : board.data ? (
-          <KanshiBoardView
-            board={board.data}
-            p={p}
-            compact={layout.compact}
-            filter={filter}
-            onOpenAgent={onOpenAgent}
-          />
+    );
+  }
+
+  function KanshiWorkspacePanel({ workspaceId, theme, layout, navigation }: PluginWorkspacePanelProps) {
+    const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
+    const workspaceDir = useWorkspace(workspaceId, (ws) => ws.directory);
+    const workspaceName = useWorkspace(workspaceId, (ws) => ws.title ?? ws.name);
+    const cwd = workspaceDir ?? "";
+    const board = useKanshiBoard(store, cwd);
+    const [filter, setFilter] = useState<KanshiBoardFilter>("all");
+    const freshness = useFreshnessLabel(board.updatedAt, board.fetching);
+    const onOpenAgent = useMemo(
+      () => (navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined),
+      [navigation],
+    );
+
+    return (
+      <View style={{ flex: 1, backgroundColor: p.surface0 }}>
+        <BoardHeader
+          title="Keiyaku Kanshi"
+          subtitle={[workspaceName, freshness].filter(Boolean).join(" · ")}
+          p={p}
+          fetching={board.fetching}
+          onRefresh={board.refresh}
+        />
+        {board.data ? (
+          <View style={{ maxWidth: 860, width: "100%", alignSelf: "center" }}>
+            <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
+          </View>
         ) : null}
-      </ScrollView>
-    </View>
-  );
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            paddingHorizontal: layout.compact ? 14 : 24,
+            paddingVertical: layout.compact ? 12 : 18,
+            maxWidth: 860,
+            width: "100%",
+            alignSelf: "center",
+          }}
+        >
+          {!cwd ? (
+            <Text style={{ ...p.monoSmall, color: p.faint }}>no workspace directory</Text>
+          ) : board.pending ? (
+            <Text style={{ ...p.monoSmall, color: p.faint }}>loading board…</Text>
+          ) : board.error ? (
+            <Text selectable style={{ ...p.monoSmall, color: p.vermilion }}>
+              ! {board.error}
+            </Text>
+          ) : board.data ? (
+            <KanshiBoardView
+              board={board.data}
+              p={p}
+              compact={layout.compact}
+              filter={filter}
+              onOpenAgent={onOpenAgent}
+            />
+          ) : null}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  return { KeiyakuComposerCapsule, KanshiWorkspacePanel };
 }

@@ -426,7 +426,7 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
     return { present: true, contracts: 0, runningAkumas: reads.length, debts: 0 };
   });
   t.after(() => hub.close());
-  const a: CountsEvent[] = [], b: CountsEvent[] = [];
+  const a: CountsEvent[] = [], b: CountsEvent[] = [], c: CountsEvent[] = [], d: CountsEvent[] = [];
   const listener = (events: CountsEvent[], signal = t.signal) => ({
     signal, async push(value: CountsEvent) { events.push(kanshiCountsSubscription.event.parse(value)); },
   });
@@ -440,11 +440,21 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   await tick();
   assert.deepEqual(a, [{ present: true, contracts: 0, runningAkumas: 1, debts: 0 }]);
   assert.deepEqual(a, b);
+  const releaseC = await hub.subscribe({ cwd }, listener(c));
+  await tick();
+  assert.equal(reads.length, 1, "concurrent joiner reuses the active producer's latest observation");
+  assert.deepEqual(c, [{ present: true, contracts: 0, runningAkumas: 1, debts: 0 }]);
+  releaseC();
   release();
   t.mock.timers.tick(10_000);
   await waitForCondition("next canonical workspace observation", () => b.length === 2);
   assert.equal(a.length, 1);
   assert.deepEqual(b.at(-1), { error: "counts unavailable" });
+  const releaseD = await hub.subscribe({ cwd }, listener(d));
+  await tick();
+  assert.equal(reads.length, 2, "concurrent joiner after failure receives the live failure without resurrecting success");
+  assert.deepEqual(d, [{ error: "counts unavailable" }]);
+  releaseD();
   stop.abort();
   t.mock.timers.tick(30_000);
   assert.equal(reads.length, 2);
@@ -563,7 +573,7 @@ test("native execution attach, SDK creation and identity retries share the regis
     assert.equal(diagnostics.mock.callCount(), before + 1);
   }
   assert.equal(create.mock.callCount(), 1, "only the initial native attachment reaches create");
-  await writeFile(child.paths.heart, "unreadable");
+  await writeFile(child.paths.leash, "unreadable");
   const failed = await counts();
   assert.ok(failed.unavailable?.includes("runningAkumas"));
   assert.match(failed.issue ?? "", /runningAkumas/);

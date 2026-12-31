@@ -412,6 +412,7 @@ export function createCountsHub(read = readResolvedCounts) {
     listeners: Set<Listener>;
     timer: ReturnType<typeof setInterval> | undefined;
     reading: boolean;
+    latest: CountsEvent | undefined;
   };
   const canonical = new Map<string, Producer>();
   const pending = new Map<string, Producer>();
@@ -426,15 +427,20 @@ export function createCountsHub(read = readResolvedCounts) {
     const owner = canonical.get(realCwd);
     if (owner) {
       clearInterval(producer.timer);
-      for (const listener of producer.listeners) {
+      const moved = [...producer.listeners];
+      for (const listener of moved) {
         listener.producer = owner;
         owner.listeners.add(listener);
       }
       producer.listeners.clear();
+      if (owner.latest !== undefined) {
+        for (const listener of moved) listener.send(owner.latest);
+      }
       return owner;
     }
     producer.cwd = realCwd;
     producer.resolved = true;
+    producer.latest = undefined;
     canonical.set(realCwd, producer);
     return producer;
   }
@@ -457,7 +463,7 @@ export function createCountsHub(read = readResolvedCounts) {
         if (!producer.resolved || realCwd !== producer.cwd) {
           const owner = promote(producer, realCwd);
           if (owner !== producer) {
-            void poll(owner);
+            if (owner.latest === undefined) void poll(owner);
             return;
           }
         }
@@ -471,7 +477,10 @@ export function createCountsHub(read = readResolvedCounts) {
       if (owns(producer)) {
         if (!producer.listeners.size) registry(producer).delete(producer.cwd);
         else if (!event || listeners !== producer.listeners) void poll(producer);
-        else for (const listener of listeners) listener.send(event);
+        else {
+          producer.latest = event;
+          for (const listener of listeners) listener.send(event);
+        }
       }
     }
   }
@@ -488,7 +497,7 @@ export function createCountsHub(read = readResolvedCounts) {
       const resolved = typeof realCwd === "string";
       if (resolved) producer = producer ? promote(producer, realCwd) : canonical.get(realCwd);
       if (!producer) {
-        producer = { cwd: realCwd ?? raw, resolved, listeners: new Set(), timer: undefined, reading: false };
+        producer = { cwd: realCwd ?? raw, resolved, listeners: new Set(), timer: undefined, reading: false, latest: undefined };
         registry(producer).set(producer.cwd, producer);
       }
       const listener: Listener = {
@@ -501,12 +510,17 @@ export function createCountsHub(read = readResolvedCounts) {
         if (!active.listeners.delete(listener) || active.listeners.size) return;
         clearInterval(active.timer);
         active.timer = undefined;
-        if (active.reading) active.listeners = new Set();
-        else registry(active).delete(active.cwd);
+        if (active.reading) {
+          active.listeners = new Set();
+          active.latest = undefined;
+        } else {
+          registry(active).delete(active.cwd);
+        }
       }
       signal.addEventListener("abort", release, { once: true });
       producer.listeners.add(listener);
-      void poll(producer);
+      if (producer.latest !== undefined) listener.send(producer.latest);
+      else void poll(producer);
       return release;
     },
     close() { lifetime.abort(); },
