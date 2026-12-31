@@ -1,5 +1,6 @@
-import { Pressable, Text, View } from "react-native";
-import type { PluginTheme } from "@getpaseo/plugin";
+import type { ComponentProps, ReactNode } from "react";
+import { Pressable, Text, View, type ViewStyle } from "react-native";
+import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCopyFeedback } from "@astrosheep/paseo-ui/primitives";
 import {
@@ -10,7 +11,6 @@ import {
   typography,
   withAlpha,
   type PluginPlatform,
-  type TypographyStyle,
 } from "@astrosheep/paseo-ui/theme";
 import type { KeiyakuArchetype, KeiyakuTone } from "../shared/timeline-tool.js";
 
@@ -23,30 +23,9 @@ export const MARK_GAP = 7;
 export const ROW_CONTENT_INSET = MARK_COLUMN + MARK_GAP;
 const SEAL_FONT_WEB = '"Hiragino Mincho ProN", "Songti SC", "Yu Mincho", "PingFang SC", serif';
 
-export interface Palette {
-  dark: boolean;
-  surface0: string;
-  drawerBg: string;
-  insetBg: string;
-  subtleSurface: string;
-  edge: string;
-  sealEdge: string;
-  divider: string;
-  ink: string;
-  subject: string;
-  muted: string;
-  faint: string;
-  vermilion: string;
-  success: string;
-  warning: string;
-  ui: TypographyStyle;
-  uiSmall: TypographyStyle;
-  mono: TypographyStyle;
-  monoSmall: TypographyStyle;
-  sealFont: string | undefined;
-}
+export type Palette = ReturnType<typeof buildPalette>;
 
-export function buildPalette(theme: PluginTheme, platform: PluginPlatform): Palette {
+export function buildPalette(theme: PluginHostProps["theme"], platform: PluginPlatform) {
   const c = theme.colors;
   const dark = isDarkTheme(theme);
   const t = typography(theme, platform);
@@ -108,8 +87,7 @@ export function SealStamp({
         borderWidth: 0.75,
         borderColor: filled || accented ? withAlpha(color, p.dark ? 0.62 : 0.56) : p.sealEdge,
         backgroundColor: filled ? withAlpha(color, p.dark ? 0.18 : 0.11) : "transparent",
-        alignItems: "center",
-        justifyContent: "center",
+        ...center,
         flexShrink: 0,
       }}
     >
@@ -134,83 +112,96 @@ export function StatusMark({ mark, p }: { mark: string; p: Palette }) {
   const box = {
     width: MARK_COLUMN,
     height: slotHeight,
-    alignItems: "center" as const,
-    justifyContent: "center" as const,
+    ...center,
     flexShrink: 0,
   };
 
-  if (mark === "●") {
-    return (
-      <View style={box}>
-        <View
-          style={{
-            width: 9,
-            height: 9,
-            borderRadius: 4.5,
-            borderWidth: 0.75,
-            borderColor: withAlpha(p.success, p.dark ? 0.48 : 0.42),
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <View style={{ width: 4.5, height: 4.5, borderRadius: 2.25, backgroundColor: p.success }} />
-        </View>
-      </View>
-    );
-  }
-
-  if (mark === "⧗") {
-    return (
-      <View style={box}>
-        <View
-          style={{
-            width: 9,
-            height: 9,
-            borderRadius: 4.5,
-            borderWidth: 0.75,
-            borderColor: withAlpha(p.warning, p.dark ? 0.52 : 0.46),
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: p.warning }} />
-        </View>
-      </View>
-    );
-  }
-
-  if (mark === "○") {
-    return (
-      <View style={box}>
-        <View
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: 3.5,
-            borderWidth: 1,
-            borderColor: withAlpha(p.muted, p.dark ? 0.55 : 0.52),
-          }}
-        />
-      </View>
-    );
-  }
-
-  if (mark === "‖") {
-    return (
-      <View style={box}>
-        <View style={{ flexDirection: "row", gap: 2, alignItems: "center" }}>
-          <View style={{ width: 1.5, height: 7.5, borderRadius: 0.75, backgroundColor: p.warning }} />
-          <View style={{ width: 1.5, height: 7.5, borderRadius: 0.75, backgroundColor: p.warning }} />
-        </View>
-      </View>
-    );
-  }
-
-  const color =
-    mark === "✓" ? p.success : mark === "?" ? p.warning : mark === "!" || mark === "✗" || mark === "×" ? p.vermilion : p.faint;
+  const dot = mark === "●" || mark === "⧗";
+  const color = mark === "●" || mark === "✓" ? p.success
+    : mark === "⧗" || mark === "?" || mark === "‖" ? p.warning
+    : mark === "!" || mark === "✗" || mark === "×" ? p.vermilion : mark === "○" ? p.muted : p.faint;
+  const dotSize = mark === "●" ? 4.5 : 4;
+  const ringAlpha = mark === "●" ? (p.dark ? 0.48 : 0.42)
+    : mark === "⧗" ? (p.dark ? 0.52 : 0.46) : (p.dark ? 0.55 : 0.52);
+  const bar = { width: 1.5, height: 7.5, borderRadius: 0.75, backgroundColor: color };
   return (
     <View style={box}>
-      <Text style={{ ...p.monoSmall, fontWeight: fontWeights.semibold, color, textAlign: "center" }}>{mark}</Text>
+      {dot || mark === "○" ? (
+        <View style={{ ...(dot ? center : {}), ...circle(dot ? 9 : 7), borderWidth: dot ? 0.75 : 1, borderColor: withAlpha(color, ringAlpha) }}>
+          {dot ? <View style={{ ...circle(dotSize), backgroundColor: color }} /> : null}
+        </View>
+      ) : mark === "‖" ? (
+        <View style={rowChrome(2)}><View style={bar} /><View style={bar} /></View>
+      ) : (
+        <Text style={{ ...p.monoSmall, fontWeight: fontWeights.semibold, color, textAlign: "center" }}>{mark}</Text>
+      )}
+    </View>
+  );
+}
+
+const center = { alignItems: "center", justifyContent: "center" } as const;
+const circle = (size: number) => ({ width: size, height: size, borderRadius: size / 2 });
+export const flexText = { flex: 1, minWidth: 0 };
+export const rowChrome = (gap: number, alignItems: ViewStyle["alignItems"] = "center"): ViewStyle =>
+  ({ flexDirection: "row", alignItems, gap });
+export const topRule = (p: Palette, ruled: boolean, width = hairlineWidth) =>
+  ({ borderTopWidth: ruled ? width : 0, borderTopColor: p.divider });
+export const bottomRule = (p: Palette, width = hairlineWidth) =>
+  ({ borderBottomWidth: width, borderBottomColor: p.divider });
+
+type ButtonProps = Pick<ComponentProps<typeof Pressable>, "onPress" | "disabled" | "hitSlop"> & {
+  label: string;
+  style: ViewStyle;
+  pressedOpacity?: number;
+  children: ReactNode;
+};
+
+export function SmallButton({ label, onPress, disabled, hitSlop: target = hitSlop, style, pressedOpacity = 0.55, children }: ButtonProps) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled} hitSlop={target}
+      style={({ pressed }) => ({ ...style, opacity: disabled ? 0.45 : pressed ? pressedOpacity : 1 })}>
+      {children}
+    </Pressable>
+  );
+}
+
+const pillChrome = {
+  gate: { x: 5.5, y: 1, fill: [0.14, 0.09], edge: [0.34, 0.28] },
+  pending: { x: 5, y: 0.5, fill: [0.16, 0.12], edge: [0.35, 0.30] },
+  watching: { x: 5, y: 0.5, fill: [0.14, 0.10], edge: [0.32, 0.26] },
+  priority: { x: 4.5, y: 0.5, fill: [0.16, 0.11], edge: [0.36, 0.30] },
+} as const;
+
+export function Pill({ p, color, kind = "gate", outlined = false, label, children }: {
+  p: Palette; color: string; kind?: keyof typeof pillChrome; outlined?: boolean; label?: string; children?: ReactNode;
+}) {
+  const { x, y, fill, edge } = pillChrome[kind];
+  const theme = p.dark ? 0 : 1;
+  const priority = kind === "priority";
+  return (
+    <View style={{
+      backgroundColor: outlined ? "transparent" : withAlpha(color, fill[theme]),
+      borderWidth: hairlineWidth, borderColor: outlined ? p.edge : withAlpha(color, edge[theme]),
+      borderRadius: 3.5, paddingHorizontal: x, paddingVertical: y,
+      ...(priority ? { marginTop: 1.5, flexShrink: 0 } : {}),
+    }}>
+      {label === undefined ? children : (
+        <Text style={{ ...p.monoSmall, color: outlined ? p.faint : color, ...(priority ? { fontWeight: fontWeights.semibold } : {}) }}>
+          {label}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export function SectionHeader({ p, style, rule, trailing, children }: {
+  p: Palette; style?: ViewStyle; rule?: boolean; trailing?: ReactNode; children: ReactNode;
+}) {
+  return (
+    <View style={{ ...rowChrome(8), justifyContent: rule ? undefined : "space-between", ...style }}>
+      {children}
+      {rule ? <View style={{ flex: 1, height: hairlineWidth, backgroundColor: p.divider }} /> : null}
+      {trailing}
     </View>
   );
 }
@@ -230,28 +221,14 @@ export function CopyableId({
   const { copied, copy } = useCopyFeedback(1200);
   const color = copied ? p.success : tone === "warning" ? p.warning : tone === "muted" ? p.muted : p.faint;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={copied ? `Copied ${value}` : `Copy ${value}`}
-      hitSlop={hitSlop}
-      onPress={() => {
-        void copy(value, value);
-      }}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 3,
-        flexShrink: 1,
-        minWidth: 0,
-        opacity: pressed ? 0.55 : 1,
-      })}
-    >
+    <SmallButton label={copied ? `Copied ${value}` : `Copy ${value}`} onPress={() => { void copy(value, value); }}
+      style={{ ...rowChrome(3), flexShrink: 1, minWidth: 0 }}>
       {copied ? <Icon name="Check" size={10} color={p.success} /> : null}
       <Text numberOfLines={1} ellipsizeMode="middle" style={{ ...p.monoSmall, color }}>
         {copied ? "copied" : (label ?? value)}
       </Text>
-    </Pressable>
+    </SmallButton>
   );
 }
 
-export { hairlineWidth, hitSlop };
+export { hairlineWidth };

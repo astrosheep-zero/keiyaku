@@ -12,12 +12,17 @@ import type {
   KeiyakuToolCardData,
 } from "../shared/timeline-tool.js";
 import {
+  bottomRule,
   buildPalette,
+  flexText,
+  rowChrome,
+  SectionHeader,
   SEAL_CHAR,
   SEAL_GAP,
   SealStamp,
   SUMMARY_INSET,
   toneColor,
+  topRule,
   type Palette,
 } from "./palette.js";
 
@@ -51,15 +56,6 @@ function promptLabelForVerb(verb: string): string {
 function pickHeaderBadges(data: KeiyakuToolCardData, compact: boolean): KeiyakuBadge[] {
   const rank = (b: KeiyakuBadge) => (b.tone === "danger" ? 0 : b.tone === "warning" ? 1 : b.tone === "success" ? 2 : 3);
   return [...data.badges].sort((a, b) => rank(a) - rank(b)).slice(0, compact && data.target ? 1 : 2);
-}
-
-function HankoSeal({ data, p }: { data: KeiyakuToolCardData; p: Palette }) {
-  const landed = data.status === "completed" && isLanded(data);
-  const danger = hasDanger(data);
-  const running = data.status === "running";
-  const warning = data.badges.some((b) => b.tone === "warning");
-  const color = danger ? p.vermilion : warning || running ? p.warning : landed ? p.success : p.muted;
-  return <SealStamp char={SEAL_CHAR[data.archetype]} color={color} filled={landed} p={p} />;
 }
 
 function keiyakuMarkdownTokens(p: Palette): MarkdownTokens {
@@ -99,15 +95,14 @@ function DrawerRow({
         gap: hasRichContent ? 5 : 1,
         paddingTop: ruled ? 7 : 1,
         paddingBottom: hasRichContent ? 3 : 2,
-        borderTopWidth: ruled ? 0.5 : 0,
-        borderTopColor: p.divider,
+        ...topRule(p, ruled, 0.5),
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+      <View style={rowChrome(6, "flex-start")}>
         <Text style={{ ...p.monoSmall, color: signal, width: 10, textAlign: "center", marginTop: 1 }}>{glyphForTone(row.tone, row.state)}</Text>
-        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-            <Text selectable style={{ ...p.mono, color: p.ink, flex: 1, minWidth: 0 }}>{row.label}</Text>
+        <View style={{ ...flexText, gap: 1 }}>
+          <View style={{ ...rowChrome(8, "baseline"), justifyContent: "space-between" }}>
+            <Text selectable style={{ ...p.mono, color: p.ink, ...flexText }}>{row.label}</Text>
             {row.state ? <Text style={{ ...p.monoSmall, color: signal, flexShrink: 1 }}>{row.state}</Text> : null}
           </View>
           {row.detail ? <Text selectable style={{ ...p.monoSmall, color: p.faint }}>{row.detail}</Text> : null}
@@ -149,7 +144,12 @@ export function KeiyakuToolCard({
   const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
   const type = useMemo(() => typography(theme, layout.platform), [theme, layout.platform]);
   const mdTokens = useMemo(() => keiyakuMarkdownTokens(p), [p]);
-  const badges = pickHeaderBadges(data, layout.compact);
+  const compact = layout.compact;
+  const badges = pickHeaderBadges(data, compact);
+  const danger = hasDanger(data);
+  const landed = data.status === "completed" && isLanded(data);
+  const warning = data.status === "running" || data.badges.some((b) => b.tone === "warning");
+  const sealColor = danger ? p.vermilion : warning ? p.warning : landed ? p.success : p.muted;
   const hasBody = Boolean(data.body?.trim());
   const hasDrawerContent = Boolean(hasBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
@@ -161,14 +161,7 @@ export function KeiyakuToolCard({
   const promptFirst = Boolean(data.prompt) && isDispatch;
   const bodyLines = data.body ? data.body.split(/\r?\n/u).filter((line) => line.trim().length > 0) : [];
   const compactReceiptFooter = data.bodyKind === "receipt" && !data.error && bodyLines.length > 0 && bodyLines.length <= 2;
-  const bodyLabel =
-    data.bodyKind === "document"
-      ? "Document"
-      : data.bodyKind === "answer"
-        ? "Answer"
-        : data.bodyKind === "output"
-          ? "Output"
-          : "Receipt";
+  const bodyLabel = { document: "Document", answer: "Answer", output: "Output", receipt: "Receipt" }[data.bodyKind] ?? "Receipt";
   const otherBadges = data.badges.filter((b) => !badges.includes(b));
   const secondary = otherBadges.find((b) => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
   const preview = [secondary?.label, data.error ?? data.summary ?? data.subtitle].filter(Boolean).join(" · ");
@@ -188,27 +181,29 @@ export function KeiyakuToolCard({
     />
   ) : null;
 
-  const sections = [
-    ...(hasBody && data.body ? [{ label: bodyLabel, value: data.body, markdown: useMarkdown,
-      height: useMarkdown ? (layout.compact ? 320 : 420) : (layout.compact ? 240 : 320),
-      copy: canFloatCopyOnSection && !promptFirst, footer: compactReceiptFooter }] : []),
-    ...(data.prompt ? [{ label: promptLabelForVerb(data.verb), value: data.prompt, markdown: promptUsesMarkdown,
-      height: layout.compact ? 260 : 340, copy: canFloatCopyOnSection && (promptFirst || !hasBody), footer: false }] : []),
-  ];
-  if (promptFirst) sections.reverse();
+  const bodySection = hasBody && data.body ? {
+    label: bodyLabel, value: data.body, markdown: useMarkdown,
+    height: useMarkdown ? (compact ? 320 : 420) : (compact ? 240 : 320),
+    copy: canFloatCopyOnSection && !promptFirst, footer: compactReceiptFooter,
+  } : null;
+  const promptSection = data.prompt ? {
+    label: promptLabelForVerb(data.verb), value: data.prompt, markdown: promptUsesMarkdown,
+    height: compact ? 260 : 340, copy: canFloatCopyOnSection && (promptFirst || !hasBody), footer: false,
+  } : null;
+  const sections = (promptFirst ? [promptSection, bodySection] : [bodySection, promptSection]).filter((section) => section !== null);
   const renderSection = ({ label, value, markdown, height, copy, footer }: typeof sections[number], i: number) => {
     const ruled = i > 0 || data.rows.length > 0;
+    const rule = ruled ? { ...topRule(p, true, 0.5), paddingTop: footer ? 6 : 7 } : undefined;
     if (footer) return (
-      <View key={label} style={ruled ? { paddingTop: 6, borderTopWidth: 0.5, borderTopColor: p.divider } : undefined}>
+      <View key={label} style={rule}>
         <Text selectable style={{ ...p.monoSmall, color: p.faint }}>{value.trim()}</Text>
       </View>
     );
     return (
-      <View key={label} style={{ gap: 4, ...(ruled ? { paddingTop: 7, borderTopWidth: 0.5, borderTopColor: p.divider } : {}) }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <View key={label} style={{ gap: 4, ...rule }}>
+        <SectionHeader p={p} trailing={copy ? copyIdButton : null}>
           <Text style={{ ...p.monoSmall, color: p.faint }}>{label}</Text>
-          {copy ? copyIdButton : null}
-        </View>
+        </SectionHeader>
         <ScrollView style={{ maxHeight: height }} nestedScrollEnabled>
           {markdown ? <MarkdownBlock text={value} tokens={mdTokens} type={type} />
             : <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{value}</Text>}
@@ -218,10 +213,10 @@ export function KeiyakuToolCard({
   };
 
   const header = (
-    <View style={{ gap: 1.5, paddingVertical: layout.compact ? 1.5 : 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SEAL_GAP }}>
-        <HankoSeal data={data} p={p} />
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flex: 1, minWidth: 0 }}>
+    <View style={{ gap: 1.5, paddingVertical: compact ? 1.5 : 1 }}>
+      <View style={rowChrome(SEAL_GAP)}>
+        <SealStamp char={SEAL_CHAR[data.archetype]} color={sealColor} filled={landed} p={p} />
+        <View style={{ ...rowChrome(6, "baseline"), ...flexText }}>
           <Text style={{ ...p.mono, color: p.muted, flexShrink: 0 }} numberOfLines={1}>{data.title}</Text>
           {data.target ? (
             <Text style={{ ...p.ui, color: expanded ? p.ink : p.subject, fontWeight: expanded ? fontWeights.medium : fontWeights.regular, flex: 1, minWidth: 0 }} numberOfLines={1}>
@@ -230,7 +225,7 @@ export function KeiyakuToolCard({
           ) : null}
         </View>
         {badges.length > 0 ? (
-          <Text numberOfLines={1} style={{ ...p.monoSmall, flexShrink: data.target ? 1 : 0, ...(data.target ? { maxWidth: layout.compact ? "42%" : "38%" } : {}) }}>
+          <Text numberOfLines={1} style={{ ...p.monoSmall, flexShrink: data.target ? 1 : 0, ...(data.target ? { maxWidth: compact ? "42%" : "38%" } : {}) }}>
             {badges.map((b, i) => (
               <Text key={`${b.label}-${i}`} style={{ color: toneColor(b.tone, p) }}>
                 {i > 0 ? <Text style={{ color: p.faint }}> · </Text> : null}
@@ -260,25 +255,18 @@ export function KeiyakuToolCard({
           style={{
             marginTop: 4,
             backgroundColor: p.drawerBg,
-            borderColor: hasDanger(data) ? withAlpha(p.vermilion, p.dark ? 0.36 : 0.3) : p.edge,
+            borderColor: danger ? withAlpha(p.vermilion, p.dark ? 0.36 : 0.3) : p.edge,
             borderWidth: 0.5,
             borderRadius: 4,
-            paddingHorizontal: layout.compact ? 10 : 12,
+            paddingHorizontal: compact ? 10 : 12,
             paddingVertical: 8,
             gap: 8,
           }}
         >
           {showMetaHeader ? (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: metaLabel ? "space-between" : "flex-end",
-                gap: 8,
-                ...(hasDrawerContent ? { paddingBottom: 6, borderBottomWidth: 0.5, borderBottomColor: p.divider } : {}),
-              }}
-            >
-              {metaLabel ? <Text selectable style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0 }}>{metaLabel}</Text> : null}
+            <View style={{ ...rowChrome(8), justifyContent: metaLabel ? "space-between" : "flex-end",
+              ...(hasDrawerContent ? { ...bottomRule(p, 0.5), paddingBottom: 6 } : {}) }}>
+              {metaLabel ? <Text selectable style={{ ...p.monoSmall, color: p.faint, ...flexText }}>{metaLabel}</Text> : null}
               {copyIdButton}
             </View>
           ) : null}
@@ -298,7 +286,7 @@ export function KeiyakuToolCard({
                   p={p}
                   mdTokens={mdTokens}
                   type={type}
-                  compact={layout.compact}
+                  compact={compact}
                   ruled={index > 0}
                 />
               ))}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import {
   useAgent,
   useWorkspace,
@@ -14,7 +14,7 @@ import { fontWeights } from "@astrosheep/paseo-ui/theme";
 import type { KanshiBoardData, KanshiCountsData } from "../shared/kanshi-rpc.js";
 import { KanshiBoardView, type KanshiBoardFilter } from "./kanshi-board.js";
 import type { KanshiBoardSnapshot, KanshiCountsSnapshot, KanshiStore } from "./kanshi-store.js";
-import { buildPalette, hairlineWidth, hitSlop, SealStamp, type Palette } from "./palette.js";
+import { bottomRule, buildPalette, flexText, rowChrome, SealStamp, SmallButton, type Palette } from "./palette.js";
 
 export const KANSHI_PANEL_ID = "keiyaku-kanshi";
 
@@ -83,66 +83,27 @@ function capsuleToneColor(counts: KanshiCountsData, p: Palette): string {
   return p.muted;
 }
 
-function BoardHeader({
-  title,
-  subtitle,
-  p,
-  fetching,
-  onRefresh,
-  extraAction,
-}: {
-  title: string;
-  subtitle?: string | null;
-  p: Palette;
-  fetching: boolean;
-  onRefresh: () => void;
-  extraAction?: ReactNode;
-}) {
+type BoardState = ReturnType<typeof useKanshiBoard>;
+const iconButtonStyle = { paddingHorizontal: 5, paddingVertical: 3, borderRadius: 4 };
+
+function RefreshButton({ board, p, compact }: { board: BoardState; p: Palette; compact?: boolean }) {
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 9,
-        backgroundColor: p.drawerBg,
-        borderBottomWidth: hairlineWidth,
-        borderBottomColor: p.divider,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+    <SmallButton label="Refresh Kanshi board" disabled={board.fetching} onPress={board.refresh}
+      style={compact ? { ...iconButtonStyle, paddingVertical: 4 } : { ...rowChrome(0), ...iconButtonStyle }}>
+      <Icon name="RefreshCw" size={12} color={p.muted} />
+    </SmallButton>
+  );
+}
+
+function BoardHeader({ title, subtitle, p, actions }: { title: string; subtitle: string; p: Palette; actions: ReactNode }) {
+  return (
+    <View style={{ ...rowChrome(10), ...bottomRule(p), justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 9, backgroundColor: p.drawerBg }}>
+      <View style={{ ...rowChrome(8), ...flexText }}>
         <SealStamp char="監" color={p.ink} p={p} />
-        <Text numberOfLines={1} style={{ ...p.ui, fontWeight: fontWeights.semibold, color: p.ink }}>
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text numberOfLines={1} style={{ ...p.monoSmall, color: p.faint, flex: 1, minWidth: 0 }}>
-            {subtitle}
-          </Text>
-        ) : null}
+        <Text numberOfLines={1} style={{ ...p.ui, fontWeight: fontWeights.semibold, color: p.ink }}>{title}</Text>
+        {subtitle ? <Text numberOfLines={1} style={{ ...p.monoSmall, color: p.faint, ...flexText }}>{subtitle}</Text> : null}
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Refresh Kanshi board"
-          hitSlop={hitSlop}
-          disabled={fetching}
-          onPress={onRefresh}
-          style={({ pressed }) => ({
-            flexDirection: "row",
-            alignItems: "center",
-            paddingHorizontal: 5,
-            paddingVertical: 3,
-            borderRadius: 4,
-            opacity: fetching ? 0.45 : pressed ? 0.55 : 1,
-          })}
-        >
-          <Icon name="RefreshCw" size={12} color={p.muted} />
-        </Pressable>
-        {extraAction}
-      </View>
+      <View style={{ ...rowChrome(6), flexShrink: 0 }}>{actions}</View>
     </View>
   );
 }
@@ -175,53 +136,21 @@ function SectionFilterBar({
   if (!showTabs && !rightSlot) return null;
 
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        paddingHorizontal: compact ? 12 : 14,
-        borderBottomWidth: hairlineWidth,
-        borderBottomColor: p.divider,
-        backgroundColor: p.surface0,
-      }}
-    >
+    <View style={{ ...rowChrome(8), ...bottomRule(p), justifyContent: "space-between", paddingHorizontal: compact ? 12 : 14, backgroundColor: p.surface0 }}>
       {showTabs ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 11 : 14, flex: 1, minWidth: 0 }}>
+        <View style={{ ...rowChrome(compact ? 11 : 14), ...flexText }}>
           {tabs.map((tab) => {
             const selected = active === tab.id;
             return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="button"
-                accessibilityLabel={tab.label}
-                hitSlop={hitSlop}
-                onPress={() => onSelect(tab.id)}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "baseline",
-                  gap: 4,
-                  paddingTop: 7,
-                  paddingBottom: 6,
-                  borderBottomWidth: 1.5,
-                  borderBottomColor: selected ? p.ink : "transparent",
-                  opacity: pressed ? 0.65 : 1,
-                })}
-              >
-                <Text
-                  style={{
-                    ...p.uiSmall,
-                    fontWeight: selected ? fontWeights.semibold : fontWeights.regular,
-                    color: selected ? p.ink : p.muted,
-                  }}
-                >
+              <SmallButton key={tab.id} label={tab.label} onPress={() => onSelect(tab.id)} pressedOpacity={0.65}
+                style={{ ...rowChrome(4, "baseline"), paddingTop: 7, paddingBottom: 6, borderBottomWidth: 1.5, borderBottomColor: selected ? p.ink : "transparent" }}>
+                <Text style={{ ...p.uiSmall, fontWeight: selected ? fontWeights.semibold : fontWeights.regular, color: selected ? p.ink : p.muted }}>
                   {tab.label}
                 </Text>
                 {tab.count !== undefined && tab.count > 0 ? (
                   <Text style={{ ...p.monoSmall, color: selected ? p.muted : p.faint }}>{tab.count}</Text>
                 ) : null}
-              </Pressable>
+              </SmallButton>
             );
           })}
         </View>
@@ -241,7 +170,7 @@ function SectionFilterBar({
 }
 
 function renderBoardBody({ state: { cwd, board, filter, setFilter }, p, compact, popover = false, onOpenAgent }: {
-  state: { cwd: string; board: ReturnType<typeof useKanshiBoard>; filter: KanshiBoardFilter; setFilter(filter: KanshiBoardFilter): void };
+  state: { cwd: string; board: BoardState; filter: KanshiBoardFilter; setFilter(filter: KanshiBoardFilter): void };
   p: Palette;
   compact: boolean;
   popover?: boolean;
@@ -290,86 +219,26 @@ export function createKeiyakuKanshiSurfaces(store: KanshiStore) {
       workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
     }, [close, workspaceLayout]);
 
-    const compactActions = (
+    const compact = layout.compact;
+    const actions = (
       <>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Refresh Kanshi board"
-          hitSlop={hitSlop}
-          disabled={board.fetching}
-          onPress={board.refresh}
-          style={({ pressed }) => ({
-            paddingHorizontal: 5,
-            paddingVertical: 4,
-            borderRadius: 4,
-            opacity: board.fetching ? 0.45 : pressed ? 0.55 : 1,
-          })}
-        >
-          <Icon name="RefreshCw" size={12} color={p.muted} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Kanshi board panel"
-          hitSlop={hitSlop}
-          onPress={openPanel}
-          style={({ pressed }) => ({
-            paddingHorizontal: 5,
-            paddingVertical: 4,
-            borderRadius: 4,
-            opacity: pressed ? 0.55 : 1,
-          })}
-        >
-          <Icon name="ArrowUpRight" size={13} color={p.muted} />
-        </Pressable>
+        <RefreshButton board={board} p={p} compact={compact} />
+        <SmallButton label="Open Kanshi board panel" onPress={openPanel} style={compact
+          ? { ...iconButtonStyle, paddingVertical: 4 }
+          : { ...rowChrome(3), ...iconButtonStyle, paddingHorizontal: 6 }}>
+          {compact ? null : <Text style={{ ...p.uiSmall, fontWeight: fontWeights.medium, color: p.ink }}>Board</Text>}
+          <Icon name="ArrowUpRight" size={compact ? 13 : 12} color={p.muted} />
+        </SmallButton>
       </>
     );
 
     return (
-      <View style={{ width: layout.compact ? undefined : 540, maxWidth: "100%", backgroundColor: p.surface0 }}>
-        {layout.compact ? (
-          <SectionFilterBar
-            board={board.data}
-            active={filter}
-            onSelect={setFilter}
-            p={p}
-            compact
-            fallbackLabel={subtitle}
-            rightSlot={compactActions}
-          />
-        ) : (
-          <>
-            <BoardHeader
-              title="Kanshi"
-              subtitle={subtitle}
-              p={p}
-              fetching={board.fetching}
-              onRefresh={board.refresh}
-              extraAction={
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Open Kanshi board panel"
-                  hitSlop={hitSlop}
-                  onPress={openPanel}
-                  style={({ pressed }) => ({
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 3,
-                    paddingHorizontal: 6,
-                    paddingVertical: 3,
-                    borderRadius: 4,
-                    opacity: pressed ? 0.55 : 1,
-                  })}
-                >
-                  <Text style={{ ...p.uiSmall, fontWeight: fontWeights.medium, color: p.ink }}>Board</Text>
-                  <Icon name="ArrowUpRight" size={12} color={p.muted} />
-                </Pressable>
-              }
-            />
-            {board.data ? (
-              <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />
-            ) : null}
-          </>
-        )}
+      <View style={{ width: compact ? undefined : 540, maxWidth: "100%", backgroundColor: p.surface0 }}>
+        {compact ? null : <BoardHeader title="Kanshi" subtitle={subtitle} p={p} actions={actions} />}
+        {compact || board.data ? (
+          <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} compact={compact}
+            fallbackLabel={subtitle} rightSlot={compact ? actions : undefined} />
+        ) : null}
         {renderBoardBody({ state, p, compact: layout.compact, popover: true,
           onOpenAgent: navigation ? (agentId) => { close(); navigation.openAgent({ agentId }); } : undefined })}
       </View>
@@ -426,13 +295,7 @@ export function createKeiyakuKanshiSurfaces(store: KanshiStore) {
 
     return (
       <View style={{ flex: 1, backgroundColor: p.surface0 }}>
-        <BoardHeader
-          title="Keiyaku Kanshi"
-          subtitle={subtitle}
-          p={p}
-          fetching={board.fetching}
-          onRefresh={board.refresh}
-        />
+        <BoardHeader title="Keiyaku Kanshi" subtitle={subtitle} p={p} actions={<RefreshButton board={board} p={p} />} />
         {board.data ? (
           <View style={{ maxWidth: 860, width: "100%", alignSelf: "center" }}>
             <SectionFilterBar board={board.data} active={filter} onSelect={setFilter} p={p} />

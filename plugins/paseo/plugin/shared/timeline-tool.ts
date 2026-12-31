@@ -93,8 +93,9 @@ function keiyakuVerb(suffix: string | null): Verb | null {
   return Object.hasOwn(families, canonical) ? canonical as Verb : null;
 }
 
-const asRecord = (v: unknown): Record<string, unknown> | undefined =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+type Fields = Record<string, unknown>;
+const asRecord = (v: unknown): Fields | undefined =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : undefined;
 const asString = (v: unknown): string | undefined => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined);
 const asStrings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
@@ -124,9 +125,17 @@ const lifeTones: Readonly<Record<string, KeiyakuTone>> = {
 const toneOf = (tones: Readonly<Record<string, KeiyakuTone>>, state?: string): KeiyakuTone =>
   state && Object.hasOwn(tones, state) ? tones[state]! : "muted";
 
-const records = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v) ? v.map(asRecord).filter((record) => record !== undefined) : [];
+const present = <T>(value: T | undefined): value is T => value !== undefined;
+const records = (v: unknown) => Array.isArray(v) ? v.map(asRecord).filter(present) : [];
 const facts = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
+const prefix = (label: string, value?: string) => value === undefined ? undefined : label + value;
+const positive = (v: unknown): v is number => typeof v === "number" && v > 0;
+const countLabel = (count: number, label: string) => count ? `${count} ${label}` : undefined;
+const numberLabel = (label: string, value: unknown) => typeof value === "number" ? `${label}${value}` : undefined;
+const branchLabel = (ref: unknown) => prefix("→ ", shortRef(asString(ref)));
+const position = (v: unknown) => numberLabel("#", v);
+const text = (fields: Fields | undefined, key: string) => asString(fields?.[key]);
+
 function row(label: string, state?: string, detail?: string, id?: string): KeiyakuRow {
   return { id: id ?? null, label, state: state ?? null, tone: toneOf(stateTones, state), detail: detail ?? null, markdown: null, activity: [] };
 }
@@ -138,17 +147,14 @@ function blockerRows(blockedBy: unknown): KeiyakuRow[] {
   });
 }
 
-function mapDetailsTone(tone: unknown): KeiyakuTone {
-  if (tone === "error" || tone === "danger") return "danger";
-  if (tone === "success" || tone === "warning" || tone === "accent" || tone === "muted") return tone;
-  return "muted";
+function badge(label: string | undefined, tone: KeiyakuTone = toneOf(stateTones, label)) {
+  return label ? { label, tone } : undefined;
 }
 
-function extractDetails(rec: Record<string, unknown> | undefined) {
-  const badges = records(rec?.badges).flatMap((b) => {
-    const label = asString(b.label);
-    return label ? [{ label, tone: mapDetailsTone(b.tone) }] : [];
-  });
+function extractDetails(rec: Fields | undefined) {
+  const badges = records(rec?.badges)
+    .map((b) => badge(asString(b.label), b.tone === "error" ? "danger" : keiyakuToneSchema.options.find((tone) => tone === b.tone) ?? "muted"))
+    .filter(present);
   return {
     disposition: asString(rec?.disposition), target: asString(rec?.target), summary: asString(rec?.summary),
     badges, preview: asStrings(rec?.preview),
@@ -178,255 +184,244 @@ const listPreview = (items: string[]) => items.length > 2 ? `${items[0]} +${item
 const aliasAndName = (alias?: string, name?: string) => alias && name ? `${alias} (${name})` : alias ?? name;
 const authoredField: Partial<Record<Verb, string>> = { bind: "terms", report: "text", review: "summary", abandon: "note", deliver: "message" };
 
-function extractInputFields(verb: Verb, input: Record<string, unknown> = {}) {
-  const read = (key: string) => asString(input[key]);
-  const flag = (key: string, label: string) => input[key] === true ? label : undefined;
-  const qualify = (key: string, prefix: string) => {
-    const value = read(key);
-    return value ? prefix + value : undefined;
-  };
-  const selector = read("selector") ?? read("debt") ?? read("contract") ?? read("akuma");
-  const edits = (verb === "amend" || verb === "debt.update") && Array.isArray(input.edits) ? input.edits : [];
-  const editCount = edits.length ? `${edits.length} edit${edits.length === 1 ? "" : "s"}` : undefined;
-  const branch = shortRef(read("target"));
-  const placement = input.target === null ? "→ targetless" : branch === undefined ? undefined : `→ ${branch}`;
-  const gateNames = Array.isArray(input.gates) ? asStrings(input.gates) : undefined;
-  const gates = gateNames && `gates: ${gateNames.length ? gateNames.join(", ") : "none"}`;
-  const after = Array.isArray(input.after) ? asStrings(input.after) : undefined;
-  const afterLabel = after && (after.length ? `after ${listPreview(after)}` : "after: none");
-  const priority = typeof input.priority === "number" ? `P${input.priority}` : undefined;
-  const selectors = asStrings(input.selectors);
-  const target = verb === "spawn" ? aliasAndName(shortAlias(read("alias")), read("akumaName"))
-    : verb === "wait" ? (selectors.length ? listPreview(selectors) : undefined)
-    : verb === "debt.add" ? read("title")
-    : verb === "bind" ? qualify("forkOf", "fork ") ?? heading(input.terms)
-    : verb === "region" ? (input.shared === true ? undefined : listPreview(asStrings(input.paths)) || (read("selector") ?? read("contract")))
-    : verb === "report" ? firstLine(read("text")) : selector;
-  const item = read("item");
-  const qualifiers: Partial<Record<Verb, (string | undefined)[]>> = {
-    spawn: [read("contract"), flag("bare", "bare")],
-    tell: [flag("interrupt", "interrupt"), qualify("wait", "wait ")],
-    fork: [qualify("at", "at "), read("alias"), flag("bare", "bare")],
-    bind: [placement, gates],
-    amend: [editCount, placement, gates, afterLabel],
-    history: [item && !/^[1-9][0-9]*$/u.test(item) ? item : undefined, flag("full", "full")],
-    region: [flag("shared", "shared")],
-    verify: [typeof input.index === "number" ? `check #${input.index}` : undefined, flag("includeDirty", "include dirty")],
-    deliver: [flag("includeDirty", "include dirty")],
-    review: [read("verdict")],
-    wait: [read("completion"), read("duration") ?? read("for")],
-    "debt.update": [read("state"), priority, editCount],
-    ls: [read("lifecycle"), flag("mine", "mine")],
-  };
+const selector = (i: Fields) => text(i, "selector") ?? text(i, "debt") ?? text(i, "contract") ?? text(i, "akuma");
+const flag = (i: Fields, key: string, label = key) => i[key] === true ? label : undefined;
+const placement = (i: Fields) => i.target === null ? "→ targetless" : branchLabel(i.target);
+const showList = (value: unknown, format: (items: string[]) => string) => Array.isArray(value) ? format(asStrings(value)) : undefined;
+const gates = (i: Fields) => showList(i.gates, (names) => `gates: ${names.length ? names.join(", ") : "none"}`);
+const includeDirty = (i: Fields) => flag(i, "includeDirty", "include dirty");
+const numberedItem = (item: string) => /^[1-9][0-9]*$/u.test(item);
+
+function editFields(i: Fields) {
+  const edits = Array.isArray(i.edits) ? i.edits : [];
+  const count = countLabel(edits.length, edits.length === 1 ? "edit" : "edits");
+  const prompt = records(edits).flatMap(({ old, new: replacement }) =>
+    typeof old === "string" && typeof replacement === "string" ? [`- ${old}\n+ ${replacement}`] : [],
+  ).join("\n\n") || undefined;
+  return { count, prompt };
+}
+
+type InputFields = { target?: string | undefined; subtitle?: string | undefined; prompt?: string | undefined };
+const inputProjectors: Partial<Record<Verb, (i: Fields) => InputFields>> = {
+  spawn: (i) => ({
+    target: aliasAndName(shortAlias(text(i, "alias")), text(i, "akumaName")),
+    subtitle: facts(text(i, "contract"), flag(i, "bare")),
+  }),
+  tell: (i) => ({ subtitle: facts(flag(i, "interrupt"), prefix("wait ", text(i, "wait"))) }),
+  fork: (i) => ({ subtitle: facts(prefix("at ", text(i, "at")), text(i, "alias"), flag(i, "bare")) }),
+  bind: (i) => ({
+    target: prefix("fork ", text(i, "forkOf")) ?? heading(i.terms),
+    subtitle: facts(placement(i), gates(i)),
+  }),
+  amend: (i) => {
+    const { count, prompt } = editFields(i);
+    const after = showList(i.after, (items) => items.length ? `after ${listPreview(items)}` : "after: none");
+    return { prompt, subtitle: facts(count, placement(i), gates(i), after) };
+  },
+  history: (i) => {
+    const item = text(i, "item");
+    return { subtitle: facts(item && !numberedItem(item) ? item : undefined, flag(i, "full")) };
+  },
+  region: (i) => ({
+    target: i.shared === true ? undefined : listPreview(asStrings(i.paths)) || (text(i, "selector") ?? text(i, "contract")),
+    subtitle: flag(i, "shared"),
+  }),
+  verify: (i) => ({ subtitle: facts(numberLabel("check #", i.index), includeDirty(i)) }),
+  deliver: (i) => ({ subtitle: includeDirty(i) }),
+  review: (i) => ({ subtitle: text(i, "verdict") }),
+  wait: (i) => {
+    const selectors = asStrings(i.selectors);
+    return {
+      target: selectors.length ? listPreview(selectors) : undefined,
+      subtitle: facts(text(i, "completion"), text(i, "duration") ?? text(i, "for")),
+    };
+  },
+  report: (i) => {
+    const line = firstLine(text(i, "text"));
+    return { target: line ? clip(line, 72) : line };
+  },
+  "debt.add": (i) => ({ target: text(i, "title") }),
+  "debt.update": (i) => {
+    const { count, prompt } = editFields(i);
+    return { prompt, subtitle: facts(text(i, "state"), numberLabel("P", i.priority), count) };
+  },
+  ls: (i) => ({ subtitle: facts(text(i, "lifecycle"), flag(i, "mine")) }),
+};
+
+function extractInputFields(verb: Verb, input: Fields = {}): InputFields {
   const field = isDispatch(verb) ? "prompt" : authoredField[verb];
-  const prompt = field ? read(field)
-    : edits.flatMap((value) => {
-      const edit = asRecord(value);
-      return typeof edit?.old === "string" && typeof edit?.new === "string" ? [`- ${edit.old}\n+ ${edit.new}`] : [];
-    }).join("\n\n") || undefined;
-  return { target: verb === "report" && target ? clip(target, 72) : target, subtitle: facts(...qualifiers[verb] ?? []), prompt };
+  return { target: selector(input), prompt: field ? text(input, field) : undefined, ...inputProjectors[verb]?.(input) };
 }
 
-interface StructuredFields {
-  target?: string | undefined;
+type StructuredFields = Omit<InputFields, "prompt"> & {
   copyId?: string | undefined;
-  subtitle?: string | undefined;
   summary?: string | undefined;
-  badges: KeiyakuBadge[];
-  rows: KeiyakuRow[];
+  badges?: (KeiyakuBadge | undefined)[];
+  rows?: KeiyakuRow[];
+};
+
+function projectVerify(s: Fields): StructuredFields {
+  const id = text(s, "contractId");
+  const reason = text(s, "reason");
+  const checks = records(s.checks);
+  const unmet = records(s.unmet);
+  const blockers = blockerRows(s.blockedBy);
+  const checkRows = checks.flatMap((check) => {
+    const label = facts(position(check.index), text(check, "requirement"));
+    return label ? [row(label, text(check, "status"), facts(text(check, "admission"), text(check, "summary"), text(check, "retainedPath")))] : [];
+  });
+  const unmetRows = unmet.flatMap((problem) => {
+    const label = facts(text(problem, "gate"), position(problem.index), text(problem, "requirement"));
+    const detail = facts(text(problem, "summary"), text(problem, "staleReason"), prefix("prior: ", text(problem, "priorVerdict")));
+    return label ? [row(label, text(problem, "state"), detail)] : [];
+  });
+  const passed = checks.filter((check) => check.status === "satisfied").length;
+  return {
+    target: id, copyId: id,
+    badges: [
+      badge(text(s, "verdict")),
+      s.placed === true ? badge("landed", "success")
+        : s.placed === false ? badge(reason && reason !== "gates-unsatisfied" ? reason : "not placed", "warning") : undefined,
+    ],
+    rows: [...checkRows, ...unmetRows, ...blockers],
+    summary: facts(checks.length ? `${passed}/${checks.length} passed` : undefined, countLabel(unmet.length, "unmet"), countLabel(blockers.length, "blocking")),
+  };
 }
 
-function extractStructuredFields(
-  verb: Verb,
-  s: Record<string, unknown> | undefined,
-  input: Record<string, unknown> | undefined,
-): StructuredFields {
-  if (!s) return { badges: [], rows: [] };
-  const badges: KeiyakuBadge[] = [];
-  const rows: KeiyakuRow[] = [];
+function projectWait(s: Fields): StructuredFields {
+  const counts = new Map<string, number>();
+  const rows = records(s.members).flatMap((m): KeiyakuRow[] => {
+    const id = text(m, "id");
+    const state = text(m, "state");
+    if (!id || !state || (m.kind !== "contract" && m.kind !== "akuma")) return [];
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+    if (m.kind === "contract") return [row(id, state, text(m, "phase"), id)];
+    const alias = shortAlias(text(m, "alias"));
+    const report = asRecord(m.report);
+    const answer = text(m, "answer");
+    const markdown = answer ?? text(report, "text");
+    const detail = facts(alias ? id : undefined, text(m, "life"), answer ? undefined : text(report, "report"),
+      flag(m, "quiet", "no new activity"), text(m, "reason"), text(m, "detail"));
+    return [{
+      ...row(alias ?? id, state, detail, id), state: facts(state, text(m, "turn")) ?? null,
+      markdown: markdown ? bounded(markdown, 6_000) : null, activity: asStrings(m.recent).slice(-32),
+    }];
+  });
+  const summary = Array.from(counts, ([state, count]) => `${count} ${state}`).join(" · ") || undefined;
+  return { copyId: rows.length === 1 ? rows[0]?.id ?? undefined : undefined, summary, rows };
+}
 
-  if (verb === "verify") {
-    const id = asString(s.contractId);
-    const verdict = asString(s.verdict);
-    if (verdict) badges.push({ label: verdict, tone: toneOf(stateTones, verdict) });
-    if (s.placed === true) badges.push({ label: "landed", tone: "success" });
-    else if (s.placed === false) {
-      const reason = asString(s.reason);
-      badges.push({ label: reason && reason !== "gates-unsatisfied" ? reason : "not placed", tone: "warning" });
-    }
-    const checks = records(s.checks);
-    for (const check of checks) {
-      const { index } = check;
-      const label = facts(typeof index === "number" ? `#${index}` : undefined, asString(check.requirement));
-      if (label) rows.push(row(label, asString(check.status), facts(
-        asString(check.admission), asString(check.summary), asString(check.retainedPath),
-      )));
-    }
-    const unmet = records(s.unmet);
-    for (const problem of unmet) {
-      const { index } = problem;
-      const label = facts(asString(problem.gate), typeof index === "number" ? `#${index}` : undefined, asString(problem.requirement));
-      const prior = asString(problem.priorVerdict);
-      if (label) rows.push(row(label, asString(problem.state), facts(
-        asString(problem.summary), asString(problem.staleReason), prior ? `prior: ${prior}` : undefined,
-      )));
-    }
-    const blockers = blockerRows(s.blockedBy);
-    rows.push(...blockers);
-    const passed = checks.filter((check) => check.status === "satisfied").length;
-    const summary = facts(
-      checks.length ? `${passed}/${checks.length} passed` : undefined,
-      unmet.length ? `${unmet.length} unmet` : undefined,
-      blockers.length ? `${blockers.length} blocking` : undefined,
-    );
-    return { target: id, copyId: id, summary, badges, rows };
+function projectContractStatus(s: Fields): StructuredFields {
+  const id = text(s, "id");
+  const target = text(s, "title") ?? id;
+  const branch = shortRef(text(s, "target"));
+  const ref = branch ? `→ ${branch}` : undefined;
+  const blockers = blockerRows(s.blockedBy);
+  const conflicts = asStrings(s.conflicts);
+  const akumas = records(s.akumas).flatMap((akuma) => {
+    const akumaId = text(akuma, "id");
+    if (!akumaId) return [];
+    const alias = shortAlias(asStrings(akuma.aliases)[0]);
+    const life = text(akuma, "life");
+    return [{ ...row(alias ?? akumaId, life, alias ? akumaId : undefined, akumaId), tone: toneOf(lifeTones, life) }];
+  });
+  const gates = Object.entries(asRecord(s.gates) ?? {}).map(([gate, state]) =>
+    typeof state === "string" ? badge(`${gate}: ${state}`, toneOf(stateTones, state)) : undefined);
+  return {
+    target, copyId: id, rows: [...blockers, ...akumas],
+    subtitle: facts(id, ref, shortPath(text(s, "worktree"))),
+    summary: conflicts[0] ?? (blockers[0] ? `blocked by ${blockers[0].label}` : facts(id === target ? undefined : id, ref)),
+    badges: [
+      badge(text(s, "phase")), ...gates,
+      badge(positive(s.behind) ? `behind ${s.behind}` : s.behind === "unknown" ? "lag unknown" : undefined, "warning"),
+      blockers.length ? badge("blocked", "warning") : undefined,
+      conflicts.length ? badge("conflict", "danger") : undefined,
+    ],
+  };
+}
+
+function projectAkumaStatus(s: Fields): StructuredFields {
+  const id = text(s, "id");
+  const life = text(s, "life");
+  const recent = asStrings(s.recent);
+  const awaiting = asStrings(s.awaiting);
+  return {
+    target: id, copyId: id, rows: recent.map((line) => row(line)),
+    subtitle: facts(text(s, "contract"), shortPath(text(s, "cwd"))),
+    summary: awaiting[0] ?? text(s, "answer") ?? recent.at(-1),
+    badges: [
+      badge(life, toneOf(lifeTones, life)), badge(text(s, "turn"), "muted"),
+      badge(positive(s.pending) ? `${s.pending} queued` : undefined, "warning"),
+      awaiting.length ? badge("approval", "warning") : undefined,
+    ],
+  };
+}
+
+function projectReconcile(s: Fields): StructuredFields {
+  const contracts = s.kind === "contract" ? [s] : s.kind === "world" ? records(s.contracts) : [];
+  const id = s.kind === "contract" ? text(s, "contractId") : s.kind === "akuma" ? text(s, "akumaId") : undefined;
+  const upgraded = s.upgradedHearts;
+  const hearts = (s.kind === "world" || s.kind === "akuma") && positive(upgraded)
+    ? countLabel(upgraded, upgraded === 1 ? "Heart upgraded" : "Hearts upgraded") : undefined;
+  const rows = contracts.flatMap((contract) => {
+    const contractId = text(contract, "contractId");
+    return contractId ? asStrings(contract.warnings).map((warning) => ({ ...row(contractId, undefined, warning, contractId), tone: "warning" as const })) : [];
+  });
+  return { target: id, copyId: id, summary: facts(hearts, rows[0]?.detail ?? undefined), badges: rows.length ? [badge("warning", "warning")] : [], rows };
+}
+
+function projectDispatch(verb: keyof typeof dispatchKinds, s: Fields, input?: Fields): StructuredFields {
+  const tell = verb === "tell";
+  const fork = verb === "fork";
+  const id = text(s, fork ? "childAkumaId" : "akumaId");
+  const selector = text(input, "selector");
+  const alias = tell ? (selector?.startsWith("@") ? selector : undefined) : shortAlias(text(s, "alias") ?? text(input, "alias"));
+  const kind = dispatchKinds[verb];
+  const accepted = s.kind === kind && id ? badge(kind, "success") : undefined;
+  const turn = badge(text(s, "turn"), "muted");
+  const undelivered = !fork && s.undelivered === true;
+  const badges = [...(tell ? [accepted, turn] : [turn, accepted]), undelivered ? badge("undelivered", "warning") : undefined];
+  const target = alias ?? id;
+  if (tell) {
+    const observation = text(s, "observation");
+    badges.push(badge(text(asRecord(s.outcome), "state")), badge(observation, "warning"));
+    return { target, copyId: id, subtitle: alias ? id : undefined, summary: observation ?? (undelivered ? "input undelivered" : undefined), badges };
   }
+  if (fork) return { target, copyId: id, subtitle: facts(alias ? id : undefined, prefix("from ", text(s, "parentAkumaId"))), badges };
+  const contract = text(s, "contract") ?? text(input, "contract");
+  const subtitle = facts(id, contract, contract ? undefined : shortPath(text(s, "cwd") ?? text(input, "cwd")));
+  return { target: aliasAndName(alias, alias ? text(input, "akumaName") : undefined) ?? id, copyId: id, subtitle, summary: subtitle, badges };
+}
 
-  if (verb === "wait") {
-    const counts = new Map<string, number>();
-    for (const m of records(s.members)) {
-      const id = asString(m.id);
-      const state = asString(m.state);
-      if (!id || !state || (m.kind !== "contract" && m.kind !== "akuma")) continue;
-      counts.set(state, (counts.get(state) ?? 0) + 1);
-      if (m.kind === "contract") {
-        rows.push(row(id, state, asString(m.phase), id));
-      } else {
-        const alias = shortAlias(asString(m.alias));
-        const report = asRecord(m.report);
-        const answer = asString(m.answer);
-        const reportText = asString(report?.text);
-        const markdown = answer ?? reportText;
-        const detail = facts(alias ? id : undefined, asString(m.life), answer ? undefined : asString(report?.report),
-          m.quiet === true ? "no new activity" : undefined, asString(m.reason), asString(m.detail));
-        rows.push({
-          ...row(alias ?? id, state, detail, id),
-          state: facts(state, asString(m.turn)) ?? null,
-          markdown: markdown ? bounded(markdown, 6_000) : null,
-          activity: asStrings(m.recent).slice(-32),
-        });
-      }
-    }
-    const summary = Array.from(counts, ([state, count]) => `${count} ${state}`).join(" · ") || undefined;
-    const copyId = rows.length === 1 ? rows[0]?.id ?? undefined : undefined;
-    return { copyId, summary, badges, rows };
-  }
-
-  if (verb === "status") {
-    const id = asString(s.id);
-    if (s.kind === "contract") {
-      const phase = asString(s.phase);
-      if (phase) badges.push({ label: phase, tone: toneOf(stateTones, phase) });
-      for (const [gate, state] of Object.entries(asRecord(s.gates) ?? {})) {
-        if (typeof state === "string") badges.push({ label: `${gate}: ${state}`, tone: toneOf(stateTones, state) });
-      }
-      if (typeof s.behind === "number" && s.behind > 0) badges.push({ label: `behind ${s.behind}`, tone: "warning" });
-      else if (s.behind === "unknown") badges.push({ label: "lag unknown", tone: "warning" });
-      const blockers = blockerRows(s.blockedBy);
-      rows.push(...blockers);
-      for (const akuma of records(s.akumas)) {
-        const akumaId = asString(akuma.id);
-        if (!akumaId) continue;
-        const alias = shortAlias(asStrings(akuma.aliases)[0]);
-        const life = asString(akuma.life);
-        rows.push({ ...row(alias ?? akumaId, life, alias ? akumaId : undefined, akumaId), tone: toneOf(lifeTones, life) });
-      }
-      const branch = shortRef(asString(s.target));
-      const target = asString(s.title) ?? id;
-      const conflicts = asStrings(s.conflicts);
-      if (blockers.length) badges.push({ label: "blocked", tone: "warning" });
-      if (conflicts.length) badges.push({ label: "conflict", tone: "danger" });
-      const ref = branch ? `→ ${branch}` : undefined;
-      const subtitle = facts(id, ref, shortPath(asString(s.worktree)));
-      const summary = conflicts[0] ?? (blockers[0] ? `blocked by ${blockers[0].label}` : facts(id === target ? undefined : id, ref));
-      return { target, copyId: id, subtitle, summary, badges, rows };
-    }
-    if (s.kind === "akuma") {
-      const life = asString(s.life);
-      if (life) badges.push({ label: life, tone: toneOf(lifeTones, life) });
-      const turn = asString(s.turn);
-      if (turn) badges.push({ label: turn, tone: "muted" });
-      if (typeof s.pending === "number" && s.pending > 0) badges.push({ label: `${s.pending} queued`, tone: "warning" });
-      const recent = asStrings(s.recent);
-      rows.push(...recent.map((line) => row(line)));
-      const subtitle = facts(asString(s.contract), shortPath(asString(s.cwd)));
-      const awaiting = asStrings(s.awaiting);
-      if (awaiting.length) badges.push({ label: "approval", tone: "warning" });
-      const summary = awaiting[0] ?? asString(s.answer) ?? recent.at(-1);
-      return { target: id, copyId: id, subtitle, summary, badges, rows };
-    }
-  }
-
-  if (verb === "reconcile") {
-    const contracts = s.kind === "contract" ? [s] : s.kind === "world" ? records(s.contracts) : [];
-    const id = s.kind === "contract" ? asString(s.contractId) : s.kind === "akuma" ? asString(s.akumaId) : undefined;
-    const upgraded = s.upgradedHearts;
-    const hearts = (s.kind === "world" || s.kind === "akuma") && typeof upgraded === "number" && upgraded > 0
-      ? `${upgraded} Heart${upgraded === 1 ? "" : "s"} upgraded` : undefined;
-    for (const contract of contracts) {
-      const contractId = asString(contract.contractId);
-      if (!contractId) continue;
-      for (const warning of asStrings(contract.warnings)) {
-        rows.push({ ...row(contractId, undefined, warning, contractId), tone: "warning" });
-      }
-    }
-    if (rows.length) badges.push({ label: "warning", tone: "warning" });
-    return { target: id, copyId: id, summary: facts(hearts, rows[0]?.detail ?? undefined), badges, rows };
-  }
-
-  if (verb === "bind") {
-    const id = asString(s.contractId);
-    const branch = shortRef(asString(s.target));
-    if (branch) badges.push({ label: `→ ${branch}`, tone: "accent" });
+const structuredProjectors: Partial<Record<Verb, (s: Fields, input?: Fields) => StructuredFields>> = {
+  verify: projectVerify,
+  wait: projectWait,
+  status: (s) => s.kind === "contract" ? projectContractStatus(s) : s.kind === "akuma" ? projectAkumaStatus(s) : {},
+  reconcile: projectReconcile,
+  bind: (s, input) => {
+    const id = text(s, "contractId");
+    const branch = shortRef(text(s, "target"));
     const overlaps = asStrings(s.overlaps);
-    if (overlaps.length > 0) {
-      badges.push({ label: `${overlaps.length} overlap`, tone: "warning" });
-      for (const o of overlaps) rows.push({ ...row(o, "overlap"), tone: "warning" });
-    }
-    const subtitle = facts(id, shortPath(asString(s.worktreePath)));
-    return { target: heading(input?.terms) ?? id, copyId: id, subtitle, summary: subtitle, badges, rows };
-  }
+    const subtitle = facts(id, shortPath(text(s, "worktreePath")));
+    return {
+      target: heading(input?.terms) ?? id, copyId: id, subtitle, summary: subtitle,
+      badges: [branch ? badge(`→ ${branch}`, "accent") : undefined, badge(countLabel(overlaps.length, "overlap"), "warning")],
+      rows: overlaps.map((label) => ({ ...row(label, "overlap"), tone: "warning" })),
+    };
+  },
+  "debt.add": (s, input) => {
+    const id = text(s, "id");
+    const title = text(input, "title");
+    return {
+      target: title ?? id, copyId: id, subtitle: title ? id : undefined,
+      badges: [badge(numberLabel("P", input?.priority), "warning"), s.kind === "accepted" && id ? badge("open", "accent") : undefined],
+    };
+  },
+};
 
-  if (isDispatch(verb)) {
-    const tell = verb === "tell";
-    const id = asString(verb === "fork" ? s.childAkumaId : s.akumaId);
-    const selector = asString(input?.selector);
-    const alias = tell ? (selector?.startsWith("@") ? selector : undefined)
-      : shortAlias(asString(s.alias) ?? asString(input?.alias));
-    const turn = asString(s.turn);
-    const kind = dispatchKinds[verb];
-    const accepted = s.kind === kind && id ? { label: kind, tone: "success" } as const : undefined;
-    if (tell && accepted) badges.push(accepted);
-    if (turn) badges.push({ label: turn, tone: "muted" });
-    if (!tell && accepted) badges.push(accepted);
-    if (verb !== "fork" && s.undelivered === true) badges.push({ label: "undelivered", tone: "warning" });
-    if (tell) {
-      const outcomeState = asString(asRecord(s.outcome)?.state);
-      if (outcomeState) badges.push({ label: outcomeState, tone: toneOf(stateTones, outcomeState) });
-      const observation = asString(s.observation);
-      if (observation) badges.push({ label: observation, tone: "warning" });
-      const summary = observation ?? (s.undelivered === true ? "input undelivered" : undefined);
-      return { target: alias ?? id, copyId: id, subtitle: alias ? id : undefined, summary, badges, rows };
-    }
-    if (verb === "fork") {
-      const parent = asString(s.parentAkumaId);
-      return { target: alias ?? id, copyId: id, subtitle: facts(alias ? id : undefined, parent ? `from ${parent}` : undefined), badges, rows };
-    }
-    const contract = asString(s.contract) ?? asString(input?.contract);
-    const cwd = contract ? undefined : shortPath(asString(s.cwd) ?? asString(input?.cwd));
-    const subtitle = facts(id, contract, cwd);
-    return { target: aliasAndName(alias, alias ? asString(input?.akumaName) : undefined) ?? id, copyId: id, subtitle, summary: subtitle, badges, rows };
-  }
-
-  if (verb === "debt.add") {
-    const id = asString(s.id);
-    const title = asString(input?.title);
-    if (typeof input?.priority === "number") badges.push({ label: `P${input.priority}`, tone: "warning" });
-    if (s.kind === "accepted" && id) badges.push({ label: "open", tone: "accent" });
-    return { target: title ?? id, copyId: id, subtitle: title ? id : undefined, badges, rows };
-  }
-
-  return { badges, rows };
+function extractStructuredFields(verb: Verb, result?: Fields, input?: Fields): StructuredFields {
+  if (!result) return {};
+  return isDispatch(verb) ? projectDispatch(verb, result, input) : structuredProjectors[verb]?.(result, input) ?? {};
 }
 
 function bounded(value: string, limit: number): string {
@@ -534,26 +529,26 @@ export function buildKeiyakuToolCard(
   const target = structured.target ?? inputFields.target ?? details.target;
   const copyId = structured.copyId ?? [input?.selector, input?.debt, input?.contract, input?.akuma, details.target]
     .map((value) => explicitId(asString(value))).find(Boolean);
-  const badges: KeiyakuBadge[] = [];
-  const add = (badge: KeiyakuBadge) => {
-    if (!badges.some((b) => b.label === badge.label)) badges.push(badge);
-  };
-  if (status === "running" || status === "canceled") add({ label: status, tone: "warning" });
-  if (status === "failed") add({ label: errorDisposition ?? "failed", tone: "danger" });
-  if (notice) add({ label: notice, tone: "warning" });
-  if (asRecord(item.metadata)?.truncated === true) add({ label: "partial capture", tone: "warning" });
-  for (const badge of structured.badges.length ? structured.badges : details.badges) add(badge);
+  const detail = text(result, "detail");
+  const warning = detail?.split("\n").find((line) => line.startsWith("warning: "));
+  const projectedBadges = structured.badges?.filter(present);
+  const badges = [
+    badge(status === "running" || status === "canceled" ? status : undefined, "warning"),
+    badge(status === "failed" ? errorDisposition ?? "failed" : undefined, "danger"),
+    badge(notice, "warning"),
+    asRecord(item.metadata)?.truncated === true ? badge("partial capture", "warning") : undefined,
+    ...(projectedBadges?.length ? projectedBadges : details.badges),
+    warning ? badge("warning", "warning") : undefined,
+  ].filter(present).filter((b, index, all) => all.findIndex(({ label }) => label === b.label) === index);
 
-  const allRows = structured.rows.length ? structured.rows : details.preview.map((line) => row(line));
+  const projectedRows = structured.rows ?? [];
+  const allRows = projectedRows.length ? projectedRows : details.preview.map((line) => row(line));
   const rows = allRows.slice(0, 12);
   if (allRows.length > rows.length) rows.push(row(`… ${allRows.length - rows.length} more rows`));
   const prompt = inputFields.prompt;
   const subtitle = structured.subtitle ?? inputFields.subtitle;
   const dispatchAnswer = status === "completed" ? extractDispatchAnswer(verb, result) : undefined;
-  const detail = asString(result?.detail);
-  const warning = detail?.split("\n").find((line) => line.startsWith("warning: "));
-  if (warning) add({ label: "warning", tone: "warning" });
-  const suppressWaitBody = !shell && verb === "wait" && status !== "failed" && structured.rows.length > 0;
+  const suppressWaitBody = !shell && verb === "wait" && status !== "failed" && projectedRows.length > 0;
   const body = suppressWaitBody ? undefined : (shell ? rawText : dispatchAnswer ?? rawText) ?? envelope.errorFull
     ?? (result ? JSON.stringify(result, null, 2) : undefined);
   const bodyKind: KeiyakuBodyKind = (!shell && dispatchAnswer) || (verb === "history" && input?.item === "answer") ? "answer"
@@ -570,7 +565,7 @@ export function buildKeiyakuToolCard(
       ? "deliver (dry-run)"
       : verb === "surveil" && input?.off === true
         ? "unsurveil"
-        : historyItem && /^[1-9][0-9]*$/u.test(historyItem)
+        : historyItem && numberedItem(historyItem)
           ? `history #${historyItem}`
           : verb;
 
