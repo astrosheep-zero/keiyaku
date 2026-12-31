@@ -23,9 +23,7 @@ the next one. A document still needs full validation by its section owners
 before it reaches admission, so no partially valid document is admitted.
 Extensions may carry additional author terms without becoming core vocabulary.
 Binding persists the author's validated document bytes without reformatting
-them, so subsequent amendments match the authored text directly. Persisted
-documents admitted under earlier section layouts remain readable in place
-without migrating historical journals.
+them, so subsequent amendments match the authored text directly.
 
 `Region` is planning evidence. It lets callers see likely interaction among
 active Contracts, but grants no filesystem authority, predicts no eventual

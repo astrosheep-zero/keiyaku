@@ -221,11 +221,9 @@ jobs:
           cat <<'KEIYAKU' | node "$PWD/build/src/cli/index.js" -C "$repository" --repo "$repository" bind -
           # Git Bash coordinates
 
-          ## Context
+          ## Intent
           Git Bash converts ordinary path arguments before Node starts.
-
-          ## Objective
-          Exercise one managed worktree lifecycle.
+          Exercise managed worktree creation: binding from Git Bash must succeed.
 
           ## Design
           Keep native coordinates inside the process.
@@ -235,9 +233,6 @@ jobs:
           src/**
           ~~~
 
-          ## Criteria
-          ### Coordinate accepted
-          The contract binds from Git Bash.
           KEIYAKU
           test -d "$repository/.keiyaku/wt"
           '@

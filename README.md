@@ -38,11 +38,10 @@ Each World has one flat ledger; a complete `debt/<id>` names one record.
 ````markdown
 # Ship typed Debt query
 
-## Context
-Debt reads scan documents ad hoc.
-
-## Objective
-One typed query surface over the whole board.
+## Intent
+Debt reads scan documents ad hoc. Provide one typed query surface over the whole
+board. The evaluator never sees a raw shell string, and queries read only Debt
+facts, not Contract or Akuma facts.
 
 ## Design
 The CLI parses shell input into a typed predicate. Evaluate it once in the
@@ -54,13 +53,6 @@ must not require a shell: embedded callers supply predicates directly.
 src/debt/**
 tests/debt-*.test.ts
 ```
-
-## Criteria
-### Query is typed
-The CLI parses a predicate; the evaluator never sees a raw shell string.
-
-### Reads stay Debt-owned
-Query reads only Debt facts. No Contract. No Akuma.
 
 ## Verification
 ```bash timeout=2m

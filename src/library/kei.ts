@@ -653,7 +653,7 @@ function historyVerification(
   if (cached !== undefined) return cached;
   let result: HistoryVerification | null = null;
   try {
-    const { verification } = decodeContractDocument(bytes, { allowLegacySections: true });
+    const { verification } = decodeContractDocument(bytes);
     result = { positions: verificationPositions(verification), count: verification.length };
   } catch {
     // Older terms can still supply their stored requirement order.
@@ -862,7 +862,7 @@ function changedAmendTerms(before: ContractState["terms"], after: ContractState[
 
 function persistedDocument(bytes: string): ReturnType<typeof decodeContractDocument> {
   try {
-    return decodeContractDocument(bytes, { allowLegacySections: true });
+    return decodeContractDocument(bytes);
   } catch (cause) {
     throw new KeiyakuError("authority-corruption", "undecodable persisted Contract document", { cause });
   }

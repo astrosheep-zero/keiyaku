@@ -81,7 +81,7 @@ export async function bindKei(
 function forkDocument(sourceId: ContractId, bytes: string): ReturnType<typeof decodeContractDocument> {
   let sourceDocument: ReturnType<typeof decodeContractDocument>;
   try {
-    sourceDocument = decodeContractDocument(bytes, { allowLegacySections: true });
+    sourceDocument = decodeContractDocument(bytes);
   } catch (error) {
     if (isKeiyakuError(error, "authority-corruption")) throw error;
     throw new KeiyakuError("authority-corruption", `fork source ${sourceId} has an undecodable document`, {
@@ -92,10 +92,7 @@ function forkDocument(sourceId: ContractId, bytes: string): ReturnType<typeof de
     /^\s*#\s*[^\r\n]*(?:\r?\n|$)/u,
     `# Fork \u00b7 ${sourceDocument.title}${sourceDocument.document.bytes.includes("\r\n") ? "\r\n" : "\n"}`,
   );
-  return decodeContractDocument(markdown, {
-    requireTimeout: true,
-    ...(sourceDocument.legacySections === true ? { allowLegacySections: true } : {}),
-  });
+  return prepareContractTerms(markdown);
 }
 
 async function prepareFork({ scope, channel }: ContractInvocation, forkOf: ContractId) {

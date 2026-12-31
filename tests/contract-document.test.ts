@@ -48,13 +48,15 @@ test("authored bytes stay exact while Verification decodes checks alongside refe
   assert.equal(referenceOnly.verificationBody, reference);
 });
 
-test("new documents require Intent while legacy persisted terms still read", () => {
-  const legacy = contractMarkdown("Legacy", { Context: "facts.", Objective: "ship cleanly.", Design: "design", Region: "src/**", Criteria: "done." });
+test("Context, Objective and Criteria do not replace Intent", () => {
+  const legacy = contractMarkdown("Legacy", {
+    Context: "facts.",
+    Objective: "ship cleanly.",
+    Design: "design",
+    Region: "src/**",
+    Criteria: "done.",
+  });
   assert.equal(firstFailure(legacy), "contract document is missing ## Intent");
-  const decoded = decodeContractDocument(legacy, { allowLegacySections: true });
-  assert.equal(decoded.legacySections, true);
-  assert.equal(decoded.intent.trim(), "ship cleanly.");
-  assert.deepEqual(decoded.region, ["src/**"]);
 });
 
 test("executor fences require valid headers and closure, and new declarations require a deadline", () => {

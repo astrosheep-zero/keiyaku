@@ -21,5 +21,4 @@ export type DecodedContractDocument = ContractBody &
     readonly document: Readonly<{ readonly bytes: string; readonly key: DocumentKey }>;
     readonly segments: readonly DocumentSegmentKey[];
     readonly verificationSegment: DocumentSegmentKey | null;
-    readonly legacySections?: true;
   }>;

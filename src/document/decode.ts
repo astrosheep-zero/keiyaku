@@ -21,32 +21,27 @@ function prose(document: DocumentNode, section: SectionNode): string {
   return value;
 }
 
-function validateSectionNames(sections: ReadonlyMap<string, SectionNode>, allowLegacy: boolean) {
-  const intentName =
-    allowLegacy && !sections.has("intent") && ["context", "objective", "criteria"].every((name) => sections.has(name))
-      ? "objective"
-      : "intent";
+function validateSectionNames(sections: ReadonlyMap<string, SectionNode>) {
   for (const [name, title] of Object.entries(REQUIRED_SECTIONS)) {
-    if (!sections.has(name === "intent" ? intentName : name)) refusal(`contract document is missing ## ${title}`);
+    if (!sections.has(name)) refusal(`contract document is missing ## ${title}`);
   }
   for (const name of sections.keys()) {
     if (RESERVED_SECTIONS.has(name)) refusal(`${name} is not a contract Markdown section`);
   }
-  return intentName;
 }
 
 export function decodeContractDocument(
   source: string,
-  options: Readonly<{ requireTimeout?: boolean; allowLegacySections?: boolean }> = {},
+  options: Readonly<{ requireTimeout?: boolean }> = {},
 ): DecodedContractDocument {
   const { document, title, sections } = decodeDocumentEnvelope(source);
-  const intentName = validateSectionNames(sections, options.allowLegacySections === true);
+  validateSectionNames(sections);
   const verificationSection = sections.get("verification");
   const verification =
     verificationSection === undefined
       ? undefined
       : decodeVerification(verificationSection, prose(document, verificationSection), options.requireTimeout === true);
-  const intent = prose(document, sections.get(intentName)!);
+  const intent = prose(document, sections.get("intent")!);
   const design = prose(document, sections.get("design")!);
   const region = decodeRegionOrRefusal(document, sections.get("region")!);
   const extensions = [];
@@ -73,7 +68,6 @@ export function decodeContractDocument(
     document: { bytes: source, key: documentKey(`document:sha256:${digest(source)}`) },
     segments,
     verificationSegment,
-    ...(intentName === "objective" ? { legacySections: true } : {}),
   };
 }
 

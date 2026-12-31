@@ -70,11 +70,14 @@ test("amend tolerates untouched legacy checks but requires deadlines on added or
   assert.throws(() => editDocument([{ old: notes, new: `${notes}\n\n## Verification\n${noDeadline}` }], authoredContract()), /must specify timeout=<duration>/u);
 });
 
-test("the legacy five-section layout remains editable without migration", () => {
-  const legacy = contractMarkdown("Legacy", { Context: "before", Objective: "ship", Design: "old design", Region: "src/**", Criteria: "done" });
-  const edited = prepareAmendDocument([{ old: "ship", new: "ship cleanly" }])(decodeContractDocument(legacy, { allowLegacySections: true }));
-  assert.deepEqual([...edited.changedSections], ["objective"]);
-  assert.equal(edited.document.intent.trim(), "ship cleanly");
+test("amending Intent into Context, Objective and Criteria is refused", () => {
+  const current = contractMarkdown("Current", { Intent: "ship", Design: "design", Region: "src/**" });
+  const edits = [{ old: "## Intent\nship", new: "## Context\nbefore\n\n## Objective\nship\n\n## Criteria\ndone" }];
+  assert.throws(() => editDocument(edits, current), {
+    name: "KeiyakuError",
+    category: "invalid-input",
+    message: "contract document is missing ## Intent",
+  });
 });
 
 test("edits refuse missing, ambiguous, empty, identical or cancelling replacements and preserve untouched bytes", () => {
