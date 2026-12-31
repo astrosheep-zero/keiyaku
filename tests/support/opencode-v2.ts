@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Socket } from "node:net";
 import type { TestContext } from "node:test";
 import { Agent } from "undici";
+import type { ProviderAttempt } from "../../src/akuma/provider.js";
 import { NativeOpencodeRuntime, type RuntimeOpener } from "../../src/akuma/providers/opencode-sdk/session.js";
 import { processExists, waitForCondition, waitForFixtureFile, waitForProcessExit } from "./process.js";
 
@@ -91,7 +92,11 @@ export function nativeEndpoint(
       password: "test-password",
     });
   };
-  return { open, sockets, retired: () => until(() => sockets.size === 0, "OpenCode client sockets closed") };
+  const retired = () => until(() => sockets.size === 0, "OpenCode client sockets closed");
+  return { open, sockets, retired, async close(attempt: ProviderAttempt<unknown>) {
+    await attempt.closed;
+    await retired();
+  } };
 }
 
 type WireRequest = { method: string; path: string; body?: unknown };
@@ -105,7 +110,6 @@ export function opencodeFixture(context: TestContext) {
   const controls: {
     onPrompt?: (id: string) => void;
     onInterrupt?: () => Promise<void>;
-    rejectPrompt?: string;
     busy?: boolean;
     resumeID?: string;
   } = {};
@@ -168,8 +172,6 @@ export function opencodeFixture(context: TestContext) {
       return;
     }
     if (pathname === `${sessionPath}/prompt`) {
-      if (controls.rejectPrompt !== undefined)
-        return json(response, { _tag: "SessionBusyError", sessionID: id, message: controls.rejectPrompt }, 409);
       prompts.push({ body });
       controls.onPrompt?.(body.id);
       const admission: SessionInboxUser = {
@@ -208,6 +210,11 @@ export function opencodeFixture(context: TestContext) {
   const delivered = (nativeID: string) => push("session.inbox.delivered", { inboxID: nativeID });
   const step = (assistantMessageID = "msg_assistant") =>
     push("session.step.started", { assistantMessageID, model, agent: "build" });
+  const started = (nativeID: string, assistantMessageID?: string) => {
+    admitted(nativeID);
+    delivered(nativeID);
+    step(assistantMessageID);
+  };
   const complete = (text = "answer", assistantID = "msg_assistant", terminalID = "evt_terminal") => {
     messages.set(assistantID, {
       id: assistantID,
@@ -236,6 +243,7 @@ export function opencodeFixture(context: TestContext) {
     admitted,
     delivered,
     step,
+    started,
     complete,
     get subscriptions() {
       return subscriptions;

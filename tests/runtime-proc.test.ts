@@ -1,72 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { LineRpcProcess } from "../src/runtime/proc/line-rpc.js";
 import { spawnStdioProcess } from "../src/runtime/proc/stdio.js";
 import { runProcess, spawnDetachedProcess } from "../src/runtime/proc/run.js";
 import {
-  cleanupSpawnCapableFixture,
   deferred as promiseBarrier,
-  installAkumaBodyPidReceipt,
   killFixtureProcess,
   processExists,
   temporaryDirectory,
   waitForFixtureFile,
   waitForProcessExit,
 } from "./support/process.js";
-
-test("spawn-capable fixture cleanup waits for a live writer before deleting its directory", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-v4-live-body-cleanup-");
-  const body = join(root, "akuma-body.mjs");
-  const receipt = join(root, "body-pids");
-  const restoreReceipt = installAkumaBodyPidReceipt(receipt);
-  writeFileSync(
-    body,
-    [
-      'import { writeFileSync } from "node:fs";',
-      `process.stdin.once("data", () => { writeFileSync(${JSON.stringify(join(root, "late-write"))}, "done"); process.stdin.pause(); });`,
-      "process.stdin.resume();",
-    ].join("\n"),
-  );
-  const child = spawn(process.execPath, [body], { env: process.env, stdio: ["pipe", "ignore", "pipe"] });
-  const exited = new Promise<number | null>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", resolve);
-  });
-  let cleanup: ReturnType<typeof cleanupSpawnCapableFixture> | undefined;
-  try {
-    await waitForFixtureFile(receipt);
-    let settled = false;
-    cleanup = cleanupSpawnCapableFixture({
-      fixturePath: root,
-      pidReceiptPath: receipt,
-      timeoutMs: 2_000,
-      operationFailed: false,
-    });
-    void cleanup.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(settled, false);
-    assert.equal(existsSync(root), true);
-    child.stdin?.end("release\n");
-    assert.equal(await exited, 0, "the child must finish its late write before directory removal");
-    assert.deepEqual(await cleanup, { kind: "removed" });
-    assert.equal(existsSync(root), false);
-  } finally {
-    restoreReceipt();
-    if (child.pid !== undefined && processExists(child.pid)) child.kill("SIGKILL");
-    await exited;
-    await cleanup?.catch(() => undefined);
-  }
-});
 
 async function awaitReadiness<T>(description: string, readiness: Promise<void>, settlement: Promise<T>): Promise<void> {
   await Promise.race([
@@ -142,64 +88,51 @@ function naturalExitProducer(descendantPidPath: string): string {
   ].join(" ");
 }
 
-test("runProcess natural exit retires a live descendant with inherited pipes before returning", { timeout: 60_000 }, async (t) => {
-  if (process.platform === "win32") {
-    t.skip("POSIX process groups only");
-    return;
-  }
-  const root = temporaryDirectory(t, "keiyaku-v4-runtime-natural-descendant-");
-  const descendantPidPath = join(root, "descendant-pid");
-  const controller = new AbortController();
-  t.signal.addEventListener("abort", () => controller.abort(), { once: true });
-  const pending = runProcess({ argv: [process.execPath, "-e", naturalExitProducer(descendantPidPath)], signal: controller.signal });
-  let descendantPid: number | undefined;
-  try {
-    await waitForFixtureFile(descendantPidPath);
-    descendantPid = Number(readFileSync(descendantPidPath, "utf8"));
-    assert.ok(Number.isSafeInteger(descendantPid) && descendantPid > 0);
-    assert.deepEqual(await pending, {
-      kind: "terminal", code: 0, stdout: "leader/out", stderr: "leader/err", truncated: false,
-    });
-    assert.equal(processExists(descendantPid), false, "retirement must precede the returned leader outcome");
-  } finally {
-    controller.abort();
-    killFixtureProcess(descendantPid);
-    if (descendantPid !== undefined) await waitForProcessExit(descendantPid);
-    await pending.catch(() => undefined);
-  }
-});
-
-test("stdio exposes natural exit only after retiring descendants and their pipes", { timeout: 10_000 }, async (t) => {
-  if (process.platform === "win32") {
-    t.skip("POSIX process groups only");
-    return;
-  }
-  const root = temporaryDirectory(t, "keiyaku-v4-stdio-natural-descendant-");
-  const descendantPidPath = join(root, "descendant-pid");
-  const stdio = spawnStdioProcess({ argv: [process.execPath, "-e", naturalExitProducer(descendantPidPath)], cwd: root });
-  let output = "";
-  stdio.output.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
-  let descendantPid: number | undefined;
-  const abort = () => { void stdio.close(true).catch(() => {}); };
-  t.signal.addEventListener("abort", abort, { once: true });
-  try {
-    await waitForFixtureFile(descendantPidPath);
-    descendantPid = Number(readFileSync(descendantPidPath, "utf8"));
-    assert.ok(Number.isSafeInteger(descendantPid) && descendantPid > 0);
-    assert.deepEqual(await stdio.exited, { code: 0, signal: null, stderr: "leader/err" });
-    assert.equal(output, "leader/out");
-    assert.equal(processExists(descendantPid), false);
-    assert.ok(stdio.input.closed && stdio.output.closed);
-    t.mock.method(process, "kill", () => assert.fail("close signaled after natural retirement"));
-    await stdio.close(true);
-  } finally {
-    t.signal.removeEventListener("abort", abort);
-    t.mock.restoreAll();
-    killFixtureProcess(descendantPid);
-    if (descendantPid !== undefined) await waitForProcessExit(descendantPid);
-    await stdio.close(true);
-  }
-});
+for (const mode of ["runProcess", "stdio"] as const) {
+  test(`${mode} natural exit retires descendants and inherited pipes before notification`, { timeout: 60_000 }, async (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX process groups only");
+      return;
+    }
+    const root = temporaryDirectory(t, "keiyaku-v4-natural-descendant-");
+    const descendantPidPath = join(root, "descendant-pid");
+    const argv = [process.execPath, "-e", naturalExitProducer(descendantPidPath)] as const;
+    const controller = new AbortController();
+    const stdio = mode === "stdio" ? spawnStdioProcess({ argv, cwd: root }) : undefined;
+    let output = "";
+    stdio?.output.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+    const pending = stdio === undefined ? runProcess({ argv, signal: controller.signal }) : undefined;
+    const abort = () => { controller.abort(); void stdio?.close(true).catch(() => {}); };
+    t.signal.addEventListener("abort", abort, { once: true });
+    let descendantPid: number | undefined;
+    try {
+      await waitForFixtureFile(descendantPidPath);
+      descendantPid = Number(readFileSync(descendantPidPath, "utf8"));
+      assert.ok(Number.isSafeInteger(descendantPid) && descendantPid > 0);
+      if (stdio !== undefined) {
+        assert.deepEqual(await stdio.exited, { code: 0, signal: null, stderr: "leader/err" });
+        assert.equal(output, "leader/out");
+        assert.equal(processExists(descendantPid), false);
+        assert.ok(stdio.input.closed && stdio.output.closed);
+        t.mock.method(process, "kill", () => assert.fail("close signaled after natural retirement"));
+        await stdio.close(true);
+      } else {
+        assert.deepEqual(await pending, {
+          kind: "terminal", code: 0, stdout: "leader/out", stderr: "leader/err", truncated: false,
+        });
+        assert.equal(processExists(descendantPid), false, "retirement must precede the returned leader outcome");
+      }
+    } finally {
+      t.signal.removeEventListener("abort", abort);
+      t.mock.restoreAll();
+      controller.abort();
+      killFixtureProcess(descendantPid);
+      if (descendantPid !== undefined) await waitForProcessExit(descendantPid);
+      await pending?.catch(() => undefined);
+      await stdio?.close(true);
+    }
+  });
+}
 
 for (const mode of ["abort", "close"] as const) {
   test(`live process tree retires on ${mode}`, { timeout: 20_000 }, async (t) => {

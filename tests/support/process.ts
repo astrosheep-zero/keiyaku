@@ -28,20 +28,19 @@ export function processExists(pid: number): boolean {
   }
 }
 
-export async function waitForProcessExit(pid: number, timeoutMs = PROCESS_EXIT_TIMEOUT_MS): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (processExists(pid)) {
-    if (performance.now() >= deadline) throw new Error(`process ${pid} survived`);
+async function pollUntil(condition: () => boolean, deadline: number, failure: string): Promise<void> {
+  while (!condition()) {
+    if (performance.now() >= deadline) throw new Error(failure);
     await new Promise((resolve) => setTimeout(resolve, PROCESS_EXIT_POLL_MS));
   }
 }
 
+export async function waitForProcessExit(pid: number, timeoutMs = PROCESS_EXIT_TIMEOUT_MS): Promise<void> {
+  await pollUntil(() => !processExists(pid), performance.now() + timeoutMs, `process ${pid} survived`);
+}
+
 export async function waitForFixtureFile(path: string, timeoutMs = 5_000): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (!existsSync(path)) {
-    if (performance.now() >= deadline) throw new Error(`timed out waiting for barrier file: ${path}`);
-    await new Promise((resolve) => setTimeout(resolve, PROCESS_EXIT_POLL_MS));
-  }
+  await pollUntil(() => existsSync(path), performance.now() + timeoutMs, `timed out waiting for barrier file: ${path}`);
 }
 
 export type WaitForConditionOptions = Readonly<{
@@ -129,53 +128,32 @@ export function appendNodeOptionsImport(moduleUrl: string, existing = process.en
   return `${existing} ${flag}`;
 }
 
+function installBodyReceiptVariable(name: string, value: string): () => void {
+  const previous = { [name]: process.env[name], NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env[name] = value;
+  process.env.NODE_OPTIONS = appendNodeOptionsImport(akumaBodyPidReceiptImport(), previous.NODE_OPTIONS);
+  return () => restoreEnvironmentValues(previous);
+}
+
 export function installAkumaBodyPidReceipt(receiptPath: string): () => void {
-  const previousReceipt = process.env.KEIYAKU_TEST_AKUMA_BODY_PID_RECEIPT;
-  const previousNodeOptions = process.env.NODE_OPTIONS;
-  process.env.KEIYAKU_TEST_AKUMA_BODY_PID_RECEIPT = receiptPath;
-  process.env.NODE_OPTIONS = appendNodeOptionsImport(akumaBodyPidReceiptImport(), previousNodeOptions);
-  return () => {
-    restoreEnvironment("KEIYAKU_TEST_AKUMA_BODY_PID_RECEIPT", previousReceipt);
-    restoreEnvironment("NODE_OPTIONS", previousNodeOptions);
-  };
+  return installBodyReceiptVariable("KEIYAKU_TEST_AKUMA_BODY_PID_RECEIPT", receiptPath);
 }
 
 export function installAkumaBodyEmptyPublicationBarrier(barrierPath: string): () => void {
-  const previousBarrier = process.env.KEIYAKU_TEST_AKUMA_BODY_EMPTY_PUBLICATION_BARRIER;
-  const previousNodeOptions = process.env.NODE_OPTIONS;
-  process.env.KEIYAKU_TEST_AKUMA_BODY_EMPTY_PUBLICATION_BARRIER = barrierPath;
-  process.env.NODE_OPTIONS = appendNodeOptionsImport(akumaBodyPidReceiptImport(), previousNodeOptions);
-  return () => {
-    restoreEnvironment("KEIYAKU_TEST_AKUMA_BODY_EMPTY_PUBLICATION_BARRIER", previousBarrier);
-    restoreEnvironment("NODE_OPTIONS", previousNodeOptions);
-  };
-}
-
-export function installAkumaBodyIdleFinishBarrier(barrierPath: string): () => void {
-  const previousBarrier = process.env.KEIYAKU_TEST_AKUMA_BODY_IDLE_FINISH_BARRIER;
-  const previousNodeOptions = process.env.NODE_OPTIONS;
-  process.env.KEIYAKU_TEST_AKUMA_BODY_IDLE_FINISH_BARRIER = barrierPath;
-  process.env.NODE_OPTIONS = appendNodeOptionsImport(akumaBodyPidReceiptImport(), previousNodeOptions);
-  return () => {
-    restoreEnvironment("KEIYAKU_TEST_AKUMA_BODY_IDLE_FINISH_BARRIER", previousBarrier);
-    restoreEnvironment("NODE_OPTIONS", previousNodeOptions);
-  };
+  return installBodyReceiptVariable("KEIYAKU_TEST_AKUMA_BODY_EMPTY_PUBLICATION_BARRIER", barrierPath);
 }
 
 export function readPidReceipt(path: string): number[] {
   if (!existsSync(path)) return [];
-  const seen = new Set<number>();
-  const pids: number[] = [];
+  const pids = new Set<number>();
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (line.length === 0) continue;
     if (!/^[1-9][0-9]*$/u.test(line)) throw new Error(`malformed fixture child pid receipt: ${line}`);
     const pid = Number(line);
     if (!Number.isSafeInteger(pid)) throw new Error(`malformed fixture child pid receipt: ${line}`);
-    if (seen.has(pid)) continue;
-    seen.add(pid);
-    pids.push(pid);
+    pids.add(pid);
   }
-  return pids;
+  return [...pids];
 }
 
 export type SpawnCapableFixtureCleanup =
@@ -257,10 +235,7 @@ export async function waitForPidReceiptExit(
 ): Promise<void> {
   const deadline = performance.now() + timeoutMs;
   if (options.requireBirth === true) {
-    while (readPidReceipt(receiptPath).length === 0) {
-      if (performance.now() >= deadline) throw new Error(`missing fixture child pid receipt: ${receiptPath}`);
-      await new Promise((resolve) => setTimeout(resolve, PROCESS_EXIT_POLL_MS));
-    }
+    await pollUntil(() => readPidReceipt(receiptPath).length > 0, deadline, `missing fixture child pid receipt: ${receiptPath}`);
   }
   let known = readPidReceipt(receiptPath);
   for (;;) {
@@ -329,9 +304,6 @@ export type FixtureRetention = Readonly<{
   expected: boolean;
 }>;
 
-/** A retained owned root as read back by a fixture that records evidence externally. */
-export type RetainedFixtureRoot = Readonly<{ path: string }> & FixtureRetention;
-
 /** The canonical form used for containment, so a resolved alias still matches its owning root. */
 function canonicalFixturePath(path: string): string {
   try {
@@ -376,15 +348,6 @@ function ownedFixtureRootContaining(path: string): string | undefined {
 /** The retention recorded for one exact owned root, or undefined when it must be removed. */
 export function retainedFixtureRoot(path: string): FixtureRetention | undefined {
   return ownedFixtureRoots.get(path);
-}
-
-/** Retained owned roots in allocation order, for a fixture recording evidence externally. */
-export function retainedFixtureRoots(): readonly RetainedFixtureRoot[] {
-  const retained: RetainedFixtureRoot[] = [];
-  for (const [path, retention] of ownedFixtureRoots) {
-    if (retention !== undefined) retained.push({ path, ...retention });
-  }
-  return retained;
 }
 
 /**

@@ -7,6 +7,7 @@ import { PassThrough, Readable, Writable } from "node:stream";
 import test, { type TestContext } from "node:test";
 import type { Query, SDKMessage, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import * as acp from "@agentclientprotocol/sdk";
+import { acpStdioAgent } from "./support/acp-host-fixture.js";
 import {
   AGENT_EVENT_QUEUE_LIMIT,
   createProviderAttempt,
@@ -18,6 +19,9 @@ import {
   type AgentEvent,
   type AttemptCustody,
   type DriveInput,
+  type ProviderAttempt,
+  type ResumeCoordinate,
+  type Session,
 } from "../src/akuma/provider.js";
 import { KeiyakuError } from "../src/errors.js";
 import { createClaudeProvider } from "../src/akuma/providers/claude/index.js";
@@ -37,11 +41,12 @@ import type { LineRpcNotification } from "../src/runtime/proc/line-rpc.js";
 import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/events.js";
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import { providerTurn } from "../src/akuma/providers/turn.js";
-import type { StdioProcess } from "../src/runtime/proc/stdio.js";
+import type { StdioProcessExit } from "../src/runtime/proc/stdio.js";
 import {
   deferred as promiseBarrier,
   expectBodySettles,
   processExists,
+  settlementProbe,
   temporaryDirectory,
   waitForFixtureFile,
   waitForProcessExit,
@@ -56,10 +61,21 @@ function freshInput(
   return { signal: new AbortController().signal, cwd: "/tmp", options: {}, ...extra, launchTells, session: { kind: "fresh" } };
 }
 
-async function collectEvents(events: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
+async function collectEvents(events: AsyncIterable<AgentEvent>, observe?: (event: AgentEvent) => void) {
   const collected: AgentEvent[] = [];
-  for await (const event of events) collected.push(event);
+  for await (const event of events) {
+    collected.push(event);
+    observe?.(event);
+  }
   return collected;
+}
+
+async function completedAttempt(attempt: ProviderAttempt<Session>, observe?: (event: AgentEvent) => void) {
+  const turn = await attempt.result;
+  const events = await collectEvents(turn.events, observe);
+  const outcome = await turn.completion;
+  await attempt.closed;
+  return { turn, events, outcome };
 }
 
 function drainChannel(channel: AgentEventChannel) {
@@ -75,6 +91,8 @@ function eventSink() {
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const PATCH = "@@ -1 +1 @@\n-old\n+new";
+const ASTRAL = "\u{1f600}";
+const sameError = (expected: Error) => (actual: unknown) => actual === expected;
 
 test("tool observation bounds preserve Unicode and distinguish empty content from absence", () => {
   const edit = (value?: string): AgentEvent => ({
@@ -92,7 +110,7 @@ test("tool observation bounds preserve Unicode and distinguish empty content fro
     const event = edit(value);
     assert.deepEqual(decodeAgentEvent(encodeAgentEvent(event)), event);
   }
-  const bounded = encodeAgentEvent(edit("😀".repeat(20_000)));
+  const bounded = encodeAgentEvent(edit(ASTRAL.repeat(20_000)));
   assert.ok(bounded.type === "tool" && bounded.phase === "completed" && bounded.call.kind === "fileChange");
   assert.equal(bounded.truncated, true);
   for (const value of [bounded.call.changes[0]?.patch, bounded.result.output]) {
@@ -109,11 +127,11 @@ test("written file content alone marks truncation and preserves empty versus abs
     result: { status: "ok" },
   });
   for (const event of [write(), write("")]) assert.deepEqual(decodeAgentEvent(encodeAgentEvent(event)), event);
-  const bounded = encodeAgentEvent(write("a" + "😀".repeat(20_000)));
+  const bounded = encodeAgentEvent(write("a" + ASTRAL.repeat(20_000)));
   assert.ok(bounded.type === "tool" && bounded.call.kind === "fileChange");
   assert.equal(bounded.truncated, true);
   const content = bounded.call.changes[0]?.content;
-  assert.equal(content, "a" + "😀".repeat(8_185) + "\n\u2026[truncated]");
+  assert.equal(content, "a" + ASTRAL.repeat(8_185) + "\n\u2026[truncated]");
   assert.equal(content.length, 16_384);
   assert.deepEqual(encodeAgentEvent(bounded), bounded);
 });
@@ -126,15 +144,15 @@ test("event overflow preserves current state, FIFO narration, and a resettable l
   const state: AgentEvent[] = [
     { type: "session", coordinate: { sessionId: "new" } },
     { type: "model" },
-    { type: "permission", requests: [] },
   ];
+  const clear = { type: "permission", requests: [] } as const;
   const limit = AGENT_EVENT_QUEUE_LIMIT;
   const narration = Array.from({ length: limit * 2 + 2 }, (_, i) => noteEvent(`note-${i}`));
-  for (const event of [...state, { type: "unknown", kind: "terminal_error" } as const, ...narration]) {
+  for (const event of [...state, { type: "unknown", kind: "terminal_error" } as const, ...narration.slice(0, limit), clear, ...narration.slice(limit)]) {
     channel.emit(event);
   }
   const iterator = channel[Symbol.asyncIterator]();
-  for (const event of [...state, noteEvent(`Agent event queue overflow: ${limit + 3} ordinary narration events dropped`)]) {
+  for (const event of [...state, noteEvent(`Agent event queue overflow: ${limit + 3} ordinary narration events dropped`), clear]) {
     assert.deepEqual(await iterator.next(), { done: false, value: event });
   }
   const incoming = noteEvent("next loss");
@@ -202,164 +220,109 @@ test("a throwing terminal flush fences duplicates, ends narration, and still win
   assert.deepEqual(await drainChannel(turn.events), [{ type: "assistant", text: "final narration" }]);
 });
 
-function fakeAcp(
-  root: string,
-  mode: "complete" | "cancel" | "config" = "complete",
-) {
+function fakeAcp(root: string, mode: "arguments" | "config" | "cancel") {
   const executable = join(root, "fake-acp.mjs");
-  const log = join(root, "acp-log.jsonl");
-  const sdk = import.meta.resolve("@agentclientprotocol/sdk");
-  writeFileSync(
-    executable,
-    `
+  const path = join(root, "acp-log.jsonl");
+  writeFileSync(executable, acpStdioAgent({
+    prelude: `
 import { appendFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { Readable, Writable } from "node:stream";
-import * as acp from ${JSON.stringify(sdk)};
+const mode = process.env.ACP_TEST_MODE;
 const log = (event) => appendFileSync(process.env.ACP_TEST_LOG, JSON.stringify(event) + "\\n");
-let selectedModel = "default";
-let selectedEffort = "max";
-const select = (id, currentValue, values) => ({
-  type: "select", id, name: id, currentValue,
+const selected = { model: "default", thinking: "max" };
+const select = (id, values) => ({
+  type: "select", id, name: id, currentValue: selected[id],
   options: values.map((value) => ({ value, name: value })),
 });
 const configOptions = () => [
-  select("model", selectedModel, ["default", "k28"]),
-  select("thinking", selectedEffort, selectedModel === "k28" ? ["low", "max"] : ["max"]),
-];
-const sessionOptions = () => process.env.ACP_TEST_MODE === "config" ? { configOptions: configOptions() } : {};
-const app = acp.agent({ name: "fake-acp" })
-  .onRequest(acp.methods.agent.initialize, ({ params }) => {
-    log({ kind: "initialize", params });
-    if (process.env.ACP_TEST_MODE === "cancel") {
-      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-      log({ kind: "descendant", pid: child.pid });
-    }
-    return { protocolVersion: params.protocolVersion, agentCapabilities: { loadSession: true } };
-  })
-  .onRequest(acp.methods.agent.session.new, ({ params }) => {
-    log({ kind: "new", params });
-    return { sessionId: "fresh-session", ...sessionOptions() };
-  })
-  .onRequest(acp.methods.agent.session.load, ({ params }) => {
-    log({ kind: "load", params });
-    return sessionOptions();
-  })
-  .onRequest(acp.methods.agent.session.setConfigOption, ({ params }) => {
-    log({ kind: "set-config", params });
-    if (process.env.ACP_TEST_MODE !== "config") throw new Error("session options unavailable");
-    const option = configOptions().find((entry) => entry.id === params.configId);
-    if (!option?.options.some((value) => value.value === params.value)) throw new Error("invalid session option");
-    if (params.configId === "model") selectedModel = params.value;
-    else selectedEffort = params.value;
-    return { configOptions: configOptions() };
-  })
-  .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
-    log({ kind: "prompt", params, argv: process.argv.slice(2) });
-    if (process.env.ACP_TEST_MODE === "cancel") return await new Promise(() => {});
-    const update = (update, sessionId = params.sessionId) =>
-      client.notify(acp.methods.client.session.update, { sessionId, update });
-    await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wrong answer" } }, "foreign");
-    for (const text of ["complete ", "answer"]) {
-      await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
-    }
-    await update({
-      sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Run tests", kind: "execute", status: "in_progress",
-    });
-    await update({ sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" });
-    return { stopReason: "end_turn" };
-  })
-  .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
-    log({ kind: "cancel", params });
-  });
-app.connect(acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
-`,
-  );
-  return {
-    log,
-    execution: {
-      name: "test-acp",
-      kind: "acp" as const,
-      executable: process.execPath,
-      config: {
-        argvBefore: [executable],
-        argvAfter: ["stdio"],
-        modelArg: "--model",
-        effortArg: "--effort",
-        systemPromptArg: "--system-prompt",
-      },
-      env: { ACP_TEST_LOG: log, ACP_TEST_MODE: mode },
-    },
-  };
-}
-
-function readWireLog(path: string): readonly Record<string, unknown>[] {
-  return readFileSync(path, "utf8")
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-}
-
-test("ACP fresh admission preserves profile arguments and native prompt evidence", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-acp-");
-  const fake = fakeAcp(root);
-  const provider = createAcpProvider(fake.execution);
-  const attempt = provider.start(freshInput(["build", "test"], {
-    cwd: root, options: { model: "grok-4", effort: "high", systemPrompt: "Be precise." },
+  select("model", ["default", "k28"]),
+  select("thinking", selected.model === "k28" ? ["low", "max"] : ["max"]),
+];`,
+    initialize: `({ params }) => {
+      if (mode === "cancel") {
+        const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+        log({ kind: "descendant", pid: child.pid });
+      }
+      return { protocolVersion: params.protocolVersion, agentCapabilities: { loadSession: true } };
+    }`,
+    sessionNew: '() => ({ sessionId: "fresh-session" })',
+    sessionLoad: `({ params }) => {
+      log({ kind: "load", params });
+      return { configOptions: configOptions() };
+    }`,
+    extraHandlers: `.onRequest(acp.methods.agent.session.setConfigOption, ({ params }) => {
+      log({ kind: "config", params });
+      const option = configOptions().find((entry) => entry.id === params.configId);
+      if (!option?.options.some(({ value }) => value === params.value)) throw new Error("invalid session option");
+      selected[params.configId] = params.value;
+      return { configOptions: configOptions() };
+    })`,
+    prompt: `async ({ params, client }) => {
+      log({ kind: "prompt", params, argv: process.argv.slice(2) });
+      if (mode === "cancel") return await new Promise(() => {});
+      const update = (text, sessionId = params.sessionId) => client.notify(acp.methods.client.session.update, {
+        sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      });
+      await update("wrong answer", "foreign");
+      await update("complete ");
+      await update("answer");
+      return { stopReason: "end_turn" };
+    }`,
   }));
-  const turn = await attempt.result;
-  const events = await collectEvents(turn.events);
-  assert.deepEqual(await turn.completion, { kind: "answered", answer: "complete answer" });
-  await attempt.closed;
-  assert.deepEqual(events.map((event) => event.type), ["session", "assistant", "tool", "tool"]);
-  assert.deepEqual(events[0], { type: "session", coordinate: { sessionId: "fresh-session" } });
-  const finished = events[3];
-  assert.ok(finished?.type === "tool" && finished.phase === "completed");
-  assert.equal(finished.id, "tool-1");
-  assert.deepEqual(finished.result, { status: "ok" });
-  const records = readWireLog(fake.log);
-  assert.deepEqual(records.map((entry) => entry.kind), ["initialize", "new", "prompt"]);
-  assert.deepEqual(records[2]?.params, {
-    sessionId: "fresh-session", prompt: [{ type: "text", text: "build\n\ntest" }],
+  const config = mode === "config"
+    ? { modelConfigId: "model", effortConfigId: "thinking" }
+    : { modelArg: "--model", effortArg: "--effort", systemPromptArg: "--system-prompt" };
+  const provider = createAcpProvider({
+    name: "test-acp", kind: "acp", executable: process.execPath,
+    config: { argvBefore: [executable], argvAfter: ["stdio"], ...config },
+    env: { ACP_TEST_LOG: path, ACP_TEST_MODE: mode },
   });
-  assert.deepEqual(records[2]?.argv, ["--model", "grok-4", "--effort", "high", "--system-prompt", "Be precise.", "stdio"]);
-  const unsupported = provider.start(freshInput("build", { runtimeInstructions: "current actor" }));
+  return { provider, records: () => readWireLog(path) };
+}
+
+function readWireLog(path: string): Record<string, unknown>[] {
+  return readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+const acpAnswer = { kind: "answered", answer: "complete answer" };
+
+test("ACP stdio preserves fresh arguments, exact resume, and model-before-effort", async (t) => {
+  const cwd = temporaryDirectory(t, "keiyaku-acp-");
+  const fresh = fakeAcp(cwd, "arguments");
+  const { events, outcome } = await completedAttempt(fresh.provider.start(freshInput(["build", "test"], {
+    cwd, options: { model: "grok-4", effort: "high", systemPrompt: "Be precise." },
+  })));
+  assert.deepEqual(outcome, acpAnswer);
+  assert.deepEqual(events.find((event) => event.type === "session")?.coordinate, { sessionId: "fresh-session" });
+  assert.deepEqual(events.filter((event) => event.type === "assistant"), [{ type: "assistant", text: "complete answer" }]);
+  const records = [{
+    kind: "prompt", params: { sessionId: "fresh-session", prompt: [{ type: "text", text: "build\n\ntest" }] },
+    argv: ["--model", "grok-4", "--effort", "high", "--system-prompt", "Be precise.", "stdio"],
+  }];
+  assert.deepEqual(fresh.records(), records);
+  const unsupported = fresh.provider.start(freshInput("build", { runtimeInstructions: "current actor" }));
   await assert.rejects(unsupported.result, /no verified native runtime-instruction channel/u);
   await unsupported.closed;
-  assert.deepEqual(readWireLog(fake.log), records);
-});
+  assert.deepEqual(fresh.records(), records);
 
-test("ACP resume loads the exact session and applies model before effort", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-acp-config-");
-  const fake = fakeAcp(root, "config");
-  const provider = createAcpProvider({ ...fake.execution, config: {
-    argvBefore: fake.execution.config.argvBefore, argvAfter: [], modelConfigId: "model", effortConfigId: "thinking",
-  } });
-  assert.equal(provider.fork, undefined);
-  const attempt = provider.resume!({
-    ...freshInput("continue", { cwd: root, options: { model: "k28", effort: "low" } }),
-    session: { kind: "resume", coordinate: { sessionId: "retained-session" } },
-  });
-  const turn = await attempt.result;
-  assert.equal((await turn.completion).kind, "answered");
-  await attempt.closed;
-  const records = readWireLog(fake.log);
-  assert.deepEqual(records.map((entry) => entry.kind), ["initialize", "load", "set-config", "set-config", "prompt"]);
-  assert.equal((records[1]?.params as { sessionId: string }).sessionId, "retained-session");
-  assert.deepEqual(records.slice(2, 4).map((entry) => entry.params), [
-    { sessionId: "retained-session", configId: "model", value: "k28" },
-    { sessionId: "retained-session", configId: "thinking", value: "low" },
+  const resumed = fakeAcp(temporaryDirectory(t, "keiyaku-acp-resume-"), "config");
+  const sessionId = "retained-session";
+  assert.equal(resumed.provider.fork, undefined);
+  const result = await completedAttempt(resumed.provider.resume!({
+    ...freshInput("continue", { cwd, options: { model: "k28", effort: "low" } }),
+    session: { kind: "resume", coordinate: { sessionId } },
+  }));
+  assert.deepEqual(result.outcome, acpAnswer);
+  assert.deepEqual(resumed.records().map((entry) => entry.kind), ["load", "config", "config", "prompt"]);
+  assert.deepEqual(resumed.records().slice(1, 3).map((entry) => entry.params), [
+    { sessionId, configId: "model", value: "k28" }, { sessionId, configId: "thinking", value: "low" },
   ]);
+  assert.equal((resumed.records()[0]?.params as { sessionId: string }).sessionId, sessionId);
 });
 
-test("ACP refuses conflicting native selector declarations", () => {
-  const base = { argvBefore: ["serve"], argvAfter: ["stdio"] };
-  assert.deepEqual(decodeAcpConfig({ ...base, modelConfigId: "model" }), { ...base, modelConfigId: "model" });
-  assert.throws(() => decodeAcpConfig({ ...base, modelArg: "--model", modelConfigId: "model" }), KeiyakuError);
-});
-
-test("ACP preserves the first supplied invocation input across completion replay", () => {
+test("ACP preserves invocation input across completion replay and refuses conflicting selection", () => {
+  const config = { argvBefore: ["serve"], argvAfter: ["stdio"], modelConfigId: "model" };
+  assert.throws(() => decodeAcpConfig({ ...config, modelArg: "--model" }), KeiyakuError);
   const events: AgentEvent[] = [];
   const emit = (event: AgentEvent) => void events.push(event);
   const state = createAcpEventState(emit);
@@ -368,169 +331,74 @@ test("ACP preserves the first supplied invocation input across completion replay
   const done = { sessionUpdate: "tool_call_update", toolCallId: "call", status: "completed", rawInput: {} } as const;
   update(done);
   update(done);
-  assert.deepEqual(events.map((event) => event.type === "tool" && [event.phase, event.call]), [
-    ["started", otherToolCall("future", null)],
-    ["completed", otherToolCall("future", null)],
+  assert.deepEqual(events.map((event) => event.type === "tool" && [event.phase, event.id, event.call]), [
+    ["started", "call", otherToolCall("future", null)], ["completed", "call", otherToolCall("future", null)],
   ]);
 });
 
-test("ACP forced disposal retires the owned process tree", async (context) => {
-  const root = temporaryDirectory(context, "keiyaku-acp-cancel-");
-  const fake = fakeAcp(root, "cancel");
-  const attempt = createAcpProvider(fake.execution).start(freshInput("wait", { cwd: root }));
-  const drive = await attempt.result;
+test("ACP forced disposal retires the owned process tree", async (t) => {
+  const cwd = temporaryDirectory(t, "keiyaku-acp-cancel-");
+  const fake = fakeAcp(cwd, "cancel");
+  const attempt = fake.provider.start(freshInput("wait", { cwd }));
+  t.after(() => attempt.forceDispose());
+  const turn = await attempt.result;
+  const pid = Number(fake.records().find((record) => record.kind === "descendant")?.pid);
+  assert.ok(pid > 0 && processExists(pid));
   await attempt.forceDispose();
-  const events = await collectEvents(drive.events);
-  assert.deepEqual(events, [{ type: "session", coordinate: { sessionId: "fresh-session" } }]);
-  assert.equal((await drive.completion).kind, "failed");
-  const descendant = readWireLog(fake.log).find((record) => record.kind === "descendant")!;
+  assert.equal((await turn.completion).kind, "failed");
   await attempt.closed;
-  await waitForProcessExit(descendant.pid as number);
+  await waitForProcessExit(pid);
 });
 
-function controlledAcpProcess(): Readonly<{
-  process: StdioProcess;
-  resolvePrompt(): void;
-  resolveCleanup(): void;
-}> {
+test("ACP retains a failed cancel write in custody when a native answer wins", { timeout: 5_000 }, async () => {
   const inbound = new PassThrough();
-  const outbound = new PassThrough();
-  const { promise: cleanup, resolve: resolveCleanup } = promiseBarrier<void>();
-  const { promise: prompt, resolve: finishPrompt } = promiseBarrier<void>();
-  const { promise: exited, resolve: resolveExited } =
-    promiseBarrier<Readonly<{ code: number | null; signal: NodeJS.Signals | null; stderr: string }>>();
-  const app = acp
-    .agent({ name: "controlled-acp" })
-    .onRequest(acp.methods.agent.initialize, ({ params }) => ({
-      protocolVersion: params.protocolVersion,
-      agentCapabilities: { loadSession: true },
-    }))
-    .onRequest(acp.methods.agent.session.new, () => ({ sessionId: "controlled-session" }))
-    .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
+  const output = new PassThrough();
+  const prompt = promiseBarrier<void>();
+  const exited = promiseBarrier<StdioProcessExit>();
+  const cancelWrite = promiseBarrier<(error: Error) => void>();
+  const sessionId = "controlled-session";
+  const app = acp.agent({ name: "controlled-acp" })
+    .onRequest(acp.methods.agent.initialize, ({ params }) => ({ protocolVersion: params.protocolVersion }))
+    .onRequest(acp.methods.agent.session.new, () => ({ sessionId }))
+    .onRequest(acp.methods.agent.session.prompt, async ({ client }) => {
       await client.notify(acp.methods.client.session.update, {
-        sessionId: params.sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" } },
+        sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answer" } },
       });
-      await prompt;
+      await prompt.promise;
       return { stopReason: "end_turn" };
     });
-  app.connect(
-    acp.ndJsonStream(
-      Writable.toWeb(outbound) as WritableStream<Uint8Array>,
-      Readable.toWeb(inbound) as ReadableStream<Uint8Array>,
-    ),
-  );
-  return {
-    process: {
-      input: inbound,
-      output: outbound,
-      exited,
-      endInputAndDrain: async () => {
-        await cleanup;
-        resolveExited({ code: 0, signal: null, stderr: "" });
-      },
-      close: async (force) => {
-        if (force) resolveCleanup();
-        await cleanup;
-        resolveExited({ code: null, signal: force ? "SIGKILL" : null, stderr: "" });
-      },
-    },
-    resolvePrompt: finishPrompt,
-    resolveCleanup,
-  };
-}
-
-const controlledAcpExecution = {
-  name: "controlled-acp",
-  kind: "acp" as const,
-  executable: "controlled",
-  config: { argvBefore: [], argvAfter: [] },
-};
-
-test("ACP retains a failed cancel write in custody when a native answer wins", { timeout: 5_000 }, async () => {
-  const controlled = controlledAcpProcess();
-  const cancelWrite = promiseBarrier<(error: Error) => void>();
-  const error = new Error("ACP cancel transport rejected the write");
+  app.connect(acp.ndJsonStream(Writable.toWeb(output), Readable.toWeb(inbound) as ReadableStream<Uint8Array>));
   const input = new Writable({
     highWaterMark: 1,
     write(chunk: Buffer, _encoding, done) {
-      const message = JSON.parse(chunk.toString()) as { method?: string; params?: unknown };
+      const message = JSON.parse(chunk.toString());
       if (message.method === "session/cancel") {
-        assert.deepEqual(message.params, { sessionId: "controlled-session" });
+        assert.deepEqual(message.params, { sessionId });
         cancelWrite.resolve(done);
-      } else {
-        controlled.process.input.write(chunk, done);
-      }
+      } else inbound.write(chunk, done);
     },
   });
-  const attempt = createAcpProvider(controlledAcpExecution, {
-    spawnProcess: () => ({ ...controlled.process, input }),
+  const retire = async () => exited.resolve({ code: 0, signal: null, stderr: "" });
+  const attempt = createAcpProvider({
+    name: "controlled", kind: "acp", executable: "controlled", config: { argvBefore: [], argvAfter: [] },
+  }, {
+    spawnProcess: () => ({ input, output, exited: exited.promise, endInputAndDrain: retire, close: retire }),
   }).start(freshInput("build"));
-  const drive = await attempt.result;
-  const abort = attempt.abort();
-  void abort.catch(() => undefined);
-  const failWrite = await cancelWrite.promise;
-  const answer = { kind: "answered", answer: "answer" };
-  try {
-    controlled.resolvePrompt();
-    assert.deepEqual(await drive.completion, answer);
-    failWrite(error);
-    const original = (actual: unknown) => actual === error;
-    await assert.rejects(abort, original);
-    await assert.rejects(attempt.closed, original);
-    await controlled.process.exited;
-  } finally {
-    controlled.resolveCleanup();
-    await attempt.forceDispose().catch(() => undefined);
-  }
-});
-
-test("OpenCode completes with a native model, fork boundary, and verified edit evidence", async (t) => {
-  const native = opencodeFixture(t);
-  native.controls.onPrompt = (id) => {
-    native.admitted(id);
-    native.delivered(id);
-    native.step();
-    const item = { assistantMessageID: "msg_assistant", id: "edit" };
-    native.push("session.tool.input.started", { ...item, name: "edit" });
-    native.push("session.tool.called", { ...item, input: { path: "a.ts" }, executed: false });
-    native.push("session.tool.success", {
-      ...item,
-      content: [{ type: "text", text: "edited" }],
-      executed: false,
-      metadata: { files: [{ file: "a.ts", status: "modified", additions: 1, deletions: 1, patch: PATCH }] },
-    });
-    native.push("session.future", { secret: "drop" });
-    native.complete();
-  };
-  const provider = createOpencodeProvider(undefined, native.open);
-  const attempt = provider.start(freshInput(["build", "check"]));
   const turn = await attempt.result;
-  const events = await collectEvents(turn.events);
-  assert.equal(turn.admission.fence, native.prompts[0]?.body.id);
-  assert.equal(native.prompts[0]?.body.text, "build\n\ncheck");
-  assert.deepEqual(await turn.completion, { kind: "answered", answer: "answer", historyId: "msg_terminal" });
-  assert.deepEqual(events.map((event) => event.type), ["session", "model", "tool", "tool", "assistant"]);
-  assert.deepEqual(events[1], { type: "model", model: "vendor/model" });
-  assert.deepEqual(events[3], {
-    type: "tool", phase: "completed", id: "edit", name: "edit",
-    call: { kind: "fileChange", changes: [{ op: "update", path: "a.ts", diffstat: { added: 1, removed: 1 }, patch: PATCH }] },
-    result: { status: "ok", output: "edited" },
-  });
-  await attempt.closed;
-  await native.retired();
-  const fork = provider.fork!({ session: { sessionId: native.id }, at: "msg_terminal", cwd: "/tmp" });
-  assert.deepEqual(await fork.result, { session: { sessionId: "ses_child" } });
-  await fork.closed;
-  assert.deepEqual(native.calls.find((call) => call.path === `${native.sessionPath}/fork`)?.body, { before: "msg_terminal" });
+  const error = new Error("ACP cancel transport rejected the write");
+  const abort = assert.rejects(attempt.abort(), sameError(error));
+  const closed = assert.rejects(attempt.closed, sameError(error));
+  const failWrite = await cancelWrite.promise;
+  prompt.resolve();
+  assert.deepEqual(await turn.completion, { kind: "answered", answer: "answer" });
+  failWrite(error);
+  await Promise.all([abort, closed, exited.promise]);
 });
 
-test("OpenCode write completion keeps content unless a native patch supersedes it", async (t) => {
+test("OpenCode retains its native answer boundary and file changes", async (t) => {
   const native = opencodeFixture(t);
   native.controls.onPrompt = (id) => {
-    native.admitted(id);
-    native.delivered(id);
-    native.step();
+    native.started(id);
     for (const [path, input, metadata] of [
       ["bare.ts", { filePath: "bare.ts", content: "bare body" }, {}],
       ["new.ts", { path: "new.ts", content: "" }, { files: [{ file: "new.ts", status: "added", additions: 0, deletions: 0 }] }],
@@ -543,10 +411,13 @@ test("OpenCode write completion keeps content unless a native patch supersedes i
     }
     native.complete();
   };
-  const attempt = createOpencodeProvider(undefined, native.open).start(freshInput("write"));
-  const turn = await attempt.result;
-  const events = await collectEvents(turn.events);
-  await attempt.closed;
+  const attempt = createOpencodeProvider(undefined, native.open).start(freshInput(["build", "check"]));
+  const { turn, outcome, events } = await completedAttempt(attempt);
+  await native.retired();
+  assert.equal(turn.admission.fence, native.prompts[0]?.body.id);
+  assert.equal(native.prompts[0]?.body.text, "build\n\ncheck");
+  assert.deepEqual(outcome, { kind: "answered", answer: "answer", historyId: "msg_terminal" });
+  assert.deepEqual(events.filter((event) => event.type === "model"), [{ type: "model", model: "vendor/model" }]);
   const writes = events.filter((event) => event.type === "tool" && event.phase === "completed");
   assert.deepEqual(writes.map(({ call }) => call), [
     { kind: "fileChange", changes: [{ op: "unspecified", path: "bare.ts", content: "bare body" }] },
@@ -595,61 +466,57 @@ test("OpenCode cancellation before readiness proves the actor-scoped child exite
   assert.equal(env.KEIYAKU_ACTOR_ID, "aku/worker/4321abcd");
 });
 
-test("OpenCode readiness retirement surfaces a failing dispatcher close", async (t) => {
+test("OpenCode surface keeps native fork evidence and reports connection retirement failure", async (t) => {
+  const failure = /dispatcher close failed/u;
+  const destroyed = failDispatcherRetirement(t, "OpenCode dispatcher close failed");
   const waiting = promiseBarrier<void>();
-  const native = nativeEndpoint(t, (request) => {
+  const pending = nativeEndpoint(t, (request) => {
     assert.equal(request.url, "/api/info");
     waiting.resolve();
   });
-  const destroyed = failDispatcherRetirement(t, "OpenCode dispatcher close failed");
-  const attempt = createOpencodeProvider(undefined, native.open).resume!({
+  const resume = createOpencodeProvider(undefined, pending.open).resume!({
     ...freshInput("wait"), session: { kind: "resume", coordinate: { sessionId: "session-resume" } },
   });
-  const failure = /OpenCode dispatcher close failed/u;
-  const result = assert.rejects(attempt.result, failure);
+  const resumeFailure = Promise.all([assert.rejects(resume.result, failure), assert.rejects(resume.closed, failure)]);
   await waiting.promise;
-  await assert.rejects(attempt.forceDispose(), failure);
-  await result;
-  await assert.rejects(attempt.closed, failure);
-  await native.retired();
+  await assert.rejects(resume.forceDispose(), failure);
+  await resumeFailure;
+  await pending.retired();
   assert.equal(destroyed.mock.callCount(), 1);
-});
 
-test("OpenCode fork keeps the native session when connection retirement fails", async (t) => {
   const native = opencodeFixture(t);
   const boundary = "msg_terminal";
   native.messages.set(boundary, { id: boundary, type: "idle", outcome: "succeeded", time: { created: 2 } });
-  failDispatcherRetirement(t, "OpenCode fork dispatcher close failed");
-  const attempt = createOpencodeProvider(undefined, native.open).fork!({
+  const fork = createOpencodeProvider(undefined, native.open).fork!({
     session: { sessionId: native.id }, at: boundary, cwd: "/tmp",
   });
-  assert.deepEqual(await attempt.result, { session: { sessionId: "ses_child" } });
-  await assert.rejects(attempt.closed, /fork dispatcher close failed/u);
+  const forkRetired = assert.rejects(fork.closed, failure);
+  assert.deepEqual(await fork.result, { session: { sessionId: "ses_child" } });
+  await forkRetired;
   await native.retired();
+  assert.equal(destroyed.mock.callCount(), 2);
 });
 
 type PiEvent = Parameters<typeof translatePiEvent>[0];
 type NativePiEvent = Record<string, unknown>;
 
-const piAnswer = (text: string) => ({
-  type: "message_end",
-  message: { role: "assistant", provider: "vendor", model: "actual", content: [{ type: "text", text }] },
-});
+const piAnswer = { type: "message_end", message: {
+  role: "assistant", provider: "vendor", model: "actual", content: [{ type: "text", text: "done" }],
+} };
 
-function fakePi(input: { events?: readonly NativePiEvent[]; hold?: boolean; missingModel?: boolean } = {}) {
+function fakePi(events: NativePiEvent[] = [], hold = false) {
   const prompt = promiseBarrier<void>();
   const steered: NativePiEvent[] = [];
   const listeners = new Set<(event: NativePiEvent) => void>();
-  const lookups: string[] = [];
-  const opened: string[] = [];
-  const branches: string[] = [];
-  let sessionListener: ((event: NativePiEvent) => void) | undefined;
-  let disposed = 0;
-  let invalidated = 0;
+  const calls: string[] = [];
+  const subscribe = (listener: (event: NativePiEvent) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
   const manager = {
     getLeafId: () => "entry-final",
     createBranchedSession: (id: string) => {
-      branches.push(id);
+      calls.push("fork " + id);
       return "/sessions/child.jsonl";
     },
   };
@@ -660,33 +527,23 @@ function fakePi(input: { events?: readonly NativePiEvent[]; hold?: boolean; miss
     extensionRunner: { emit: async () => {}, onError: () => () => {} },
     bindExtensions: async () => {},
     abort: async () => {},
-    dispose: () => { disposed += 1; },
-    agent: {
-      steeringMode: "one-at-a-time",
-      steer: (message: NativePiEvent) => { steered.push(message); },
-      subscribe(listener: (event: NativePiEvent) => void) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    },
-    subscribe(listener: (event: NativePiEvent) => void) {
-      sessionListener = listener;
-      return () => { sessionListener = undefined; };
-    },
+    dispose: () => { calls.push("disposed"); },
+    agent: { steeringMode: "one-at-a-time", steer: (message: NativePiEvent) => steered.push(message), subscribe },
+    subscribe,
     async prompt() {
-      if (input.hold) await prompt.promise;
-      for (const event of input.events ?? []) sessionListener?.(event);
+      if (hold) await prompt.promise;
+      for (const event of events) for (const listener of listeners) listener(event);
     },
   };
   const services = {
     modelRuntime: {
       getModel(provider: string, id: string) {
-        lookups.push(`${provider}/${id}`);
-        return input.missingModel ? undefined : { provider, id };
+        calls.push(provider + "/" + id);
+        return id === "missing" ? undefined : { provider, id };
       },
     },
     resourceLoader: {
-      getExtensions: () => ({ errors: [], runtime: { invalidate: () => { invalidated += 1; } } }),
+      getExtensions: () => ({ errors: [], runtime: { invalidate: () => calls.push("invalidated") } }),
     },
   };
   const sdk: PiSdk = {
@@ -701,107 +558,88 @@ function fakePi(input: { events?: readonly NativePiEvent[]; hold?: boolean; miss
     SessionManager: {
       create: () => manager,
       open(path: string) {
-        opened.push(path);
+        calls.push("open " + path);
         return manager;
       },
     } as never,
   };
   return {
     provider: createPiProvider(undefined, async () => sdk),
-    steered, lookups, opened, branches,
-    finish: () => prompt.resolve(),
-    emit(event: NativePiEvent) {
-      if (event.type === "agent_end") sessionListener?.(event);
-      for (const listener of listeners) listener(event);
-    },
-    retirement: () => ({ disposed, invalidated, listeners: listeners.size + Number(sessionListener !== undefined) }),
+    calls, steered, finish: prompt.resolve, listeners,
+    emit: (event: NativePiEvent) => { for (const listener of listeners) listener(event); },
   };
 }
 
-test("Pi separates its selected option from the actual response model and retires after answer", async () => {
-  const fake = fakePi({ events: [
-    { type: "message_update", secret: "delta" },
+test("Pi uses exact session-file coordinates and reports the native model, not the selection", async () => {
+  const { provider, calls, listeners } = fakePi([
     { type: "summarization_retry_scheduled", errorMessage: "temporarily unavailable" },
     { type: "compaction_end", result: { summary: "private summary" }, aborted: false },
-    piAnswer("done"),
-  ] });
-  const model = "dot-router/dots-dot";
-  const attempt = fake.provider.start(freshInput("work", { options: { model } }));
-  const turn = await attempt.result;
-  assert.deepEqual(await collectEvents(turn.events), [
-    { type: "session", coordinate: { sessionId: "pi-session", sessionFile: "/sessions/pi.jsonl" } },
-    { type: "note", text: "temporarily unavailable" },
-    { type: "note", text: "Context compacted" },
-    { type: "model", model: "vendor/actual" },
-    { type: "assistant", text: "done" },
+    piAnswer,
   ]);
-  assert.deepEqual(await turn.completion, { kind: "answered", answer: "done", historyId: "entry-final" });
-  await attempt.closed;
-  assert.deepEqual(fake.lookups, [model]);
-  assert.deepEqual(fake.retirement(), { disposed: 1, invalidated: 0, listeners: 0 });
-
-  const unavailable = fakePi({ missingModel: true });
-  const refused = unavailable.provider.start(freshInput("work", { options: { model } }));
-  await assert.rejects(refused.result, /Pi model .* is unavailable/u);
-  await refused.closed;
-  assert.deepEqual(unavailable.retirement(), { disposed: 0, invalidated: 1, listeners: 0 });
-});
-
-test("Pi opens and forks exact sessionFile coordinates, not session ids", async () => {
-  const { provider, opened, branches } = fakePi({ events: [piAnswer("resumed")] });
+  const answer = { kind: "answered", answer: "done", historyId: "entry-final" };
+  const model = "dot-router/dots-dot";
+  const result = await completedAttempt(provider.start(freshInput("work", { options: { model } })));
+  assert.deepEqual(result.outcome, answer);
+  assert.deepEqual(result.events, [
+    { type: "session", coordinate: { sessionId: "pi-session", sessionFile: "/sessions/pi.jsonl" } },
+    noteEvent("temporarily unavailable"), noteEvent("Context compacted"),
+    { type: "model", model: "vendor/actual" }, { type: "assistant", text: "done" },
+  ]);
   const session = { sessionFile: "/sessions/source.jsonl" };
-  const resume = provider.resume!({ ...freshInput("continue"), session: { kind: "resume", coordinate: session } });
-  assert.deepEqual(await (await resume.result).completion, { kind: "answered", answer: "resumed", historyId: "entry-final" });
-  await resume.closed;
+  const resume = (coordinate: ResumeCoordinate) =>
+    provider.resume!({ ...freshInput("continue"), session: { kind: "resume", coordinate } });
+  assert.deepEqual((await completedAttempt(resume(session))).outcome, answer);
   const fork = provider.fork!({ session, at: "entry-exact", cwd: "/work" });
   assert.deepEqual(await fork.result, { session: { sessionFile: "/sessions/child.jsonl" } });
   await fork.closed;
   const wrong = { sessionId: "pi-session" };
-  const refused = provider.resume!({ ...freshInput("bad"), session: { kind: "resume", coordinate: wrong } });
+  const refused = resume(wrong);
   await assert.rejects(refused.result, /requires sessionFile/u);
   await refused.closed;
-  await assert.rejects(provider.fork!({ session: wrong, at: "entry-exact", cwd: "/work" }).result, /requires sessionFile/u);
-  assert.deepEqual(opened, [session.sessionFile, session.sessionFile]);
-  assert.deepEqual(branches, ["entry-exact"]);
+  const wrongFork = provider.fork!({ session: wrong, at: "entry-exact", cwd: "/work" });
+  await assert.rejects(wrongFork.result, /requires sessionFile/u);
+  await wrongFork.closed;
+  const unavailable = provider.start(freshInput("work", { options: { model: "vendor/missing" } }));
+  await assert.rejects(unavailable.result, /Pi model .* is unavailable/u);
+  await unavailable.closed;
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(calls, [model, "disposed", "open /sessions/source.jsonl", "disposed", "open /sessions/source.jsonl",
+    "fork entry-exact", "vendor/missing", "invalidated"]);
 });
 
-test("Pi live tells require the exact native message; unmatched tells end with the prompt", async () => {
-  const fake = fakePi({ hold: true, events: [piAnswer("done")] });
-  const attempt = fake.provider.start(freshInput("work"));
-  const turn = await attempt.result;
-  let settled = false;
-  const unmatched = turn.tell!({ id: "one", text: "same" }).then((value) => {
-    settled = true;
-    return value;
-  });
-  const matched = turn.tell!({ id: "two", text: "same" });
-  fake.emit({ type: "message_end", message: { ...fake.steered[0] } });
-  fake.emit({ type: "message_end", message: fake.steered[1] });
-  assert.deepEqual(await matched, { kind: "accepted", fence: "pi-session:two" });
-  fake.emit({ type: "agent_end", messages: [], willRetry: false });
-  await tick();
-  assert.equal(settled, false);
-  fake.finish();
-  assert.deepEqual(await unmatched, { kind: "turn-ended" });
-  assert.equal((await turn.completion).kind, "answered");
-  await attempt.closed;
-});
-
-test("Pi force disposal fences Tells without proving the native prompt has retired", async () => {
-  const fake = fakePi({ hold: true });
-  const attempt = fake.provider.start(freshInput("work"));
-  const turn = await attempt.result;
-  const pending = turn.tell!({ id: "one", text: "steer" });
-  const disposing = attempt.forceDispose();
-  let closed = false;
-  void attempt.closed.then(() => { closed = true; });
-  assert.deepEqual(await pending, { kind: "turn-ended" });
-  await tick();
-  assert.equal(closed, false);
-  fake.finish();
-  await disposing;
-  await attempt.closed;
-  assert.deepEqual(fake.retirement(), { disposed: 1, invalidated: 0, listeners: 0 });
+test("Pi live tells need the exact native message; logical disposal is not native retirement", async () => {
+  for (const force of [false, true]) {
+    const fake = fakePi([piAnswer], true);
+    const attempt = fake.provider.start(freshInput("work"));
+    const turn = await attempt.result;
+    const unmatched = turn.tell!({ id: "one", text: "same" });
+    const settled = settlementProbe(unmatched, ({ kind }) => kind);
+    const closed = settlementProbe(attempt.closed, () => "retired");
+    let disposing: Promise<void> | undefined;
+    try {
+      if (force) {
+        disposing = attempt.forceDispose();
+        assert.deepEqual(await unmatched, { kind: "turn-ended" });
+      } else {
+        const matched = turn.tell!({ id: "two", text: "same" });
+        fake.emit({ type: "message_end", message: { ...fake.steered[0] } });
+        fake.emit({ type: "message_end", message: fake.steered[1] });
+        assert.deepEqual(await matched, { kind: "accepted", fence: "pi-session:two" });
+        fake.emit({ type: "agent_end", messages: [], willRetry: false });
+      }
+      await tick();
+      assert.equal(settled(), force ? "turn-ended" : null);
+      assert.equal(closed(), null);
+    } finally {
+      fake.finish();
+      await disposing;
+      await attempt.closed;
+    }
+    assert.deepEqual(await unmatched, { kind: "turn-ended" });
+    if (!force) assert.equal((await turn.completion).kind, "answered");
+    assert.deepEqual(fake.calls, ["disposed"]);
+    assert.equal(fake.listeners.size, 0);
+  }
 });
 
 test("Pi emits correlated edit evidence once and never treats writes as patches", () => {
@@ -836,12 +674,9 @@ const CLAUDE_SESSION = "session-live";
 const claudeInit = { type: "system", subtype: "init", session_id: CLAUDE_SESSION } as SDKMessage;
 const claudeDone = { type: "result", subtype: "success", session_id: CLAUDE_SESSION, result: "done" } as SDKMessage;
 
-function controlledClaude() {
-  const attached = promiseBarrier<{
-    first: Promise<IteratorResult<SDKUserMessage>>;
-    pull: () => Promise<IteratorResult<SDKUserMessage>>;
-  }>();
-  let receive = promiseBarrier<SDKMessage | undefined>();
+function controlledClaude(tail?: () => Promise<void>) {
+  const attached = promiseBarrier<{ first: Promise<IteratorResult<SDKUserMessage>>; pull: () => Promise<IteratorResult<SDKUserMessage>> }>();
+  let receive = promiseBarrier<readonly SDKMessage[] | undefined>();
   const provider = createClaudeProvider(async () => ({
     query({ prompt }) {
       const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
@@ -849,90 +684,73 @@ function controlledClaude() {
         await input.next();
         attached.resolve({ first: input.next(), pull: () => input.next() });
         yield claudeInit;
-        while (true) {
-          const message = await receive.promise;
-          if (message === undefined) return;
-          receive = promiseBarrier<SDKMessage | undefined>();
-          yield message;
+        for (;;) {
+          const batch = await receive.promise;
+          if (batch === undefined) break;
+          receive = promiseBarrier<readonly SDKMessage[] | undefined>();
+          yield* batch;
         }
+        await tail?.();
       })() as unknown as Query;
       query.close = () => receive.resolve(undefined);
       return query;
     },
   }));
-  return { provider, input: attached.promise, output: (message: SDKMessage) => receive.resolve(message) };
+  return {
+    start: () => provider.start(freshInput("launch")), input: attached.promise,
+    output: (...messages: SDKMessage[]) => receive.resolve(messages),
+  };
 }
 
-test("Claude Tell admission needs a post-yield pull and survives terminal fencing", async () => {
-  const fake = controlledClaude();
-  const attempt = fake.provider.start(freshInput("launch"));
-  const turn = await attempt.result;
-  const input = await fake.input;
-  let settled = false;
-  const submission = turn.tell!({ id: "one", text: "steer" }).then((value) => {
-    settled = true;
-    return value;
-  });
-  const yielded = await input.first;
-  assert.ok(!yielded.done && yielded.value.message.content === "steer");
-  await tick();
-  assert.equal(settled, false);
-  fake.output(claudeDone);
-  const pull = input.pull();
-  assert.equal((await submission).kind, "accepted");
-  assert.deepEqual(await turn.completion, { kind: "answered", answer: "done" });
-  assert.equal((await pull).done, true);
-  await attempt.closed;
-});
-
-test("Claude native failure fences yielded, queued, and later Tells without admitting them", async () => {
-  const fake = controlledClaude();
-  const attempt = fake.provider.start(freshInput("launch"));
-  const turn = await attempt.result;
-  const yielded = turn.tell!({ id: "one", text: "steer" });
-  assert.equal((await (await fake.input).first).done, false);
-  const queued = turn.tell!({ id: "two", text: "queued" });
-  fake.output({
-    type: "result", subtype: "error_during_execution", session_id: CLAUDE_SESSION, errors: ["native failure"],
-  } as SDKMessage);
-  assert.deepEqual(await turn.completion, { kind: "failed", diagnostic: "native failure" });
-  const later = turn.tell!({ id: "three", text: "later" });
-  for (const tell of [yielded, queued, later]) assert.deepEqual(await tell, { kind: "turn-ended" });
-  await attempt.closed;
+test("Claude Tell admission requires a post-yield pull, and native failure fences pending Tells", async () => {
+  const ended = { kind: "turn-ended" };
+  for (const success of [true, false]) {
+    const fake = controlledClaude();
+    const attempt = fake.start();
+    const turn = await attempt.result;
+    const input = await fake.input;
+    const submitted = turn.tell!({ id: "one", text: "steer" });
+    const settled = settlementProbe(submitted, ({ kind }) => kind);
+    assert.equal((await input.first).value?.message.content, "steer");
+    await tick();
+    assert.equal(settled(), null);
+    if (success) {
+      fake.output(claudeDone);
+      const next = input.pull();
+      assert.equal((await submitted).kind, "accepted");
+      assert.deepEqual(await turn.completion, { kind: "answered", answer: "done" });
+      assert.equal((await next).done, true);
+    } else {
+      const queued = turn.tell!({ id: "two", text: "queued" });
+      fake.output({ type: "result", subtype: "error_during_execution", session_id: CLAUDE_SESSION, errors: ["native failure"] } as SDKMessage);
+      assert.deepEqual(await turn.completion, { kind: "failed", diagnostic: "native failure" });
+      assert.deepEqual(await Promise.all([submitted, queued, turn.tell!({ id: "three", text: "later" })]), [ended, ended, ended]);
+    }
+    await attempt.closed;
+  }
 });
 
 test("Claude settles the native result before Query retirement can fail", { timeout: 5_000 }, async (t) => {
   const tail = promiseBarrier<void>();
+  const closing = promiseBarrier<void>();
   const failure = new Error("native Query tail failed");
-  let closing = false;
   t.after(() => tail.resolve());
-  const provider = createClaudeProvider(async () => ({
-    query({ prompt }) {
-      const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
-      const query = (async function* () {
-        await input.next();
-        void input.next().catch(() => undefined);
-        yield claudeInit;
-        yield {
-          type: "assistant", uuid: "assistant-final", session_id: CLAUDE_SESSION, parent_tool_use_id: null,
-          message: { content: [{ type: "text", text: "answer" }] },
-        } as unknown as SDKMessage;
-        yield claudeDone;
-        await tail.promise;
-        throw failure;
-      })() as unknown as Query;
-      query.close = () => { closing = true; };
-      return query;
-    },
-  }));
-  const attempt = provider.start(freshInput("launch"));
+  const fake = controlledClaude(async () => {
+    closing.resolve();
+    await tail.promise;
+    throw failure;
+  });
+  const attempt = fake.start();
+  const closed = settlementProbe(attempt.closed, () => "retired");
+  const retired = assert.rejects(attempt.closed, sameError(failure));
   const turn = await attempt.result;
-  const retired = assert.rejects(attempt.closed, (error) => error === failure);
-  let closed = false;
-  void retired.then(() => { closed = true; });
+  fake.output({
+    type: "assistant", uuid: "assistant-final", session_id: CLAUDE_SESSION, parent_tool_use_id: null,
+    message: { content: [{ type: "text", text: "answer" }] },
+  } as unknown as SDKMessage, claudeDone);
   assert.deepEqual(await turn.completion, { kind: "answered", answer: "done", historyId: "assistant-final" });
-  assert.equal(closing, true);
-  assert.equal(closed, false);
+  await closing.promise;
+  assert.equal(closed(), null);
   tail.resolve();
   await retired;
 });
@@ -1109,7 +927,9 @@ lines.on("line", (line) => {
     cwd, executable, terminalEof, forkRequested,
     release: () => writeFileSync(release, ""),
     environment: () => JSON.parse(readFileSync(environment, "utf8")) as NodeJS.ProcessEnv,
-    requests: () => readWireLog(log),
+    params(method: string) {
+      return readWireLog(log).filter((entry) => entry.method === method).map((entry) => entry.params);
+    },
   };
 }
 
@@ -1128,20 +948,15 @@ test("Codex start, fork and resume keep exact native coordinates and separate ex
     cwd: fake.cwd, signal: t.signal, execution, runtimeInstructions: runtime, options,
   }));
   t.after(() => attempt.forceDispose());
-  const turn = await attempt.result;
-  const events: AgentEvent[] = [];
-  for await (const event of turn.events) {
-    events.push(event);
+  const { events, outcome: answered } = await completedAttempt(attempt, (event) => {
     if (event.type === "model" && event.model === "loaded") fake.release();
-  }
-  const answered = await turn.completion;
+  });
   assert.deepEqual(answered, { kind: "answered", answer: "codex answer", historyId: "turn-1" });
   const session = events.find((event) => event.type === "session")?.coordinate;
   assert.deepEqual(session, { sessionId: "thread-fresh" });
   assert.deepEqual(events.filter((event) => event.type === "model" || event.type === "assistant"), [
     { type: "model", model: "loaded" }, { type: "model", model: "replacement" }, { type: "assistant", text: "codex answer" },
   ]);
-  await attempt.closed;
   const env = fake.environment();
   assert.equal(env.KEIYAKU_ACTOR_ID, execution.akumaId);
   assert.equal(env.KEIYAKU_ACTOR_WORLD, execution.world);
@@ -1158,51 +973,45 @@ test("Codex start, fork and resume keep exact native coordinates and separate ex
   });
   assert.deepEqual(await (await resumed.result).completion, answered);
   await resumed.closed;
-  const requests = fake.requests();
-  const native = (method: string) => requests.find((entry) => entry.method === method)?.params;
   const thread = {
     cwd: fake.cwd, model: "requested", developerInstructions: "Be precise.",
     config: { mcp_servers: { square: { env: authored, env_vars: ["EXISTING", "KEIYAKU_ACTOR_ID", "KEIYAKU_ACTOR_WORLD"] } } },
   };
-  assert.deepEqual(native("thread/start"), thread);
-  assert.deepEqual(native("thread/fork"), { threadId: "thread-fresh", lastTurnId: "turn-1" });
-  assert.deepEqual(native("thread/resume"), { ...thread, threadId: "thread-child" });
-  const contextOf = (value: string) => ({ keiyaku_execution: { kind: "application", value } });
-  assert.deepEqual(native("turn/start"), {
-    threadId: "thread-fresh", input: [{ type: "text", text: "reroute" }],
-    model: "requested", effort: "high", approvalPolicy: "never", additionalContext: contextOf(runtime),
-  });
-  assert.deepEqual(requests.at(-1)?.params, {
-    threadId: "thread-child", input: [{ type: "text", text: "continue" }],
-    model: "requested", effort: "high", approvalPolicy: "never", additionalContext: contextOf(bare),
-  });
+  assert.deepEqual(fake.params("thread/start"), [thread]);
+  assert.deepEqual(fake.params("thread/fork"), [{ threadId: "thread-fresh", lastTurnId: "turn-1" }]);
+  assert.deepEqual(fake.params("thread/resume"), [{ ...thread, threadId: "thread-child" }]);
+  assert.deepEqual(fake.params("turn/start"), [
+    ["thread-fresh", "reroute", runtime], ["thread-child", "continue", bare],
+  ].map(([threadId, text, value]) => ({
+    threadId, input: [{ type: "text", text }], model: "requested", effort: "high", approvalPolicy: "never",
+    additionalContext: { keiyaku_execution: { kind: "application", value } },
+  })));
 });
 
 test("Codex correlates steers to the admitted Turn and fences them at cancellation or native terminal", async (t) => {
   const fake = fakeCodex(t);
   const provider = createCodexAppServerProvider(fake.executable);
-  for (const control of ["interrupt", "terminal", "exit"] as const) {
+  for (const [text, outcome] of [
+    ["interrupt", { kind: "failed", diagnostic: "codex app-server interrupted" }],
+    ["no acknowledgement", { kind: "answered", answer: "", historyId: "turn-1" }],
+    ["exit before reply", { kind: "failed", diagnostic: "codex app-server exited before completion (42)" }],
+  ] as const) {
     const attempt = provider.start(freshInput("steer", { cwd: fake.cwd }));
     t.after(() => attempt.forceDispose());
     const turn = await attempt.result;
     const pid = Number(fake.environment().fixturePid);
-    assert.deepEqual(await turn.tell!({ id: "one", text: "steer" }), { kind: "accepted", fence: "turn-1:one" });
-    await assert.rejects(turn.tell!({ id: "rejected", text: "refused" }), /native steer refused/u);
-    if (control === "interrupt") {
+    if (text === "interrupt") {
+      assert.deepEqual(await turn.tell!({ id: "one", text: "steer" }), { kind: "accepted", fence: "turn-1:one" });
+      await assert.rejects(turn.tell!({ id: "rejected", text: "refused" }), /native steer refused/u);
       await attempt.abort();
-      assert.deepEqual(await turn.completion, { kind: "failed", diagnostic: "codex app-server interrupted" });
-    } else if (control === "terminal") {
-      assert.deepEqual(await turn.tell!({ id: "two", text: "no acknowledgement" }), { kind: "turn-ended" });
-      assert.deepEqual(await turn.completion, { kind: "answered", answer: "", historyId: "turn-1" });
     } else {
-      assert.deepEqual(await turn.tell!({ id: "two", text: "exit before reply" }), { kind: "turn-ended" });
-      assert.deepEqual(await turn.completion, { kind: "failed", diagnostic: "codex app-server exited before completion (42)" });
+      assert.deepEqual(await turn.tell!({ id: "two", text }), { kind: "turn-ended" });
     }
+    assert.deepEqual(await turn.completion, outcome);
     await attempt.closed;
     assert.equal(processExists(pid), false);
   }
-  const requests = fake.requests();
-  assert.deepEqual(requests.find((entry) => entry.method === "turn/steer")?.params, {
+  assert.deepEqual(fake.params("turn/steer")[0], {
     threadId: "thread-fresh", expectedTurnId: "turn-1", clientUserMessageId: "one", input: [{ type: "text", text: "steer" }],
   });
 });

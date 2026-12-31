@@ -74,12 +74,9 @@ test("a Zig version below 0.14.1 is a hard failure on Windows", () => {
   assert.doesNotMatch(result.stderr, /mock Zig compiler invoked/);
 });
 
-for (const version of ["0.14.1"]) {
-  test(`Zig ${version} reaches the Windows launcher compiler`, () => {
-    const result = runLauncher(executableReporting(version));
-
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /mock Zig compiler invoked/);
-    assert.doesNotMatch(result.stderr, /require at least/);
-  });
-}
+test("Zig 0.14.1 reaches the Windows launcher compiler", () => {
+  const result = runLauncher(executableReporting("0.14.1"));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /mock Zig compiler invoked/);
+  assert.doesNotMatch(result.stderr, /require at least/);
+});

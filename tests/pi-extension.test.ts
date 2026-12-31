@@ -105,33 +105,30 @@ test("Pi starts extensions and discovers resources before fresh and resumed inpu
     execution: { world: actor.world, akumaId: actor.akuId },
     signal: t.signal,
   };
-  const fresh = provider.start({ ...input, session: { kind: "fresh" } });
-  try {
-    await Promise.race([ready.promise, fresh.result.then(() => assert.fail("started without extension binding"))]);
-    assert.deepEqual(calls, ["start"]);
-    assert.deepEqual(requestActor(), actor);
-    release.resolve();
-    await (await fresh.result).completion;
-    await fresh.closed;
-    assert.throws(() => context!.cwd, /stale/u);
-    assert.equal(requestActor(), undefined);
-    assert.deepEqual(calls, ["start", "resources", "input", "shutdown"]);
-    assert.ok(activeTools.includes("codemode"));
-    assert.ok(availableTools.includes("keiyaku_spawn"));
-  } finally {
-    release.resolve();
-    await fresh.forceDispose();
-  }
-
-  assert.ok(sessionFile);
-  calls.length = 0;
-  const resumed = provider.resume!({ ...input, session: { kind: "resume", coordinate: { sessionFile } } });
-  try {
-    await (await resumed.result).completion;
-    await resumed.closed;
-    assert.deepEqual(calls, ["start", "resources", "input", "shutdown"]);
-  } finally {
-    await resumed.forceDispose();
+  for (const resume of [false, true]) {
+    calls.length = 0;
+    if (resume) assert.ok(sessionFile);
+    const attempt = resume
+      ? provider.resume!({ ...input, session: { kind: "resume", coordinate: { sessionFile: sessionFile! } } })
+      : provider.start({ ...input, session: { kind: "fresh" } });
+    try {
+      if (!resume) {
+        await Promise.race([ready.promise, attempt.result.then(() => assert.fail("started without extension binding"))]);
+        assert.deepEqual(calls, ["start"]);
+        assert.deepEqual(requestActor(), actor);
+        release.resolve();
+      }
+      await (await attempt.result).completion;
+      await attempt.closed;
+      assert.throws(() => context!.cwd, /stale/u);
+      assert.equal(requestActor(), undefined);
+      assert.deepEqual(calls, ["start", "resources", "input", "shutdown"]);
+      assert.ok(activeTools.includes("codemode"));
+      assert.ok(availableTools.includes("keiyaku_spawn"));
+    } finally {
+      release.resolve();
+      await attempt.forceDispose();
+    }
   }
 });
 

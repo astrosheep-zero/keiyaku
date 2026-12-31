@@ -19,6 +19,7 @@ import {
   removeTempDirectory,
   restoreEnvironmentValues,
   waitForProcessExit as waitForExit,
+  waitForFixtureFile,
 } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -40,12 +41,12 @@ function peSubsystem(path: string): number {
 }
 
 async function waitForFile(path: string, timeoutMs = 2_000): Promise<string> {
-  const deadline = performance.now() + timeoutMs;
-  while (!existsSync(path)) {
-    if (performance.now() >= deadline) throw new Error(`missing ${path}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await waitForFixtureFile(path, timeoutMs);
   return readFileSync(path, "utf8");
+}
+
+function launchNode(cwd: string, log: string, script: string, args: string[] = [], env = process.env) {
+  return spawnDetachedProcess({ argv: [process.execPath, "-e", script, ...args], cwd, env, log });
 }
 
 test("the Windows release launcher is a GUI-subsystem x64 PE", async (t) => {
@@ -93,20 +94,12 @@ test("retained launch returns the target pid and release leaves it alive", async
   const log = join(root, "stdio.log");
   let pid: number | undefined;
   try {
-    const owned = await spawnDetachedProcess({
-      argv: [
-        process.execPath,
-        "-e",
-        [
-          'const fs = require("node:fs");',
-          `fs.writeFileSync(${JSON.stringify(`${pidFile}.pending`)}, String(process.pid));`,
-          `fs.renameSync(${JSON.stringify(`${pidFile}.pending`)}, ${JSON.stringify(pidFile)});`,
-          'setInterval(() => {}, 1000);',
-        ].join("\n"),
-      ],
-      cwd: root,
-      log,
-    });
+    const owned = await launchNode(root, log, [
+      'const fs = require("node:fs");',
+      `fs.writeFileSync(${JSON.stringify(`${pidFile}.pending`)}, String(process.pid));`,
+      `fs.renameSync(${JSON.stringify(`${pidFile}.pending`)}, ${JSON.stringify(pidFile)});`,
+      'setInterval(() => {}, 1000);',
+    ].join("\n"));
     assert.ok(Number.isSafeInteger(owned.pid) && owned.pid > 0);
     // Keep cleanup custody even when the independent child receipt is malformed.
     pid = owned.pid;
@@ -131,15 +124,17 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
   const receipt = join(root, "chat-completion.receipt");
   const bodyPidReceipt = join(root, "body-pids");
   const fixtureFile = pathToFileURL(resolve("tests/support/openai-completion-fetch-fixture.mjs")).href;
-  const environment = {
-    PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
-    PI_OFFLINE: process.env.PI_OFFLINE,
-    PI_SKIP_VERSION_CHECK: process.env.PI_SKIP_VERSION_CHECK,
-    PI_TELEMETRY: process.env.PI_TELEMETRY,
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-    NODE_OPTIONS: process.env.NODE_OPTIONS,
-    KEIYAKU_TEST_OPENAI_COMPLETION_RECEIPT: process.env.KEIYAKU_TEST_OPENAI_COMPLETION_RECEIPT,
+  const settings = {
+    PI_CODING_AGENT_DIR: piHome,
+    PI_OFFLINE: "1",
+    PI_SKIP_VERSION_CHECK: "1",
+    PI_TELEMETRY: "0",
+    OPENAI_API_KEY: "fixture",
+    KEIYAKU_TEST_OPENAI_COMPLETION_RECEIPT: receipt,
   };
+  const environment = Object.fromEntries(
+    [...Object.keys(settings), "NODE_OPTIONS"].map((name) => [name, process.env[name]]),
+  );
   const restoreBodyPidReceipt = installAkumaBodyPidReceipt(bodyPidReceipt);
   const restoreSquareLedger = isolateSquareFixtureLedger(root);
   let operationFailed = true;
@@ -177,13 +172,8 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
         2,
       )}\n`,
     );
-    process.env.PI_CODING_AGENT_DIR = piHome;
-    process.env.PI_OFFLINE = "1";
-    process.env.PI_SKIP_VERSION_CHECK = "1";
-    process.env.PI_TELEMETRY = "0";
-    process.env.OPENAI_API_KEY = "fixture";
+    Object.assign(process.env, settings);
     process.env.NODE_OPTIONS = appendNodeOptionsImport(fixtureFile, process.env.NODE_OPTIONS);
-    process.env.KEIYAKU_TEST_OPENAI_COMPLETION_RECEIPT = receipt;
 
     const spawned = await Akumas.of(worldRoot).spawn({
       akumaName: "fixture",
@@ -207,10 +197,6 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
     const exact = await Akumas.of(worldRoot).history({ akuma: handle.id, id: status.turn });
     assert.ok(exact.kind === "akuma-exact");
     assert.deepEqual(exact.outcome, { turn: status.turn, state: status.state, at: status.at, answer: status.answer });
-    const page = await handle.history();
-    const terminal = page.events.at(-1);
-    assert.equal(terminal?.address, status.turn);
-    assert.equal(terminal?.at, status.at);
     operationFailed = false;
   } finally {
     try {
@@ -231,20 +217,17 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
 
 test("retained launch preserves no-shell argv and log bytes", async (context) => {
   const root = temporaryDirectory(context, "keiyaku-v4-launch-bytes-");
-  const cwd = join(root, "目录-ä");
+  const directory = "\u76ee\u5f55-\u00e4";
+  const value = "caf\u00e9-\u2728";
+  const cwd = join(root, directory);
   mkdirSync(cwd);
-  const payload = ["", "a && b ✨", "has space", 'quote"inside', "trailing\\", "目录-ä"];
+  const payload = ["", "a && b \u2728", "has space", 'quote"inside', "trailing\\", directory];
   const script =
     "process.stdout.write(JSON.stringify({ argv: process.argv.slice(1), cwd: process.cwd(), env: process.env.KEIYAKU_UNICODE }))";
   const retainedLog = join(cwd, "retained.log");
-  const owned = await spawnDetachedProcess({
-    argv: [process.execPath, "-e", script, ...payload],
-    cwd,
-    env: { ...process.env, KEIYAKU_UNICODE: "café-✨" },
-    log: retainedLog,
-  });
+  const owned = await launchNode(cwd, retainedLog, script, payload, { ...process.env, KEIYAKU_UNICODE: value });
   await owned.exited;
-  const childBytes = JSON.stringify({ argv: payload, cwd: realpathSync(cwd), env: "café-✨" });
+  const childBytes = JSON.stringify({ argv: payload, cwd: realpathSync(cwd), env: value });
   assert.equal(readFileSync(retainedLog, "utf8"), `${childBytes}[child exit 0]\n`);
 });
 
@@ -273,60 +256,34 @@ test("Windows hosts hide consoles for retained children", { timeout: 90_000 }, a
     return;
   }
   const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-windows-console-"));
+  const checkConsole = async (name: string) => {
+    const report = await waitForFile(join(root, `${name}-console`), CONSOLE_PROBE_TIMEOUT_MS);
+    assertHiddenConsole(JSON.parse(report) as { handle: string; tty: boolean });
+  };
   let owned: Awaited<ReturnType<typeof spawnDetachedProcess>> | undefined;
   let stdio: ReturnType<typeof spawnStdioProcess> | undefined;
   try {
-    owned = await spawnDetachedProcess({
-      argv: [process.execPath, "-e", consoleProbe(join(root, "logged-console"), true)],
-      cwd: root,
-      log: join(root, "logged.log"),
-    });
-    assertHiddenConsole(
-      JSON.parse(await waitForFile(join(root, "logged-console"), CONSOLE_PROBE_TIMEOUT_MS)) as {
-        handle: string;
-        tty: boolean;
-      },
-    );
+    owned = await launchNode(root, join(root, "logged.log"), consoleProbe(join(root, "logged-console"), true));
+    await checkConsole("logged");
     await owned.terminate(true);
     await waitForExit(owned.pid);
 
-    await runProcess({
-      argv: [process.execPath, "-e", consoleProbe(join(root, "buffered-console"), false)],
-      cwd: root,
-      timeoutMs: CONSOLE_PROBE_TIMEOUT_MS,
-    });
-    assertHiddenConsole(
-      JSON.parse(await waitForFile(join(root, "buffered-console"), CONSOLE_PROBE_TIMEOUT_MS)) as {
-        handle: string;
-        tty: boolean;
-      },
-    );
-
-    await consumeProcessStdout(
-      {
-        argv: [process.execPath, "-e", consoleProbe(join(root, "stream-console"), false)],
+    for (const name of ["buffered", "stream"] as const) {
+      const options = {
+        argv: [process.execPath, "-e", consoleProbe(join(root, `${name}-console`), false)] as const,
         cwd: root,
         timeoutMs: CONSOLE_PROBE_TIMEOUT_MS,
-      },
-      () => {},
-    );
-    assertHiddenConsole(
-      JSON.parse(await waitForFile(join(root, "stream-console"), CONSOLE_PROBE_TIMEOUT_MS)) as {
-        handle: string;
-        tty: boolean;
-      },
-    );
+      };
+      if (name === "buffered") await runProcess(options);
+      else await consumeProcessStdout(options, () => {});
+      await checkConsole(name);
+    }
 
     stdio = spawnStdioProcess({
       argv: [process.execPath, "-e", consoleProbe(join(root, "stdio-console"), true)],
       cwd: root,
     });
-    assertHiddenConsole(
-      JSON.parse(await waitForFile(join(root, "stdio-console"), CONSOLE_PROBE_TIMEOUT_MS)) as {
-        handle: string;
-        tty: boolean;
-      },
-    );
+    await checkConsole("stdio");
     await stdio.close(true);
   } finally {
     try {

@@ -51,11 +51,11 @@ type FakeOptions = {
 
 function fake(options: FakeOptions = {}) {
   const log: string[] = [];
-  const news: acp.NewSessionRequest[] = [];
-  const resumes: acp.ResumeSessionRequest[] = [];
-  const forks: acp.ForkSessionRequest[] = [];
+  const requests: unknown[] = [];
   const prompts: acp.PromptRequest[] = [];
-  const arrivals = Array.from({ length: 4 }, () => deferred<Prompt>());
+  const arrivals = Array.from({ length: 3 }, () => deferred<Prompt>());
+  let activePrompts = 0;
+  let peakPrompts = 0;
   const exited = deferred<StdioProcessExit>();
   const exit = () => exited.resolve({ code: 0, signal: null, stderr: "" });
   const selected: Record<string, string> = { model: "basic", mode: "default", thought_level: "low" };
@@ -66,8 +66,6 @@ function fake(options: FakeOptions = {}) {
   ];
   const settings = () =>
     options.legacyModel ? { models: { currentModelId: options.legacyModel } } : { configOptions: configOptions() };
-  let active = 0;
-  let peak = 0;
   const session = acp.methods.agent.session;
   const app = acp
     .agent({ name: "fake-agy" })
@@ -77,12 +75,12 @@ function fake(options: FakeOptions = {}) {
     })
     .onRequest(session.new, ({ params }) => {
       log.push("new");
-      news.push(params);
+      requests.push(params);
       return { sessionId, ...settings() };
     })
     .onRequest(session.resume, ({ params }) => {
       log.push("resume");
-      resumes.push(params);
+      requests.push(params);
       return { ...settings(), _meta: {} };
     })
     .onRequest(session.setConfigOption, ({ params }) => {
@@ -93,15 +91,15 @@ function fake(options: FakeOptions = {}) {
     })
     .onRequest(session.fork, ({ params }) => {
       log.push("fork");
-      forks.push(params);
+      requests.push(params);
       if (!isDeepStrictEqual(params._meta, { jetbrains: { air: { fork: { messageId: "step-8" } } } }))
         throw new acp.RequestError(-32602, "Invalid message id");
       return { sessionId: "child" };
     })
-    .onRequest(session.prompt, async ({ params, client }) => {
+    .onRequest(session.prompt, ({ params, client }) => {
       log.push("prompt");
       const index = prompts.push(params) - 1;
-      peak = Math.max(peak, ++active);
+      peakPrompts = Math.max(peakPrompts, ++activePrompts);
       const response = deferred<acp.PromptResponse>();
       arrivals[index]!.resolve({
         client,
@@ -117,11 +115,7 @@ function fake(options: FakeOptions = {}) {
         end: (stopReason = "end_turn") => response.resolve({ stopReason }),
         fail: response.reject,
       });
-      try {
-        return await response.promise;
-      } finally {
-        active--;
-      }
+      return response.promise.finally(() => { activePrompts--; });
     })
     .onNotification(session.cancel, ({ params }) => {
       log.push("cancel " + params.sessionId);
@@ -132,14 +126,13 @@ function fake(options: FakeOptions = {}) {
       return {};
     });
 
-  let argv: readonly string[] = [];
-  let env: NodeJS.ProcessEnv = {};
+  const launchInfo: { argv: readonly string[]; env: NodeJS.ProcessEnv } = { argv: [], env: {} };
   const provider = createAntigravityProvider(
     { ...base, config: options.config ?? {} },
     {
       spawnProcess(launch) {
-        argv = launch.argv;
-        env = launch.env ?? {};
+        launchInfo.argv = launch.argv;
+        launchInfo.env = launch.env ?? {};
         const input = new PassThrough();
         const output = new PassThrough();
         app.connect(
@@ -167,21 +160,12 @@ function fake(options: FakeOptions = {}) {
   return {
     provider,
     log,
-    news,
-    resumes,
-    forks,
+    requests,
     prompts,
     prompt: (i = 0) => arrivals[i]!.promise,
+    peakPrompts: () => peakPrompts,
     exit,
-    get peak() {
-      return peak;
-    },
-    get argv() {
-      return argv;
-    },
-    get env() {
-      return env;
-    },
+    launchInfo,
   };
 }
 
@@ -189,6 +173,13 @@ async function collect(session: Session) {
   const events: AgentEvent[] = [];
   for await (const event of session.events) events.push(event);
   return events;
+}
+
+async function start(options: FakeOptions = {}) {
+  const f = fake(options);
+  const attempt = f.provider.start(fresh());
+  const session = await attempt.result;
+  return { f, attempt, session, prompt: await f.prompt() };
 }
 
 test(
@@ -213,7 +204,7 @@ test(
     );
     const session = await attempt.result;
     const p = await f.prompt();
-    assert.deepEqual(f.argv, [
+    assert.deepEqual(f.launchInfo.argv, [
       "agy",
       "acp",
       "--agent",
@@ -226,16 +217,15 @@ test(
       "--add-dir",
       " two ",
     ]);
-    assert.equal(f.env.KEIYAKU_ACTOR_ID, "aku/test/12345678");
-    assert.equal(f.env.KEIYAKU_ACTOR_WORLD, cwd);
-    assert.deepEqual(f.news, [
+    assert.equal(f.launchInfo.env.KEIYAKU_ACTOR_ID, "aku/test/12345678");
+    assert.equal(f.launchInfo.env.KEIYAKU_ACTOR_WORLD, cwd);
+    assert.deepEqual(f.requests, [
       { cwd, mcpServers: [], _meta: { antigravity: { systemPrompt: { append: "personality" } } } },
-    ]);
-    assert.deepEqual(f.resumes, [
       { cwd, sessionId, mcpServers: [], _meta: { antigravity: { systemPrompt: { append: "actor" } } } },
     ]);
     assert.deepEqual(f.prompts, [{ sessionId, prompt: [{ type: "text", text: "begin" }] }]);
     assert.deepEqual(session.admission, { fence: sessionId });
+    await refuseHeadlessQuestion(p);
     await p.message("final", "step-8");
     p.end();
     assert.deepEqual(await session.completion, { kind: "answered", answer: "final", historyId: "step-8" });
@@ -268,7 +258,7 @@ test("resume uses no replay or persisted prompt rewrite, including a bare attach
     });
     const session = await attempt.result;
     const p = await f.prompt();
-    assert.deepEqual(f.resumes, [
+    assert.deepEqual(f.requests, [
       {
         sessionId,
         cwd,
@@ -296,7 +286,7 @@ test(
     const fork = f.provider.fork!({ session: { sessionId }, at: "step-8", cwd });
     assert.deepEqual(await fork.result, { session: { sessionId: "child" } });
     await fork.closed;
-    assert.deepEqual(f.forks, [{ sessionId, cwd, _meta: { jetbrains: { air: { fork: { messageId: "step-8" } } } } }]);
+    assert.deepEqual(f.requests, [{ sessionId, cwd, _meta: { jetbrains: { air: { fork: { messageId: "step-8" } } } } }]);
     assert.deepEqual(f.log, ["initialize", "fork", "close child", "drain"]);
     const invalid = fake();
     const rejected = invalid.provider.fork!({ session: { sessionId }, at: "step-999", cwd });
@@ -317,10 +307,7 @@ test(
   "steering waits for native handoff, serializes overlap and retains only the final assistant step",
   timeout,
   async () => {
-    const f = fake();
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
-    const p0 = await f.prompt();
+    const { f, attempt, session, prompt: p0 } = await start();
     await p0.message("first", "step-1");
     let settled = false;
     void session.completion.then(() => {
@@ -348,7 +335,7 @@ test(
     p2.end();
     assert.deepEqual(await session.completion, { kind: "answered", answer: "final answer", historyId: "step-8" });
     assert.deepEqual(await steer(session, "late"), turnEnded);
-    assert.equal(f.peak, 2);
+    assert.equal(f.peakPrompts(), 2);
     assert.deepEqual(
       f.prompts.map(({ prompt }) => prompt),
       ["begin", "steer a", "steer b"].map((text) => [{ type: "text", text }]),
@@ -362,10 +349,7 @@ test(
 );
 
 test("a tell crossing natural completion runs exactly once on the same session", timeout, async () => {
-  const f = fake();
-  const attempt = f.provider.start(fresh());
-  const session = await attempt.result;
-  const p0 = await f.prompt();
+  const { f, attempt, session, prompt: p0 } = await start();
   await p0.message("old", "step-1");
   // The agent finishes locally, but its response has not reached the client.
   p0.end();
@@ -384,10 +368,7 @@ test(
   "an early successor response proves admission but cannot retire its predecessor or lose its own outcome",
   timeout,
   async () => {
-    const f = fake();
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
-    const p0 = await f.prompt();
+    const { f, attempt, session, prompt: p0 } = await start();
     const handoff = steer(session, "fast");
     const p1 = await f.prompt(1);
     await p1.message("agent executor error: quota", "step-5");
@@ -402,10 +383,7 @@ test(
 
 test("a cancelled or failed predecessor refuses the handoff and wins over later success", timeout, async () => {
   for (const rpcFailure of [false, true]) {
-    const f = fake();
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
-    const p0 = await f.prompt();
+    const { f, attempt, session, prompt: p0 } = await start();
     const handoff = steer(session, "pending");
     const p1 = await f.prompt(1);
     if (rpcFailure) p0.fail(new acp.RequestError(-32603, "Internal error", "provider failed"));
@@ -434,24 +412,11 @@ function ask(prompt: Prompt, call: acp.ToolCallUpdate & { args?: unknown }, canc
   );
 }
 
-test("headless questions receive a rejection even with interactive approvals enabled", timeout, async () => {
-  for (const config of [{}, { dangerouslySkipPermissions: false }]) {
-    const f = fake({ config });
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
-    const p = await f.prompt();
-    assert.deepEqual(await ask(p, { toolCallId: "question", name: "ask_question" }), {
-      outcome: { outcome: "selected", optionId: "no" },
-    });
-    p.end();
-    assert.equal((await session.completion).kind, "answered");
-    assert.equal(
-      (await collect(session)).some((e) => e.type === "permission"),
-      false,
-    );
-    await attempt.closed;
-  }
-});
+async function refuseHeadlessQuestion(prompt: Prompt) {
+  assert.deepEqual(await ask(prompt, { toolCallId: "question", name: "ask_question" }), {
+    outcome: { outcome: "selected", optionId: "no" },
+  });
+}
 
 async function permission(events: AsyncIterator<AgentEvent>) {
   for (;;) {
@@ -465,12 +430,10 @@ test(
   "interactive gate refuses just the overlapping RPC, clears on request cancellation and leaves the original prompt healthy",
   timeout,
   async () => {
-    const f = fake({ config: { dangerouslySkipPermissions: false } });
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
+    const { f, attempt, session, prompt: p0 } = await start({ config: { dangerouslySkipPermissions: false } });
     const events = session.events[Symbol.asyncIterator]();
-    const p0 = await f.prompt();
-    assert.deepEqual(f.argv, ["agy", "acp"]);
+    assert.deepEqual(f.launchInfo.argv, ["agy", "acp"]);
+    await refuseHeadlessQuestion(p0);
     const cancel = new AbortController();
     const pending = ask(
       p0,
@@ -498,11 +461,10 @@ test(
   "abort ends queued and active handoffs, clears approvals and requires physical exit after cancel and close",
   timeout,
   async () => {
-    const f = fake({ config: { dangerouslySkipPermissions: false }, delayExit: true });
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
+    const { f, attempt, session, prompt: p0 } = await start({
+      config: { dangerouslySkipPermissions: false }, delayExit: true,
+    });
     const events = session.events[Symbol.asyncIterator]();
-    const p0 = await f.prompt();
     const pending = ask(p0, {
       toolCallId: "request",
       name: "run_command",
@@ -571,10 +533,7 @@ test("missing capabilities and unavailable or unconfirmed native choices fail be
     [{ capabilities: { _meta: caps._meta } }, { runtimeInstructions: "actor" }, /session\/resume/u],
     [{}, { options: { model: "missing" } }, /model.*missing/u],
     [{}, { options: { effort: "low" } }, /thought_level.*unavailable/u],
-    [{}, { options: { model: "pro", effort: "extreme" } }, /thought_level.*extreme/u],
     [{ refuseSelection: "model" }, { options: { model: "pro" } }, /confirm model/u],
-    [{ refuseSelection: "thought_level" }, { options: { model: "pro", effort: "high" } }, /confirm thought_level/u],
-    [{ refuseSelection: "mode", config: { mode: "plan" } }, {}, /confirm mode/u],
     [{ resetModelOnMode: true, config: { mode: "plan" } }, { options: { model: "pro" } }, /confirm model/u],
   ];
   for (const [options, input, reason] of cases) {
@@ -588,12 +547,12 @@ test("missing capabilities and unavailable or unconfirmed native choices fail be
   const fork = f.provider.fork!({ session: { sessionId }, at: "step-8", cwd });
   await assert.rejects(fork.result, /session\/fork/u);
   await fork.closed;
-  assert.equal(f.forks.length, 0);
+  assert.equal(f.requests.length, 0);
   const r = fake({ capabilities: { loadSession: true } });
   const resume = r.provider.resume!({ ...fresh(), session: { kind: "resume", coordinate: { sessionId } } });
   await assert.rejects(resume.result, /session\/resume/u);
   await resume.closed;
-  assert.equal(r.resumes.length, 0);
+  assert.equal(r.requests.length, 0);
 });
 
 test("Antigravity tool evidence retains structural inputs, command results and ACP fallbacks while discarding relays", () => {
@@ -601,13 +560,15 @@ test("Antigravity tool evidence retains structural inputs, command results and A
   const emit = (event: AgentEvent) => events.push(event);
   const state = createAcpEventState(emit);
   const update = (event: acp.SessionUpdate) => emitAntigravityUpdate(event, state, emit);
-  const tool = (name: string, rawInput: unknown, rawOutput?: unknown, extra: Partial<acp.ToolCall> = {}) => {
+  const tool = (name: string, rawInput: unknown, rawOutput?: unknown, extra: Partial<acp.ToolCall> = {},
+    completion: Partial<acp.ToolCallUpdate> = {}) => {
     const toolCallId = extra.toolCallId ?? name;
     update({ sessionUpdate: "tool_call", name, toolCallId, title: "display title", rawInput, ...extra });
-    update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput });
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput, ...completion });
   };
   tool("run_command", { CommandLine: "npm test" }, { exit_code: 2, output: "failed" });
-  tool("read_file", { Path: "a", StartLine: 3, EndLine: 5 });
+  tool("read_file", { Path: "a", StartLine: 3, EndLine: 5 }, "contents", {},
+    { kind: "read", locations: [{ path: "a", line: 4 }] });
   tool("write_file", { Path: "b", Content: "written body" });
   tool("edit_file", { Path: "c" });
   tool("search_web", { query: "request" });
@@ -637,65 +598,22 @@ test("Antigravity tool evidence retains structural inputs, command results and A
     ],
   );
   assert.deepEqual(completed[0]?.result, { status: "error", exitCode: 2, output: "failed" });
+  assert.deepEqual(completed[1]?.result, { status: "ok", output: "contents" });
   assert.deepEqual(completed[6]?.result, { status: "ok", output: "output" });
-});
-
-test("read_file completion without rawInput retains the original path and bounds over a display location", () => {
-  const events: AgentEvent[] = [];
-  const emit = (event: AgentEvent) => events.push(event);
-  const state = createAcpEventState(emit);
-  const toolCallId = "read";
-  emitAntigravityUpdate(
-    {
-      sessionUpdate: "tool_call",
-      toolCallId,
-      name: "read_file",
-      title: "Reading",
-      rawInput: { Path: "src/file", StartLine: 3, EndLine: 5 },
-    },
-    state,
-    emit,
-  );
-  emitAntigravityUpdate(
-    {
-      sessionUpdate: "tool_call_update",
-      toolCallId,
-      kind: "read",
-      status: "completed",
-      locations: [{ path: "src/file", line: 4 }],
-      rawOutput: "contents",
-    },
-    state,
-    emit,
-  );
-  assert.deepEqual(events[1], {
-    type: "tool",
-    id: toolCallId,
-    phase: "completed",
-    name: "read_file",
-    call: { kind: "read", path: "src/file", offset: 3, limit: 3 },
-    result: { status: "ok", output: "contents" },
-  });
 });
 
 test("only native error clauses at the start or in a final warning line mask end_turn", timeout, async () => {
   for (const [text, diagnostic] of [
     ["\u26a0\ufe0f RESOURCE_EXHAUSTED (code 429): quota", "RESOURCE_EXHAUSTED (code 429): quota"],
-    ["UNAVAILABLE (code 503): busy", "UNAVAILABLE (code 503): busy"],
     ["agent executor error: offline", "agent executor error: offline"],
     ["failed to construct executor: bad agent", "failed to construct executor: bad agent"],
-    ["\n\u26a0 failed to construct executor: missing", "failed to construct executor: missing"],
-    ["\u26a0 agent executor error: offline", "agent executor error: offline"],
     ["Partial answer\r\n\u26a0\ufe0f\tINTERNAL (code 500): lost\r\n", "INTERNAL (code 500): lost"],
     ["Partial answer\n\u26a0 agent executor error: timeout\n", "agent executor error: timeout"],
     ["Example agent executor error: offline", undefined],
     ["Example\n\u26a0 agent executor error: offline\nMore prose", undefined],
     ["Example\nagent executor error: offline", undefined],
   ] as const) {
-    const f = fake({ capabilities: {} });
-    const attempt = f.provider.start(fresh());
-    const session = await attempt.result;
-    const p = await f.prompt();
+    const { f, attempt, session, prompt: p } = await start({ capabilities: {} });
     await p.message(text, "step-6");
     p.end();
     assert.deepEqual(

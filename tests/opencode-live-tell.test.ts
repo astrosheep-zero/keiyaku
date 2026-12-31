@@ -27,8 +27,7 @@ test("OpenCode v2 HTML and foreign JSON cannot satisfy native readiness", async 
   await attempt.result;
   assert.deepEqual(requests, ["/api/info", "/api/info", "/api/info", "/api/event"]);
   await attempt.forceDispose();
-  await attempt.closed;
-  await native.retired();
+  await native.close(attempt);
 });
 
 test("OpenCode v2 submits distinct native message identities and correlates enqueue, delivery, assistant and terminal", async (t) => {
@@ -44,9 +43,7 @@ test("OpenCode v2 submits distinct native message identities and correlates enqu
     path: "/api/session",
     body: { location: { directory: "/tmp" }, model: { providerID: "vendor", id: "model", variant: "high" } },
   });
-  native.admitted(first);
-  native.delivered(first);
-  native.step("msg_opening");
+  native.started(first, "msg_opening");
   const tell = drive.tell!({ id: "tell", text: "steer" });
   await until(() => native.prompts.length === 2);
   const next = native.prompts[1]!.body.id;
@@ -75,8 +72,7 @@ test("OpenCode v2 submits distinct native message identities and correlates enqu
   native.complete("OK");
   const result = await drive.completion;
   assert.deepEqual(result, { kind: "answered", answer: "OK", historyId: "msg_terminal" });
-  await attempt.closed;
-  await native.retired();
+  await native.close(attempt);
   assert.ok(result.kind === "answered" && result.historyId);
   assert.deepEqual(
     await provider.fork!({ session: { sessionId: native.id }, at: result.historyId, cwd: "/tmp" }).result,
@@ -91,35 +87,32 @@ test("OpenCode v2 submits distinct native message identities and correlates enqu
   await native.retired();
 });
 
-test("OpenCode v2 refuses to attribute another writer's consumed input", async (t) => {
-  const native = opencodeFixture(t);
-  const drive = await createOpencodeProvider(undefined, native.open).start(native.input).result;
-  native.admitted(native.prompts[0]!.body.id);
-  native.delivered("msg_human");
-  native.step();
-  native.complete("human answer");
-  assert.match(((await drive.completion) as { diagnostic: string }).diagnostic, /another writer/u);
-});
-
-test("OpenCode v2 cannot complete from unrelated idle or an assistant before the latest Tell", async (t) => {
-  const native = opencodeFixture(t);
-  const drive = await createOpencodeProvider(undefined, native.open).start(native.input).result;
-  native.push("session.execution.succeeded");
-  const first = native.prompts[0]!.body.id;
-  native.admitted(first);
-  native.delivered(first);
-  native.step("msg_old");
-  const tell = drive.tell!({ id: "tell", text: "new" });
-  await until(() => native.prompts.length === 2);
-  const next = native.prompts[1]!.body.id;
-  native.admitted(next);
-  await tell;
-  native.delivered(next);
-  native.complete("old", "msg_old");
-  assert.deepEqual(await drive.completion, {
-    kind: "failed",
-    diagnostic: "OpenCode completed without an assistant for the admitted input",
-  });
+test("OpenCode v2 rejects misleading native input, idle, and stale assistant evidence", async (t) => {
+  for (const foreign of [true, false]) {
+    const native = opencodeFixture(t);
+    const attempt = createOpencodeProvider(undefined, native.open).start(native.input);
+    const drive = await attempt.result;
+    native.push("session.execution.succeeded"); // unrelated idle before admission
+    native.admitted(native.prompts[0]!.body.id);
+    native.delivered(foreign ? "msg_human" : native.prompts[0]!.body.id);
+    native.step("msg_old");
+    if (!foreign) {
+      const tell = drive.tell!({ id: "tell", text: "new" });
+      await until(() => native.prompts.length === 2);
+      const next = native.prompts[1]!.body.id;
+      native.admitted(next);
+      await tell;
+      native.delivered(next);
+    }
+    native.complete(foreign ? "human answer" : "old", "msg_old");
+    assert.deepEqual(await drive.completion, {
+      kind: "failed",
+      diagnostic: foreign
+        ? "OpenCode consumed another writer's input; exact answer attribution unavailable"
+        : "OpenCode completed without an assistant for the admitted input",
+    });
+    await native.close(attempt);
+  }
 });
 
 test("OpenCode v2 feed loss fails the Turn without reconnecting or replaying the prompt", async (t) => {
@@ -131,8 +124,7 @@ test("OpenCode v2 feed loss fails the Turn without reconnecting or replaying the
     kind: "failed",
     diagnostic: "OpenCode event stream ended before Turn completion",
   });
-  await attempt.closed;
-  await native.retired();
+  await native.close(attempt);
   assert.equal(native.subscriptions, 1);
   assert.equal(native.prompts.length, 1);
 });
@@ -206,8 +198,7 @@ test("OpenCode v2 resume selects the model before its first prompt, never freshe
   native.admitted(native.prompts[0]!.body.id);
   native.push("session.execution.failed", { error: { message: "model unavailable" } });
   assert.deepEqual(await drive.completion, { kind: "failed", diagnostic: "model unavailable" });
-  await attempt.closed;
-  await native.retired();
+  await native.close(attempt);
 });
 
 test("OpenCode v2 refuses an observed busy or mismatched session before native submission", async (t) => {
@@ -218,14 +209,12 @@ test("OpenCode v2 refuses an observed busy or mismatched session before native s
   native.controls.busy = true;
   const busy = resume();
   await assert.rejects(busy.result, /already busy/u);
-  await busy.closed;
-  await native.retired();
+  await native.close(busy);
   native.controls.busy = false;
   native.controls.resumeID = "ses_other";
   const wrong = resume();
   await assert.rejects(wrong.result, /different native session/u);
-  await wrong.closed;
-  await native.retired();
+  await native.close(wrong);
   assert.equal(native.prompts.length, 0);
 });
 

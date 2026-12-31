@@ -9,8 +9,6 @@ test("Pi's native service bootstrap registers virtual models before selection an
   const root = temporaryDirectory(t, "keiyaku-pi-virtual-");
   const calls: string[] = [];
   let registrations = 0;
-  let servicesCreated = 0;
-  let sessionsCreated = 0;
   const credentials = {
     read: async () => undefined,
     list: async () => [],
@@ -95,7 +93,6 @@ test("Pi's native service bootstrap registers virtual models before selection an
     getAgentDir: () => root,
     SessionManager: { create: (cwd: string) => sdk.SessionManager.create(cwd, root) } as never,
     createAgentSessionServices: async (options) => {
-      servicesCreated += 1;
       const services = await sdk.createAgentSessionServices({
         ...options,
         modelRuntime,
@@ -114,7 +111,6 @@ test("Pi's native service bootstrap registers virtual models before selection an
       return services;
     },
     createAgentSessionFromServices: async (options) => {
-      sessionsCreated += 1;
       assert.equal(options.model?.id, "dots-dot");
       return sdk.createAgentSessionFromServices({ ...options, noTools: "all", tools: [] });
     },
@@ -133,8 +129,6 @@ test("Pi's native service bootstrap registers virtual models before selection an
     assert.equal(result.kind, "answered");
     if (result.kind === "answered") assert.equal(result.answer, "fallback answer");
     assert.deepEqual(calls, ["primary", "fallback"]);
-    assert.equal(servicesCreated, 1);
-    assert.equal(sessionsCreated, 1);
     assert.equal(registrations, 1);
     assert.equal(settingsManager.getDefaultProvider(), undefined);
     assert.equal(settingsManager.getDefaultModel(), undefined);

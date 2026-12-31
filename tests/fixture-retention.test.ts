@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { cleanupSpawnCapableFixture, removeTempDirectory, temporaryDirectory } from "./support/process.js";
+import { cleanupSpawnCapableFixture, installAkumaBodyPidReceipt, processExists, removeTempDirectory, temporaryDirectory, waitForFixtureFile } from "./support/process.js";
 
 const observation = process.env.KEIYAKU_FIXTURE_RETENTION_OBSERVATION;
 const evidence = "retained fixture evidence\n";
@@ -44,6 +44,45 @@ if (observation !== undefined) {
     }
   });
 } else {
+  test("spawn-capable fixture cleanup waits for a live writer before deleting its directory", async (t) => {
+    const root = temporaryDirectory(t, "keiyaku-v4-live-body-cleanup-");
+    const body = join(root, "akuma-body.mjs");
+    const receipt = join(root, "body-pids");
+    const restoreReceipt = installAkumaBodyPidReceipt(receipt);
+    writeFileSync(body, `
+      import { writeFileSync } from "node:fs";
+      process.stdin.once("data", () => { writeFileSync(${JSON.stringify(join(root, "late-write"))}, "done"); process.stdin.pause(); });
+      process.stdin.resume();
+    `);
+    const child = spawn(process.execPath, [body], { env: process.env, stdio: ["pipe", "ignore", "pipe"] });
+    const exited = new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    let cleanup: ReturnType<typeof cleanupSpawnCapableFixture> | undefined;
+    try {
+      await waitForFixtureFile(receipt);
+      cleanup = cleanupSpawnCapableFixture({
+        fixturePath: root, pidReceiptPath: receipt, timeoutMs: 2_000, operationFailed: false,
+      });
+      const premature = await Promise.race([
+        cleanup.then(() => true),
+        new Promise<false>((resolve) => setImmediate(() => resolve(false))),
+      ]);
+      assert.equal(premature, false);
+      assert.equal(existsSync(root), true);
+      child.stdin?.end("release\n");
+      assert.equal(await exited, 0, "the child must finish its late write before directory removal");
+      assert.deepEqual(await cleanup, { kind: "removed" });
+      assert.equal(existsSync(root), false);
+    } finally {
+      restoreReceipt();
+      if (child.pid !== undefined && processExists(child.pid)) child.kill("SIGKILL");
+      await exited;
+      await cleanup?.catch(() => undefined);
+    }
+  });
+
   for (const mixed of [false, true]) {
     test(mixed ? "undeclared retention fails by name" : "declared retention survives successful teardown", async (t) => {
       const control = temporaryDirectory(t, "retention-observation-");

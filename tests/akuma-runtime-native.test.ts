@@ -48,10 +48,10 @@ async function finish(attempt: ProviderAttempt<Session>): Promise<void> {
   await attempt.closed;
 }
 
-test("Claude native system options replace runtime identity across start, fork resume, and bare resume", async () => {
-  for (const mode of ["append", "replace"] as const) {
+test("Claude native system options supersede runtime identity across start, fork resume, and bare resume", async () => {
+  for (const mode of ["append", "replace", "runtime-only"] as const) {
     const fake = claudeFixture();
-    const personality = Object.freeze({ systemPrompt: "Keep the personality.", systemPromptMode: mode });
+    const personality = Object.freeze(mode === "runtime-only" ? {} : { systemPrompt: "Keep the personality.", systemPromptMode: mode });
     const input: DriveInput & { session: { kind: "fresh" } } = {
       launchTells: [{ id: "launch", text: "work" }], cwd: "/tmp", options: personality,
       signal: new AbortController().signal,
@@ -65,34 +65,15 @@ test("Claude native system options replace runtime identity across start, fork r
     await finish(fake.provider.resume!({ ...resumed, runtimeInstructions: CHILD }));
     await finish(fake.provider.resume!({ ...resumed, runtimeInstructions: CLEAR }));
 
-    const expected = (runtime?: string) => {
-      const text = [personality.systemPrompt, ...(runtime === undefined ? [] : [runtime])].join("\n\n");
+    const expected = (runtime: string) => {
+      const text = mode === "runtime-only" ? runtime : `Keep the personality.\n\n${runtime}`;
       return mode === "replace" ? text : { type: "preset", preset: "claude_code", append: text };
     };
     assert.deepEqual(fake.options.map((options) => options.systemPrompt), [expected(SOURCE), expected(CHILD), expected(CLEAR)]);
     assert.equal(fake.options[1]!.resume, "child-session");
     assert.deepEqual(fake.prompts.map((prompt) => prompt.message.content), ["work", "work", "work"]);
-    assert.deepEqual(personality, { systemPrompt: "Keep the personality.", systemPromptMode: mode });
+    assert.deepEqual(personality, mode === "runtime-only" ? {} : { systemPrompt: "Keep the personality.", systemPromptMode: mode });
   }
-});
-
-test("Claude runtime-only bare fork supersedes inherited context without replacing the native preset", async () => {
-  const fake = claudeFixture();
-  const input: DriveInput & { session: { kind: "fresh" } } = {
-    launchTells: [{ id: "launch", text: "work" }], cwd: "/tmp", options: {},
-    signal: new AbortController().signal,
-    session: { kind: "fresh" }, runtimeInstructions: SOURCE,
-  };
-  await finish(fake.provider.start(input));
-  await finish(fake.provider.resume!({
-    ...input,
-    runtimeInstructions: CLEAR,
-    session: { kind: "resume", coordinate: { sessionId: "child-session" } },
-  }));
-  assert.deepEqual(fake.options.map((options) => options.systemPrompt), [
-    { type: "preset", preset: "claude_code", append: SOURCE },
-    { type: "preset", preset: "claude_code", append: CLEAR },
-  ]);
 });
 
 test("OpenCode runtime entry supersedes identity and bare removes only that entry on native resume", async (t) => {
@@ -102,31 +83,19 @@ test("OpenCode runtime entry supersedes identity and bare removes only that entr
   const drive = async (attempt: ReturnType<typeof provider.start>) => {
     await attempt.result;
     const nativeID = native.prompts.at(-1)!.body.id;
-    native.admitted(nativeID);
-    native.delivered(nativeID);
-    native.step();
+    native.started(nativeID);
     native.complete();
     await finish(attempt);
     await native.retired();
   };
-  await drive(
-    provider.start({ ...native.input, options: personality, runtimeInstructions: "<keiyaku>source</keiyaku>" }),
-  );
-  await drive(
-    provider.resume!({
-      ...native.input,
-      options: personality,
-      runtimeInstructions: "<keiyaku>child</keiyaku>",
+  await drive(provider.start({ ...native.input, options: personality, runtimeInstructions: "<keiyaku>source</keiyaku>" }));
+  for (const runtimeInstructions of ["<keiyaku>child</keiyaku>", undefined]) {
+    await drive(provider.resume!({
+      ...native.input, options: personality,
+      ...(runtimeInstructions === undefined ? {} : { runtimeInstructions }),
       session: { kind: "resume", coordinate: { sessionId: native.id } },
-    }),
-  );
-  await drive(
-    provider.resume!({
-      ...native.input,
-      options: personality,
-      session: { kind: "resume", coordinate: { sessionId: native.id } },
-    }),
-  );
+    }));
+  }
   const system = {
     method: "PUT",
     path: `${native.instructionsPath}/keiyaku.system`,
