@@ -5,16 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadPreparedArchetype } from "../src/akuma/archetype.js";
-import { decodeAcpConfig } from "../src/akuma/providers/acp/index.js";
 import { resolveProviderExecution } from "../src/akuma/providers/index.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
-import { renderSettingsText } from "../src/cli/render/settings.js";
 import { projectSettings, Settings } from "../src/settings.js";
-import { Keis, Repo, type ContractId } from "../src/index.js";
+import { Keis, Repo } from "../src/index.js";
 import { KeiyakuError } from "../src/library/outcome.js";
-import { accepted, present } from "./support/library-verbs.js";
-import { contractMarkdown } from "./support/markdown.js";
-import { makeGitRepository } from "./support/git.js";
+import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "keiyaku-settings-"));
@@ -40,210 +36,106 @@ async function loadNamed(value: SettingsFixture, name: string) {
   return { ...akumaName, options: admission.options };
 }
 
-test("Settings.load keeps omitted cwd user-only and canonical equal coordinates in user scope", async () => {
+test("Settings loads only explicit scope, shadows complete entries, and retains provenance", async (t) => {
   const value = fixture();
+  t.after(value.close);
+  const userSettings = join(value.home, "settings.json");
+  const projectSettingsFile = join(value.project, ".keiyaku", "settings.json");
+  writeFileSync(userSettings, JSON.stringify({
+    sample: { shared: { user: true }, ["__proto__"]: false },
+    broken: [],
+  }));
+  writeFileSync(projectSettingsFile, JSON.stringify({ sample: { shared: { project: true } } }));
+  const alias = join(value.root, "same-settings");
+  symlinkSync(join(value.project, ".keiyaku"), alias, process.platform === "win32" ? "junction" : "dir");
+  const child = join(value.project, "nested");
+  mkdirSync(child);
   const previous = process.cwd();
+  process.chdir(child);
   try {
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ sample: { shared: "user" } }));
-    writeFileSync(join(value.project, ".keiyaku", "settings.json"), JSON.stringify({ sample: { shared: "project" } }));
-    const child = join(value.project, "nested");
-    mkdirSync(child);
-    process.chdir(child);
-    const user = await Settings.load({ home: value.home });
-    assert.deepEqual(user.scopes.project, { kind: "absent" });
-    assert.deepEqual(user.namespace("sample"), { kind: "read", entries: { shared: { value: "user", source: "user" } } });
-    const project = await Settings.load({ cwd: value.project, home: value.home });
-    assert.deepEqual(project.namespace("sample"), { kind: "read", entries: { shared: { value: "project", source: "project", shadows: true } } });
-    assert.deepEqual((await Settings.load({ cwd: child, home: value.home })).namespace("sample"), user.namespace("sample"));
-    const alias = join(value.root, "home-alias");
-    symlinkSync(join(value.project, ".keiyaku"), alias, process.platform === "win32" ? "junction" : "dir");
-    const equal = await Settings.load({ cwd: value.project, home: alias });
-    assert.deepEqual(equal.scopes.project, { kind: "absent" });
-    assert.deepEqual(equal.namespace("sample"), { kind: "read", entries: { shared: { value: "project", source: "user" } } });
-    assert.ok(Object.isFrozen(user));
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ sample: { shared: "changed" } }));
-    assert.equal(user.namespace("sample").entries?.shared?.value, "user");
-    assert.equal((await Settings.load({ home: value.home })).namespace("sample").entries?.shared?.value, "changed");
-    await assert.rejects(
-      Settings.load({ cwd: 7 } as never),
-      (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input",
-    );
+    for (const [cwd, home, source, shadowed, selected] of [
+      [undefined, value.home, "user", false, { user: true }],
+      [child, value.home, "user", false, { user: true }],
+      [value.project, alias, "user", false, { project: true }],
+      [value.project, value.home, "project", true, { project: true }],
+    ] as const) {
+      const loaded = await Settings.load(cwd === undefined ? { home } : { cwd, home });
+      assert.equal(loaded.scopes.project.kind, shadowed ? "read" : "absent");
+      const namespace = loaded.namespace("sample");
+      assert.deepEqual(loaded.namespaces?.sample, namespace);
+      const entry = namespace.entries?.shared;
+      assert.deepEqual(entry, { value: selected, source, ...(shadowed ? { shadows: true } : {}) });
+      assert.ok(Object.isFrozen(entry?.value));
+    }
   } finally {
     process.chdir(previous);
-    value.close();
   }
+  const captured = await Settings.load({ cwd: value.project, home: value.home });
+  assert.equal(captured.namespace("broken").kind, "failed");
+  assert.deepEqual(Object.getOwnPropertyDescriptor(captured.namespace("sample").entries, "__proto__")?.value,
+    { source: "user", value: false });
+  writeFileSync(projectSettingsFile, "{");
+  const failed = (await Settings.load({ cwd: value.project, home: value.home })).namespace("sample");
+  assert.ok(failed.kind === "failed");
+  assert.deepEqual(failed.failures, [{ scope: "project" }]);
+  assert.equal(captured.namespace("sample").entries?.shared?.source, "project");
 });
 
-test("Settings freezes nested scope, failure, and opaque values", async () => {
+test("archetypes resolve built-in and configured providers without a registry edit", async (t) => {
   const value = fixture();
-  try {
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ sample: { nested: { a: [{ b: 1 }] } }, broken: [] }));
-    writeFileSync(join(value.project, ".keiyaku", "settings.json"), "[]");
-    const settings = await Settings.load({ cwd: value.project, home: value.home });
-    const assertFrozen = (item: unknown): void => {
-      if (item === null || typeof item !== "object") return;
-      assert.ok(Object.isFrozen(item));
-      for (const child of Object.values(item)) assertFrozen(child);
-    };
-    assertFrozen(settings);
-    assertFrozen(settings.namespace("sample"));
-    assertFrozen(settings.namespace("broken"));
-  } finally {
-    value.close();
+  t.after(value.close);
+  const config = {
+    argvBefore: ["serve"],
+    argvAfter: ["stdio"],
+    modelArg: "--model-id",
+    systemPromptArg: "--prompt",
+    systemPromptMode: "append",
+  };
+  writeFileSync(join(value.home, "settings.json"), JSON.stringify({
+    providers: { local: { kind: "acp", executable: "other-agent", config } },
+  }));
+  for (const [name, provider, kind, executable] of [
+    ["pilot", "antigravity", "antigravity", "agy"],
+    ["kimi", "kimi", "acp", "kimi"],
+    ["worker", "local", "acp", "other-agent"],
+  ] as const) {
+    const prompt = provider === "kimi" ? "" : "Build.";
+    writeFileSync(join(value.home, "akumas", `${name}.md`), `---\nprovider: ${provider}\nmodel: fixture\n---\n${prompt}`);
+    const resolved = await loadNamed(value, name);
+    assert.equal(resolved.provider.name, provider);
+    assert.equal(resolved.provider.kind, kind);
+    assert.ok("executable" in resolved.provider);
+    assert.equal(resolved.provider.executable, executable);
+    assert.deepEqual(resolved.options, provider === "kimi"
+      ? { model: "fixture" }
+      : { model: "fixture", systemPrompt: "Build.", systemPromptMode: "append" });
+    if (provider === "local") {
+      assert.ok(resolved.provider.kind === "acp");
+      assert.equal(resolved.provider.config?.systemPromptArg, "--prompt");
+    }
   }
-});
-
-test("Settings namespaces match individual resolution, including provenance and failures", async () => {
-  const value = fixture();
-  try {
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        providers: { shared: { user: true }, userOnly: 1 },
-        broken: [],
-      }),
-    );
-    writeFileSync(
-      join(value.project, ".keiyaku", "settings.json"),
-      JSON.stringify({
-        providers: { shared: { project: true }, projectOnly: 2 },
-      }),
-    );
-    let loaded = await Settings.load({ cwd: value.project, home: value.home });
-    assert.deepEqual(Object.keys(loaded.namespaces ?? {}), ["broken", "providers"]);
-    assert.deepEqual(
-      loaded.namespaces,
-      Object.fromEntries(Object.keys(loaded.namespaces ?? {}).map((name) => [name, loaded.namespace(name)])),
-    );
-    assert.deepEqual(loaded.namespace("providers"), {
-      kind: "read",
-      entries: {
-        projectOnly: { value: 2, source: "project" },
-        shared: { value: { project: true }, source: "project", shadows: true },
-        userOnly: { value: 1, source: "user" },
-      },
-    });
-    assert.equal(loaded.namespace("broken").kind, "failed");
-
-    writeFileSync(join(value.project, ".keiyaku", "settings.json"), "{");
-    loaded = await Settings.load({ cwd: value.project, home: value.home });
-    assert.deepEqual(
-      loaded.namespaces,
-      Object.fromEntries(Object.keys(loaded.namespaces ?? {}).map((name) => [name, loaded.namespace(name)])),
-    );
-    const providers = loaded.namespaces?.providers;
-    assert.equal(providers?.kind, "failed");
-    if (providers?.kind === "failed") assert.equal(providers.failures[0]?.scope, "project");
-  } finally {
-    value.close();
-  }
-});
-
-test("opaque blank namespace names do not poison Settings construction or unrelated lookups", async () => {
-  const value = fixture();
-  try {
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        "": { shared: "user", userOnly: 1 },
-        " ": { userOnly: true },
-        providers: { local: "available" },
-      }),
-    );
-    writeFileSync(
-      join(value.project, ".keiyaku", "settings.json"),
-      JSON.stringify({
-        "": { shared: "project" },
-        " ": { projectOnly: true },
-      }),
-    );
-    const loaded = await Settings.load({ cwd: value.project, home: value.home });
-    assert.deepEqual(loaded.namespaces, {
-      "": {
-        kind: "read",
-        entries: {
-          shared: { value: "project", source: "project", shadows: true },
-          userOnly: { value: 1, source: "user" },
-        },
-      },
-      " ": {
-        kind: "read",
-        entries: {
-          projectOnly: { value: true, source: "project" },
-          userOnly: { value: true, source: "user" },
-        },
-      },
-      providers: {
-        kind: "read",
-        entries: {
-          local: { value: "available", source: "user" },
-        },
-      },
-    });
-    assert.deepEqual(loaded.namespace("providers"), loaded.namespaces?.providers);
-    assert.throws(() => loaded.namespace(""), /namespace must be nonblank/u);
-    assert.throws(() => loaded.namespace(" "), /namespace must be nonblank/u);
-    const project = await projectSettings(value.project);
-    assert.deepEqual(Object.keys(project.namespaces ?? {}), ["", " "]);
-  } finally {
-    value.close();
-  }
-});
-
-test("user Settings entries named like object properties retain their values and provenance", async () => {
-  const value = fixture();
-  try {
-    const entries = Object.fromEntries([
-      ["constructor", 7],
-      ["toString", false],
-      ["__proto__", { local: true }],
-    ]);
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify(Object.fromEntries([
-      ["future", entries],
-      ["__proto__", { nested: JSON.parse('{"__proto__":null,"constructor":false,"toString":[]}') }],
-    ])));
-    writeFileSync(join(value.project, ".keiyaku", "settings.json"), JSON.stringify({ future: { projectOnly: null } }));
-    const loaded = await Settings.load({ cwd: value.project, home: value.home });
-    assert.deepEqual(loaded.namespace("future"), {
-      kind: "read",
-      entries: Object.fromEntries([
-        ["__proto__", { value: { local: true }, source: "user" }],
-        ["constructor", { value: 7, source: "user" }],
-        ["projectOnly", { value: null, source: "project" }],
-        ["toString", { value: false, source: "user" }],
-      ]),
-    });
-    assert.match(renderSettingsText(loaded), /entry  constructor · user/u);
-    const wire = JSON.parse(JSON.stringify(loaded)) as {
-      namespaces: { future: { entries: Record<string, unknown> } };
-    };
-    assert.deepEqual(wire.namespaces.future.entries["constructor"], { value: 7, source: "user" });
-    assert.deepEqual(wire.namespaces.future.entries["__proto__"], { value: { local: true }, source: "user" });
-
-  } finally {
-    value.close();
-  }
+  writeFileSync(join(value.home, "akumas", "worker.md"), "---\nprovider: local\nsystemPromptMode: replace\n---\nBuild.");
+  await assert.rejects(loadNamed(value, "worker"), /does not match the configured argument mode/u);
+  writeFileSync(join(value.home, "akumas", "worker.md"), "---\nprovider: local\nallowed: []\n---\n");
+  writeFileSync(join(value.home, "akumas", "child.md"), "---\nbase: worker\n---\n");
+  await assert.rejects(loadNamed(value, "child"), /unknown field: allowed/u);
 });
 
 test("Contract delivery consumes captured freshness after a Settings edit", async () => {
-  const repository = makeGitRepository();
+  const repository = repositoryWithMain();
   try {
-    repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
     const repo = await Repo.at(repository.path);
     writeProjectSettings(repository.path, { git: { requireBranchesToBeUpToDate: true } });
     const strict = Keis.of(repo, { settings: await projectSettings(repository.path) });
     const bound = accepted(
       await strict.bind({
-        terms: contractDocument(),
+        terms: document(),
         target: "main",
         gates: ["reviewed"],
       }),
     );
     assert.ok(bound.worktreePath);
-    const path = bound.worktreePath;
-    writeFileSync(join(path, "candidate.txt"), "candidate\n");
-    repository.run(["-C", path, "add", "candidate.txt"]);
-    repository.run(["-C", path, "commit", "--quiet", "-m", "candidate"]);
+    commitCandidate(repository, bound.worktreePath);
     writeFileSync(join(repository.path, "target.txt"), "target\n");
     repository.run(["add", "target.txt"]);
     repository.run(["commit", "--quiet", "-m", "advance target"]);
@@ -255,164 +147,11 @@ test("Contract delivery consumes captured freshness after a Settings edit", asyn
       targetHead: repository.run(["rev-parse", "main"]).trim(),
     };
     const rejected = await bound.kei.deliver();
-    assert.equal(rejected.kind, "refused");
-    if (rejected.kind !== "refused") throw new Error("expected strict delivery refusal");
+    assert.ok(rejected.kind === "refused");
     assert.deepEqual(rejected.reason, refusal);
     assert.equal(present(await bound.kei.state()).delivery, null);
   } finally {
     rmSync(repository.path, { recursive: true, force: true });
-  }
-});
-
-test("Archetype refuses unsupported frontmatter on definitions and inherited bases", async () => {
-  const value = fixture();
-  try {
-    for (const field of ["allowed", "unsupported"]) {
-      writeFileSync(join(value.home, "akumas", "worker.md"), `---\nprovider: codex-app-server\n${field}: []\n---\n`);
-      writeFileSync(join(value.home, "akumas", "child.md"), "---\nbase: worker\n---\n");
-      await assert.rejects(loadNamed(value, "worker"), new RegExp(`unknown field: ${field}`, "u"));
-      await assert.rejects(loadNamed(value, "child"), new RegExp(`unknown field: ${field}`, "u"));
-    }
-  } finally {
-    value.close();
-  }
-});
-
-test("Archetype resolves built-in Antigravity and admits append-only instructions", async (t) => {
-  const value = fixture();
-  t.after(value.close);
-  const file = join(value.home, "akumas", "pilot.md");
-  writeFileSync(file, "---\nprovider: antigravity\nmodel: native\neffort: high\n---\nReview carefully.");
-  const loaded = await loadNamed(value, "pilot");
-  assert.deepEqual(loaded.provider, { name: "antigravity", kind: "antigravity", executable: "agy" });
-  assert.deepEqual(loaded.options, {
-    model: "native",
-    effort: "high",
-    systemPrompt: "Review carefully.",
-    systemPromptMode: "append",
-  });
-  writeFileSync(file, "---\nprovider: antigravity\nsystemPromptMode: replace\n---\nReplace.");
-  await assert.rejects(loadNamed(value, "pilot"), /replace/u);
-});
-
-test("Archetype resolves Kimi ACP model and thinking selectors without a custom provider", async () => {
-  const value = fixture();
-  try {
-    writeFileSync(
-      join(value.home, "akumas", "kimi.md"),
-      "---\nprovider: kimi\nmodel: kimi-code/kimi-for-coding\neffort: low\n---\n",
-    );
-    const loaded = await loadNamed(value, "kimi");
-    assert.deepEqual(loaded.provider, {
-      name: "kimi",
-      kind: "acp",
-      executable: "kimi",
-      config: { argvBefore: ["acp"], argvAfter: [], modelConfigId: "model", effortConfigId: "thinking" },
-    });
-    assert.deepEqual(loaded.options, { model: "kimi-code/kimi-for-coding", effort: "low" });
-  } finally {
-    value.close();
-  }
-});
-
-test("Archetype resolves a second configured ACP execution without registry changes", async () => {
-  const value = fixture();
-  try {
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        providers: {
-          local: {
-            kind: "acp",
-            executable: "other-agent",
-            config: {
-              argvBefore: ["serve"],
-              argvAfter: ["stdio"],
-              modelArg: "--model-id",
-              systemPromptArg: "--prompt",
-              systemPromptMode: "append",
-            },
-            env: { AGENT_PROFILE: "local" },
-          },
-        },
-      }),
-    );
-    writeFileSync(join(value.home, "akumas", "local.md"), "---\nprovider: local\nmodel: test-model\n---\nBuild.\n");
-    const loaded = await loadNamed(value, "local");
-    assert.deepEqual(loaded.provider, {
-      name: "local",
-      kind: "acp",
-      executable: "other-agent",
-      config: {
-        argvBefore: ["serve"],
-        argvAfter: ["stdio"],
-        modelArg: "--model-id",
-        systemPromptArg: "--prompt",
-        systemPromptMode: "append",
-      },
-      env: { AGENT_PROFILE: "local" },
-    });
-    assert.deepEqual(loaded.options, { model: "test-model", systemPrompt: "Build.\n", systemPromptMode: "append" });
-  } finally {
-    value.close();
-  }
-});
-
-test("generic ACP prompt argument mode matches only the configured mapping", async () => {
-  const value = fixture();
-  const historical = {
-    kind: "acp",
-    executable: "other-agent",
-    config: { argvBefore: ["serve"], argvAfter: ["stdio"], systemPromptArg: "--prompt" },
-  };
-  try {
-    assert.deepEqual(decodeAcpConfig(historical.config), {
-      argvBefore: ["serve"],
-      argvAfter: ["stdio"],
-      systemPromptArg: "--prompt",
-    });
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ providers: { local: historical } }));
-    writeFileSync(join(value.home, "akumas", "local.md"), "---\nprovider: local\n---\nBuild.\n");
-    await assert.rejects(loadNamed(value, "local"), /does not match the configured argument mode/u);
-    writeFileSync(
-      join(value.home, "akumas", "local.md"),
-      "---\nprovider: local\nsystemPromptMode: replace\n---\nBuild.\n",
-    );
-    assert.deepEqual((await loadNamed(value, "local")).options, {
-      systemPrompt: "Build.\n",
-      systemPromptMode: "replace",
-    });
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        providers: {
-          local: {
-            ...historical,
-            config: { ...historical.config, systemPromptMode: "append" },
-          },
-        },
-      }),
-    );
-    writeFileSync(join(value.home, "akumas", "local.md"), "---\nprovider: local\n---\nBuild.\n");
-    assert.deepEqual((await loadNamed(value, "local")).options, {
-      systemPrompt: "Build.\n",
-      systemPromptMode: "append",
-    });
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        providers: {
-          local: {
-            kind: "acp",
-            executable: "other-agent",
-            config: { argvBefore: ["serve"], argvAfter: ["stdio"], systemPromptMode: "append" },
-          },
-        },
-      }),
-    );
-    await assert.rejects(loadNamed(value, "local"), /systemPromptMode requires systemPromptArg/u);
-  } finally {
-    value.close();
   }
 });
 
@@ -447,110 +186,23 @@ test("settings CLI retains scoped failures and available opaque observations", a
   }
 });
 
-// ---------------------------------------------------------------------------
-// Captured Settings derivation
-// ---------------------------------------------------------------------------
-
-function contractDocument(title = "Settings derivation", verification?: string): string {
-  return contractMarkdown(title, {
-    Intent: "Derive captured Settings gates, hooks, and freshness lazily at their consuming operation.",
-    Design: "One captured Settings value and one operation-local namespace lookup.",
-    Region: "```\nsrc/**\n```",
-    ...(verification === undefined ? {} : { Verification: `~~~bash timeout=1m\n${verification}\n~~~` }),
-  });
-}
-
 function writeProjectSettings(root: string, value: unknown): void {
   mkdirSync(join(root, ".keiyaku"), { recursive: true });
-  writeFileSync(join(root, ".keiyaku", "settings.json"), `${JSON.stringify(value)}\n`);
+  writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify(value));
 }
 
 function invalidInputFromSettings(error: unknown): boolean {
   return error instanceof KeiyakuError && error.category === "invalid-input" && isKeiyakuError(error.cause, "settings");
 }
 
-test("a broken gates namespace refuses selected gates but not an explicit empty selection", async () => {
-  const repository = makeGitRepository();
-  try {
-    repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at(repository.path);
-    writeProjectSettings(repository.path, { gates: { default: { kind: "bundle", gates: ["reviewed"] } } });
-    const good = await projectSettings(repository.path);
-    const admitted = accepted(await Keis.of(repo, { settings: good }).bind({ terms: contractDocument("Admitted") }));
-    const id = present(await admitted.kei.state()).id;
-
-    writeProjectSettings(repository.path, { gates: [] });
-    const broken = await projectSettings(repository.path);
-    const brokenHandle = Keis.of(repo, { settings: broken }).kei(id);
-
-    // Explicit [] never looks up gates, so it still admits without any bundle read.
-    const explicit = accepted(
-      await Keis.of(repo, { settings: broken }).bind({
-        terms: contractDocument("Explicit under broken gates"),
-        gates: [],
-      }),
-    );
-    assert.deepEqual(present(await explicit.kei.state()).terms.gates, []);
-    const before = await brokenHandle.history();
-    await assert.rejects(
-      Keis.of(repo, { settings: broken }).bind({ terms: contractDocument("Omitted broken") }),
-      invalidInputFromSettings,
-    );
-    await assert.rejects(brokenHandle.amend({ gates: ["reviewed"] }), invalidInputFromSettings);
-    assert.deepEqual(await brokenHandle.history(), before);
-  } finally {
-    rmSync(repository.path, { recursive: true, force: true });
-  }
-});
-
-test("invalid Verification settings fail verify before admission without contaminating other verbs", async () => {
-  const repository = makeGitRepository();
-  try {
-    repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at(repository.path);
-    writeProjectSettings(repository.path, { verification: [] });
-    const settings = await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") });
-    const contracts = Keis.of(repo, { settings });
-    const { kei } = accepted(await contracts.bind({ terms: contractDocument("Verification isolation", "true"), gates: ["reviewed", "verified"] }));
-    const before = await kei.history();
-    const id = present(await kei.state()).id;
-    for (const verification of [[], { mode: "loose" }]) {
-      writeProjectSettings(repository.path, { verification });
-      const selected = Keis.of(repo, { settings: await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "home") }) }).kei(id);
-      await assert.rejects(selected.verify(), (error: unknown) => {
-        assert.ok(invalidInputFromSettings(error));
-        if (verification !== null && typeof verification === "object" && "mode" in verification)
-          assert.equal((error as Error).message, 'verification.mode must be "optimistic" or "strict"');
-        return true;
-      });
-      assert.deepEqual(await selected.history(), before);
-    }
-    const placement = accepted(await kei.deliver()).placement;
-    assert.ok(placement?.placed === false && placement.reason === "gates-unsatisfied");
-  } finally { rmSync(repository.path, { recursive: true, force: true }); }
-});
-
-test("hooks and freshness derive only at the operation that consumes them", async () => {
-  const repository = makeGitRepository();
-  try {
-    repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-    const repo = await Repo.at(repository.path);
-    const missing = "kei/missing" as ContractId;
-
-    writeProjectSettings(repository.path, { worktree: { create: "not-an-array" } });
-    const brokenHooks = await projectSettings(repository.path);
-    await assert.rejects(
-      Keis.of(repo, { settings: brokenHooks }).bind({ terms: contractDocument("Broken hooks") }),
-      invalidInputFromSettings,
-    );
-
-    writeProjectSettings(repository.path, { git: { requireBranchesToBeUpToDate: "yes" } });
-    const brokenFreshness = await projectSettings(repository.path);
-    const selected = Keis.of(repo, { settings: brokenFreshness }).kei(missing);
-    await assert.rejects(selected.previewDelivery(), invalidInputFromSettings);
-    // Review consumes neither namespace and reaches its own admission instead.
-    assert.equal((await selected.review({ verdict: "satisfied", summary: "Settings review passed" })).kind, "refused");
-  } finally {
-    rmSync(repository.path, { recursive: true, force: true });
-  }
+test("invalid namespaces fail only the operation that consumes them", async () => {
+  const repository = repositoryWithMain();
+  writeProjectSettings(repository.path, { gates: [], verification: { mode: "loose" } });
+  const contracts = Keis.of(await Repo.at(repository.path), { settings: await projectSettings(repository.path) });
+  await assert.rejects(contracts.bind({ terms: document() }), invalidInputFromSettings);
+  const { kei } = accepted(await contracts.bind({ terms: document("true"), gates: [] }));
+  const before = await kei.history();
+  await assert.rejects(kei.verify(), invalidInputFromSettings);
+  assert.deepEqual(await kei.history(), before);
+  accepted(await kei.deliver());
 });

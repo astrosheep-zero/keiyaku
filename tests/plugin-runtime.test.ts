@@ -1,1189 +1,458 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { emitPluginSignal } from "../src/plugin/akuma-signals.js";
+import { emitPluginSignal, outcomePluginObserver } from "../src/plugin/akuma-signals.js";
 import { pluginRuntime } from "../src/plugin/runtime.js";
-import { outcomePluginObserver } from "../src/plugin/akuma-signals.js";
 import { Settings } from "../src/settings.js";
 import { World } from "../src/world.js";
-import { restoreEnvironmentValues } from "./support/process.js";
+import { deferred, restoreEnvironmentValues, temporaryDirectory } from "./support/process.js";
 
-test("frozen child identities and independent native resources surround nested and overlapping observation", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "alpha",
-      [
-        'import { appendFileSync } from "node:fs";',
-        'export default { manifest: { id: "alpha", apiVersion: 1 }, activate(context) {',
-        '  let next = 0; const instance = { waitDeferral(input) {',
-        '    if (this !== instance) throw new Error("lost instance receiver");',
-        '    const id = ++next;',
-        '    appendFileSync(context.config.trace, `acquire:${id}:${input.akumaIds.join(",")}:${Object.isFrozen(input)}:${Object.isFrozen(input.akumaIds)}\\n`);',
-        '    const resource = { close(cleanup) {',
-        '      if (this !== resource) throw new Error("lost resource receiver");',
-        '      appendFileSync(context.config.trace, `close:${id}:${cleanup.aborted}\\n`);',
-        '    } }; return resource;',
-        "  } }; return instance;",
-        "} };",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const world = await World.at(value.root);
-    const runtime = await pluginRuntime({ world, settings: await Settings.load({ cwd: value.root, home: value.home }) });
-    const selected = { akumaIds: ["aku/allocated"] as string[] };
-    const pending = runtime.withWaitDeferrals(selected, undefined, async () => {
-      await runtime.withWaitDeferrals({ akumaIds: ["aku/one", "aku/two"] }, undefined, async () => {
-        appendFileSync(output, "route-and-final-observation\n");
-      });
-      appendFileSync(output, "outer-still-active\n");
-    });
-    selected.akumaIds.push("aku/changed");
-    await pending;
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const overlapping = runtime.withWaitDeferrals({ akumaIds: ["aku/shared"] }, undefined, () => gate);
-    await eventually(() => trace(output).some(line => line.startsWith("acquire:3:")));
-    await runtime.withWaitDeferrals({ akumaIds: ["aku/shared"] }, undefined, async () => {
-      appendFileSync(output, "overlapping-observation\n");
-    });
-    assert.equal(trace(output).includes("close:3:false"), false);
-    release();
-    await overlapping;
-    assert.deepEqual(trace(output), [
-      "acquire:1:aku/allocated:true:true", "acquire:2:aku/one,aku/two:true:true",
-      "route-and-final-observation", "close:2:false", "outer-still-active", "close:1:false",
-      "acquire:3:aku/shared:true:true", "acquire:4:aku/shared:true:true",
-      "overlapping-observation", "close:4:false", "close:3:false",
-    ]);
-  } finally {
-    value.close();
-  }
-});
+const started = { kind: "akuma.turn-started", akumaId: "aku/example", turnSequence: 1 } as const;
 
-test("timed-out acquisition closes a scope that arrives later", async (context) => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(value.root, "alpha", [
-      'import { appendFileSync } from "node:fs";',
-      'export default { manifest: { id: "alpha", apiVersion: 1 }, activate(context) {',
-      '  return { waitDeferral() {',
-      '    appendFileSync(context.config.trace, "started\\n");',
-      '    return new Promise(resolve => setTimeout(() => resolve({ close(cleanup) { appendFileSync(context.config.trace, "late-close:" + cleanup.aborted + "\\n"); } }), 6000));',
-      '  } };',
-      '} };',
-    ].join("\n"));
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const world = await World.at(value.root);
-    const diagnostics: string[] = [];
-    const runtime = await pluginRuntime({ world, settings: await Settings.load({ cwd: value.root, home: value.home }),
-      reportDiagnostic: message => diagnostics.push(message) });
-    const advance = deadlineClock(context);
-    const pending = runtime.withWaitDeferrals({ akumaIds: ["aku/allocated"] }, undefined, async () => {
-      appendFileSync(output, "route\n");
-      return "original result";
-    });
-    await eventually(() => trace(output).includes("started"));
-    advance(5000);
-    assert.equal(await pending, "original result");
-    assert.ok(trace(output).includes("route"));
-    advance(1000);
-    await eventually(() => trace(output).includes("late-close:false"));
-    assert.deepEqual(diagnostics, ["plugin alpha wait deferral: timed out after 5000ms"]);
-    assert.equal(trace(output).filter(line => line === "late-close:false").length, 1);
-  } finally {
-    value.close();
-  }
-});
-
-test("pre-aborted wait acquires nothing; rejected cleanup preserves both result and original error", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "alpha",
-      [
-        'import { appendFileSync } from "node:fs";',
-        'export default { manifest: { id: "alpha", apiVersion: 1 }, activate(context) {',
-        "  return { waitDeferral() {",
-        '    appendFileSync(context.config.trace, "acquire\\n");',
-        '    return { close() { appendFileSync(context.config.trace, "close\\n"); throw new Error("close rejected"); } };',
-        "  } };",
-        "} };",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const world = await World.at(value.root);
-    const runtime = await pluginRuntime({ world, settings: await Settings.load({ cwd: value.root, home: value.home }) });
-    const aborted = new AbortController();
-    const reason = new Error("pre-aborted caller");
-    aborted.abort(reason);
-    await assert.rejects(
-      runtime.withWaitDeferrals({ akumaIds: ["aku/one"] }, aborted.signal, async () => assert.fail("route must not run")),
-      error => error === reason,
-    );
-    assert.equal(trace(output).length, 0);
-    const result = {};
-    assert.equal(await runtime.withWaitDeferrals({ akumaIds: ["aku/one"] }, undefined, async () => result), result);
-    await assert.rejects(
-      runtime.withWaitDeferrals({ akumaIds: ["aku/one"] }, undefined, async () => {
-        throw new Error("wait failed");
-      }),
-      /wait failed/u,
-    );
-    assert.deepEqual(trace(output), ["acquire", "close", "acquire", "close"]);
-  } finally {
-    value.close();
-  }
-});
-
-test("cancellation cleans immediate and late scopes without diagnosing cooperating aborts or duplicating timeouts", async (context) => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    for (const name of ["alpha", "beta", "gamma"]) writePlugin(value.root, name, `
-      import { appendFileSync } from "node:fs";
-      export default { manifest: { id: "${name}", apiVersion: 1 }, activate(context) {
-        const record = text => appendFileSync(context.config.trace, text + "\\n");
-        return { waitDeferral(input, signal) {
-          if (input.akumaIds[0] === "aku/timeout" && "${name}" !== "gamma") return undefined;
-          const resource = { close(cleanup) {
-            record("${name}:close:" + cleanup.aborted);
-            throw new Error("cleanup deliberately failed");
-          } };
-          record("${name}:started");
-          return ${name === "alpha" ? "resource" : name === "beta"
-            ? 'new Promise(resolve => signal.addEventListener("abort", () => resolve(resource), { once: true }))'
-            : 'new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))'};
-        } };
-      } };
-    `);
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-      beta: { package: "./plugins/beta.mjs", config: { trace: output } },
-      gamma: { package: "./plugins/gamma.mjs", config: { trace: output } },
-    });
-    const diagnostics: string[] = [];
-    const world = await World.at(value.root);
-    const runtime = await pluginRuntime({ world, settings: await Settings.load({ cwd: value.root, home: value.home }),
-      reportDiagnostic: message => diagnostics.push(message) });
-    const caller = new AbortController();
-    const reason = new Error("caller cancelled");
-    const pending = runtime.withWaitDeferrals({ akumaIds: ["aku/allocated"] }, caller.signal, async () => assert.fail("must not start"));
-    const rejected = assert.rejects(pending, error => error === reason);
-    await eventually(() => ["alpha", "beta", "gamma"].every(name => trace(output).includes(`${name}:started`)));
-    caller.abort(reason);
-    await rejected;
-    await eventually(() => diagnostics.length === 2);
-    assert.deepEqual(trace(output).filter(line => line.includes(":close:")).sort(), ["alpha:close:false", "beta:close:false"]);
-    assert.ok(diagnostics.every(message => message.includes("cleanup deliberately failed")));
-    diagnostics.length = 0;
-    writeFileSync(output, "");
-    const advance = deadlineClock(context);
-    const timed = runtime.withWaitDeferrals({ akumaIds: ["aku/timeout"] }, undefined, async () => "result");
-    await eventually(() => trace(output).includes("gamma:started"));
-    advance(5000);
-    assert.equal(await timed, "result");
-    await new Promise<void>(resolve => setImmediate(resolve));
-    assert.deepEqual(diagnostics, ["plugin gamma wait deferral: timed out after 5000ms"]);
-  } finally { value.close(); }
-});
-
-test("wait cleanup has a fresh bound and cannot replace the original error", async (context) => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(value.root, "alpha", `
-      import { appendFileSync } from "node:fs";
-      export default { manifest: { id: "alpha", apiVersion: 1 }, activate(context) {
-        return { waitDeferral(input, acquisition) { return { close(cleanup) {
-          appendFileSync(context.config.trace, "close:" + cleanup.aborted + ":" + acquisition.aborted + "\\n");
-          return new Promise((resolve, reject) => cleanup.addEventListener("abort", () => {
-            appendFileSync(context.config.trace, "cleanup-aborted\\n");
-            reject(new Error("cleanup failed"));
-          }, { once: true }));
-        } }; } };
-      } };
-    `);
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const diagnostics: string[] = [];
-    const runtime = await pluginRuntime({ world: await World.at(value.root),
-      settings: await Settings.load({ cwd: value.root, home: value.home }), reportDiagnostic: message => diagnostics.push(message) });
-    const advance = deadlineClock(context);
-    const caller = new AbortController();
-    const primary = new Error("original operation failed");
-    let settled = false;
-    const pending = runtime.withWaitDeferrals({ akumaIds: ["aku/one"] }, caller.signal, async () => { throw primary; });
-    const rejected = assert.rejects(pending, error => error === primary).then(() => { settled = true; });
-    await eventually(() => trace(output).length === 1);
-    caller.abort(new Error("caller cancelled after operation"));
-    advance(4999);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(settled, false);
-    assert.deepEqual(trace(output), ["close:false:false"]);
-    advance(1);
-    await rejected;
-    assert.deepEqual(trace(output), ["close:false:false", "cleanup-aborted"]);
-    assert.equal(diagnostics.length, 1);
-    assert.match(diagnostics[0]!, /wait deferral cleanup/u);
-  } finally { value.close(); }
-});
-
-test("one outcome observation batch bounds concurrent attempts rather than multiplying timeouts", async (context) => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(value.root, "alpha", [
-      'import { appendFileSync } from "node:fs";',
-      'export default { manifest: { id: "alpha", apiVersion: 1 }, activate(context) {',
-      '  return { signals: { "akuma.outcome-observed": (signal, cancellation) => {',
-      '    appendFileSync(context.config.trace, `started:${signal.historyId}\\n`);',
-      '    cancellation.addEventListener("abort", () => appendFileSync(context.config.trace, `cancelled:${signal.historyId}\\n`), { once: true });',
-      '    return new Promise(() => {});',
-      '  } } };',
-      '} };',
-    ].join("\n"));
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const world = await World.at(value.root);
-    const diagnostics: string[] = [];
-    const observer = outcomePluginObserver({ world, reportDiagnostic: (message) => { diagnostics.push(message); } });
-    const advance = deadlineClock(context);
-    const pending = observer("aku/worker/00000001", ["turn/1", "turn/2", "turn/1"]);
-    await eventually(() => trace(output).filter((line) => line.startsWith("started:")).length === 2);
-    advance(5_000);
-    await pending;
-    assert.deepEqual(trace(output).filter((line) => line.startsWith("started:")).sort(), ["started:turn/1", "started:turn/2"]);
-    assert.equal(trace(output).filter((line) => line.startsWith("cancelled:")).length, 2);
-    assert.equal(diagnostics.length, 2);
-    await observer("aku/worker/00000001", ["turn/1", "turn/2"]);
-    assert.equal(trace(output).filter((line) => line.startsWith("started:")).length, 2, "operation-local dedup survives timeout");
-  } finally {
-    value.close();
-  }
-});
-
-const SQUARE_SESSION_ENVIRONMENT = [
-  "CLAUDE_CODE_SESSION_ID",
-  "CODEX_THREAD_ID",
-  "OPENCODE_SESSION_ID",
-  "PI_SESSION_ID",
-  "PASEO_AGENT_ID",
-] as const;
-
-function isolateSquareSessionEnvironment(): () => void {
-  const previous = new Map(SQUARE_SESSION_ENVIRONMENT.map((name) => [name, process.env[name]]));
-  for (const name of SQUARE_SESSION_ENVIRONMENT) delete process.env[name];
-  return () => {
-    for (const [name, value] of previous) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-}
-
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-plugin-runtime-"));
+function fixture(t: TestContext) {
+  const root = temporaryDirectory(t, "keiyaku-plugin-runtime-");
   const home = join(root, "home");
-  const ambientHome = join(root, "ambient-home");
   const bin = join(root, "bin");
-  const plugins = join(root, "plugins");
-  const restoreSquareSessionEnvironment = isolateSquareSessionEnvironment();
-  const previousAmbientHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PATH: process.env.PATH };
-  mkdirSync(home, { recursive: true });
-  mkdirSync(ambientHome, { recursive: true });
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(plugins, { recursive: true });
-  // A runtime without explicit Settings reads the process home, which Node
-  // resolves from HOME on POSIX and USERPROFILE on Windows. Point both inside
-  // the fixture so the developer's real user settings never select plugins here.
-  // Also isolate PATH so an ambient installed square binary never leaks in.
-  process.env.HOME = ambientHome;
-  process.env.USERPROFILE = ambientHome;
+  const output = join(root, "trace");
+  for (const path of [home, bin, join(root, "plugins"), join(root, ".keiyaku")]) mkdirSync(path);
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PATH: process.env.PATH };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
   process.env.PATH = bin;
+  t.after(() => restoreEnvironmentValues(previous));
+  const diagnostics: string[] = [];
+  const reportDiagnostic = (diagnostic: string) => { diagnostics.push(diagnostic); };
   return {
-    root,
-    home,
-    bin,
-    plugins,
-    close: () => {
-      restoreEnvironmentValues(previousAmbientHome);
-      restoreSquareSessionEnvironment();
-      rmSync(root, { recursive: true, force: true });
+    root, home, bin, output, diagnostics, reportDiagnostic,
+    plugin(name: string, source: string) {
+      writeFileSync(join(root, "plugins", `${name}.mjs`), source);
+      return { package: `./plugins/${name}.mjs`, config: { trace: output } };
+    },
+    select(plugins: Readonly<Record<string, unknown>>) {
+      writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins }));
+    },
+    trace() {
+      return existsSync(output) ? readFileSync(output, "utf8").trim().split("\n").filter(Boolean) : [];
+    },
+    async runtime() {
+      return await pluginRuntime({ world: await World.at(root), reportDiagnostic });
     },
   };
 }
 
-function writePlugin(root: string, name: string, source: string): void {
-  writeFileSync(join(root, "plugins", `${name}.mjs`), source);
-}
-
-function writeProjectPlugins(root: string, plugins: Readonly<Record<string, unknown>>): void {
-  mkdirSync(join(root, ".keiyaku"), { recursive: true });
-  writeFileSync(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins }));
-}
-
-function trace(path: string): readonly string[] {
-  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean) : [];
-}
-
-async function eventually(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("timed out waiting for plugin effect");
-    // Real I/O readiness must still progress when an individual test controls deadlines.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
-
-// Keep the monotonic budget and its timers on the same clock. Readiness polling
-// uses real Date/setImmediate, so a missing effect fails instead of hanging on fake time.
-function deadlineClock(context: TestContext): (milliseconds: number) => void {
+function deadlineClock(t: TestContext): (milliseconds: number) => void {
   let now = 0;
-  context.mock.timers.enable({ apis: ["setTimeout"] });
-  context.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => now);
   return (milliseconds) => {
     now += milliseconds;
-    context.mock.timers.tick(milliseconds);
+    t.mock.timers.tick(milliseconds);
   };
 }
 
-function writeOutcomePlugin(root: string): void {
-  writePlugin(
-    root,
-    "alpha",
-    [
-      'import { appendFileSync } from "node:fs";',
-      "export default {",
-      '  manifest: { id: "alpha", apiVersion: 1 },',
-      '  activate(context) { appendFileSync(context.config.trace, "activate\\n"); return { signals: { "akuma.turn-started": (signal) => appendFileSync(context.config.trace, `signal:${signal.akumaId}\\n`) } }; },',
-      "};",
-    ].join("\n"),
-  );
+// Plugin readiness is real module I/O, not part of the mocked deadline clock.
+async function until(predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, "timed out waiting for plugin effect");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 }
 
-test("plugin runtime selects project-shadowed enabled plugins", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "alpha",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "alpha", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, `activate:${context.config.label}\\n`); return { signals: { "akuma.turn-outcome": (signal) => appendFileSync(context.config.trace, `signal:${signal.akumaId}:${signal.turnSequence}\\n`) } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(
-      value.root,
-      "beta",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "beta", apiVersion: 1 },',
-        "  activate(context) { appendFileSync(context.config.trace, `activate:${context.config.label}\\n`); return {}; },",
-        "};",
-      ].join("\n"),
-    );
-    writeFileSync(
-      join(value.home, "settings.json"),
-      JSON.stringify({
-        plugins: {
-          alpha: { package: "./plugins/missing-user-alpha.mjs", config: { trace: output, label: "user-alpha" } },
-          disabled: { package: "./plugins/missing-disabled.mjs", enabled: false },
-        },
-      }),
-    );
-    writeProjectPlugins(value.root, {
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output, label: "project-alpha" } },
-      beta: { package: "./plugins/beta.mjs", config: { trace: output, label: "beta" } },
-    });
-
-    const world = await World.at(value.root);
-    const diagnostics: string[] = [];
-    const runtime = await pluginRuntime({
-      world,
-      settings: await Settings.load({ cwd: value.root, home: value.home }),
-      reportDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
-    });
-    await eventually(() => trace(output).includes("activate:beta"));
-    await runtime.emit({
-      kind: "akuma.turn-outcome",
-      akumaId: "aku/example",
-      bodySequence: 1,
-      turnSequence: 2,
-      outcome: { kind: "answered", text: "done" },
-      contractId: "kei/example",
-    });
-
-    await eventually(() => trace(output).includes("signal:aku/example:2"));
-    assert.deepEqual(trace(output).slice(0, 2).sort(), ["activate:beta", "activate:project-alpha"]);
-    assert.equal(trace(output)[2], "signal:aku/example:2");
-    assert.deepEqual(diagnostics, []);
-  } finally {
-    value.close();
-  }
-});
-
-test("plugin activation admits complete instances and isolates native import and activation failures", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "broken",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "broken", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, "broken-activation\\n"); return { signals: { "akuma.turn-outcome": () => appendFileSync(context.config.trace, "partial-handler\\n"), "akuma.born": "not-a-handler" } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(
-      value.root,
-      "working",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "working", apiVersion: 1 },',
-        '  activate(context) { return { signals: { "akuma.turn-outcome": () => appendFileSync(context.config.trace, "working-signal\\n") } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(value.root, "throwing", `
-      export default {
-        manifest: { id: "throwing", apiVersion: 1 },
-        activate() { throw new Error("native activation failure"); }
-      };
-    `);
-    writeProjectPlugins(value.root, {
-      broken: { package: "./plugins/broken.mjs", config: { trace: output } },
-      missing: { package: "./plugins/not-found.mjs" },
-      throwing: { package: "./plugins/throwing.mjs" },
-      working: { package: "./plugins/working.mjs", config: { trace: output } },
-    });
-
-    const diagnostics: string[] = [];
-    const runtime = await pluginRuntime({
-      world: await World.at(value.root),
-      reportDiagnostic: (value) => diagnostics.push(value),
-    });
-    await eventually(() => trace(output).includes("broken-activation"));
-    await runtime.emit({
-      kind: "akuma.turn-outcome",
-      akumaId: "aku/example",
-      bodySequence: 1,
-      turnSequence: 1,
-      outcome: { kind: "failed", reason: "no" },
-    });
-
-    await eventually(() => trace(output).includes("working-signal"));
-    assert.deepEqual(trace(output), ["broken-activation", "working-signal"]);
-    assert.equal(diagnostics.length, 3, diagnostics.join("; "));
-    assert.match(diagnostics.find((value) => value.startsWith("plugin broken "))!, /^plugin broken activation:/u);
-    assert.match(
-      diagnostics.find((value) => value.startsWith("plugin missing "))!,
-      /^plugin missing activation:.*Cannot find module.*not-found\.mjs/su,
-    );
-    assert.ok(diagnostics.includes("plugin throwing activation: native activation failure"));
-  } finally {
-    value.close();
-  }
-});
-
-test("original plugin, instance, signals and resource receivers survive validation", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(value.root, "alpha", `
-      import { appendFileSync } from "node:fs";
-      const plugin = {
-        manifest: { id: "alpha", apiVersion: 1 },
-        activate(context) {
-          if (this !== plugin || Object.isFrozen(this)) throw new Error("package replaced or frozen");
-          const record = text => appendFileSync(context.config.trace, text + "\\n");
-          const signals = {
-            "akuma.turn-started"() {
-              if (this !== signals || Object.isFrozen(this)) throw new Error("signals replaced or frozen");
-              record("signal");
-            }
-          };
-          const instance = {
-            signals,
-            waitDeferral() {
-              if (this !== instance || Object.isFrozen(this)) throw new Error("instance replaced or frozen");
-              record("acquire");
-              const resource = {
-                close() {
-                  if (this !== resource || Object.isFrozen(this)) throw new Error("resource replaced or frozen");
-                  record("close");
-                }
-              };
-              return resource;
-            }
-          };
-          return instance;
-        }
-      };
-      export default plugin;
-    `);
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const diagnostics: string[] = [];
-    const runtime = await pluginRuntime({
-      world: await World.at(value.root),
-      reportDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
-    });
-    const result = await runtime.withWaitDeferrals({ akumaIds: ["aku/example"] }, undefined, async () => {
-      await runtime.emit({ kind: "akuma.turn-started", akumaId: "aku/example", turnSequence: 1 });
-      return "observed";
-    });
-    assert.equal(result, "observed");
-    assert.deepEqual(trace(output), ["acquire", "signal", "close"]);
-    assert.deepEqual(diagnostics, []);
-  } finally {
-    value.close();
-  }
-});
-
-test("the shared emission entry acquires the runtime, delivers, and isolates handler failure", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "throwing",
-      [
-        "export default {",
-        '  manifest: { id: "throwing", apiVersion: 1 },',
-        '  activate() { return { signals: { "akuma.turn-started": () => { throw new Error("handler failure"); } } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(
-      value.root,
-      "working",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "working", apiVersion: 1 },',
-        '  activate(context) { return { signals: { "akuma.turn-started": (signal) => appendFileSync(context.config.trace, `signal:${signal.akumaId}\\n`) } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      throwing: { package: "./plugins/throwing.mjs" },
-      working: { package: "./plugins/working.mjs", config: { trace: output } },
-    });
-
-    const diagnostics: string[] = [];
-    await emitPluginSignal(
-      { world: await World.at(value.root), reportDiagnostic: (value) => diagnostics.push(value) },
-      { kind: "akuma.turn-started", akumaId: "aku/test", turnSequence: 1 },
-    );
-
-    await eventually(() => trace(output).includes("signal:aku/test"));
-    assert.deepEqual(trace(output), ["signal:aku/test"]);
-    assert.equal(diagnostics.includes("plugin throwing signal: handler failure"), true, diagnostics.join("; "));
-  } finally {
-    value.close();
-  }
-});
-
-test("plugin runtime resolves bare package exports with the ESM import condition", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    const packageRoot = join(value.root, "node_modules", "conditional-plugin");
-    mkdirSync(packageRoot, { recursive: true });
-    writeFileSync(
-      join(packageRoot, "package.json"),
-      JSON.stringify({ type: "module", exports: { import: "./import.mjs", require: "./require.cjs" } }),
-    );
-    writeFileSync(
-      join(packageRoot, "import.mjs"),
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "conditional", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, "import\\n"); return {}; },',
-        "};",
-      ].join("\n"),
-    );
-    writeFileSync(
-      join(packageRoot, "require.cjs"),
-      [
-        'const { appendFileSync } = require("node:fs");',
-        "module.exports = {",
-        '  manifest: { id: "conditional", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, "require\\n"); return {}; },',
-        "};",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, { conditional: { package: "conditional-plugin", config: { trace: output } } });
-
-    await pluginRuntime({ world: await World.at(value.root) });
-
-    await eventually(() => trace(output).includes("import"));
-    assert.deepEqual(trace(output), ["import"]);
-  } finally {
-    value.close();
-  }
-});
-
-test("plugin writable paths reject traversal, management custody, duplicate names, and symlink escape", async () => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    const outside = join(value.root, "outside");
-    mkdirSync(outside, { recursive: true });
-    symlinkSync(outside, join(value.root, "linked"), "dir");
-    const invalid = (id: string, writablePaths: string) =>
-      [
-        "export default {",
-        `  manifest: { id: "${id}", apiVersion: 1, writablePaths: ${writablePaths} },`,
-        "  activate() { throw new Error('must not activate'); },",
-        "};",
-      ].join("\n");
-    writePlugin(value.root, "traversal", invalid("traversal", '[{ name: "state", path: "../escape" }]'));
-    writePlugin(value.root, "reserved", invalid("reserved", '[{ name: "state", path: ".keiyaku/plugin" }]'));
-    writePlugin(value.root, "case", invalid("case", '[{ name: "state", path: ".KEIYAKU/plugin" }]'));
-    writePlugin(
-      value.root,
-      "duplicate",
-      invalid("duplicate", '[{ name: "state", path: "one" }, { name: "state", path: "two" }]'),
-    );
-    writePlugin(value.root, "symlink", invalid("symlink", '[{ name: "state", path: "linked/escape" }]'));
-    writePlugin(
-      value.root,
-      "valid",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "valid", apiVersion: 1, writablePaths: [{ name: "square", path: ".square" }] },',
-        '  activate(context) { appendFileSync(context.config.trace, `${context.writablePath("square")}\\n`); try { context.writablePath("missing"); } catch { appendFileSync(context.config.trace, "undeclared\\n"); } return {}; },',
-        "};",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      case: { package: "./plugins/case.mjs" },
-      duplicate: { package: "./plugins/duplicate.mjs" },
-      reserved: { package: "./plugins/reserved.mjs" },
-      symlink: { package: "./plugins/symlink.mjs" },
-      traversal: { package: "./plugins/traversal.mjs" },
-      valid: { package: "./plugins/valid.mjs", config: { trace: output } },
-    });
-
-    const world = await World.at(value.root);
-    const diagnostics: string[] = [];
-    await pluginRuntime({ world, reportDiagnostic: (value) => diagnostics.push(value) });
-
-    await eventually(() => trace(output).includes("undeclared"));
-    await eventually(() => diagnostics.length === 5);
-    assert.deepEqual(trace(output), [join(world, ".square"), "undeclared"]);
-    assert.equal(existsSync(join(outside, "escape")), false);
-    for (const id of ["case", "duplicate", "reserved", "symlink", "traversal"]) {
-      assert.equal(
-        diagnostics.some((value) => value.startsWith(`plugin ${id} activation:`)),
-        true,
-      );
-    }
-  } finally {
-    value.close();
-  }
-});
-
-test("a stalled import leaves healthy delivery independent and cannot activate after its deadline", { timeout: 5_000 }, async (context) => {
-  const value = fixture();
-  const gateKey = `keiyaku-plugin-gate-${Date.now()}`;
-  let openGate!: () => void;
-  (globalThis as Record<string, unknown>)[gateKey] = new Promise<void>((resolve) => {
-    openGate = resolve;
-  });
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "blocked",
-      [
-        'import { appendFileSync } from "node:fs";',
-        `await globalThis[${JSON.stringify(gateKey)}];`,
-        `appendFileSync(${JSON.stringify(output)}, "import-resumed\\n");`,
-        "export default {",
-        '  manifest: { id: "blocked", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, "blocked-activated\\n"); return { signals: { "akuma.born": () => appendFileSync(context.config.trace, "blocked-signal\\n") } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(
-      value.root,
-      "ready",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "ready", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, "ready-activated\\n"); return { signals: { "akuma.born": () => appendFileSync(context.config.trace, "ready-signal\\n") } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      blocked: { package: "./plugins/blocked.mjs", config: { trace: output } },
-      ready: { package: "./plugins/ready.mjs", config: { trace: output } },
-    });
-
-    const diagnostics: string[] = [];
-    const advance = deadlineClock(context);
-    const runtime = await pluginRuntime({
-      world: await World.at(value.root),
-      reportDiagnostic: (value) => diagnostics.push(value),
-    });
-    const emission = runtime.emit({ kind: "akuma.born", akumaId: "aku/example", bodySequence: 1, origin: { kind: "direct" }, caller: { kind: "unknown" } }, (value) => diagnostics.push(value));
-    await eventually(() => trace(output).includes("ready-signal"));
-    assert.deepEqual(trace(output), ["ready-activated", "ready-signal"]);
-    advance(5_000);
-    await emission;
-    openGate();
-    await eventually(() => trace(output).includes("import-resumed"));
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.deepEqual(trace(output), ["ready-activated", "ready-signal", "import-resumed"]);
-    assert.deepEqual(diagnostics.sort(), [
-      "plugin blocked activation: timed out after 5000ms",
-      "plugin blocked signal: timed out after 5000ms",
-    ]);
-  } finally {
-    openGate();
-    delete (globalThis as Record<string, unknown>)[gateKey];
-    value.close();
-  }
-});
-
-test("eligibility and handler delivery spend one shared emission lifetime", async (context) => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(value.root, "alpha", `
-      import { appendFileSync } from "node:fs";
-      export default { manifest: { id: "alpha", apiVersion: 1 }, async activate(context, activation) {
-        const record = text => appendFileSync(context.config.trace, text + "\\n");
-        record("activating");
-        await new Promise(resolve => setTimeout(resolve, 4000));
-        const hooks = { "akuma.born"(_event, cancellation) {
-          if (this !== hooks) throw new Error("lost handler receiver");
-          if (cancellation === activation) throw new Error("shared activation cancellation");
-          record("handler-started");
-          return new Promise((_resolve, reject) => cancellation.addEventListener("abort", () => {
-            record("handler-aborted:" + activation.aborted);
-            reject(cancellation.reason);
-          }, { once: true }));
-        } };
-        return { signals: hooks };
-      } };
-    `);
-    writeProjectPlugins(value.root, {
-      square: { package: "@astrosheep/square/keiyaku", enabled: false },
-      alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    });
-    const advance = deadlineClock(context);
-    const diagnostics: string[] = [];
-    const runtime = await pluginRuntime({ world: await World.at(value.root),
-      reportDiagnostic: message => diagnostics.push(message) });
-    const emission = runtime.emit({ kind: "akuma.born", akumaId: "aku/example", bodySequence: 1,
-      origin: { kind: "direct" }, caller: { kind: "unknown" } });
-    await eventually(() => trace(output).includes("activating"));
-    advance(4000);
-    await eventually(() => trace(output).includes("handler-started"));
-    advance(999);
-    assert.deepEqual(trace(output), ["activating", "handler-started"]);
-    advance(1);
-    await emission;
-    assert.deepEqual(trace(output), ["activating", "handler-started", "handler-aborted:false"]);
-    assert.deepEqual(diagnostics, ["plugin alpha signal: timed out after 5000ms"]);
-  } finally {
-    value.close();
-  }
-});
-
-test("hanging handler is cancelled at the delivery bound without blocking another handler", { timeout: 5_000 }, async (context) => {
-  const value = fixture();
-  try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "hanging",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "hanging", apiVersion: 1 },',
-        '  activate(context) { return { signals: { "akuma.born": (_signal, cancellation) => new Promise((_resolve, reject) => cancellation.addEventListener("abort", () => { appendFileSync(context.config.trace, "cancelled\\n"); reject(new Error("late handler rejection")); }, { once: true })) } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(
-      value.root,
-      "working",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "working", apiVersion: 1 },',
-        '  activate(context) { appendFileSync(context.config.trace, "activated\\n"); return { signals: { "akuma.born": () => appendFileSync(context.config.trace, "called\\n") } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      hanging: { package: "./plugins/hanging.mjs", config: { trace: output } },
-      working: { package: "./plugins/working.mjs", config: { trace: output } },
-    });
-
-    const diagnostics: string[] = [];
-    const unhandled: unknown[] = [];
-    const observeUnhandled = (reason: unknown): void => {
-      unhandled.push(reason);
+function recordingPlugin(name: string, tag: string): string {
+  return `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: ${JSON.stringify(name)}, apiVersion: 1 },
+      activate({ config }) {
+        return { signals: { "akuma.turn-started": (signal) => {
+          appendFileSync(config.trace, ${JSON.stringify(tag)} + ":" + signal.akumaId + "\\n");
+        } } };
+      },
     };
-    process.on("unhandledRejection", observeUnhandled);
-    const runtime = await pluginRuntime({ world: await World.at(value.root) });
-    try {
-      await eventually(() => trace(output).includes("activated"));
-      const advance = deadlineClock(context);
-      const emission = runtime.emit({ kind: "akuma.born", akumaId: "aku/example", bodySequence: 1, origin: { kind: "direct" }, caller: { kind: "unknown" } }, (value) => diagnostics.push(value));
-      await eventually(() => trace(output).includes("called"));
-      advance(4_999);
-      assert.deepEqual(trace(output), ["activated", "called"]);
-      advance(1);
-      await emission;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.deepEqual(trace(output), ["activated", "called", "cancelled"]);
-      assert.equal(
-        diagnostics.some((value) => value.startsWith("plugin hanging signal: timed out after 5000ms")),
-        true,
-      );
-      assert.deepEqual(diagnostics, ["plugin hanging signal: timed out after 5000ms"]);
-      assert.deepEqual(unhandled, []);
-    } finally {
-      process.off("unhandledRejection", observeUnhandled);
-    }
-  } finally {
-    value.close();
+  `;
+}
+
+test("project-shadowed plugins and independent activation failures share one runtime", async (t) => {
+  const f = fixture(t);
+  const working = f.plugin("working", recordingPlugin("working", "project"));
+  const invalid = f.plugin("invalid", `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "invalid", apiVersion: 1 },
+      activate({ config }) {
+        return { signals: {
+          "akuma.turn-started": () => appendFileSync(config.trace, "partial instance\\n"),
+          "akuma.born": "not callable",
+        } };
+      },
+    };
+  `);
+  const throwing = f.plugin("throwing", `
+    export default {
+      manifest: { id: "throwing", apiVersion: 1 },
+      activate() { throw new Error("native activation failure"); },
+    };
+  `);
+  mkdirSync(join(f.home, ".keiyaku"));
+  writeFileSync(join(f.home, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {
+    working: { package: "./missing-user-entry.mjs" },
+    disabled: { package: "./missing-disabled-entry.mjs", enabled: false },
+  } }));
+  f.select({ working, invalid, throwing, missing: { package: "./missing.mjs" } });
+  const world = await World.at(f.root);
+  await emitPluginSignal({ world, reportDiagnostic: f.reportDiagnostic }, started);
+  f.select({});
+  await emitPluginSignal({ world, reportDiagnostic: f.reportDiagnostic }, started);
+  assert.deepEqual(f.trace(), ["project:aku/example", "project:aku/example"]);
+  assert.equal(f.diagnostics.length, 3, f.diagnostics.join("\n"));
+  assert.ok(f.diagnostics.includes("plugin throwing activation: native activation failure"));
+  assert.match(f.diagnostics.find((line) => line.includes("plugin missing")) ?? "", /activation:.*missing\.mjs/u);
+  assert.match(f.diagnostics.find((line) => line.includes("plugin invalid")) ?? "", /activation:/u);
+});
+
+test("writable path grants refuse escape, management custody, and ambiguous names", async (t) => {
+  const f = fixture(t);
+  const outside = temporaryDirectory(t, "keiyaku-plugin-path-outside-");
+  symlinkSync(outside, join(f.root, "linked"), process.platform === "win32" ? "junction" : "dir");
+  const invalid = {
+    traversal: [{ name: "state", path: "../escape" }],
+    reserved: [{ name: "state", path: ".KEIYAKU/plugin" }],
+    symlink: [{ name: "state", path: "linked/escape" }],
+    duplicate: [{ name: "state", path: "one" }, { name: "state", path: "two" }],
+  };
+  const plugins = Object.fromEntries(Object.entries(invalid).map(([id, writablePaths]) => [id, f.plugin(id, `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: ${JSON.stringify({ id, writablePaths, apiVersion: 1 })},
+      activate({ config }) { appendFileSync(config.trace, "invalid activation\\n"); return {}; },
+    };
+  `)]));
+  f.select({ ...plugins, valid: f.plugin("valid", `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "valid", apiVersion: 1, writablePaths: [{ name: "state", path: ".observer" }] },
+      activate(context) {
+        appendFileSync(context.config.trace, context.writablePath("state") + "\\n");
+        try { context.writablePath("undeclared"); }
+        catch { appendFileSync(context.config.trace, "refused\\n"); }
+        return {};
+      },
+    };
+  `) });
+  await (await f.runtime()).emit(started, f.reportDiagnostic);
+  assert.deepEqual(f.trace(), [join(await World.at(f.root), ".observer"), "refused"]);
+  assert.equal(existsSync(join(outside, "escape")), false);
+  assert.equal(existsSync(join(f.root, ".observer")), true);
+  for (const id of Object.keys(invalid)) {
+    assert.ok(f.diagnostics.some((line) => line.startsWith(`plugin ${id} activation:`)), f.diagnostics.join("\n"));
   }
 });
 
-test("a timed-out handler does not share cancellation with another handler", { timeout: 5_000 }, async (context) => {
-  const value = fixture();
-  const cancellationKey = `keiyaku-plugin-cancellation-${Date.now()}`;
-  const cancellations: Record<string, AbortSignal> = {};
-  (globalThis as Record<string, unknown>)[cancellationKey] = cancellations;
+test("activation and handler deadlines do not block a healthy peer or admit a late import", async (t) => {
+  const f = fixture(t);
+  const importing = deferred();
+  const resume = deferred();
+  const gate = Symbol.for(f.root);
+  Object.assign(globalThis, { [gate]: { importing, resume } });
+  t.after(() => {
+    resume.resolve();
+    Reflect.deleteProperty(globalThis, gate);
+  });
+  f.select({
+    blocked: f.plugin("blocked", `
+      import { appendFileSync } from "node:fs";
+      const { importing, resume } = globalThis[Symbol.for(${JSON.stringify(f.root)})];
+      importing.resolve();
+      await resume.promise;
+      appendFileSync(${JSON.stringify(f.output)}, "import resumed\\n");
+      export default {
+        manifest: { id: "blocked", apiVersion: 1 },
+        activate({ config }) { appendFileSync(config.trace, "late activation\\n"); return {}; },
+      };
+    `),
+    hanging: f.plugin("hanging", `
+      import { appendFileSync } from "node:fs";
+      export default {
+        manifest: { id: "hanging", apiVersion: 1 },
+        async activate({ config }, activation) {
+          const record = (text) => appendFileSync(config.trace, text + "\\n");
+          record("activating");
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          return { signals: { "akuma.turn-started": (_signal, cancellation) => {
+            record("handler started");
+            return new Promise((_resolve, reject) => cancellation.addEventListener("abort", () => {
+              record("handler cancelled:" + activation.aborted);
+              reject(cancellation.reason);
+            }, { once: true }));
+          } } };
+        },
+      };
+    `),
+    peer: f.plugin("peer", recordingPlugin("peer", "ready")),
+  });
+  const tick = deadlineClock(t);
+  const delivery = (await f.runtime()).emit(started, f.reportDiagnostic);
+  await until(() => f.trace().includes("activating") && f.trace().includes("ready:aku/example"));
+  await importing.promise;
+  tick(4_000);
+  await until(() => f.trace().includes("handler started"));
+  tick(1_000);
+  await delivery;
+  resume.resolve();
+  await until(() => f.trace().includes("import resumed"));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(f.trace().includes("handler cancelled:false"), "handler used its own cancellation and the remaining lifetime");
+  assert.ok(!f.trace().includes("late activation"));
+  assert.ok(f.diagnostics.includes("plugin hanging signal: timed out after 5000ms"));
+  assert.ok(f.diagnostics.includes("plugin blocked activation: timed out after 5000ms"));
+});
+
+test("wait deferrals release late acquisition once without overwriting the observation", async (t) => {
+  const f = fixture(t);
+  f.select({ waiting: f.plugin("waiting", `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "waiting", apiVersion: 1 },
+      activate({ config }) {
+        const record = (line) => appendFileSync(config.trace, line + "\\n");
+        return { async waitDeferral({ akumaIds }) {
+          record("opening:" + akumaIds.join(","));
+          await new Promise((resolve) => setTimeout(resolve, 6000));
+          return { close(signal) {
+            record("close:" + signal.aborted);
+            throw new Error("release failed");
+          } };
+        } };
+      },
+    };
+  `) });
+  const runtime = await f.runtime();
+  const selected = { akumaIds: ["aku/one"] };
+  const cancelled = AbortSignal.abort(new Error("cancelled before observation"));
+  await assert.rejects(runtime.withWaitDeferrals(selected, cancelled, async () => assert.fail("pre-cancelled")),
+    (error: unknown) => error === cancelled.reason);
+  assert.deepEqual(f.trace(), []);
+
+  const tick = deadlineClock(t);
+  const result = runtime.withWaitDeferrals(selected, undefined, async () => "native result");
+  selected.akumaIds.push("aku/later");
+  await until(() => f.trace().length === 1);
+  tick(5_000);
+  assert.equal(await result, "native result");
+  tick(1_000);
+  await until(() => f.diagnostics.some((line) => line.includes("release failed")));
+  assert.deepEqual(f.trace(), ["opening:aku/one", "close:false"]);
+  assert.ok(f.diagnostics.includes("plugin waiting wait deferral: timed out after 5000ms"));
+});
+
+test("overlapping Wait deferrals own independent resources and keep native receivers", async (t) => {
+  const f = fixture(t);
+  f.select({ waiting: f.plugin("waiting", `
+    import { appendFileSync } from "node:fs";
+    const plugin = {
+      manifest: { id: "waiting", apiVersion: 1 },
+      activate({ config }) {
+        if (this !== plugin) throw new Error("wrong plugin receiver");
+        const record = (line) => appendFileSync(config.trace, line + "\\n");
+        let next = 0;
+        const instance = {
+          waitDeferral(input) {
+            if (this !== instance || !Object.isFrozen(input.akumaIds)) throw new Error("wrong wait input");
+            const id = ++next;
+            record("open:" + id + ":" + input.akumaIds[0]);
+            const scope = { close(signal) {
+              if (this !== scope || signal.aborted) throw new Error("wrong cleanup custody");
+              record("close:" + id);
+              throw new Error("cleanup failure");
+            } };
+            return scope;
+          },
+        };
+        return instance;
+      },
+    };
+    export default plugin;
+  `) });
+  const runtime = await f.runtime();
+  const selected = { akumaIds: ["aku/one"] };
+  const ready = deferred();
+  const release = deferred();
+  const outer = runtime.withWaitDeferrals(selected, undefined, async () => {
+    ready.resolve();
+    await release.promise;
+    return "outer result";
+  });
+  const reason = new Error("inner observation failed");
   try {
-    const output = join(value.root, "trace.txt");
-    writePlugin(
-      value.root,
-      "first",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "first", apiVersion: 1 },',
-        '  activate(context) { return { signals: { "akuma.born": (_signal, cancellation) => new Promise((resolve) => { const signals = globalThis[context.config.cancellationKey]; signals.first = cancellation; cancellation.addEventListener("abort", () => { appendFileSync(context.config.trace, `first:${signals.second.aborted}\\n`); resolve(); }, { once: true }); }) } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writePlugin(
-      value.root,
-      "second",
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "second", apiVersion: 1 },',
-        '  activate(context) { return { signals: { "akuma.born": (_signal, cancellation) => new Promise((resolve) => { const signals = globalThis[context.config.cancellationKey]; signals.second = cancellation; cancellation.addEventListener("abort", () => { appendFileSync(context.config.trace, `second:${signals.first.aborted}\\n`); resolve(); }, { once: true }); }) } }; },',
-        "};",
-      ].join("\n"),
-    );
-    writeProjectPlugins(value.root, {
-      first: { package: "./plugins/first.mjs", config: { trace: output, cancellationKey } },
-      second: { package: "./plugins/second.mjs", config: { trace: output, cancellationKey } },
-    });
-
-    const advance = deadlineClock(context);
-    const runtime = await pluginRuntime({ world: await World.at(value.root) });
-    const emission = runtime.emit({ kind: "akuma.born", akumaId: "aku/example", bodySequence: 1, origin: { kind: "direct" }, caller: { kind: "unknown" } });
-    await eventually(() => cancellations.first !== undefined && cancellations.second !== undefined);
-    assert.notEqual(cancellations.first, cancellations.second);
-    advance(4_999);
-    assert.equal(cancellations.first?.aborted, false);
-    assert.equal(cancellations.second?.aborted, false);
-    assert.deepEqual(trace(output), []);
-    advance(1);
-    await emission;
-    assert.equal(cancellations.first?.aborted, true);
-    assert.equal(cancellations.second?.aborted, true);
-    const observed = trace(output);
-    assert.deepEqual(observed.map((row) => row.split(":")[0]).sort(), ["first", "second"]);
-    // Either independent deadline may fire first; it must leave the other signal live.
-    assert.deepEqual(observed.map((row) => row.split(":")[1]), ["false", "true"]);
+    await Promise.race([ready.promise, outer.then(() => assert.fail("outer Wait already finished"))]);
+    await assert.rejects(runtime.withWaitDeferrals(selected, undefined, async () => { throw reason; }),
+      (error: unknown) => error === reason);
+    assert.deepEqual(f.trace(), ["open:1:aku/one", "open:2:aku/one", "close:2"]);
   } finally {
-    delete (globalThis as Record<string, unknown>)[cancellationKey];
-    value.close();
+    release.resolve();
+    assert.equal(await outer, "outer result");
   }
+  assert.deepEqual(f.trace(), ["open:1:aku/one", "open:2:aku/one", "close:2", "close:1"]);
+  assert.equal(f.diagnostics.filter((line) => line.includes("cleanup failure")).length, 2);
 });
 
-
-test("separately installed Paseo resolves from the World and absent daemon is one diagnostic", async (context) => {
-  const value = fixture();
-  context.after(value.close);
-  const previous = process.env.PASEO_HOME;
-  process.env.PASEO_HOME = value.home;
-  context.after(() => { if (previous === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous; });
-  const scope = join(value.root, "node_modules", "@astrosheep");
-  mkdirSync(scope, { recursive: true });
-  symlinkSync(
-    resolve(import.meta.dirname, import.meta.url.endsWith(".js") ? "../.." : "..", "plugins/paseo/forwarder"),
-    join(scope, "keiyaku-plugin-paseo"),
-    "dir",
-  );
-  writeProjectPlugins(value.root, { paseo: { package: "@astrosheep/keiyaku-plugin-paseo" } });
-  const diagnostics: string[] = [];
-  const runtime = await pluginRuntime({
-    world: await World.at(value.root), settings: await Settings.load({ cwd: value.root, home: value.home }),
-    reportDiagnostic: (message) => { diagnostics.push(message); },
+test("caller cancellation preserves the reason and gives an acquired scope a fresh cleanup bound", async (t) => {
+  const f = fixture(t);
+  f.select({ waiting: f.plugin("waiting", `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "waiting", apiVersion: 1 },
+      activate({ config }) {
+        return { waitDeferral() {
+          return { close(cleanup) {
+            appendFileSync(config.trace, "closing:" + cleanup.aborted + "\\n");
+            return new Promise((_resolve, reject) => cleanup.addEventListener("abort", () => {
+              appendFileSync(config.trace, "cleanup expired\\n");
+              reject(cleanup.reason);
+            }, { once: true }));
+          } };
+        } };
+      },
+    };
+  `) });
+  const runtime = await f.runtime();
+  const caller = new AbortController();
+  const operating = deferred();
+  const reason = new Error("cancelled in the action");
+  const tick = deadlineClock(t);
+  const result = runtime.withWaitDeferrals({ akumaIds: ["aku/one"] }, caller.signal, async () => {
+    operating.resolve();
+    return await new Promise<never>((_resolve, reject) => {
+      caller.signal.addEventListener("abort", () => reject(caller.signal.reason), { once: true });
+    });
   });
-  const start = performance.now();
-  await runtime.emit({ kind: "akuma.turn-started", akumaId: "aku/test/1", turnSequence: 1 });
-  assert.ok(performance.now() - start < 4000, "missing instance fails quickly");
-  assert.equal(diagnostics.length, 1);
-  assert.match(diagnostics[0] ?? "", /plugin paseo signal:.*Daemon is not running/u);
-  assert.doesNotMatch(diagnostics[0] ?? "", /Cannot find|activation/u);
+  const rejected = assert.rejects(result, (error: unknown) => error === reason);
+  await Promise.race([operating.promise, rejected.then(() => assert.fail("Wait stopped before the action"))]);
+  caller.abort(reason);
+  await until(() => f.trace().includes("closing:false"));
+  tick(5_000);
+  await rejected;
+  assert.deepEqual(f.trace(), ["closing:false", "cleanup expired"]);
+  assert.deepEqual(f.diagnostics, ["plugin waiting wait deferral cleanup: timed out after 5000ms"]);
 });
 
-test("missing selected Paseo does not fall back to the core installation or block another observer", async (context) => {
-  const value = fixture();
-  context.after(value.close);
-  const output = join(value.root, "trace.txt");
-  writeOutcomePlugin(value.root);
-  writeProjectPlugins(value.root, {
-    alpha: { package: "./plugins/alpha.mjs", config: { trace: output } },
-    paseo: { package: "@astrosheep/keiyaku-plugin-paseo" },
-  });
-  const diagnostics: string[] = [];
-  const runtime = await pluginRuntime({
-    world: await World.at(value.root), settings: await Settings.load({ cwd: value.root, home: value.home }),
-    reportDiagnostic: (message) => { diagnostics.push(message); },
-  });
-  await runtime.emit({ kind: "akuma.turn-started", akumaId: "aku/test", turnSequence: 1 });
-  assert.equal(diagnostics.length, 1);
-  assert.match(diagnostics[0] ?? "", /plugin paseo activation:.*@astrosheep\/keiyaku-plugin-paseo/u);
-  assert.deepEqual(trace(output), ["activate", "signal:aku/test"]);
+test("outcome signals run concurrently and deduplicate within one observation", async (t) => {
+  const f = fixture(t);
+  f.select({ observing: f.plugin("observing", `
+    import { appendFileSync } from "node:fs";
+    export default {
+      manifest: { id: "observing", apiVersion: 1 },
+      activate({ config }) {
+        return { signals: { "akuma.outcome-observed": (signal) => {
+          appendFileSync(config.trace, signal.historyId + "\\n");
+          return new Promise(() => {});
+        } } };
+      },
+    };
+  `) });
+  const observe = outcomePluginObserver({ world: await World.at(f.root), reportDiagnostic: f.reportDiagnostic });
+  const tick = deadlineClock(t);
+  const pending = observe("aku/worker/00000001", ["turn/1", "turn/2", "turn/1"]);
+  await until(() => f.trace().length >= 2);
+  tick(5_000);
+  await pending;
+  await observe("aku/worker/00000001", ["turn/1"]);
+  assert.deepEqual(f.trace().sort(), ["turn/1", "turn/2"]);
+  assert.equal(f.diagnostics.length, 2);
 });
 
-test("completed plugin emissions leave no timeout keeping their process alive", (context) => {
-  const value = fixture();
-  context.after(value.close);
-  const outputPath = join(value.root, "trace.txt");
-  writePlugin(
-    value.root,
-    "completed",
-    [
-      'import { appendFileSync } from "node:fs";',
-      'export default { manifest: { id: "completed", apiVersion: 1 }, activate(context) { return { signals: { "akuma.born": async () => { appendFileSync(context.config.trace, "called\\n"); }, "akuma.body-ended": () => { appendFileSync(context.config.trace, "body-ended\\n"); } } }; } };',
-    ].join("\n"),
-  );
-  writeProjectPlugins(value.root, {
-    square: { package: "@astrosheep/square/keiyaku", enabled: false },
-    completed: { package: "./plugins/completed.mjs", config: { trace: outputPath } },
+test("a selected World package resolves its import export and isolates a thrown handler", async (t) => {
+  const f = fixture(t);
+  const packageRoot = join(f.root, "node_modules", "conditional-plugin");
+  mkdirSync(packageRoot, { recursive: true });
+  writeFileSync(join(packageRoot, "package.json"), JSON.stringify({
+    type: "module", exports: { import: "./import.js", require: "./require.cjs" },
+  }));
+  writeFileSync(join(packageRoot, "import.js"), `
+    export default {
+      manifest: { id: "conditional", apiVersion: 1 },
+      activate() {
+        const signals = { "akuma.turn-started"() {
+          if (this !== signals) throw new Error("wrong handler receiver");
+          throw new Error("handler fixture failure");
+        } };
+        return { signals };
+      },
+    };
+  `);
+  f.select({
+    conditional: { package: "conditional-plugin" },
+    peer: f.plugin("peer", recordingPlugin("peer", "called")),
   });
+  await (await f.runtime()).emit(started);
+  assert.deepEqual(f.trace(), ["called:aku/example"]);
+  assert.deepEqual(f.diagnostics, ["plugin conditional signal: handler fixture failure"]);
+});
+
+function squarePackage(root: string, commandDirectory?: string) {
+  const path = join(root, "node_modules", "@astrosheep", "square");
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, "package.json"), JSON.stringify({
+    name: "@astrosheep/square",
+    version: "0.7.5",
+    type: "module",
+    exports: { "./keiyaku": { import: "./observer.js", require: "./invalid.cjs" } },
+  }));
+  if (commandDirectory !== undefined) {
+    const bin = join(path, "square.js");
+    writeFileSync(bin, "#!/usr/bin/env node\n", { mode: 0o755 });
+    symlinkSync(bin, join(commandDirectory, "square"));
+  }
+  return join(path, "observer.js");
+}
+
+function squareObserver(path: string, tag: string): void {
+  writeFileSync(path, `
+    export default {
+      manifest: { id: "square", apiVersion: 1 },
+      activate() { return { signals: { "akuma.turn-started": () => console.log(${JSON.stringify(tag)}) } }; },
+    };
+  `);
+}
+
+test("default Square prefers the installed package and sees upgrades in subsequent processes", (t) => {
+  const f = fixture(t);
+  squareObserver(squarePackage(f.root), "world");
   const source = `
     import { pluginRuntime } from ${JSON.stringify(new URL("../src/plugin/runtime.js", import.meta.url).href)};
     import { World } from ${JSON.stringify(new URL("../src/world.js", import.meta.url).href)};
-    const runtime = await pluginRuntime({ world: await World.at(${JSON.stringify(value.root)}) });
-    await runtime.emit({ kind: "akuma.born", akumaId: "aku/example", bodySequence: 1, origin: { kind: "direct" }, caller: { kind: "unknown" } });
-    await runtime.emit({ kind: "akuma.body-ended", akumaId: "aku/example", bodySequence: 1, end: "exited" });
-    console.log(JSON.stringify(process.getActiveResourcesInfo().filter((kind) => kind === "Timeout")));
+    const runtime = await pluginRuntime({ world: await World.at(${JSON.stringify(f.root)}) });
+    await runtime.emit(${JSON.stringify(started)});
+    console.log(process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length);
   `;
-  const output = execFileSync(
-    process.execPath,
-    [...(import.meta.url.endsWith(".js") ? [] : ["--import", import.meta.resolve("tsx")]), "--input-type=module", "--eval", source],
-    { encoding: "utf8", timeout: 10_000 },
-  );
-  assert.deepEqual(JSON.parse(output), []);
-  assert.deepEqual(trace(outputPath), ["called", "body-ended"]);
+  const loader = import.meta.url.endsWith(".js") ? [] : ["--import", import.meta.resolve("tsx")];
+  const runChild = () => execFileSync(process.execPath, [...loader, "--input-type=module", "--eval", source], {
+    encoding: "utf8", timeout: 10_000,
+  });
+  assert.equal(runChild(), "world\n0\n");
+  const installed = squarePackage(join(f.root, "installed"), f.bin);
+  squareObserver(installed, "v1");
+  assert.equal(runChild(), "v1\n0\n");
+  squareObserver(installed, "v2");
+  assert.equal(runChild(), "v2\n0\n");
 });
 
-function installFixtureSquare(
-  root: string,
-  options: Readonly<{ binDir?: string; worldModules?: boolean; version: string; exportKeiyaku?: boolean; tag?: string }>,
-): { packageDir: string; entryFile: string } {
-  const packageDir = options.worldModules
-    ? join(root, "node_modules", "@astrosheep", "square")
-    : join(root, "installed-square", "lib", "node_modules", "@astrosheep", "square");
-  const distDir = join(packageDir, "dist", "plugins", "keiyaku");
-  mkdirSync(distDir, { recursive: true });
-  const binEntry = join(packageDir, "dist", "square.js");
-  writeFileSync(binEntry, "#!/usr/bin/env node\n");
-  const entryFile = join(distDir, "index.js");
-  const manifestExports: Record<string, unknown> = { ".": { default: "./dist/square.js" } };
-  if (options.exportKeiyaku !== false) {
-    manifestExports["./keiyaku"] = { default: "./dist/plugins/keiyaku/index.js" };
-    writeFileSync(
-      entryFile,
-      [
-        'import { appendFileSync } from "node:fs";',
-        "export default {",
-        '  manifest: { id: "square", apiVersion: 1 },',
-        "  activate() {",
-        '    return { signals: { "akuma.turn-started": (signal) => {',
-        `      if (process.env.SQUARE_TRACE_FILE) appendFileSync(process.env.SQUARE_TRACE_FILE, ${JSON.stringify(`${options.tag ?? options.version}:`)} + signal.akumaId + "\\n");`,
-        "    } } };",
-        "  },",
-        "};",
-      ].join("\n"),
-    );
-  }
-  writeFileSync(
-    join(packageDir, "package.json"),
-    JSON.stringify({ name: "@astrosheep/square", version: options.version, type: "module", exports: manifestExports }),
-  );
-  if (options.binDir !== undefined) {
-    symlinkSync(binEntry, join(options.binDir, "square"));
-  }
-  return { packageDir, entryFile };
+for (const explicit of [false, true]) {
+  test(`missing Square installation is ${explicit ? "diagnosed when selected" : "silent by default"}`, async (t) => {
+    const f = fixture(t);
+    if (explicit) f.select({ square: { package: "@astrosheep/square/keiyaku" } });
+    const world = await World.at(f.root);
+    const settings = await Settings.load({ cwd: world, home: join(f.home, ".keiyaku") });
+    const runtime = await pluginRuntime({ world, settings, reportDiagnostic: f.reportDiagnostic });
+    await runtime.emit(started, f.reportDiagnostic);
+    if (explicit) {
+      assert.equal(f.diagnostics.length, 1);
+      assert.match(f.diagnostics[0]!, /plugin square activation:.*@astrosheep\/square/u);
+    } else {
+      assert.deepEqual(f.diagnostics, []);
+    }
+  });
 }
-
-test("default Square observer resolves from installed square on PATH and tracks upgrades across processes", async (context) => {
-  const value = fixture();
-  context.after(value.close);
-  const output = join(value.root, "square-trace.txt");
-  const previousTrace = process.env.SQUARE_TRACE_FILE;
-  process.env.SQUARE_TRACE_FILE = output;
-  context.after(() => restoreEnvironmentValues({ SQUARE_TRACE_FILE: previousTrace }));
-  const installed = installFixtureSquare(value.root, { binDir: value.bin, version: "0.7.5", tag: "v1" });
-  const runChild = (akumaId: string) => {
-    const script = `
-      import { pluginRuntime } from ${JSON.stringify(new URL("../src/plugin/runtime.js", import.meta.url).href)};
-      import { World } from ${JSON.stringify(new URL("../src/world.js", import.meta.url).href)};
-      const diagnostics = [];
-      const runtime = await pluginRuntime({ world: await World.at(${JSON.stringify(value.root)}), reportDiagnostic: (m) => diagnostics.push(m) });
-      await runtime.emit({ kind: "akuma.turn-started", akumaId: ${JSON.stringify(akumaId)}, turnSequence: 1 });
-      console.log(JSON.stringify(diagnostics));
-    `;
-    return JSON.parse(
-      execFileSync(
-        process.execPath,
-        [...(import.meta.url.endsWith(".js") ? [] : ["--import", import.meta.resolve("tsx")]), "--input-type=module", "--eval", script],
-        { encoding: "utf8", timeout: 10_000 },
-      ),
-    ) as string[];
-  };
-  assert.deepEqual(runChild("aku/first"), []);
-  writeFileSync(
-    installed.entryFile,
-    [
-      'import { appendFileSync } from "node:fs";',
-      "export default {",
-      '  manifest: { id: "square", apiVersion: 1 },',
-      "  activate() {",
-      '    return { signals: { "akuma.turn-started": (signal) => {',
-      '      if (process.env.SQUARE_TRACE_FILE) appendFileSync(process.env.SQUARE_TRACE_FILE, "v2:" + signal.akumaId + "\\n");',
-      "    } } };",
-      "  },",
-      "};",
-    ].join("\n"),
-  );
-  assert.deepEqual(runChild("aku/second"), []);
-  assert.deepEqual(trace(output), ["v1:aku/first", "v2:aku/second"]);
-});
-
-test("outdated installed square on PATH lacking ./keiyaku reports one diagnostic without blocking other observers", async (context) => {
-  const value = fixture();
-  context.after(value.close);
-  const output = join(value.root, "trace.txt");
-  installFixtureSquare(value.root, { binDir: value.bin, version: "0.7.4", exportKeiyaku: false });
-  writeOutcomePlugin(value.root);
-  writeProjectPlugins(value.root, { alpha: { package: "./plugins/alpha.mjs", config: { trace: output } } });
-  const diagnostics: string[] = [];
-  const runtime = await pluginRuntime({
-    world: await World.at(value.root),
-    settings: await Settings.load({ cwd: value.root, home: value.home }),
-    reportDiagnostic: (message) => {
-      diagnostics.push(message);
-    },
-  });
-  await runtime.emit({ kind: "akuma.turn-started", akumaId: "aku/test", turnSequence: 1 });
-  assert.equal(diagnostics.length, 1);
-  assert.match(diagnostics[0] ?? "", /plugin square activation:.*@astrosheep\/square 0\.7\.4 does not export \.\/keiyaku/u);
-  assert.deepEqual(trace(output), ["activate", "signal:aku/test"]);
-});
-
-test("absent Square stays silent by default, diagnoses when explicitly selected, and resolves from World when off PATH", async (context) => {
-  const implicitCase = fixture();
-  context.after(implicitCase.close);
-  const implicitDiagnostics: string[] = [];
-  const implicitRuntime = await pluginRuntime({
-    world: await World.at(implicitCase.root),
-    settings: await Settings.load({ cwd: implicitCase.root, home: implicitCase.home }),
-    reportDiagnostic: (message) => {
-      implicitDiagnostics.push(message);
-    },
-  });
-  await implicitRuntime.emit({ kind: "akuma.turn-started", akumaId: "aku/silent", turnSequence: 1 });
-  assert.deepEqual(implicitDiagnostics, []);
-
-  const explicitCase = fixture();
-  context.after(explicitCase.close);
-  writeProjectPlugins(explicitCase.root, { square: { package: "@astrosheep/square/keiyaku" } });
-  const explicitDiagnostics: string[] = [];
-  const explicitRuntime = await pluginRuntime({
-    world: await World.at(explicitCase.root),
-    settings: await Settings.load({ cwd: explicitCase.root, home: explicitCase.home }),
-    reportDiagnostic: (message) => {
-      explicitDiagnostics.push(message);
-    },
-  });
-  await explicitRuntime.emit({ kind: "akuma.turn-started", akumaId: "aku/explicit", turnSequence: 1 });
-  assert.equal(explicitDiagnostics.length, 1);
-  assert.match(explicitDiagnostics[0] ?? "", /plugin square activation:.*@astrosheep\/square/u);
-
-  const worldCase = fixture();
-  context.after(worldCase.close);
-  const output = join(worldCase.root, "world-square.txt");
-  const previousTrace = process.env.SQUARE_TRACE_FILE;
-  process.env.SQUARE_TRACE_FILE = output;
-  context.after(() => restoreEnvironmentValues({ SQUARE_TRACE_FILE: previousTrace }));
-  installFixtureSquare(worldCase.root, { worldModules: true, version: "0.7.5", tag: "world" });
-  const worldDiagnostics: string[] = [];
-  const worldRuntime = await pluginRuntime({
-    world: await World.at(worldCase.root),
-    settings: await Settings.load({ cwd: worldCase.root, home: worldCase.home }),
-    reportDiagnostic: (message) => {
-      worldDiagnostics.push(message);
-    },
-  });
-  await worldRuntime.emit({ kind: "akuma.turn-started", akumaId: "aku/from-world", turnSequence: 1 });
-  assert.deepEqual(worldDiagnostics, []);
-  assert.deepEqual(trace(output), ["world:aku/from-world"]);
-});

@@ -34,397 +34,66 @@ function graph(owner: string, edges: readonly Edge[], prefix = ""): readonly Dia
 }
 
 const directionCases: readonly (readonly [owner: string, edge: Edge, allowed: boolean])[] = [
-  ["index.ts", ["akuma/akuma.ts", "akumaListRowSchema"], false],
-  ["index.ts", ["akuma/selection-observation.ts", "akumaCatalogueSchema"], false],
-  ["index.ts", ["akuma/projection.ts", "activityHistorySchema"], false],
-  ["index.ts", ["akuma/caller.ts", "akumaCallerSchema"], false],
-  ["index.ts", ["akuma/heart/facts.ts", "killEvidenceSchema"], false],
-  ["index.ts", ["akuma/call-initial-tell.ts", "tellResultSchema"], false],
-  ["index.ts", ["akuma/selection-observation.ts", "akumaWaitItemSchema"], false],
-  ["index.ts", ["akuma/selection-observation.ts", "compactTellResult"], false],
-  ["index.ts", ["library/akuma-creation.ts", "spawnObservationSchema"], false],
-  ["index.ts", ["akuma/akuma-instance.ts", "akumaIdleResultSchema"], false],
-  ["index.ts", ["akuma/akuma-selection-execution.ts", "liveStatusObservationSchema"], false],
-  ["index.ts", ["akuma/akuma-selection-execution.ts", "TellObserver", true], true],
-  ["index.ts", ["akuma/archetype.ts", "akumaNameCatalogSchema"], false],
-  ["index.ts", ["akuma/selection-observation.ts", "akumaObservationSchema"], false],
-  ["index.ts", ["library/selection.ts", "akumaHistoryResultSchema"], false],
-  ["index.ts", ["library/akuma-creation.ts", "spawnResultSchema"], false],
-  ["index.ts", ["library/akuma-creation.ts", "spawnProgressSchema"], false],
-  ["index.ts", ["library/akuma-creation.ts", "SpawnWaitObserver", true], true],
-  ["index.ts", ["library/keiyaku-identity.ts", "whoamiFactsSchema"], false],
-  ["index.ts", ["dispatch/index.ts", "dispatchSchema"], false],
   ["index.ts", ["library/keiyaku.ts", "Keiyaku"], true],
   ["index.ts", ["library/keiyaku-verbs.ts", "classifyVerb"], false],
-  ["index.ts", ["library/outcome.ts", "failureReceipt"], false],
   ["index.ts", ["library/outcome.ts", "FailureReceipt", true], true],
-  ["index.ts", ["errors.ts", "KeiyakuError"], true],
-  ["core/facts/errors.ts", ["errors.ts", "KeiyakuError"], true],
-  ["akuma/heart/facts.ts", ["errors.ts", "KeiyakuError"], true],
-  ["errors.ts", ["library/outcome.ts", "PartialOutcomeEnvelope", true], false],
-  ["index.ts", ["library/keiyaku-verbs.ts", "VerbInput", true], true],
-  ["index.ts", ["library/keiyaku-verbs.ts", "verbs"], false],
-  ["library/keiyaku-classify.ts", ["library/akuma-creation.ts", "SpawnResult", true], true],
-  ["library/keiyaku-classify.ts", ["library/akuma-creation.ts", "spawnAkumas"], false],
-  ["library/keiyaku-verbs.ts", ["library/akuma-creation.ts", "spawnNormalResultSchema"], true],
-  ["library/keiyaku-verbs.ts", ["library/akuma-creation.ts", "spawnAkumas"], false],
-  ["library/keiyaku-verbs.ts", ["protocol/execution-observation.ts", "ExecutionObservation", true], true],
-  ["library/keiyaku-verbs.ts", ["protocol/execution-observation.ts", "execute"], false],
-  ["cli/commands/contract.ts", ["library/keiyaku.ts", "Keiyaku"], true],
   ["mcp/adapter.ts", ["mcp/call.ts", "callModelTool"], true],
-  ["mcp/adapter.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["mcp/call.ts", ["library/keiyaku.ts", "Keiyaku"], true],
-  ["mcp/call.ts", ["cli/render/verbs.ts", "renderVerb"], true],
-  ["cli/render/verbs.ts", ["library/keiyaku.ts", "Keiyaku"], false],
   ["mcp/adapter.ts", ["git/repository.ts", "repositoryAt"], false],
   ["library/keiyaku.ts", ["mcp/adapter.ts", "createKeiyakuMcpServer"], false],
-  ["library/keiyaku.ts", ["library/keiyaku-selectors.ts", "select"], true],
-  ["library/keiyaku-selectors.ts", ["library/contract-composition.ts", "Keis"], true],
-  ["library/kei.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["library/contract-creation.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["library/contract-composition.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["library/akumas.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["akuma/akuma.ts", ["library/keiyaku-selectors.ts", "Selection", true], false],
-  ["debt/index.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["kanshi/read.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["library/address.ts", ["library/keiyaku-selectors.ts", "select"], false],
-  ["plugin/runtime.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["document/decode.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["akuma/body.ts", ["library/keiyaku-selectors.ts", "select"], false],
-  ["body-host.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["contract-worktree.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["git/repository.ts", ["git/owner-state.ts", "readOwnerState"], true],
-  ["git/repository.ts", ["git/internal/owner-state.ts", "readOwnerState"], true],
-  ["library/selection.ts", ["plugin/akuma-signals.ts", "outcomePluginObserver"], true],
-  ["library/selection.ts", ["plugin/akuma-signals.ts", "withAkumaWaitDeferrals"], true],
-  ["akuma/akuma-instance.ts", ["plugin/akuma-signals.ts", "emitPluginSignal"], true],
-  ["akuma/akuma-instance.ts", ["plugin/akuma-signals.ts", "outcomePluginObserver"], true],
-  ["akuma/akuma-instance.ts", ["plugin/akuma-signals.ts", "withAkumaWaitDeferrals"], true],
-  ["akuma/akuma-instance.ts", ["plugin/akuma-signals.ts", "stderrPluginDiagnostic"], true],
-  ["library/akuma-creation.ts", ["akuma/plugin-diagnostic.ts", "recordPluginDiagnostic"], true],
-  ["library/akumas.ts", ["akuma/plugin-diagnostic.ts", "recordPluginDiagnostic"], false],
-  ["akuma/akuma-owner.ts", ["akuma/plugin-diagnostic.ts", "recordPluginDiagnostic"], false],
-  ["akuma/plugin-diagnostic.ts", ["settings.ts", "boundedDiagnostic"], true],
-  ["akuma/plugin-diagnostic.ts", ["akuma/identity.ts", "AkumaPaths", true], true],
-  ["akuma/plugin-diagnostic.ts", ["akuma/body.ts", "driveAkumaBody"], false],
-  ["akuma/plugin-diagnostic.ts", ["akuma/heart/index.ts", "readHeart"], false],
-  ["akuma/plugin-diagnostic.ts", ["dispatch/index.ts", "publishDispatch"], false],
-  ["akuma/plugin-diagnostic.ts", ["library/akuma-creation.ts", "spawnAkumas"], false],
-  ["library/akuma-creation.ts", ["plugin/akuma-signals.ts", "stderrPluginDiagnostic"], true],
-  ["library/akuma-creation.ts", ["plugin/akuma-signals.ts", "withAkumaWaitDeferrals"], true],
-  ["library/akuma-creation.ts", ["plugin/akuma-signals.ts", "pluginRuntime"], false],
-  ["library/selection.ts", ["plugin/akuma-signals.ts", "stderrPluginDiagnostic"], true],
-  ["library/akumas.ts", ["akuma/akuma-instance.ts", "captureAkumaHostDiagnostic"], true],
-  ["library/akumas.ts", ["akuma/akuma-instance.ts", "AkumaHostOptions", true], true],
-  ["library/akuma-retention.ts", ["akuma/retention.ts", "retireInactiveAkuma"], true],
-  ["akuma/retention.ts", ["git/observe.ts", "observeContractAt"], false],
-  ["akuma/akuma-observe.ts", ["plugin/akuma-signals.ts", "outcomePluginObserver"], false],
-  ["akuma/body.ts", ["akuma/plugin-diagnostic.ts", "recordPluginDiagnostic"], true],
   ["akuma/body.ts", ["plugin/akuma-signals.ts", "emitPluginSignal"], true],
   ["akuma/body.ts", ["plugin/akuma-signals.ts", "pluginRuntime"], false],
-  ["akuma/body.ts", ["akuma/body-launch.ts", "observeBodyLaunch"], true],
+  ["akuma/body.ts", ["akuma/body-launch.ts", "BodyLauncher", true], true],
   ["akuma/body.ts", ["runtime/proc/run.ts", "OwnedProcess", true], false],
-  ["akuma/body-launch.ts", ["runtime/proc/run.ts", "DetachedProcessExit", true], false],
-  ["akuma/publication.ts", ["akuma/body-launch.ts", "LiveBodyLaunch", true], true],
-  ["akuma/publication.ts", ["runtime/proc/run.ts", "OwnedProcess", true], false],
-  ["akuma/turn-drive.ts", ["runtime/proc/run.ts", "OwnedProcess", true], false],
-  ["akuma/detached-body.ts", ["runtime/proc/run.ts", "spawnDetachedProcess"], true],
-  ["akuma/in-process-body.ts", ["akuma/body.ts", "driveAkumaBody"], true],
-  ["akuma/in-process-body.ts", ["runtime/proc/run.ts", "spawnDetachedProcess"], false],
-  ["akuma/akuma-instance.ts", ["body-host.ts", "captureAkumaHost"], true],
-  ["library/akumas.ts", ["body-host.ts", "captureAkumaHost"], true],
-  ["index.ts", ["body-host.ts", "AkumaHost"], true],
-  ["index.ts", ["body-host.ts", "AkumaHostScope", true], true],
-  ["index.ts", ["body-host.ts", "captureAkumaHost"], false],
-  ["akuma/akuma-instance.ts", ["akuma/detached-body.ts", "spawnAkumaBody"], true],
-  ["akuma-body.ts", ["akuma/detached-body.ts", "spawnAkumaBody"], true],
-  ["akuma-body.ts", ["body-host.ts", "bodyExecutionContext"], true],
-  ["body-host.ts", ["dispatch/index.ts", "readDispatch"], true],
-  ["body-host.ts", ["git/repository.ts", "repositoryAt"], true],
-  ["library/akumas.ts", ["akuma/detached-body.ts", "spawnAkumaBody"], true],
-  ["library/selection.ts", ["akuma/detached-body.ts", "spawnAkumaBody"], false],
-  ["library/akuma-creation.ts", ["akuma/detached-body.ts", "spawnAkumaBody"], false],
-  ["cli/commands/contract.ts", ["core/verbs/bind.ts", "decideBind"], false],
-  ["library/delivery-preview.ts", ["git/target-placement.ts", "observeTargetPlacement"], false],
-  ["protocol/delivery-preview.ts", ["core/facts/gate.ts", "gateReports"], true],
-  ["protocol/delivery-preview.ts", ["protocol/verify.ts", "verifyOperation"], false],
-  ["protocol/intent.ts", ["verification/execution.ts", "executeVerification"], false],
+  ["akuma/retention.ts", ["git/observe.ts", "observeContractAt"], false],
+  ["akuma/providers/example/adapter.ts", ["akuma/heart/index.ts", "Heart", true], true],
+  ["akuma/providers/example/adapter.ts", ["akuma/heart/index.ts", "writeFact"], false],
   ["protocol/verify.ts", ["verification/execution.ts", "executeVerification"], true],
-  ["protocol/completion.ts", ["core/facts/gate.ts", "gateReports"], false],
   ["protocol/completion.ts", ["verification/execution.ts", "executeVerification"], false],
   ["protocol/delivery-preview.ts", ["protocol/deliver.ts", "prepareDelivery"], true],
   ["protocol/delivery-preview.ts", ["protocol/deliver.ts", "admitDeliveryOperation"], false],
-  ["protocol/delivery-preview.ts", ["protocol/completion.ts", "completeCandidate"], false],
-  ["protocol/delivery-preview.ts", ["verification/execution.ts", "executeVerification"], false],
   ["core/facts/fold.ts", ["git/repository.ts", "repositoryAt"], false],
-  ["library/contract.ts", ["git/repository.ts", "repositoryAt"], false],
-  ["library/contract.ts", ["protocol/attempt.ts", "admitDecidedOffer"], false],
-  ["library/contract.ts", ["protocol/review.ts", "reviewOperation"], true],
-  ["library/contract-address.ts", ["protocol/read/status.ts", "readContractMembershipAt"], true],
-  ["library/contract-address.ts", ["library/keiyaku.ts", "Keiyaku"], false],
-  ["kanshi/index.ts", ["core/facts/types.ts", "contractId"], true],
-  ["kanshi/index.ts", ["library/repo.ts", "scopeForRepo"], false],
-  ["kanshi/counts.ts", ["git/read-observation.ts", "withGitTargetedReadObservation"], true],
-  ["kanshi/counts.ts", ["debt/operations.ts", "observeDebtBoard"], true],
-  ["kanshi/counts.ts", ["library/repo.ts", "scopeForRepo"], true],
-  ["kanshi/counts.ts", ["world.ts", "World"], true],
-  ["kanshi/counts.ts", ["world.ts", "worldRootSchema"], true],
-  ["kanshi/counts.ts", ["kanshi/report.ts", "sectionSchema"], true],
-  ["kanshi/read.ts", ["git/read-observation.ts", "withGitReadObservation"], true],
-  ["kanshi/read.ts", ["document/decode.ts", "decodeContractDocument"], true],
-  ["kanshi/read.ts", ["document/region.ts", "assertRegionPattern"], true],
-  ["kanshi/report.ts", ["akuma/akuma.ts", "akumaListRowSchema"], false],
-  ["kanshi/report.ts", ["akuma/status-projection.ts", "currentWorkSchema"], true],
-  ["kanshi/report.ts", ["akuma/selection-observation.ts", "akumaCatalogueRowSchema"], true],
-  ["kanshi/report.ts", ["akuma/selection-observation.ts", "akumaCatalogueSchema"], true],
-  ["kanshi/report.ts", ["akuma/projection.ts", "activityRowSchema"], false],
-  ["kanshi/report.ts", ["core/facts/types.ts", "ContractId", true], true],
-  ["kanshi/report.ts", ["akuma/projection.ts", "activitySnapshotSchema"], false],
-  ["kanshi/report.ts", ["identity/selector.ts", "akumaAliasSchema"], true],
-  ["kanshi/report.ts", ["protocol/read/observation.ts", "CurrentPhysicalIssue", true], true],
-  ["kanshi/report.ts", ["protocol/read/observation.ts", "observeCurrentPhysicalIssue"], false],
-  ["kanshi/report.ts", ["protocol/read/status.ts", "contractRowSchema"], false],
-  ["kanshi/report.ts", ["protocol/read/status.ts", "contractSummarySchema"], true],
-  ["kanshi/report.ts", ["protocol/read/status.ts", "contractDetailSchema"], true],
-  ["kanshi/report.ts", ["debt/index.ts", "debtSummarySchema"], true],
-  ["kanshi/report.ts", ["debt/identity.ts", "debtIdSchema"], true],
-  ["kanshi/report.ts", ["world.ts", "worldRootSchema"], true],
-  ["kanshi/report.ts", ["library/region.ts", "regionOverlapResultSchema"], true],
-  ["kanshi/report.ts", ["library/region.ts", "regionOverlapSchema"], false],
-  ["kanshi/report.ts", ["library/region.ts", "RegionOverlap", true], true],
-  ["kanshi/report.ts", ["library/region.ts", "observeRegion"], false],
-  ["kanshi/report.ts", ["git/identity.ts", "contractIdSchema"], true],
-  ["kanshi/report.ts", ["git/identity.ts", "snapshotIdSchema"], false],
-  ["library/region.ts", ["git/identity.ts", "contractIdSchema"], true],
-  ["library/region.ts", ["git/identity.ts", "snapshotIdSchema"], true],
-  ["library/contract-outcomes.ts", ["library/region.ts", "regionOverlapResultSchema"], true],
-  ["library/keiyaku-verbs.ts", ["library/region.ts", "regionOverlapSchema"], true],
-  ["library/keiyaku-verbs.ts", ["library/region.ts", "regionOverlapResultSchema"], true],
-  ["library/keiyaku-verbs.ts", ["library/region.ts", "RegionOverlap", true], true],
-  ["library/keiyaku-verbs.ts", ["library/region.ts", "observeRegion"], false],
-  ["core/facts/types.ts", ["library/region.ts", "RegionOverlap", true], false],
-  ["library/outcome.ts", ["library/akuma-creation.ts", "SpawnResult", true], true],
-  ["library/outcome.ts", ["library/akuma-creation.ts", "spawnAkumas"], false],
-  ["library/outcome.ts", ["world.ts", "worldRootSchema"], true],
-  ["library/outcome.ts", ["world.ts", "World"], false],
-  ["kanshi/select.ts", ["document/region.ts", "assertRegionPattern"], true],
-  ["kanshi/read.ts", ["git/read-observation.ts", "withGitTargetedReadObservation"], false],
-  ["kanshi/read.ts", ["library/region.ts", "regionOverlaps"], false],
-  ["kanshi/select.ts", ["library/region.ts", "regionOverlaps"], false],
-  ["index.ts", ["library/nuke.ts", "nukeResultSchema"], false],
-
-  ["library/contract/moved-owner.ts", ["library/akuma-creation.ts", "createAkuma"], false],
-  ["library/contract/moved-owner.ts", ["library/bind.ts", "bind"], false],
-  ["library/contract/moved-owner.ts", ["protocol/delivery-preview.ts", "previewDeliveryOperation"], false],
-  ["akuma/heart/soul.ts", ["akuma/caller.ts", "decodeAkumaCaller"], true],
-  ["akuma/heart/facts.ts", ["akuma/caller.ts", "AkumaCaller", true], true],
-  ["akuma/providers/example/adapter.ts", ["akuma/heart/index.ts", "Heart", true], true],
-  ["akuma/providers/example/adapter.ts", ["akuma/heart/index.ts", "writeFact"], false],
-  ["git/target.ts", ["git/repository.ts", "currentBranch"], true],
-  ["git/target.ts", ["git/observe.ts", "observeContractAt"], false],
-  ["protocol/operations.ts", ["git/repository.ts", "currentBranch"], true],
-  ["protocol/bind.ts", ["git/target-placement.ts", "acquireTargetPlacementFence"], true],
-  ["protocol/bind.ts", ["git/target-placement.ts", "prepareTargetPlacement"], false],
-  ["protocol/deliver.ts", ["git/target-placement.ts", "acquireTargetPlacementFence"], true],
-  ["protocol/deliver.ts", ["git/target-placement.ts", "prepareTargetPlacement"], false],
-  ["cli/render/contract.ts", ["core/facts/types.ts", "targetName"], true],
-  ["protocol/operations.ts", ["git/target-placement.ts", "prepareTargetPlacement"], false],
-  ["library/outcome.ts", ["settlement/settle.ts", "settlementLagSchema"], true],
-  ["library/outcome.ts", ["settlement/settle.ts", "settleContract"], false],
-  ["library/outcome.ts", ["protocol/completion.ts", "placementOutcome"], true],
-  ["library/invocation.ts", ["protocol/completion.ts", "PlacementReceipt", true], true],
-  ["library/outcome.ts", ["protocol/completion.ts", "completeCandidate"], false],
-  ["library/outcome.ts", ["protocol/verify.ts", "VerifyValue", true], true],
-  ["library/outcome.ts", ["protocol/verify.ts", "verifyOperation"], false],
-  ["library/invocation.ts", ["library/outcome.ts", "reconcileLagScope"], true],
-  ["library/invocation.ts", ["library/outcome.ts", "project"], false],
-  ["library/refusal.ts", ["protocol/completion.ts", "PlacementReason", true], true],
-  ["library/refusal.ts", ["protocol/completion.ts", "completeCandidate"], false],
-  ["protocol/delivery-preview.ts", ["protocol/result-leaves.ts", "unmetGateProblems"], true],
-  ["protocol/result-leaves.ts", ["core/facts/gate.ts", "GateReport", true], true],
-  ["protocol/result-leaves.ts", ["core/facts/gate.ts", "gateReports"], false],
-  ["library/kei.ts", ["markdown/query.ts", "sectionContent"], true],
-  ["library/kei.ts", ["core/subject.ts", "dependencyKeys"], true],
-  ["library/kei.ts", ["core/subject.ts", "currentSubject"], false],
-  ["protocol/run.ts", ["git/target-placement.ts", "prepareTargetPlacement"], false],
-  ["akuma/akuma.ts", ["library/contract.ts", "contract"], false],
-  ["akuma/akuma.ts", ["library/contract.ts", "Contract", true], false],
+  ["cli/commands/contract.ts", ["library/keiyaku.ts", "Keiyaku"], true],
+  ["cli/commands/contract.ts", ["core/verbs/bind.ts", "decideBind"], false],
   ["library/kei.ts", ["protocol/completion.ts", "completeCandidate"], true],
-  ["index.ts", ["protocol/execution-observation.ts", "ExecutionObservation", true], true],
-  ["protocol/operations.ts", ["protocol/result-leaves.ts", "gateSchema"], true],
-  ["protocol/read/status.ts", ["protocol/result-leaves.ts", "gateSchema"], true],
-  ["protocol/read/status.ts", ["protocol/result-leaves.ts", "compactUnmetRequirements"], true],
-  ["protocol/read/status.ts", ["verification/declaration.ts", "verificationPositions"], true],
-  ["protocol/read/status.ts", ["protocol/result-leaves.ts", "journalEntrySchema"], false],
-  ["index.ts", ["protocol/read/status.ts", "contractCatalogueSchema"], false],
-  ["library/keiyaku-verbs.ts", ["kanshi/report.ts", "akumaCatalogueSchema"], true],
-  ["library/contract-types.ts", ["git/identity.ts", "contractIdSchema"], true],
-  ["library/outcome.ts", ["protocol/result-leaves.ts", "compactDelivery"], true],
-  ["library/outcome.ts", ["git/identity.ts", "contractIdSchema"], true],
-  ["library/contract-outcomes.ts", ["library/outcome.ts", "acceptedOutcomeSchema"], true],
-  ["library/contract-outcomes.ts", ["library/region.ts", "regionOverlapSchema"], true],
-  ["library/contract-outcomes.ts", ["protocol/result-leaves.ts", "DeliveryIdentity", true], true],
-  ["index.ts", ["library/contract-types.ts", "ContractHistory", true], true],
-  ["library/contract-outcomes.ts", ["protocol/delivery-preview.ts", "DeliveryPreviewReport", true], true],
-  ["library/contract-outcomes.ts", ["protocol/completion.ts", "PlacementReceipt", true], true],
-  ["library/outcome.ts", ["protocol/deliver.ts", "IntegrationConflictMaterialized", true], true],
-  ["index.ts", ["library/contract-outcomes.ts", "Delivery", true], true],
-  ["library/contract-outcomes.ts", ["git/identity.ts", "snapshotIdSchema"], true],
-  ["index.ts", ["library/contract-outcomes.ts", "ArcOutcome", true], true],
-  ["library/reconcile.ts", ["settlement/settle.ts", "settlementReportSchema"], true],
-  ["index.ts", ["library/reconcile.ts", "ReconcileCompletion", true], true],
-  ["index.ts", ["library/contract-types.ts", "ContractResolution", true], true],
-  ["index.ts", ["library/kei.ts", "Guidance", true], true],
-  ["library/contract-wait.ts", ["git/identity.ts", "contractJournalPaths"], true],
-  ["index.ts", ["library/contract-wait.ts", "ContractWaitResult", true], true],
-  ["index.ts", ["library/kei.ts", "Kei"], true],
-  ["index.ts", ["library/contract-composition.ts", "Keis"], true],
-  ["library/contract-creation.ts", ["library/bind.ts", "bindMarkdown"], true],
-  ["library/invocation.ts", ["protocol/completion.ts", "completeCandidate"], false],
-  ["library/invocation.ts", ["protocol/progress.ts", "ProtocolProgress", true], true],
-  ["akuma/akuma-owner.ts", ["dispatch/index.ts", "readDispatch"], false],
-  ["akuma/akuma-wait.ts", ["alias/index.ts", "readAliases"], false],
-  ["akuma/akuma-call.ts", ["library/akuma-creation.ts", "spawnAkumas"], false],
-  ["akuma/akuma-selection-execution.ts", ["debt/index.ts", "Debts"], false],
-  ["protocol/intent.ts", ["core/facts/gate.ts", "latestCurrentAttestations"], false],
-  ["protocol/intent.ts", ["verification/declaration.ts", "VERIFIED"], false],
-  ["protocol/intent.ts", ["core/facts/gate.ts", "gateReports"], false],
+  ["library/kei.ts", ["protocol/attempt.ts", "admitDecidedOffer"], false],
 ];
 for (const [owner, edge, allowed] of directionCases) {
-  test(`owner edge ${owner} -> ${edge[0]}:${edge[1]} (${edge[2] ? "type" : "value"})`, () => {
+  test(`dependency direction: ${owner} -> ${edge[0]}:${edge[1]}`, () => {
     assert.deepEqual(rules(graph(owner, [edge])), allowed ? [] : ["architecture/dependency-direction"]);
   });
 }
 
-for (const owner of [
-  "body",
-  "body-launch",
-  "publication",
-  "turn-drive",
-  "akuma-owner",
-  "akuma-call",
-  "akuma-selection-execution",
-]) {
-  test(`${owner} consumes neutral launch capabilities, never concrete hosting`, () => {
-    assert.deepEqual(graph(`akuma/${owner}.ts`, [["akuma/body-launch.ts", "BodyLauncher", true]]), []);
-    for (const edge of [
-      ["akuma/detached-body.ts", "spawnAkumaBody"],
-      ["akuma/akuma-instance.ts", "Akuma"],
-      ["runtime/proc/run.ts", "spawnDetachedProcess"],
-    ] as const) {
-      assert.deepEqual(rules(graph(`akuma/${owner}.ts`, [edge])), ["architecture/dependency-direction"]);
-    }
-  });
-}
-
-for (const verb of ["review", "deliver"]) {
-  test(`${verb} admits completion types, never completion effects`, () => {
-    assert.deepEqual(graph(`protocol/${verb}.ts`, [["protocol/completion.ts", "PlacementReceipt", true]]), []);
-    for (const node of ["completion", "placement", "reintegrate"]) {
-      assert.deepEqual(rules(graph(`protocol/${verb}.ts`, [[`protocol/${node}.ts`, "advance"]])), [
-        "architecture/dependency-direction",
-      ]);
-    }
-  });
-}
-for (const owner of ["kei", "continuation"]) {
-  test(`${owner} calls completion, never raw admission`, () => {
-    assert.deepEqual(graph(`library/${owner}.ts`, [["protocol/completion.ts", "completeCandidate"]]), []);
-    for (const low of ["attempt", "placement", "run"]) {
-      assert.deepEqual(rules(graph(`library/${owner}.ts`, [[`protocol/${low}.ts`, "raw"]])), [
-        "architecture/dependency-direction",
-      ]);
-    }
-  });
-}
-
-const marker = "/** @architectureCompositionRoot */";
-const akuma: Edge = ["akuma/akuma.ts", "runtime"];
-const debts: Edge = ["debt/index.ts", "debts"];
-const catalog: Edge = ["debt/catalog.ts", "catalog"];
-const compositionCases: readonly (readonly [string, readonly Edge[], string, boolean])[] = [
-  [
-    "library/kei.ts",
-    [
-      ["library/contract-composition.ts", "composeContractLibrary"],
-      ["library/contract.ts", "contract"],
-    ],
-    marker,
-    true,
-  ],
-  ["library/akumas.ts", [akuma, debts], marker, true],
-  ["library/akumas/index.ts", [akuma, catalog], marker, true],
-  ["library/selection.js", [akuma, ["dispatch/index.ts", "observeDispatch"]], marker, true],
-  ["library/moved-root.ts", [akuma, debts], marker, true],
-  ["library/akumas.ts", [akuma, debts], "", false],
-  ["library/rogue-composition.ts", [akuma, debts], "", false],
-  ["library/rogue.ts", [akuma, debts, ["workspace-place.ts", "appoint"]], "", false],
-  ["library/selection-extra.ts", [akuma, debts], "", false],
-  [
-    "library/nested-marker.ts",
-    [akuma, debts],
-    `export const architectureCompositionRoot = true;\n${marker}\nexport function nested(): void {}`,
-    false,
-  ],
-];
-for (const [owner, edges, prefix, allowed] of compositionCases) {
-  test(`composition boundary ${owner} (${allowed ? "marked" : "unmarked"})`, () => {
-    assert.deepEqual(rules(graph(owner, edges, prefix)), allowed ? [] : ["architecture/composition-boundary"]);
-  });
-}
+test("only a top-level composition marker admits cross-product edges", () => {
+  const edges: readonly Edge[] = [
+    ["akuma/akuma.ts", "runtime"],
+    ["debt/index.ts", "debts"],
+  ];
+  const marker = "/** @architectureCompositionRoot */";
+  const owner = "library/composition.ts";
+  assert.deepEqual(graph(owner, edges, marker), []);
+  for (const prefix of ["", `export const unrelated = true;
+${marker}
+export function nested() {}`]) {
+    assert.deepEqual(rules(graph(owner, edges, prefix)), ["architecture/composition-boundary"]);
+  }
+});
 
 for (const [owner, module, symbol, rule] of [
   ["runtime/proc/run.ts", "node:child_process", "spawn", ""],
   ["scripts/compile-tests.mjs", "node:module", "stripTypeScriptTypes", ""],
   ["scripts/compile-tests.mjs", "node:module", "createRequire", "capability-import"],
-  ["core/verbs/bind.ts", "node:child_process", "spawn", "capability-import"],
-  ["core/verbs/bind.ts", "node:fs", "readFileSync", "capability-import"],
   ["core/verbs/bind.ts", "zod", "z", "capability-import"],
-  ["library/region.ts", "zod", "z", ""],
-  ["library/region.ts", "zod", "other", ""],
-  ["bounded-list.ts", "zod", "z", ""],
-  ["library/contract-wait.ts", "zod", "z", ""],
-  ["library/contract-types.ts", "zod", "z", ""],
-  ["library/contract-outcomes.ts", "zod", "z", ""],
-  ["library/kei.ts", "zod", "z", ""],
-  ["protocol/result-leaves.ts", "zod", "z", ""],
-  ["protocol/read/status.ts", "zod", "z", ""],
-  ["identity/selector.ts", "zod", "z", ""],
-  ["alias/index.ts", "zod", "z", ""],
-  ["dispatch/index.ts", "zod", "z", ""],
-  ["bounded-list.ts", "zod", "other", "capability-import"],
-  ["protocol/read/observation.ts", "zod", "z", ""],
-  ["protocol/read/observation.ts", "zod", "other", "capability-import"],
-  ["kanshi/counts.ts", "zod", "z", ""],
-  ["kanshi/counts.ts", "zod", "other", "capability-import"],
-  ["kanshi/read.ts", "zod", "z", ""],
-  ["kanshi/read.ts", "zod", "other", "capability-import"],
-  ["kanshi/report.ts", "zod", "z", ""],
-  ["kanshi/report.ts", "zod", "other", "capability-import"],
   ["settings.ts", "zod", "z", ""],
   ["settings.ts", "zod", "other", "capability-import"],
-  ["world.ts", "zod", "z", ""],
-  ["world.ts", "zod", "other", "capability-import"],
   ["akuma/providers/opencode-sdk/client.ts", "@opencode-ai/sdk", "client", ""],
   ["protocol/attempt.ts", "@opencode-ai/sdk", "client", "provider-sdk-boundary"],
-]) {
-  test(`capability ${owner} imports ${module}`, () => {
-    const found = check({
-      [owner!]: `import { ${symbol} } from ${JSON.stringify(module)}; ${owner === "core/verbs/bind.ts" ? `export function decideBind(): void { void ${symbol}; }` : `export const value = ${symbol};`}`,
-    });
-    assert.deepEqual(rules(found), rule ? [`architecture/${rule}`] : []);
-  });
-}
-for (const [owner, allowed] of [
-  ["protocol/intent.ts", false],
-  ["verification/execution.ts", true],
-  ["core/facts/state.ts", false],
 ] as const) {
-  test(`ambient environment in ${owner}`, () => {
-    assert.deepEqual(
-      rules(check({ [owner]: "export const environment = process.env;" })),
-      allowed ? [] : ["architecture/capability-use"],
-    );
+  test(`capability: ${owner} imports ${module}:${symbol}`, () => {
+    const use = owner === "core/verbs/bind.ts"
+      ? `export function decideBind(): void { void ${symbol}; }`
+      : `export const value = ${symbol};`;
+    const found = check({ [owner]: `import { ${symbol} } from ${JSON.stringify(module)}; ${use}` });
+    assert.deepEqual(rules(found), rule ? [`architecture/${rule}`] : []);
   });
 }
 

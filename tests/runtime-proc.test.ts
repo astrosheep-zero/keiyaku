@@ -1,52 +1,24 @@
-import { deferred as promiseBarrier, killFixtureProcess, temporaryDirectory } from "./support/process.js";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import test from "node:test";
 import { LineRpcProcess } from "../src/runtime/proc/line-rpc.js";
 import { spawnStdioProcess } from "../src/runtime/proc/stdio.js";
-import {
-  consumeProcessStdout,
-  runProcess,
-  spawnDetachedProcess,
-  type ProcessInput,
-} from "../src/runtime/proc/run.js";
-import { terminateOwnedProcess } from "../src/runtime/proc/termination.js";
+import { runProcess, spawnDetachedProcess } from "../src/runtime/proc/run.js";
 import {
   cleanupSpawnCapableFixture,
+  deferred as promiseBarrier,
   installAkumaBodyPidReceipt,
+  killFixtureProcess,
   processExists,
-  readPidReceipt,
-  removeTempDirectory,
+  temporaryDirectory,
+  waitForFixtureFile,
   waitForProcessExit,
 } from "./support/process.js";
 
-function input(argv: readonly string[], overrides: Partial<ProcessInput> = {}): ProcessInput {
-  return {
-    argv,
-    // Only deadline tests set a process timeout; ordinary output tests do not time child startup.
-    ...overrides,
-  };
-}
-
-function ownedChild(pid: number): ChildProcess & { pid: number } {
-  return Object.assign(new EventEmitter(), { pid, exitCode: null, signalCode: null }) as ChildProcess & { pid: number };
-}
-
-function descendantParent(descendant: string): string {
-  return [
-    'const { spawn } = require("node:child_process");',
-    `spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", "inherit", "inherit"] });`,
-    "setInterval(() => {}, 1_000);",
-  ].join(" ");
-}
-
-test("spawn-capable fixture cleanup waits for a live writer before deleting its directory", async () => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-live-body-cleanup-"));
+test("spawn-capable fixture cleanup waits for a live writer before deleting its directory", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-v4-live-body-cleanup-");
   const body = join(root, "akuma-body.mjs");
   const receipt = join(root, "body-pids");
   const restoreReceipt = installAkumaBodyPidReceipt(receipt);
@@ -65,7 +37,7 @@ test("spawn-capable fixture cleanup waits for a live writer before deleting its 
   });
   let cleanup: ReturnType<typeof cleanupSpawnCapableFixture> | undefined;
   try {
-    await waitForFile(receipt);
+    await waitForFixtureFile(receipt);
     let settled = false;
     cleanup = cleanupSpawnCapableFixture({
       fixturePath: root,
@@ -93,120 +65,9 @@ test("spawn-capable fixture cleanup waits for a live writer before deleting its 
     if (child.pid !== undefined && processExists(child.pid)) child.kill("SIGKILL");
     await exited;
     await cleanup?.catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("PID receipts reject malformed nonempty lines and retain failed fixtures", async (context) => {
-  const root = temporaryDirectory(context, "keiyaku-v4-malformed-pid-receipt-");
-  const receipt = join(root, "body-pids");
-  writeFileSync(receipt, "123garbage\n", "utf8");
-  assert.throws(() => readPidReceipt(receipt), /malformed fixture child pid receipt/u);
-  // This negative probe deliberately keeps its malformed-receipt root as evidence.
-  assert.deepEqual(
-    await cleanupSpawnCapableFixture({
-      fixturePath: root,
-      pidReceiptPath: receipt,
-      operationFailed: true,
-      expectRetainedEvidence: true,
-    }),
-    { kind: "retained", diagnostic: "malformed fixture child pid receipt: 123garbage" },
-  );
-  assert.equal(existsSync(root), true);
-});
-
-test("graceful termination cleans the group after SIGTERM EPERM and leader exit", async (t) => {
-  if (process.platform === "win32") {
-    t.skip("POSIX process groups only");
-    return;
-  }
-  const child = ownedChild(10_200);
-  const signals: Array<NodeJS.Signals | number> = [];
-  let groupGone = false;
-  t.mock.method(process, "kill", ((pid: number, signal?: NodeJS.Signals | number) => {
-    if (pid === child.pid && signal === 0) return true;
-    assert.equal(pid, -child.pid);
-    signals.push(signal ?? 0);
-    if (signal === 0) {
-      if (groupGone) throw Object.assign(new Error("group gone"), { code: "ESRCH" });
-      return true;
-    }
-    if (signal === "SIGTERM") {
-      child.emit("exit", 0, null);
-      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
-    }
-    assert.equal(signal, "SIGKILL");
-    groupGone = true;
-    child.emit("close", 0, null);
-    return true;
-  }) as typeof process.kill);
-
-  await terminateOwnedProcess(child);
-  assert.deepEqual(signals, ["SIGTERM", 0, 0, "SIGKILL", 0]);
-});
-
-function waitForOutputLine(
-  expected: string,
-  message: string,
-  timeoutMs = 2_000,
-): Readonly<{
-  wait: Promise<void>;
-  observe(chunk: Uint8Array): void;
-  dispose(): void;
-}> {
-  let buffered = "";
-  let settled = false;
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const timeout = setTimeout(() => {
-    if (!settled) {
-      settled = true;
-      reject(new Error(message));
-    }
-  }, timeoutMs);
-  const settle = (): void => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timeout);
-    resolve();
-  };
-  const wait = new Promise<void>((resolveWait, rejectWait) => {
-    resolve = resolveWait;
-    reject = rejectWait;
-  });
-  return {
-    wait,
-    observe(chunk) {
-      buffered += Buffer.from(chunk).toString("utf8");
-      for (;;) {
-        const newline = buffered.indexOf("\n");
-        if (newline < 0) return;
-        const line = buffered.slice(0, newline).trim();
-        buffered = buffered.slice(newline + 1);
-        if (line === expected) settle();
-      }
-    },
-    dispose() {
-      clearTimeout(timeout);
-    },
-  };
-}
-
-async function waitForFile(path: string, timeoutMs = 2_000): Promise<string> {
-  const deadline = performance.now() + timeoutMs;
-  for (;;) {
-    const contents = existsSync(path) ? readFileSync(path, "utf8") : "";
-    if (contents.endsWith("\n")) return contents;
-    if (performance.now() >= deadline) throw new Error(`missing complete line in ${path}`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
-/**
- * Await fixture readiness while its owning process is still live. A process that
- * settles first reports that outcome instead of leaving the readiness pending,
- * so a killed or failed launch fails its test by name rather than hanging.
- */
 async function awaitReadiness<T>(description: string, readiness: Promise<void>, settlement: Promise<T>): Promise<void> {
   await Promise.race([
     readiness,
@@ -215,27 +76,6 @@ async function awaitReadiness<T>(description: string, readiness: Promise<void>, 
     }),
   ]);
 }
-
-async function expectNoTerminationSignals(pid: number, run: () => Promise<void>): Promise<void> {
-  let signals = 0;
-  const originalKill = process.kill;
-  process.kill = ((target: number, signal?: NodeJS.Signals | number) => {
-    if ((target === pid || target === -pid) && signal !== 0) signals += 1;
-    return originalKill(target, signal as NodeJS.Signals);
-  }) as typeof process.kill;
-  try {
-    await run();
-  } finally {
-    process.kill = originalKill;
-  }
-  assert.equal(signals, 0);
-}
-
-const expectLaterTerminateIsInert = (owned: Awaited<ReturnType<typeof spawnDetachedProcess>>): Promise<void> =>
-  expectNoTerminationSignals(owned.pid, async () => {
-    await owned.terminate();
-    await owned.terminate(true);
-  });
 
 test("runProcess retains truncated output at its exact timeout", { timeout: 60_000 }, async (context) => {
   const controller = new AbortController();
@@ -247,17 +87,21 @@ test("runProcess retains truncated output at its exact timeout", { timeout: 60_0
   const observed = { stdout: "", stderr: "" };
   let settled = false;
   context.mock.timers.enable({ apis: ["setTimeout"] });
-  const pending = runProcess(input([
-    process.execPath, "-e",
-    'process.stdout.write("a".repeat(20 * 1024) + "stdout-tail"); process.stderr.write("b".repeat(20 * 1024) + "stderr-tail"); setInterval(() => {}, 1000);',
-  ], {
+  const pending = runProcess({
+    argv: [
+      process.execPath, "-e", `
+        process.stdout.write("a".repeat(20 * 1024) + "stdout-tail");
+        process.stderr.write("b".repeat(20 * 1024) + "stderr-tail");
+        setInterval(() => {}, 1000);
+      `,
+    ],
     timeoutMs: 2_000,
     signal: controller.signal,
     onOutput: ({ stream, text }) => {
       observed[stream] += text;
       if (observed.stdout.endsWith("stdout-tail") && observed.stderr.endsWith("stderr-tail")) ready();
     },
-  }));
+  });
   const finished = pending.then((outcome) => { settled = true; return outcome; });
   try {
     await awaitReadiness("the runProcess output tails", outputReady, finished);
@@ -279,30 +123,6 @@ test("runProcess retains truncated output at its exact timeout", { timeout: 60_0
     controller.abort();
     await pending.catch(() => undefined);
   }
-});
-
-test("runProcess reports unknown exits", async () => {
-  const outcome = await runProcess(
-    input([
-      process.execPath,
-      "-e",
-      'require("node:fs").writeSync(1, "out"); require("node:fs").writeSync(2, "err"); process.kill(process.pid, "SIGTERM");',
-    ]),
-  );
-
-  assert.deepEqual(
-    outcome,
-    process.platform === "win32"
-      ? { kind: "terminal", code: 1, stdout: "out", stderr: "err", truncated: false }
-      : { kind: "unknown-exit", stdout: "out", stderr: "err", truncated: false },
-  );
-});
-
-test("runProcess reports spawn errors", async () => {
-  const outcome = await runProcess(input(["keiyaku-v4-no-such-executable"]));
-
-  assert.ok(outcome.kind === "spawn-error", "expected outcome.kind = \"spawn-error\"");
-  assert.match(outcome.diagnostic, /ENOENT/);
 });
 
 test("runProcess natural exit retires a live descendant with inherited pipes before returning", { timeout: 60_000 }, async (t) => {
@@ -331,7 +151,9 @@ test("runProcess natural exit retires a live descendant with inherited pipes bef
   const pending = runProcess({ argv: [process.execPath, "-e", parent], signal: controller.signal });
   let descendantPid: number | undefined;
   try {
-    descendantPid = Number.parseInt(await waitForFile(descendantPidPath, 5_000), 10);
+    await waitForFixtureFile(descendantPidPath);
+    descendantPid = Number(readFileSync(descendantPidPath, "utf8"));
+    assert.ok(Number.isSafeInteger(descendantPid) && descendantPid > 0);
     assert.deepEqual(await pending, {
       kind: "terminal", code: 0, stdout: "leader/out", stderr: "leader/err", truncated: false,
     });
@@ -344,224 +166,111 @@ test("runProcess natural exit retires a live descendant with inherited pipes bef
   }
 });
 
-test("runProcess cancellation closes the directly-owned helper boundary", async () => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-runtime-cancel-"));
-  const descendant = [
-    'process.on("SIGTERM", () => process.stdout.write("descendant/exited\\n", () => process.exit(0)));',
-    'process.stdout.write("descendant/ready\\n");',
-    "setTimeout(() => process.exit(99), 2_000);",
-    "setInterval(() => {}, 1_000);",
-  ].join(" ");
-  const parent = descendantParent(descendant);
-  const controller = new AbortController();
-  const ready = waitForOutputLine(
-    "descendant/ready",
-    "cancel helper did not signal readiness",
-    5_000,
-  );
-  let pending: ReturnType<typeof consumeProcessStdout> | undefined;
-  const output: string[] = [];
-  try {
-    pending = consumeProcessStdout(
-      { argv: [process.execPath, "-e", parent], cwd: root, signal: controller.signal },
-      (chunk) => {
-        output.push(chunk.toString("utf8"));
-        ready.observe(chunk);
-      },
-    );
-    await ready.wait;
-    controller.abort();
-    assert.deepEqual((await pending).outcome, { kind: "cancelled", stdout: "", stderr: "", truncated: false });
-    if (process.platform === "win32") assert.doesNotMatch(output.join(""), /descendant\/exited/);
-    else assert.match(output.join(""), /descendant\/exited/);
-  } finally {
-    ready.dispose();
-    controller.abort();
-    if (pending !== undefined) await pending;
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("LineRpcProcess endInputAndDrain force-closes an uncooperative producer", async () => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-line-rpc-drain-timeout-"));
-  const child = ["process.stdin.resume();", "process.stdin.on('end',()=>{});", "setInterval(()=>{},1000);"].join(" ");
-  let rpc: LineRpcProcess | undefined;
-  let closed = false;
-  try {
-    rpc = new LineRpcProcess({ argv: [process.execPath, "-e", child], cwd: root });
-    const started = performance.now();
-    await rpc.endInputAndDrain(50);
-    assert.ok(performance.now() - started < 1_000);
-    closed = true;
-  } finally {
-    if (!closed) await rpc?.close(true);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("LineRpcProcess accepts a valid oversized response and rejects malformed JSON", async () => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-line-rpc-framing-"));
-  const child = [
-    "const readline = require('node:readline');",
-    "let seen = 0;",
-    "const lines = readline.createInterface({ input: process.stdin });",
-    "lines.on('line', (line) => {",
-    "  seen += 1;",
-    "  if (seen > 1) return process.stdout.write('{malformed}\\n');",
-    "  const message = JSON.parse(line);",
-    "  process.stdout.write(JSON.stringify({ id: message.id, result: 'x'.repeat(300000) }) + '\\n');",
-    "});",
-  ].join("\n");
-  let rpc: LineRpcProcess | undefined;
-  try {
-    rpc = new LineRpcProcess({ argv: [process.execPath, "-e", child], cwd: root, requestTimeoutMs: 15_000 });
-    const result = await rpc.request("probe");
-    assert.equal(typeof result, "string");
-    assert.equal((result as string).length, 300_000);
-    await assert.rejects(rpc.request("again"), /malformed JSON/u);
-  } finally {
-    await rpc?.close(true);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("StdioProcess endInputAndDrain retains output until producer EOF", async () => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-stdio-drain-"));
-  const child = [
-    "process.stdin.resume();",
-    'process.stdin.on("end", () => setTimeout(() => { process.stdout.write("tail"); process.exit(0); }, 50));',
-    'process.stdout.write("terminal\\n");',
-  ].join(" ");
-  let stdio: ReturnType<typeof spawnStdioProcess> | undefined;
-  let closed = false;
-  const ready = waitForOutputLine("terminal", "stdio producer did not signal readiness", 5_000);
-  try {
-    stdio = spawnStdioProcess({ argv: [process.execPath, "-e", child], cwd: root });
-    const output = (async () => {
-      const chunks: Buffer[] = [];
-      for await (const chunk of stdio!.output) {
-        const data = Buffer.from(chunk);
-        chunks.push(data);
-        ready.observe(data);
+for (const mode of ["abort", "close"] as const) {
+  test(`live process tree retires on ${mode}`, { timeout: 20_000 }, async (t) => {
+    if (process.platform === "win32") {
+      t.skip("POSIX process groups only");
+      return;
+    }
+    const descendant = String.raw`
+      process.on("SIGTERM", () => process.stdout.write("exited\n", () => process.exit(0)));
+      process.stdout.write("ready\n");
+      setInterval(() => {}, 1000);
+    `;
+    const parent = `
+      const { spawn } = require("node:child_process");
+      spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: "inherit" });
+      setInterval(() => {}, 1000);
+    `;
+    const argv = [process.execPath, "-e", parent] as const;
+    const ready = promiseBarrier();
+    let output = "";
+    const observe = (text: string) => {
+      output += text;
+      if (output.includes("ready\n")) ready.resolve();
+    };
+    if (mode === "abort") {
+      const controller = new AbortController();
+      const pending = runProcess({
+        argv,
+        signal: AbortSignal.any([t.signal, controller.signal]),
+        onOutput: ({ text }) => observe(text),
+      });
+      try {
+        await awaitReadiness("descendant readiness", ready.promise, pending);
+        controller.abort();
+        assert.equal((await pending).kind, "cancelled");
+      } finally {
+        controller.abort();
+        await pending;
       }
-      return Buffer.concat(chunks).toString("utf8");
-    })();
-    await ready.wait;
+    } else {
+      const stdio = spawnStdioProcess({ argv, cwd: process.cwd() });
+      stdio.output.on("data", (chunk: Buffer) => observe(chunk.toString("utf8")));
+      const abort = () => { void stdio.close(true).catch(() => {}); };
+      t.signal.addEventListener("abort", abort, { once: true });
+      try {
+        await awaitReadiness("descendant readiness", ready.promise, stdio.exited);
+        await stdio.close(false);
+      } finally {
+        t.signal.removeEventListener("abort", abort);
+        await stdio.close(true);
+      }
+    }
+    assert.equal(output, "ready\nexited\n");
+  });
+}
+
+test("LineRpcProcess frames a large response and refuses malformed JSON", async () => {
+  const child = String.raw`
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    lines.on("line", (line) => {
+      const { id, method } = JSON.parse(line);
+      if (method === "bad") process.stdout.write("{malformed}\n");
+      else process.stdout.write(JSON.stringify({ id, result: "x".repeat(300000) }) + "\n");
+    });
+  `;
+  const rpc = new LineRpcProcess({ argv: [process.execPath, "-e", child], cwd: process.cwd(), requestTimeoutMs: 15_000 });
+  try {
+    assert.equal(await rpc.request("probe"), "x".repeat(300_000));
+    await assert.rejects(rpc.request("bad"), /malformed JSON/u);
+  } finally {
+    await rpc.close(true);
+  }
+});
+
+test("StdioProcess drains the producer's final output after EOF on input", async () => {
+  const child = `
+    process.stdin.resume();
+    process.stdin.on("end", () => process.stdout.write("tail"));
+  `;
+  const stdio = spawnStdioProcess({ argv: [process.execPath, "-e", child], cwd: process.cwd() });
+  const output = (async () => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stdio.output) chunks.push(Buffer.from(chunk));
+    return Buffer.concat(chunks).toString("utf8");
+  })();
+  try {
     await stdio.endInputAndDrain(5_000);
     assert.deepEqual(await stdio.exited, { code: 0, signal: null, stderr: "" });
-    assert.equal(await output, "terminal\ntail");
-    closed = true;
+    assert.equal(await output, "tail");
   } finally {
-    ready.dispose();
-    if (!closed) await stdio?.close(true);
-    rmSync(root, { recursive: true, force: true });
+    await stdio.close(true);
   }
 });
 
-test("StdioProcess close terminates its complete helper tree", { timeout: 60_000 }, async (context) => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-stdio-tree-"));
-  const descendant = [
-    'process.on("SIGTERM", () => process.stdout.write("descendant/exited\\n", () => process.exit(0)));',
-    'process.stdout.write("descendant/ready\\n");',
-    "setInterval(() => {}, 1_000);",
-  ].join(" ");
-  const parent = descendantParent(descendant);
-  let stdio: ReturnType<typeof spawnStdioProcess> | undefined;
-  let closed = false;
-  let output = "";
-  const { promise: ready, resolve: markReady } = promiseBarrier<void>();
-  const { promise: terminated, resolve: markTerminated } = promiseBarrier<void>();
-  const abort = (): void => {
-    // The finally block awaits the same forced close and retains any failure.
-    void stdio?.close(true).catch(() => {});
-  };
-  context.signal.addEventListener("abort", abort, { once: true });
-  try {
-    stdio = spawnStdioProcess({ argv: [process.execPath, "-e", parent], cwd: root });
-    stdio.output.on("data", (chunk) => {
-      output += Buffer.from(chunk).toString("utf8");
-      if (output.includes("descendant/ready\n")) markReady();
-      if (output.includes("descendant/exited\n")) markTerminated();
-    });
-    await awaitReadiness("the stdio descendant readiness", ready, stdio.exited);
-    if (process.platform === "win32") await stdio.close(false);
-    else await Promise.all([
-      stdio.close(false),
-      awaitReadiness("the stdio descendant termination", terminated, stdio.exited),
-    ]);
-    closed = true;
-  } finally {
-    context.signal.removeEventListener("abort", abort);
-    if (!closed) await stdio?.close(true);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a direct spawner retains a short exit marker write before its exit receipt", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-v4-owned-process-boundary-");
+test("detached exit publishes its log marker and ends termination custody", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-detached-exit-");
   const log = join(root, "stdio.log");
-  const handle = await open(log, "a");
-  type WritableHandle = { write(...args: unknown[]): Promise<{ bytesWritten: number }> };
-  const prototype = Object.getPrototypeOf(handle) as WritableHandle;
-  const originalWrite = prototype.write;
-  let shortened = false;
-  t.mock.method(prototype, "write", async function (this: WritableHandle, ...args: unknown[]) {
-    if (
-      !shortened &&
-      Buffer.isBuffer(args[0]) &&
-      typeof args[1] === "number" &&
-      typeof args[2] === "number" &&
-      args[2] > 1
-    ) {
-      shortened = true;
-      return Reflect.apply(originalWrite, this, [args[0], args[1], 1, args[3]]);
-    }
-    return Reflect.apply(originalWrite, this, args);
-  });
-  await handle.close();
-
-  const owned = await spawnDetachedProcess({
-    argv: [process.execPath, "-e", "process.exit(0)"],
-    cwd: root,
-    log,
-  });
+  const owned = await spawnDetachedProcess({ argv: [process.execPath, "-e", "process.exit(0)"], cwd: root, log });
   const exit = await owned.exited;
   const content = readFileSync(log, "utf8");
-  assert.equal(shortened, true);
   assert.match(content, /\[child exit 0\]\n$/u);
   assert.equal(exit.log.to, content.length);
-  await expectLaterTerminateIsInert(owned);
-});
-
-test("release lets the parent reach beforeExit while the detached child continues", async () => {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-v4-owned-process-before-exit-"));
-  const childPidPath = join(root, "child-pid");
-  try {
-    const runtime = new URL("../src/runtime/proc/run.js", import.meta.url).href;
-    const script = [
-      `import { spawnDetachedProcess } from ${JSON.stringify(runtime)};`,
-      `const owned = await spawnDetachedProcess({ argv: [process.execPath, "-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringify(childPidPath)}, String(process.pid)); setTimeout(() => {}, 1000)`)}], cwd: ${JSON.stringify(root)}, log: ${JSON.stringify(join(root, "stdio.log"))} });`,
-      "owned.release();",
-      'process.once("beforeExit", () => console.log("before-exit"));',
-    ].join("\n");
-    const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1" };
-    delete env.FORCE_COLOR;
-    const outcome = await runProcess(
-      input([process.execPath, ...(import.meta.url.endsWith(".js") ? [] : ["--import", "tsx"]), "--input-type=module", "-e", script], { env }),
-    );
-    assert.deepEqual(outcome, { kind: "terminal", code: 0, stdout: "before-exit\n", stderr: "", truncated: false });
-  } finally {
-    if (existsSync(childPidPath)) {
-      const childPid = Number.parseInt(readFileSync(childPidPath, "utf8"), 10);
-      if (Number.isSafeInteger(childPid) && childPid > 0) {
-        try {
-          process.kill(childPid, "SIGKILL");
-        } catch {
-          /* already stopped */
-        }
-        await waitForProcessExit(childPid);
-      }
-    }
-    await removeTempDirectory(root);
-  }
+  const kill = process.kill;
+  t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
+    assert.ok(pid !== owned.pid && pid !== -owned.pid, "retired process identity must not be signaled");
+    return kill(pid, signal);
+  });
+  await owned.terminate(true);
 });

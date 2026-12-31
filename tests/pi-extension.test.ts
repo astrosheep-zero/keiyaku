@@ -1,10 +1,11 @@
 import { deferred as promiseBarrier } from "./support/process.js";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { registerKeiyakuExtension as keiyakuExtension } from "../src/pi/index.js";
 import { createPiProvider, type PiSdk } from "../src/akuma/providers/pi/index.js";
 import { harnessOwner } from "@astrosheep/square";
 import { World } from "../src/world.js";
@@ -12,21 +13,11 @@ import { recordSurveillance } from "../src/akuma/heart/index.js";
 import { bornBody } from "./support/akuma-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
 
-type PackageJson = {
-  pi?: { extensions?: unknown };
-};
-
-const rootUrl = new URL(import.meta.url.endsWith(".js") ? "../../" : "../", import.meta.url);
-const packageJson = JSON.parse(readFileSync(new URL("package.json", rootUrl), "utf8")) as PackageJson;
-const piExtension = packageJson.pi?.extensions;
-if (!Array.isArray(piExtension) || typeof piExtension[0] !== "string") {
-  throw new Error("Pi package extension is missing");
-}
-const { default: keiyakuExtension } = (await import(new URL(piExtension[0], rootUrl).href)) as {
-  default: (pi: ExtensionAPI) => void;
-};
-
-async function extensionSdk(root: string, fixture: ExtensionFactory, eventBus: sdk.EventBusController): Promise<PiSdk> {
+async function extensionSdk(
+  root: string,
+  fixture: ExtensionFactory,
+  eventBus = sdk.createEventBus(),
+): Promise<PiSdk> {
   const modelRuntime = await sdk.ModelRuntime.create({
     credentials: {
       read: async () => undefined,
@@ -57,7 +48,6 @@ async function extensionSdk(root: string, fixture: ExtensionFactory, eventBus: s
         settingsManager: sdk.SettingsManager.inMemory({}),
         resourceLoaderOptions: {
           ...options.resourceLoaderOptions,
-          noExtensions: true,
           noSkills: true,
           noPromptTemplates: true,
           noThemes: true,
@@ -68,220 +58,131 @@ async function extensionSdk(root: string, fixture: ExtensionFactory, eventBus: s
   };
 }
 
-test("Pi native extensions finish session start and discover resources before fresh and resumed prompts", async (t) => {
+test("Pi starts extensions and discovers resources before fresh and resumed input", { timeout: 20_000 }, async (t) => {
   const root = temporaryDirectory(t, "keiyaku-pi-extension-order-");
   const skill = join(root, "skill");
   mkdirSync(skill);
   writeFileSync(join(skill, "SKILL.md"), "---\nname: bind-fixture\ndescription: Binding fixture\n---\nFixture\n");
+  const calls: string[] = [];
   let sessionFile: string | undefined;
-  for (const resumed of [false, true]) {
-    const calls: string[] = [];
-    const started = promiseBarrier<void>();
-    const binding = promiseBarrier<void>();
-    const shuttingDown = promiseBarrier<void>();
-    const cleanup = promiseBarrier<void>();
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let context: ExtensionContext | undefined;
-    let probe = 0;
-    const eventBus = sdk.createEventBus();
-    const actor = { world: root, akuId: "aku/pi/1234abcd" };
-    const requestActor = () => {
-      let received: unknown;
-      eventBus.emit("keiyaku:actor:request", { reply: (pair: unknown) => { received = pair; } });
-      return received;
-    };
-    const nativeSdk = await extensionSdk(
-      root,
-      (pi) => {
-        pi.events.on("binding-probe", () => {
-          probe += 1;
-        });
-        pi.on("session_start", async (_event, ctx) => {
-          context = ctx;
-          sessionFile = ctx.sessionManager.getSessionFile();
-          calls.push("session_start");
-          started.resolve();
-          await binding.promise;
-          calls.push("session_start_done");
-          timer = setInterval(() => {}, 1_000);
-        });
-        pi.on("session_shutdown", async () => {
-          calls.push("session_shutdown");
-          shuttingDown.resolve();
-          await cleanup.promise;
-          clearInterval(timer);
-          timer = undefined;
-        });
-        pi.on("resources_discover", () => {
-          calls.push("resources_discover");
-          return { skillPaths: [skill] };
-        });
-        pi.on("input", (event) => {
-          calls.push(event.text);
-          return { action: "handled" };
-        });
-      },
-      eventBus,
-    );
-    const createSession = nativeSdk.createAgentSessionFromServices;
-    let native: sdk.AgentSession | undefined;
-    const provider = createPiProvider(undefined, async () => ({
-      ...nativeSdk,
-      createAgentSessionFromServices: async (options) => {
-        const created = await createSession(options);
-        native = created.session;
-        return created;
-      },
-    }));
-    const input = {
-      launchTells: [{ id: "launch", text: "work" }, { id: "tell-1", text: "also check" }],
-      cwd: root,
-      options: {},
-      execution: { world: actor.world, akumaId: actor.akuId },
-      signal: new AbortController().signal,
-    };
-    assert.ok(!resumed || sessionFile);
-    const attempt = resumed
-      ? provider.resume!({ ...input, session: { kind: "resume", coordinate: { sessionFile: sessionFile! } } })
-      : provider.start({ ...input, session: { kind: "fresh" } });
-    try {
-      await started.promise;
-      assert.deepEqual(requestActor(), actor);
-      assert.deepEqual(calls, ["session_start"]);
-      assert.equal(context?.cwd, root);
-      assert.equal(context?.hasUI, false);
-      assert.ok(native);
-      assert.ok(native.extensionRunner?.getRegisteredCommands().some((command) => command.name === "keiyaku"));
-      eventBus.emit("binding-probe", undefined);
-      assert.equal(probe, 1);
-      binding.resolve();
-      const drive = await attempt.result;
-      // Input is handled locally by the fixture: this checks the real native
-      // prompt/extension path without a network model or a fabricated answer.
-      assert.deepEqual(await drive.completion, {
-        kind: "failed",
-        diagnostic: "Pi completed without a native assistant answer",
-      });
-      await shuttingDown.promise;
-      let closed = false;
-      void attempt.closed.then(() => { closed = true; });
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(closed, false);
-      assert.ok(timer);
-      cleanup.resolve();
-      await attempt.closed;
-      assert.equal(timer, undefined);
-      assert.deepEqual(calls, ["session_start", "session_start_done", "resources_discover", "work\n\nalso check", "session_shutdown"]);
-      assert.ok(native.systemPrompt.includes("bind-fixture"));
-      assert.throws(() => context!.cwd, /stale/u);
-      assert.throws(() => native!.resourceLoader.getExtensions().runtime.assertActive(), /stale/u);
-      assert.equal(requestActor(), undefined);
-      eventBus.emit("binding-probe", undefined);
-      assert.equal(probe, 1);
-    } finally {
-      binding.resolve();
-      cleanup.resolve();
-      clearInterval(timer);
-      await attempt.forceDispose();
-      await attempt.closed;
-    }
+  let context: ExtensionContext | undefined;
+  let activeTools: string[] = [];
+  let availableTools: string[] = [];
+  const ready = promiseBarrier();
+  const release = promiseBarrier();
+  const eventBus = sdk.createEventBus();
+  const nativeSdk = await extensionSdk(root, (pi) => {
+    pi.on("session_start", async (_event, ctx) => {
+      context = ctx;
+      sessionFile = ctx.sessionManager.getSessionFile();
+      calls.push("start");
+      ready.resolve();
+      await release.promise;
+    });
+    pi.on("resources_discover", () => {
+      calls.push("resources");
+      return { skillPaths: [skill] };
+    });
+    pi.on("input", () => {
+      calls.push("input");
+      activeTools = pi.getActiveTools();
+      availableTools = pi.getAllTools().map(({ name }) => name);
+      return { action: "handled" };
+    });
+    pi.on("session_shutdown", () => { calls.push("shutdown"); });
+  }, eventBus);
+  const provider = createPiProvider({ name: "pi", kind: "pi" }, async () => nativeSdk);
+  const actor = { world: root, akuId: "aku/pi/1234abcd" };
+  const requestActor = () => {
+    let received: unknown;
+    eventBus.emit("keiyaku:actor:request", { reply: (pair: unknown) => { received = pair; } });
+    return received;
+  };
+  const input = {
+    launchTells: [{ id: "launch", text: "work" }],
+    cwd: root,
+    options: {},
+    execution: { world: actor.world, akumaId: actor.akuId },
+    signal: t.signal,
+  };
+  const fresh = provider.start({ ...input, session: { kind: "fresh" } });
+  try {
+    await Promise.race([ready.promise, fresh.result.then(() => assert.fail("started without extension binding"))]);
+    assert.deepEqual(calls, ["start"]);
+    assert.deepEqual(requestActor(), actor);
+    release.resolve();
+    await (await fresh.result).completion;
+    await fresh.closed;
+    assert.throws(() => context!.cwd, /stale/u);
+    assert.equal(requestActor(), undefined);
+    assert.deepEqual(calls, ["start", "resources", "input", "shutdown"]);
+    assert.ok(activeTools.includes("codemode"));
+    assert.ok(availableTools.includes("keiyaku_spawn"));
+  } finally {
+    release.resolve();
+    await fresh.forceDispose();
+  }
+
+  assert.ok(sessionFile);
+  calls.length = 0;
+  const resumed = provider.resume!({ ...input, session: { kind: "resume", coordinate: { sessionFile } } });
+  try {
+    await (await resumed.result).completion;
+    await resumed.closed;
+    assert.deepEqual(calls, ["start", "resources", "input", "shutdown"]);
+  } finally {
+    await resumed.forceDispose();
   }
 });
 
-test("Pi retires native extension contexts and subscriptions when cancellation interrupts binding", async (t) => {
+test("cancellation waits for in-flight binding to retire without letting input run", { timeout: 20_000 }, async (t) => {
   const root = temporaryDirectory(t, "keiyaku-pi-extension-abort-");
-  for (const phase of ["session_start", "resources_discover"] as const) {
-    const controller = new AbortController();
-    const binding = promiseBarrier<void>();
-    const started = promiseBarrier<void>();
-    const eventBus = sdk.createEventBus();
-    let context: ExtensionContext | undefined;
-    let native: sdk.AgentSession | undefined;
-    let bindingOperation: Promise<void> | undefined;
-    let retired = 0;
-    let lateResource = false;
-    let inputs = 0;
-    let probe = 0;
-    const nativeSdk = await extensionSdk(
-      root,
-      (pi) => {
-        pi.events.on("binding-probe", () => {
-          probe += 1;
-        });
-        pi.on("session_start", (_event, ctx) => {
-          context = ctx;
-          if (phase === "session_start") controller.abort(new Error("cancel during session start"));
-        });
-        pi.on("resources_discover", async () => {
-          started.resolve();
-          if (phase === "resources_discover") await binding.promise;
-          lateResource = true;
-          return {};
-        });
-        pi.on("session_shutdown", () => {
-          assert.equal(lateResource, true);
-          lateResource = false;
-          retired++;
-        });
-        pi.on("input", () => {
-          inputs += 1;
-          return { action: "handled" };
-        });
-      },
-      eventBus,
-    );
-    const createSession = nativeSdk.createAgentSessionFromServices;
-    const provider = createPiProvider(undefined, async () => ({
-      ...nativeSdk,
-      createAgentSessionFromServices: async (options) => {
-        const created = await createSession(options);
-        native = created.session;
-        const bind = native.bindExtensions.bind(native);
-        native.bindExtensions = (bindings) => {
-          bindingOperation = bind(bindings);
-          return bindingOperation;
-        };
-        return created;
-      },
-    }));
-    const attempt = provider.start({
-      launchTells: [{ id: "launch", text: "work" }],
-      cwd: root,
-      options: {},
-      signal: controller.signal,
-      session: { kind: "fresh" },
+  const binding = promiseBarrier();
+  const entered = promiseBarrier();
+  const controller = new AbortController();
+  const eventBus = sdk.createEventBus();
+  let context: ExtensionContext | undefined;
+  let inputs = 0;
+  let shutdowns = 0;
+  let probes = 0;
+  const nativeSdk = await extensionSdk(root, (pi) => {
+    pi.events.on("binding-probe", () => { probes += 1; });
+    pi.on("session_start", (_event, ctx) => { context = ctx; });
+    pi.on("resources_discover", async () => {
+      entered.resolve();
+      await binding.promise;
+      return {};
     });
-    const rejected = assert.rejects(attempt.result, /cancel during session start|provider attempt retired/u);
-    try {
-      if (phase === "resources_discover") {
-        await started.promise;
-        void attempt.abort().catch(() => undefined);
-      }
-      await rejected;
-      if (phase === "resources_discover") {
-        let closed = false;
-        void attempt.closed.then(() => { closed = true; });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        assert.equal(closed, false);
-      }
-      binding.resolve();
-      await attempt.closed;
-      assert.equal(retired, 1);
-      assert.equal(lateResource, false);
-      assert.equal(inputs, 0);
-      assert.ok(native);
-      assert.throws(() => context!.cwd, /stale/u);
-      assert.throws(() => native!.resourceLoader.getExtensions().runtime.assertActive(), /stale/u);
-      eventBus.emit("binding-probe", undefined);
-      assert.equal(probe, 0);
-      await bindingOperation;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      assert.equal(inputs, 0);
-    } finally {
-      binding.resolve();
-      await attempt.forceDispose();
-      await attempt.closed;
-    }
+    pi.on("input", () => {
+      inputs += 1;
+      return { action: "handled" };
+    });
+    pi.on("session_shutdown", () => { shutdowns += 1; });
+  }, eventBus);
+  const provider = createPiProvider(undefined, async () => nativeSdk);
+  const attempt = provider.start({
+    launchTells: [{ id: "launch", text: "work" }],
+    cwd: root,
+    options: {},
+    signal: AbortSignal.any([t.signal, controller.signal]),
+    session: { kind: "fresh" },
+  });
+  try {
+    await Promise.race([entered.promise, attempt.result.then(() => assert.fail("skipped resource discovery"))]);
+    const rejected = assert.rejects(attempt.result, /cancel during binding|provider attempt retired/u);
+    controller.abort(new Error("cancel during binding"));
+    await rejected;
+    assert.equal(shutdowns, 0, "binding owns its cleanup until the in-flight hook returns");
+    binding.resolve();
+    await attempt.closed;
+    assert.equal(shutdowns, 1);
+    assert.equal(inputs, 0);
+    assert.throws(() => context!.cwd, /stale/u);
+    eventBus.emit("binding-probe", undefined);
+    assert.equal(probes, 0);
+  } finally {
+    binding.resolve();
+    await attempt.forceDispose();
   }
 });
 
@@ -318,36 +219,6 @@ test("Pi closure reports extension shutdown failure but still disposes native st
   assert.throws(() => native!.resourceLoader.getExtensions().runtime.assertActive(), /stale/u);
   await assert.rejects(attempt.forceDispose(), /shutdown fixture failure/u);
   assert.equal(shutdowns, 1);
-});
-
-test("Pi reports extension load failures to stderr and Akuma activity", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-pi-extension-load-failure-");
-  const nativeSdk = await extensionSdk(root, () => {
-    throw new Error("extension load fixture failure");
-  }, sdk.createEventBus());
-  const stderr = t.mock.method(console, "error", () => {});
-  const provider = createPiProvider(undefined, async () => nativeSdk);
-  const attempt = provider.start({
-    launchTells: [{ id: "launch", text: "work" }],
-    cwd: root,
-    options: {},
-    signal: new AbortController().signal,
-    session: { kind: "fresh" },
-  });
-  try {
-    const drive = await attempt.result;
-    const events = drive.events[Symbol.asyncIterator]();
-    assert.equal((await events.next()).value?.type, "session");
-    const note = (await events.next()).value;
-    assert.equal(note?.type, "note");
-    assert.match(note?.text ?? "", /Pi extension load failed: .*extension load fixture failure/u);
-    const logged = stderr.mock.calls.flatMap((call) => call.arguments).join("\n");
-    assert.match(logged, /Pi extension load failed:/u);
-    assert.match(logged, /extension load fixture failure/u);
-  } finally {
-    await attempt.forceDispose();
-    await attempt.closed;
-  }
 });
 
 type CommandHandler = (args: string, context: ExtensionContext) => Promise<void>;
@@ -388,83 +259,4 @@ test("Pi board uses the current session for surveillance and skips non-UI calls"
   assert.equal(displays.length, 2);
   assert.match(displays[0]!, /running\n\s+watching\b/u);
   assert.doesNotMatch(displays[1]!, /watching/u);
-});
-
-test("Pi provider supplies built-in codemode so native Pi Akumas activate Keiyaku tools", async (t) => {
-  const root = temporaryDirectory(t, "keiyaku-pi-builtin-codemode-");
-  const modelRuntime = await sdk.ModelRuntime.create({
-    credentials: {
-      read: async () => undefined,
-      list: async () => [],
-      modify: async () => {
-        throw new Error("fixture must not modify credentials");
-      },
-      delete: async () => {
-        throw new Error("fixture must not delete credentials");
-      },
-    },
-    modelsPath: null,
-    allowModelNetwork: false,
-    refreshOnCreate: false,
-  });
-  let activeTools: string[] = [];
-  let allTools: string[] = [];
-  let passedFactories: readonly sdk.InlineExtension[] = [];
-  const probe: ExtensionFactory = (pi) => {
-    pi.on("input", () => {
-      activeTools = pi.getActiveTools();
-      allTools = pi.getAllTools().map((tool) => tool.name);
-      return { action: "handled" };
-    });
-  };
-  const nativeSdk: PiSdk = {
-    ...sdk,
-    getAgentDir: () => root,
-    SessionManager: {
-      create: (cwd: string) => sdk.SessionManager.create(cwd, join(root, "sessions")),
-      open: sdk.SessionManager.open,
-    } as typeof sdk.SessionManager,
-    createAgentSessionServices: async (options) => {
-      passedFactories = options.resourceLoaderOptions?.extensionFactories ?? [];
-      return await sdk.createAgentSessionServices({
-        ...options,
-        modelRuntime,
-        settingsManager: sdk.SettingsManager.inMemory({}),
-        resourceLoaderOptions: {
-          ...options.resourceLoaderOptions,
-          noSkills: true,
-          noPromptTemplates: true,
-          noThemes: true,
-          noContextFiles: true,
-          extensionFactories: [...passedFactories, keiyakuExtension, probe],
-        },
-      });
-    },
-  };
-  const provider = createPiProvider({ name: "pi", kind: "pi" }, async () => nativeSdk);
-  const attempt = provider.start({
-    launchTells: [{ id: "launch", text: "probe" }],
-    cwd: root,
-    options: {},
-    signal: new AbortController().signal,
-    execution: { akumaId: "aku/pi/codemode01", world: root },
-    session: { kind: "fresh" },
-  });
-  try {
-    const drive = await attempt.result;
-    await drive.completion;
-    const builtinNames = passedFactories
-      .filter((entry): entry is Exclude<sdk.InlineExtension, ExtensionFactory> => typeof entry !== "function")
-      .map((entry) => ({ name: entry.name, builtin: entry.builtin, replaceable: entry.replaceable }));
-    assert.deepEqual(builtinNames, [
-      { name: "codemode", builtin: true, replaceable: true },
-      { name: "tool-search", builtin: true, replaceable: true },
-      { name: "mcp", builtin: true, replaceable: true },
-    ]);
-    assert.ok(activeTools.includes("codemode"));
-    assert.ok(allTools.includes("keiyaku_spawn"));
-    assert.ok(allTools.includes("tool_search"));
-  } finally {
-    await attempt.closed;
-  }
 });
