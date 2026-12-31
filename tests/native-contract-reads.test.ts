@@ -20,7 +20,7 @@ import {
 } from "../src/git/repository.js";
 import { Keis, KeiyakuError, Repo } from "../src/index.js";
 import { type ContractHistory } from "../src/library/contract-types.js";
-import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
+import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import { withGitShim } from "./support/git.js";
 
 /** Address-bearing row labels: enough to prove order, stable addresses and enrichment placement. */
@@ -127,6 +127,37 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.ok(boundedAmendment.kind === "contract");
   assert.equal(boundedAmendment.omitted, 1);
   assert.deepEqual(boundedAmendment.events, [amendment.event]);
+});
+
+test("Contract history numbers Verification testimony in its historical declarations", async () => {
+  const repository = repositoryWithMain();
+  const contracts = Keis.of(await Repo.at(repository.path));
+  const a = "~~~bash timeout=1m\ntrue\n~~~";
+  const b = "~~~bash timeout=1m\nprintf B\n~~~";
+  const declarations = [a, a, b].join("\n\n");
+  const { kei, worktreePath } = accepted(await contracts.bind({
+    terms: `${document()}\n## Verification\n\n${declarations}\n`,
+    gates: ["verified"],
+  }));
+  assert.ok(worktreePath);
+  commitCandidate(repository, worktreePath);
+  const check = accepted(await kei.verify({ index: 3 })).checks[0];
+  assert.ok(check?.status === "satisfied");
+  assert.equal(check.index, 3);
+  const before = await kei.observe();
+  assert.ok(before.kind === "contract");
+  assert.equal(before.gateDetails?.find(({ requirement }) => requirement === check.requirement)?.index, 3);
+
+  accepted(await kei.amend({ edits: [{ old: declarations, new: [b, a, a].join("\n\n") }] }));
+  const history = await kei.history({ since: 1 });
+  assert.ok(history.kind === "contract");
+  const row = history.events.find((event) => event.kind === "attestation" && event.requirement === check.requirement);
+  assert.ok(row?.kind === "attestation");
+  assert.equal(row.position, check.index);
+  assert.equal(row.requirementCount, 3);
+  const exact = await kei.history({ item: row.id });
+  assert.ok(exact.kind === "contract-exact");
+  assert.deepEqual(exact.event, row);
 });
 
 async function overwriteAuthority(path: string, changes: ReadonlyMap<string, string>): Promise<void> {

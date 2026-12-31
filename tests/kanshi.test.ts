@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -101,6 +101,32 @@ test("Kanshi captures immutable coordinates without observation and reads fresh 
   assert.deepEqual(board.contracts.rows?.map(row => row.id), [bound.contractId]);
   assert.deepEqual(board.debts.rows?.map(row => row.id), [debt.id]);
   assert.equal((await view.counts()).contracts, 1);
+});
+
+test("a separate Repo cannot attach its DebtHolder evidence to the selected World", async () => {
+  const worldA = await World.at(repositoryWithMain().path);
+  const { world: worldB, repo: repoB, repository, debts, bind, view: sameWorld } = await fixture();
+  const debt = accepted(await debts.add({ title: "World-local Debt" }));
+  const { contractId } = await bind("Holder in World B", { debt: debt.id });
+  // Copy canonical authority to create a deterministic collision of independent local IDs.
+  const directory = join(worldA, ".keiyaku", "debts");
+  const filename = `${debt.id.slice("debt/".length)}.md`;
+  mkdirSync(directory, { recursive: true });
+  copyFileSync(join(worldB, ".keiyaku", "debts", filename), join(directory, filename));
+
+  const worldOnly = (await Kanshi.of({ world: worldA }).board()).debts;
+  assert.ok(!("kind" in worldOnly));
+  assert.deepEqual(worldOnly.rows?.map(({ id }) => id), [debt.id]);
+  const mixed = Kanshi.of({ world: worldA, repo: repoB });
+  const board = await mixed.board();
+  assert.ok(!("kind" in board.contracts));
+  assert.equal(board.contracts.rows?.find(({ id }) => id === contractId)?.debt, debt.id);
+  assert.deepEqual(board.debts, worldOnly);
+
+  await replacePrivateState(repository, { "settlement/task-holders": "invalid holder tree\n" });
+  const damaged = (await sameWorld.board()).debts;
+  assert.match(damaged.warnings?.join(" ") ?? "", /holder association unavailable/u);
+  assert.deepEqual((await mixed.board()).debts, worldOnly);
 });
 
 test("World ranks Akumas by recency across lifecycles and retains proven links through Dispatch damage", async (t) => {

@@ -446,12 +446,14 @@ export async function observeKanshi(
   exactKeys(board, ["akumaLimit"], "board options");
   const akumaLimit = board.akumaLimit === undefined ? ROSTER_VISIBLE_ROWS : boundedListLimit(board.akumaLimit);
   if (contract !== undefined) return observeSelectedContract(world, repo, contract, signal);
+  const scope = repo === undefined ? undefined : scopeForRepo(repo);
+  const sameWorldHolders = world !== null && scope?.primaryWorktree === world;
   const observedAt = new Date().toISOString();
   let captured: { holders: Holders; dispatches: DispatchSection; rawBoard: RawContractBoard } | undefined;
   const gitBoard =
-    repo !== undefined
-      ? withGitDecodeChannel(scopeForRepo(repo), (channel) =>
-          withGitReadObservation(scopeForRepo(repo), channel, async (observation) => {
+    scope !== undefined
+      ? withGitDecodeChannel(scope, (channel) =>
+          withGitReadObservation(scope, channel, async (observation) => {
             const [holders, dispatches, rawBoard] = await Promise.all([
               holdersAt(observation),
               dispatchesAt(observation),
@@ -492,7 +494,7 @@ export async function observeKanshi(
       kind: "world",
       observedAt,
       contracts,
-      debts: joinedDebts(debts, holders),
+      debts: joinedDebts(debts, sameWorldHolders ? holders : absent),
       akumas,
     };
   };

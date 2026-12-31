@@ -542,6 +542,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [
         ...contractOwner.allow,
         runtime("protocol/result-leaves.ts", ["compactDelivery"]),
+        runtime("verification/declaration.ts", ["VERIFIED", "verificationPositions"]),
         runtime("core/subject.ts", ["dependencyKeys"]),
         runtime("markdown/parse.ts", ["parseToAST"]),
         runtime("markdown/query.ts", ["normalizeTitle", "indexDocument", "indexedHeadings", "sectionContent"]),

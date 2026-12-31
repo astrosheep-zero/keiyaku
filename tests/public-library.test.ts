@@ -50,6 +50,7 @@ test("public Keis.bind omitted target names the Repo worktree branch", async () 
   assert.equal(bound.kei.id, state.id);
   assert.equal(Object.getOwnPropertyDescriptor(bound.kei, "id")?.enumerable, false);
   assert.deepEqual(bound.kei.toJSON(), { contract: state.id });
+  for (const member of ["scope", "composition", "local"]) assert.equal(member in bound.kei, false);
   assert.equal(json.contractId, state.id);
   assert.equal(json.target, "refs/heads/main");
   assert.equal(json.worktreePath, bound.worktreePath);
@@ -63,6 +64,16 @@ test("public Keis.bind omitted target names the Repo worktree branch", async () 
       } as never),
     /Keis.bind input has unknown field: targetSelection/u,
   );
+});
+
+test("Repo coordinates can only come from Repo.at and stay pinned at runtime", async () => {
+  const raw = repositoryWithMain();
+  const repo = await Repo.at(raw.path);
+  assert.throws(
+    () => Reflect.construct(Repo, [{ primaryWorktree: repo.root, invocationWorktree: repo.cwd }]),
+    { name: "TypeError", message: "Repo handles are created by Repo.at" },
+  );
+  assert.equal(Reflect.set(repo, "root", "/other-world"), false);
 });
 
 test("Repo.at rejects an absent or relative worktree coordinate before any filesystem work", async () => {

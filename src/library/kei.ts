@@ -106,6 +106,7 @@ import { reconcileAffectedContracts } from "./reconcile.js";
 import { broadRegionWarning, observeRegion } from "./region.js";
 import { compactReason, compactRetry } from "../protocol/result-reasons.js";
 import { readContractObservationAt, type ContractObservation } from "../protocol/read/status.js";
+import { VERIFIED, verificationPositions } from "../verification/declaration.js";
 
 /** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
 type AmendConclusion = AmendOutcome | Readonly<{ kind: "unchanged"; contractId: ContractId }>;
@@ -119,8 +120,8 @@ const KEIYAKU_SEATS = new WeakMap<object, HandleSeat>();
 
 export class Kei {
   readonly id: ContractId;
-  private readonly scope: RepositoryScope;
-  private readonly composition: LocalContractCompositionCapture;
+  readonly #scope: RepositoryScope;
+  readonly #composition: LocalContractCompositionCapture;
 
   private constructor(
     token: typeof KEIYAKU_HANDLE,
@@ -130,14 +131,9 @@ export class Kei {
   ) {
     if (token !== KEIYAKU_HANDLE) throw new TypeError("Kei handles are created by Keis.of");
     this.id = id;
-    this.scope = scope;
-    this.composition = composition;
-    // Process-local custody never serializes: identity-only JSON projection.
-    Object.defineProperties(this, {
-      id: { value: id, enumerable: false },
-      scope: { value: scope, enumerable: false },
-      composition: { value: composition, enumerable: false },
-    });
+    this.#scope = scope;
+    this.#composition = composition;
+    Object.defineProperty(this, "id", { value: id, enumerable: false });
     KEIYAKU_SEATS.set(this, { id, scope });
     Object.freeze(this);
   }
@@ -149,27 +145,27 @@ export class Kei {
 
   async observe(): Promise<ContractObservation> {
     return await readContractValue(() =>
-      withGitDecodeChannel(this.scope, (channel) => readContractObservationAt(this.scope, channel, this.id)),
+      withGitDecodeChannel(this.#scope, (channel) => readContractObservationAt(this.#scope, channel, this.id)),
     );
   }
 
   async state(): Promise<ContractState | null> {
     return await readContractValue(() =>
-      withGitDecodeChannel(this.scope, (channel) =>
-        stateOperation({ scope: this.scope, channel, contractId: this.id }),
+      withGitDecodeChannel(this.#scope, (channel) =>
+        stateOperation({ scope: this.#scope, channel, contractId: this.id }),
       ),
     );
   }
 
   async wait(input?: ContractWaitOptions): Promise<ContractWaitResult> {
-    return await waitContractLocal(validateContractWaitHandle(this.scope, this.id, input));
+    return await waitContractLocal(validateContractWaitHandle(this.#scope, this.id, input));
   }
 
   async history(input?: ContractHistoryInput): Promise<ContractHistory> {
     const request = historyRequest(input);
     return await readContractValue(() =>
-      withGitDecodeChannel(this.scope, (channel) =>
-        withGitReadObservation(this.scope, channel, async (observation) => {
+      withGitDecodeChannel(this.#scope, (channel) =>
+        withGitReadObservation(this.#scope, channel, async (observation) => {
           const record = contractJournal(await observeContractJournals(observation, [this.id]), this.id);
           if (record.state === null) return { kind: "contract-missing", contractId: this.id };
           const journal: ObservedJournal = {
@@ -178,19 +174,16 @@ export class Kei {
           };
           if ("item" in request) {
             const position = Number(request.item);
-            const entry = journal.entries[position - 1];
-            if (entry === undefined) return { kind: "contract-unknown-history", contractId: this.id };
-            const context = historyEntryContext(journal.entries, position - 1);
+            if (position > journal.entries.length) return { kind: "contract-unknown-history", contractId: this.id };
+            const { event, previousDocument } = projectJournalRows(journal, [position])[0]!;
             return {
               kind: "contract-exact",
               contractId: this.id,
-              event: journalRecord(entry, position, journal.addresses, context),
-              ...(entry.kind === "amend" && context.previousTerms !== undefined
-                ? { previousDocument: context.previousTerms.document.bytes }
-                : {}),
+              event,
+              ...(previousDocument === undefined ? {} : { previousDocument }),
             };
           }
-          return await journalPage(observation, this.scope, this.id, journal, request);
+          return await journalPage(observation, this.#scope, this.id, journal, request);
         }),
       ),
     );
@@ -198,8 +191,8 @@ export class Kei {
 
   async guidance(): Promise<Guidance> {
     return await readContractValue(() =>
-      withGitDecodeChannel(this.scope, async (channel) => {
-        const state = await stateOperation({ scope: this.scope, channel, contractId: this.id });
+      withGitDecodeChannel(this.#scope, async (channel) => {
+        const state = await stateOperation({ scope: this.#scope, channel, contractId: this.id });
         return state === null
           ? { kind: "missing", id: this.id }
           : { kind: "present", guidance: renderContractDocument(state) };
@@ -209,8 +202,8 @@ export class Kei {
 
   async delivery(): Promise<Delivery | null> {
     const delivery = await readContractValue(() =>
-      withGitDecodeChannel(this.scope, (channel) =>
-        deliveryOperation({ scope: this.scope, channel, contractId: this.id }),
+      withGitDecodeChannel(this.#scope, (channel) =>
+        deliveryOperation({ scope: this.#scope, channel, contractId: this.id }),
       ),
     );
     return delivery === null ? null : compactDelivery(delivery);
@@ -222,7 +215,7 @@ export class Kei {
       if (!parsed.success)
         throw new KeiyakuError("invalid-input", formatZodError(parsed.error), { cause: parsed.error });
       const values = parsed.data;
-      const derived = values.gates === undefined ? undefined : derivedGates(this.composition, gateNames(values.gates));
+      const derived = values.gates === undefined ? undefined : derivedGates(this.#composition, gateNames(values.gates));
       return {
         edits: values.edits,
         target: values.target,
@@ -233,13 +226,13 @@ export class Kei {
   }
   async amend(input: AmendInput): Promise<AmendOutcome> {
     const { edits, target, gates, prerequisites } = this.amendInput(input);
-    const hooks = derivedHooks(this.composition);
+    const hooks = derivedHooks(this.#composition);
     const requestsChange =
       edits !== undefined || target !== undefined || gates !== undefined || prerequisites !== undefined;
     const amendmentPlan = edits === undefined ? undefined : validated(() => prepareAmendDocument(edits));
     let changedSections: ReadonlySet<string> | undefined;
     let amendedRegion: readonly string[] | undefined;
-    const concluded = await this.local<AmendConclusion>("amend", async (accumulator, channel, scope) => {
+    const concluded = await this.#local<AmendConclusion>("amend", async (accumulator, channel, scope) => {
       const admission = await amendOperation({
         scope,
         channel,
@@ -295,8 +288,8 @@ export class Kei {
   async deliver(input?: DeliverInput, options?: MutationObservation): Promise<DeliverOutcome> {
     const values = validated(() => normalizeDeliverInput(input));
     const observer = validated(() => observationOptions(options));
-    const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(this.composition);
-    return await this.local(
+    const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(this.#composition);
+    return await this.#local(
       "deliver",
       async (accumulator, localChannel, scope): Promise<DeliverOutcome> => {
         scope.signal?.throwIfAborted();
@@ -360,9 +353,9 @@ export class Kei {
     const includeDirty = validated(() => optionalBoolean(values?.includeDirty, "includeDirty") ?? false);
     const signal = validated(() => optionalSignal(values?.signal));
     const observer = validated(() => observationOptions(options));
-    const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(this.composition);
-    const verificationMode = derivedVerificationMode(this.composition);
-    return await this.local(
+    const { hooks, requireBranchesToBeUpToDate } = derivedContractPolicy(this.#composition);
+    const verificationMode = derivedVerificationMode(this.#composition);
+    return await this.#local(
       "verify",
       async (accumulator, localChannel, scope): Promise<VerifyOutcome> => {
         const outcome = await verifyOperation({
@@ -412,8 +405,8 @@ export class Kei {
     });
     const signal = validated(() => optionalSignal(values.signal));
     const observer = validated(() => observationOptions(options));
-    const hooks = derivedHooks(this.composition);
-    return await this.local(
+    const hooks = derivedHooks(this.#composition);
+    return await this.#local(
       "review",
       async (accumulator, localChannel, scope): Promise<ReviewOutcome> => {
         scope.signal?.throwIfAborted();
@@ -443,8 +436,8 @@ export class Kei {
       const values = input === undefined ? undefined : requireInput(input, "abandon input", ["note"]);
       return optionalNonblank(values?.note, "abandon note");
     });
-    const hooks = derivedHooks(this.composition);
-    return await this.local("abandon", async (accumulator, channel, scope): Promise<AbandonOutcome> => {
+    const hooks = derivedHooks(this.#composition);
+    return await this.#local("abandon", async (accumulator, channel, scope): Promise<AbandonOutcome> => {
       const admission = await releaseDebtHolderWithFence(
         scope,
         channel,
@@ -478,8 +471,8 @@ export class Kei {
       const values = requireInput(input, "arc input", ["body"]);
       return decodeArcDocument(requireMarkdown(values.body, "body"));
     });
-    const hooks = derivedHooks(this.composition);
-    return await this.local("arc", async (accumulator, channel, scope): Promise<ArcOutcome> => {
+    const hooks = derivedHooks(this.#composition);
+    return await this.#local("arc", async (accumulator, channel, scope): Promise<ArcOutcome> => {
       const admission = await arcOperation({
         scope,
         channel,
@@ -508,8 +501,8 @@ export class Kei {
     const showDiff = validated(() => optionalBoolean(values?.showDiff, "showDiff") ?? false);
     const signal = validated(() => optionalSignal(values?.signal));
     const observer = validated(() => observationOptions(options));
-    const requireBranchesToBeUpToDate = derivedFreshness(this.composition);
-    return await this.local(
+    const requireBranchesToBeUpToDate = derivedFreshness(this.#composition);
+    return await this.#local(
       "deliver-preview",
       (_accumulator, channel, scope) =>
         previewDeliveryOperation({
@@ -526,19 +519,19 @@ export class Kei {
     );
   }
 
-  private async local<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
+  async #local<Answer extends Readonly<{ kind: string; contractId?: ContractId }>>(
     operation: ContractVerb,
     run: (accumulator: InvocationAccumulator, channel: GitDecodeChannel, scope: RepositoryScope) => Promise<Answer>,
     signal?: AbortSignal,
     observer?: ExecutionObserver,
   ): Promise<Answer> {
     const accumulator = new InvocationAccumulator(observer);
-    const scope = withScopeAbortSignal(this.scope, signal);
+    const scope = withScopeAbortSignal(this.#scope, signal);
     return await invokeContract(
       operation,
       scope,
       accumulator,
-      { composition: this.composition, id: this.id },
+      { composition: this.#composition, id: this.id },
       (channel) => run(accumulator, channel, scope),
     );
   }
@@ -578,18 +571,6 @@ export async function invokeContract<Answer extends Readonly<{ kind: string; con
   return result.outcome;
 }
 
-function attestationHistory(entry: Extract<JournalEntry, { kind: "attestation" }>) {
-  const { gate, requirement, subject, verdict, summary } = entry.data;
-  return {
-    kind: "attestation" as const,
-    gate,
-    requirement,
-    verdict,
-    subject,
-    ...(summary === undefined ? {} : { summary }),
-  };
-}
-
 function historyTarget(target: ContractState["coordinates"]["target"]) {
   if (target === undefined) return {};
   if (typeof target === "string") return { target };
@@ -613,11 +594,12 @@ function historyRequest(input: ContractHistoryInput | undefined) {
   return parsed.data;
 }
 
-type HistoryEntryContext = Readonly<{
-  previousTerms?: ContractTerms;
-  previousTarget?: ContractState["coordinates"]["target"];
-  activeTerms?: ContractTerms;
-}>;
+type HistoryVerification = Readonly<{ positions: ReturnType<typeof verificationPositions>; count: number }>;
+type HistoryEntryContext = {
+  activeTerms: ContractTerms | undefined;
+  activeTarget: ContractState["coordinates"]["target"];
+  verificationByDocument: Map<ContractTerms["document"]["key"], HistoryVerification | null>;
+};
 
 function historyHeadingTitle(node: ReturnType<typeof indexedHeadings>[number]): string {
   return (node.type === "section" ? node.title : node.text).trim();
@@ -709,23 +691,32 @@ function computeAmendChanges(
   };
 }
 
-function historyEntryContext(entries: readonly JournalEntry[], targetIndex: number): HistoryEntryContext {
-  let activeTerms: ContractTerms | undefined;
-  let activeTarget: ContractState["coordinates"]["target"];
-  for (let index = 0; index < targetIndex; index += 1) {
-    const item = entries[index]!;
-    if (item.kind === "bind") {
-      activeTerms = item.data.terms;
-      activeTarget = item.data.coordinates.target;
-    } else if (item.kind === "amend") {
-      activeTerms = item.data;
-      if (item.data.target !== undefined) activeTarget = item.data.target === null ? undefined : item.data.target;
-    }
-  }
-  return {
-    ...(activeTerms === undefined ? {} : { previousTerms: activeTerms, activeTerms }),
-    ...(activeTarget === undefined ? {} : { previousTarget: activeTarget }),
+/** Project selected ascending addresses with one forward replay of bind and amend context. */
+function projectJournalRows(journal: ObservedJournal, positions: readonly number[]) {
+  const context: HistoryEntryContext = {
+    activeTerms: undefined,
+    activeTarget: undefined,
+    verificationByDocument: new Map(),
   };
+  let nextIndex = 0;
+  return positions.map((position) => {
+    while (nextIndex < position - 1) {
+      const entry = journal.entries[nextIndex++]!;
+      if (entry.kind === "bind") {
+        context.activeTerms = entry.data.terms;
+        context.activeTarget = entry.data.coordinates.target;
+      } else if (entry.kind === "amend") {
+        context.activeTerms = entry.data;
+        if (entry.data.target !== undefined) context.activeTarget = entry.data.target ?? undefined;
+      }
+    }
+    const entry = journal.entries[position - 1]!;
+    return {
+      position,
+      event: journalRecord(entry, position, journal.addresses, context),
+      previousDocument: entry.kind === "amend" ? context.activeTerms?.document.bytes : undefined,
+    };
+  });
 }
 
 function amendHistoryRecord(
@@ -734,9 +725,9 @@ function amendHistoryRecord(
   context: HistoryEntryContext,
 ): Extract<ContractJournalRow, { kind: "amend" }> {
   const changes =
-    context.previousTerms === undefined
+    context.activeTerms === undefined
       ? undefined
-      : computeAmendChanges(entry, context.previousTerms, context.previousTarget);
+      : computeAmendChanges(entry, context.activeTerms, context.activeTarget);
   return {
     ...common,
     kind: "amend",
@@ -749,18 +740,45 @@ function amendHistoryRecord(
   };
 }
 
+function historyVerification(
+  { bytes, key }: ContractTerms["document"],
+  cache: HistoryEntryContext["verificationByDocument"],
+): HistoryVerification | null {
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  let result: HistoryVerification | null = null;
+  try {
+    const { verification } = decodeContractDocument(bytes, { allowLegacySections: true });
+    result = { positions: verificationPositions(verification), count: verification.length };
+  } catch {
+    // Older terms can still supply their stored requirement order.
+  }
+  cache.set(key, result);
+  return result;
+}
+
 function attestationHistoryRecord(
   common: Readonly<{ id: string; at: string }>,
   entry: Extract<JournalEntry, { kind: "attestation" }>,
   context: HistoryEntryContext,
 ): Extract<ContractJournalRow, { kind: "attestation" }> {
-  const attested = attestationHistory(entry);
-  const reqList = context.activeTerms?.requirements[attested.gate];
-  const idx = reqList === undefined ? -1 : reqList.indexOf(attested.requirement);
+  const { gate, requirement, subject, verdict, summary } = entry.data;
+  const { activeTerms } = context;
+  const verification =
+    gate === VERIFIED && activeTerms !== undefined
+      ? historyVerification(activeTerms.document, context.verificationByDocument)
+      : null;
+  const requirements = activeTerms?.requirements[gate] ?? [];
+  const position = verification === null ? requirements.indexOf(requirement) + 1 : verification.positions.get(requirement);
   return {
     ...common,
-    ...attested,
-    ...(idx >= 0 ? { position: idx + 1, requirementCount: reqList!.length } : {}),
+    kind: "attestation",
+    gate,
+    requirement,
+    subject,
+    verdict,
+    ...(summary === undefined ? {} : { summary }),
+    ...(position ? { position, requirementCount: verification?.count ?? requirements.length } : {}),
   };
 }
 
@@ -768,7 +786,7 @@ function journalRecord(
   entry: JournalEntry,
   position: number,
   addresses: ObservedJournal["addresses"],
-  context: HistoryEntryContext = {},
+  context: HistoryEntryContext,
 ): ContractJournalRow {
   const common = { id: String(position), at: entry.at };
   switch (entry.kind) {
@@ -903,10 +921,8 @@ async function journalPage(
     };
   }
   const events: ContractHistoryEvent[] = [];
-  for (const position of page.rows) {
-    const context = historyEntryContext(journal.entries, position - 1);
-    const row = journalRecord(journal.entries[position - 1]!, position, journal.addresses, context);
-    events.push(row, ...(associations.get(position) ?? []));
+  for (const { event, position } of projectJournalRows(journal, page.rows)) {
+    events.push(event, ...(associations.get(position) ?? []));
   }
   return {
     kind: "contract",
