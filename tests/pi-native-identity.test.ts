@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { createEventBus, type CreateAgentSessionOptions, type ExtensionAPI, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createPiProvider, type PiSdk } from "../src/akuma/providers/pi/index.js";
 import { registerKeiyakuTools } from "../src/pi/index.js";
@@ -16,15 +12,6 @@ isolateUserHome();
 const PI_SESSION_VARIABLE = "PI_SESSION_ID";
 
 type NativeBashTool = NonNullable<CreateAgentSessionOptions["customTools"]>[number];
-
-function packageProvenance(specifier: string): string {
-  const entry = fileURLToPath(import.meta.resolve(specifier));
-  const manifest = JSON.parse(readFileSync(join(dirname(entry), "..", "package.json"), "utf8")) as {
-    name: string;
-    version: string;
-  };
-  return `${manifest.name}@${manifest.version} (${entry})`;
-}
 
 async function nativePiSdk(): Promise<{ sdk: PiSdk; options: () => Record<string, unknown> | undefined }> {
   let captured: Record<string, unknown> | undefined;
@@ -102,39 +89,41 @@ function nativeSessionContext(sessionId: string, sessionFile = `/sessions/${sess
   } as never;
 }
 
+function registerTools(fallback?: () => string): Map<string, ToolDefinition> {
+  const tools = new Map<string, ToolDefinition>();
+  registerKeiyakuTools({
+    registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
+    on() {},
+    getThinkingLevel: fallback,
+  } as unknown as ExtensionAPI);
+  return tools;
+}
+
 test("Pi Bash preserves native session identity and the current execution coordinates", async (t) => {
-  t.diagnostic(`Pi runtime: ${packageProvenance("@earendil-works/pi-coding-agent")}`);
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-pi-native-identity-"));
+  const root = temporaryDirectory(t, "keiyaku-pi-native-identity-");
   const previousSession = process.env[PI_SESSION_VARIABLE];
   process.env[PI_SESSION_VARIABLE] = "ancestor-session";
-  try {
-    await withNativeBashTool(root, async (tool) => {
-      const result = await tool.execute(
-        "native-identity",
-        { command: `printf '%s' "$PI_SESSION_ID|$PI_SESSION_FILE|$KEIYAKU_ACTOR_ID|$KEIYAKU_ACTOR_WORLD"` },
-        new AbortController().signal,
-        undefined,
-        nativeSessionContext("native-child-session", "/sessions/native.jsonl"),
-      );
-      assert.deepEqual(result.content, [{ type: "text", text: `native-child-session|/sessions/native.jsonl|aku/pi/1234abcd|${root}` }]);
-      assert.equal(process.env[PI_SESSION_VARIABLE], "ancestor-session");
-    });
-  } finally {
-    if (previousSession === undefined) delete process.env[PI_SESSION_VARIABLE];
-    else process.env[PI_SESSION_VARIABLE] = previousSession;
-    rmSync(root, { recursive: true, force: true });
-  }
+  t.after(() => restoreEnvironmentValues({ [PI_SESSION_VARIABLE]: previousSession }));
+  await withNativeBashTool(root, async (tool) => {
+    const result = await tool.execute(
+      "native-identity",
+      { command: `printf '%s' "$PI_SESSION_ID|$PI_SESSION_FILE|$KEIYAKU_ACTOR_ID|$KEIYAKU_ACTOR_WORLD"` },
+      new AbortController().signal,
+      undefined,
+      nativeSessionContext("native-child-session", "/sessions/native.jsonl"),
+    );
+    assert.deepEqual(result.content, [{ type: "text", text: `native-child-session|/sessions/native.jsonl|aku/pi/1234abcd|${root}` }]);
+    assert.equal(process.env[PI_SESSION_VARIABLE], "ancestor-session");
+  });
 });
 
-test("registered Pi tools capture live execution on each invocation", async (t) => {
-  const cwd = temporaryDirectory(t, "keiyaku-pi-execution-");
+test("registered Pi tools capture live execution and current Owner on each invocation", async (t) => {
+  const cwd = temporaryDirectory(t, "keiyaku-pi-tools-");
   const captured: KeiyakuFor[] = [];
   const original = Keiyaku.for.bind(Keiyaku);
   t.mock.method(Keiyaku, "for", (input: KeiyakuFor) => { captured.push(input); return original(input); });
-  const tools = new Map<string, ToolDefinition>();
   let fallback = "low";
-  registerKeiyakuTools({ registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool), on() {}, getThinkingLevel: () => fallback } as unknown as ExtensionAPI);
-  const whoami = tools.get("keiyaku_whoami")!;
+  const whoami = registerTools(() => fallback).get("keiyaku_whoami")!;
   const context = { ...nativeSessionContext("session"), cwd };
   await whoami.execute("one", {}, t.signal, undefined, { ...context, model: { id: " model-a ", provider: " api " }, thinkingLevel: "high" } as never);
   fallback = "medium";
@@ -145,10 +134,8 @@ test("registered Pi tools capture live execution on each invocation", async (t) 
     { provider: "pi", model: "model-b", effort: "medium" },
     { provider: "pi", effort: "medium" },
   ]);
-});
 
-test("registered Pi tools capture the current Owner on each invocation", async (t) => {
-  const cwd = temporaryDirectory(t, "keiyaku-pi-identity-");
+  t.mock.restoreAll();
   const prior = {
     KEIYAKU_ACTOR_ID: process.env.KEIYAKU_ACTOR_ID,
     KEIYAKU_ACTOR_WORLD: process.env.KEIYAKU_ACTOR_WORLD,
@@ -156,9 +143,6 @@ test("registered Pi tools capture the current Owner on each invocation", async (
   t.after(() => restoreEnvironmentValues(prior));
   delete process.env.KEIYAKU_ACTOR_ID;
   delete process.env.KEIYAKU_ACTOR_WORLD;
-  const tools = new Map<string, ToolDefinition>();
-  registerKeiyakuTools({ registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool), on() {} } as unknown as ExtensionAPI);
-  const whoami = tools.get("keiyaku_whoami")!;
   for (const session of ["current-pi", "next-pi"]) {
     const result = await whoami.execute("identity", {}, t.signal, undefined, {
       ...nativeSessionContext(session), cwd,

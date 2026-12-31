@@ -21,23 +21,20 @@ import {
 
 isolateUserHome();
 
-test("host identity admission is synchronous and preserves Square Owner limits", () => {
+test("host and execution identity admission is synchronous, validated, and frozen", () => {
   const context = { cwd: "/missing-identity-admission", environment: { PI_SESSION_ID: "fallback" } };
   for (const owner of ["   ", "bad\nowner", "\u00e9".repeat(257)]) {
     assert.throws(() => Keiyaku.for({ ...context, identity: { owner } } as never), (error: unknown) => isKeiyakuError(error, "usage"));
   }
   assert.throws(() => Keiyaku.for({ ...context, identity: {} } as never), (error: unknown) => isKeiyakuError(error, "usage"));
-});
-
-test("execution identity is validated and frozen at invocation construction", () => {
   const owner = harnessOwner({ channel: "pi", session: "session" });
-  const context = { cwd: "/missing", environment: {}, identity: { owner, execution: { provider: " pi ", model: "first", effort: "high" } } };
-  const facet = Keiyaku.for(context);
-  context.identity.execution.model = "second";
+  const input = { ...context, identity: { owner, execution: { provider: " pi ", model: "first", effort: "high" } } };
+  const facet = Keiyaku.for(input);
+  input.identity.execution.model = "second";
   assert.deepEqual(facet.execution, { provider: "pi", model: "first", effort: "high" });
   assert.ok(Object.isFrozen(facet.execution));
   for (const execution of [null, [], "pi", { extra: "x" }, { model: " " }, { effort: 1 }, { provider: "bad\nvalue" }, { model: undefined }]) {
-    assert.throws(() => Keiyaku.for({ ...context, identity: { owner, execution } } as never), (error: unknown) => isKeiyakuError(error, "usage"));
+    assert.throws(() => Keiyaku.for({ ...input, identity: { owner, execution } } as never), (error: unknown) => isKeiyakuError(error, "usage"));
   }
 });
 
@@ -62,17 +59,10 @@ test("session lineage stays native while opaque and agent Owners retain their wh
     requireOwner("local owner"),
     harnessOwner({ channel: "pi", session: "shared", agent: "one" }),
     harnessOwner({ channel: "pi", session: "shared", agent: "two" }),
+    requireOwner("pi:session\uD800"),
   ]) {
     assert.deepEqual(await self(owner), { kind: "external", id: `square:${owner}` });
   }
-});
-
-test("a Square-admitted Owner that cannot round-trip as a harness coordinate stays opaque", async (t) => {
-  const cwd = temporaryDirectory(t, "keiyaku-owner-unrepresentable-");
-  const home = temporaryDirectory(t, "keiyaku-owner-unrepresentable-home-");
-  const owner = requireOwner("pi:session\uD800");
-  const facet = Keiyaku.for({ cwd, environment: {}, home, identity: { owner } });
-  assert.deepEqual((await facet.whoami()).self, { kind: "external", id: `square:${owner}` });
 });
 
 test("Tell and Kill attribute committed admissions even when observation throws", async (t) => {
@@ -179,8 +169,7 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       [antigravity, { kind: "external", integration: "antigravity", id: conversation }, `antigravity:${conversation}`],
     ] as const) {
       const spawned = await facet.spawn({ akumaName: "acp-worker", bare: true, prompt: "complete" });
-      assert.equal(spawned.kind, "spawned");
-      if (spawned.kind !== "spawned") assert.fail(JSON.stringify(spawned));
+      assert.ok(spawned.kind === "spawned", JSON.stringify(spawned));
       const child = Akumas.of(world).akuma(spawned.akumaId);
       assert.equal((await child.wait({ timeoutMs: 30_000 })).reason, "completed");
       assert.deepEqual((await child.status()).birth.caller, expectedCaller);
@@ -193,18 +182,13 @@ test("one host identity serves spawn, whoami, mine and actor-only operations", a
       const body = (await readHeart(paths)).latestBody!;
       assert.equal((await readLatestTurnForBody(paths, body.sequence))?.initiator, initiator);
       const mine = await facet.ls({ selector: "aku/*/*", mine: true, lifecycle: "all" });
-      assert.equal(mine.kind, "akuma-catalogue");
-      if (mine.kind !== "akuma-catalogue") assert.fail("expected Akuma list");
+      assert.ok(mine.kind === "akuma-catalogue", "expected Akuma list");
       assert.deepEqual(mine.rows?.map((row) => row.id), [spawned.akumaId]);
     }
     writeFileSync(attributionDbPath(world), "not SQLite");
     assert.equal((await explicit.spawn({ akumaName: "acp-worker", bare: true })).kind, "spawned");
     operationFailed = false;
   } finally {
-    try {
-      await cleanupSpawnCapableFixtureForTest(t, { fixturePath: root, pidReceiptPath: receipt, timeoutMs: 30_000, operationFailed });
-    } finally {
-      restore();
-    }
+    await cleanupSpawnCapableFixtureForTest(t, { fixturePath: root, pidReceiptPath: receipt, timeoutMs: 30_000, operationFailed }).finally(restore);
   }
 });

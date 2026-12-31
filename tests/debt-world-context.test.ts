@@ -1,73 +1,59 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { cliJson } from "./support/cli-fixtures.js";
-import { makeGitRepository } from "./support/git.js";
-import { accepted, document } from "./support/library-verbs.js";
 import type { DebtMutationResult, DebtShowResult, DebtUpdateResult } from "../src/debt/index.js";
+import { cliJson } from "./support/cli-fixtures.js";
+import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
+import { temporaryDirectory } from "./support/process.js";
 
-test("real CLI shares one flat ledger across managed worktrees and nested invocation directories", async (t) => {
-  const repository = makeGitRepository();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const environment = { ...process.env, HOME: repository.path, USERPROFILE: repository.path, KEIYAKU_HOME: join(repository.path, "empty-home") };
-  const bound = await cliJson<{ kind: string; contractId: string; worktreePath: string }>(
-    ["-C", repository.path, "bind", "--gates", "", "-"],
-    { environment, readStdin: async () => document() },
-  );
-  assert.equal(bound.exit, 0, bound.stderr);
-  const worktree = bound.value.worktreePath;
-  const nested = join(worktree, "src");
-  mkdirSync(nested, { recursive: true });
-  const cli = resolve("build/src/cli/index.js");
-  const added = accepted(JSON.parse(execFileSync(
-    process.execPath, [cli, "-C", nested, "debt", "add", "Shared work", "--json"],
-    { env: environment, encoding: "utf8" },
-  )) as DebtMutationResult);
-  assert.match(added.id, /^debt\/shared-work-[0-9a-f]+$/u);
-  const child = accepted(JSON.parse(execFileSync(
-    process.execPath, [cli, "-C", nested, "debt", "add", "Check shared work", "--needs", added.id, "--json"],
-    { env: environment, encoding: "utf8" },
-  )) as DebtMutationResult);
-  const update = JSON.parse(execFileSync(
-    process.execPath, [cli, "-C", repository.path, "debt", "update", added.id, "--state", "done", "--note", "finished", "--json"],
-    { env: environment, encoding: "utf8" },
-  )) as DebtUpdateResult;
-  assert.equal(update.kind, "accepted");
-  const shown = JSON.parse(execFileSync(
-    process.execPath, [cli, "-C", nested, "show", child.id, "--json"],
-    { env: environment, encoding: "utf8" },
-  )) as DebtShowResult;
-  assert.equal(shown.kind, "present");
-  assert.ok(shown.kind === "present");
-  assert.deepEqual(shown.needs, [{ id: added.id, state: "done" }]);
-  assert.ok(existsSync(join(repository.path, ".keiyaku", "debts", `${added.id.slice(5)}.md`)));
-  assert.equal(existsSync(join(worktree, ".keiyaku", "debts")), false);
-});
-
-
-test("Debt stdin document and body use one acquisition and preserve empty clearing", async (t) => {
-  const repository = makeGitRepository();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  const environment = { ...process.env, HOME: repository.path, KEIYAKU_HOME: join(repository.path, "home") };
+test("Debt CLI shares the worktree World and reads stdin once per document, patch, or body", async (t) => {
+  const repository = repositoryWithMain();
+  const home = temporaryDirectory(t, "debt-cli-home-");
+  let cwd = repository.path;
   let reads = 0;
-  const invoke = <T>(args: string[], bytes: string) => cliJson<T>(["-C", repository.path, ...args], {
-    environment,
-    readStdin: async () => { reads++; return bytes; },
+  const run = <T>(args: string[], stdin?: string) => cliJson<T>(args, {
+    cwd,
+    environment: { HOME: home, USERPROFILE: home, KEIYAKU_HOME: home },
+    readStdin: async () => {
+      reads++;
+      assert.notEqual(stdin, undefined, "flag-only invocation must not read stdin");
+      return stdin!;
+    },
   });
-  const blank = await invoke(["debt", "add", "-"], "  ");
-  assert.equal(blank.exit, 64);
-  assert.equal(reads, 1);
-  const added = await invoke<DebtMutationResult>(["debt", "add", "-"], "---\ntitle: Stdin debt\npriority: 1\n---\nInitial body");
-  assert.equal(added.exit, 0);
-  const id = accepted(added.value).id;
-  const updated = await invoke<DebtUpdateResult>(["debt", "update", id, "--body", "-"], "");
-  assert.equal(updated.exit, 0);
-  assert.equal(updated.value.kind, "accepted");
-  assert.equal(reads, 3);
-  const shown = await cliJson<DebtShowResult>(["-C", repository.path, "show", id], { environment });
-  assert.ok(shown.value.kind === "present");
-  assert.equal(shown.value.body, undefined);
+  const bound = await run<{ worktreePath: string }>(["bind", "--gates", "", "-"], document());
+  assert.equal(bound.exit, 0, bound.stderr);
+  const { worktreePath } = bound.value;
+  cwd = join(worktreePath, "src");
+  mkdirSync(cwd);
+  const call = async <T>(args: string[], stdin?: string) => {
+    const before = reads;
+    const result = await run<T>(args, stdin);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.equal(reads - before, stdin === undefined ? 0 : 1);
+    return result.value;
+  };
+  const prerequisite = accepted(await call<DebtMutationResult>(["debt", "add", "Shared work", "--body", "-"], "piped body\n")).id;
+  const before = reads;
+  assert.equal((await run(["debt", "add", "-"], "  ")).exit, 64);
+  assert.equal(reads - before, 1);
+  const debt = accepted(await call<DebtMutationResult>(["debt", "add", "-"], "# Follow-up\n\nAlpha\nBeta\n")).id;
+  accepted(await call<DebtUpdateResult>(["debt", "update", debt, "--needs", prerequisite, "--old", "Alpha", "--new", "First"]));
+  accepted(await call<DebtUpdateResult>(["debt", "update", debt, "-"], JSON.stringify([{ old: "Beta", new: "Second" }])));
+  cwd = repository.path;
+  accepted(await call<DebtUpdateResult>(["debt", "update", prerequisite, "--state", "done"]));
+  const parent = await call<DebtShowResult>(["show", prerequisite]);
+  assert.ok(parent.kind === "present");
+  assert.equal(parent.body, "piped body\n");
+  cwd = join(worktreePath, "src");
+  const shown = await call<DebtShowResult>(["show", debt]);
+  assert.ok(shown.kind === "present");
+  assert.deepEqual(shown.needs, [{ id: prerequisite, state: "done" }]);
+  assert.equal(shown.body, "First\nSecond\n");
+  accepted(await call<DebtUpdateResult>(["debt", "update", debt, "--body", "-"], ""));
+  const cleared = await call<DebtShowResult>(["show", debt]);
+  assert.ok(cleared.kind === "present");
+  assert.equal(cleared.body, undefined);
+  assert.ok(existsSync(join(repository.path, ".keiyaku", "debts", `${debt.slice(5)}.md`)));
+  assert.equal(existsSync(join(worktreePath, ".keiyaku", "debts")), false);
 });

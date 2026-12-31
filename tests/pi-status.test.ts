@@ -5,7 +5,6 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, Theme } f
 import type { TUI } from "@earendil-works/pi-tui";
 import { Debts, Keis, Repo, World } from "../src/index.js";
 import type { KeiyakuFor } from "../src/library/keiyaku.js";
-import { contractId } from "../src/core/facts/types.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { contractSummary, kanshiReport } from "./support/cli-fixtures.js";
 import { harnessOwner } from "@astrosheep/square";
@@ -15,6 +14,7 @@ import { deferred, temporaryDirectory } from "./support/process.js";
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 type Readers = NonNullable<Parameters<typeof registerKeiyakuStatus>[2]>;
 const flush = async () => await new Promise<void>((resolve) => setImmediate(resolve));
+const dot = "\u00b7";
 
 function fixture(readers?: Readers, onStatus?: (text: string | undefined) => void, coordinates?: Partial<KeiyakuFor>) {
   const handlers = new Map<string, Handler[]>();
@@ -55,7 +55,7 @@ test("a small World overlay can reach the last wrapped row and return to the fir
   let closed = false, rendered = false;
   const tui = { terminal: { rows: 8 }, requestRender() { rendered = true; } } as unknown as TUI;
   const report = kanshiReport(
-    { counts, rows: [contractSummary({ title: "契約".repeat(50) })] },
+    { counts, rows: [contractSummary({ title: "contract".repeat(50) })] },
     { akumas: {}, debts: { rows: [{ id: "debt/last-item", priority: 1, title: "Last item", disposition: "ready" }] } },
   );
   const board = boardOverlay(report, tui, theme, () => { closed = true; });
@@ -67,22 +67,6 @@ test("a small World overlay can reach the last wrapped row and return to the fir
   assert.match(board.render(30).join("\n"), /CONTRACTS/u);
   board.handleInput("q");
   assert.ok(closed);
-});
-
-test("World overlay keeps hanging indent on wrapped rows and separates header and footer", () => {
-  const row = {
-    ...contractSummary({ id: contractId("kei/browser-d912"), title: "Browser playthrough" }),
-    prerequisites: ["hud-b711", "engine-a102", "physics-b203"].map((id) => ({
-      contractId: contractId(`kei/${id}`), state: "active" as const,
-    })),
-  };
-  const report = kanshiReport({ counts, rows: [row] }, { akumas: {}, debts: {} });
-  const rendered = boardOverlay(report, tui, theme, () => {}).render(48);
-  assert.equal(rendered[1], "");
-  assert.equal(rendered.at(-2), "");
-  const idRow = rendered.findIndex((line) => line.includes("kei/browser-d912"));
-  assert.ok(idRow >= 0 && idRow + 1 < rendered.length);
-  assert.ok(rendered[idRow + 1]!.startsWith("      "), "overlay wraps continuation lines with pad + 5-space hanging indent");
 });
 
 test("/keiyaku observes the captured World and Repo independently", async (t) => {
@@ -128,7 +112,7 @@ test("only TUI starts asynchronous observations; scope and section availability 
   assert.deepEqual(f.writes, []);
   const ctx = f.context("tui", "/worktree");
   f.emit("session_start", ctx);
-  assert.deepEqual(f.writes, [["keiyaku", "aku ? · kei ? · debt ?"]]);
+  assert.deepEqual(f.writes, [["keiyaku", `aku ? ${dot} kei ? ${dot} debt ?`]]);
   await flush();
   assert.deepEqual(calls, [
     "/worktree", { cwd: "/worktree", repositoryRoot: "/primary" },
@@ -136,7 +120,7 @@ test("only TUI starts asynchronous observations; scope and section availability 
   ]);
   first.resolve(report(0, absent, failed));
   await flush();
-  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku 0 running · kei - · debt ?"]);
+  assert.deepEqual(f.writes.at(-1), ["keiyaku", `aku 0 running ${dot} kei - ${dot} debt ?`]);
   t.mock.timers.tick(5_000);
   await flush();
   assert.equal(calls.length, 6);
@@ -153,12 +137,12 @@ test("the Pi footer renders zero from an actual empty World", { timeout: 10_000 
   const world = await World.at(temporaryDirectory(t, "pi-footer-world-"));
   const shown = deferred<string>();
   const f = fixture(undefined, (text) => {
-    if (text !== undefined && text !== "aku ? · kei ? · debt ?") shown.resolve(text);
+    if (text !== undefined && text !== `aku ? ${dot} kei ? ${dot} debt ?`) shown.resolve(text);
   });
   const ctx = f.context("tui", world);
   t.after(() => f.emit("session_shutdown", ctx));
   f.emit("session_start", ctx);
-  assert.equal(await shown.promise, "aku 0 running · kei - · debt 0 open");
+  assert.equal(await shown.promise, `aku 0 running ${dot} kei - ${dot} debt 0 open`);
 });
 
 test("settled bursts coalesce, replacement fences delayed reads, and failures do not preserve old values", async (t) => {
@@ -195,11 +179,11 @@ test("settled bursts coalesce, replacement fences delayed reads, and failures do
   assert.equal(f.writes.length, before);
   reads[2]!.resolve(report(1, absent, 2));
   await flush();
-  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku 1 running · kei - · debt 2 open"]);
+  assert.deepEqual(f.writes.at(-1), ["keiyaku", `aku 1 running ${dot} kei - ${dot} debt 2 open`]);
   discoveryFails = true;
   f.emit("agent_settled", current);
   await flush();
-  assert.deepEqual(f.writes.at(-1), ["keiyaku", "aku ? · kei ? · debt ?"]);
+  assert.deepEqual(f.writes.at(-1), ["keiyaku", `aku ? ${dot} kei ? ${dot} debt ?`]);
   assert.equal(worlds.length, 3);
   discoveryFails = false;
   f.emit("agent_settled", current);

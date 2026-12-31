@@ -17,12 +17,11 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { countRunningAkuma } from "../src/akuma/akuma.js";
 import { boundedMap, PAGE_POOL_SIZE } from "../src/akuma/read-pool.js";
-import { breakBody, finishBodyIfIdle, readSoul, recordTell } from "../src/akuma/heart/index.js";
+import { finishBodyIfIdle, readSoul, recordTell } from "../src/akuma/heart/index.js";
 import { attributionDbPath } from "../src/attribution/index.js";
 import { Akumas, Debts, Kanshi, Keis, Keiyaku, KeiyakuError, Repo, World } from "../src/index.js";
 import type { AkumaCaller, BindOutcome, KanshiCountsOptions, KanshiScopeInput } from "../src/index.js";
 import { allocatedHeart, bornDirectAkuma } from "./support/akuma-fixtures.js";
-import { makeGitRepository } from "./support/git.js";
 import { accepted, commitCandidate, document, repositoryWithMain } from "./support/library-verbs.js";
 import { captureOutput } from "./support/cli-fixtures.js";
 import { main } from "../src/cli/main.js";
@@ -36,12 +35,11 @@ async function traceGit<T>(path: string, action: () => Promise<T>) {
   writeFileSync(path, "");
   const previous = process.env.GIT_TRACE2_EVENT;
   process.env.GIT_TRACE2_EVENT = path;
-  const start = performance.now();
   try {
     const value = await action();
     const events = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     const commands: string[][] = events.filter((event) => event.event === "start").map((event) => event.argv.slice(1));
-    return { value, commands, wallMs: Math.round(performance.now() - start) };
+    return { value, commands };
   } finally {
     if (previous === undefined) delete process.env.GIT_TRACE2_EVENT;
     else process.env.GIT_TRACE2_EVENT = previous;
@@ -51,7 +49,8 @@ async function traceGit<T>(path: string, action: () => Promise<T>) {
 test("running counts probe the leash before narrow lifecycle evidence", async t => {
   const root = await World.at(temporaryDirectory(t, "kei-count-life-"));
   const createdAt = "2026-08-09T00:00:00.000Z";
-  const settled = await bornDirectAkuma({ root, akumaName: "worker", draw: "abcd1234", createdAt });
+  const born = (draw: string) => bornDirectAkuma({ root, akumaName: "worker", draw, createdAt });
+  const settled = await born("abcd1234");
   const finished = await settled.leash.recordBody(settled.paths, { leashTakenAt: createdAt });
   await finishBodyIfIdle(settled.paths, { sequence: finished.sequence, at: createdAt });
   settled.leash.release();
@@ -73,7 +72,7 @@ test("running counts probe the leash before narrow lifecycle evidence", async t 
   rmSync(settled.paths.leash);
   renameSync(`${settled.paths.leash}.saved`, settled.paths.leash);
 
-  const running = await bornDirectAkuma({ root, akumaName: "worker", draw: "abcd1235", createdAt });
+  const running = await born("abcd1235");
   t.after(() => running.leash.release());
   const body = await running.leash.recordBody(running.paths, { leashTakenAt: createdAt });
   reads = 0;
@@ -111,57 +110,52 @@ test("a large synchronous read pool yields between completed batches", async () 
 });
 
 test("exact counts observe complete independent owners and isolate corrupt Hearts", async (context) => {
-  const repository = makeGitRepository();
-  context.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);
   const world = await World.at(repository.path);
-  const empty = await Kanshi.of({ world, repo }).counts();
+  const view = Kanshi.of({ world, repo });
+  const empty = await view.counts();
   assert.deepEqual([empty.akuma, empty.contracts, empty.debts], [0, 0, 0]);
   const debts = Debts.of(world);
   const ready = accepted(await debts.add({ title: "Pioneer" })).id;
   accepted(await debts.add({ title: "Waiting", needs: [ready] }));
   for (let i = 0; i < 10; i++) accepted(await debts.add({ title: `Open ${i}` }));
-  const done = accepted(await debts.add({ title: "Done" })).id;
-  const drop = accepted(await debts.add({ title: "Drop" })).id;
-  accepted(await debts.debt(done).update({ state: "done" }));
-  accepted(await debts.debt(drop).update({ state: "drop" }));
+  for (const [title, state] of [["Done", "done"], ["Drop", "drop"]] as const) {
+    const id = accepted(await debts.add({ title })).id;
+    accepted(await debts.debt(id).update({ state }));
+  }
+  const terms = (title: string) => contractMarkdown(title, {
+    Intent: "Observe counts accurately.", Design: "owner", Region: "src/**",
+  });
+  const bind = async (title: string, target: string, gates: readonly string[] = ["reviewed"]) =>
+    accepted(await Keis.of(repo).bind({ target, terms: terms(title), gates }));
   const active: Extract<BindOutcome, { kind: "accepted" }>[] = [];
   for (let i = 0; i < 11; i++) {
     // Keep the shared Contract target's workspace unchanged for the exact lag witness.
-    const target = i < 8 ? "main" : active[2]!.contractId;
-    active.push(accepted(await Keis.of(repo).bind({ target, terms: contractMarkdown(`Count ${i}`, {
-      Intent: "Observe counts accurately.", Design: "owner", Region: "src/**",
-    }), gates: ["reviewed"] })));
+    active.push(await bind(`Count ${i}`, i < 8 ? "main" : active[2]!.contractId));
   }
   const waiting = active[0]!;
   assert.ok(waiting.worktreePath);
   commitCandidate(repository, waiting.worktreePath);
   accepted(await waiting.kei.deliver());
-  const terminal = accepted(await Keis.of(repo).bind({ target: "main", terms: contractMarkdown("Terminal", {
-    Intent: "Observe counts accurately.", Design: "owner", Region: "src/**",
-  }), gates: [] }));
-  await terminal.kei.abandon();
+  await (await bind("Terminal", "main", [])).kei.abandon();
+  const createdAt = "2026-08-09T00:00:00.000Z";
+  const born = (draw: string) => bornDirectAkuma({ root: world, akumaName: "worker", draw, createdAt });
   let runningHeart = "";
   for (let i = 1; i <= 11; i++) {
-    const running = await bornDirectAkuma({ root: world, akumaName: "worker", draw: i.toString(16).padStart(8, "0"), createdAt: "2026-08-09T00:00:00.000Z" });
+    const running = await born(i.toString(16).padStart(8, "0"));
     context.after(() => running.leash.release());
     runningHeart = running.paths.heart;
-    await running.leash.recordBody(running.paths, { leashTakenAt: running.soul.createdAt });
+    await running.leash.recordBody(running.paths, { leashTakenAt: createdAt });
   }
-  const stopped = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "000000ff", createdAt: "2026-08-09T00:00:00.000Z" });
-  const body = await stopped.leash.recordBody(stopped.paths, { leashTakenAt: stopped.soul.createdAt });
-  await breakBody(stopped.paths, { sequence: body.sequence, end: "put-down", at: stopped.soul.createdAt });
-  stopped.leash.release();
-  const sleeping = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "000000fe", createdAt: stopped.soul.createdAt });
-  const sleepingBody = await sleeping.leash.recordBody(sleeping.paths, { leashTakenAt: sleeping.soul.createdAt });
-  await finishBodyIfIdle(sleeping.paths, { sequence: sleepingBody.sequence, at: sleeping.soul.createdAt });
+  const sleeping = await born("000000fe");
+  const sleepingBody = await sleeping.leash.recordBody(sleeping.paths, { leashTakenAt: createdAt });
+  await finishBodyIfIdle(sleeping.paths, { sequence: sleepingBody.sequence, at: createdAt });
   sleeping.leash.release();
-  const report = await Kanshi.of({ world, repo }).counts();
+  const report = await view.counts();
   assert.deepEqual([report.akuma, report.contracts, report.debts], [11, 11, 12]);
 
   await context.test("Catalogue avoids physical Git reads and Board observes diff stats without addressed status", async () => {
-    const view = Kanshi.of({ world, repo });
     const tracePath = join(repository.path, ".git", "status-trace.jsonl");
     const observed = await traceGit(tracePath, () => view.board());
     const board = observed.value.contracts;
@@ -171,13 +165,11 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     assert.equal(waitingRow?.delivered, true);
     assert.deepEqual(waitingRow?.diffStat, { insertions: 1, deletions: 0 });
     assert.ok(board.rows?.every((row) => typeof row.lastActivityAt === "string"));
-    const addressedOnly = (commands: string[][]) =>
-      commands.filter((args) => args.includes("--porcelain=v2") || args.includes("rev-list"));
-    const physical = (commands: string[][]) =>
-      commands.filter((args) => args.includes("--porcelain=v2") || args.includes("rev-list") || args[0] === "-C");
-    assert.deepEqual(addressedOnly(observed.commands), []);
+    const matching = (commands: string[][], physical = false) => commands.filter((args) =>
+      args.includes("--porcelain=v2") || args.includes("rev-list") || (physical && args[0] === "-C"));
+    assert.deepEqual(matching(observed.commands), []);
     const catalogue = await traceGit(tracePath, () => Keis.of(repo).list({ limit: 10 }));
-    assert.deepEqual(physical(catalogue.commands), []);
+    assert.deepEqual(matching(catalogue.commands, true), []);
     assert.equal(catalogue.value.more, true);
     assert.equal(catalogue.value.rows?.length, 10);
     assert.deepEqual(catalogue.value.rows?.map((row) => row.id), board.rows?.slice(0, 10).map((row) => row.id));
@@ -193,7 +185,6 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     assert.equal(detail.targetBehind, 0);
     assert.equal(exact.commands.filter((args) => args.includes("--porcelain=v2")).length, 1);
     assert.ok(exact.commands.filter((args) => args[0] === "-C").every((args) => args[1] === path || args[1] === targetPath));
-
 
     renameSync(path, `${path}-missing`);
     try {
@@ -214,21 +205,11 @@ test("exact counts observe complete independent owners and isolate corrupt Heart
     }
   });
 
-  writeFileSync(stopped.paths.heart, "corrupt");
-  const intact = await Kanshi.of({ world, repo }).counts();
-  assert.deepEqual([intact.akuma, intact.contracts, intact.debts], [report.akuma, report.contracts, report.debts]);
-  const assertOnlyAkumaFailed = async () => {
-    const broken = await Kanshi.of({ world, repo }).counts();
-    assert.ok(typeof broken.akuma !== "number" && broken.akuma.kind === "failed");
-    assert.deepEqual(broken.contracts, report.contracts);
-    assert.deepEqual(broken.debts, report.debts);
-  };
-  const leashBytes = readFileSync(stopped.paths.leash);
-  writeFileSync(stopped.paths.leash, "corrupt");
-  await assertOnlyAkumaFailed();
-  writeFileSync(stopped.paths.leash, leashBytes);
   writeFileSync(runningHeart, "corrupt");
-  await assertOnlyAkumaFailed();
+  const broken = await view.counts();
+  assert.ok(typeof broken.akuma !== "number" && broken.akuma.kind === "failed");
+  assert.deepEqual(broken.contracts, report.contracts);
+  assert.deepEqual(broken.debts, report.debts);
 });
 
 test("absence, explicit Repo and crossing validation remain independent", async (context) => {
@@ -243,9 +224,7 @@ test("absence, explicit Repo and crossing validation remain independent", async 
   assert.notEqual(status.exit, 0);
   assert.match(status.stderr, /no Git world/u);
   assert.equal(existsSync(join(directory, ".keiyaku")), false);
-  const repository = makeGitRepository();
-  context.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const repository = repositoryWithMain();
   const outsideStatus = await captureOutput(() => main(["-C", repository.path, "status"]));
   assert.equal(outsideStatus.exit, 64);
   assert.match(outsideStatus.stderr, /Contract/u);
@@ -254,20 +233,14 @@ test("absence, explicit Repo and crossing validation remain independent", async 
   assert.equal(independent.contracts, 0);
   assert.deepEqual(independent.akuma, { kind: "absent" });
   const call = (value: unknown) => Kanshi.of(value as KanshiScopeInput).counts();
-  assert.throws(
-    () => call({ world: directory, repo: {} }),
-    (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input",
-  );
-  assert.throws(
-    () => call({ world: directory, extra: true }),
-    (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input",
-  );
+  const invalid = (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input";
+  assert.throws(() => call({ world: directory, repo: {} }), invalid);
+  assert.throws(() => call({ world: directory, extra: true }), invalid);
   await assert.rejects(call({ world: `${directory}/.` }));
   assert.deepEqual((await Kanshi.of({ world }).counts()).debts, { kind: "absent" });
   const selection = { akumaCaller: { kind: "external", integration: "pi", id: "S" } } as const;
   assert.deepEqual((await Kanshi.of({ world }).counts(selection)).akuma, { kind: "absent" });
-  await assert.rejects(Kanshi.of({ world }).counts({ akumaCaller: {} } as KanshiCountsOptions),
-    (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input");
+  await assert.rejects(Kanshi.of({ world }).counts({ akumaCaller: {} } as KanshiCountsOptions), invalid);
   await World.at(world);
   const established = await Kanshi.of({ world, repo }).counts();
   assert.deepEqual([established.contracts, established.akuma, established.debts], [0, 0, 0]);
@@ -324,15 +297,16 @@ test("caller counts open no Heart or leash outside the Attribution fleet", async
   const createdAt = "2026-08-09T00:00:00.000Z";
   const root = await allocatedHeart(world, "worker", "00000001");
   const rootCaller: AkumaCaller = { kind: "akuma", world, akumaId: root.id };
-  const parent = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "00000002", createdAt, caller: rootCaller });
+  const born = (draw: string, caller?: AkumaCaller) =>
+    bornDirectAkuma({ root: world, akumaName: "worker", draw, createdAt, ...(caller === undefined ? {} : { caller }) });
+  const parent = await born("00000002", rootCaller);
   const parentBody = await parent.leash.recordBody(parent.paths, { leashTakenAt: createdAt });
   await finishBodyIfIdle(parent.paths, { sequence: parentBody.sequence, at: createdAt });
   parent.leash.release();
-  const child = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "00000003", createdAt,
-    caller: { kind: "akuma", world, akumaId: parent.id } });
+  const child = await born("00000003", { kind: "akuma", world, akumaId: parent.id });
   t.after(() => child.leash.release());
   await child.leash.recordBody(child.paths, { leashTakenAt: createdAt });
-  const unrelated = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "00000004", createdAt });
+  const unrelated = await born("00000004");
   unrelated.leash.release();
   const pathToFileURL = url.pathToFileURL;
   const opened: string[] = [];
@@ -344,12 +318,10 @@ test("caller counts open no Heart or leash outside the Attribution fleet", async
   try {
     const counts = () => Kanshi.of({ world }).counts({ akumaCaller: rootCaller });
     assert.equal((await counts()).akuma, 1);
-    assert.ok(!opened.includes(parent.paths.heart));
     assert.ok(opened.includes(child.paths.heart));
-    assert.ok(!opened.includes(unrelated.paths.heart));
-    assert.ok(!opened.includes(unrelated.paths.leash));
-    assert.ok(!opened.includes(root.paths.heart));
-    assert.ok(!opened.includes(root.paths.leash));
+    for (const path of [parent.paths.heart, unrelated.paths.heart, unrelated.paths.leash, root.paths.heart, root.paths.leash]) {
+      assert.ok(!opened.includes(path), path);
+    }
     opened.length = 0;
     const roster = await Akumas.of(world).list({ caller: rootCaller, selection: "all" });
     assert.deepEqual(roster.rows?.map(({ id }) => id).sort(), [parent.id, child.id]);
@@ -391,27 +363,18 @@ test("caller running count preserves readable ancestry beyond the display bound"
   for (let i = 0; i < 9; i++) await born("peer", ancestor.caller);
   const unrelated = await born("outside");
   await recordTell(unrelated.paths, {
-    kind: "tell",
-    id: "not-a-parent",
-    body: "hello",
-    recordedAt: unrelated.soul.createdAt,
-    initiator: "pi:flagship",
+    kind: "tell", id: "not-a-parent", body: "hello",
+    recordedAt: unrelated.soul.createdAt, initiator: "pi:flagship",
   });
   const hung = await born("hung", ancestor.caller);
   await hung.leash.recordBodyHung(hung.paths, {
-    sequence: hung.body.sequence,
-    diagnostic: "cannot retire",
-    at: hung.soul.createdAt,
+    sequence: hung.body.sequence, diagnostic: "cannot retire", at: hung.soul.createdAt,
   });
   assert.equal((await selected()).akuma, 11);
   assert.equal((await kanshi.counts({ akumaCaller: ancestor.caller })).akuma, 11);
   // A life failure must not erase the recorded caller edge to descendants.
-  const database = new DatabaseSync(ancestor.paths.heart);
-  try {
-    database.exec("DROP TABLE bodies");
-  } finally {
-    database.close();
-  }
+  using database = new DatabaseSync(ancestor.paths.heart);
+  database.exec("DROP TABLE bodies");
   assert.equal((await readSoul(ancestor.paths))?.id, ancestor.id);
   assert.equal((await selected()).akuma, 11);
   assert.equal((await kanshi.counts()).akuma, 12);

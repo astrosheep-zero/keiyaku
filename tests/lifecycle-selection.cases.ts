@@ -4,8 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Akumas, Keis, Keiyaku, Repo, World } from "../src/index.js";
 import { HeldAkumaLeash } from "../src/akuma/heart/index.js";
-import { recordAction } from "../src/attribution/index.js";
-import { allocatedHeart, bornLineageAkuma } from "./support/akuma-fixtures.js";
+import { allocatedHeart, bornDirectAkuma, bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { withGitShim } from "./support/git.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { temporaryDirectory } from "./support/process.js";
@@ -16,14 +15,13 @@ isolateUserHome();
 test("Contract catalogues filter settled lifecycle before the bound", async () => {
   const repository = repositoryWithMain();
   const contracts = Keis.of(await Repo.at(repository.path));
-  const claimed = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
-  accepted(await claimed.kei.deliver({}));
-  // The settled catalogue below reports this Contract's exact phase as "claimed"; the separate
-  // state read only repeated that journal fact, so it goes and the filtered output stays the witness.
-  const abandoned = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
-  accepted(await abandoned.kei.abandon({}));
-  const active = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
-  assert.deepEqual((await contracts.list()).rows?.map(row => row.id), [active.contractId]);
+  const bind = async () => accepted(await contracts.bind({ terms: document(), target: null, gates: [] })).kei;
+  const claimed = await bind();
+  accepted(await claimed.deliver());
+  const abandoned = await bind();
+  accepted(await abandoned.abandon());
+  const active = await bind();
+  assert.deepEqual((await contracts.list()).rows?.map(row => row.id), [active.id]);
 
   const trace = join(repository.path, ".git", "catalogue-selection-trace");
   await withGitShim(
@@ -34,13 +32,10 @@ test("Contract catalogues filter settled lifecycle before the bound", async () =
       writeFileSync(trace, "");
       const settled = await traced.list({ selection: "settled" });
       assert.deepEqual(new Map(settled.rows?.map(row => [row.id, row.phase])), new Map([
-        [claimed.contractId, "claimed"], [abandoned.contractId, "abandoned"],
+        [claimed.id, "claimed"], [abandoned.id, "abandoned"],
       ]));
-      assert.ok(settled.rows?.every(row => row.phase !== "bound"));
       assert.doesNotMatch(readFileSync(trace, "utf8"), /status --porcelain|rev-list|worktree list/u);
-      // The bound is a product call, not a trace witness: the first call already proved no
-      // worktree/status/rev-list read, so this one runs without the wrapper's extra process.
-      const bounded = await contracts.list({ selection: "settled", limit: 1 });
+      const bounded = await traced.list({ selection: "settled", limit: 1 });
       assert.deepEqual(bounded.rows, settled.rows?.slice(0, 1));
       assert.equal(bounded.more, true);
     },
@@ -52,24 +47,27 @@ test("Akuma lifecycle selection filters before the bound and intersects caller d
   const root = await World.at(temporaryDirectory(t, "akuma-lifecycle-selection-"));
   const world = Akumas.of(root);
   const caller = { kind: "external", integration: "selection-test", id: "root" } as const;
-  const asleep = await bornLineageAkuma({ root, akumaName: "worker", draw: "00000001", createdAt: "2026-08-10T00:00:00.000Z", caller });
-  const newerAsleep = await bornLineageAkuma({ root, akumaName: "worker", draw: "00000002", createdAt: "2026-08-11T00:00:00.000Z", caller });
-  const untidy = await allocatedHeart(root, "worker", "00000003");
-  const leash = (await HeldAkumaLeash.try(untidy.paths))!;
-  await leash.birth(untidy.paths, {
-    ...asleep.soul, id: untidy.id, createdAt: "2026-08-09T00:00:00.000Z",
-  });
-  await recordAction(root, {
-    entityId: untidy.id, action: "spawn", at: "2026-08-09T00:00:00.000Z",
+  const at = "2026-08-09T00:00:00.000Z";
+  const lineage = { root, akumaName: "worker", caller };
+  const asleep = await bornLineageAkuma({ ...lineage, draw: "00000001", createdAt: "2026-08-10T00:00:00.000Z" });
+  const newerAsleep = await bornLineageAkuma({ ...lineage, draw: "00000002", createdAt: "2026-08-11T00:00:00.000Z" });
+  const untidy = await bornDirectAkuma({
+    ...lineage, draw: "00000003", createdAt: at,
     caller: { kind: "akuma", world: root, akumaId: asleep.id },
   });
-  await leash.recordBody(untidy.paths, { leashTakenAt: "2026-08-09T00:00:00.000Z" });
-  leash.release();
+  try {
+    await untidy.leash.recordBody(untidy.paths, { leashTakenAt: at });
+  } finally {
+    untidy.leash.release();
+  }
   const unborn = await allocatedHeart(root, "worker", "00000004");
   const stillborn = await allocatedHeart(root, "worker", "00000005");
   const seal = (await HeldAkumaLeash.try(stillborn.paths))!;
-  await seal.sealIfUnborn(stillborn.paths, { evidence: "fixture birth failed", at: "2026-08-09T00:00:00.000Z" });
-  seal.release();
+  try {
+    await seal.sealIfUnborn(stillborn.paths, { evidence: "fixture birth failed", at });
+  } finally {
+    seal.release();
+  }
 
   assert.deepEqual((await world.list()).rows?.map(row => row.id), [untidy.id, unborn.id]);
   const active = await world.list({ selection: "active", limit: 1 });

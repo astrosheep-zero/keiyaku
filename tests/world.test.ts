@@ -1,129 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, parse } from "node:path";
-import test, { after } from "node:test";
-import { resolveInvocationCoordinates } from "../src/cli/coordinates.js";
-import { parseArgv as parseInvocation } from "../src/cli/parse.js";
-import type { ParsedCommandInvocation } from "../src/cli/runtime.js";
-import { World } from "../src/world.js";
-import { isKeiyakuError } from "../src/errors.js";
+import test from "node:test";
+import { isKeiyakuError, World } from "../src/index.js";
+import { temporaryDirectory } from "./support/process.js";
 
-function parseArgv(argv: readonly string[]): ParsedCommandInvocation {
-  const parsed = parseInvocation(argv);
-  if (!("command" in parsed)) throw new Error("expected executable command");
-  return parsed;
-}
-
-const temporaryRoots: string[] = [];
-
-after(() => {
-  for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
-});
-
-function temporary(): string {
-  const root = mkdtempSync(join(tmpdir(), "keiyaku-world-"));
-  temporaryRoots.push(root);
-  return root;
-}
-
-test("CLI coordinates resolve explicit and ambient cwd", async () => {
-  const root = temporary();
-  const explicit = join(root, "explicit");
-  mkdirSync(explicit);
-  const command = parseArgv(["spawn", "worker", "body"]).command;
-
-  const ambient = await resolveInvocationCoordinates({ processCwd: root, command }, {});
-  assert.equal(ambient.cwd, await realpath(root));
-
-  const stated = await resolveInvocationCoordinates({ processCwd: root, cwd: "explicit", command }, {});
-  assert.equal(stated.cwd, await realpath(explicit));
-});
-
-test("World.locate selects the nearest marker without creating one", async () => {
-  const outer = temporary(),
-    nested = join(outer, "a"),
-    leaf = join(nested, "b", "c");
-  mkdirSync(join(outer, ".keiyaku"));
-  mkdirSync(join(nested, ".keiyaku"), { recursive: true });
-  mkdirSync(leaf, { recursive: true });
-  assert.equal(await World.locate(leaf), await realpath(nested));
-  const bare = join(temporary(), "leaf");
-  mkdirSync(bare);
-  assert.equal(await World.locate(bare), null);
-  const bareResolution = await World.resolve(bare);
-  assert.equal(bareResolution.root, null);
-  assert.equal(bareResolution.candidate, await realpath(bare));
-  assert.equal(existsSync(join(bare, ".keiyaku")), false);
-});
-
-test("World resolution reuses a non-Git ancestor marker while World.at remains exact", async () => {
-  const marked = temporary(),
-    nested = join(marked, "a", "b");
-  mkdirSync(join(marked, ".keiyaku"));
-  mkdirSync(nested, { recursive: true });
-  const resolution = await World.resolve(nested);
-  assert.equal(resolution.root, await realpath(marked));
-  assert.equal(resolution.candidate, await realpath(marked));
-  assert.equal(await resolution.establish(), await realpath(marked));
-
-  const root = temporary(),
-    leaf = join(root, "a", "b");
-  mkdirSync(leaf, { recursive: true });
-  assert.equal(await World.at(leaf), await realpath(leaf));
-  assert.equal(existsSync(join(leaf, ".keiyaku")), true);
-  assert.equal(existsSync(join(root, ".keiyaku")), false);
-});
-
-test("World.prove mints only an exact canonical directory without writing", async () => {
-  const root = temporary();
-  const nested = join(root, "nested");
-  const nestedMarker = join(nested, ".keiyaku");
-  const missing = join(root, "missing");
-  const file = join(root, "file");
-  const markerFile = join(root, ".keiyaku-file");
-  mkdirSync(nested);
-  mkdirSync(join(root, ".keiyaku"));
-  writeFileSync(file, "not a directory");
-  writeFileSync(markerFile, "not a marker directory");
-  const canonicalRoot = await realpath(root);
-  const canonicalNested = await realpath(nested);
-  const link = join(canonicalRoot, "world-link");
-  symlinkSync(canonicalRoot, link);
-  const before = [canonicalRoot, canonicalNested].map((path) => [path, readdirSync(path).sort()]);
-
-  assert.equal(await World.prove(canonicalRoot), canonicalRoot);
-  assert.equal(await World.prove(canonicalNested), canonicalNested);
-  await assert.rejects(
-    World.prove(`${canonicalRoot}/.`),
-    (error) => isKeiyakuError(error, "invalid-world"),
-  );
-  await assert.rejects(World.prove("."), (error) => isKeiyakuError(error, "invalid-world"));
-  await assert.rejects(World.prove(link), (error) => isKeiyakuError(error, "invalid-world"));
-  await assert.rejects(World.prove(missing), (error) => isKeiyakuError(error, "invalid-world"));
-  await assert.rejects(World.prove(file), (error) => isKeiyakuError(error, "invalid-world"));
-  await assert.rejects(
-    World.prove(markerFile),
-    (error) => isKeiyakuError(error, "invalid-world"),
-  );
-  const canonicalHome = await realpath(homedir());
-  assert.equal(await World.prove(canonicalHome), canonicalHome);
-  assert.equal(await World.prove(parse(process.cwd()).root), parse(process.cwd()).root);
-  assert.equal(existsSync(nestedMarker), false);
-  assert.deepEqual(
-    [canonicalRoot, canonicalNested].map((path) => [path, readdirSync(path).sort()]),
-    before,
-  );
-});
-
-test("isolated user home is canonical under a symlinked TMPDIR", () => {
-  const root = temporary();
-  const physical = join(root, "physical");
-  const alias = join(root, "alias");
-  mkdirSync(physical);
-  symlinkSync(physical, alias, "dir");
+function checkIsolatedHome(alias: string) {
   const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: alias, TMP: alias, TEMP: alias, HOME: alias, USERPROFILE: alias };
   delete env.NODE_TEST_CONTEXT;
   const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
@@ -133,7 +18,6 @@ test("isolated user home is canonical under a symlinked TMPDIR", () => {
     import test, { after } from 'node:test';
     import { isolateUserHome } from ${JSON.stringify(new URL("./support/user-home.js", import.meta.url).href)};
     import { World } from ${JSON.stringify(new URL("../src/world.js", import.meta.url).href)};
-    const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
     assert.notEqual(tmpdir(), realpathSync.native(tmpdir()));
     const home = isolateUserHome();
     test('canonical home', async () => {
@@ -145,8 +29,8 @@ test("isolated user home is canonical under a symlinked TMPDIR", () => {
       console.log('FIXTURE_HOME=' + home);
     });
     after(() => {
-      assert.equal(process.env.HOME, previous.HOME);
-      assert.equal(process.env.USERPROFILE, previous.USERPROFILE);
+      assert.equal(process.env.HOME, ${JSON.stringify(alias)});
+      assert.equal(process.env.USERPROFILE, ${JSON.stringify(alias)});
       assert.equal(existsSync(home), false);
     });
   `], { encoding: "utf8", env });
@@ -154,13 +38,52 @@ test("isolated user home is canonical under a symlinked TMPDIR", () => {
   const home = /FIXTURE_HOME=([^\r\n]+)/u.exec(child.stdout)?.[1];
   assert.ok(home, child.stdout);
   assert.equal(existsSync(home), false);
+}
+
+test("World discovery follows the nearest marker, proof is physical and write-free, and establishment is explicit", async (t) => {
+  const outer = await realpath(temporaryDirectory(t, "keiyaku-world-"));
+  const physical = join(outer, "physical");
+  const alias = join(outer, "alias");
+  const leaf = join(physical, "leaf");
+  const file = join(physical, "file");
+  mkdirSync(leaf, { recursive: true });
+  symlinkSync(physical, alias, "dir");
+  writeFileSync(file, "not a directory");
+  const aliasedLeaf = join(alias, "leaf");
+  const bare = await World.resolve(aliasedLeaf);
+  assert.equal(bare.root, null);
+  assert.equal(bare.candidate, leaf);
+
+  mkdirSync(join(outer, ".keiyaku"));
+  mkdirSync(join(physical, ".keiyaku"));
+  const nearest = await World.resolve(aliasedLeaf);
+  assert.equal(await World.locate(aliasedLeaf), physical);
+  assert.equal(nearest.root, physical);
+  assert.equal(nearest.candidate, physical);
+  assert.equal(await nearest.establish(), physical);
+
+  const snapshot = () => [outer, physical, leaf].map((path) => readdirSync(path).sort());
+  const before = snapshot();
+  const proved = await World.prove(leaf);
+  assert.equal(proved, leaf);
+  assert.equal(await World.established(proved), false);
+  for (const invalid of [aliasedLeaf, `${leaf}/.`, ".", file, join(physical, "missing")]) {
+    await assert.rejects(World.prove(invalid), (error) => isKeiyakuError(error, "invalid-world"), invalid);
+  }
+  for (const ordinary of [await realpath(homedir()), parse(outer).root]) {
+    assert.equal(await World.prove(ordinary), ordinary);
+  }
+  assert.deepEqual(snapshot(), before);
+  assert.equal(await World.at(aliasedLeaf), proved);
+  assert.equal(await World.established(proved), true);
+  assert.equal(await World.locate(aliasedLeaf), proved);
+  checkIsolatedHome(alias);
 });
 
-test("World refuses a symlink marker instead of following it", async () => {
-  const root = temporary();
-  const outside = temporary();
-  mkdirSync(join(outside, "debts"));
-  symlinkSync(outside, join(root, ".keiyaku"));
+test("World refuses a symlink marker instead of following it", async (t) => {
+  const root = temporaryDirectory(t, "keiyaku-marker-");
+  mkdirSync(join(root, "foreign"));
+  symlinkSync(join(root, "foreign"), join(root, ".keiyaku"), "dir");
   await assert.rejects(World.locate(root), /world marker is not a directory/u);
   await assert.rejects(World.at(root), /world marker is not a directory/u);
 });

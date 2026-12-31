@@ -8,19 +8,24 @@ import { Akumas, Keis, Keiyaku, Repo, World } from "../src/index.js";
 import type { InvocationWaitResult } from "../src/library/keiyaku-wait.js";
 import { appendActivity, beginTurn, endTurn, finishBodyIfIdle } from "../src/akuma/heart/index.js";
 import { GIT_REF } from "../src/git/read-observation.js";
+import { publishDispatch } from "../src/dispatch/index.js";
+import { repositoryAt } from "../src/git/repository.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { KeiyakuError } from "../src/errors.js";
 import { bornBody, bornLineageAkuma } from "./support/akuma-fixtures.js";
-import { withContractWaitBarrier, withContractWaitEpochs, withWaitClock } from "./support/contract-wait.js";
+import { withWaitDriver } from "./support/contract-wait.js";
 import { withGitShim } from "./support/git.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
-import { deferred, temporaryDirectory } from "./support/process.js";
+import { temporaryDirectory } from "./support/process.js";
 import { modelOutputSchemas, projectModelOutput } from "../src/library/model-tools.js";
 import { assertWireConformance } from "./support/schema-parity.js";
 
 const AT = "2026-11-16T00:00:00.000Z";
+const BASELINE = "SELECT sequence FROM reports ORDER BY sequence DESC LIMIT 1";
+const AFTER = "FROM reports WHERE sequence > ? ORDER BY sequence DESC LIMIT 1";
+
 async function fixture(t: TestContext) {
   const repository = repositoryWithMain();
   const world = await World.at(repository.path);
@@ -44,35 +49,59 @@ async function fixture(t: TestContext) {
         edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Witness this journal change." }],
       }),
     );
-  return { repository, world, repo, environment, bound, worker, facet, finish, amend };
+  return { repository, world, bound, worker, facet, finish, amend };
 }
 
 function subjects(value: InvocationWaitResult) {
   return value.members.map(member => "akuma" in member ? member.akuma : member.contract);
 }
 
+/** Explicit barrier on the retained-Heart statements a wait itself prepares. */
+function watchSql(t: TestContext) {
+  const statements: string[] = [];
+  const waiting: { fragment: string; count: number; hit: () => void }[] = [];
+  const prepare = DatabaseSync.prototype.prepare;
+  const mock = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    statements.push(sql);
+    for (const entry of waiting)
+      if (statements.filter(statement => statement.includes(entry.fragment)).length >= entry.count) entry.hit();
+    return prepare.call(this, sql);
+  });
+  const seen = (fragment: string) => statements.filter(statement => statement.includes(fragment)).length;
+  return {
+    seen,
+    until: (fragment: string, count: number) => seen(fragment) >= count
+      ? Promise.resolve()
+      : new Promise<void>(done => waiting.push({ fragment, count, hit: done })),
+    restore: () => mock.mock.restore(),
+  };
+}
+
+/** A wait that settles before its explicit barrier is broken. */
+const barrier = (pending: Promise<unknown>, awaited: Promise<unknown>, message: string) =>
+  Promise.race([awaited, pending.then(() => assert.fail(message))]);
+
 test("mixed any wakes from either native owner; all retains its original Contract baseline", async t => {
   const f = await fixture(t);
   const selectors = [f.bound.contractId, f.worker.allocated.id];
-  await withContractWaitBarrier(f.world, async barrier => {
-    const facet = f.facet(barrier.gitPath);
-    const paths = f.worker.allocated.paths;
-    const turn = await beginTurn(paths, { bodySequence: f.worker.body.sequence, startedAt: AT });
-    const sequence = await appendActivity(paths, { turnSequence: turn.sequence, at: AT, event: { type: "assistant", text: "working" } });
-    const tail = (await Akumas.of(f.world).akuma(f.worker.allocated.id).status()).recent;
-    const witnessed = deferred<void>();
-    const prepare = DatabaseSync.prototype.prepare;
-    const mark = t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
-      // A post-baseline probe proves the first coherent Akuma observation returned.
-      if (sql.includes("FROM reports WHERE sequence > ? ORDER BY sequence DESC LIMIT 1")) witnessed.resolve();
-      return prepare.call(this, sql);
-    });
-    try {
-      const first = facet.wait({ selectors, duration: "10s" });
-      await Promise.race([
-        Promise.all([barrier.reads(), witnessed.promise]),
-        first.then(() => assert.fail("mixed wait stopped before both native observations")),
-      ]);
+  const paths = f.worker.allocated.paths;
+  const sql = watchSql(t);
+  try {
+    await withWaitDriver(t, f.world, 10_000, async ({ gitPath, reads, reset, within, expire }) => {
+      const facet = f.facet(gitPath);
+      const turn = await beginTurn(paths, { bodySequence: f.worker.body.sequence, startedAt: AT });
+      const sequence = await appendActivity(paths, {
+        turnSequence: turn.sequence, at: AT, event: { type: "assistant", text: "working" },
+      });
+      const tail = (await Akumas.of(f.world).akuma(f.worker.allocated.id).status()).recent;
+
+      const first = within(() => facet.wait({ selectors, duration: "10s" }));
+      await barrier(first, Promise.all([reads(), sql.until(AFTER, sql.seen(AFTER) + 1)]),
+        "mixed wait stopped before both native observations");
+      const dispatch = await publishDispatch({
+        repository: await repositoryAt(f.world), akumaId: f.worker.allocated.id, contractId: f.bound.contractId,
+      });
+      assert.equal(dispatch.kind, "dispatched");
       await f.amend();
       const changed = await first;
       assert.deepEqual(subjects(changed), selectors);
@@ -82,134 +111,95 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       assert.equal(contract.title, "Library verbs");
       assert.equal(contract.phase, "bound");
       assert.deepEqual(contract.gates, [{ gate: "reviewed", current: "missing" }]);
-      const worker = changed.members[1];
-      assert.ok(worker?.state === "running");
-      assert.equal(worker.turn, `turn/${turn.sequence}`);
-      assert.ok(Array.isArray(worker.events));
-      assert.equal(worker.events.at(-1)?.id, sequence);
-      assert.deepEqual(worker.events, tail);
-    } finally { mark.mock.restore(); }
+      const running = changed.members[1];
+      assert.ok(running?.state === "running" && !("contract" in running));
+      assert.equal(running.turn, `turn/${turn.sequence}`);
+      assert.ok(Array.isArray(running.events));
+      assert.equal(running.events.at(-1)?.id, sequence);
+      assert.deepEqual(running.events, tail);
 
-    const worker = Akumas.of(f.world).akuma(f.worker.allocated.id);
-    const unrelated = await bornBody(f.world, "abcd0002", AT);
-    t.after(() => unrelated.holder.release());
-    await beginTurn(unrelated.allocated.paths, { bodySequence: unrelated.body.sequence, startedAt: AT });
-    assert.equal((await worker.report("old report")).kind, "recorded");
-    const reportInput = { selectors, completion: "all" as const };
-    let reportBaseline = deferred<void>();
-    let postBaseline = deferred<void>();
-    let awaitPostBaseline = false;
-    let postBaselineReads = 0;
-    const reportMark = t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
-      if (sql === "SELECT sequence FROM reports ORDER BY sequence DESC LIMIT 1") reportBaseline.resolve();
-      // The next round's own report read starts only after the marked round returned its
-      // observation and refused to wake, so the second read is that round's completion proof.
-      if (awaitPostBaseline && sql.includes(" > ? ORDER BY sequence DESC LIMIT 1") && ++postBaselineReads === 2)
-        postBaseline.resolve();
-      return prepare.call(this, sql);
-    });
-    const nextReportRound = () => {
-      reportBaseline = deferred<void>();
-      postBaseline = deferred<void>();
-      awaitPostBaseline = false;
-      postBaselineReads = 0;
-    };
-    // Only expire() moves the controlled clock; a wrongly woken wait ends the race below, and a
-    // wait that only returned at its deadline reports elapsedMs 10_000 instead of 0.
-    const openThenExpire = async (mutate?: () => Promise<unknown>) => {
-      nextReportRound();
-      const controller = new AbortController();
-      return await withWaitClock(t, 10_000, async clock => {
-        const pending = clock.within(() => facet.wait({ ...reportInput, duration: "10s" }, { signal: controller.signal }));
-        try {
-          await Promise.race([reportBaseline.promise, pending.then(() => assert.fail("wait stopped before its report baseline"))]);
-          await mutate?.();
-          awaitPostBaseline = true;
-          await Promise.race([postBaseline.promise, pending.then(() => assert.fail("wait stopped after its baseline instead of reaching the next round"))]);
-          clock.expire();
-          return await pending;
-        } finally {
-          controller.abort();
-          await pending.catch(() => {});
-        }
-      });
-    };
-    try {
-      nextReportRound();
+      const api = Akumas.of(f.world);
+      const worker = api.akuma(f.worker.allocated.id);
+      const unrelated = await bornBody(f.world, "abcd0002", AT);
+      t.after(() => unrelated.holder.release());
+      await beginTurn(unrelated.allocated.paths, { bodySequence: unrelated.body.sequence, startedAt: AT });
+      assert.equal((await worker.report("old report")).kind, "recorded");
+
+      const reportInput = { selectors, completion: "all" as const };
+      const baseline = () => sql.until(BASELINE, sql.seen(BASELINE) + 1);
+      const reportedWait = within(() => facet.wait({ ...reportInput, duration: "10s" }));
+      await barrier(reportedWait, baseline(), "wait stopped before its report baseline");
       const head = "a new milestone\n  details ";
-      let reportId: string | undefined;
-      const controller = new AbortController();
-      const reported = await withWaitClock(t, 10_000, async clock => {
-        const pending = clock.within(() => facet.wait({ ...reportInput, duration: "10s" }, { signal: controller.signal }));
-        try {
-          await Promise.race([reportBaseline.promise, pending.then(() => assert.fail("wait stopped before its report baseline"))]);
-          const admitted = await worker.report(head + "🙂".repeat(400));
-          assert.ok(admitted.kind === "recorded");
-          reportId = admitted.reportId;
-          return await pending;
-        } finally {
-          controller.abort();
-          await pending.catch(() => {});
-        }
-      });
+      const marker = "\u{1f642}";
+      const admitted = await worker.report(head + marker.repeat(400));
+      assert.ok(admitted.kind === "recorded");
+      const reported = await reportedWait;
       assert.equal(reported.elapsedMs, 0, "the report woke the wait while its deadline stayed unexpired");
       assert.equal(reported.members[0]?.state, "waiting");
       const member = reported.members[1];
       assert.ok(member?.state === "running" && "akuma" in member);
       assert.deepEqual(member.report, {
-        report: reportId,
-        text: `${head}${"🙂".repeat(299 - head.length)}…`,
+        report: admitted.reportId,
+        text: `${head}${marker.repeat(299 - head.length)}\u2026`,
       });
       assert.equal(classifyVerb("wait", { kind: "returned", value: reported }), "incomplete");
 
-      // One fresh invocation after the retained report, with an unrelated report admitted during
-      // that same wait, proves both refusals together: no replayed report and no foreign wake.
-      const later = await openThenExpire(async () =>
-        assert.equal((await Akumas.of(f.world).akuma(unrelated.allocated.id).report("not a selected member")).kind, "recorded"));
+      const laterWait = within(() => facet.wait({ ...reportInput, duration: "10s" }));
+      await barrier(laterWait, baseline(), "wait stopped before its second report baseline");
+      assert.equal((await api.akuma(unrelated.allocated.id).report("not a selected member")).kind, "recorded");
+      await barrier(laterWait, sql.until(AFTER, sql.seen(AFTER) + 1), "wait never reached another report round");
+      expire();
+      const later = await laterWait;
       assert.ok(later.members.every(member => !("report" in member)),
         "the next invocation does not replay a retained report and does not wake on an unrelated report");
       assert.equal(later.elapsedMs, 10_000);
-    } finally { reportMark.mock.restore(); }
 
-    const missingInput = { selectors: ["kei/not-present", f.worker.allocated.id], duration: "0ms" };
-    const incomplete = await facet.wait(missingInput);
-    assert.deepEqual(incomplete.members[0], { contract: "kei/not-present", state: "missing" });
-    assert.equal(incomplete.members[1]?.state, "running");
-    assert.equal(classifyVerb("wait", { kind: "returned", value: incomplete }), "incomplete");
+      const missingInput = { selectors: ["kei/not-present", f.worker.allocated.id], duration: "0ms" };
+      const incomplete = await facet.wait(missingInput);
+      assert.deepEqual(incomplete.members[0], { contract: "kei/not-present", state: "missing" });
+      assert.equal(incomplete.members[1]?.state, "running");
+      assert.equal(classifyVerb("wait", { kind: "returned", value: incomplete }), "incomplete");
 
-    barrier.reset();
-    const second = facet.wait({ selectors, duration: "10s" });
-    await barrier.reads();
-    await endTurn(paths, { turnSequence: turn.sequence, completedAt: AT, outcome: { kind: "answered", answer: "finished", session: { sessionId: "worker" } } });
-    await f.finish();
-    const completed = await second;
-    const terminal = completed.members[1];
-    assert.ok(terminal?.state === "done");
-    assert.equal(terminal.turn, `turn/${turn.sequence}`);
-    assert.equal(terminal.answer, "finished");
-    assert.notEqual(completed.members[0]?.state, "changed");
-    assertWireConformance(modelOutputSchemas.wait, projectModelOutput("wait", completed));
+      reset();
+      const second = within(() => facet.wait({ selectors, duration: "10s" }));
+      await reads();
+      await endTurn(paths, {
+        turnSequence: turn.sequence,
+        completedAt: AT,
+        outcome: { kind: "answered", answer: "finished", session: { sessionId: "worker" } },
+      });
+      await f.finish();
+      const completed = await second;
+      const terminal = completed.members[1];
+      assert.ok(terminal?.state === "done");
+      assert.equal(terminal.turn, `turn/${turn.sequence}`);
+      assert.equal(terminal.answer, "finished");
+      assert.notEqual(completed.members[0]?.state, "changed");
+      assertWireConformance(modelOutputSchemas.wait, projectModelOutput("wait", completed));
 
-    const failed = await facet.wait(missingInput);
-    assert.equal(failed.members[0]?.state, "missing");
-    assert.equal(failed.members[1]?.state, "done");
-    assert.equal(classifyVerb("wait", { kind: "returned", value: failed }), "failed");
-  });
+      const failed = await facet.wait(missingInput);
+      assert.equal(failed.members[0]?.state, "missing");
+      assert.equal(failed.members[1]?.state, "done");
+      assert.equal(classifyVerb("wait", { kind: "returned", value: failed }), "failed");
+    });
+  } finally {
+    sql.restore();
+  }
 });
 
 test("mixed all waits for both members, freezing aliases/globs and first-seen order", async t => {
   const f = await fixture(t);
   await moveAlias({ world: f.world, alias: parseAkumaAlias("@worker"), akumaId: f.worker.allocated.id });
-  await withContractWaitBarrier(f.world, async barrier => {
-    const pending = f.facet(barrier.gitPath).wait({
+  await withWaitDriver(t, f.world, 10_000, async ({ gitPath, reads, reset, within }) => {
+    const pending = within(() => f.facet(gitPath).wait({
       selectors: ["@worker", f.bound.contractId, "aku/claude/*", f.bound.contractId], completion: "all", duration: "10s",
-    });
-    await barrier.reads();
+    }));
+    await reads();
     const peer = await bornLineageAkuma({ root: f.world, akumaName: "claude", draw: "abcd0002", createdAt: AT });
     await moveAlias({ world: f.world, alias: parseAkumaAlias("@worker"), akumaId: peer.id });
     await f.amend();
-    barrier.reset();
-    await barrier.reads(2);
+    reset();
+    await reads(2);
     await f.finish();
     const result = await pending;
     assert.deepEqual(subjects(result), [f.worker.allocated.id, f.bound.contractId]);
@@ -221,32 +211,30 @@ test("mixed all waits for both members, freezing aliases/globs and first-seen or
 
 test("a failed peer observation remains identified failure, not group completion", async t => {
   const f = await fixture(t);
-  // One pending all-wait, driven by the real owner rounds instead of the wall deadline: the shim
-  // records every journal epoch the wait itself reads, so a second mark of the same epoch proves
-  // the round that produced it returned. The 30s signal only guards the fixture.
-  await withContractWaitEpochs(f.world, async ({ gitPath, observed }) => {
-    const input = { selectors: [f.bound.contractId, f.worker.allocated.id], completion: "all" as const, duration: "1400ms" };
-    const epoch = () => f.repository.run(["rev-parse", GIT_REF]).trim();
-    const baseline = epoch();
+  // Drive the failed peer through real owner reads before expiring the deadline.
+  await withWaitDriver(t, f.world, 1400, async ({ gitPath, reads, reset, within, expire }) => {
     const teardown = new AbortController();
-    const guard = AbortSignal.any([AbortSignal.timeout(30_000), teardown.signal]);
-    const result = await withWaitClock(t, 1400, async clock => {
-      const pending = clock.within(() => f.facet(gitPath).wait(input, { signal: guard }));
-      try {
-        await observed(baseline, pending);
-        renameSync(f.worker.allocated.paths.heart, `${f.worker.allocated.paths.heart}.retained`);
-        writeFileSync(f.worker.allocated.paths.heart, "not a Heart database\n");
-        accepted(await f.bound.kei.abandon());
-        const next = epoch();
-        assert.notEqual(next, baseline, "the abandoned journal moved the epoch the wait reads");
-        await observed(next, pending);
-        clock.expire();
-        return await pending;
-      } finally {
-        teardown.abort();
-        await pending.catch(() => {});
-      }
-    });
+    const pending = within(() => f.facet(gitPath).wait(
+      { selectors: [f.bound.contractId, f.worker.allocated.id], completion: "all", duration: "1400ms" },
+      { signal: AbortSignal.any([AbortSignal.timeout(30_000), teardown.signal]) },
+    ));
+    let result: InvocationWaitResult;
+    try {
+      await reads();
+      const baseline = f.repository.run(["rev-parse", GIT_REF]).trim();
+      renameSync(f.worker.allocated.paths.heart, `${f.worker.allocated.paths.heart}.retained`);
+      writeFileSync(f.worker.allocated.paths.heart, "not a Heart database\n");
+      accepted(await f.bound.kei.abandon());
+      assert.notEqual(f.repository.run(["rev-parse", GIT_REF]).trim(), baseline,
+        "the abandoned journal moved the epoch the wait reads");
+      reset();
+      await reads(2);
+      expire();
+      result = await pending;
+    } finally {
+      teardown.abort();
+      await pending.catch(() => {});
+    }
     assert.equal(result.members[0]?.state, "abandoned");
     const peer = result.members[1];
     assert.ok(peer?.state === "unavailable" && "akuma" in peer);
@@ -278,8 +266,19 @@ test("a zero-bound mixed wait reports missing and unreadable peers beside an act
 test("caller cancellation retains independent owner failures and stops no work", async t => {
   const f = await fixture(t);
   const selectors = [f.bound.contractId, f.worker.allocated.id];
-  const controller = new AbortController();
+  const expectAborted = (callerReason: Error, other: Error | RegExp) => (error: unknown) => {
+    assert.ok(error instanceof KeiyakuError && error.category === "aborted");
+    assert.ok(error.cause instanceof AggregateError);
+    assert.equal(error.cause.cause, callerReason);
+    assert.equal(error.cause.errors[0], callerReason);
+    assert.equal(error.cause.errors.length, 2);
+    if (other instanceof Error) assert.equal(error.cause.errors[1], other);
+    else assert.match((error.cause.errors[1] as Error).message, other);
+    return true;
+  };
+
   const reason = new Error("caller stopped observing");
+  const controller = new AbortController();
   const emit = ChildProcess.prototype.emit;
   t.mock.method(ChildProcess.prototype, "emit", function (this: ChildProcess, event: string, ...args: unknown[]) {
     const emitted = emit.call(this, event, ...args);
@@ -287,29 +286,21 @@ test("caller cancellation retains independent owner failures and stops no work",
     return emitted;
   });
   await withGitShim('if [ "$1 $2" = "cat-file --batch" ]; then echo independent Git failure >&2; exit 73; fi\nexec "$KEIYAKU_REAL_GIT" "$@"', {}, async gitPath => {
-    await assert.rejects(f.facet(gitPath).wait({ selectors, completion: "all" }, { signal: controller.signal }), (error: unknown) => {
-      assert.ok(error instanceof KeiyakuError && error.category === "aborted");
-      assert.ok(error.cause instanceof AggregateError);
-      assert.equal(error.cause.cause, reason);
-      assert.equal(error.cause.errors[0], reason);
-      assert.equal(error.cause.errors.length, 2);
-      assert.match(error.cause.errors[1].message, /independent Git failure/u);
-      return true;
-    });
+    await assert.rejects(f.facet(gitPath).wait({ selectors, completion: "all" }, { signal: controller.signal }),
+      expectAborted(reason, /independent Git failure/u));
   });
   t.mock.restoreAll();
   assert.equal((await Akumas.of(f.world).status({ akuma: f.worker.allocated.id })).life, "running");
 
   await f.finish();
-  const { id, paths } = f.worker.allocated;
-  const heartController = new AbortController();
   const heartReason = new Error("caller stopped at the free-leash release");
   const failure = new Error("independent native leash close failure");
+  const heartController = new AbortController();
   const close = DatabaseSync.prototype.close;
   let retired = 0;
   let cancel = false;
   t.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
-    const ownLeash = this.location() === paths.leash;
+    const ownLeash = this.location() === f.worker.allocated.paths.leash;
     close.call(this);
     if (ownLeash) {
       retired++;
@@ -317,19 +308,11 @@ test("caller cancellation retains independent owner failures and stops no work",
       throw failure;
     }
   });
-  const input = { selectors: [f.bound.contractId, id], completion: "all" as const };
+  const input = { selectors, completion: "all" as const };
   const observed = await f.facet().wait({ ...input, duration: "0ms" });
-  assert.deepEqual(observed.members[1], { akuma: id, state: "unavailable", reason: failure.message });
+  assert.deepEqual(observed.members[1], { akuma: f.worker.allocated.id, state: "unavailable", reason: failure.message });
   assert.equal(retired, 1);
   cancel = true;
-  await assert.rejects(f.facet().wait(input, { signal: heartController.signal }), (error: unknown) => {
-    assert.ok(error instanceof KeiyakuError && error.category === "aborted");
-    assert.ok(error.cause instanceof AggregateError);
-    assert.equal(error.cause.cause, heartReason);
-    assert.equal(error.cause.errors.length, 2);
-    assert.equal(error.cause.errors[0], heartReason);
-    assert.equal(error.cause.errors[1], failure);
-    assert.equal(retired, 2);
-    return true;
-  });
+  await assert.rejects(f.facet().wait(input, { signal: heartController.signal }), expectAborted(heartReason, failure));
+  assert.equal(retired, 2);
 });

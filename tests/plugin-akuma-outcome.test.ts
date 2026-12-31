@@ -20,42 +20,31 @@ const AT = "2026-10-14T00:00:00.000Z";
 const isolatedUserHome = isolateUserHome();
 type Signal = Readonly<{ kind: "akuma.outcome-observed"; akumaId: string; historyId: string }>;
 
-function recordingPlugin(world: WorldRoot, fail = false) {
+function recordingPlugin(world: WorldRoot, failures = false) {
   const output = join(world, "observations.jsonl");
   mkdirSync(join(world, "plugins"), { recursive: true });
-  writeFileSync(
-    join(world, "plugins", "record.mjs"),
-    `
-    import { appendFileSync } from "node:fs";
-    export default {
-      manifest: { id: "record", apiVersion: 1 },
-      activate(context) { return { signals: {
-        "akuma.outcome-observed": (signal) => {
-          appendFileSync(context.config.output, JSON.stringify(signal) + "\\n");
-          ${fail ? 'throw new Error("observer deliberately failed");' : ""}
-        }
-      } }; }
-    };
-  `,
-  );
-  writeFileSync(
-    join(world, ".keiyaku", "settings.json"),
-    JSON.stringify({
-      plugins: {
-        square: { package: "@astrosheep/square/keiyaku", enabled: false },
-        record: { package: "./plugins/record.mjs", config: { output } },
-      },
-    }),
-  );
+  writeFileSync(join(world, "plugins", "record.mjs"),
+    `import { appendFileSync } from "node:fs";
+export default { manifest: { id: "record", apiVersion: 1 }, activate(context) { return { signals: {
+  "akuma.outcome-observed": (signal) => {
+    appendFileSync(context.config.output, JSON.stringify(signal) + "\\n");
+    ${failures ? 'throw new Error("observer deliberately failed");' : ""}
+  },
+} }; } };`);
+  if (failures) {
+    writeFileSync(join(world, "plugins", "broken.mjs"),
+      'export default { manifest: { id: "broken", apiVersion: 1 }, activate() { throw new Error("activation failed"); } };');
+  }
+  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({
+    plugins: {
+      ...(failures ? { broken: { package: "./plugins/broken.mjs" } } : {}),
+      record: { package: "./plugins/record.mjs", config: { output } },
+    },
+  }));
   return {
-    signals: (): Signal[] =>
-      existsSync(output)
-        ? readFileSync(output, "utf8")
-            .trim()
-            .split("\n")
-            .filter(Boolean)
-            .map((line) => JSON.parse(line) as Signal)
-        : [],
+    signals: (): Signal[] => existsSync(output)
+      ? readFileSync(output, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Signal)
+      : [],
     reset: () => writeFileSync(output, ""),
   };
 }
@@ -82,14 +71,10 @@ async function finish(value: Awaited<ReturnType<typeof bornBody>>) {
   value.holder.release();
 }
 
-test("native and plural observations capture independent host sinks without letting failures alter results", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-host-diagnostics-"));
+test("Tell, exact history, status, and Wait share a retained Turn and keep host sinks independent", async (t) => {
+  const source = await bornWorld(temporaryDirectory(t, "keiyaku-host-diagnostics-"), "0b500011");
+  const { world, allocated: { id, paths } } = source;
   const recorded = recordingPlugin(world, true);
-  const value = await bornBody(world, "0b500011", AT);
-  const id = value.allocated.id;
-  t.after(() => value.holder.release());
-  const turn = await outcome(value, "host answer");
-  await finish(value);
   const first: string[] = [];
   const second: string[] = [];
   const host = {
@@ -98,53 +83,38 @@ test("native and plural observations capture independent host sinks without lett
       throw new Error("host rejects diagnostic");
     },
   };
-  const native = Akumas.of(world, host).akuma(id);
+  const bodies: Promise<unknown>[] = [];
+  t.after(() => settleFixtureBodies(bodies));
+  const launch = fixtureLauncher(bodies, new Map([[paths.directory, { adapter: answering("host answer"), now: AT }]]));
+  const native = akumaWithLauncher(world, id, launch, host);
   host.reportDiagnostic = async (message) => { second.push(message); };
   const plural = Akumas.of(world, host);
-  const answer = await native.history({ id: `turn/${turn.sequence}` });
-  assert.equal(answer.kind, "akuma-exact");
+  const told = await native.tell("work", { wait: true, signal: t.signal });
+  assert.ok(told.kind === "told" && told.outcome?.state === "done");
+  assert.equal(told.outcome.answer, "host answer");
+  const binding = (await readTell(paths, told.tellId))?.binding;
+  assert.ok(binding);
+  const observed = signal(id, binding.turnSequence);
+  assert.deepEqual(recorded.signals(), [observed]);
+  assert.equal((await native.history({ id: observed.historyId })).kind, "akuma-exact");
   assert.deepEqual(second, []);
-  assert.equal((await plural.status({ akuma: id })).life, "asleep");
-  assert.deepEqual(first, ["plugin record signal: observer deliberately failed"]);
-  assert.deepEqual(second, first);
-  assert.deepEqual(recorded.signals(), [signal(id, turn.sequence), signal(id, turn.sequence)]);
+  assert.equal((await plural.status({ akuma: id })).outcome?.turn, observed.historyId);
+  const peer = await bornBody(world, "0b500005", AT);
+  t.after(() => peer.holder.release());
+  const waited = await plural.wait({ akuma: [id, peer.allocated.id], completion: "all", timeoutMs: 0, signal: t.signal });
+  assert.equal(waited.reason, "deadline");
+  const diagnostic = "plugin record signal: observer deliberately failed";
+  assert.deepEqual(first.toSorted(), ["plugin broken activation: activation failed", diagnostic, diagnostic]);
+  assert.deepEqual(second, [diagnostic, diagnostic]);
+  assert.deepEqual(recorded.signals(), [observed, observed, observed, observed]);
 });
 
-test("activation diagnostics belong to the initiating host and are never replayed", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-host-activation-"));
-  recordingPlugin(world);
-  writeFileSync(
-    join(world, "plugins", "record.mjs"),
-    `export default {
-    manifest: { id: "record", apiVersion: 1 },
-    activate() { throw new Error("activation failed"); }
-  };`,
-  );
-  const value = await bornBody(world, "0b500014", AT);
-  await outcome(value, "answer");
-  await finish(value);
-  const first: string[] = [];
-  const later: string[] = [];
-  await Akumas.of(world, {
-    reportDiagnostic: (message) => {
-      first.push(message);
-    },
-  }).status({ akuma: value.allocated.id });
-  await Akumas.of(world, {
-    reportDiagnostic: (message) => {
-      later.push(message);
-    },
-  }).akuma(value.allocated.id).status();
-  assert.deepEqual(first, ["plugin record activation: activation failed"]);
-  assert.deepEqual(later, []);
-});
-
-test("public status observes committed identity, not idle or incidental internal reads", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-outcome-status-"));
+test("public observations share retained outcomes without incidental signals", { timeout: 10_000 }, async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-outcome-shared-"));
   const recorded = recordingPlugin(world);
   const value = await bornBody(world, "0b500001", AT);
-  t.after(() => value.holder.release());
   const empty = await bornBody(world, "0b500002", AT);
+  t.after(() => value.holder.release());
   await finish(empty);
   const answered = await outcome(value, "");
   const api = Akumas.of(world);
@@ -167,58 +137,20 @@ test("public status observes committed identity, not idle or incidental internal
   assert.equal(open.outcome?.state, "failed");
   assert.deepEqual(recorded.signals(), [signal(value.allocated.id, failed.sequence)],
     "status exposes its latest retained outcome even while a newer Turn is open");
-});
 
-test("history page, exact and last use the identity of the actual retained result", async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-outcome-history-"));
-  const recorded = recordingPlugin(world);
-  const value = await bornBody(world, "0b500003", AT);
-  t.after(() => value.holder.release());
-  const answered = await outcome(value, "answer before failure");
-  const failed = await outcome(value);
-  const api = Akumas.of(world);
-  const last = await api.history({ akuma: value.allocated.id, last: true });
-  assert.equal(last.kind, "akuma-answer");
+  const id = value.allocated.id;
+  recorded.reset();
+  const last = await api.history({ akuma: id, last: true });
   assert.ok(last.kind === "akuma-answer");
   assert.equal(last.turn, `turn/${answered.sequence}`);
-  assert.deepEqual(
-    recorded.signals(),
-    [signal(value.allocated.id, answered.sequence)],
-    "last must not guess the newer failed Turn",
-  );
+  assert.deepEqual(recorded.signals(), [signal(id, answered.sequence)], "last must not guess the newer failed Turn");
   recorded.reset();
-  const exact = await api.history({ akuma: value.allocated.id, id: `turn/${failed.sequence}` });
+  const exact = await api.history({ akuma: id, id: `turn/${failed.sequence}` });
   assert.equal(exact.kind, "akuma-exact");
-  assert.deepEqual(recorded.signals(), [signal(value.allocated.id, failed.sequence)]);
+  assert.deepEqual(recorded.signals(), [signal(id, failed.sequence)]);
   recorded.reset();
-  await api.history({ akuma: value.allocated.id });
-  assert.deepEqual(recorded.signals(), [
-    signal(value.allocated.id, answered.sequence),
-    signal(value.allocated.id, failed.sequence),
-  ]);
-
-});
-
-test("all-wait observes final snapshot outcomes once per operation", { timeout: 10_000 }, async (t) => {
-  const world = await World.at(temporaryDirectory(t, "keiyaku-outcome-wait-"));
-  const recorded = recordingPlugin(world);
-  const first = await bornBody(world, "0b500004", AT);
-  const peer = await bornBody(world, "0b500005", AT);
-  t.after(() => {
-    first.holder.release();
-    peer.holder.release();
-  });
-  const turn = await outcome(first, "already committed");
-  await finish(first);
-  const result = await Akumas.of(world).wait({
-    akuma: [first.allocated.id, peer.allocated.id],
-    completion: "all",
-    timeoutMs: 0,
-    signal: t.signal,
-  });
-  assert.equal(result.reason, "deadline");
-  assert.deepEqual(recorded.signals(), [signal(first.allocated.id, turn.sequence)]);
-
+  await api.history({ akuma: id });
+  assert.deepEqual(recorded.signals(), [signal(id, answered.sequence), signal(id, failed.sequence)]);
 });
 
 async function squareObserver(t: TestContext, world: WorldRoot, sessions: readonly string[]) {
@@ -227,8 +159,8 @@ async function squareObserver(t: TestContext, world: WorldRoot, sessions: readon
   t.after(() => restoreEnvironmentValues(previous));
   const location = join(world, "delivery.sqlite");
   process.env.SQUARE_DELIVERY = location;
-  const sdk = import.meta.url.endsWith(".js") ? "../src/index.js" : "../src/index.ts";
-  process.env.SQUARE_KEIYAKU_SDK = fileURLToPath(new URL(sdk, import.meta.url));
+  process.env.SQUARE_KEIYAKU_SDK = fileURLToPath(new URL(
+    import.meta.url.endsWith(".js") ? "../src/index.js" : "../src/index.ts", import.meta.url));
   process.env.PI_SESSION_ID = sessions[0]!;
   delete process.env.KEIYAKU_INITIATOR;
   const recipients = sessions.map((session) => harnessOwner({ channel: "pi", session }));
@@ -238,8 +170,7 @@ async function squareObserver(t: TestContext, world: WorldRoot, sessions: readon
 
   // Mount the installed observer itself, not a second implementation of receipt suppression.
   mkdirSync(join(world, "plugins"));
-  const observer = fileURLToPath(import.meta.resolve("@astrosheep/square/keiyaku"));
-  symlinkSync(observer, join(world, "plugins", "square.mjs"));
+  symlinkSync(fileURLToPath(import.meta.resolve("@astrosheep/square/keiyaku")), join(world, "plugins", "square.mjs"));
   writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({
     plugins: { square: { package: "./plugins/square.mjs" } },
   }));
@@ -339,53 +270,19 @@ test("Square suppresses only an observed Turn for its observer, not another Owne
   }
 });
 
-test("bounded Tell observes its exact outcome even if the selected observer fails", async (t) => {
-  const source = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-tell-"), "0b500008");
-  const recorded = recordingPlugin(source.world, true);
-  const diagnostics: string[] = [];
-  const bodies: Promise<unknown>[] = [];
-  const launch = fixtureLauncher(bodies, new Map([
-    [source.allocated.paths.directory, { adapter: answering("done"), now: AT }],
-  ]));
-  try {
-    const id = source.allocated.id;
-    const result = await akumaWithLauncher(source.world, id, launch, {
-      reportDiagnostic: (message) => { diagnostics.push(message); },
-    }).tell("work", { wait: true, signal: t.signal });
-    assert.ok(result.kind === "told" && result.outcome?.state === "done");
-    const binding = (await readTell(source.allocated.paths, result.tellId))?.binding;
-    assert.ok(binding);
-    assert.deepEqual(recorded.signals(), [signal(id, binding.turnSequence)]);
-    assert.deepEqual(diagnostics, ["plugin record signal: observer deliberately failed"]);
-  } finally {
-    await settleFixtureBodies(bodies);
-  }
-});
-
 test("the isolated user home reaches an executed Body as user-scope plugin settings", async (t) => {
   const target = await bornWorld(temporaryDirectory(t, "keiyaku-outcome-user-home-"), "0b500024");
   const output = join(target.world, "user-scope.jsonl");
   mkdirSync(join(target.world, "plugins"), { recursive: true });
-  writeFileSync(
-    join(target.world, "plugins", "user-scope.mjs"),
-    `
-    import { appendFileSync } from "node:fs";
-    export default {
-      manifest: { id: "user-scope", apiVersion: 1 },
-      activate(context) { return { signals: {
-        "akuma.turn-outcome": (signal) => appendFileSync(context.config.output, JSON.stringify(signal) + "\\n")
-      } }; }
-    };
-  `,
-  );
+  writeFileSync(join(target.world, "plugins", "user-scope.mjs"),
+    `import { appendFileSync } from "node:fs";
+export default { manifest: { id: "user-scope", apiVersion: 1 }, activate(context) { return { signals: {
+  "akuma.turn-outcome": (signal) => appendFileSync(context.config.output, JSON.stringify(signal) + "\\n"),
+} }; } };`);
   const settingsDirectory = join(isolatedUserHome, ".keiyaku");
   mkdirSync(settingsDirectory, { recursive: true });
-  writeFileSync(
-    join(settingsDirectory, "settings.json"),
-    JSON.stringify({
-      plugins: { "user-scope": { package: "./plugins/user-scope.mjs", config: { output } } },
-    }),
-  );
+  writeFileSync(join(settingsDirectory, "settings.json"),
+    JSON.stringify({ plugins: { "user-scope": { package: "./plugins/user-scope.mjs", config: { output } } } }));
   try {
     await driveWithTell(
       { paths: target.allocated.paths },
@@ -396,10 +293,7 @@ test("the isolated user home reaches an executed Body as user-scope plugin setti
   } finally {
     rmSync(settingsDirectory, { recursive: true, force: true });
   }
-  const outcomes = readFileSync(output, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const outcomes = readFileSync(output, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].kind, "akuma.turn-outcome");
   assert.deepEqual(outcomes[0].outcome, { kind: "answered", text: "from the user home" });

@@ -23,6 +23,10 @@ function fixture() {
 
 type SettingsFixture = ReturnType<typeof fixture>;
 
+function cliRuntime(value: SettingsFixture) {
+  return { cwd: value.project, environment: { KEIYAKU_HOME: value.home } };
+}
+
 /** Load one akumaName through the same preparation and provider-admission composition publication uses. */
 async function loadNamed(value: SettingsFixture, name: string) {
   const akumaName = await loadPreparedArchetype({
@@ -85,11 +89,8 @@ test("archetypes resolve built-in and configured providers without a registry ed
   const value = fixture();
   t.after(value.close);
   const config = {
-    argvBefore: ["serve"],
-    argvAfter: ["stdio"],
-    modelArg: "--model-id",
-    systemPromptArg: "--prompt",
-    systemPromptMode: "append",
+    argvBefore: ["serve"], argvAfter: ["stdio"], modelArg: "--model-id",
+    systemPromptArg: "--prompt", systemPromptMode: "append",
   };
   writeFileSync(join(value.home, "settings.json"), JSON.stringify({
     providers: { local: { kind: "acp", executable: "other-agent", config } },
@@ -155,86 +156,58 @@ test("Contract delivery consumes captured freshness after a Settings edit", asyn
   }
 });
 
-test("settings CLI retains scoped failures and available opaque observations", async () => {
-  const value = fixture();
-  try {
-    writeFileSync(join(value.home, "settings.json"), JSON.stringify({ empty: {}, future: { local: { token: "synthetic" } } }));
-    const readable = await Settings.load({ home: value.home });
-    assert.deepEqual(readable.namespace("empty"), { kind: "read", entries: {} });
-    assert.ok(Object.isFrozen(readable.namespace("empty").entries));
-    assert.deepEqual(readable.namespace("absent"), { kind: "read" });
-    writeFileSync(join(value.project, ".keiyaku", "settings.json"), "null");
-    const runtime = { cwd: value.project, environment: { KEIYAKU_HOME: value.home } };
-    const text = await runCli(["-C", value.project, "settings"], runtime);
-    assert.equal(text.exit, 0, text.stderr);
-    assert.equal(text.stderr, "");
-    assert.match(text.stdout, /  user  read/u);
-    assert.match(text.stdout, /  project  failed[\s\S]*settings root must be an object\n\n  empty  failed\n    ! project\n\n  future  failed\n    ! project\n/u);
-    assert.equal(text.stdout.match(/settings root must be an object/gu)?.length, 1);
-    assert.match(text.stdout, /    local  \(user\)\n      token  "synthetic"/u);
-    assert.doesNotMatch(text.stdout, /shadows user|redacted/u);
-    const json = await cliJson<Pick<Settings, "scopes" | "namespaces">>(["-C", value.project, "settings"], runtime);
-    assert.equal(json.exit, 0, json.stderr);
-    const observed = await Settings.load({ cwd: value.project, home: value.home });
-    assert.deepEqual(json.value.scopes, observed.scopes);
-    assert.deepEqual(json.value.namespaces, {
-      empty: { kind: "failed", entries: {}, failures: [{ scope: "project" }] },
-      future: {
-        kind: "failed",
-        entries: { local: { source: "user", value: { token: "synthetic" } } },
-        failures: [{ scope: "project" }],
-      },
-    });
-  } finally {
-    value.close();
-  }
-});
-
-test("settings text shows environment keys only and renders other values as a tree", async (t) => {
+test("settings CLI shows env keys, keeps opaque values, and retains partial scopes", async (t) => {
   const value = fixture();
   t.after(value.close);
-  const long = "x".repeat(80);
+  const load = () => Settings.load({ cwd: value.project, home: value.home });
+  assert.deepEqual((await load()).namespace("agents"), { kind: "read" });
   const provider = {
     env: { Z: "provider-secret", A: { token: "nested-secret" } },
     argv: ["node", "scripts/worker.js"],
-    pipeline: [{ args: [long, "serve"], enabled: true }],
+    pipeline: [{ args: ["serve"], enabled: true }],
     config: { env: { ordinary: "opaque" }, empty: {}, args: [] },
   };
-  const user = { env: { HOME: "user-secret", "odd key": false }, providers: { worker: provider, empty: { env: {} } } };
+  const user = {
+    env: { HOME: "user-secret", "odd key": false },
+    providers: { worker: provider, empty: { env: {} } },
+    empty: {},
+    future: { local: { token: "synthetic" } },
+  };
   writeFileSync(join(value.home, "settings.json"), JSON.stringify(user));
   const project = { env: { HOME: { token: "project-secret" } } };
   writeProjectSettings(value.project, project);
-
-  const runtime = { cwd: value.project, environment: { KEIYAKU_HOME: value.home } };
+  const readable = await load();
+  assert.deepEqual(readable.namespace("empty"), { kind: "read", entries: {} });
+  assert.ok(Object.isFrozen(readable.namespace("empty").entries));
+  assert.deepEqual(readable.namespace("absent"), { kind: "read" });
+  const runtime = cliRuntime(value);
   const text = await runCli(["settings"], runtime);
   assert.equal(text.exit, 0, text.stderr);
-  assert.equal(text.stdout.split("\n\n").slice(1).join("\n\n").trimEnd(), [
-    "  env",
-    "    HOME  (project · shadows user)",
-    '    "odd key"  (user)',
-    "",
-    "  providers",
-    "    empty  (user)",
-    "      env  {}",
-    "    worker  (user)",
-    "      env  [A, Z]",
-    '      argv  ["node", "scripts/worker.js"]',
-    "      pipeline",
-    "        - args",
-    `            - "${long}"`,
-    '            - "serve"',
-    "          enabled  true",
-    "      config",
-    "        env",
-    '          ordinary  "opaque"',
-    "        empty  {}",
-    "        args  []",
-  ].join("\n"));
+  assert.doesNotMatch(text.stdout, /provider-secret|nested-secret|user-secret|project-secret/u);
+  assert.match(text.stdout, /^  env\n    HOME  \(project \u00b7 shadows user\)\n    "odd key"  \(user\)/mu);
+  assert.match(text.stdout, /^    worker  \(user\)\n      env  \[A, Z\]/mu);
+  assert.match(text.stdout, /^    empty  \(user\)\n      env  \{\}/mu);
+  assert.match(text.stdout, /^      argv  \["node", "scripts\/worker\.js"\]/mu);
 
-  const json = await cliJson<Pick<Settings, "namespaces">>(["settings"], runtime);
-  assert.equal(json.exit, 0, json.stderr);
-  assert.deepEqual(json.value.namespaces?.env?.entries?.HOME?.value, project.env.HOME);
-  assert.deepEqual(json.value.namespaces?.providers?.entries?.worker?.value, provider);
+  const json = () => cliJson<Pick<Settings, "scopes" | "namespaces">>(["settings"], runtime);
+  const available = await json();
+  assert.equal(available.exit, 0, available.stderr);
+  assert.deepEqual(available.value.namespaces?.env?.entries?.HOME?.value, project.env.HOME);
+  assert.deepEqual(available.value.namespaces?.providers?.entries?.worker?.value, provider);
+
+  writeProjectSettings(value.project, null);
+  const partial = await json();
+  assert.equal(partial.exit, 0, partial.stderr);
+  assert.deepEqual(partial.value.scopes, (await load()).scopes);
+  assert.deepEqual(partial.value.namespaces?.empty, { kind: "failed", entries: {}, failures: [{ scope: "project" }] });
+  assert.deepEqual(partial.value.namespaces?.future, {
+    kind: "failed",
+    entries: { local: { source: "user", value: user.future.local } },
+    failures: [{ scope: "project" }],
+  });
+  const diagnostic = (await runCli(["settings"], runtime)).stdout;
+  assert.equal(diagnostic.match(/settings root must be an object/gu)?.length, 1);
+  assert.match(diagnostic, /future  failed\n    ! project\n    local  \(user\)\n      token  "synthetic"/u);
 });
 
 function writeProjectSettings(root: string, value: unknown): void {

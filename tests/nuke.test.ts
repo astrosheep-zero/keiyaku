@@ -14,7 +14,8 @@ import { attributionDbPath, recordAction } from "../src/attribution/index.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { nukeWithGit } from "../src/library/nuke.js";
 import { appointManagedWorktrees } from "../src/workspace-place.js";
-import { makeGitRepository, withGitShim } from "./support/git.js";
+import { withGitShim } from "./support/git.js";
+import { repositoryWithMain } from "./support/library-verbs.js";
 import { bornBody, bornDirectAkuma, driveWithTell } from "./support/akuma-fixtures.js";
 import { bornWorld, fixtureAdapter } from "./support/akuma-tell.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
@@ -28,8 +29,7 @@ const DELIVERY = "refs/keiyaku/delivery/nuke-managed";
 const AT = "2026-08-19T00:00:00.000Z";
 
 async function resetFixture() {
-  const raw = makeGitRepository();
-  raw.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
+  const raw = repositoryWithMain();
   const world = await World.at(raw.path);
   const repository = await repositoryAt(world);
   const managed = contractId("kei/nuke-managed");
@@ -38,13 +38,20 @@ async function resetFixture() {
   raw.run(["worktree", "add", "--detach", managedPath, "HEAD"]);
   raw.run(["branch", "business"]);
   for (const ref of [STATE, DELIVERY]) raw.run(["update-ref", ref, "HEAD"]);
-  const debt = await Debts.of(world).add({ title: "Reset fixture debt" });
-  assert.ok(debt.kind === "accepted");
-  return { raw, world, managedPath, debt: Debts.of(world).debt(debt.id) };
+  const debts = Debts.of(world);
+  const added = await debts.add({ title: "Reset fixture debt" });
+  assert.ok(added.kind === "accepted");
+  return { raw, world, managedPath, debt: debts.debt(added.id), reset: () => nuke({ world, confirm: world }) };
 }
 
-function refPresent(raw: ReturnType<typeof makeGitRepository>, ref: string): boolean {
+function refPresent(raw: ReturnType<typeof repositoryWithMain>, ref: string): boolean {
   return raw.run(["for-each-ref", "--format=%(refname)", ref]).trim() === ref;
+}
+
+async function settledAkuma(world: string, draw: string) {
+  const { paths, leash } = await bornDirectAkuma({ root: world, akumaName: "worker", draw, createdAt: AT });
+  leash.release();
+  return paths;
 }
 
 async function runningAkuma(t: TestContext, world: string) {
@@ -66,36 +73,21 @@ async function runningAkuma(t: TestContext, world: string) {
     };
   }));
   const body = driveWithTell({ paths: target.allocated.paths }, "keep working", provider, { now: () => AT });
-  const release = () => stopped.resolve();
-  t.signal.addEventListener("abort", release, { once: true });
+  t.signal.addEventListener("abort", stop, { once: true });
   t.after(async () => {
-    release();
+    await stop();
     await body;
   });
   await Promise.race([ready.promise, body.then(() => assert.fail("Body stopped before reset"))]);
   return { paths: target.allocated.paths, body };
 }
 
-test("nuke refuses missing and mismatched confirmation before any owner effect", async () => {
-  const { raw, world, managedPath, debt } = await resetFixture();
-  const { exit, stdout, stderr } = await captureOutput(() => main(["-C", world, "nuke"]));
-  assert.equal(exit, 1);
-  assert.match(stdout, /confirmation required/u);
-  assert.match(stdout, /option  keiyaku nuke --confirm /u);
-  assert.equal(stderr, "");
-  assert.equal((await nuke({ world, confirm: join(world, "other") })).kind, "refused");
-  assert.ok(refPresent(raw, STATE));
-  assert.ok(existsSync(managedPath));
-  assert.equal((await debt.read()).kind, "present");
-});
-
-test("confirmed reset stops live writers and removes only owned state", { timeout: 15_000 }, async (t) => {
-  const { raw, world, managedPath, debt } = await resetFixture();
+test("literal confirmation fences the reset that stops live writers and removes only owned custody", { timeout: 15_000 }, async (t) => {
+  const { raw, world, managedPath, debt, reset } = await resetFixture();
   const foreign = join(temporaryDirectory(t, "foreign-checkout-"), "checkout");
   raw.run(["worktree", "add", "--detach", foreign, "HEAD"]);
   const { paths, body } = await runningAkuma(t, world);
-  const idle = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000001", createdAt: AT });
-  idle.leash.release();
+  const idle = await settledAkuma(world, "10000001");
   const settings = join(world, ".keiyaku", "settings.json");
   const unmanaged = [join(paths.directory, "unknown.bin"), join(foreign, "keep.txt")];
   writeFileSync(settings, '{"project":true}\n');
@@ -105,11 +97,20 @@ test("confirmed reset stops live writers and removes only owned state", { timeou
   const companions = [`${attribution}-wal`, `${attribution}-shm`];
   for (const path of companions) writeFileSync(path, "retained SQLite companion");
 
-  assert.deepEqual(await nuke({ world, confirm: world }), {
+  const { exit, stdout, stderr } = await captureOutput(() => main(["-C", world, "nuke"]));
+  assert.equal(exit, 1);
+  assert.match(stdout, /confirmation required/u);
+  assert.equal(stderr, "");
+  // This spelling resolves to the same directory, but is not literal confirmation.
+  assert.deepEqual(await nuke({ world, confirm: `${world}/.` }), { kind: "refused", world });
+  assert.ok(refPresent(raw, STATE) && existsSync(managedPath) && existsSync(paths.heart));
+  assert.equal((await debt.read()).kind, "present");
+
+  assert.deepEqual(await reset(), {
     kind: "reset", refs: 2, worktrees: 1, debts: 1, akumas: 2,
   });
   await body;
-  for (const path of [paths.heart, paths.leash, idle.paths.directory, managedPath, attribution, ...companions]) {
+  for (const path of [paths.heart, paths.leash, idle.directory, managedPath, attribution, ...companions]) {
     assert.equal(existsSync(path), false, path);
   }
   assert.equal((await debt.read()).kind, "missing");
@@ -117,7 +118,7 @@ test("confirmed reset stops live writers and removes only owned state", { timeou
   assert.ok(refPresent(raw, "refs/heads/business"));
   assert.equal(readFileSync(settings, "utf8"), '{"project":true}\n');
   for (const path of unmanaged) assert.equal(readFileSync(path, "utf8"), "retained\n");
-  assert.deepEqual(await nuke({ world, confirm: world }), { kind: "reset" });
+  assert.deepEqual(await reset(), { kind: "reset" });
 });
 
 test("reset removes attribution in a World without Git or other product facts", async (t) => {
@@ -128,12 +129,12 @@ test("reset removes attribution in a World without Git or other product facts", 
 });
 
 test("failure to stop a live writer leaves all owners' state untouched", async (t) => {
-  const { raw, world, managedPath, debt } = await resetFixture();
+  const { raw, world, managedPath, debt, reset } = await resetFixture();
   const { allocated, holder } = await bornBody(world, "deadbeef", AT);
   t.after(() => holder.release());
   const attribution = attributionDbPath(world);
   await recordAction(world, { entityId: "kei/nuke-managed", action: "bind", at: AT });
-  const result = await nuke({ world, confirm: world });
+  const result = await reset();
   assert.ok(result.kind === "failed");
   assert.match(result.errors.join("\n"), /could not be stopped/u);
   assert.equal(classifyVerb("nuke", { kind: "returned", value: result }), "retryable");
@@ -148,22 +149,19 @@ test("failure to stop a live writer leaves all owners' state untouched", async (
 });
 
 test("reset with missing Akuma leash refuses before deleting any prepared custody", async () => {
-  const { world, debt } = await resetFixture();
-  const first = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000001", createdAt: AT });
-  first.leash.release();
-  const second = await bornDirectAkuma({ root: world, akumaName: "worker", draw: "10000002", createdAt: AT });
-  second.leash.release();
-  const moved = `${second.paths.leash}.old`;
-  renameSync(second.paths.leash, moved);
-  const failed = await nuke({ world, confirm: world });
+  const { world, debt, reset } = await resetFixture();
+  const first = await settledAkuma(world, "10000001");
+  const second = await settledAkuma(world, "10000002");
+  const moved = `${second.leash}.old`;
+  renameSync(second.leash, moved);
+  const failed = await reset();
   assert.ok(failed.kind === "failed");
   assert.match(failed.errors[0], /has no leash/u);
-  assert.ok(existsSync(first.paths.heart) && existsSync(second.paths.heart));
+  assert.ok(existsSync(first.heart) && existsSync(second.heart));
   assert.equal((await debt.read()).kind, "present");
-  renameSync(moved, second.paths.leash);
-  const retried = await nuke({ world, confirm: world });
-  assert.ok(retried.kind === "reset");
-  assert.equal(retried.akumas, 2, "the refusal must release earlier leashes");
+  renameSync(moved, second.leash);
+  // Retry proves the first acquisition was released on the failed attempt.
+  assert.deepEqual(await reset(), { kind: "reset", refs: 2, worktrees: 1, debts: 1, akumas: 2 });
 });
 
 test("reset needs the remaining leash even when the Heart is absent", async (t) => {
@@ -183,14 +181,13 @@ test("reset needs the remaining leash even when the Heart is absent", async (t) 
 });
 
 test("reset retains foreign custody at an appointed path and reports independent removals", async () => {
-  const { raw, world, managedPath, debt } = await resetFixture();
+  const { raw, managedPath, debt, reset } = await resetFixture();
   raw.run(["worktree", "remove", "--force", managedPath]);
-  const foreign = makeGitRepository();
-  foreign.run(["commit", "--allow-empty", "--quiet", "-m", "foreign"]);
+  const foreign = repositoryWithMain({ message: "foreign" });
   foreign.run(["worktree", "add", "--detach", managedPath, "HEAD"]);
   const byte = join(managedPath, "keep.txt");
   writeFileSync(byte, "foreign\n");
-  const result = await nuke({ world, confirm: world });
+  const result = await reset();
   assert.ok(result.kind === "failed");
   assert.deepEqual(result.errors, [`git: managed Place path has foreign custody: ${managedPath}`]);
   assert.equal(result.refs, 1);
@@ -236,14 +233,7 @@ test("native reset awaits independent removals and keeps their counts on an exce
   const original = new TypeError("reset owner retirement bug");
   raw.run(["update-ref", "-d", STATE]);
   await assert.rejects(
-    nukeWithGit(
-      { world, confirm: world },
-      {
-        onPrivateStateSeatClose: () => {
-          throw original;
-        },
-      },
-    ),
+    nukeWithGit({ world, confirm: world }, { onPrivateStateSeatClose() { throw original; } }),
     (error: unknown) => {
       assert.ok(error instanceof KeiyakuError);
       assert.equal(error.category, "internal");

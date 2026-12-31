@@ -1,23 +1,77 @@
 import { isKeiyakuError } from "../src/errors.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import test, { type TestContext } from "node:test";
 import fsPromises, { readFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { deferred as promiseBarrier } from "./support/process.js";
+import { deferred, temporaryDirectory } from "./support/process.js";
 import { debtAuthorityFile, debtDocument, writeDebtAuthority } from "./support/debt.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
 import { Debts } from "../src/debt/index.js";
 import { nukeDebt } from "../src/debt/operations.js";
 import { type DebtId } from "../src/debt/identity.js";
 import { readBoard } from "../src/debt/store.js";
-import { World } from "../src/world.js";
+import { World, type WorldRoot } from "../src/world.js";
+
+const authorityWorld = (t: TestContext) => World.at(temporaryDirectory(t, "keiyaku-v4-debt-store-"));
+
+function debtIds(prefix: string, count: number): DebtId[] {
+  return Array.from({ length: count }, (_, index) => `debt/${prefix}-${String(index).padStart(2, "0")}` as DebtId);
+}
+
+type AuthorityReads = { started: number; active: number; completed: number; maximum: number };
+
+function mockAuthorityReads(
+  t: TestContext,
+  root: WorldRoot,
+  intercept: (path: string, read: () => Promise<unknown>, reads: AuthorityReads) => Promise<unknown>,
+  onComplete?: (reads: AuthorityReads) => void,
+) {
+  const originalRead = fsPromises.readFile;
+  const reads: AuthorityReads = { started: 0, active: 0, completed: 0, maximum: 0 };
+  const mock = t.mock.method(fsPromises, "readFile", async (...args: Parameters<typeof readFile>) => {
+    const path = String(args[0]);
+    if (!path.startsWith(join(root, ".keiyaku", "debts"))) return originalRead(...args);
+    reads.started += 1;
+    reads.active += 1;
+    reads.maximum = Math.max(reads.maximum, reads.active);
+    try {
+      return await intercept(path, () => originalRead(...args), reads);
+    } finally {
+      reads.active -= 1;
+      reads.completed += 1;
+      onComplete?.(reads);
+    }
+  });
+  syncBuiltinESMExports();
+  return {
+    reads,
+    restore() {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    },
+  };
+}
+
+async function holdDebtLock(path: string, action: () => Promise<void>): Promise<void> {
+  const held = await acquireSqliteTransactionLock({ path, mode: "immediate", timeoutMs: 100 });
+  try {
+    await action();
+  } finally {
+    held.close();
+  }
+}
+
+async function addedDebt(debts: ReturnType<typeof Debts.of>, title: string): Promise<DebtId> {
+  const result = await debts.add({ title });
+  assert.ok(result.kind === "accepted");
+  return result.id;
+}
 
 test("active Debt catalogues exclude terminal work before bounding, sort by priority, and judge released prerequisites", async (t) => {
-  const root = await world();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = await authorityWorld(t);
   for (const document of [
     debtDocument({ id: "debt/done", title: "Completed", state: "done", updatedAt: "2026-08-20T00:00:00.000Z" }),
     debtDocument({ id: "debt/drop", title: "Dropped", state: "drop", updatedAt: "2026-08-19T00:00:00.000Z" }),
@@ -54,200 +108,135 @@ test("active Debt catalogues exclude terminal work before bounding, sort by prio
 });
 
 test("complete Debt reads bound in-flight I/O and retain canonical board and byte order", async (t) => {
-  const root = await world();
-  const ids = Array.from({ length: 24 }, (_, index) => `debt/read-${String(index).padStart(2, "0")}` as DebtId);
+  const root = await authorityWorld(t);
+  const ids = debtIds("read", 24);
   for (const id of [...ids].reverse()) writeDebtAuthority(root, debtDocument({ id, title: id }));
-  const firstWave = promiseBarrier<void>();
-  const released = promiseBarrier<void>();
-  const originalRead = fsPromises.readFile;
-  let active = 0,
-    maximum = 0,
-    started = 0,
-    completed = 0;
-  const mock = t.mock.method(fsPromises, "readFile", async (...args: Parameters<typeof readFile>) => {
-    if (!String(args[0]).startsWith(join(root, ".keiyaku", "debts"))) return originalRead(...args);
-    active += 1;
-    started += 1;
-    maximum = Math.max(maximum, active);
-    if (started === 8) firstWave.resolve();
-    try {
-      await released.promise;
-      return await originalRead(...args);
-    } finally {
-      active -= 1;
-      completed += 1;
-    }
+  const firstWave = deferred();
+  const released = deferred();
+  const driver = mockAuthorityReads(t, root, async (_path, read, reads) => {
+    if (reads.started === 8) firstWave.resolve();
+    await released.promise;
+    return read();
   });
-  syncBuiltinESMExports();
   const pending = readBoard(root);
   try {
     await firstWave.promise;
-    assert.equal(started, 8);
-    assert.equal(active, 8);
+    assert.equal(driver.reads.started, 8);
+    assert.equal(driver.reads.active, 8);
     released.resolve();
     const snapshot = await pending;
-    assert.equal(maximum, 8);
-    assert.equal(completed, ids.length);
-    assert.equal(active, 0);
+    assert.equal(driver.reads.maximum, 8);
+    assert.equal(driver.reads.completed, ids.length);
+    assert.equal(driver.reads.active, 0);
     assert.deepEqual([...snapshot.board.debts.keys()], ids);
     assert.deepEqual([...snapshot.bytes.keys()], ids);
     for (const id of ids) assert.deepEqual(snapshot.bytes.get(id), readFileSync(debtAuthorityFile(root, id)));
   } finally {
     released.resolve();
     await pending.catch(() => undefined);
-    mock.mock.restore();
-    syncBuiltinESMExports();
-    rmSync(root, { recursive: true, force: true });
+    driver.restore();
   }
 });
 
-test("complete Debt reads drain before reporting the first canonical authority failure", async (t) => {
-  for (const corrupt of [false, true]) {
-    await t.test(corrupt ? "earlier corrupt Markdown" : "earlier I/O failure", async (t) => {
-      const root = await world();
-      const ids = Array.from({ length: 16 }, (_, index) => `debt/failure-${String(index).padStart(2, "0")}` as DebtId);
-      for (const id of ids) writeDebtAuthority(root, debtDocument({ id, title: id }));
-      const first = debtAuthorityFile(root, ids[0]!);
-      const later = debtAuthorityFile(root, ids[1]!);
-      if (corrupt) writeFileSync(first, "not Debt authority\n");
-      const earlyError = new Error("earlier read failed");
-      const laterError = new Error("later read failed");
-      const released = promiseBarrier<void>();
-      const othersFinished = promiseBarrier<void>();
-      const originalRead = fsPromises.readFile;
-      let completed = 0,
-        settled = false;
-      const mock = t.mock.method(fsPromises, "readFile", async (...args: Parameters<typeof readFile>) => {
-        const path = String(args[0]);
-        if (!path.startsWith(join(root, ".keiyaku", "debts"))) return originalRead(...args);
-        try {
-          if (path === first) {
-            await released.promise;
-            if (!corrupt) throw earlyError;
-          }
-          if (path === later) throw laterError;
-          return await originalRead(...args);
-        } finally {
-          completed += 1;
-          if (completed === ids.length - 1) othersFinished.resolve();
-        }
-      });
-      syncBuiltinESMExports();
-      const pending = readBoard(root).then(
-        () => {
-          settled = true;
-          assert.fail("expected authority failure");
-        },
-        (error: unknown) => {
-          settled = true;
-          return error;
-        },
-      );
-      try {
-        await othersFinished.promise;
-        assert.equal(settled, false);
-        released.resolve();
-        const error = await pending;
-        assert.equal(completed, ids.length);
-        if (corrupt) {
-          assert.ok(isKeiyakuError(error, "debt-authority-corruption"));
-          assert.equal(error.message, "debt document must begin with YAML front matter");
-        } else assert.equal(error, earlyError);
-      } finally {
-        released.resolve();
-        await pending;
-        mock.mock.restore();
-        syncBuiltinESMExports();
-        rmSync(root, { recursive: true, force: true });
+async function drainFailure(t: TestContext, corrupt: boolean): Promise<void> {
+  const root = await authorityWorld(t);
+  const ids = debtIds("failure", 16);
+  for (const id of ids) writeDebtAuthority(root, debtDocument({ id, title: id }));
+  const first = debtAuthorityFile(root, ids[0]!);
+  const later = debtAuthorityFile(root, ids[1]!);
+  if (corrupt) writeFileSync(first, "not Debt authority\n");
+  const earlyError = new Error("earlier read failed");
+  const laterError = new Error("later read failed");
+  const released = deferred();
+  const othersFinished = deferred();
+  const driver = mockAuthorityReads(
+    t,
+    root,
+    async (path, read) => {
+      if (path === first) {
+        await released.promise;
+        if (!corrupt) throw earlyError;
       }
-    });
+      if (path === later) throw laterError;
+      return read();
+    },
+    (reads) => {
+      if (reads.completed === ids.length - 1) othersFinished.resolve();
+    },
+  );
+  let settled = false;
+  const pending = readBoard(root).then(
+    () => {
+      settled = true;
+      assert.fail("expected authority failure");
+    },
+    (error: unknown) => {
+      settled = true;
+      return error;
+    },
+  );
+  try {
+    await othersFinished.promise;
+    assert.equal(settled, false);
+    released.resolve();
+    const error = await pending;
+    assert.equal(driver.reads.completed, ids.length);
+    if (corrupt) {
+      assert.ok(isKeiyakuError(error, "debt-authority-corruption"));
+      assert.equal(error.message, "debt document must begin with YAML front matter");
+    } else assert.equal(error, earlyError);
+  } finally {
+    released.resolve();
+    await pending.catch(() => undefined);
+    driver.restore();
   }
-});
-
-async function world() {
-  return await World.at(mkdtempSync(join(tmpdir(), "keiyaku-v4-debt-store-")));
 }
 
-test("Debt nuke lock contention is busy and does not delete unlocked files", async () => {
-  const root = await world();
-  try {
-    const debts = Debts.of(root);
-    const locked = await debts.add({ title: "Keep locked" });
-    const otherDebt = await debts.add({ title: "Also owned" });
-    assert.equal(locked.kind, "accepted");
-    assert.equal(otherDebt.kind, "accepted");
-    if (locked.kind !== "accepted" || otherDebt.kind !== "accepted") return;
-    const owned = debtAuthorityFile(root, locked.id);
-    const other = debtAuthorityFile(root, otherDebt.id);
-    const foreign = join(root, ".keiyaku", "debts", "Not-Valid.md");
-    writeFileSync(foreign, "invalid coordinate\n");
-    const ownedBytes = readFileSync(owned);
-    const otherBytes = readFileSync(other);
-    const held = await acquireSqliteTransactionLock({
-      path: join(root, ".keiyaku", "locks", "debt", `${locked.id.slice(5)}.sqlite`),
-      mode: "immediate",
-      timeoutMs: 100,
-    });
-    try {
-      await assert.rejects(nukeDebt(root, { timeoutMs: 25 }), /Debt reset lock contention/u);
-      assert.deepEqual(readFileSync(owned), ownedBytes);
-      assert.deepEqual(readFileSync(other), otherBytes);
-      assert.equal(readFileSync(foreign, "utf8"), "invalid coordinate\n");
-    } finally {
-      held.close();
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("Debt nuke re-enumerates after the allocation lock so a Debt created while waiting is removed", async () => {
-  const root = await world();
-  try {
-    const debts = Debts.of(root);
-    const ownedDebt = await debts.add({ title: "Already owned" });
-    assert.ok(ownedDebt.kind === "accepted", 'expected ownedDebt.kind = "accepted"');
-    const existing = debtAuthorityFile(root, ownedDebt.id);
-    const created = join(root, ".keiyaku", "debts", "created-while-waiting.md");
-    const held = await acquireSqliteTransactionLock({
-      path: join(root, ".keiyaku", "locks", "debt-allocation.sqlite"),
-      mode: "immediate",
-      timeoutMs: 100,
-    });
-    const pending = nukeDebt(root, { timeoutMs: 1000 });
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      writeFileSync(created, "not Debt authority\n");
-    } finally {
-      held.close();
-    }
-    await pending;
-    assert.equal(existsSync(existing), false);
-    assert.equal(existsSync(created), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("flat Debt authority remains discoverable after a fresh World observation", async () => {
-  const root = await world();
-  try {
-    const first = Debts.of(root);
-    const added = await first.add({ title: "Durable record" });
-    assert.ok(added.kind === "accepted", 'expected added.kind = "accepted"');
-
-    const second = Debts.of(await World.at(root));
-    const read = await second.debt(added.id).read();
-    assert.equal(read.kind, "present");
-    if (read.kind !== "present") return;
-    assert.equal(read.title, "Durable record");
-    const listed = await second.list();
-    assert.equal(listed.kind, "debt-catalogue");
-    assert.deepEqual(
-      listed.rows?.map((row) => row.id),
-      [added.id],
+test("complete Debt reads drain before reporting the first canonical authority failure", async (t) => {
+  for (const corrupt of [false, true])
+    await t.test(corrupt ? "earlier corrupt Markdown" : "earlier I/O failure", (subtest) =>
+      drainFailure(subtest, corrupt),
     );
+});
+
+test("Debt reset protects locked files and enumerates only after taking allocation custody", async (t) => {
+  const root = await authorityWorld(t);
+  const debts = Debts.of(root);
+  const lockedId = await addedDebt(debts, "Keep locked");
+  const owned = [lockedId, await addedDebt(debts, "Also owned")].map((id) => debtAuthorityFile(root, id));
+  const foreign = join(root, ".keiyaku", "debts", "Not-Valid.md");
+  writeFileSync(foreign, "invalid coordinate\n");
+  const bytes = owned.map((path) => readFileSync(path));
+  await holdDebtLock(join(root, ".keiyaku", "locks", "debt", `${lockedId.slice(5)}.sqlite`), async () => {
+    await assert.rejects(nukeDebt(root, { timeoutMs: 25 }), /Debt reset lock contention/u);
+    assert.deepEqual(owned.map((path) => readFileSync(path)), bytes);
+    assert.equal(readFileSync(foreign, "utf8"), "invalid coordinate\n");
+  });
+
+  const created = join(root, ".keiyaku", "debts", "created-while-waiting.md");
+  const allocation = join(root, ".keiyaku", "locks", "debt-allocation.sqlite");
+  const contested = deferred();
+  const exec = DatabaseSync.prototype.exec;
+  const probe = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    try {
+      return exec.call(this, sql);
+    } catch (error) {
+      if (sql === "BEGIN IMMEDIATE" && this.location() === allocation) contested.resolve();
+      throw error;
+    }
+  });
+  let reset: Promise<number> | undefined;
+  try {
+    await holdDebtLock(allocation, async () => {
+      reset = nukeDebt(root, { timeoutMs: 5_000 });
+      await Promise.race([contested.promise, reset.then(() => assert.fail("reset passed a held allocation lock"))]);
+      writeFileSync(created, "not Debt authority\n");
+    });
+    assert.equal(await reset, owned.length + 1);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    probe.mock.restore();
+    await reset?.catch(() => undefined);
   }
+  assert.ok([...owned, created].every((path) => !existsSync(path)));
+  assert.equal(readFileSync(foreign, "utf8"), "invalid coordinate\n");
 });

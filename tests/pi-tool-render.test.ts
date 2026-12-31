@@ -28,6 +28,9 @@ function registerTools(): Tool[] {
   return tools;
 }
 
+const callPreview = (verb: Parameters<typeof renderKeiyakuCall>[0], args: Record<string, unknown>, width = 100) =>
+  renderKeiyakuCall(verb, args, plainTheme).render(width)[0] ?? "";
+
 test("every registered Pi Keiyaku tool installs renderCall and renderResult", () => {
   const registered = registerTools();
   const catalogue = describeModelTools();
@@ -39,83 +42,28 @@ test("every registered Pi Keiyaku tool installs renderCall and renderResult", ()
 });
 
 test("call previews separate requested mode from the subject", () => {
-  const preview = renderKeiyakuCall("deliver", { selector: "kei/feat/1234", dryRun: true }, plainTheme);
-  assert.equal(preview.render(80)[0], "keiyaku deliver (dry-run) kei/feat/1234");
-  assert.equal(renderKeiyakuCall("region", { shared: true }, plainTheme).render(80)[0], "keiyaku region shared");
-
-  const spawn = renderKeiyakuCall(
-    "spawn",
-    { akumaName: "coder", alias: "@worker", contract: "kei/feat/1234", prompt: "Implement the parser" },
-    plainTheme,
-  ).render(100);
-  assert.match(spawn[0] ?? "", /keiyaku spawn/u);
-  assert.match(spawn[0] ?? "", /@worker \(coder\)/u);
-  assert.match(spawn[0] ?? "", /kei\/feat\/1234/u);
-
-  const review = renderKeiyakuCall(
-    "review",
-    { selector: "kei/feat/1234", verdict: "satisfied", summary: "Diff matches criteria" },
-    plainTheme,
-  ).render(100);
-  assert.match(review[0] ?? "", /keiyaku review/u);
-  assert.match(review[0] ?? "", /satisfied/u);
-
-  const wait = renderKeiyakuCall(
-    "wait",
-    { selectors: ["aku/coder/aaaa", "aku/coder/bbbb", "kei/feat/1234"], completion: "all", duration: "60s" },
-    plainTheme,
-  ).render(100);
-  assert.match(wait[0] ?? "", /aku\/coder\/aaaa, \+2/u);
-  assert.match(wait[0] ?? "", /all · 60s/u);
-
-  const debt = renderKeiyakuCall("debt.add", { title: "Fix flaky cleanup" }, plainTheme).render(100);
-  assert.match(debt[0] ?? "", /keiyaku debt\.add/u);
-  assert.match(debt[0] ?? "", /Fix flaky cleanup/u);
-
-  const amend = renderKeiyakuCall(
-    "amend",
-    { selector: "kei/feat/1234", edits: [{ old: "a", new: "b" }, { old: "c", new: "d" }], target: "main" },
-    plainTheme,
-  ).render(100);
-  assert.match(amend[0] ?? "", /keiyaku amend/u);
-  assert.match(amend[0] ?? "", /2 edits · -> main/u);
-
-  const amendTargetless = renderKeiyakuCall("amend", { selector: "kei/feat/1234", target: null }, plainTheme).render(100);
-  assert.match(amendTargetless[0] ?? "", /-> targetless/u);
-
-  const fork = renderKeiyakuCall(
-    "fork",
-    { selector: "@parent", at: "turn/2", alias: "@branch", prompt: "Try option B" },
-    plainTheme,
-  ).render(100);
-  assert.match(fork[0] ?? "", /@turn\/2 · @branch · "Try option B"/u);
-
-  const debtEdit = renderKeiyakuCall(
-    "debt.update",
-    { debt: "debt/fix-1", edits: [{ old: "a", new: "b" }] },
-    plainTheme,
-  ).render(100);
-  assert.match(debtEdit[0] ?? "", /1 edit/u);
-
-  const region = renderKeiyakuCall("region", { selector: "kei/feat/1234" }, plainTheme).render(100);
-  assert.match(region[0] ?? "", /kei\/feat\/1234/u);
-
-  const historyAnswer = renderKeiyakuCall("history", { selector: "@worker", item: "answer" }, plainTheme).render(100);
-  assert.match(historyAnswer[0] ?? "", /@worker · answer/u);
-
-  const bindPreview = renderKeiyakuCall(
-    "bind",
-    { terms: "# My contract\n## Intent\nok", target: "main", gates: ["reviewed", "verified"] },
-    plainTheme,
-  ).render(100);
-  assert.match(bindPreview[0] ?? "", /My contract · -> main · gates: reviewed, verified/u);
-
-  const amendGates = renderKeiyakuCall(
-    "amend",
-    { selector: "kei/feat/1234", gates: [], after: ["kei/base/0001"] },
-    plainTheme,
-  ).render(100);
-  assert.match(amendGates[0] ?? "", /gates: none · after kei\/base\/0001/u);
+  assert.equal(callPreview("deliver", { selector: "kei/feat/1234", dryRun: true }, 80),
+    "keiyaku deliver (dry-run) kei/feat/1234");
+  assert.equal(callPreview("region", { shared: true }, 80), "keiyaku region shared");
+  assert.match(callPreview("spawn", { akumaName: "coder", alias: "@worker", contract: "kei/feat/1234", prompt: "Implement the parser" }),
+    /keiyaku spawn.*@worker \(coder\).*kei\/feat\/1234/u);
+  assert.match(callPreview("review", { selector: "kei/feat/1234", verdict: "satisfied", summary: "Diff matches criteria" }),
+    /keiyaku review.*satisfied/u);
+  assert.match(callPreview("wait", { selectors: ["aku/coder/aaaa", "aku/coder/bbbb", "kei/feat/1234"], completion: "all", duration: "60s" }),
+    /aku\/coder\/aaaa, \+2.*all \u00b7 60s/u);
+  assert.match(callPreview("debt.add", { title: "Fix flaky cleanup" }), /keiyaku debt\.add.*Fix flaky cleanup/u);
+  assert.match(callPreview("amend", { selector: "kei/feat/1234", edits: [{ old: "a", new: "b" }, { old: "c", new: "d" }], target: "main" }),
+    /2 edits \u00b7 -> main/u);
+  assert.match(callPreview("amend", { selector: "kei/feat/1234", target: null }), /-> targetless/u);
+  assert.match(callPreview("fork", { selector: "@parent", at: "turn/2", alias: "@branch", prompt: "Try option B" }),
+    /@turn\/2 \u00b7 @branch \u00b7 "Try option B"/u);
+  assert.match(callPreview("debt.update", { debt: "debt/fix-1", edits: [{ old: "a", new: "b" }] }), /1 edit/u);
+  assert.match(callPreview("region", { selector: "kei/feat/1234" }), /kei\/feat\/1234/u);
+  assert.match(callPreview("history", { selector: "@worker", item: "answer" }), /@worker \u00b7 answer/u);
+  assert.match(callPreview("bind", { terms: "# My contract\n## Intent\nok", target: "main", gates: ["reviewed", "verified"] }),
+    /My contract \u00b7 -> main \u00b7 gates: reviewed, verified/u);
+  assert.match(callPreview("amend", { selector: "kei/feat/1234", gates: [], after: ["kei/base/0001"] }),
+    /gates: none \u00b7 after kei\/base\/0001/u);
 });
 
 test("direct renders share the native wait receipt without upgrading a changed or abandoned Contract to done", () => {
@@ -126,12 +74,12 @@ test("direct renders share the native wait receipt without upgrading a changed o
   } }, { columns: 100, color: false });
   const result = renderKeiyakuResult("wait", { content: [{ type: "text", text }] },
     { expanded: false, isPartial: false }, plainTheme);
-  assert.match(result.render(80).join("\n"), /^1 changed · 1 abandoned/u);
+  assert.match(result.render(80).join("\n"), /^1 changed \u00b7 1 abandoned/u);
 });
 
 test("compact receipts keep the diagnostic and expansion reaches the entire wrapped output", () => {
   const text = ["delivered kei/receipt", "  placed -> main", ...Array(50).fill("  path"),
-    "  warning", "  checkout retained: " + "長".repeat(40) + " last-file"].join("\n");
+    "  warning", "  checkout retained: " + "x".repeat(40) + " last-file"].join("\n");
   const view = (expanded: boolean) => renderKeiyakuResult("deliver", { content: [{ type: "text", text }] },
     { expanded, isPartial: false }, plainTheme).render(35).join("\n");
   assert.match(view(false), /placed -> main[^]*checkout retained/u);
@@ -164,7 +112,7 @@ test("typed kanshi previews retain a later diagnostic and expand with hanging in
     debts: {},
   });
   const collapsed = renderBoard({ board }, false).render(80).join("\n");
-  assert.match(collapsed, /CONTRACTS  1[^]*AKUMA  1[^]*! work unavailable · Heart is unreadable/u);
+  assert.match(collapsed, /CONTRACTS  1[^]*AKUMA  1[^]*! work unavailable \u00b7 Heart is unreadable/u);
   assert.match(collapsed, /expand for full receipt/u);
 
   const expanded = renderBoard({ board }, true).render(42);
@@ -176,7 +124,7 @@ test("typed kanshi previews retain a later diagnostic and expand with hanging in
 });
 
 test("Kanshi paints P0 Debt priority, not a Contract title that begins with P0", () => {
-  const row = contractSummary({ title: "P0 · Fix login" });
+  const row = contractSummary({ title: "P0 \u00b7 Fix login" });
   const board = kanshiReport({ counts: { ...counts, delivered: 0, undelivered: 1 }, rows: [row] }, {
     akumas: {}, debts: { rows: [{ id: "debt/outage", title: "Outage", disposition: "ready", priority: 0 }] },
   });
@@ -186,7 +134,7 @@ test("Kanshi paints P0 Debt priority, not a Contract title that begins with P0",
   assert.ok(painted.some(([tone, text]) => tone === "text" && text === row.title));
   assert.deepEqual(painted.filter(([tone]) => tone === "error"), [["error", "P0"]]);
 
-  const fallback = `  ○  ${row.title}`;
+  const fallback = `  \u25cb  ${row.title}`;
   painted.length = 0;
   assert.deepEqual(renderBoard({}, true, theme, fallback).render(80), [fallback]);
   assert.deepEqual(painted, [["toolOutput", fallback]]);

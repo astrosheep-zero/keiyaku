@@ -8,5 +8,3 @@ export function isolateSquareFixtureLedger(root: string): () => void {
     else process.env.SQUARE_DELIVERY = previous;
   };
 }
-
-export { AkumaOwner } from "../../src/akuma/akuma-owner.js";

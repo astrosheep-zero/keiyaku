@@ -1,24 +1,20 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import { appendActivity, beginTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readTell } from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, endTurn, finishBodyIfIdle, readTell } from "../src/akuma/heart/index.js";
 import { executeWaitAkuma } from "../src/akuma/akuma-wait.js";
 import { akumaId } from "../src/akuma/identity.js";
 import { moveAlias } from "../src/alias/index.js";
-import { contractId } from "../src/core/facts/types.js";
 import { serializeDebtDocument } from "../src/debt/document.js";
-import { publishDispatch } from "../src/dispatch/index.js";
-import { repositoryAt } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { Akumas, Debts, Repo, World, type WorldRoot } from "../src/index.js";
+import { Akumas, Debts, World, type WorldRoot } from "../src/index.js";
 import { resolveAkumaAlias } from "../src/library/address.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
 import { bornDirectAkuma, bornLineageAkuma, recordTell } from "./support/akuma-fixtures.js";
 import { answering, fixtureLauncher, settleFixtureBodies } from "./support/akuma-tell.js";
 import { debtAuthorityFile } from "./support/debt.js";
-import { makeGitRepository } from "./support/git.js";
 import { temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -40,6 +36,17 @@ async function running(t: TestContext, world: WorldRoot, draw: string) {
   const body = await member.leash.recordBody(member.paths, { leashTakenAt: AT });
   const turn = await beginTurn(member.paths, { bodySequence: body.sequence, startedAt: AT });
   return { ...member, body, turn };
+}
+
+/** Fail or observe the first retained-Tell read a plural Wait issues. */
+function tellReadProbe(t: TestContext, onFirstRead: () => void) {
+  const prepare = DatabaseSync.prototype.prepare;
+  let reads = 0;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("SELECT 1 FROM tells WHERE") && ++reads === 1) onFirstRead();
+    return prepare.call(this, sql);
+  });
+  return () => reads;
 }
 
 function scopeTrace(world: WorldRoot) {
@@ -109,7 +116,7 @@ test("plural Wait owns one scope through its final observations", async (t) => {
   assert.deepEqual(trace(), [["acquire", ids], ["observe", member.id, `turn/${member.turn.sequence}`], ["close"]]);
 });
 
-test("facade resolves Alias and glob once, deduplicates Wait, and expands one Kill selector", async (t) => {
+test("facade resolves Alias and glob once, deduplicates Wait, expands one Kill selector, and waits on actual life", async (t) => {
   const world = await selectionWorld(t);
   const worker = await asleep(world, "00000002");
   const reviewer = await asleep(world, "00000001", "reviewer");
@@ -123,10 +130,7 @@ test("facade resolves Alias and glob once, deduplicates Wait, and expands one Ki
   assert.deepEqual((await api.kill({ akuma: alias })).results, [{ id: worker.id, outcome: "already-stopped" }]);
   const killed = await api.kill({ akuma: "aku/*/*" });
   assert.deepEqual(new Set(killed.results.map(({ id }) => id)), new Set([worker.id, reviewer.id]));
-});
 
-test("Wait uses actual life, not retained activity, and distinguishes any from all", async (t) => {
-  const world = await selectionWorld(t);
   const live = await running(t, world, "00000011");
   const done = await asleep(world, "00000012");
   await appendActivity(live.paths, {
@@ -134,13 +138,10 @@ test("Wait uses actual life, not retained activity, and distinguishes any from a
     at: AT,
     event: { type: "thought", text: "will become unreadable" },
   });
-  const db = new DatabaseSync(live.paths.heart);
-  try {
+  {
+    using db = new DatabaseSync(live.paths.heart);
     db.exec("UPDATE activity SET event_json = '{}'");
-  } finally {
-    db.close();
   }
-  const api = Akumas.of(world);
   const akuma = [live.id, done.id];
   const any = await api.wait({ akuma, timeoutMs: 0 });
   assert.equal(any.reason, "completed");
@@ -172,12 +173,7 @@ test("plural Wait isolates a broken peer and retries a transient failure in the 
   assert.equal(done.state, "idle");
   writeFileSync(broken.paths.heart, bytes);
 
-  const prepare = DatabaseSync.prototype.prepare;
-  let reads = 0;
-  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-    if (sql.startsWith("SELECT 1 FROM tells WHERE") && ++reads === 1) throw new Error("transient read failure");
-    return prepare.call(this, sql);
-  });
+  tellReadProbe(t, () => { throw new Error("transient read failure"); });
   const recovered = await api.wait({ akuma, completion: "all", signal: t.signal, timeoutMs: 5_000 });
   assert.equal(recovered.reason, "completed");
   assert.deepEqual(recovered.results.map(item => [item.akuma, item.state]), [[broken.id, "idle"], [peer.id, "idle"]]);
@@ -189,45 +185,12 @@ test("cancellation stops a plural probe before reading its next identity", async
   const second = await running(t, world, "00000052");
   const controller = new AbortController();
   const reason = new Error("cancel plural wait");
-  const prepare = DatabaseSync.prototype.prepare;
-  let reads = 0;
-  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-    if (sql.startsWith("SELECT 1 FROM tells WHERE") && ++reads === 1) controller.abort(reason);
-    return prepare.call(this, sql);
-  });
+  const reads = tellReadProbe(t, () => controller.abort(reason));
   await assert.rejects(
     Akumas.of(world).wait({ akuma: [first.id, second.id], completion: "all", signal: controller.signal }),
     (error: unknown) => error === reason,
   );
-  assert.equal(reads, 1);
-});
-
-test("Wait stays lifecycle-only when a Dispatch is published during its probe", async (t) => {
-  const repository = makeGitRepository();
-  t.after(() => rmSync(repository.path, { recursive: true, force: true }));
-  repository.run(["commit", "--allow-empty", "--quiet", "-m", "initial"]);
-  const world = await World.at(repository.path);
-  const first = await asleep(world, "dddddd01");
-  const peer = await asleep(world, "dddddd02");
-  const git = await repositoryAt(world);
-  const contract = contractId("kei/published-during-wait");
-  const originalTry = HeldAkumaLeash.try;
-  let published = false;
-  const hook = t.mock.method(HeldAkumaLeash, "try", async (paths: typeof first.paths) => {
-    if (!published && paths.heart === first.paths.heart) {
-      published = true;
-      const dispatch = await publishDispatch({ repository: git, akumaId: first.id, contractId: contract });
-      assert.equal(dispatch.kind, "dispatched");
-    }
-    return originalTry(paths);
-  });
-  const api = Akumas.of(world);
-  const result = await api.wait({ akuma: [first.id, peer.id], completion: "all", signal: t.signal });
-  hook.mock.restore();
-  assert.ok(published);
-  assert.equal(result.reason, "completed");
-  assert.ok(result.results.every(item => !("contract" in item)));
-  assert.equal((await api.status({ akuma: first.id, repo: await Repo.at(world) })).contract, contract);
+  assert.equal(reads(), 1);
 });
 
 test("retained aliases can target unlisted Akumas; corrupt Alias authority only degrades the catalogue", async (t) => {

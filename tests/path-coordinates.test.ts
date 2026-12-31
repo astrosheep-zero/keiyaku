@@ -1,115 +1,79 @@
-import { contractMarkdown } from "./support/markdown.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
-import test, { type TestContext } from "node:test";
-import { cliJson } from "./support/cli-fixtures.js";
+import test from "node:test";
 import { resolveInvocationCoordinates } from "../src/cli/coordinates.js";
-import { parseArgv as parseInvocation } from "../src/cli/parse.js";
-import type { ParsedCommandInvocation } from "../src/cli/runtime.js";
-import { Keis, Repo } from "../src/index.js";
+import { parseArgv } from "../src/cli/parse.js";
 import { contractId } from "../src/core/facts/types.js";
-import { World } from "../src/world.js";
 import { registeredWorktrees, repositoryAt } from "../src/git/repository.js";
+import { Keis, Repo, World } from "../src/index.js";
+import { cliJson } from "./support/cli-fixtures.js";
+import { repositoryWithMain } from "./support/library-verbs.js";
+import { contractMarkdown } from "./support/markdown.js";
+import { temporaryDirectory } from "./support/process.js";
 
-function parseArgv(argv: readonly string[]): ParsedCommandInvocation {
-  const parsed = parseInvocation(argv);
-  if (!("command" in parsed)) throw new Error("expected executable command");
-  return parsed;
-}
-
-/** A relative coordinate cannot cross Windows drives, so the fixture must share the caller's drive. */
-function callerDriveTemporaryBase(): string {
-  const temporary = tmpdir();
-  return isAbsolute(relative(process.cwd(), temporary)) ? process.cwd() : temporary;
-}
-
-function repositoryWithSpaces(t: TestContext, base = tmpdir()): string {
-  const parent = mkdtempSync(join(base, "keiyaku coordinates with spaces-"));
-  t.after(() => rmSync(parent, { recursive: true, force: true }));
+test("CLI takes relative native paths through managed worktree creation while Repo requires an absolute path", async (t) => {
+  const parent = await realpath(temporaryDirectory(t, "keiyaku-coordinates-"));
   const path = join(parent, "repository with spaces");
+  const from = relative(process.cwd(), parent);
+  // On Windows the test temp and invocation cwd may be on different drives.
+  const cwd = isAbsolute(from) ? parent : process.cwd();
+  const relativeRepo = relative(cwd, path);
+  const git = (...args: string[]) => execFileSync("git", ["-C", path, ...args]);
   mkdirSync(path);
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main", path]);
-  execFileSync("git", ["-C", path, "config", "user.name", "Keiyaku Test"]);
-  execFileSync("git", ["-C", path, "config", "user.email", "keiyaku-test@example.invalid"]);
-  execFileSync("git", ["-C", path, "commit", "--quiet", "--allow-empty", "-m", "initial"]);
-  return path;
-}
+  git("init", "--quiet", "--initial-branch=main");
+  git("config", "user.name", "Keiyaku Test");
+  git("config", "user.email", "keiyaku@example.invalid");
+  git("commit", "--quiet", "--allow-empty", "-m", "initial");
 
-test("CLI canonicalizes a relative repository coordinate with spaces while Repo demands the absolute one", async (t) => {
-  const path = repositoryWithSpaces(t, callerDriveTemporaryBase());
-  const alias = relative(process.cwd(), path);
-  assert.equal(isAbsolute(alias), false, "the fixture must be reachable by a relative coordinate");
-  const canonical = await realpath(path);
+  await assert.rejects(Repo.at(relativeRepo), /repository path must be absolute/u);
+  const repo = await Repo.at(path);
+  assert.equal(repo.cwd, path);
+  assert.equal(repo.root, path);
+  assert.equal(await repo.currentBranch(), "refs/heads/main");
+  const parsed = parseArgv(["bind", "-"]);
+  assert.ok("command" in parsed);
+  const { command } = parsed;
+  assert.equal((await resolveInvocationCoordinates({ processCwd: path, command }, {})).cwd, path);
+  const coordinates = await resolveInvocationCoordinates({ processCwd: cwd, cwd: relativeRepo, repo: ".", command }, {});
+  assert.equal(coordinates.cwd, path);
+  assert.equal(coordinates.repo?.cwd, path);
+  assert.equal(coordinates.repo?.root, path);
+  assert.equal(coordinates.world, path);
 
-  // The edge resolves the caller's relative spelling; the library accepts only the absolute coordinate.
-  await assert.rejects(() => Repo.at(alias), /repository path must be absolute/u);
-  const fromCanonical = await Repo.at(canonical);
-  assert.equal(fromCanonical.root, canonical);
-  assert.equal(fromCanonical.cwd, canonical);
-  assert.equal(await fromCanonical.currentBranch(), "refs/heads/main");
-
-  const command = parseArgv(["-C", alias, "--repo", ".", "bind", "-"]).command;
-  const coordinates = await resolveInvocationCoordinates({
-    processCwd: process.cwd(),
-    cwd: alias,
-    repo: ".",
-    command,
-  }, {});
-  assert.equal(coordinates.cwd, canonical);
-  assert.equal(coordinates.repo?.root, canonical);
-  assert.equal(coordinates.repo?.cwd, canonical);
-  assert.equal(coordinates.world, canonical);
-  assert.equal((await World.resolve({ cwd: alias, repositoryRoot: fromCanonical.root })).root, canonical);
+  const spellings = process.platform === "win32" ? [relativeRepo, path.replaceAll("\\", "/")] : [relativeRepo];
+  for (const [index, coordinate] of spellings.entries()) {
+    const result = await cliJson<{ kind: string; contractId?: string }>(["-C", coordinate, "--repo", ".", "bind", "-"], {
+      cwd,
+      environment: {},
+      readStdin: async () => contractMarkdown(`Native coordinate ${index}`, {
+        Intent: "Create one managed worktree.",
+        Design: "Keep filesystem coordinates native.",
+        Region: "src/**",
+      }),
+    });
+    assert.equal(result.exit, 0);
+    assert.equal(result.value.kind, "accepted");
+    assert.ok(result.value.contractId);
+    const observed = await Keis.of(repo).kei(contractId(result.value.contractId)).observe();
+    assert.equal(observed.kind, "contract");
+    assert.ok(observed.worktree && existsSync(observed.worktree));
+    const linked = await Repo.at(observed.worktree);
+    assert.equal(linked.cwd, observed.worktree);
+    assert.equal(linked.root, path);
+    assert.equal(await World.locate({ cwd: linked.cwd, repositoryRoot: linked.root }), path);
+  }
 });
 
 test("registered worktrees retain a prunable record below a regular-file parent", async (t) => {
-  const path = repositoryWithSpaces(t);
-  const parent = join(mkdtempSync(join(tmpdir(), "keiyaku missing worktree-")), "not-a-directory");
-  const missing = join(parent, "missing");
+  const raw = repositoryWithMain();
+  const parent = join(temporaryDirectory(t, "keiyaku-missing-worktree-"), "not-a-directory");
   mkdirSync(parent);
-  execFileSync("git", ["-C", path, "worktree", "add", "--quiet", "--detach", missing]);
-  rmSync(parent, { recursive: true, force: true });
+  raw.run(["worktree", "add", "--quiet", "--detach", join(parent, "missing")]);
+  rmSync(parent, { recursive: true });
   writeFileSync(parent, "not a directory");
-
-  const worktrees = await registeredWorktrees(await repositoryAt(path));
-  const retained = worktrees.find((worktree) => worktree.path.endsWith(join("not-a-directory", "missing")));
-  assert.notEqual(retained, undefined);
-  assert.equal(retained?.branch, null);
-});
-
-function contractDocument(title: string): string {
-  return contractMarkdown(title, {
-    Intent: "Pass path input to the native CLI boundary and create one managed worktree.",
-    Design: "Keep filesystem coordinates native.",
-    Region: "~~~\nsrc/**\n~~~",
-  });
-}
-
-test("CLI accepts native repository coordinate spellings through managed worktree creation", async (t) => {
-  const path = repositoryWithSpaces(t);
-  const coordinates = process.platform === "win32" ? [path, path.replaceAll("\\", "/")] : [path];
-
-  for (const [index, coordinate] of coordinates.entries()) {
-    const result = await cliJson<Readonly<{ kind: string; contractId?: string }>>(
-      ["-C", coordinate, "--repo", ".", "bind", "-"],
-      {
-        cwd: process.cwd(),
-        environment: {},
-        readStdin: async () => contractDocument(`Native coordinate ${index}`),
-      },
-    );
-    assert.equal(result.exit, 0);
-    assert.equal(result.value.kind, "accepted");
-    if (result.value.kind !== "accepted") continue;
-    assert.ok(result.value.contractId !== undefined);
-    const observed = await Keis.of(await Repo.at(path)).kei(contractId(result.value.contractId)).observe();
-    assert.equal(observed.kind, "contract");
-    assert.notEqual(observed.worktreeState, "unappointed");
-    assert.ok(observed.worktree);
-    assert.equal(existsSync(observed.worktree), true);
-  }
+  const worktrees = await registeredWorktrees(await repositoryAt(raw.path));
+  assert.equal(worktrees.find((worktree) => worktree.path.endsWith(join("not-a-directory", "missing")))?.branch, null);
 });

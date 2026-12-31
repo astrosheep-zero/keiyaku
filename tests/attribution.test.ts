@@ -17,7 +17,6 @@ import {
   readOrigins,
   recordAction,
   recordActions,
-  type RecordActionInput,
 } from "../src/attribution/index.js";
 import { KeiyakuError } from "../src/errors.js";
 import { Attribution, Keiyaku } from "../src/index.js";
@@ -47,34 +46,11 @@ function corrupt(error: unknown): boolean {
   return error instanceof KeiyakuError && error.category === "authority-corruption";
 }
 
-test("public Attribution queries validate their boundary and expose read-only provenance", async (t) => {
-  const world = await scratch(t);
-  const api = Attribution.of(world);
-  assert.equal(api.root, world);
-  await recordActions(world, [
-    { entityId: FIRST, action: "spawn", caller: ROOT, at: AT },
-    { entityId: CONTRACT, action: "bind", caller: akumaCaller(world), at: LATER, model: "model", effort: "high" },
-  ]);
-  assert.equal((await api.origin(CONTRACT))?.caller?.kind, "akuma");
-  assert.deepEqual([...((await api.origins([FIRST, CONTRACT])).keys())].sort(), [FIRST, CONTRACT].sort());
-  assert.deepEqual(await api.fleet(ROOT, "contract"), [CONTRACT]);
-  assert.equal((await api.actions({ model: "model", effort: "high", action: "bind", since: LATER, limit: 1 })).length, 1);
-  assert.deepEqual(await api.actions({ model: "model", limit: 0 }), []);
-  const invalid = (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input";
-  for (const value of [null, 1, " "]) assert.throws(() => Attribution.of(value as WorldRoot), invalid);
-  for (const value of [null, 1, " "]) assert.throws(() => api.origin(value as string), invalid);
-  for (const value of [null, "id", ["ok", " "]]) assert.throws(() => api.origins(value as string[]), invalid);
-  assert.throws(() => api.fleet(undefined as unknown as AkumaCaller, "debt"), invalid);
-  assert.throws(() => api.fleet(ROOT, "invalid" as "debt"), invalid);
-  for (const filter of [null, [], { extra: true }, { model: " " }, { action: "unknown" }, { caller: {} }, { limit: -1 }, { limit: 1.5 }])
-    assert.throws(() => api.actions(filter as never), invalid);
-});
-
-test("records origin and action provenance independently across all entity families", async (t) => {
+test("records origin, action provenance, public reads, batches, and fleet lineage", async (t) => {
   const world = await scratch(t);
   const child = akumaCaller(world);
   const origin = { entityId: FIRST, action: "spawn", at: AT, caller: ROOT, refId: "body/1" } as const;
-  const bind = { entityId: CONTRACT, action: "bind", at: AT, caller: child } as const;
+  const bind = { entityId: CONTRACT, action: "bind", at: LATER, caller: child, model: "model", effort: "high" } as const;
   const debt = { entityId: DEBT, action: "debt.add", at: AT } as const;
   const review = { ...mutation, caller: child, refId: "entry/2", provider: "pi", model: "reviewer", effort: "high" };
   await recordActions(world, [origin, bind, debt]);
@@ -91,15 +67,11 @@ test("records origin and action provenance independently across all entity famil
     [origin, bind, debt, review].map((input, i) => ({ ...input, sequence: i + 1 })),
   );
   assert.deepEqual(await listActions(world, { entityId: CONTRACT, limit: 1 }), [{ ...bind, sequence: 2 }]);
-  for (const filter of [
-    { action: "review" as const },
-    { provider: "pi" },
-    { model: "reviewer" },
-    { effort: "high" },
-    { since: LATER },
-    { caller: child, since: LATER },
-  ]) {
+  for (const filter of [{ action: "review" as const }, { provider: "pi" }, { model: "reviewer" }]) {
     assert.deepEqual(await listActions(world, filter), [{ ...review, sequence: 4 }]);
+  }
+  for (const filter of [{ effort: "high" }, { since: LATER }, { caller: child, since: LATER }]) {
+    assert.deepEqual(await listActions(world, filter), [{ ...bind, sequence: 2 }, { ...review, sequence: 4 }]);
   }
   assert.deepEqual(await listActions(world, { model: "reviewer", effort: "low" }), []);
   using database = new DatabaseSync(attributionDbPath(world), { readOnly: true });
@@ -108,6 +80,65 @@ test("records origin and action provenance independently across all entity famil
     .prepare("SELECT ref_id, caller, provider, model, effort FROM actions WHERE entity_id = ?")
     .get(DEBT)!;
   assert.deepEqual(Object.values(unknown), [null, null, null, null, null]);
+
+  const before = await listActions(world);
+  const rejected = akumaId({ akumaName: "batch", suffix: "00000001" });
+  await assert.rejects(recordActions(world, [
+    { entityId: rejected, action: "spawn", caller: ROOT, at: AT },
+    { entityId: rejected, action: "fork", caller: ROOT, at: AT },
+  ]), /UNIQUE constraint failed/u);
+  assert.deepEqual(await listActions(world), before);
+  await assert.rejects(recordActions(world, [mutation, { entityId: CONTRACT, action: "tell" }]), /CHECK constraint failed/u);
+  assert.deepEqual(await listActions(world), before);
+  for (const field of ["refId", "provider", "model", "effort"] as const) {
+    await assert.rejects(recordAction(world, { ...mutation, [field]: "  " }), { category: "invalid-input" });
+  }
+
+  const api = Attribution.of(world);
+  assert.equal(api.root, world);
+  assert.equal((await api.origin(CONTRACT))?.caller?.kind, "akuma");
+  assert.deepEqual([...((await api.origins([FIRST, CONTRACT])).keys())].sort(), [FIRST, CONTRACT].sort());
+  assert.deepEqual(await api.fleet(ROOT, "contract"), [CONTRACT]);
+  assert.equal((await api.actions({ model: "model", effort: "high", action: "bind", since: LATER, limit: 1 })).length, 1);
+  assert.deepEqual(await api.actions({ model: "model", limit: 0 }), []);
+  const invalid = (error: unknown) => error instanceof KeiyakuError && error.category === "invalid-input";
+  for (const value of [null, 1, " "]) {
+    assert.throws(() => Attribution.of(value as WorldRoot), invalid);
+    assert.throws(() => api.origin(value as string), invalid);
+  }
+  for (const value of [null, "id", ["ok", " "]]) assert.throws(() => api.origins(value as string[]), invalid);
+  assert.throws(() => api.fleet(undefined as unknown as AkumaCaller, "debt"), invalid);
+  assert.throws(() => api.fleet(ROOT, "invalid" as "debt"), invalid);
+  for (const filter of [null, [], { extra: true }, { model: " " }, { action: "unknown" }, { caller: {} }, { limit: -1 }, { limit: 1.5 }])
+    assert.throws(() => api.actions(filter as never), invalid);
+
+  const elsewhere = await scratch(t);
+  const outside = akumaCaller(elsewhere);
+  await recordActions(world, [
+    { entityId: SECOND, action: "fork", caller: child },
+    { entityId: THIRD, action: "spawn", caller: akumaCaller(world, SECOND) },
+    { entityId: "kei/direct", action: "bind", caller: ROOT },
+    { entityId: "kei/nested", action: "bind", caller: akumaCaller(world, THIRD) },
+    { entityId: "debt/direct", action: "debt.add", caller: ROOT },
+    { entityId: "debt/nested", action: "debt.add", caller: akumaCaller(world, SECOND) },
+    { entityId: "debt/foreign", action: "debt.add", caller: outside },
+    { entityId: "debt/unknown-origin", action: "debt.update", caller: ROOT },
+  ]);
+  assert.deepEqual(await fleetEntities(world, ROOT, "akuma"), [FIRST, SECOND, THIRD]);
+  assert.deepEqual(await fleetEntities(world, ROOT, "contract"), ["kei/direct", "kei/example", "kei/nested"]);
+  assert.deepEqual(await fleetEntities(world, ROOT, "debt"), ["debt/direct", "debt/nested"]);
+  assert.deepEqual(await fleetEntities(world, outside, "debt"), []);
+  assert.deepEqual(await fleetEntities(world, child, "debt"), ["debt/nested"]);
+
+  const a = akumaId({ akumaName: "loop", suffix: "00000001" });
+  const b = akumaId({ akumaName: "loop", suffix: "00000002" });
+  await recordActions(world, [
+    { entityId: a, action: "spawn", caller: akumaCaller(world, b) },
+    { entityId: b, action: "fork", caller: akumaCaller(world, a) },
+    { entityId: "kei/cycle", action: "bind", caller: akumaCaller(world, b) },
+  ]);
+  assert.deepEqual(await fleetEntities(world, akumaCaller(world, a), "akuma"), [a, b]);
+  assert.deepEqual(await fleetEntities(world, akumaCaller(world, a), "contract"), ["kei/cycle"]);
 });
 
 const execution = { provider: "pi", model: "fixture-caller", effort: "high" };
@@ -120,7 +151,7 @@ async function checkAdmission(invocation: ReturnType<Keiyaku["verify"]>) {
   return check.admission;
 }
 
-test("Contract verbs attribute only new native journal entries in the selected Repo World", async (t) => {
+test("Contract and Debt verbs attribute only committed writes and tolerate corrupt Attribution", async (t) => {
   const world = await scratch(t);
   const repository = repositoryWithMain();
   const repoWorld = await World.prove(repository.path);
@@ -157,24 +188,21 @@ test("Contract verbs attribute only new native journal entries in the selected R
   assert.equal(await readFile(attributionDbPath(repoWorld), "utf8"), "not SQLite");
   const journal = await withGitDecodeChannel(git, (channel) => observeContractAt(git, channel, unrecorded.contractId));
   assert.equal(journal.entries.at(-1)?.kind, "abandoned");
-});
 
-test("Debt invocation records only committed writes and tolerates corrupt Attribution", async (t) => {
-  const world = await scratch(t);
-  const facet = Keiyaku.for({ cwd: world, home: world, environment });
-  const structured = accepted(await facet.debtAdd({ title: "First issue" }));
-  const documented = accepted(await facet.debtAddDocument({ markdown: "# Second issue\n\nRecord the issue.\n" }));
-  assert.equal((await facet.debtUpdate({ debt: structured.id, state: "done" })).kind, "accepted");
-  assert.deepEqual(await facet.debtUpdate({ debt: structured.id, state: "done" }), { kind: "accepted" });
-  assert.equal((await facet.debtUpdate({ debt: "debt/not-present", state: "done" })).kind, "refused");
+  const debts = Keiyaku.for({ cwd: world, home: world, environment });
+  const structured = accepted(await debts.debtAdd({ title: "First issue" }));
+  const documented = accepted(await debts.debtAddDocument({ markdown: "# Second issue\n\nRecord the issue.\n" }));
+  assert.equal((await debts.debtUpdate({ debt: structured.id, state: "done" })).kind, "accepted");
+  assert.deepEqual(await debts.debtUpdate({ debt: structured.id, state: "done" }), { kind: "accepted" });
+  assert.equal((await debts.debtUpdate({ debt: "debt/not-present", state: "done" })).kind, "refused");
   assert.deepEqual((await listActions(world)).map(({ sequence: _seq, at: _at, ...row }) => row), [
     { entityId: structured.id, action: "debt.add", caller: ROOT, ...execution },
     { entityId: documented.id, action: "debt.add", caller: ROOT, ...execution },
     { entityId: structured.id, action: "debt.update", caller: ROOT, ...execution },
   ]);
   await writeFile(attributionDbPath(world), "not SQLite");
-  assert.equal((await facet.debtUpdate({ debt: documented.id, title: "Third title" })).kind, "accepted");
-  assert.equal((await facet.debtAdd({ title: "Created after corruption" })).kind, "accepted");
+  assert.equal((await debts.debtUpdate({ debt: documented.id, title: "Third title" })).kind, "accepted");
+  assert.equal((await debts.debtAdd({ title: "Created after corruption" })).kind, "accepted");
   assert.equal(await readFile(attributionDbPath(world), "utf8"), "not SQLite");
 });
 
@@ -190,56 +218,7 @@ test("caller codec preserves canonical coordinates containing separators", () =>
   assert.throws(() => decodeAttributionCaller("external:bad!:id"), corrupt);
 });
 
-test("refused batches leave no partial actions and cannot replace an origin", async (t) => {
-  const world = await scratch(t);
-  const spawn = { entityId: FIRST, action: "spawn", caller: ROOT, at: AT } as const;
-  await assert.rejects(recordActions(world, [spawn, { ...spawn, action: "fork" }]), /UNIQUE constraint failed/u);
-  assert.deepEqual(await listActions(world), []);
-  await recordAction(world, spawn);
-  await assert.rejects(
-    recordActions(world, [mutation, { entityId: CONTRACT, action: "tell" }]),
-    /CHECK constraint failed/u,
-  );
-  assert.deepEqual(await listActions(world), [{ ...spawn, sequence: 1 }]);
-  for (const field of ["refId", "provider", "model", "effort"] as const) {
-    await assert.rejects(recordAction(world, { ...mutation, [field]: "  " }), { category: "invalid-input" });
-  }
-});
-
-test("fleet follows only World-local birth caller edges through multiple hops", async (t) => {
-  const world = await scratch(t);
-  const elsewhere = await scratch(t);
-  const outside = akumaCaller(elsewhere);
-  const actions: RecordActionInput[] = [
-    { entityId: FIRST, action: "spawn", caller: ROOT },
-    { entityId: SECOND, action: "fork", caller: akumaCaller(world) },
-    { entityId: THIRD, action: "spawn", caller: akumaCaller(world, SECOND) },
-    { entityId: "kei/direct", action: "bind", caller: ROOT },
-    { entityId: "kei/nested", action: "bind", caller: akumaCaller(world, THIRD) },
-    { entityId: "debt/direct", action: "debt.add", caller: ROOT },
-    { entityId: "debt/nested", action: "debt.add", caller: akumaCaller(world, SECOND) },
-    { entityId: "debt/foreign", action: "debt.add", caller: outside },
-    { entityId: "debt/unknown-origin", action: "debt.update", caller: ROOT },
-  ];
-  await recordActions(world, actions);
-  assert.deepEqual(await fleetEntities(world, ROOT, "akuma"), [FIRST, SECOND, THIRD]);
-  assert.deepEqual(await fleetEntities(world, ROOT, "contract"), ["kei/direct", "kei/nested"]);
-  assert.deepEqual(await fleetEntities(world, ROOT, "debt"), ["debt/direct", "debt/nested"]);
-  assert.deepEqual(await fleetEntities(world, outside, "debt"), []);
-  assert.deepEqual(await fleetEntities(world, akumaCaller(world), "debt"), ["debt/nested"]);
-
-  const a = akumaId({ akumaName: "loop", suffix: "00000001" });
-  const b = akumaId({ akumaName: "loop", suffix: "00000002" });
-  await recordActions(world, [
-    { entityId: a, action: "spawn", caller: akumaCaller(world, b) },
-    { entityId: b, action: "fork", caller: akumaCaller(world, a) },
-    { entityId: CONTRACT, action: "bind", caller: akumaCaller(world, b) },
-  ]);
-  assert.deepEqual(await fleetEntities(world, akumaCaller(world, a), "akuma"), [a, b]);
-  assert.deepEqual(await fleetEntities(world, akumaCaller(world, a), "contract"), [CONTRACT]);
-});
-
-test("attribution reads do not establish missing storage", async (t) => {
+test("missing and corrupt attribution authority stays explicit and is never repaired", async (t) => {
   const world = await scratch(t);
   const path = attributionDbPath(world);
   assert.deepEqual(
@@ -250,12 +229,6 @@ test("attribution reads do not establish missing storage", async (t) => {
   await mkdir(dirname(path));
   assert.deepEqual(await listActions(world), []);
   await assert.rejects(lstat(path), { code: "ENOENT" });
-});
-
-test("corrupt bytes, unsupported versions, and broken schema never read as empty or get repaired", async (t) => {
-  const world = await scratch(t);
-  const path = attributionDbPath(world);
-  await mkdir(dirname(path));
   await writeFile(path, "not SQLite");
   await assert.rejects(readOrigin(world, FIRST), corrupt);
   await assert.rejects(readOrigins(world, [FIRST]), corrupt);
@@ -292,7 +265,7 @@ test("refuses symlink custody without touching its target", { skip: process.plat
   assert.equal(await readFile(target, "utf8"), "foreign");
 });
 
-test("attribution reads retry through an exclusive SQLite lock", async (t) => {
+test("attribution reads retry through an exclusive SQLite lock while WAL observation proceeds", async (t) => {
   const world = await scratch(t);
   await recordAction(world, mutation);
   using held = new DatabaseSync(attributionDbPath(world));
@@ -307,13 +280,7 @@ test("attribution reads retry through an exclusive SQLite lock", async (t) => {
   } finally {
     await unlock;
   }
-});
-
-test("WAL observation proceeds while a contending writer waits for admission", async (t) => {
-  const world = await scratch(t);
-  await recordAction(world, mutation);
-  using held = new DatabaseSync(attributionDbPath(world));
-  held.exec("BEGIN IMMEDIATE");
+  held.exec("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE");
   const pending = recordAction(world, { ...mutation, refId: "after-release" });
   try {
     assert.deepEqual(await listActions(world), [{ ...mutation, sequence: 1 }]);

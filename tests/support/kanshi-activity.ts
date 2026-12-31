@@ -1,10 +1,9 @@
 import type { ActivityRow, OutcomeRow, ToolRow } from "../../src/akuma/projection.js";
 import { projectCurrentWork } from "../../src/akuma/status-projection.js";
 import { parseAkumaId } from "../../src/akuma/identity.js";
-import type { AkumaKanshiRow, KanshiReport } from "../../src/kanshi/index.js";
+import type { AkumaKanshiRow } from "../../src/kanshi/index.js";
 
 export const AKUMA_ACTIVITY_AT = "2026-01-01T10:00:00.000Z";
-const AKUMA_OBSERVED_AT = "2026-01-01T10:00:05.000Z";
 const TURN_SEQUENCE = 1;
 
 export type ActivityToolCall = ToolRow["call"];
@@ -40,10 +39,6 @@ export function answeredOutcome(sequence: number, answer: string, turnSequence =
   };
 }
 
-export function reportedFileChange(path: string) {
-  return { path };
-}
-
 export function activityAkumaRow(id: string, life: "running" | "asleep", rows: readonly ActivityRow[]): AkumaKanshiRow {
   return {
     id: parseAkumaId(id).id,
@@ -51,15 +46,5 @@ export function activityAkumaRow(id: string, life: "running" | "asleep", rows: r
     lifeAt: AKUMA_ACTIVITY_AT,
     lastActivityAt: AKUMA_ACTIVITY_AT,
     work: projectCurrentWork(rows, life === "running" ? 1 : undefined),
-  };
-}
-
-export function akumaWorldReport(rows: readonly AkumaKanshiRow[]): KanshiReport {
-  return {
-    kind: "world",
-    observedAt: AKUMA_OBSERVED_AT,
-    contracts: { kind: "absent" },
-    debts: { kind: "absent" },
-    akumas: rows.length === 0 ? {} : { rows },
   };
 }
