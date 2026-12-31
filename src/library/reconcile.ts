@@ -3,8 +3,8 @@ import { projectContractWorktree } from "../contract-worktree.js";
 import type { ContractId, ContractState } from "../core/facts/types.js";
 import type { WorktreeHooks } from "../git/hooks.js";
 import { observeContractJournals } from "../git/observe.js";
-import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
-import { cleanupTerminalContract, repairContractEffects, type ReconcileResult } from "../git/reconcile.js";
+import { withGitDecodeChannel, withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
+import { cleanupTerminalContract, withContractEffectLock, type ReconcileResult } from "../git/reconcile.js";
 import { worktreePath } from "../git/workspace.js";
 import { stateOperation, type RepositoryScope } from "../protocol/operations.js";
 import { isOperationalFailure, isOperationalStop, executionStop } from "../protocol/progress.js";
@@ -60,33 +60,12 @@ async function reconcileContractWork(
 ): Promise<Readonly<{ worktreePath?: string }> | null> {
   const { accumulator, channel, contractId, scope } = input;
   scope.signal?.throwIfAborted();
-  let state: ContractState | null;
-  try {
-    state = await stateOperation(input);
-  } catch (error) {
-    if (!isOperationalFailure(error)) throw error;
-    accumulator.recordReconciliation(contractId, {
-      lag: [{ kind: "reconcile-failed", diagnostic: diagnostic(error) }],
-    });
-    return {};
-  }
-  if (state === null) return null;
-
   const recordFileLag = (path: string, error: unknown): void => {
     if (!isOperationalFailure(error) || (scope.signal?.aborted && error === scope.signal.reason)) throw error;
     accumulator.recordReconciliation(contractId, {
       lag: [{ kind: "contract-file-failed", path, diagnostic: diagnostic(error) }],
     });
   };
-  try {
-    if (state.terminal === null && !(await readPlaceRegister(scope)).has(contractId)) {
-      await appointManagedWorktrees(scope, [contractId]);
-    }
-  } catch (error) {
-    recordFileLag(placeRegisterPath(scope), error);
-    return {};
-  }
-
   const physical = {
     repository: scope,
     channel,
@@ -98,22 +77,38 @@ async function reconcileContractWork(
       state.attestations.flatMap(({ data }) => attestedVerificationSnapshots(data)),
     onPhysical: (report: ReconcileResult) => accumulator.recordPhysical(contractId, report),
   };
-  const repair = await repairContractEffects(physical);
-  if (repair.state === undefined) return {};
+  const repair = await withContractEffectLock(
+    scope,
+    contractId,
+    async (repairEffects) => {
+      const before = await stateOperation(input);
+      if (before === null) return null;
+      try {
+        if (before.terminal === null && !(await readPlaceRegister(scope)).has(contractId)) {
+          await appointManagedWorktrees(scope, [contractId]);
+        }
+      } catch (error) {
+        recordFileLag(placeRegisterPath(scope), error);
+        return;
+      }
+      const { state, workspace, handoffSafe } = await repairEffects(physical, before);
+      if (state === undefined) return;
+      scope.signal?.throwIfAborted();
+      if (workspace === undefined) return { state, handoffSafe };
+      const path = worktreePath(scope, workspace.get(contractId)!);
+      try {
+        accumulator.recordReconciliation(contractId, await projectContractWorktree(scope, state, workspace));
+      } catch (error) {
+        recordFileLag(path, error);
+      }
+      return { state, handoffSafe, worktreePath: path };
+    },
+    physical.onPhysical,
+  );
+  if (repair === null) return null;
+  if (repair === undefined) return {};
   scope.signal?.throwIfAborted();
-  if (repair.workspace !== undefined) {
-    try {
-      accumulator.recordReconciliation(
-        contractId,
-        await projectContractWorktree(scope, repair.state, repair.workspace),
-      );
-    } catch (error) {
-      recordFileLag(worktreePath(scope, repair.workspace.get(contractId)!), error);
-    }
-  }
-  scope.signal?.throwIfAborted();
-  const witnessed =
-    repair.workspace === undefined ? {} : { worktreePath: worktreePath(scope, repair.workspace.get(contractId)!) };
+  const witnessed = repair.worktreePath === undefined ? {} : { worktreePath: repair.worktreePath };
   await settle({
     repository: scope,
     channel,
@@ -145,24 +140,29 @@ export async function reconcileAffectedContracts(
   channel: GitDecodeChannel,
   hooks: WorktreeHooks,
 ): Promise<string | undefined> {
-  let witnessedPath: string | undefined;
-  const options = { scope, channel, hooks, retryHooks: false, accumulator };
-  for (const contract of [...new Set([contractId, ...accumulator.snapshot().affected])]) {
-    try {
-      scope.signal?.throwIfAborted();
-      accumulator.observe({ kind: "stage", contractId: contract, stage: "reconciliation", state: "started" });
+  // The first terminal cleanup may remove the invocation's own worktree.
+  const primary = scope.effectiveCwd === scope.primaryWorktree ? scope : { ...scope, effectiveCwd: scope.primaryWorktree };
+  const reconcile = async (channel: GitDecodeChannel): Promise<string | undefined> => {
+    let witnessedPath: string | undefined;
+    const options = { scope: primary, channel, hooks, retryHooks: false, accumulator };
+    for (const contract of [...new Set([contractId, ...accumulator.snapshot().affected])]) {
       try {
-        const reconciliation = await reconcileContractWork({ ...options, contractId: contract });
-        if (contract === contractId) witnessedPath = reconciliation?.worktreePath;
-      } finally {
-        accumulator.observe({ kind: "stage", contractId: contract, stage: "reconciliation", state: "finished" });
+        primary.signal?.throwIfAborted();
+        accumulator.observe({ kind: "stage", contractId: contract, stage: "reconciliation", state: "started" });
+        try {
+          const reconciliation = await reconcileContractWork({ ...options, contractId: contract });
+          if (contract === contractId) witnessedPath = reconciliation?.worktreePath;
+        } finally {
+          accumulator.observe({ kind: "stage", contractId: contract, stage: "reconciliation", state: "finished" });
+        }
+      } catch (error) {
+        if (!isOperationalStop(error, primary.signal)) throw error;
+        accumulator.recordStop(executionStop(contract, error, primary.signal));
       }
-    } catch (error) {
-      if (!isOperationalStop(error, scope.signal)) throw error;
-      accumulator.recordStop(executionStop(contract, error, scope.signal));
     }
-  }
-  return witnessedPath;
+    return witnessedPath;
+  };
+  return primary === scope ? await reconcile(channel) : await withGitDecodeChannel(primary, reconcile);
 }
 
 function compactReconcile(contractId: ContractId, records: readonly InvocationEffect[]): RepoContractReconcileReport {

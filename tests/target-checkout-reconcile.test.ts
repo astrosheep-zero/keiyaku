@@ -1,11 +1,43 @@
 import { acceptedDelivery, managedCandidate, repositoryWithMain, TARGET_PLACEMENT_FILES } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { withGitShim } from "./support/git.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { Keis, Repo } from "../src/index.js";
+import { HANDOFF_RECEIPT_REF_NAMESPACE, repositoryAt, worktreeGitDirectory } from "../src/git/repository.js";
+
+test("terminal handoff retirement cannot quit a matching merge in the containing checkout", async () => {
+  const repository = repositoryWithMain({ files: TARGET_PLACEMENT_FILES });
+  const { contract, path } = await managedCandidate(repository, ["reviewed"]);
+  writeFileSync(resolve(repository.path, "delivered.txt"), "target\n");
+  repository.run(["commit", "--quiet", "-am", "target change"]);
+  const handoff = await contract.deliver({ materializeConflict: true, includeDirty: true });
+  assert.ok(handoff.kind === "handoff");
+  const [receipt] = repository.run(["for-each-ref", "--format=%(objectname)", HANDOFF_RECEIPT_REF_NAMESPACE]).trim().split("\n");
+  assert.ok(receipt);
+  const { issuance } = JSON.parse(repository.run(["cat-file", "blob", receipt])) as { issuance: string };
+  assert.ok(issuance);
+  const admin = await worktreeGitDirectory(await repositoryAt(repository.path), path);
+  assert.equal(readFileSync(resolve(admin, "MERGE_MSG"), "utf8").includes(issuance), false);
+
+  // Lose the linked checkout but retain its Git registration and replace its directory.
+  renameSync(path, `${path}-parked`);
+  mkdirSync(path);
+  repository.run(["checkout", "--detach", "--quiet", handoff.handoffBase]);
+  assert.throws(() => repository.run(["merge", "--no-commit", handoff.targetHead]));
+  const mergeMessage = resolve(repository.path, ".git", "MERGE_MSG");
+  const originalMessage = readFileSync(mergeMessage);
+  assert.equal(repository.run(["-C", path, "rev-parse", "MERGE_HEAD"]).trim(), handoff.targetHead);
+
+  const abandoned = await contract.abandon();
+  assert.equal(abandoned.kind, "accepted");
+  assert.match(abandoned.errors?.join(" ") ?? "", /conflict handoff retirement retained: receipt-mismatch/u);
+  assert.equal(repository.run(["rev-parse", "MERGE_HEAD"]).trim(), handoff.targetHead);
+  assert.deepEqual(readFileSync(mergeMessage), originalMessage);
+  assert.equal(repository.run(["for-each-ref", "--format=%(objectname)", HANDOFF_RECEIPT_REF_NAMESPACE]).trim(), receipt);
+});
 
 test("a native untracked collision keeps the whole predecessor until reconciliation follows", async () => {
   const repository = repositoryWithMain({ files: TARGET_PLACEMENT_FILES });

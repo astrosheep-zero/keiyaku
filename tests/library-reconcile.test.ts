@@ -75,6 +75,27 @@ test("create hook receipts retain only completed commands from the current recon
   assert.match(retried.errors?.[0] ?? "", /worktree-hook-failed: .*: create: finish: .*exit.*7/iu);
 });
 
+test("delivery from an appointed worktree reconciles accepted dependents after removing that worktree", async () => {
+  const repository = repositoryWithMain();
+  const contracts = Keis.of(await Repo.at(repository.path));
+  const first = accepted(await contracts.bind({ terms: document(), target: null, gates: [] }));
+  const second = accepted(await contracts.bind({
+    terms: document(), target: null, gates: [], after: [first.contractId],
+  }));
+  assert.ok(first.worktreePath && second.worktreePath);
+  const pending = accepted(await second.kei.deliver());
+  assert.notEqual(pending.placement?.placed, true);
+  assert.equal(existsSync(second.worktreePath), true);
+
+  const fromWorktree = Keis.of(await Repo.at(first.worktreePath)).kei(first.contractId);
+  const delivered = accepted(await fromWorktree.deliver());
+  assert.equal(delivered.placement?.placed, true);
+  assert.equal(delivered.errors, undefined);
+  assert.equal((await second.kei.state())?.terminal?.kind, "claimed");
+  assert.equal(existsSync(first.worktreePath), false);
+  assert.equal(existsSync(second.worktreePath), false);
+});
+
 test("world reconciliation settles each Contract before its own removal, even when another cleanup lags", async () => {
   const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);

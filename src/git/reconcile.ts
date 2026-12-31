@@ -138,20 +138,21 @@ function reconcileAccumulation(
   };
 }
 
-async function withReconcileLock(
+async function withReconcileLock<Value>(
   acquire: () => Promise<HeldSqliteTransactionLock>,
   acc: ReconcileAccumulation,
-  work: () => Promise<void>,
-): Promise<void> {
+  work: () => Promise<Value>,
+): Promise<Value | undefined> {
   let held: HeldSqliteTransactionLock | undefined;
   let exceptional = false;
   try {
     held = await acquire();
-    await work();
+    return await work();
   } catch (error) {
     exceptional = true;
     acc.recordFailure(error);
     exceptional = false;
+    return undefined;
   } finally {
     try {
       held?.close();
@@ -176,6 +177,23 @@ function acquireEffectLock(repository: GitRepository, contract: ContractId): Pro
     mode: "immediate",
     ...(repository.signal === undefined ? {} : { signal: repository.signal }),
   });
+}
+
+type RepairOptions = Omit<ReconcileInput, "repository" | "contractId" | "onPhysical">;
+
+/** Scope the Library's appointment and projection around Git repair, not Settlement. */
+export function withContractEffectLock<Value>(
+  repository: GitRepository,
+  contractId: ContractId,
+  work: (
+    repair: (options: RepairOptions, before: ContractState) => ReturnType<typeof repairContractEffects>,
+  ) => Promise<Value>,
+  onPhysical?: ReconcileInput["onPhysical"],
+): Promise<Value | undefined> {
+  const acc = reconcileAccumulation(repository, onPhysical);
+  return withReconcileLock(() => acquireEffectLock(repository, contractId), acc, () =>
+    work((options, before) => repairContractEffects({ ...options, repository, contractId }, before, acc)),
+  );
 }
 
 function custodyRefs(id: ContractId) {
@@ -305,7 +323,7 @@ async function retireHandoff(
     workspace: path,
     consumeUnconsumed: state.terminal !== null,
   });
-  if (handoff.kind === "retained" && (state.terminal !== null || handoff.consumed)) {
+  if (handoff.kind === "retained" && (state.terminal !== null || handoff.consumed !== false)) {
     acc.recordLag({
       kind: "reconcile-failed",
       diagnostic: `conflict handoff retirement retained: ${handoff.reason}`,
@@ -322,70 +340,55 @@ async function reconcileCreateHooks(path: string, hooks: WorktreeHooks, acc: Rec
   if (lag !== null) acc.recordLag(lag);
 }
 
-export async function repairContractEffects(input: ReconcileInput) {
+async function repairContractEffects(input: ReconcileInput, before: ContractState, acc: ReconcileAccumulation) {
   const { repository, channel, contractId } = input;
-  const acc = reconcileAccumulation(repository, input.onPhysical);
   let state: ContractState | undefined;
   let workspace: PlaceRegister | undefined;
   let handoffSafe = false;
+  const target = before.coordinates.target;
+  if (input.followTarget && before.terminal?.kind === "claimed" && target !== undefined && before.delivery !== null) {
+    await withReconcileLock(
+      () => acquireTargetPlacementFence(repository, targetName(target)),
+      acc,
+      async () => {
+        await recoverTargetPlacement(repository, before, (delta) => {
+          for (const effect of delta.effects) acc.recordEffect(effect);
+          for (const lag of delta.lag) acc.recordLag(lag);
+        });
+      },
+    );
+  }
   await withReconcileLock(
-    () => acquireEffectLock(repository, contractId),
+    () => acquireTargetPlacementFence(repository, contractId),
     acc,
     async () => {
-      const before = (await observeContractAt(repository, channel, contractId)).state;
-      if (before === null) return;
-      const target = before.coordinates.target;
-      if (
-        input.followTarget &&
-        before.terminal?.kind === "claimed" &&
-        target !== undefined &&
-        before.delivery !== null
-      ) {
-        await withReconcileLock(
-          () => acquireTargetPlacementFence(repository, targetName(target)),
-          acc,
-          async () => {
-            await recoverTargetPlacement(repository, before, (delta) => {
-              for (const effect of delta.effects) acc.recordEffect(effect);
-              for (const lag of delta.lag) acc.recordLag(lag);
-            });
-          },
-        );
+      const current = (await observeContractAt(repository, channel, contractId)).state;
+      if (current === null || current.head !== before.head) throw moved(contractId);
+      state = current;
+      const paths = new Set(await registeredWorktreePaths(repository));
+      const register = await readPlaceRegister(repository);
+      const place = register.get(contractId);
+      if (current.terminal === null) await collectScratch(repository, paths, acc);
+      if (place === undefined) {
+        if (current.terminal === null) throw new WorktreeCustodyError(`managed Contract is unappointed: ${contractId}`);
+        return;
       }
-      await withReconcileLock(
-        () => acquireTargetPlacementFence(repository, contractId),
-        acc,
-        async () => {
-          const current = (await observeContractAt(repository, channel, contractId)).state;
-          if (current === null || current.head !== before.head) throw moved(contractId);
-          state = current;
-          const paths = new Set(await registeredWorktreePaths(repository));
-          const register = await readPlaceRegister(repository);
-          const place = register.get(contractId);
-          if (current.terminal === null) await collectScratch(repository, paths, acc);
-          if (place === undefined) {
-            if (current.terminal === null)
-              throw new WorktreeCustodyError(`managed Contract is unappointed: ${contractId}`);
-            return;
-          }
-          const path = worktreePath(repository, place);
-          const terminalWithoutWorkspace = current.terminal !== null && !(paths.has(path) && (await pathExists(path)));
-          if (terminalWithoutWorkspace && current.delivery === null && !paths.has(path)) return;
-          if (!(await repairPins(input, current, acc, terminalWithoutWorkspace))) return;
-          if (current.terminal !== null) {
-            if (!terminalWithoutWorkspace) handoffSafe = await retireHandoff(input, current, place, path, acc);
-            return;
-          }
-          const desired = current.delivery?.data.tenderSnapshot ?? current.coordinates.start;
-          const created = await ensureWorktree(repository, paths, path, desired, acc);
-          workspace = register;
-          await retireHandoff(input, current, place, path, acc);
-          if (created || input.retryHooks) await reconcileCreateHooks(path, input.hooks, acc);
-        },
-      );
+      const path = worktreePath(repository, place);
+      const terminalWithoutWorkspace = current.terminal !== null && !(paths.has(path) && (await pathExists(path)));
+      if (terminalWithoutWorkspace && current.delivery === null && !paths.has(path)) return;
+      if (!(await repairPins(input, current, acc, terminalWithoutWorkspace))) return;
+      if (current.terminal !== null) {
+        if (!terminalWithoutWorkspace) handoffSafe = await retireHandoff(input, current, place, path, acc);
+        return;
+      }
+      const desired = current.delivery?.data.tenderSnapshot ?? current.coordinates.start;
+      const created = await ensureWorktree(repository, paths, path, desired, acc);
+      workspace = register;
+      await retireHandoff(input, current, place, path, acc);
+      if (created || input.retryHooks) await reconcileCreateHooks(path, input.hooks, acc);
     },
   );
-  return { state, workspace, handoffSafe, report: acc.report };
+  return { state, workspace, handoffSafe };
 }
 
 export async function cleanupTerminalContract(

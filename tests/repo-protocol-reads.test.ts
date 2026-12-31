@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import test from "node:test";
 import { appointManagedWorktrees, readPlaceRegister } from "../src/workspace-place.js";
-import { appointedWorktreePath, withGitShim, type TestGitRepository } from "./support/git.js";
+import { appointedWorktreePath, waitForFile, withGitShim, type TestGitRepository } from "./support/git.js";
+import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
 import { repositoryWithMain } from "./support/library-verbs.js";
 import {
   GIT_FORMAT_PATH,
@@ -21,7 +22,7 @@ import { contractCatalogueSchema, readContractCount, readContractMembership } fr
 import { Keis, KeiyakuError, Repo, Kanshi } from "../src/index.js";
 import { decodeContractDocument } from "../src/document/decode.js";
 import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
-import { contractJournalPath, contractJournalPaths } from "../src/git/identity.js";
+import { contractJournalPath, contractJournalPaths, contractLocator } from "../src/git/identity.js";
 import { prepareVerificationDeclaration } from "../src/verification/declaration.js";
 import { bindOperation } from "../src/protocol/bind.js";
 import { InvocationAccumulator } from "../src/library/invocation.js";
@@ -279,6 +280,42 @@ test("world reconcile preserves earlier Contract effects when later authority is
     });
   });
   assert.equal((await readPlaceRegister(git)).size, 1);
+});
+
+test("guidance projection still holds the Contract's repair lock", async () => {
+  const repository = repositoryWithMain();
+  const id = await bind(repository, "Project guidance under effect custody");
+  const git = await repositoryAt(repository.path);
+  const locator = contractLocator(id);
+  const path = join(git.commonDirectory, "keiyaku", "locks", "reconcile", locator.slice(0, 2), `${locator.slice(2)}.sqlite`);
+  const projecting = join(git.commonDirectory, "guidance-projecting");
+  const release = join(git.commonDirectory, "guidance-release");
+  const shim = [
+    'case " $* " in',
+    '  *" ls-files -z -- "*".keiyaku/KEIYAKU.md "*)',
+    '    : > "$PROJECTING"',
+    '    i=0; while [ ! -e "$RELEASE" ] && [ "$i" -lt 500 ]; do i=$((i+1)); sleep 0.02; done',
+    '    [ -e "$RELEASE" ] || exit 1 ;;',
+    'esac',
+    'exec "$KEIYAKU_REAL_GIT" "$@"',
+  ].join("\n");
+  await withGitShim(shim, { PROJECTING: projecting, RELEASE: release }, async (gitPath) => {
+    const contracts = Keis.of(await Repo.at(repository.path, { gitPath }));
+    const repair = contracts.reconcile({ contract: id });
+    try {
+      await Promise.race([waitForFile(projecting, 5_000), repair.then(() => assert.fail("projection did not pause"))]);
+      await assert.rejects(
+        async () => (await acquireSqliteTransactionLock({ path, mode: "immediate", timeoutMs: 0 })).close(),
+        { reason: "timeout" },
+      );
+    } finally {
+      writeFileSync(release, "");
+      const report = await repair;
+      assert.equal(report.kind, "contract");
+      assert.equal(report.errors, undefined);
+    }
+  });
+  assert.match(readFileSync(join(await appointedWorktreePath(git, id), ".keiyaku", "KEIYAKU.md"), "utf8"), new RegExp(id));
 });
 
 test("repo reconcile leaves a refused foreign worktree untouched until recovery realizes it", async () => {

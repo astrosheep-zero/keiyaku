@@ -57,13 +57,17 @@ export async function installConflictHandoffBase(
   await executeGit(repository, ["-C", workspace, "read-tree", snapshot]);
 }
 
+function workspaceAdminArgs(workspace: string, admin: string): readonly string[] {
+  return ["-C", workspace, "--git-dir", admin, "--work-tree", workspace];
+}
+
 async function workspaceRevision(
   repository: GitRepository,
-  workspace: string,
+  workspaceArgs: readonly string[],
   revision: string,
 ): Promise<SnapshotId | null> {
   try {
-    const value = (await executeGit(repository, ["-C", workspace, "rev-parse", "--verify", "--quiet", revision]))
+    const value = (await executeGit(repository, [...workspaceArgs, "rev-parse", "--verify", "--quiet", revision]))
       .toString("utf8")
       .trim();
     return value.length === 0 ? null : mintSnapshotId(value);
@@ -73,15 +77,15 @@ async function workspaceRevision(
   }
 }
 
-/** Prove the appointed linked index, not a containing checkout. */
-async function linkedWorkspaceIndex(repository: GitRepository, workspace: string): Promise<string> {
+/** Prove the appointed linked admin directory, not a containing checkout. */
+async function linkedWorkspaceAdmin(repository: GitRepository, workspace: string): Promise<string | null> {
   const admin = await worktreeGitDirectory(repository, workspace);
-  if (dirname(admin) !== join(repository.commonDirectory, "worktrees") || (await realpath(workspace)) !== workspace)
-    throw new Error(`Cannot prove linked Git worktree at ${workspace}`);
+  if (
+    dirname(admin) !== join(repository.commonDirectory, "worktrees") ||
+    (await realpath(workspace)) !== resolve(workspace)
+  ) return null;
   const reverse = (await readFile(join(admin, "gitdir"), "utf8")).trim();
-  if ((await realpath(resolve(admin, reverse))) !== join(workspace, ".git"))
-    throw new Error(`Cannot prove linked Git worktree at ${workspace}`);
-  return join(admin, "index");
+  return (await realpath(resolve(admin, reverse))) === join(workspace, ".git") ? admin : null;
 }
 
 async function requireWorkspaceIndex(index: string): Promise<void> {
@@ -105,7 +109,9 @@ async function workspaceOperationState(
       }
     }),
   );
-  const unmerged = (await executeGit(repository, ["-C", workspace, "ls-files", "--unmerged", "-z"])).length > 0;
+  const unmerged = (
+    await executeGit(repository, [...workspaceAdminArgs(workspace, gitDirectory), "ls-files", "--unmerged", "-z"])
+  ).length > 0;
   return { other: other.some(Boolean), unmerged };
 }
 
@@ -234,7 +240,9 @@ export async function observeWorkspace(
 ): Promise<ContractWorkspaceObservation> {
   let index: string;
   try {
-    index = await linkedWorkspaceIndex(repository, workspace);
+    const admin = await linkedWorkspaceAdmin(repository, workspace);
+    if (admin === null) throw new Error(`Cannot prove linked Git worktree at ${workspace}`);
+    index = join(admin, "index");
     await requireWorkspaceIndex(index);
   } catch (error) {
     if (error instanceof GitPlumbingError) return { kind: "unavailable" };
@@ -360,7 +368,7 @@ export type ConflictHandoff = Readonly<{ base: SnapshotId; mergeHead: SnapshotId
 
 type HandoffRetirement =
   | Readonly<{ kind: "absent" | "active" | "orphan-retired" | "retired" }>
-  | Readonly<{ kind: "retained"; reason: "receipt-mismatch" | "operation-in-progress"; consumed: boolean }>;
+  | Readonly<{ kind: "retained"; reason: "receipt-mismatch" | "operation-in-progress"; consumed?: boolean }>;
 
 function receiptFor(value: unknown): HandoffReceipt {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -409,18 +417,6 @@ function receiptMatches(receipt: HandoffReceipt, coordinate: HandoffReceiptCoord
     receipt.place === coordinate.place &&
     receipt.workspace === resolve(coordinate.workspace)
   );
-}
-
-async function storedHandoffReceipt(
-  repository: GitRepository,
-  contractId: ContractId,
-  place: string,
-): Promise<StoredHandoffReceipt | null> {
-  const ref = handoffRefFor(contractId, place);
-  const oid = await readRef(repository, ref);
-  if (oid === null) return null;
-  const receipt = receiptFor(JSON.parse((await readBlob(repository, oid)).toString("utf8")));
-  return { receipt, ref, oid };
 }
 
 async function removeHandoffReceipt(repository: GitRepository, stored: StoredHandoffReceipt): Promise<void> {
@@ -480,7 +476,8 @@ export async function readConflictHandoffs(
 
 type ObservedHandoff =
   | Readonly<{ kind: "absent" }>
-  | Readonly<{ kind: "active" | "orphan"; stored: StoredHandoffReceipt }>
+  | Readonly<{ kind: "active"; stored: StoredHandoffReceipt; gitDirectory: string }>
+  | Readonly<{ kind: "orphan"; stored: StoredHandoffReceipt }>
   | Extract<HandoffRetirement, { kind: "retained" }>;
 
 /** Classify receipt ownership without retiring the merge or its receipt. */
@@ -489,18 +486,27 @@ export async function observeConflictHandoff(
   input: HandoffReceiptCoordinate,
   captured?: Pick<HandoffReceipt, "head" | "mergeHead">,
 ): Promise<ObservedHandoff> {
-  const stored = await storedHandoffReceipt(repository, input.contractId, input.place);
-  if (stored === null) return { kind: "absent" };
-  const { receipt } = stored;
+  const ref = handoffRefFor(input.contractId, input.place);
+  const oid = await readRef(repository, ref);
+  if (oid === null) return { kind: "absent" };
+  const gitDirectory = await linkedWorkspaceAdmin(repository, input.workspace).catch((error: unknown) => {
+    repository.signal?.throwIfAborted();
+    if (error instanceof GitPlumbingError || (error instanceof Error && "syscall" in error)) return null;
+    throw error;
+  });
+  // A matching ref name alone does not authorize reading the receipt or inspecting Git operation state.
+  if (gitDirectory === null) return { kind: "retained", reason: "receipt-mismatch" };
+  const receipt = receiptFor(JSON.parse((await readBlob(repository, oid)).toString("utf8")));
   if (!receiptMatches(receipt, input)) {
     return { kind: "retained", reason: "receipt-mismatch", consumed: receipt.consumed };
   }
-  const gitDirectory = await worktreeGitDirectory(repository, input.workspace);
+  const stored = { receipt, ref, oid };
   const operation = await workspaceOperationState(repository, input.workspace, gitDirectory);
   if (operation.other) return { kind: "retained", reason: "operation-in-progress", consumed: receipt.consumed };
+  const args = workspaceAdminArgs(input.workspace, gitDirectory);
   const [head, mergeHead] = await Promise.all([
-    workspaceRevision(repository, input.workspace, "HEAD"),
-    workspaceRevision(repository, input.workspace, "MERGE_HEAD"),
+    workspaceRevision(repository, args, "HEAD"),
+    workspaceRevision(repository, args, "MERGE_HEAD"),
   ]);
   if (mergeHead === null) {
     // A consumed receipt proves its own admission, and an absent merge operation means the matching
@@ -518,7 +524,7 @@ export async function observeConflictHandoff(
     (captured !== undefined && (captured.head !== head || captured.mergeHead !== mergeHead))
   )
     return { kind: "retained", reason: "receipt-mismatch", consumed: receipt.consumed };
-  return { kind: "active", stored };
+  return { kind: "active", stored, gitDirectory };
 }
 
 export async function retireConflictHandoff(
@@ -532,7 +538,7 @@ export async function retireConflictHandoff(
     return { kind: "orphan-retired" };
   }
   if (!observed.stored.receipt.consumed && !input.consumeUnconsumed) return { kind: "active" };
-  await executeGit(repository, ["-C", input.workspace, "merge", "--quit"]);
+  await executeGit(repository, [...workspaceAdminArgs(input.workspace, observed.gitDirectory), "merge", "--quit"]);
   await removeHandoffReceipt(repository, observed.stored);
   return { kind: "retired" };
 }
