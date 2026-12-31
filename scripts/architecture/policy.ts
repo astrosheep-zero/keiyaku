@@ -245,7 +245,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
         any("world.ts", ["World"]),
         runtime("library/keiyaku-identity.ts", ["akumaCallerFromEnvironment"]),
         any("library/model-tools.ts"),
-        runtime("mcp/description.ts", ["serverDescription"]),
+        runtime("mcp/description.ts", ["serverDescription", "serverInstructions"]),
         runtime("cli/version.ts", ["installedPackageVersion"]),
         any("mcp/call.ts", ["callModelTool"]),
       ],

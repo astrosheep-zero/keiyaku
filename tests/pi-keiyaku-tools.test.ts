@@ -137,8 +137,19 @@ test("shipped Pi exposes the shared catalogue through real codemode and keeps ad
     const tools = host.session.getAllTools().filter((tool) => tool.namespace?.name === "keiyaku");
     assert.deepEqual(tools.map(({ name }) => name), describeModelTools().map(({ name }) => `keiyaku_${name}`));
     assert.ok(tools.every(({ exposure }) => exposure === "deferred"));
+    const namespace = tools[0]?.namespace;
+    assert.ok(namespace?.instructions);
+    assert.match(namespace.description ?? "", /^Keiyaku /u);
+    assert.notEqual(namespace.instructions, namespace.description);
 
-    await host.run(`text(await tools.keiyaku_spawn({ akumaName: "acp-worker", prompt: "first", bare: true }));`);
+    await host.run(`
+      const ns = typeof api === "function" ? await api("keiyaku") : await describeNamespace("keiyaku");
+      text(ns.instructions);
+      text(await tools.keiyaku_spawn({ akumaName: "acp-worker", prompt: "first", bare: true }));
+    `);
+    assert.ok(host.results.get("codemode")?.content.some((part) =>
+      part.type === "text" && part.text.includes("MCP wait is synchronous/blocking"),
+    ));
     const spawn = host.results.get("keiyaku_spawn");
     assert.ok(spawn && !spawn.isError, JSON.stringify(spawn));
     const id = modelOutputSchemas.spawn.parse(spawn.structuredContent).akumaId;

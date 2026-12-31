@@ -64,25 +64,8 @@ Use `--gates ""` for an explicit empty selection. Read `bind --help` and
 
 ## Akuma dispatch
 
-The `keiyaku akuma` command surface dispatches a bounded brief to a worker.
-Every dispatch uses `-C` (or `--cwd`) for the v4 repository and carries an
-explicit bounded brief:
-
-```bash
-keiyaku -C <contract-worktree> call worker \
-  --detach --alias @<alias> - <<'EOF'
-<bounded implementation brief, exact files, tests, and forbidden scope>
-EOF
-```
-
-Add `--contract <kei/...>` when Dispatch evidence should associate the Akuma
-with one Contract. `call` waits up to five minutes by default; use `--detach`
-only when the coordinator intends to observe it separately with `wait`.
-
-Contract association and the brief are independent inputs. When a reviewer
-should record its own verdict, say in the brief to record `--satisfied` on
-pass or `--unsatisfied` on failure. When a deliverer should tender its completed
-candidate, say so in the brief.
+Use the bundled `keiyaku-akuma` skill for dispatch and observation, and
+`keiyaku-workflow` for Contract commissioning and delivery.
 
 ### Authority-grounded briefs
 
@@ -105,84 +88,9 @@ starts only after the settled decision is written into its owning root document.
 The coordinator must enforce this boundary in the brief and
 when reviewing the returned diff.
 
-Available roles:
-
-- `worker`: implementation or focused repository investigation.
-- `review-akuma` or `expert-review-akuma`: independent candidate review with
-  concrete findings and file references; review does not silently become an
-  implementation lane.
-- `fast`: broad repository scans and focused second reads.
-
-When a Contract's declared gates include `reviewed`:
-
-1. Review the exact Contract worktree and obtain a completed report or review
-   receipt. When that review records the verdict itself, it uses
-   `review --satisfied` or `review --unsatisfied` and states both verdicts.
-2. If the review reports blocking findings, fix the worktree and review the
-   changed patch again. Use `review --unsatisfied --summary <text>` only when
-   retaining that negative judgment in Contract history is useful.
-3. When a review finds no blocking findings and returns no review receipt,
-   run `review --satisfied --summary <text>`. When that mutation was assigned
-   to the reviewer, inspect its receipt instead. If the same patch is already delivered and all other gates pass,
-   the receipt shows placement and the Contract becomes `claimed`. If no
-   candidate is delivered yet, the receipt keeps the review and shows the
-   placement stop; delivering those same bytes can then complete placement.
-4. Read exact Contract `status`: `✓` is current satisfied testimony, `!` is
-   current unsatisfied testimony, `?` is stale testimony after the document or
-   patch changed, and `○` is missing testimony. For `?` or `○`, review the
-   current patch and record its result.
-
-A reviewer answer without a review receipt remains review input. The actor
-assigned the `review` mutation in the workflow records the gate-visible
-journal entry.
-
-Akuma supports nested calls for an independent, bounded subtask. The child
-scope remains explicit and its result returns to the coordinator.
-
 Inspect `git status` before and after each lane. Workers must not revert
 unrelated user changes; the coordinator reviews the combined diff and owns the
 accepted commit.
-
-## Observation and steering
-
-The default Akuma observation window is one foreground wait of five minutes:
-
-```bash
-keiyaku -C /Users/astrosheep/Developer/keiyaku-v4 wait <projection> --duration 5m
-```
-
-Treat that command as a blocking foreground operation, not a polling tick. If
-the shell harness returns a session handle before `keiyaku wait` itself returns,
-continue waiting on that same handle with one blocking `write_stdin` call for
-the remaining foreground window. Its `yield_time_ms` must be at least
-`300000` ms when five minutes remain (use the shorter remaining duration only
-when the requested window is already shorter). Keep waiting on that handle
-until `keiyaku wait` exits or the requested timeout is reached; do not start a
-second wait in parallel or replace it with a shell timeout.
-
-Never implement observation as short polling: do not loop over `kanshi`,
-repeatedly restart `wait`, or inspect the projection at arbitrary
-three-minute intervals. The `5m` value is the default observation window and
-causes `keiyaku wait` to return one activity snapshot; it is not an
-implementation deadline, completion signal, or permission to stop a still-live
-projection.
-
-Five minutes is an observation timeout, not a hard implementation deadline.
-When it expires, the Akuma may still be running; the returned activity snapshot
-is the observation result. A timeout is never evidence that the work is complete,
-blocked, stale, or ready to kill. Only after that one wait has returned may the
-coordinator read `kanshi`, inspect history, or steer with `tell`, and
-only when the snapshot exposes a real blocker, scope drift, or useful correction.
-An interrupted or idle projection is likewise not a completion receipt. Leave a
-still-live projection running and begin another full observation window later;
-do not replace it merely because the timeout elapsed.
-
-Only stop or replace a projection when there is actual evidence of one of these
-conditions: it returned a completed result; it reports a concrete blocker that
-cannot be resolved within scope; it has demonstrably drifted outside its brief;
-or the user explicitly asks to stop it. Otherwise leave it running and continue
-with another observation window. Do not inspect at an arbitrary three-minute
-mark or infer a stop decision from elapsed time alone.
 
 ## When to involve Faye
 

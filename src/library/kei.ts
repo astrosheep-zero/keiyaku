@@ -103,7 +103,7 @@ import { releaseDebtHolder, releaseDebtHolderWithFence, debtHolderObservationSel
 import { continueDeliveredDependents } from "./continuation.js";
 import { InvocationAccumulator } from "./invocation.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
-import { observeRegion } from "./region.js";
+import { broadRegionWarning, observeRegion } from "./region.js";
 import { compactReason, compactRetry } from "../protocol/result-reasons.js";
 import { readContractObservationAt, type ContractObservation } from "../protocol/read/status.js";
 
@@ -272,6 +272,8 @@ export class Kei {
       }
       if (admission.kind !== "accepted") return { contractId: this.id, ...compactRetry(admission) };
       const changes = [...(changedSections ?? []), ...changedAmendTerms(admission.value.source, admission.value.terms)];
+      const regionWarning = amendedRegion === undefined ? undefined : broadRegionWarning(amendedRegion);
+      if (regionWarning !== undefined) accumulator.recordWarning(this.id, regionWarning);
       const { overlapError, ...region } =
         amendedRegion === undefined ? {} : await observeRegion(scope, channel, this.id, amendedRegion);
       if (overlapError !== undefined) accumulator.recordWarning(this.id, `Region overlap unavailable: ${overlapError}`);

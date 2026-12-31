@@ -137,7 +137,7 @@ async function observedHooks(
     signal?: AbortSignal;
     environment: NodeJS.ProcessEnv;
   }>,
-): ReturnType<typeof runHookCommands> {
+) {
   const { execution, cwd, commands, phase, signal, environment } = input;
   for (const command of commands) {
     const coordinate = { phase, cwd, name: command.name };
@@ -155,7 +155,7 @@ async function observedHooks(
     });
     if (result.kind !== "ok") return result;
   }
-  return { kind: "ok" };
+  return { kind: "ok" as const };
 }
 
 function nonterminalOutcome(

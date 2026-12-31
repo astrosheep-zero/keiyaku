@@ -3,7 +3,47 @@ import test from "node:test";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Debts, Keis, Repo, Settings, World } from "../src/index.js";
+import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
+
+test("create hook receipts retain only completed commands from the current reconciliation", async () => {
+  const repository = repositoryWithMain();
+  const repo = await Repo.at(repository.path);
+  const terms = document().replace("src/**", "src/index.ts");
+  const plain = accepted(await Keis.of(repo).bind({ terms }));
+  assert.equal("createHooks" in plain, false);
+  const modelBind = (value: typeof plain) =>
+    modelOutputSchemas.bind.parse(modelToolOutput("bind", { kind: "returned", value }, "accepted").structuredContent);
+  assert.equal("createHooks" in modelBind(plain), false);
+
+  const blocker = join(repository.path, ".git", "block-hook");
+  const create = [
+    { name: "prepare", argv: [process.execPath, "-e", ""], timeoutMs: 10_000 },
+    {
+      name: "finish",
+      argv: [process.execPath, "-e", "if (require('node:fs').existsSync(process.argv[1])) process.exit(7)", blocker],
+      timeoutMs: 10_000,
+    },
+  ];
+  writeFileSync(join(repository.path, ".keiyaku", "settings.json"), JSON.stringify({ worktree: { create } }));
+  const settings = await Settings.load({ cwd: repository.path, home: join(repository.path, ".git", "isolated-home") });
+  const contracts = Keis.of(repo, { settings });
+  const bound = accepted(await contracts.bind({ terms }));
+  const { contractId, worktreePath } = bound;
+  assert.ok(worktreePath);
+  assert.deepEqual(bound.createHooks, ["prepare", "finish"]);
+  assert.deepEqual(modelBind(bound).createHooks, bound.createHooks);
+
+  writeFileSync(blocker, "blocked");
+  assert.deepEqual(await contracts.reconcile({ contract: contractId }), { kind: "contract", contractId });
+  assert.deepEqual(await contracts.reconcile({}), { kind: "world" });
+
+  const retried = await contracts.reconcile({ contract: contractId, retryHooks: true });
+  assert.equal(retried.kind, "contract");
+  assert.deepEqual(retried.effects, [{ kind: "worktree-hooks", phase: "create", path: worktreePath, hooks: ["prepare"] }]);
+  assert.match(retried.errors?.[0] ?? "", /worktree-hook-failed: .*: create: finish: .*exit.*7/iu);
+});
+
 test("world reconciliation settles each Contract before its own removal, even when another cleanup lags", async () => {
   const repository = repositoryWithMain();
   const repo = await Repo.at(repository.path);

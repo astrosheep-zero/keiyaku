@@ -141,7 +141,10 @@ function previewTargetLines(target: PreviewTarget, ids: GitAbbreviations): strin
 function reachedLines(head: HeadInput & { value: ContractEvidence }, showAdmission: boolean): string[] {
   const { value, operation, input, ids } = head;
   const lines: string[] = [];
-  if (operation === "bind" && "worktreePath" in value) fact(lines, "worktree", value.worktreePath);
+  if ("kei" in value) {
+    fact(lines, "worktree", value.worktreePath);
+    fact(lines, "create hooks", value.createHooks?.join(", "));
+  }
   if ("admitted" in value) {
     const dependentClaims = new Set(
       value.effects?.flatMap((effect) =>

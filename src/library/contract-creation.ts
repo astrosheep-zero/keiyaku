@@ -23,7 +23,7 @@ import { invokeContract, type Kei, type createKeiHandle } from "./kei.js";
 import { validated } from "./outcome.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
 import { compactReason, compactRetry } from "../protocol/result-reasons.js";
-import { observeRegion } from "./region.js";
+import { broadRegionWarning, observeRegion } from "./region.js";
 
 /** The one place a caller's omitted target becomes product behavior. */
 function bindTargetSelection(target: string | null | undefined): BindTargetSelection {
@@ -136,7 +136,16 @@ async function bindAnswer(
     },
   } = bind;
   if (leading.targetWarning !== undefined) accumulator.recordWarning(id, leading.targetWarning);
+  const regionWarning = broadRegionWarning(region);
+  if (regionWarning !== undefined) accumulator.recordWarning(id, regionWarning);
   const worktreePath = await reconcileAffectedContracts(accumulator, id, scope, channel, hooks);
+  const createHooks = accumulator
+    .snapshot()
+    .effects.flatMap((record) =>
+      record.contract === id && record.kind === "movement" && record.effect.kind === "worktree-hooks"
+        ? record.effect.hooks
+        : [],
+    );
   const { overlapError, ...overlaps } = await observeRegion(scope, channel, id, region);
   if (overlapError !== undefined) accumulator.recordWarning(id, `Region overlap unavailable: ${overlapError}`);
   return Object.defineProperty(
@@ -145,6 +154,7 @@ async function bindAnswer(
       contractId: id,
       ...(target === undefined ? {} : { target: targetName(target) }),
       ...(worktreePath === undefined ? {} : { worktreePath }),
+      ...(createHooks.length === 0 ? {} : { createHooks }),
       ...overlaps,
       kei: handle(id),
     },

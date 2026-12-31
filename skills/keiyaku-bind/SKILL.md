@@ -126,9 +126,10 @@ details serve Intent and are amended if code reality exposes a better path.>
   subsections that carry real decisions (interfaces and seams, data and
   persistence, approach and flow, pseudocode) and omits the rest. Headings
   answer the change; they are not a form to fill.
-- **Narrowest `Region`:** list only the repository-relative paths or globs this
-  approach actually writes, not files it merely reads and not broad parent
-  directories. One pattern per line; a trailing `/` means `/**`.
+- **Narrowest `Region`:** list specific repository-relative write paths (including
+  new test filenames) or narrow module directories. Leave out files you only
+  read and avoid top-level globs such as `src/**` or `tests/**` that can trigger
+  noisy overlap warnings. One pattern per line; a trailing `/` means `/**`.
 - **Gates and `verified`:** omitting gates uses `gates.default` if configured,
   otherwise `reviewed`. Explicit `verify` runs valid `## Verification`
   declarations regardless of gate selection. With `verified`, it records evidence

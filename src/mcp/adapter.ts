@@ -13,7 +13,7 @@ import {
 import type { VerbName } from "../library/keiyaku-verbs.js";
 import { describeModelTools } from "../library/model-tools.js";
 import { callModelTool } from "./call.js";
-import { serverDescription } from "./description.js";
+import { serverDescription, serverInstructions } from "./description.js";
 
 type McpAdapterInput = Readonly<{
   cwd: string;
@@ -50,10 +50,9 @@ async function antigravityDirectory(server: Server, cwd: unknown, signal: AbortS
 }
 
 function createMcpServer(version: string): Server {
-  const description = serverDescription(version);
   return new Server(
-    { name: "keiyaku", version, description },
-    { capabilities: { tools: {} }, instructions: description },
+    { name: "keiyaku", version, description: serverDescription(version) },
+    { capabilities: { tools: {} }, instructions: serverInstructions() },
   );
 }
 

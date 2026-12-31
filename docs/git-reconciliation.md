@@ -28,9 +28,11 @@ Required repair failures and nonblocking residue remain distinguishable; a
 retryable stop preserves any movement already confirmed. Completed
 Debt settlement remains visible even if releasing its association later fails.
 Ephemeral recovery snapshots retain their identities at the invocation that
-produced them. Unchanged observations and successful internal hook inventories
-are not receipt content; a complete world pass omits Contracts with no effect or
-issue. Unchanged topology can authorize local work but is not an effect.
+produced them. Receipts identify create hooks that completed in this invocation,
+even if a later hook failed. Unchanged observations, unexecuted configuration,
+and successful destroy hook inventories stay silent. A complete world pass omits
+Contracts with no effect or issue. Unchanged topology can authorize local work
+but is not an effect.
 Authority corruption remains an exception. A lag is safe to retry: every
 replay begins from durable facts and fresh topology, never a process-local
 receipt, progress marker, frozen hook list, detached runner, or recovery queue.

@@ -31,6 +31,9 @@ without migrating historical journals.
 active Contracts, but grants no filesystem authority, predicts no eventual
 diff, and never rejects concurrent work. A real dependency or an irreconcilable
 interaction is instead an `after` relation owned by [lifecycle.md](lifecycle.md).
+New or amended Region declarations that broadly cover the repository or a
+whole top-level directory draw an advisory about likely noisy overlaps. The
+advisory does not affect admission or overlap judgment.
 A Region section is mandatory and accepts path patterns written as fenced
 lines, list items, or bare lines; the forms union, blank lines never count, and
 a genuinely foreign block kind is refused as a structural failure. Exact

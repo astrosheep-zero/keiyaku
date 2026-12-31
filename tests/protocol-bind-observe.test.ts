@@ -114,6 +114,25 @@ async function boundObservedContract(repository: TestGitRepository) {
   return { bound, id, git };
 }
 
+test("bind and Region amendments warn on broad declarations without blocking admission", async () => {
+  const contracts = Keis.of(await cachedRepoAt(repositoryWithHead().path));
+  const narrow = "src/akuma/providers/antigravity/**\ntests/example.test.ts";
+  const broad = ["**", "*", "src/**", "./src/", "tests/", "*/**"].join("\n");
+  const terms = contractBody().replace("src/**", narrow);
+  const exact = accepted(await contracts.bind({ terms }));
+  assert.equal(exact.warnings, undefined);
+
+  const amended = accepted(await exact.kei.amend({ edits: [{ old: narrow, new: broad }] }));
+  const bound = accepted(await contracts.bind({ terms: terms.replace(narrow, broad) }));
+  assert.equal(bound.warnings?.length, 1);
+  assert.ok(bound.warnings?.[0]?.includes("**, *, src/**, tests/**, */**"));
+  assert.match(bound.warnings?.[0] ?? "", /Broad Region.*overlap.*sibling Contracts/u);
+  assert.deepEqual(amended.warnings, bound.warnings);
+
+  const otherEdit = accepted(await exact.kei.amend({ edits: [{ old: "# Targeted observation", new: "# New title" }] }));
+  assert.equal(otherEdit.warnings, undefined);
+});
+
 test("ordinary protocol bind preserves both admission and SQLite retirement failures", async () => {
   const git = await repositoryAt(repositoryWithHead().path);
   const lock = privateStatePublicationSeatPath(git);

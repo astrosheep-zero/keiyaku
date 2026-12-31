@@ -69,7 +69,12 @@ test("MCP publishes the facet without observing a World and preserves shared res
   const excluded = ["nuke", "settings", "debt.doctor", "debt.addDocument"];
   assert.deepEqual(tools.map(({ name }) => name), Object.keys(Keiyaku.verbs)
     .filter((name) => !excluded.includes(name)).map((name) => name.replaceAll(".", "_")));
-  assert.equal(client.getInstructions(), client.getServerVersion()?.description);
+  const description = client.getServerVersion()?.description;
+  const instructions = client.getInstructions();
+  assert.match(description ?? "", /^Keiyaku test\..*surveillance.*$/u);
+  assert.notEqual(instructions, description);
+  assert.match(instructions ?? "", /cwd.*working directory.*repo.*Git repo/u);
+  assert.match(instructions ?? "", /MCP wait is synchronous\/blocking.*"0ms".*keiyaku wait --duration/u);
   await assert.rejects(client.callTool({ name: "no-such-tool", arguments: {} }),
     (error: unknown) => error instanceof McpError && error.code === ErrorCode.InvalidParams);
   assert.equal(existsSync(join(cwd, ".keiyaku")), false);

@@ -69,11 +69,12 @@ redrawable live frame asserts current liveness.
 ## Receipts And Refusals
 
 Contract-family receipts compose only present confirmed facts in a stable order:
-workspace and target, semantic term changes, chapter, candidate and integration
-identities, verification checks, placement, dependent stops, region overlaps,
-warnings/errors, and recovery coordinates. Leading admission and trailing
-placement stay independent: a failed invocation still preserves admitted facts,
-landed movement, retained scratch, recovery snapshots, and underlying causes.
+workspace, completed create hooks, and target; semantic term changes, chapter,
+candidate and integration identities, verification checks, placement, dependent
+stops, region overlaps, warnings/errors, and recovery coordinates. Leading
+admission and trailing placement stay independent: a failed invocation still
+preserves admitted facts, landed movement, retained scratch, recovery snapshots,
+and underlying causes.
 
 - **Placement and continuation.** Successful placement names destination and
   before/after movement before its conclusion, with a nonempty diffstat when

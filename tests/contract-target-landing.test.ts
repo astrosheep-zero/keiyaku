@@ -453,20 +453,21 @@ test("binding a child onto a dirty parent worktree warns without refusing and sk
   const raw = repositoryWithMain({ files: { "base.txt": "base\n", ".gitignore": "ignored.txt\n" } });
   const repo = await Repo.at(raw.path);
   const contracts = Keis.of(repo);
-  const parent = accepted(await contracts.bind({ terms: document(), target: "main", gates: ["reviewed"] }));
+  const terms = document().replace("src/**", "base.txt");
+  const parent = accepted(await contracts.bind({ terms, target: "main", gates: ["reviewed"] }));
   const parentId = present(await parent.kei.state()).id;
   const parentPath = parent.worktreePath!;
   const parentHead = raw.run(["-C", parentPath, "rev-parse", "HEAD"]).trim();
 
   // Clean parent (even with ignored file) produces no warning.
   writeFileSync(join(parentPath, "ignored.txt"), "local-only\n");
-  const cleanChild = accepted(await contracts.bind({ terms: document(), target: parentId, gates: [] }));
+  const cleanChild = accepted(await contracts.bind({ terms, target: parentId, gates: [] }));
   assert.equal(cleanChild.warnings, undefined);
 
   // Uncommitted edits (unstaged / untracked) warn while still cutting from committed HEAD.
   writeFileSync(join(parentPath, "base.txt"), "dirty-edit\n");
   writeFileSync(join(parentPath, "wip.txt"), "untracked-wip\n");
-  const dirtyChild = accepted(await contracts.bind({ terms: document(), target: parentId, gates: [] }));
+  const dirtyChild = accepted(await contracts.bind({ terms, target: parentId, gates: [] }));
   assert.equal(present(await dirtyChild.kei.state()).coordinates.start, parentHead);
   assert.equal(dirtyChild.warnings?.length, 1);
   assert.ok(dirtyChild.warnings![0]!.includes(parentId));
@@ -476,7 +477,7 @@ test("binding a child onto a dirty parent worktree warns without refusing and sk
 
   // CLI text output surfaces the warning while accepting the bind.
   const cliResult = await runCli(["-C", raw.path, "bind", "--target", parentId, "--gates", "", "-"], {
-    readStdin: async () => document(),
+    readStdin: async () => terms,
     environment: {},
   });
   assert.equal(cliResult.exit, 0, cliResult.stderr);
@@ -507,7 +508,7 @@ test("binding a child onto a dirty parent worktree warns without refusing and sk
   const settings = await Settings.load({ cwd: raw.path, home: join(raw.path, ".git", "home") });
   raw.run(["-C", parentPath, "add", "wip.txt"]);
   const hookChild = accepted(
-    await Keis.of(await Repo.at(raw.path), { settings }).bind({ terms: document(), target: parentId, gates: [] }),
+    await Keis.of(await Repo.at(raw.path), { settings }).bind({ terms, target: parentId, gates: [] }),
   );
   assert.equal(raw.run(["-C", parentPath, "status", "--porcelain"]).trim(), "");
   assert.equal(present(await hookChild.kei.state()).coordinates.start, parentHead);

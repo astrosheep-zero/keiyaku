@@ -63,6 +63,17 @@ export function assertRegionPattern(pattern: string): string {
   return compileRegionPattern(pattern).source;
 }
 
+export function broadRegionPatterns(patterns: readonly string[]): readonly string[] {
+  const broad = new Set<string>();
+  for (const pattern of patterns) {
+    const { source, segments } = compileRegionPattern(pattern);
+    if (source === "**" || source === "*" || (segments.length === 2 && segments[1]?.kind === "deep")) {
+      broad.add(source);
+    }
+  }
+  return [...broad];
+}
+
 function segmentTransition(characters: readonly string[], index: number): SegmentTransition | null {
   const character = characters[index];
   if (character === undefined) return null;

@@ -19,7 +19,7 @@ const ownerGateStates = contractShape.shape.gates.unwrap().unwrap().element.unwr
 const gateMap = z.record(z.string(), ownerGateStates).exactOptional();
 const bindSchema = verbs.bind.normal
   .unwrap()
-  .pick({ kind: true, contractId: true, worktreePath: true, target: true })
+  .pick({ kind: true, contractId: true, worktreePath: true, createHooks: true, target: true })
   .extend({ overlaps: strings, detail })
   .readonly();
 const verifyShape = verbs.verify.normal.unwrap();

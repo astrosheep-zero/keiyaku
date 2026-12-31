@@ -5,9 +5,13 @@ import { renderKeiyakuCall, renderKeiyakuResult } from "./presentation.js";
 import { describeModelTools } from "../library/model-tools.js";
 import { callModelTool } from "../mcp/call.js";
 import { installedPackageVersion } from "../cli/version.js";
-import { serverDescription } from "../mcp/description.js";
+import { serverDescription, serverInstructions } from "../mcp/description.js";
 
-const namespace = { name: "keiyaku", description: serverDescription(await installedPackageVersion()) };
+const namespace = {
+  name: "keiyaku",
+  description: serverDescription(await installedPackageVersion()),
+  instructions: serverInstructions(),
+};
 
 function invocationContext(ctx: ExtensionContext) {
   const environment = Object.freeze({ ...process.env });

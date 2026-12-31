@@ -188,6 +188,8 @@ export function effectLines(effect: Effect, ids: GitAbbreviations = new Map()): 
     return [`  ${scope}ref ${shortBranchRef(effect.name)}  ${short(effect.before)}..${short(effect.after)}`];
   if (effect.kind === "worktree-followed")
     return [`  ${scope}worktree followed  ${effect.path} (${short(effect.before)}..${short(effect.after)})`];
+  if (effect.kind === "worktree-hooks")
+    return [`  ${scope}${effect.phase} hooks  ${safeText(effect.hooks.join(", "))}`];
   if (effect.kind === "target-checkout")
     return [`  ${scope}checkout  ${effect.path} -> ${shortBranchRef(effect.target)}`];
   if (effect.kind === "debt-settled") return [`  ${scope}debt settled  ${effect.debtId}`];

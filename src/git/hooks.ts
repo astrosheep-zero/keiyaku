@@ -105,14 +105,16 @@ function failedOutcome(outcome: Exclude<ProcessOutcome, { kind: "cancelled" }>):
   return outcome;
 }
 
-type HookCommandRun =
-  | Readonly<{ kind: "ok" }>
-  | Readonly<{ kind: "cancelled"; name: string; stdout?: string; stderr?: string; truncated?: boolean }>
-  | Readonly<{
-      kind: "failed";
-      name: string;
-      failure: HookFailure;
-    }>;
+type HookCommandRun = Readonly<{ completed: readonly string[] }> &
+  (
+    | Readonly<{ kind: "ok" }>
+    | Readonly<{ kind: "cancelled"; name: string; stdout?: string; stderr?: string; truncated?: boolean }>
+    | Readonly<{
+        kind: "failed";
+        name: string;
+        failure: HookFailure;
+      }>
+  );
 
 /** Execute an ordered command list without lifecycle state; the physical owner owns failure policy. */
 export async function runHookCommands(
@@ -122,6 +124,7 @@ export async function runHookCommands(
   environment?: NodeJS.ProcessEnv,
   onOutput?: (output: Readonly<{ stream: "stdout" | "stderr"; text: string }>) => void,
 ): Promise<HookCommandRun> {
+  const completed: string[] = [];
   for (const value of commands) {
     const outcome = await runProcess({
       argv: value.argv,
@@ -131,20 +134,22 @@ export async function runHookCommands(
       ...(environment === undefined ? {} : { env: environment }),
       ...(onOutput === undefined ? {} : { onOutput }),
     });
-    if (outcome.kind === "cancelled") return { ...outcome, name: value.name };
+    if (outcome.kind === "cancelled") return { ...outcome, name: value.name, completed };
     const failure = failedOutcome(outcome);
-    if (failure !== null) return { kind: "failed", name: value.name, failure };
+    if (failure !== null) return { kind: "failed", name: value.name, failure, completed };
+    completed.push(value.name);
   }
-  return { kind: "ok" };
+  return { kind: "ok", completed };
 }
 
-type HookPhaseRun = Readonly<{ lag: WorktreeHookLag | null }>;
+type HookPhaseRun = Readonly<{ completed: readonly string[]; lag: WorktreeHookLag | null }>;
 
 async function runPhase(worktree: string, commands: readonly HookCommand[], phase: HookPhase): Promise<HookPhaseRun> {
   const result = await runHookCommands(worktree, commands);
-  if (result.kind === "ok") return { lag: null };
+  if (result.kind === "ok") return { completed: result.completed, lag: null };
   const failure = result.kind === "cancelled" ? { kind: "unknown-exit" as const } : result.failure;
   return {
+    completed: result.completed,
     lag: {
       kind: "worktree-hook-failed",
       phase,

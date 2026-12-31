@@ -23,6 +23,23 @@ test("Contract wait renders change, acceptance, waiting, unavailable and missing
   }
 });
 
+test("bind and reconcile expose completed create hooks in receipts", async () => {
+  const kei = Keis.of(await Repo.at(repositoryWithMain().path)).kei(id);
+  const path = "/tmp/worktree";
+  const hooks = ["prepare", "finish"];
+  const bind = { kind: "returned", value: acceptedReceipt("bind", {
+    contractId: id, kei, worktreePath: path, createHooks: hooks,
+  }) } as const;
+  assert.ok(renderVerb("bind", { terms: "" }, bind, context).includes(
+    `  worktree  ${path}\n  create hooks  prepare, finish`,
+  ));
+
+  const reconcile = { kind: "returned", value: {
+    kind: "contract", contractId: id, effects: [{ kind: "worktree-hooks", phase: "create", path, hooks }],
+  } } as const;
+  assert.match(renderVerb("reconcile", { selector: id, retryHooks: true }, reconcile, context), /\n  create hooks  prepare, finish/u);
+});
+
 test("failed delivery keeps independent admitted work, placed movement and dependent stop", () => {
   const value: VerbOutput<"deliver"> = {
     kind: "accepted", contractId: id,

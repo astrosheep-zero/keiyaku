@@ -26,6 +26,7 @@ const regionFields = {
 };
 const bindFields = {
   worktreePath: z.string().min(1).exactOptional(),
+  createHooks: z.array(z.string().min(1)).min(1).readonly().exactOptional(),
   target: z.string().min(1).exactOptional(),
   ...regionFields,
 };
@@ -42,7 +43,7 @@ type RefusedOutcome<Reason> = Readonly<{ kind: "refused"; contractId: ContractId
 type LocalRefusedOutcome<Reason> = Readonly<{ kind: "refused"; reason: Reason }>;
 type RetryOutcome = Retry & Readonly<{ contractId: ContractId }>;
 type RegionFields = Readonly<{ overlaps?: readonly RegionOverlap[] }>;
-type BindFields = RegionFields & Readonly<{ worktreePath?: string; target?: string }>;
+type BindFields = RegionFields & Readonly<{ worktreePath?: string; createHooks?: readonly string[]; target?: string }>;
 type AmendFields = RegionFields &
   Readonly<{
     target?: string | null;

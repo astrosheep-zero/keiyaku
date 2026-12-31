@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { contractIdSchema } from "../git/identity.js";
 import { decodeContractDocument } from "../document/decode.js";
+import { broadRegionPatterns } from "../document/region.js";
 import { regionOverlap } from "../protocol/read/documents.js";
 import type { ContractId } from "../core/facts/types.js";
 import type { GitDecodeChannel } from "../git/read-observation.js";
@@ -26,6 +27,13 @@ export const regionOverlapResultSchema = z
 export type RegionOverlap = z.output<typeof regionOverlapResultSchema>;
 
 export type RegionObservation = Readonly<{ overlaps?: readonly RegionOverlap[]; overlapError?: string }>;
+
+export function broadRegionWarning(patterns: readonly string[]): string | undefined {
+  const broad = broadRegionPatterns(patterns);
+  return broad.length === 0
+    ? undefined
+    : `Broad Region patterns (${broad.join(", ")}) can trigger overlap warnings with sibling Contracts; prefer specific paths`;
+}
 
 function diagnostic(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

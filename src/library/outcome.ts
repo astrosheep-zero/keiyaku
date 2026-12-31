@@ -156,6 +156,7 @@ export type AdmissionEvidence =
   | Readonly<{ kind: "arc"; contractId?: ContractId; chapter: number }>;
 export type MovementEffect =
   | Readonly<{ kind: "worktree-created" | "worktree-removed"; path: string }>
+  | Extract<ReconciliationEffect, { kind: "worktree-hooks" }>
   | Readonly<{ kind: "worktree-followed"; path: string; before: SnapshotId; after: SnapshotId }>
   | Readonly<{ kind: "target-checkout"; path: string; target: string }>
   | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>
@@ -167,6 +168,8 @@ export function compactEffect(
     case "worktree":
       if (effect.action === "unchanged") return undefined;
       return { kind: effect.action === "created" ? "worktree-created" : "worktree-removed", path: effect.path };
+    case "worktree-hooks":
+      return effect.hooks.length === 0 ? undefined : effect;
     case "ref":
       return effect.before === effect.after
         ? undefined

@@ -55,6 +55,7 @@ class WorktreeCustodyError extends Error {
 
 export type Effect =
   | Readonly<{ kind: "worktree"; path: string; action: "created" | "removed" | "unchanged" }>
+  | Readonly<{ kind: "worktree-hooks"; phase: "create"; path: string; hooks: readonly string[] }>
   | Readonly<{ kind: "recovery-snapshot"; snapshot: SnapshotId }>
   | Readonly<{ kind: "target-checkout"; path: string; target: string }>
   | Readonly<{ kind: "ref"; name: string; before: string | null; after: string | null }>;
@@ -314,6 +315,13 @@ async function retireHandoff(
   return true;
 }
 
+async function reconcileCreateHooks(path: string, hooks: WorktreeHooks, acc: ReconcileAccumulation): Promise<void> {
+  if (hooks.create.length === 0) return;
+  const { completed, lag } = await runCreateHooks(path, hooks);
+  if (completed.length > 0) acc.recordEffect({ kind: "worktree-hooks", phase: "create", path, hooks: completed });
+  if (lag !== null) acc.recordLag(lag);
+}
+
 export async function repairContractEffects(input: ReconcileInput) {
   const { repository, channel, contractId } = input;
   const acc = reconcileAccumulation(repository, input.onPhysical);
@@ -372,10 +380,7 @@ export async function repairContractEffects(input: ReconcileInput) {
           const created = await ensureWorktree(repository, paths, path, desired, acc);
           workspace = register;
           await retireHandoff(input, current, place, path, acc);
-          if (created || input.retryHooks) {
-            const hook = await runCreateHooks(path, input.hooks);
-            if (hook.lag !== null) acc.recordLag(hook.lag);
-          }
+          if (created || input.retryHooks) await reconcileCreateHooks(path, input.hooks, acc);
         },
       );
     },
