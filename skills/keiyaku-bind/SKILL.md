@@ -25,17 +25,25 @@ facts, applies the rules, and transforms the data? Decide what to reuse,
 replace, or remove. Two views of the same decision can present it differently
 without each making the decision.
 
-**What still needs judging after the parts pass?**
+**When must a combined delivery split?**
 
-- **Nothing together:** bind independent `kei`s directly to their destination.
-  Shared Akumas, checks, or files alone do not call for a parent.
-- **A combined outcome:** if each part stands on its own but the whole has a
-  promise neither part can prove, bind that outcome first. Target the parts
-  at this active parent with `--target kei/...`. State the combined outcome and
-  boundaries in Intent, plan the integration edits in Design and Region, and
-  select both `verified` and `reviewed` for the combined change.
-- **Only the whole makes sense:** use one `kei` with separately commissioned
-  `Arcs`, not separate acceptance boundaries.
+Split into child `kei`s targeting an active parent (`--target kei/<parent>`) if
+any of these holds:
+
+- **Stages:** build or verify A before building B on A.
+- **Subsystems or lanes:** distinct modules or seams can proceed in parallel or
+  under narrower ownership.
+- **Reviewability or blast radius:** the diff is too large for a line-by-line
+  review in one clean pass, or the Region too broad to expose shortcuts.
+- **Decision pivot:** an intermediate result, visual, or measurement must be
+  verified or inspected before choosing the next step.
+
+When splitting, even if only the whole should land on `main`, use a parent and
+children, not one giant `kei`. Bind the parent for the combined outcome, integration Region,
+whole-change `verified` and `reviewed` gates; give children both gates too.
+Keep a small, cohesive single-pass change in one `kei`: do not split where it
+breaks compilation or forces empty glue commits. Land truly independent `kei`s
+at their destination directly; shared checks or files alone need no wrapper.
 
 **What must be agreed before work can proceed in parallel?**
 
@@ -44,9 +52,9 @@ without each making the decision.
   proposed write.
 - In each affected `## Design`, name who owns each shared rule or state,
   what the other side consumes, and the shared types, signatures, and
-  invariants. If the seam cannot be fixed up front, keep both sides in one
-  `kei` or establish it in a prerequisite `kei`. When parallel lanes will
-  coordinate shared boundaries or live discoveries as they build, give them a
+  invariants. If the seam cannot be fixed up front, establish it in a
+  prerequisite `kei`, or keep both sides together in a small bounded `kei`.
+  When parallel lanes coordinate shared boundaries or live discoveries, give them a
   shared `.square/<topic>.square` and their participant names up front.
 
 **Where should the changes land, and in what order?**
@@ -57,12 +65,16 @@ Choose the right primitive for the dependency shape:
   example because B needs A's landed code without joining A's review scope),
   record B as a `Debt` with `--needs` and `bind` B after A settles. Do not
   pre-bind an idle `Contract` with `--after` on a stale base.
-- **Child-into-parent composition - `--target kei/...`.** B is part of A's
-  combined delivery. B starts from the committed `HEAD` of A's active
-  worktree (uncommitted edits in A are not included and trigger a bind warning;
-  commit A first if B needs them), lands back into A's worktree first, and
-  becomes part of A's diff, `verify`, and `review`. A must stay active until
-  intended children land. Targeting does not imply `after`.
+- **Child-into-parent composition - `--target kei/...`.** Commit the parent
+  worktree before binding children: each starts from its committed `HEAD`, not
+  its uncommitted edits. Children land into the active parent and become part
+  of its diff, `verify`, and `review`; targeting does not imply `after`.
+  - **Parallel:** bind disjoint or coordinated children from the same parent
+    `HEAD`; use `--after` if their landing order matters.
+  - **Sequential:** verify, review, and land Stage 1 before binding Stage 2
+    from the updated parent `HEAD`. Never pre-bind dependent future stages;
+    keep them in the parent's `## Design` or as `Debt` with `--needs`.
+    For example, land a model change before binding its dependent adapter.
 - **Parallel peer landing order - `--after <kei/...>`.** A and B are
   independent peer deliveries that work and review in parallel, each landing
   into its own destination (`main` or the same parent), where A must settle
@@ -162,5 +174,6 @@ platform, or run `npm ci` on a miss.
 Every `kei` has **one and only one holder** accountable for driving it to a
 terminal outcome: you by default, unless you explicitly hand the entire holder
 loop to one dedicated `Akuma`. Work and commit inside the appointed worktree path
-from the receipt (run `reconcile` if appointment lagged), advance multi-stage
-work with `arc`, and continue with `keiyaku-workflow`.
+from the receipt (run `reconcile` if appointment lagged). For large or
+multi-stage work, bind child `kei`s targeting the active parent; verify, review,
+and land each stage into its worktree. Continue with `keiyaku-workflow`.

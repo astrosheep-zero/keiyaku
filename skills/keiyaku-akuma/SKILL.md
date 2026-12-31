@@ -28,7 +28,7 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 
 - **A `kei/...` association defaults `workdir` to that Contract's appointed worktree** (pass `--workdir`
   explicitly to override, e.g. repo root for a shared reviewer). It does not paste the Contract into your
-  prompt, so still state the `Contract` ID, current `Arc`, and expected return in the prompt.
+  prompt, so still state the `Contract` ID, objective, and expected return in the prompt.
 - **Related work:** state the shared goal and introduce the peers to each other. A Keiyaku alias does
   not join a Square. Give each peer a name to join under and a reason to contact the other. For example:
 

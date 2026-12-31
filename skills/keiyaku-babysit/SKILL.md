@@ -9,6 +9,8 @@ description: >-
 
 ## 1. Decide Who Drives Each Lane Before Dispatch
 
+- **Pace child pipelines:** run disjoint children in parallel; hold dependent Stage N+1 until Stage N lands
+  into the parent. Scan `kanshi` for landed children unblocking the next stage or parent integration.
 - **Delegate implementation** to `@deliverer-x` when you can drive review, rework, and acceptance yourself.
 - **Delegate the whole `kei`** to `@holder-x` when deliveries would queue behind your other work. Watch the
   `Contract` and steer through `@holder-x` with `tell`. You can keep some lanes and delegate others.
