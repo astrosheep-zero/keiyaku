@@ -269,6 +269,7 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       ],
     },
     { source: "markdown/**", allow: [any("markdown/**")] },
+    { source: "shell-command/**", allow: [any("shell-command/**")] },
     {
       source: "git/hooks.ts",
       allow: [errorBase, any("git/**"), any("runtime/proc/**"), any("settings.ts")],
@@ -858,7 +859,10 @@ export const KEIYAKU_ARCHITECTURE_POLICY = {
       allow: [runtime("settings.ts", ["boundedDiagnostic"]), types("akuma/identity.ts", ["AkumaPaths"])],
     },
     { source: "akuma/read-pool.ts", allow: [] },
-    { source: "akuma/timeline-text.ts", allow: [types("akuma/projection.ts"), any("text-preview.ts")] },
+    {
+      source: "akuma/timeline-text.ts",
+      allow: [types("akuma/projection.ts"), any("text-preview.ts"), any("shell-command/**")],
+    },
     { source: "akuma/projection.ts", allow: [any("akuma/heart/**"), runtime("history.ts", ["selectHistoryPage"])] },
     {
       source: "akuma/**",

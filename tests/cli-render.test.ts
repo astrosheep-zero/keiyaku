@@ -4,7 +4,15 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { appendActivity, beginTurn } from "../src/akuma/heart/index.js";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { parseAkumaId } from "../src/akuma/identity.js";
+import { projectFact } from "../src/akuma/projection.js";
+import { AgentEventChannel } from "../src/akuma/provider.js";
+import { createAcpEventState } from "../src/akuma/providers/acp/events.js";
+import { emitAntigravityUpdate } from "../src/akuma/providers/antigravity/events.js";
+import { emitClaudeMessage } from "../src/akuma/providers/claude/events.js";
+import { translatePiEvent } from "../src/akuma/providers/pi/events.js";
+import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import { summarizeFrontier } from "../src/akuma/status-projection.js";
 import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 import { renderAkumaHelp } from "../src/cli/commands/akuma.js";
@@ -331,7 +339,7 @@ test("shell headlines unwrap launchers and leading setup without shortening exac
   const cases = [
     [multi, "$ npm test echo after"],
     [`/bin/zsh -lc 'source "a;b"; cd "foo && bar" && export A=1; check && echo ok'`, "$ check && echo ok"],
-    [`bash -c 'set +x; . env; cd src && grep '"'"'a;b'"'"' index.ts'`, "$ grep 'a;b' index.ts"],
+    [`bash -c 'set +x; . env; cd src && grep '"'"'a;b'"'"' index.ts'`, "search a;b · index.ts"],
     [String.raw`/usr/local/bin/bash -lc "source \"a;b\"; cd /tmp && echo \"x && y\""`, '$ echo "x && y"'],
     [`"/bin/zsh" -lc 'set -eu; cd src; npm test'`, "$ npm test"],
     [`'/path with spaces/bin/bash' -lc 'source env; npm test'`, "$ npm test"],
@@ -341,13 +349,50 @@ test("shell headlines unwrap launchers and leading setup without shortening exac
   for (const [command, preview] of cases) {
     const row = startedTool(2, "bash", { kind: "run", command });
     assert.equal(compactTimelineItem(row).text, preview, command);
-    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, `run ${preview}`, command);
+    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, preview.startsWith("$") ? `run ${preview}` : preview, command);
   }
   const row = startedTool(2, "bash", { kind: "run", command: multi });
   assert.equal(
     historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}),
     'run $ # setup set -eu cd /tmp A=one export B="two words" cd src && npm test echo after',
   );
+});
+
+test("Claude, Pi, and Antigravity shell calls share semantic previews and exact history", async () => {
+  const claude = `/bin/zsh -lc 'rg -n TODO src'`;
+  const pi = "sed -n '1,40p' docs/README.md";
+  const antigravity = `bash -c 'find src -type f'`;
+  const channel = new AgentEventChannel();
+  const emit = channel.emit.bind(channel);
+  emitClaudeMessage({
+    type: "assistant", message: { content: [{ type: "tool_use", id: "c", name: "Bash", input: { command: claude } }] },
+  } as SDKMessage, channel, new ToolObservations(emit));
+  translatePiEvent({ type: "tool_execution_start", toolCallId: "p", toolName: "bash", args: { command: pi } },
+    { answer: "", assistantSeen: false, tools: new ToolObservations(emit) }, emit);
+  emitAntigravityUpdate({
+    sessionUpdate: "tool_call", name: "run_command", toolCallId: "a", title: "display title", rawInput: { CommandLine: antigravity },
+  }, createAcpEventState(emit), emit);
+  channel.end();
+  const rows = [];
+  for await (const event of channel) {
+    rows.push(projectFact({ kind: "activity", sequence: rows.length + 2, turnSequence: 1, at: AKUMA_ACTIVITY_AT, event }));
+  }
+  assert.equal(rows.length, 3);
+  const expected = [[claude, "search TODO · src"], [pi, "read docs/README.md"], [antigravity, "find src"]] as const;
+  for (const [i, row] of rows.entries()) {
+    assert.equal(row.kind, "tool");
+    const [raw, preview] = expected[i]!;
+    assert.equal(compactTimelineItem(row).text, preview);
+    assert.equal(summarizeFrontier([turnStarted(), row], 1).activity, preview);
+    assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), `run $ ${raw}`);
+  }
+});
+
+test("a truncated shell capture remains visibly partial rather than becoming a read", () => {
+  const command = "zsh -lc 'cd /tmp && cat incomple";
+  const row = { ...startedTool(2, "bash", { kind: "run", command }), truncated: true } as const;
+  assert.equal(compactTimelineItem(row).text, "$ cat incomple…");
+  assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), `run $ ${command}`);
 });
 
 test("generic tool previews keep primary payloads and compact structured evidence", () => {

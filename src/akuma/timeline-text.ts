@@ -1,3 +1,4 @@
+import { extractCommandHeadline, parseCommandString } from "../shell-command/index.js";
 import { opaqueCoordinate, previewLines, safeText } from "../text-preview.js";
 import type { ActivityRow, ExactActivityRow, PermissionRow, TimelineItem, ToolRow } from "./projection.js";
 
@@ -48,66 +49,6 @@ export function clipActionText(
     .join("")
     .replace(/…$/u, "");
   return { text: `${prefix}…`, clipped: true };
-}
-
-const SHELL_ASSIGNMENTS = /^(?:export\s+)?(?:[A-Za-z_]\w*=(?:"[^";&|]*"|'[^';&|]*'|[^\s"';&|]*)(?:\s+|$))+$/u;
-
-function unwrapShellCommand(command: string): string {
-  const script = command.trim();
-  const launcher = /^(?:"([^"]+)"|'([^']+)'|([^\s'"]+))\s+-[a-zA-Z]*c\s+/u.exec(script);
-  if (!launcher || !/^(?:\/(?:.*\/)?)?(?:zsh|bash|sh)$/u.test(launcher[1] ?? launcher[2] ?? launcher[3]!))
-    return script;
-  const body = script.slice(launcher[0].length);
-  if (body[0] !== "'" && body[0] !== '"') return body;
-  // Adjacent quoted fragments form one shell word, possibly cut short by provider capture.
-  let quote: "" | "'" | '"' = body[0];
-  let word = "";
-  for (let i = 1; i < body.length; i++) {
-    const c = body[i]!;
-    if (c === quote) quote = "";
-    else if (!quote && (c === "'" || c === '"')) quote = c;
-    else if (!quote && /\s/u.test(c)) return word + body.slice(i);
-    else if (c === "\\" && (!quote || (quote === '"' && /["\\$`]/u.test(body[i + 1] ?? "")))) {
-      word += body[++i] ?? "";
-    } else word += c;
-  }
-  return word;
-}
-
-/** Ignore quoted content and comments when classifying setup; show the original script, not this mask. */
-function shellSegment(script: string, start: number) {
-  let segment = "";
-  let quote = "";
-  let i = start;
-  for (; i < script.length; i++) {
-    const c = script[i]!;
-    if (c === "\\" && quote !== "'") {
-      segment += "_";
-      i++;
-    } else if (quote) {
-      if (c === quote) quote = "";
-    } else if (c === '"' || c === "'") {
-      segment += "_";
-      quote = c;
-    } else if (c === "#" && (i === start || /\s/u.test(script[i - 1]!))) {
-      const newline = script.indexOf("\n", i);
-      i = newline < 0 ? script.length : newline;
-      break;
-    } else if (c === "\n" || c === ";" || script.startsWith("&&", i)) break;
-    else segment += c;
-  }
-  return { segment: segment.trim(), next: i + (script.startsWith("&&", i) ? 2 : 1) };
-}
-
-function extractBashHeadline(command: string): string {
-  const script = unwrapShellCommand(command);
-  for (let start = 0; start < script.length; ) {
-    const { segment, next } = shellSegment(script, start);
-    const setup = /^(?:set\s+[-+]|(?:source|\.|cd)(?:\s|$))/u.test(segment) || SHELL_ASSIGNMENTS.test(segment);
-    if (segment && (!setup || /\||\s&/u.test(segment))) return oneLine(script.slice(start));
-    start = next;
-  }
-  return oneLine(script);
 }
 
 function formatThoughtPreview(text: string, truncated = false): string {
@@ -200,6 +141,23 @@ function searchText(
 const COMPACT_TOOL_PREVIEW_GRAPHEMES = 80;
 type ToolSummaryMode = "compact" | "action" | "exact";
 
+function runText(row: ToolRow, command: string, mode: ToolSummaryMode, preview: (text: string) => string): string {
+  if (mode === "exact") return `run $ ${oneLine(command)}`;
+  // A clipped capture can end inside an operand or omit a later, consequential step.
+  const parsed = row.truncated ? [] : parseCommandString(command);
+  if (parsed.length === 1) {
+    const step = parsed[0]!;
+    if (step.type === "read") return `read ${safeText(step.path)}`;
+    if (step.type === "search" && step.query) {
+      const path = step.path ? ` · ${safeText(step.path)}` : "";
+      return `search ${preview(safeText(step.query))}${path}`;
+    }
+    if (step.type === "list_files") return `find ${safeText(step.path ?? preview(step.cmd))}`;
+  }
+  const headline = safeText(extractCommandHeadline(command));
+  return mode === "compact" ? `$ ${preview(headline)}` : `run $ ${headline}`;
+}
+
 export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): string {
   const { call } = row;
   const exact = mode === "exact";
@@ -208,8 +166,7 @@ export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): str
     compact ? previewLines(text, "", 1, partial, COMPACT_TOOL_PREVIEW_GRAPHEMES)[0]! : text;
   switch (call.kind) {
     case "run":
-      if (compact) return `$ ${preview(extractBashHeadline(call.command))}`;
-      return `run $ ${exact ? oneLine(call.command) : extractBashHeadline(call.command)}`;
+      return runText(row, call.command, mode, preview);
     case "read":
       return `read ${exact ? oneLine(call.path) : safeText(call.path)}${readRange(call)}`;
     case "fileChange":
