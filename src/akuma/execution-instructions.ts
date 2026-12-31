@@ -17,8 +17,13 @@ export function keiyakuExecutionInstructions(soul: Soul, association?: Execution
     "This context supersedes any earlier Keiyaku execution context.",
     `Akuma ID: ${soul.id}`,
     `Akuma name: ${soul.akumaName}`,
-    ...(association === undefined ? [] : [`Contract context (not a Dispatch receipt): ${association.contractId}`]),
-    'Use `keiyaku report "..."` to share updates without stopping your work.',
+    ...(association === undefined
+      ? []
+      : [
+          `Contract context (not a Dispatch receipt): ${association.contractId}`,
+          "Read `.keiyaku/KEIYAKU.md`. If code reality challenges `Intent`, `Design`, `Region`, `Verification`, or `target`/`after`, report the evidence and a proposed `amend` (pause affected work only when `Intent` itself is in doubt).",
+        ]),
+    'Use `keiyaku report "..."` to wake a waiting caller mid-turn without stopping unblocked work.',
     "</keiyaku>",
   ].join("\n");
 }

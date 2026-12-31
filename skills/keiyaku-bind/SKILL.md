@@ -10,9 +10,10 @@ description: >-
 
 `bind` records a `Contract` whose intent and design approach are settled. Never `bind` a
 wish list ("support X", "clean up Y") that leaves the mechanism for the `Deliverer` to
-invent: if the design is still open, inspect the codebase yourself or send an `Akuma` to
-settle the approach first (or record a `Debt` if deferring the work). Associating an open
-`Debt` at `bind` holds it; acceptance settles it `done`.
+invent: if the design is still open, inspect the codebase yourself, send an `Akuma`, or
+have multiple Akumas discuss it in a shared Square (`.square/<topic>.square`) to settle
+the approach first (or record a `Debt` if deferring the work). Associating an open `Debt`
+at `bind` holds it; acceptance settles it `done`.
 
 ## 1. Planning The Work
 
@@ -44,7 +45,9 @@ without each making the decision.
 - In each affected `## Design`, name who owns each shared rule or state,
   what the other side consumes, and the shared types, signatures, and
   invariants. If the seam cannot be fixed up front, keep both sides in one
-  `kei` or establish it in a prerequisite `kei`.
+  `kei` or establish it in a prerequisite `kei`. When parallel lanes will
+  coordinate shared boundaries or live discoveries as they build, give them a
+  shared `.square/<topic>.square` and their participant names up front.
 
 **Where should the changes land, and in what order?**
 

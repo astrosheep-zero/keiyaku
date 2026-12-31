@@ -22,7 +22,10 @@ Keiyaku has three pillars that work alone or together:
   ordinary work, not a sign that binding failed. Use `Arcs` for chapters of
   one delivery.
 - **`Akuma` (`keiyaku-akuma`):** delegate work to Akumas and address them by
-  `@alias` or `AkuId`.
+  `@alias` or `AkuId`. When multiple Akumas need to talk directly with each other —
+  to brainstorm an open design, coordinate parallel work, or work out a review
+  disagreement — put them in a shared Square (`square` skill) instead of isolated
+  1-on-1 prompts.
 
 ## Which Skill To Read
 

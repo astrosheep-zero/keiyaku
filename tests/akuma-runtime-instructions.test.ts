@@ -60,8 +60,11 @@ test("Body regenerates one runtime section on start and wake, separate from froz
   const instructions = seen[1]!.runtimeInstructions!;
   assert.equal(instructions.split("<keiyaku>").length - 1, 1);
   assert.match(instructions, new RegExp(allocated.id));
-  assert.match(instructions, /Contract context \(not a Dispatch receipt\): kei\/work-1234/u);
-  assert.match(instructions, /Use `keiyaku report "\.\.\."` to share updates without stopping your work\./u);
+  assert.deepEqual(instructions.split("\n").slice(-4, -1), [
+    "Contract context (not a Dispatch receipt): kei/work-1234",
+    "Read `.keiyaku/KEIYAKU.md`. If code reality challenges `Intent`, `Design`, `Region`, `Verification`, or `target`/`after`, report the evidence and a proposed `amend` (pause affected work only when `Intent` itself is in doubt).",
+    'Use `keiyaku report "..."` to wake a waiting caller mid-turn without stopping unblocked work.',
+  ]);
   assert.deepEqual(seen[1]!.launchTells, [{ id: "next", text: "second" }]);
   assert.deepEqual(seen[1]!.options, options);
   assert.deepEqual((await readHeart(allocated.paths)).soul?.options, options);
@@ -119,6 +122,7 @@ test("bare is frozen in Soul and omits only runtime instructions through wake", 
   assert.match(own!, /aku\/worker\/1234abcd/u);
   assert.equal(own!.includes(soul.id), false, "fork source is lineage, not active identity");
   assert.match(own!, /supersedes any earlier Keiyaku execution context/u);
+  assert.doesNotMatch(own!, /Contract context|\.keiyaku\/KEIYAKU\.md/u);
   const bareFork = keiyakuExecutionInstructions({ ...soul, origin: { kind: "fork", parent: soul.id, at: "turn/1" } });
   assert.equal(bareFork, "Any inherited Keiyaku execution context is inactive for this execution.");
 });

@@ -65,17 +65,18 @@ repo root), and state the `Contract` ID, current `Arc`, and expected return in t
 Then:
 
 - **Unmet gates or review findings:** steer `@deliverer` with `tell`, observe its settlement with
-  `wait @deliverer --duration <duration>`, or open the next `arc`.
+  `wait @deliverer --duration <duration>`, or open the next `arc`. When `@deliverer` and `@reviewer` disagree
+  on code facts or a `Contract` term, put them in a shared `.square/<topic>.square` to work it out directly
+  instead of relaying messages between them.
 - **As soon as related implementations take shape**, trace one case through them together, even across
   different files. If one side reconstructs a fact the other discarded, or both decide the same rule,
   find out why. Agree on who owns the fact and what can be removed before more code depends on it.
-- **Revisit your own terms (`Intent` > `Design` detail).** When code reality or
-  evidence shows a written `Design` detail harms `Intent` or forces worse code,
-  never pressure the Deliverer into blind compliance. Use `tell` for changes
-  within the terms; where the written terms must change, `amend` active terms
-  immediately with targeted `old`/`new` edits (including the parent's if needed).
-  If `Intent` itself changes fundamentally, `abandon` and `bind` a new `kei` (or
-  explicitly `amend` `## Intent`).
+- **Revisit your own terms (`Intent` > other written terms).** When code reality or Deliverer `report` evidence
+  challenges `Design`, `Region`, `Verification`, or `target`/`after` (or exposes a flawed premise in `Intent`),
+  never pressure the Deliverer into blind compliance. Use `tell` for changes within the terms; where written
+  terms or topology must change, `amend` immediately (including `old`/`new` document edits, `target`, `after`,
+  or `gates`, plus the parent's terms if needed). If `Intent` itself changes fundamentally, `abandon` and `bind`
+  a new `kei` (or explicitly `amend` `## Intent`).
 - **For a combined delivery**, keep the parent active until the intended children land. Hold off on
   parent delivery: nothing waits for children automatically. Landing changes the destination worktree,
   not the parent's terms, candidate, or testimony. Inspect the full change from the parent's starting
