@@ -275,25 +275,32 @@ test("Paseo correlates edit patches and write results to the admitted Turn and c
   timeline(fake, start, 11);
   timeline(fake, done, 12);
   timeline(fake, done, 13);
-  timeline(fake, {
-    type: "tool_call", callId: "write-1", name: "write", status: "completed", error: null,
-    detail: { type: "write", filePath: "src/written.ts", content: "written file body" },
-  }, 14);
-  assistant(fake, "done", "answer", fake.turnId, 15);
+  const write = { type: "tool_call", callId: "write-1", name: "write", error: null } as const;
+  const written = { type: "write", filePath: "src/written.ts", content: "written file body" } as const;
+  timeline(fake, { ...write, status: "completed", detail: written }, 14);
+  const sparse = { ...write, callId: "write-2" };
+  timeline(fake, { ...sparse, status: "running", detail: written }, 15);
+  timeline(fake, { ...sparse, status: "completed", detail: { type: "write", filePath: written.filePath } }, 16);
+  const pending = { ...write, callId: "write-3" };
+  timeline(fake, { ...pending, status: "running", detail: { type: "write", filePath: "" } }, 17);
+  timeline(fake, { ...pending, status: "completed", detail: written }, 18);
+  assistant(fake, "done", "answer", fake.turnId, 19);
   complete(fake);
   assert.deepEqual(await session.completion, { kind: "answered", answer: "done", historyId: "own-turn" });
   await attempt.closed;
   const started = { kind: "fileChange", changes: [{ op: "unspecified", path: filePath }] };
+  const writeCall = { kind: "fileChange", changes: [{ op: "unspecified", path: "src/written.ts", content: "written file body" }] };
   assert.deepEqual((await narration(session.events)).filter((event) => event.type === "tool"), [
     { type: "tool", phase: "started", id: "edit-1", name: "edit", call: started },
     {
       type: "tool", phase: "completed", id: "edit-1", name: "edit",
       call: { ...started, changes: [{ ...started.changes[0], patch }] }, result: { status: "ok" },
     },
-    {
-      type: "tool", phase: "completed", id: "write-1", name: "write",
-      call: { kind: "other", display: "write" }, result: { status: "ok" },
-    },
+    { type: "tool", phase: "completed", id: "write-1", name: "write", call: writeCall, result: { status: "ok" } },
+    { type: "tool", phase: "started", id: "write-2", name: "write", call: writeCall },
+    { type: "tool", phase: "completed", id: "write-2", name: "write", call: writeCall, result: { status: "ok" } },
+    { type: "tool", phase: "started", id: "write-3", name: "write", call: { kind: "other", display: "write" } },
+    { type: "tool", phase: "completed", id: "write-3", name: "write", call: writeCall, result: { status: "ok" } },
   ]);
 });
 

@@ -18,6 +18,7 @@ export const publicFileChangeSchema = fileChangeSchema
   .extend({
     diffstat: strictDiffstatSchema.exactOptional(),
     patch: fileChangeSchema.shape.patch.unwrap().exactOptional(),
+    content: fileChangeSchema.shape.content.unwrap().exactOptional(),
   })
   .strict()
   .readonly();
@@ -216,6 +217,7 @@ function publicCall(call: ToolCall): ToolRow["call"] {
           path: change.path,
           ...(change.diffstat === undefined ? {} : { diffstat: change.diffstat }),
           ...(change.patch === undefined ? {} : { patch: change.patch }),
+          ...(change.content === undefined ? {} : { content: change.content }),
         })),
       };
     case "other":

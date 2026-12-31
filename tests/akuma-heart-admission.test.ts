@@ -9,6 +9,7 @@ import {
 import { withHeartTransaction, withReadOnlyHeart } from "../src/akuma/heart/storage.js";
 import { projectFact } from "../src/akuma/projection.js";
 import type { AgentEvent } from "../src/akuma/provider.js";
+import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 import { bornBody, heartFixture } from "./support/akuma-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
 
@@ -158,7 +159,7 @@ test("Tell projection shows submission, not private attribution, binding or nati
   });
 });
 
-test("retained tool output and patches survive beside rows written without them", async (t) => {
+test("retained tool output, patches and write content survive beside older rows", async (t) => {
   const { paths, holder, start } = await runningFixture(t);
   try {
     const turn = await start();
@@ -171,15 +172,23 @@ test("retained tool output and patches survive beside rows written without them"
       call: { kind: "fileChange", changes: [{ op: "update", path: "src/edit.ts", patch: "@@ -1 +1 @@\n-old\n+new" }] },
       result: { status: "ok", output: "edited src/edit.ts" },
     };
-    for (const event of [legacy, observed]) {
+    const write: AgentEvent = {
+      type: "tool", phase: "completed", id: "write-1", name: "write",
+      call: { kind: "fileChange", changes: [{ op: "add", path: "src/write.ts", content: "written file body" }] },
+      result: { status: "ok" },
+    };
+    const events = [legacy, observed, write];
+    for (const event of events) {
       await appendActivity(paths, { turnSequence: turn.sequence, at: AT, event });
     }
     const rows = (await activitySlice(paths)).rows.filter((row) => row.kind === "activity");
-    assert.deepEqual(rows.map(({ event }) => event), [legacy, observed]);
+    assert.deepEqual(rows.map(({ event }) => event), events);
     const tools = rows.map(projectFact).filter((row) => row.kind === "tool");
-    assert.deepEqual(tools.map(({ call, result }) => ({ call, result })), [
-      { call: legacy.call, result: legacy.result }, { call: observed.call, result: observed.result },
-    ]);
+    assert.deepEqual(
+      tools.map(({ call, result }) => ({ call, result })),
+      events.map(({ call, result }) => ({ call, result })),
+    );
+    assert.equal(compactTimelineItem(tools[2]!).text, "write src/write.ts");
   } finally {
     holder.release();
   }

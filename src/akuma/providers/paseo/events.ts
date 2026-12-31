@@ -43,8 +43,12 @@ function toolCall(item: ToolCallItem): ToolCall {
   if (detail.type === "shell") return { kind: "run", command: detail.command };
   if (detail.type === "read")
     return readToolCall(detail.filePath, detail.offset, detail.limit) ?? otherToolCall(item.name);
-  if (detail.type === "edit" || detail.type === "write")
+  if (detail.type === "edit")
     return fileChangeToolCall("unspecified", detail.filePath) ?? otherToolCall(item.name);
+  if (detail.type === "write")
+    return (
+      fileChangeToolCall("unspecified", nonblank(detail.filePath), stringValue(detail.content)) ?? otherToolCall(item.name)
+    );
   if (detail.type === "search")
     return (
       searchToolCall(detail.query, detail.toolName === "web_search" ? "web" : "content") ?? otherToolCall(item.name)
@@ -59,13 +63,19 @@ function completedToolCall(
   ambiguousEdit: boolean,
 ): ToolCall {
   const previous = observed?.call;
+  const fallback = previous ?? otherToolCall(item.name);
   const change = previous?.kind === "fileChange" ? previous.changes[0] : undefined;
   if (observed !== undefined && detail.type === "unknown") return otherToolCall(item.name, detail.input);
-  if (ambiguousEdit || detail.type !== "edit" || change?.path !== detail.filePath)
-    return previous ?? otherToolCall(item.name);
+  if (
+    detail.type === "write" && (previous === undefined || previous.kind === "other" || change?.path === detail.filePath)
+  ) {
+    const content = stringValue(detail.content) ?? change?.content;
+    return fileChangeToolCall("unspecified", nonblank(detail.filePath), content) ?? fallback;
+  }
+  if (ambiguousEdit || detail.type !== "edit" || change?.path !== detail.filePath) return fallback;
   const patch = stringValue(detail.unifiedDiff);
   return patch === undefined
-    ? (previous ?? otherToolCall(item.name))
+    ? fallback
     : { kind: "fileChange", changes: [observedChange(change.op, change.path, patch)] };
 }
 

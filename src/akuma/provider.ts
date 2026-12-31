@@ -48,13 +48,15 @@ function boundedToolCall(call: ToolCall): Readonly<{ value: ToolCall; truncated:
     case "fileChange": {
       const bounded = call.changes.map((change) => {
         const patch = change.patch === undefined ? undefined : boundedObservedText(change.patch);
+        const content = change.content === undefined ? undefined : boundedObservedText(change.content);
         return {
           value: {
             ...change,
             path: boundedEventText(change.path),
             ...(patch === undefined ? {} : { patch: patch.value }),
+            ...(content === undefined ? {} : { content: content.value }),
           },
-          truncated: patch?.truncated === true,
+          truncated: patch?.truncated === true || content?.truncated === true,
         };
       });
       return {

@@ -16,6 +16,7 @@ export const fileChangeSchema = z.object({
   path: text,
   diffstat: diffstatSchema.optional(),
   patch: text.optional(),
+  content: text.optional(),
 });
 export const toolCallSchema = z.union([
   z.object({ kind: z.literal("run"), command: text }),

@@ -40,6 +40,7 @@ function nativeCall(name: string, input: Readonly<Record<string, unknown>> | und
       return fileChangeToolCall(
         input.Append === true ? "update" : input.Overwrite === true ? "unspecified" : "add",
         nonblank(input.Path),
+        input.Append === true ? undefined : stringValue(input.Content),
       );
     case "edit_file":
       return fileChangeToolCall("update", nonblank(input.Path));

@@ -608,14 +608,14 @@ test("Antigravity tool evidence retains structural inputs, command results and A
   };
   tool("run_command", { CommandLine: "npm test" }, { exit_code: 2, output: "failed" });
   tool("read_file", { Path: "a", StartLine: 3, EndLine: 5 });
-  tool("write_file", { Path: "b" });
+  tool("write_file", { Path: "b", Content: "written body" });
   tool("edit_file", { Path: "c" });
   tool("search_web", { query: "request" });
   tool("call_mcp_tool", { ServerName: "docs", ToolName: "lookup", Arguments: { page: 1 } });
   tool("unknown", { flag: true }, "output");
   tool("standard", { command: "date" }, undefined, { kind: "execute" });
-  tool("write_file", { Path: "log", Append: true }, undefined, { toolCallId: "append" });
-  tool("write_file", { Path: "config", Overwrite: true }, undefined, { toolCallId: "overwrite" });
+  tool("write_file", { Path: "log", Append: true, Content: "append fragment" }, undefined, { toolCallId: "append" });
+  tool("write_file", { Path: "config", Overwrite: true, Content: "" }, undefined, { toolCallId: "overwrite" });
   tool("read_file", { Path: "hidden" }, undefined, { toolCallId: "0123aBcD-4567-89ab-cdef-0123456789ab:inner" });
   update({ sessionUpdate: "usage_update", used: 10, size: 20, _meta: { tier: "private" } });
   update({ sessionUpdate: "tool_call_update", toolCallId: "run_command", status: "completed", rawOutput: "duplicate" });
@@ -626,14 +626,14 @@ test("Antigravity tool evidence retains structural inputs, command results and A
     [
       { kind: "run", command: "npm test" },
       { kind: "read", path: "a", offset: 3, limit: 3 },
-      { kind: "fileChange", changes: [{ op: "add", path: "b" }] },
+      { kind: "fileChange", changes: [{ op: "add", path: "b", content: "written body" }] },
       { kind: "fileChange", changes: [{ op: "update", path: "c" }] },
       { kind: "search", query: "request", scope: "web" },
       { kind: "other", display: "docs/lookup", input: { json: '{"page":1}', truncated: false } },
       { kind: "other", display: "unknown", input: { json: '{"flag":true}', truncated: false } },
       { kind: "run", command: "date" },
       { kind: "fileChange", changes: [{ op: "update", path: "log" }] },
-      { kind: "fileChange", changes: [{ op: "unspecified", path: "config" }] },
+      { kind: "fileChange", changes: [{ op: "unspecified", path: "config", content: "" }] },
     ],
   );
   assert.deepEqual(completed[0]?.result, { status: "error", exitCode: 2, output: "failed" });

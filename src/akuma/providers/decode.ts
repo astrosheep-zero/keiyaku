@@ -82,17 +82,25 @@ export function observedChange(
   path: string,
   patch?: string,
   diffstat?: FileChange["diffstat"],
+  content?: string,
 ): FileChange {
   return {
     op,
     path,
     ...(patch === undefined ? {} : { patch }),
     ...(diffstat === undefined ? {} : { diffstat }),
+    ...(content === undefined ? {} : { content }),
   };
 }
 
-export function fileChangeToolCall(op: FileChange["op"], path: string | undefined): ToolCall | undefined {
-  return path === undefined ? undefined : { kind: "fileChange", changes: [{ op, path }] };
+export function fileChangeToolCall(
+  op: FileChange["op"],
+  path: string | undefined,
+  content?: string,
+): ToolCall | undefined {
+  return path === undefined
+    ? undefined
+    : { kind: "fileChange", changes: [observedChange(op, path, undefined, undefined, content)] };
 }
 
 export function attachObservedPatch(

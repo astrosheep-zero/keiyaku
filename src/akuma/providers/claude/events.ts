@@ -36,7 +36,7 @@ function structuredToolCall(name: string, input: unknown): ToolCall | undefined 
     case "WebSearch":
       return searchToolCall(value.query, "web");
     case "Write":
-      return fileChangeToolCall("add", trimmed(value.file_path));
+      return fileChangeToolCall("add", trimmed(value.file_path), stringValue(value.content));
     case "Edit":
       return fileChangeToolCall("update", trimmed(value.file_path));
     case "NotebookEdit":
@@ -89,7 +89,10 @@ function structuredFileChange(name: string, result: unknown): ToolCall | undefin
   const patch = stringValue(diff?.patch) ?? structuredPatchText(path, value.structuredPatch);
   const diffstat =
     diffCounts(diff?.additions, diff?.deletions) ?? (patch === undefined ? undefined : diffstatFromUnifiedPatch(patch));
-  return { kind: "fileChange", changes: [observedChange(op, path, patch, diffstat)] };
+  const content = name === "Write" && patch === undefined && value.staged !== true
+    ? stringValue(value.content)
+    : undefined;
+  return { kind: "fileChange", changes: [observedChange(op, path, patch, diffstat, content)] };
 }
 
 function assistantEvents(

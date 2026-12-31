@@ -102,6 +102,22 @@ test("tool observation bounds preserve Unicode and distinguish empty content fro
   assert.deepEqual(encodeAgentEvent(bounded), bounded);
 });
 
+test("written file content alone marks truncation and preserves empty versus absent", () => {
+  const write = (content?: string): AgentEvent => ({
+    type: "tool", phase: "completed", id: "write", name: "write",
+    call: { kind: "fileChange", changes: [{ op: "add", path: "a.ts", ...(content === undefined ? {} : { content }) }] },
+    result: { status: "ok" },
+  });
+  for (const event of [write(), write("")]) assert.deepEqual(decodeAgentEvent(encodeAgentEvent(event)), event);
+  const bounded = encodeAgentEvent(write("a" + "😀".repeat(20_000)));
+  assert.ok(bounded.type === "tool" && bounded.call.kind === "fileChange");
+  assert.equal(bounded.truncated, true);
+  const content = bounded.call.changes[0]?.content;
+  assert.equal(content, "a" + "😀".repeat(8_185) + "\n\u2026[truncated]");
+  assert.equal(content.length, 16_384);
+  assert.deepEqual(encodeAgentEvent(bounded), bounded);
+});
+
 test("event overflow preserves current state, FIFO narration, and a resettable loss count", async () => {
   const channel = new AgentEventChannel();
   channel.emit({ type: "session", coordinate: { sessionId: "old" } });
@@ -511,6 +527,36 @@ test("OpenCode completes with a native model, fork boundary, and verified edit e
   assert.deepEqual(native.calls.find((call) => call.path === `${native.sessionPath}/fork`)?.body, { before: "msg_terminal" });
 });
 
+test("OpenCode write completion keeps content unless a native patch supersedes it", async (t) => {
+  const native = opencodeFixture(t);
+  native.controls.onPrompt = (id) => {
+    native.admitted(id);
+    native.delivered(id);
+    native.step();
+    for (const [path, input, metadata] of [
+      ["bare.ts", { filePath: "bare.ts", content: "bare body" }, {}],
+      ["new.ts", { path: "new.ts", content: "" }, { files: [{ file: "new.ts", status: "added", additions: 0, deletions: 0 }] }],
+      ["old.ts", { filePath: "old.ts", content: "updated body" }, { files: [{ file: "old.ts", status: "modified", patch: PATCH }] }],
+    ] as const) {
+      const item = { assistantMessageID: "msg_assistant", id: path };
+      native.push("session.tool.input.started", { ...item, name: "write" });
+      native.push("session.tool.called", { ...item, input, executed: false });
+      native.push("session.tool.success", { ...item, metadata, content: [], executed: false });
+    }
+    native.complete();
+  };
+  const attempt = createOpencodeProvider(undefined, native.open).start(freshInput("write"));
+  const turn = await attempt.result;
+  const events = await collectEvents(turn.events);
+  await attempt.closed;
+  const writes = events.filter((event) => event.type === "tool" && event.phase === "completed");
+  assert.deepEqual(writes.map(({ call }) => call), [
+    { kind: "fileChange", changes: [{ op: "unspecified", path: "bare.ts", content: "bare body" }] },
+    { kind: "fileChange", changes: [{ op: "add", path: "new.ts", diffstat: { added: 0, removed: 0 }, content: "" }] },
+    { kind: "fileChange", changes: [{ op: "update", path: "old.ts", patch: PATCH }] },
+  ]);
+});
+
 test("OpenCode v2 composes headless permission rules below caller actions", () => {
   const base = composeHeadlessPermissionConfig();
   assert.deepEqual(base, { permissions: [
@@ -775,11 +821,16 @@ test("Pi emits correlated edit evidence once and never treats writes as patches"
     observe(end);
     observe(end);
   }
+  const starts = events.filter((event) => event.type === "tool" && event.phase === "started");
+  assert.deepEqual(starts.map(({ call }) => call), [
+    { kind: "fileChange", changes: [{ op: "update", path: "a.ts" }] },
+    { kind: "fileChange", changes: [{ op: "update", path: "a.ts", content: "not a patch" }] },
+  ]);
   const completions = events.filter((event) => event.type === "tool" && event.phase === "completed");
   assert.deepEqual(completions.map(({ call, result }) => [call, result]), [
     [{ kind: "fileChange", changes: [{ op: "update", path: "a.ts", diffstat: { added: 1, removed: 1 }, patch: PATCH }] },
       { status: "ok", output: "done" }],
-    [{ kind: "fileChange", changes: [{ op: "update", path: "a.ts" }] }, { status: "ok", output: "done" }],
+    [{ kind: "fileChange", changes: [{ op: "update", path: "a.ts", content: "not a patch" }] }, { status: "ok", output: "done" }],
   ]);
 });
 
@@ -957,6 +1008,35 @@ test("Claude edit narration preserves the native file and patch exactly once", a
     call: { kind: "fileChange", changes: [{ op: "update", path: "a.ts", diffstat: { added: 1, removed: 1 }, patch: PATCH }] },
     result: { status: "ok", output: "edited" },
   });
+});
+
+test("Claude native Write results retain content for patchless changes and prefer verified patches", async () => {
+  const { channel, tools, drain } = eventSink();
+  for (const result of [
+    { filePath: "new.ts", type: "create", content: "new file", userModified: true },
+    { filePath: "empty.ts", type: "update", content: "" },
+    { filePath: "edited.ts", type: "update", content: "replacement", gitDiff: { additions: 1, deletions: 1, patch: PATCH } },
+    { filePath: "staged.ts", type: "create", content: "awaiting review", staged: true },
+  ]) {
+    const id = result.filePath;
+    const invocation = { type: "tool_use", id, name: "Write", input: { file_path: id, content: "proposed write" } };
+    emitClaudeMessage({ type: "assistant", message: { content: [invocation] } } as SDKMessage, channel, tools);
+    emitClaudeMessage({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+      tool_use_result: result,
+    } as SDKMessage, channel, tools);
+  }
+  const events = (await drain()).filter((event) => event.type === "tool");
+  const started = events.filter((event) => event.phase === "started");
+  assert.deepEqual(started[0]?.call, { kind: "fileChange", changes: [{ op: "add", path: "new.ts", content: "proposed write" }] });
+  const completed = events.filter((event) => event.phase === "completed");
+  assert.deepEqual(completed.map(({ call }) => call), [
+    { kind: "fileChange", changes: [{ op: "add", path: "new.ts", content: "new file" }] },
+    { kind: "fileChange", changes: [{ op: "update", path: "empty.ts", content: "" }] },
+    { kind: "fileChange", changes: [{ op: "update", path: "edited.ts", diffstat: { added: 1, removed: 1 }, patch: PATCH }] },
+    { kind: "fileChange", changes: [{ op: "add", path: "staged.ts" }] },
+  ]);
 });
 
 function fakeCodex(t: TestContext) {

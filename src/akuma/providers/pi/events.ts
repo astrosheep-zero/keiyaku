@@ -45,9 +45,10 @@ function structuralCall(name: string, args: unknown): ToolCall | undefined {
         glob: name === "grep" ? value.glob : undefined,
       });
     case "edit":
+      return fileChangeToolCall("update", stringValue(value.path));
     case "write":
       // Native write does not prove creation versus overwrite.
-      return fileChangeToolCall("update", stringValue(value.path));
+      return fileChangeToolCall("update", stringValue(value.path), stringValue(value.content));
     default:
       return undefined;
   }

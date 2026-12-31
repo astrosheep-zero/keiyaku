@@ -47,6 +47,12 @@ function structuralCall(name: string, input: unknown): ToolCall | undefined {
       return searchToolCall(value?.pattern, name === "glob" ? "files" : "content", { path: value?.path });
     case "edit":
       return fileChangeToolCall("update", text(value?.path));
+    case "write":
+      return fileChangeToolCall(
+        "unspecified",
+        nonblank(value?.filePath) ?? nonblank(value?.path),
+        stringValue(value?.content),
+      );
     default:
       return undefined;
   }
@@ -87,7 +93,13 @@ function toolEvent(type: string, data: NativeData, tools: ToolObservations): voi
     return;
   }
   const refined = name === "edit" || name === "patch" || name === "write" ? observedChanges(data.metadata) : undefined;
-  tools.finish(id, { name, call: refined ?? otherToolCall(name) }, result(type, data));
+  const started = observed.call?.kind === "fileChange" ? observed.call.changes[0] : undefined;
+  const change = refined?.changes.length === 1 ? refined.changes[0] : undefined;
+  const call: ToolCall =
+    started?.content !== undefined && change?.path === started.path && change.patch === undefined
+      ? { kind: "fileChange", changes: [{ ...change, content: started.content }] }
+      : (refined ?? otherToolCall(name));
+  tools.finish(id, { name, call }, result(type, data));
 }
 function stepStarted(data: NativeData, events: Emitter): void {
   const model = object(data.model);

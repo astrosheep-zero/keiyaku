@@ -87,12 +87,12 @@ narration with the same bound, and older name-only activity decoding and
 presentation remain unchanged. A tool narration's native invocation identity is
 retained and projected alongside it, scoped to its Turn, so the same work stays
 correlatable across its start and its later witnessed completion under the one
-durable order. The observed result text and per-file patch content an adapter
-admitted when a call finished are retained under that same bound: a value
-observed empty stays distinct from one never observed, and a record written
-before those observations still decodes and still projects in its former shape,
-without migration or rewriting. Compaction retains open work, pending Tells,
-their required binding and delivery structure, and the interrupt frontier, while
+durable order. Heart retains and projects observed result text, per-file patches,
+and whole-file write content under the same narration bound and truncation
+semantics. It does not reconstruct missing evidence. An observed empty value
+stays distinct from absence, and older records without those observations keep
+their meaning without migration or rewriting. Compaction retains open work,
+pending Tells, their required binding and delivery structure, and the interrupt frontier, while
 old closed groups can become permanently unavailable. Obsolete automatic pending-input decisions are inert
 historical evidence: execution and eligibility never interpret, resolve, or
 remove them. Retention preserves references from that closed historical set

@@ -291,22 +291,21 @@ replace a generic fallback, and a later generic fallback cannot erase it. An
 adapter whose native protocol supplies no structured invocation arguments keeps
 a name-only fallback. Old name-only narration keeps its former presentation.
 
-Known structural tool normalization additionally preserves what the native
-surface actually observed when a call finished: its result text and the patch
-content of each file change it reported. Verified native completion evidence may
-refine the correlated paths, operation, change counts, and supplied patch. A
-refinement does not pair a newly observed patch with counts from an earlier
-observation. A display title, result prose, or an ambiguous native projection
-cannot establish a file path or patch. This is narration, never execution
-authority. It carries no raw native envelope or delta stream. Nothing
-reconstructs it from the working tree, from Git, or from proposed old and new
-text; a native field without verified producer evidence stays absent and is
-never synthesized. Observed content that exceeds the narration bound keeps an
-explicit visible truncation fact cut at a complete code-point boundary, so a cut
-diff cannot render as a complete one, and a value that was observed empty remains
-distinguishable from one the native surface never supplied. Observed result text
-is never the diagnostic clause a settled tool reports, and never enters the
-compact board presentation that clause feeds.
+Structural tool narration preserves observed result text and per-file evidence:
+patches, change counts, and verified native whole-file write content. Append
+fragments and proposed edits are not whole-file content. Verified native
+completion evidence may refine this evidence or replace written content with
+an observed patch for the correlated change. A refinement does not pair a new
+patch with earlier counts. A display title, result prose, or an ambiguous
+native projection cannot establish per-file evidence. This is narration, never
+execution authority. It carries no raw native envelope or delta stream. Neither
+a patch nor written content is synthesized from the working tree, Git, or
+proposed edit text, and written content is not a source of patches. Result text,
+patches, and written content share the narration bound. Truncation is marked
+and cuts at a complete code-point boundary. An observed empty value remains
+distinct from absence.
+Written content stays out of compact text presentation. Result text is not a
+settled tool's diagnostic clause and stays out of the compact board.
 
 Native extension load failures remain visible even when the native runtime can
 continue without the failed extension. The adapter reports the native cause to
