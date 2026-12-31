@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
+import { GIT_REF, readRef, repositoryAt, updateRefsAtomically, writeCommit } from "../src/git/repository.js";
 import { Keis, Repo, Settings } from "../src/index.js";
 import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import { withGitShim } from "./support/git.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
+import { temporaryDirectory } from "./support/process.js";
 
 test("a child lands into the appointed parent without changing parent authority or main", async () => {
   const raw = repositoryWithMain({ files: { "base.txt": "base\n", ".gitignore": "local.txt\n" } });
@@ -526,4 +528,48 @@ test("branch placement reports its stat on whichever operation satisfies the gat
     assert.equal(placed.placement.target, "refs/heads/main");
     assert.match(placed.placement.diff ?? "", /branch\.txt/u);
   }
+});
+
+test("a linked worktree HEAD and state ref share one expected-head transaction", async (t) => {
+  const raw = repositoryWithMain();
+  const path = join(temporaryDirectory(t, "keiyaku-target-ref-"), "parent");
+  raw.run(["worktree", "add", "--quiet", "--detach", path]);
+  const repository = await repositoryAt(raw.path);
+  const admin = raw.run(["-C", path, "rev-parse", "--path-format=absolute", "--git-dir"]).trim();
+  const ref = `worktrees/${basename(admin)}/HEAD`;
+  const initial = raw.run(["rev-parse", "HEAD"]).trim();
+  const tree = raw.run(["rev-parse", "HEAD^{tree}"]).trim();
+  const next = await writeCommit({ repository, tree, parent: initial, message: "landed" });
+  const state = await writeCommit({ repository, tree, parent: initial, message: "state" });
+  const replacement = await writeCommit({ repository, tree, parent: state, message: "next state" });
+
+  assert.equal(
+    (await updateRefsAtomically(repository, [{ ref: GIT_REF, newOid: state, expectedOid: null }])).kind,
+    "published",
+  );
+  assert.equal(
+    (
+      await updateRefsAtomically(repository, [
+        { ref: GIT_REF, newOid: replacement, expectedOid: state },
+        { ref, newOid: next, expectedOid: next },
+      ])
+    ).kind,
+    "non-published",
+  );
+  assert.equal(await readRef(repository, GIT_REF), state);
+  assert.equal(await readRef(repository, ref), initial);
+
+  assert.equal(
+    (
+      await updateRefsAtomically(repository, [
+        { ref: GIT_REF, newOid: replacement, expectedOid: state },
+        { ref, newOid: next, expectedOid: initial },
+      ])
+    ).kind,
+    "published",
+  );
+  assert.equal(await readRef(repository, GIT_REF), replacement);
+  assert.equal(await readRef(repository, ref), next);
+  assert.equal(raw.run(["-C", path, "rev-parse", "HEAD"]).trim(), next);
+  await assert.rejects(readRef(repository, "worktrees/parent/../HEAD"), /invalid Git ref/u);
 });

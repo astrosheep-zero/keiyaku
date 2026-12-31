@@ -1,4 +1,4 @@
-import { accepted, present, repositoryWithMain } from "./support/library-verbs.js";
+import { accepted, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
 import { withGitShim } from "./support/git.js";
@@ -21,14 +21,13 @@ function document(title: string, patterns: readonly string[]): string {
   });
 }
 
-async function bind(repository: ReturnType<typeof repositoryWithMain>, title: string, patterns: readonly string[]) {
-  const result = accepted(
-    await Keis.of(await Repo.at(repository.path)).bind({
-      terms: document(title, patterns),
-      gates: [],
-    }),
-  );
-  return { id: present(await result.kei.state()).id, kei: result.kei };
+async function bind(
+  repository: ReturnType<typeof repositoryWithMain>,
+  title: string,
+  patterns: readonly string[],
+  options: { gates?: readonly string[] } = { gates: [] },
+) {
+  return accepted(await Keis.of(await Repo.at(repository.path)).bind({ terms: document(title, patterns), ...options }));
 }
 
 async function read(
@@ -44,15 +43,15 @@ test("Kanshi Region reads own declarations, grouped contract overlaps, and query
   const repository = repositoryWithMain();
   const first = await bind(repository, "Region first", ["src/**", "docs/guide/**"]);
   const second = await bind(repository, "Region second", ["src/cli/**", "tests/**"]);
-  const firstIsLeft = first.id.localeCompare(second.id) < 0;
+  const firstIsLeft = first.contractId.localeCompare(second.contractId) < 0;
 
-  const own = await read(repository, { kind: "contract", contract: first.id });
+  const own = await read(repository, { kind: "contract", contract: first.contractId });
   assert.deepEqual(own, {
     kind: "contract-region",
-    id: first.id,
+    id: first.contractId,
     patterns: ["src/**", "docs/guide/**"],
     overlaps: [
-      { contractId: second.id, patterns: [{ mine: "src/**", theirs: "src/cli/**", relation: "theirs-within-mine" }] },
+      { contractId: second.contractId, patterns: [{ mine: "src/**", theirs: "src/cli/**", relation: "theirs-within-mine" }] },
     ],
   });
 
@@ -62,21 +61,21 @@ test("Kanshi Region reads own declarations, grouped contract overlaps, and query
     overlaps: firstIsLeft
       ? [
           {
-            contractId: first.id,
+            contractId: first.contractId,
             patterns: [{ mine: "src/cli/invoke.ts", theirs: "src/**", relation: "mine-within-theirs" }],
           },
           {
-            contractId: second.id,
+            contractId: second.contractId,
             patterns: [{ mine: "src/cli/invoke.ts", theirs: "src/cli/**", relation: "mine-within-theirs" }],
           },
         ]
       : [
           {
-            contractId: second.id,
+            contractId: second.contractId,
             patterns: [{ mine: "src/cli/invoke.ts", theirs: "src/cli/**", relation: "mine-within-theirs" }],
           },
           {
-            contractId: first.id,
+            contractId: first.contractId,
             patterns: [{ mine: "src/cli/invoke.ts", theirs: "src/**", relation: "mine-within-theirs" }],
           },
         ],
@@ -87,7 +86,7 @@ test("Region text preserves exact and containment pairs in the same peer", async
   const repository = repositoryWithMain();
   const first = await bind(repository, "Mixed overlap", ["src/**"]);
   const result = await read(repository, { kind: "path", patterns: ["src/**", "src/file.ts"] });
-  assert.deepEqual(result, { kind: "region-overlaps", overlaps: [{ contractId: first.id, patterns: [
+  assert.deepEqual(result, { kind: "region-overlaps", overlaps: [{ contractId: first.contractId, patterns: [
     { mine: "src/**", theirs: "src/**" },
     { mine: "src/file.ts", theirs: "src/**", relation: "mine-within-theirs" },
   ] }] });
@@ -200,24 +199,24 @@ test("shared Region read is exposed by observation, verb, CLI text and JSON with
   assert.equal(declarations.kind, "region-declarations");
   if (declarations.kind !== "region-declarations") throw new Error("expected default declarations");
   const declarationOrder = new Map((declarations.declarations ?? []).map((item, index) => [item.id, index]));
-  assert.ok(!(declarations.declarations ?? []).some(({ id }) => id === settled.id));
+  assert.ok(!(declarations.declarations ?? []).some(({ id }) => id === settled.contractId));
   const ordered = (...items: readonly ContractId[]): readonly ContractId[] =>
     [...items].sort((left, right) => declarationOrder.get(left)! - declarationOrder.get(right)!);
   const side = (pattern: string, ids: readonly ContractId[]) => ({ pattern, contracts: ordered(...ids) });
   const expectedGroups: readonly RegionSharedGroup[] = [
     {
-      left: side("src/**", [first.id]),
-      right: side("src/file.ts", [first.id, second.id, third.id]),
+      left: side("src/**", [first.contractId]),
+      right: side("src/file.ts", [first.contractId, second.contractId, third.contractId]),
       relation: "theirs-within-mine",
     },
-    { left: side("src/file.ts", [first.id, second.id, third.id]) },
-    { left: side("src/**", [first.id]), right: side("src/a.ts", [fourth.id]), relation: "theirs-within-mine" },
-    { left: side("src/**", [first.id]), right: side("src/b.ts", [fifth.id]), relation: "theirs-within-mine" },
+    { left: side("src/file.ts", [first.contractId, second.contractId, third.contractId]) },
+    { left: side("src/**", [first.contractId]), right: side("src/a.ts", [fourth.contractId]), relation: "theirs-within-mine" },
+    { left: side("src/**", [first.contractId]), right: side("src/b.ts", [fifth.contractId]), relation: "theirs-within-mine" },
   ];
   const shared: RegionRead = { kind: "region-shared", groups: expectedGroups };
   const observed = await Kanshi.of({ world, repo }).region({ kind: "shared" });
   assert.deepEqual(observed, shared);
-  assert.equal(JSON.stringify(observed).includes(settled.id), false);
+  assert.equal(JSON.stringify(observed).includes(settled.contractId), false);
 
   const facet = Keiyaku.for({ cwd: repository.path, environment: {} });
   assert.deepEqual(await facet.region({ shared: true }), shared);
@@ -253,30 +252,30 @@ test("shared Region read is exposed by observation, verb, CLI text and JSON with
   assert.ok(fileBlock !== undefined);
   assert.deepEqual(
     fileBlock.split("\n").slice(1).map((line) => line.trim()),
-    ordered(first.id, second.id, third.id),
+    ordered(first.contractId, second.contractId, third.contractId),
   );
   const filePair = blocks.find((block) => block.split("\n")[0]?.startsWith("src/** ~ src/file.ts  "));
   assert.ok(filePair !== undefined);
   assert.match(filePair.split("\n")[0]!, /right within left/u);
-  for (const id of ordered(first.id, second.id, third.id)) assert.ok(filePair.includes(id));
+  for (const id of ordered(first.contractId, second.contractId, third.contractId)) assert.ok(filePair.includes(id));
   const aBlock = blocks.find((block) => block.split("\n")[0]?.startsWith("src/** ~ src/a.ts  "));
   const bBlock = blocks.find((block) => block.split("\n")[0]?.startsWith("src/** ~ src/b.ts  "));
-  assert.ok(aBlock?.includes(fourth.id) === true);
-  assert.ok(bBlock?.includes(fifth.id) === true);
-  assert.ok(aBlock?.includes(first.id) === true);
+  assert.ok(aBlock?.includes(fourth.contractId) === true);
+  assert.ok(bBlock?.includes(fifth.contractId) === true);
+  assert.ok(aBlock?.includes(first.contractId) === true);
   assert.ok(!lines.some((line) => line.includes("src/a.ts") && line.includes("src/b.ts")));
-  assert.equal(text.includes(settled.id), false);
+  assert.equal(text.includes(settled.contractId), false);
 
   const pathRead = await read(repository, { kind: "path", patterns: ["src/z.ts"] });
   assert.equal(pathRead.kind, "region-overlaps");
   if (pathRead.kind !== "region-overlaps") throw new Error("expected path overlaps");
   assert.ok((pathRead.overlaps ?? []).length > 0);
-  assert.ok((pathRead.overlaps ?? []).every(({ contractId: id }) => id !== settled.id));
-  const addressed = await read(repository, { kind: "contract", contract: first.id });
+  assert.ok((pathRead.overlaps ?? []).every(({ contractId: id }) => id !== settled.contractId));
+  const addressed = await read(repository, { kind: "contract", contract: first.contractId });
   assert.equal(addressed.kind, "contract-region");
-  assert.deepEqual(await read(repository, { kind: "contract", contract: settled.id }), {
+  assert.deepEqual(await read(repository, { kind: "contract", contract: settled.contractId }), {
     kind: "contract-terminal",
-    id: settled.id,
+    id: settled.contractId,
   });
 });
 
@@ -310,4 +309,18 @@ test("shared Region distinguishes empty, self-only, absent and failed reads", as
     assert.match(text, /× region/u);
     assert.match(text, /region read unavailable/u);
   });
+});
+
+test("bind exposes only live-peer Region witnesses from one document read", async () => {
+  const repository = repositoryWithMain();
+  const first = await bind(repository, "First", ["src/**"], {});
+  const second = await bind(repository, "Second", ["src/api/**"], {});
+
+  assert.deepEqual(second.overlaps, [
+    {
+      contractId: first.contractId,
+      patterns: [{ mine: "src/api/**", theirs: "src/**", relation: "mine-within-theirs" }],
+    },
+  ]);
+  assert.equal(second.warnings, undefined);
 });

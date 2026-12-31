@@ -1,9 +1,8 @@
-import { accepted, present, repositoryWithMain } from "./support/library-verbs.js";
+import { accepted, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { projectSettings } from "../src/settings.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import {
@@ -16,12 +15,15 @@ import {
 import { contractId } from "../src/core/facts/types.js";
 import { worktreePath } from "../src/git/workspace.js";
 import { Keis, Repo } from "../src/index.js";
+import type { HookCommand } from "../src/git/hooks.js";
 import { repositoryAt } from "../src/git/repository.js";
+import { appointedWorktreePath } from "./support/git.js";
+import { temporaryDirectory } from "./support/process.js";
 
 function contractBody(title: string): string {
   return contractMarkdown(title, {
-    Intent: "Keep and reuse appointed worktree Place paths.",
-    Design: "Use the appointed Place path.",
+    Intent: "Keep worktree Places and their hook effects recoverable.",
+    Design: "Reconcile the managed worktree at its appointed path.",
     Region: "```\nsrc/**\n```",
   });
 }
@@ -84,9 +86,14 @@ test("readable Place rotation reuses freed names on wrap and numbers only when f
   assert.equal(new Set(register.values()).size, fill.length + 1);
 });
 
-test("terminal cleanup releases the Place only after hooks and removal succeed", async () => {
+function settingsHooks(root: string, hooks: Readonly<Record<string, readonly HookCommand[]>>): void {
+  mkdirSync(join(root, ".keiyaku"), { recursive: true });
+  writeFileSync(join(root, ".keiyaku", "settings.json"), `${JSON.stringify({ worktree: hooks })}\n`);
+}
+
+test("terminal cleanup releases the Place only after hooks and removal succeed", async (t) => {
   const repository = repositoryWithMain();
-  const directory = mkdtempSync(join(tmpdir(), "keiyaku-place-hook-"));
+  const directory = temporaryDirectory(t, "keiyaku-place-hook-");
   const attempts = join(directory, "attempts.log");
   const ready = join(directory, "ready");
   const destroy = {
@@ -102,11 +109,7 @@ test("terminal cleanup releases the Place only after hooks and removal succeed",
     ],
     timeoutMs: 5_000,
   };
-  mkdirSync(join(repository.path, ".keiyaku"), { recursive: true });
-  writeFileSync(
-    join(repository.path, ".keiyaku", "settings.json"),
-    `${JSON.stringify({ worktree: { create: [], destroy: [destroy] } })}\n`,
-  );
+  settingsHooks(repository.path, { create: [], destroy: [destroy] });
   const settings = await projectSettings(repository.path);
   const repo = await Repo.at(repository.path);
   const bound = accepted(
@@ -115,23 +118,77 @@ test("terminal cleanup releases the Place only after hooks and removal succeed",
     }),
   );
   const git = await repositoryAt(repository.path);
-  const appointment = await readManagedWorktreeAppointment(git, present(await bound.kei.state()).id);
+  const appointment = await readManagedWorktreeAppointment(git, bound.contractId);
   assert.ok(appointment.kind === "appointed", 'expected appointment.kind = "appointed"');
   assert.equal(bound.worktreePath, appointment.path);
   assert.match(basename(appointment.path), /^[a-z]+$/u);
   const failed = accepted(await bound.kei.abandon({}));
   assert.ok((failed.errors ?? []).length > 0, JSON.stringify(failed));
   assert.equal(existsSync(appointment.path), true);
-  assert.deepEqual(await readManagedWorktreeAppointment(git, present(await bound.kei.state()).id), appointment);
+  assert.deepEqual(await readManagedWorktreeAppointment(git, bound.contractId), appointment);
   writeFileSync(ready, "ready\n");
   const released = await Keis.of(repo, { settings }).reconcile({
-    contract: present(await bound.kei.state()).id,
+    contract: bound.contractId,
     retryHooks: true,
   });
   assert.ok(released.kind === "contract");
   assert.equal((released.errors ?? []).length, 0, JSON.stringify(released));
   assert.equal(existsSync(appointment.path), false);
-  assert.deepEqual(await readManagedWorktreeAppointment(git, present(await bound.kei.state()).id), {
+  assert.deepEqual(await readManagedWorktreeAppointment(git, bound.contractId), {
     kind: "unappointed",
   });
+});
+
+function lines(path: string): readonly string[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .trim()
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
+
+test("a managed create phase reports its first failing command and runs no later command", async (t) => {
+  const repository = repositoryWithMain();
+  const commands = join(temporaryDirectory(t, "keiyaku-hook-failure-"), "commands.log");
+  const append = (value: string) =>
+    `require("node:fs").appendFileSync(${JSON.stringify(commands)}, ${JSON.stringify(value)})`;
+  const prepare = (fails: boolean): HookCommand => ({
+    name: "prepare",
+    argv: [
+      process.execPath,
+      "-e",
+      `${append("prepare\n")}${fails ? '; process.stderr.write("prepare failed\\n"); process.exit(7)' : ""}`,
+    ],
+    timeoutMs: 5_000,
+  });
+  const later: HookCommand = { name: "later", argv: [process.execPath, "-e", append("later\n")], timeoutMs: 5_000 };
+  settingsHooks(repository.path, { create: [prepare(true), later], destroy: [] });
+  const settings = await projectSettings(repository.path);
+  const repo = await Repo.at(repository.path);
+  const bound = accepted(
+    await Keis.of(repo, { settings }).bind({
+      terms: contractBody("Failing create hook"),
+    }),
+  );
+  const id = bound.contractId;
+  const worktree = await appointedWorktreePath(await repositoryAt(repository.path), id);
+  assert.equal(bound.worktreePath, worktree);
+
+  const lag = bound.errors?.find((diagnostic) => diagnostic.includes("worktree-hook-failed"));
+  assert.ok(lag, JSON.stringify(bound));
+  for (const evidence of ["create", worktree, "prepare", "exit 7", "prepare failed"]) assert.ok(lag.includes(evidence), lag);
+  assert.deepEqual(lines(commands), ["prepare"]);
+  assert.equal(existsSync(worktree), true);
+
+  settingsHooks(repository.path, { create: [prepare(false), later], destroy: [] });
+  const repaired = await Keis.of(repo, { settings: await projectSettings(repository.path) }).reconcile({
+    contract: id,
+    retryHooks: true,
+  });
+  assert.ok(repaired.kind === "contract");
+  assert.equal(
+    (repaired.errors ?? []).some((diagnostic) => diagnostic.includes("worktree-hook-failed")),
+    false,
+  );
+  assert.deepEqual(lines(commands), ["prepare", "prepare", "later"]);
 });

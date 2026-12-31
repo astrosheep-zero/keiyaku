@@ -37,7 +37,7 @@ test("a root SDK error keeps its exact Tell failure receipt and native cause", a
 /**
  * The package-root bind surface owns the one omitted-target default: the current branch of the
  * caller's explicit Repo worktree coordinate, with `null` as the deliberate targetless spelling.
- * The CLI edge's own literal flags are witnessed separately in tests/cli-bind-target.test.ts.
+ * The CLI edge's own literal flags are witnessed separately in tests/cli-adaptation.test.ts.
  */
 test("public Keis.bind omitted target names the Repo worktree branch", async () => {
   const raw = repositoryWithMain();

@@ -1,15 +1,22 @@
-import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { Keis, Repo } from "../src/index.js";
-import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
 import { acquireSqliteTransactionLock } from "../src/coordination/sqlite-transaction-lock.js";
+import { privateStatePublicationSeatPath } from "../src/git/private-state-seat.js";
+import {
+  withGitDecodeChannel,
+  withGitReadObservation,
+  type GitDecodeChannel,
+  type GitReadObservation,
+} from "../src/git/read-observation.js";
+import { GIT_REF, readGitPaths, readRef, repositoryAt, updateGitTree, writeBlob, type TreeChange } from "../src/git/repository.js";
+import { captureWorkspaceTree } from "../src/git/workspace.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
-import { readRef, repositoryAt } from "../src/git/repository.js";
 import { readManagedWorktreeAppointment } from "../src/workspace-place.js";
-import { appointedWorktreePath, candidatePinRefFor, deliveryRefFor } from "./support/git.js";
+import { appointedWorktreePath, candidatePinRefFor, deliveryRefFor, makeGitRepository } from "./support/git.js";
+import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
 
 async function withPlaceWritesBlocked<T>(git: Awaited<ReturnType<typeof repositoryAt>>, run: () => Promise<T>) {
   const directory = join(git.commonDirectory, "keiyaku");
@@ -48,9 +55,7 @@ test("rewritten target history repairs missing custody without reporting target 
   const contract = bound.kei;
   const state = present(await contract.state());
   const worktree = await appointedWorktreePath(await repositoryAt(repository.path), state.id);
-  writeFileSync(join(worktree, "candidate.txt"), "candidate\n");
-  repository.run(["-C", worktree, "add", "candidate.txt"]);
-  repository.run(["-C", worktree, "commit", "--quiet", "-m", "candidate"]);
+  commitCandidate(repository, worktree);
   await contract.deliver();
   writeFileSync(join(repository.path, "target-only.txt"), "target only\n");
   repository.run(["add", "target-only.txt"]);
@@ -84,4 +89,95 @@ test("rewritten target history repairs missing custody without reporting target 
   assert.equal(await readRef(git, candidatePinRefFor(reviewed.id)), integration);
   assert.equal(repository.run(["rev-parse", "refs/heads/main"]).trim(), rewritten);
   assert.equal((report.errors ?? []).length, 0);
+});
+
+test("Git read observation returns typed missing objects and closes its capabilities", async () => {
+  const repository = makeGitRepository();
+  const missingOid = "0".repeat(40);
+  let retained: GitReadObservation | undefined;
+  let retainedChannel: GitDecodeChannel | undefined;
+  const git = await repositoryAt(repository.path);
+  const result = await withGitDecodeChannel(git, (channel) => {
+    retainedChannel = channel;
+    return withGitReadObservation(git, channel, async (observation) => {
+      retained = observation;
+      return (await observation.readBlobs([missingOid])).get(missingOid);
+    });
+  });
+  assert.deepEqual(result, { kind: "missing" });
+  await assert.rejects(readGitPaths(git, ["../invalid"]), /invalid Git path/u);
+  await assert.rejects(retained!.selectPaths([]), /Git read observation is closed/u);
+  await assert.rejects(retained!.readBlobs([]), /Git read observation is closed/u);
+  await assert.rejects(retained!.resolveRef("refs/heads/main"), /Git read observation is closed/u);
+  await assert.rejects(retainedChannel!.readObjects([]), /Git decode channel is closed/u);
+  await assert.rejects(retainedChannel!.readRef(GIT_REF), /Git decode channel is closed/u);
+  await assert.rejects(retainedChannel!.readTreeSelection(missingOid, {}), /Git decode channel is closed/u);
+});
+
+test("native private-tree publication preserves unknown leaves and literal paths while pruning empty directories", async () => {
+  const raw = repositoryWithMain();
+  const repository = await repositoryAt(raw.path);
+  const blob = await writeBlob(repository, "unknown authority\n");
+  const replacement = await writeBlob(repository, "new authority\n");
+  const commit = raw.run(["rev-parse", "HEAD"]).trim();
+  const leaves = new Map<string, TreeChange>([
+    ["authority/journal", { oid: blob }],
+    ["authority/delete", { oid: blob }],
+    ["unknown/executable", { oid: blob, mode: "100755" }],
+    ["unknown/symlink", { oid: blob, mode: "120000" }],
+    ["unknown/gitlink", { oid: commit, mode: "160000", type: "commit" }],
+    ["unknown/tab\tline\nback\\slash", { oid: blob }],
+    ["unknown/:(literal)*[name]", { oid: blob }],
+  ]);
+  const initial = await updateGitTree(repository, null, leaves);
+  assert.equal(raw.run(["show", `${initial}:authority/journal`]), "unknown authority\n");
+  const empty = raw.run(["mktree"], "").trim();
+  const base = raw.run(["mktree", "-z"], raw.run(["ls-tree", "-z", initial]) + `040000 tree ${empty}\tempty\0`).trim();
+  const before = raw.run(["ls-tree", "-r", "-z", base]).split("\0").filter(Boolean);
+  const result = await updateGitTree(
+    repository,
+    base,
+    new Map([
+      ["authority/journal", { oid: replacement }],
+      ["authority/delete", null],
+      ["unknown/:(literal)*[name]", { oid: replacement, mode: "100755" }],
+    ]),
+  );
+  const after = raw.run(["ls-tree", "-r", "-z", result]).split("\0").filter(Boolean);
+  const preserved = (records: readonly string[]) =>
+    records.filter((record) => {
+      const path = record.slice(record.indexOf("\t") + 1);
+      return !["authority/journal", "authority/delete", "unknown/:(literal)*[name]"].includes(path);
+    });
+  assert.deepEqual(preserved(after), preserved(before));
+  assert.equal(raw.run(["show", `${result}:authority/journal`]), "new authority\n");
+  assert.equal(
+    after.some((record) => record.endsWith("\tauthority/delete")),
+    false,
+  );
+  assert.ok(after.includes(`100755 blob ${replacement}\tunknown/:(literal)*[name]`));
+  assert.equal(raw.run(["ls-tree", result, "--", "empty"]), "");
+  assert.equal(await updateGitTree(repository, null, new Map()), empty);
+});
+
+test("fresh capture takes final staged, unstaged, deleted and untracked bytes", async () => {
+  const repository = repositoryWithMain({ files: { "tracked.txt": "base\n", "deleted.txt": "delete\n" } });
+  writeFileSync(join(repository.path, "tracked.txt"), "staged\n");
+  repository.run(["add", "tracked.txt"]);
+  writeFileSync(join(repository.path, "tracked.txt"), "final\n");
+  rmSync(join(repository.path, "deleted.txt"));
+  writeFileSync(join(repository.path, "untracked.txt"), "new\n");
+
+  const index = repository.run(["rev-parse", "--path-format=absolute", "--git-path", "index"]).trim();
+  const originalIndex = readFileSync(index);
+  const originalHead = repository.run(["rev-parse", "HEAD"]).trim();
+  const captured = await captureWorkspaceTree(await repositoryAt(repository.path), repository.path);
+  assert.deepEqual(readFileSync(index), originalIndex);
+  assert.equal(repository.run(["rev-parse", "HEAD"]).trim(), originalHead);
+  assert.equal(captured.head, originalHead);
+
+  assert.equal(captured.dirty, true);
+  assert.equal(repository.run(["show", `${captured.tree}:tracked.txt`]), "final\n");
+  assert.equal(repository.run(["show", `${captured.tree}:untracked.txt`]), "new\n");
+  assert.equal(repository.run(["ls-tree", "--name-only", captured.tree]), "tracked.txt\nuntracked.txt\n");
 });

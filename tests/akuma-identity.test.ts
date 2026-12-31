@@ -1,7 +1,9 @@
-import { temporaryDirectory } from "./support/process.js";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   allocateAkumaDirectory,
@@ -12,6 +14,7 @@ import {
 } from "../src/akuma/identity.js";
 import { validateAkumaName } from "../src/identity/normalize.js";
 import { matchesAkumaGlob, parseAkumaAlias, parseAkumaGlob } from "../src/identity/selector.js";
+import { temporaryDirectory } from "./support/process.js";
 
 test("Aku identity has one exact durable spelling", async () => {
   assert.equal(akumaId({ akumaName: "claude", suffix: "12ab34cd" }), "aku/claude/12ab34cd");
@@ -65,3 +68,45 @@ test("directory creation is the identity allocation adjudicator", async (context
   assert.equal(existsSync(allocated.paths.directory), true);
   assert.equal(readFileSync(join(runRoot, ".gitignore"), "utf8"), "*\n");
 });
+
+test(
+  "SQLite releases an exclusive leash when its holder is killed",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const root = temporaryDirectory(t, "keiyaku-akuma-leash-");
+    const path = join(root, "leash.db");
+    const source = [
+      'import { DatabaseSync } from "node:sqlite";',
+      "const db = new DatabaseSync(process.argv[1]);",
+      "db.exec('CREATE TABLE IF NOT EXISTS leash (singleton INTEGER PRIMARY KEY) STRICT');",
+      "db.exec('BEGIN EXCLUSIVE');",
+      "process.stdout.write('ready\\n');",
+      "setInterval(() => {}, 1_000);",
+    ].join(" ");
+    const holder = spawn(process.execPath, ["--input-type=module", "-e", source, path], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        holder.once("error", reject);
+        holder.stdout.once("data", () => resolve());
+      });
+      const blocked = new DatabaseSync(path, { timeout: 0 });
+      assert.throws(() => blocked.exec("BEGIN EXCLUSIVE"), /database is locked/);
+      blocked.close();
+
+      holder.kill("SIGKILL");
+      await once(holder, "exit");
+
+      const successor = new DatabaseSync(path, { timeout: 0 });
+      successor.exec("BEGIN EXCLUSIVE");
+      successor.exec("ROLLBACK");
+      successor.close();
+    } finally {
+      if (holder.exitCode === null && holder.signalCode === null) {
+        holder.kill("SIGKILL");
+        await once(holder, "exit");
+      }
+    }
+  },
+);

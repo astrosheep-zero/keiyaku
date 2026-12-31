@@ -1,5 +1,4 @@
-import { accepted, present, repositoryWithMain } from "./support/library-verbs.js";
-import { contractMarkdown } from "./support/markdown.js";
+import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,19 +9,12 @@ import { prepareDelivery } from "../src/protocol/deliver.js";
 import { Keis, Repo } from "../src/index.js";
 import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
 
-function contractBody(): string {
-  return contractMarkdown("Delivery patch identity", {
-    Intent: "Keep patch-content identity independent of commit identity so equal patch bytes share one ChangeId.",
-    Design: "Prepare a targetless delivery from the current worktree.",
-    Region: "~~~\nsrc/git/**\n~~~",
-  });
-}
-
 test("targeted integration refuses unrelated histories without invoking merge-tree", async () => {
   const repository = repositoryWithMain({ files: { "shared.txt": "base\n" } });
+  const terms = document();
   const bound = accepted(
     await Keis.of(await Repo.at(repository.path)).bind({
-      terms: contractBody(),
+      terms,
       target: "refs/heads/main",
     }),
   );
@@ -39,7 +31,7 @@ test("targeted integration refuses unrelated histories without invoking merge-tr
     { contractId: state.id, coordinates: state.coordinates },
     {
       title: "Unrelated delivery",
-      document: contractBody(),
+      document: terms,
       requireBranchesToBeUpToDate: false,
     },
   );
