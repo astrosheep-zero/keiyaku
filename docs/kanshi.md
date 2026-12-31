@@ -71,33 +71,34 @@ phase; different kinds of outstanding evidence can count the same delivery.
 Skipped journals make membership and its counts explicitly partial, never a
 known zero or a claim of complete totals.
 
-The selector-free World report identifies its composite family. Each product
-owns its default membership and order; Akuma and Debt keep their existing
-apertures. Kanshi keeps unresolved Akuma faults visible without treating them
-as running. Every selected Akuma stays in its own section with its supplied
-complete Contract association, including links to terminal or missing
-Contracts. Failed Contract or association observation never hides readable
-peers or establishes an absent link. Dispatch association does not assert
-liveness. No priority, responsibility, or need for intervention is inferred
-from age or lack of motion.
+The selector-free World report identifies its composite family. The World
+Akuma section ranks all readable Akumas by the owner's activity order before
+applying its bound. Running, settled, and faulted Akumas compete on recency
+alone: recent completions remain visible, and old faults can age out. Every
+selected Akuma stays in its own section with its supplied complete Contract
+association, including links to terminal or missing Contracts. Failed Contract
+or association observation never hides readable peers or establishes an absent
+link. Dispatch association does not assert liveness. No priority, responsibility,
+or need for intervention is inferred from age or lack of motion.
 
 The standalone Contract catalogue is strictly journal-only and retains bounded
 omissions and unreadable records independently. The World Contract board does
 not call addressed status or judge checkout conflict or target lag for its
 rows; it may perform best-effort read-only workspace diffstat and activity
 observations (falling back to recorded delivery diff when unappointed) and fold
-in live attached Akuma activity so each active Contract carries compact change
+in attached Akuma activity so each active Contract carries compact change
 volume and last activity without failing the board when a workspace is missing
-or unreadable. World Contract rows keep only non-settled (live running and
-faulted) Akuma associations when Akuma observation is available, whereas
-addressed Contract status retains complete historical Dispatch links. Selected Contract status retains its exact owner observation
-across every phase; terminal lifecycle does not erase evidence or establish
-placement from gate testimony. Addressed evidence retains each requirement's
-stable identity and full native judgment. Current Verification positions
-supplement those identities for display. Kanshi does not manufacture aggregate
-testimony, recompute currentness, or infer a producer run. Full physical
-workspace and target diagnostics belong to addressed status, which requires
-selection of a single Contract or Akuma rather than standing in for the board or counts.
+or unreadable. When Akuma observation is available, World Contract rows keep
+only non-settled Akuma associations, including running and faulted Akumas beyond
+the Akuma section's bound. Addressed Contract status retains complete historical
+Dispatch links and the exact owner observation across every phase; terminal
+lifecycle does not erase evidence or establish placement from gate testimony.
+Addressed evidence retains each requirement's stable identity and full native
+judgment. Current Verification positions supplement those identities for
+display. Kanshi does not manufacture aggregate testimony, recompute currentness,
+or infer a producer run. Full physical workspace and target diagnostics belong
+to addressed status, which requires selection of a single Contract or Akuma
+rather than standing in for the board or counts.
 Unmerged index evidence remains visible even without a live merge operation;
 an unavailable index never proves a conflict-free workspace.
 Contract wait observes the journal without enriching it with physical evidence.

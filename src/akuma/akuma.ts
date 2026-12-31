@@ -381,14 +381,15 @@ export async function observeAkumaRoster(
   return rosterResult(observedAt, bounded.rows, bounded.hasMore);
 }
 
-/** World board observation: bounded active rows plus exact readable total and full active/faulted index. */
+/** World board observation: bounded recent rows plus exact readable total and full non-settled index. */
 export async function observeAkumaBoard(path: WorldRoot, limit: number): Promise<AkumaBoardPage> {
   const observedAt = new Date().toISOString();
   const known = await knownAkuma(path);
-  const observed = await observeRows(known.rows, undefined);
+  const observed = await observeRows(known.rows, "all");
   const bounded = projectBoundedList(observed.rows, limit);
   const active = new Map<AkumaId, AkumaBoardActivity>();
   for (const row of observed.rows) {
+    if (akumaLifecycle(row.life) === "settled") continue;
     const at = activityAt(row) ?? undefined;
     active.set(row.id, { life: row.life, ...(at === undefined ? {} : { activityAt: at }) });
   }

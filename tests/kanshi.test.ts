@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Akumas, Debts, Keis, Keiyaku, Repo, World } from "../src/index.js";
-import { appendActivity, beginTurn } from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, breakBody, finishBodyIfIdle } from "../src/akuma/heart/index.js";
 import type { AkumaId } from "../src/akuma/identity.js";
 import { moveAlias } from "../src/alias/index.js";
 import { contractId, type ContractId } from "../src/core/facts/types.js";
@@ -18,7 +18,7 @@ import { GIT_FORMAT_PATH, repositoryAt, updateRefsAtomically, writeBlob, writeSt
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { Kanshi, type ContractKanshiDetail, type KanshiReport } from "../src/kanshi/index.js";
 import type { WorldRoot } from "../src/world.js";
-import { allocatedHeart, bornBody, bornLineageAkuma } from "./support/akuma-fixtures.js";
+import { allocatedHeart, bornBody } from "./support/akuma-fixtures.js";
 import { cliJson, runCli } from "./support/cli-fixtures.js";
 import { withGitShim, type TestGitRepository } from "./support/git.js";
 import { accepted, commitCandidate, present, repositoryWithMain } from "./support/library-verbs.js";
@@ -103,26 +103,41 @@ test("Kanshi captures immutable coordinates without observation and reads fresh 
   assert.equal((await view.counts()).contracts, 1);
 });
 
-test("World selects live work before bounding and retains proven links through Dispatch damage", async (t) => {
+test("World ranks Akumas by recency across lifecycles and retains proven links through Dispatch damage", async (t) => {
   const { world, repository, debts, bind, dispatch, view } = await fixture();
   const held = accepted(await debts.add({ title: "Dispatch holder" }));
   const bound = await bind("Assigned", { debt: held.id });
-  const settled = await bornLineageAkuma({
-    root: world, akumaName: "watcher", draw: "cafe0010", createdAt: "2026-08-10T00:00:00.000Z",
-  });
+  const settled = await bornBody(world, "cafe0014", "2026-08-07T00:00:00.000Z");
+  try {
+    await finishBodyIfIdle(settled.allocated.paths, {
+      sequence: settled.body.sequence, at: "2026-08-10T00:00:00.000Z",
+    });
+  } finally {
+    settled.holder.release();
+  }
+  const older = "2026-08-08T00:00:00.000Z";
+  const faulted = await bornBody(world, "cafe0010", older);
+  try {
+    await breakBody(faulted.allocated.paths, { sequence: faulted.body.sequence, end: "put-down", at: older });
+  } finally {
+    faulted.holder.release();
+  }
   const child = await bornBody(world, "cafe0011", at);
   t.after(() => child.holder.release());
   const peer = await bornBody(world, "cafe0012", at);
   t.after(() => peer.holder.release());
   const id = child.allocated.id;
   const peerId = peer.allocated.id;
+  const settledId = settled.allocated.id;
+  const faultedId = faulted.allocated.id;
   const turn = await beginTurn(child.allocated.paths, { bodySequence: child.body.sequence, startedAt: at });
   await appendActivity(child.allocated.paths, {
     turnSequence: turn.sequence, at,
     event: { type: "tool", phase: "started", id: "test", name: "bash", call: { kind: "run", command: "npm test" } },
   });
   await dispatch(id, bound.contractId);
-  await dispatch(settled.id, bound.contractId);
+  await dispatch(settledId, bound.contractId);
+  await dispatch(faultedId, bound.contractId);
   const missing = contractId("kei/not-observed");
   await dispatch(peerId, missing);
   await moveAlias({ world, alias: parseAkumaAlias("@watch"), akumaId: id });
@@ -134,18 +149,23 @@ test("World selects live work before bounding and retains proven links through D
   assert.equal(active.work.summary?.text, "run $ npm test");
   assert.equal((await Akumas.of(world).status({ akuma: id })).activityId, active.work.summary?.id);
   assert.equal(board.akumas.rows?.find((row) => row.id === peerId)?.contract, missing);
-  assert.ok(board.akumas.rows?.every((row) => row.id !== settled.id));
-  assert.deepEqual(board.contracts.rows?.[0]?.akumas, [{ id, aliases: ["@watch"] }]);
+  assert.deepEqual(board.akumas.rows?.map(({ id, life }) => [id, life]), [
+    [settledId, "asleep"], [id, "running"], [peerId, "running"], [faultedId, "stranded"],
+  ]);
+  assert.equal(board.akumas.rows?.[0]?.contract, bound.contractId);
   assert.equal(board.contracts.rows?.[0]?.debt, held.id);
   assert.deepEqual(board.debts.rows?.[0]?.contract, { kind: "associated", contractId: bound.contractId });
   const exact = contractReport(await view.contract(bound.contractId));
-  assert.deepEqual(new Set(exact.akumas?.map((row) => row.id)), new Set([id, settled.id]));
+  assert.deepEqual(exact.akumas?.map((row) => row.id), [faultedId, id, settledId]);
 
-  const limited = await view.board({ akumaLimit: 1 });
-  assert.ok(!("kind" in limited.akumas));
-  assert.equal(limited.akumas.rows?.length, 1);
-  assert.equal(limited.akumas.total, 2);
+  const limited = await view.board({ akumaLimit: 3 });
+  assert.ok(!("kind" in limited.akumas) && !("kind" in limited.contracts));
+  assert.deepEqual(limited.akumas.rows?.map((row) => row.id), [settledId, id, peerId]);
+  assert.equal(limited.akumas.total, 4);
   assert.equal(limited.akumas.more, true);
+  assert.deepEqual(limited.contracts.rows?.[0]?.akumas, [
+    { id: faultedId, life: "stranded" }, { id, aliases: ["@watch"] },
+  ]);
 
   const broken = `dispatch/${createHash("sha256").update(peerId).digest("hex")}.json`;
   await replacePrivateState(repository, { [broken]: "invalid Dispatch\n" });
