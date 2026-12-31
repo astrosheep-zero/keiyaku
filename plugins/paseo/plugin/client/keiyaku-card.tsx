@@ -22,8 +22,8 @@ import {
 } from "./palette.js";
 
 function glyphForTone(tone: KeiyakuTone | null, state?: string | null): string {
-  if (state && /\brunning\b/iu.test(state)) return "●";
-  if (state && /\bstranded\b/iu.test(state)) return "!";
+  if (state === "running") return "●";
+  if (state === "stranded") return "!";
   if (tone === "success") return "✓";
   if (tone === "warning") return "⧗";
   if (tone === "danger") return "×";
@@ -35,12 +35,9 @@ const hasDanger = (d: KeiyakuToolCardData) =>
   d.status === "failed" || d.badges.some((b) => b.tone === "danger") || d.rows.some((r) => r.tone === "danger");
 
 function formatBadgeText(badge: KeiyakuBadge): string {
-  const lower = badge.label.toLowerCase();
-  if (lower === "running") return "● running";
-  if (["landed", "satisfied", "passed", "told", "spawned", "forked"].includes(lower)) return `✓ ${badge.label}`;
-  if (lower === "not placed" || lower === "stale" || lower === "canceled") return `⧗ ${badge.label}`;
-  if (["unsatisfied", "failed", "usage", "refused"].includes(lower)) return `× ${badge.label}`;
-  return badge.label;
+  return badge.tone === "accent" || badge.tone === "muted"
+    ? badge.label
+    : `${glyphForTone(badge.tone, badge.label)} ${badge.label}`;
 }
 
 function promptLabelForVerb(verb: string): string {
@@ -130,7 +127,7 @@ function DrawerRow({
             <Text
               key={idx}
               selectable
-              style={{ ...p.monoSmall, color: line.startsWith("!") ? p.vermilion : p.muted }}
+              style={{ ...p.monoSmall, color: p.muted }}
             >
               {line}
             </Text>
