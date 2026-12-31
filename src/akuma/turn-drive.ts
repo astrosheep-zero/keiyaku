@@ -7,7 +7,7 @@ import {
   drainPendingTells,
   endTurn,
   heartExists,
-  readHeart,
+  readResumeSnapshot,
   recordCurrentModel,
   recordSession,
   recordTellDeliveries,
@@ -66,18 +66,17 @@ function serializeEffects(): EffectSerializer {
   return serialize;
 }
 
-export async function turnRecipe(
+async function turnRecipe(
   paths: AkumaPaths,
   soul: Soul,
 ): Promise<Readonly<{ cwd: string; options: Soul["options"]; session?: ResumeCoordinate }>> {
-  const heart = await readHeart(paths);
-  const latest = heart.latestSession;
+  const { latestSession: latest, soul: currentSoul } = await readResumeSnapshot(paths);
   const admitted = latest?.provider === soul.provider.name ? latest : undefined;
   const session = admitted?.coordinate;
   // The current model is the one mutable member of the recipe and lives only
   // in the Soul, so every Turn reads it freshly and no session copy, cached
   // birth Soul, or stale option can re-admit a model that already moved.
-  const current = heart.soul?.options.model;
+  const current = currentSoul?.options.model;
   return {
     cwd: soul.cwd,
     options: {
@@ -97,8 +96,8 @@ export type DriveTurnInput = Readonly<{
   supervisor: BodySupervisor;
   world: import("../world.js").WorldRoot;
   executionAssociation?: ExecutionAssociationReader;
-  turnStarted: Readonly<{ emit(turnSequence: number): Promise<void> }>;
-  turnOutcome: Readonly<{ emit(terminal: ObservedTurnEnd, caller: AbortSignal): Promise<void> }>;
+  turnStarted(turnSequence: number): Promise<void>;
+  turnOutcome(terminal: ObservedTurnEnd, caller: AbortSignal): Promise<void>;
   now(): string;
 }>;
 
@@ -339,7 +338,7 @@ async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typ
   const launchTells = input.launchTells.map((tell) => ({ id: tell.id, text: tell.body }));
   const tellIds = launchTells.map((tell) => tell.id);
   await bindTellsToTurn(input.paths, { turnSequence, tellIds, boundAt: input.now() });
-  await input.turnStarted.emit(turnSequence);
+  await input.turnStarted(turnSequence);
   const providerInput = {
     launchTells,
     cwd: recipe.cwd,
@@ -357,11 +356,11 @@ async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typ
   return { turnSequence, tellIds, providerInput, recipe };
 }
 
-async function openAdmittedSession(
+async function observeAdmittedSession(
   writers: TurnWriters,
   tellIds: readonly string[],
   wakeups: ReturnType<typeof createTurnWakeups>,
-): Promise<AsyncIterator<AgentEvent> | undefined> {
+) {
   const { input, turnSequence, drive, mayWrite } = writers;
   wakeups.arm("completion", drive.completion);
   await recordTellDeliveries(
@@ -374,7 +373,7 @@ async function openAdmittedSession(
       deliveredAt: input.now(),
     })),
   );
-  if (!mayWrite()) return undefined;
+  if (!mayWrite()) return;
   wakeups.arm("receipt-failure", pumpReceipts(writers));
   const iterator = drive.events[Symbol.asyncIterator]();
   wakeups.arm("event", iterator.next());
@@ -403,19 +402,13 @@ async function consumeTurn(
   let closed: boolean | undefined;
   let draining = false;
   let committed = false;
-  const submitIfReady = (): void => {
+  const submitIfReady = () => {
     if (writers === undefined || tellLive === undefined || submitting) return;
     const pending = drainPendingTells(heart.pending);
     if (!pending.some((tell) => !attempted.has(tell.id))) return;
     submitting = true;
     wakeups.arm("tell", submitPendingLiveTells(writers, pending, attempted, tellLive));
   };
-  const drainIfReady = (): void => {
-    if (draining || !eventsEnded || result === undefined || submitting || !mayWrite()) return;
-    draining = true;
-    wakeups.arm("drained", writeWitness.drain(closeWrites));
-  };
-
   while (!supervisor.signal.aborted) {
     submitIfReady();
     const wake = await wakeups.next();
@@ -423,7 +416,7 @@ async function consumeTurn(
     switch (wake.kind) {
       case "admission":
         writers = { input, turnSequence, drive: wake.value, writeWitness, mayWrite };
-        iterator = await openAdmittedSession(writers, tellIds, wakeups);
+        iterator = await observeAdmittedSession(writers, tellIds, wakeups);
         if (iterator !== undefined) tellLive = wake.value.tell;
         break;
       case "event":
@@ -457,7 +450,10 @@ async function consumeTurn(
         if (closed !== undefined) return closed;
         break;
     }
-    drainIfReady();
+    if (!draining && eventsEnded && result !== undefined && !submitting && mayWrite()) {
+      draining = true;
+      wakeups.arm("drained", writeWitness.drain(closeWrites));
+    }
   }
   return false;
 }
@@ -480,7 +476,7 @@ export async function driveTurn(input: DriveTurnInput): Promise<TurnDriveResult>
           : { ...result, session };
     admissionAttempted = true;
     const terminal = await endTurn(input.paths, { turnSequence: startingTurn!, outcome, completedAt: input.now() });
-    await input.turnOutcome.emit(terminal, supervisor.signal);
+    await input.turnOutcome(terminal, supervisor.signal);
     ending = outcome.kind === "answered" ? { kind: "continue" } : { kind: "failed", diagnostic: outcome.diagnostic };
   };
   try {

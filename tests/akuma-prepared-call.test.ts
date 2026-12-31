@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { prepareAkumaCall, publishAkumaCall } from "../src/akuma/akuma-call.js";
+import { prepareAkumaCall, publishAkumaCall } from "../src/akuma/publication.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import type { BodyLauncher } from "../src/akuma/body-launch.js";
 import { HeldAkumaLeash, finishBodyIfIdle, readSoul, readTell } from "../src/akuma/heart/index.js";
@@ -159,9 +159,9 @@ test("canceling prepared readiness keeps the born child without admitting or sto
   const started = deferred<void>();
   const released = deferred<void>();
   let settleBody: (() => Promise<void>) | undefined;
-  const prepared = await prepareAkumaCall(world, { settings: await load() }, {
-    akumaName: "worker", cwd: world, initialTell, signal: controller.signal,
-  }, {}, async ({ paths, seed }) => {
+  const prepared = await prepareAkumaCall(world, {
+    settings: await load(), akumaName: "worker", cwd: world, initialTell, signal: controller.signal,
+  }, async ({ paths, seed }) => {
     const leash = await HeldAkumaLeash.try(paths);
     assert.ok(seed && leash);
     await leash.birth(paths, { ...seed, createdAt: AT });
@@ -184,14 +184,13 @@ test("canceling prepared readiness keeps the born child without admitting or sto
   try {
     await started.promise;
     controller.abort(reason);
-    const result = await publishing;
+    const { child, failure, failureStage, tell } = await publishing;
     await released.promise;
-    const paths = pathsForAkumaId(world, result.id);
-    assert.equal((await readSoul(paths))?.id, result.id);
-    assert.equal(result.failure, reason);
-    assert.equal(result.failureStage, "birth");
-    assert.equal(result.tell, undefined);
-    assert.equal(await readTell(paths, initialTell.tellId), null);
+    assert.equal((await readSoul(child.paths))?.id, child.id);
+    assert.equal(failure, reason);
+    assert.equal(failureStage, "birth");
+    assert.equal(tell, undefined);
+    assert.equal(await readTell(child.paths, initialTell.tellId), null);
   } finally {
     await settleBody?.();
   }
@@ -202,17 +201,17 @@ for (const canceled of [false, true]) {
     const { world, load } = await preparedFixture(t);
     const controller = new AbortController();
     const failure = new Error(canceled ? "cancel after admission" : "first wake failed");
-    const prepared = await prepareAkumaCall(world, { settings: await load() }, {
-      akumaName: "worker", cwd: world, initialTell, signal: controller.signal,
-    }, {}, async launch => {
+    const prepared = await prepareAkumaCall(world, {
+      settings: await load(), akumaName: "worker", cwd: world, initialTell, signal: controller.signal,
+    }, async launch => {
       if (launch.seed) return cleanBirth(launch);
       if (canceled) controller.abort(failure);
       throw failure;
     });
     const result = await publishAkumaCall(prepared);
-    const paths = pathsForAkumaId(world, result.id);
-    assert.equal((await readSoul(paths))?.id, result.id);
-    assert.equal(result.tell?.admission.tellId, initialTell.tellId);
+    const { id, paths } = result.child;
+    assert.equal((await readSoul(paths))?.id, id);
+    assert.equal(result.tell?.tellId, initialTell.tellId);
     const tell = await readTell(paths, initialTell.tellId);
     assert.equal(tell?.body, initialTell.body);
     assert.equal(tell?.initiator, initialTell.initiator);

@@ -1,5 +1,5 @@
 import { abortableDelay } from "./abort.js";
-import { HeldAkumaLeash, readHeart } from "./heart/index.js";
+import { HeldAkumaLeash, readLatestBody } from "./heart/index.js";
 import type { AkumaPaths } from "./identity.js";
 
 const LEASH_RETRY_MS = 100;
@@ -50,7 +50,7 @@ export async function acquireLeash(
       return leash;
     }
     if (input.bodySequence !== undefined) {
-      const latest = (await readHeart(paths, input.signal)).latestBody;
+      const latest = await readLatestBody(paths, input.signal);
       if (latest?.sequence !== input.bodySequence || latest.hung !== undefined) return null;
     }
     const remaining = deadline - performance.now();

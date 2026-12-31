@@ -7,7 +7,7 @@ import { DeliveryLedger, harnessOwner } from "@astrosheep/square";
 import { Akumas, World, type WorldRoot } from "../src/index.js";
 import { akumaWithLauncher } from "../src/akuma/akuma-instance.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
-import { readAkumaWork } from "../src/akuma/akuma.js";
+import { observeAkumaBoard } from "../src/akuma/akuma.js";
 import { beginTurn, endTurn, finishBodyIfIdle, readTell, recordSurveillance, recordTell } from "../src/akuma/heart/index.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";
 import { emitPluginSignal, stderrPluginDiagnostic } from "../src/plugin/akuma-signals.js";
@@ -149,7 +149,7 @@ test("public status observes committed identity, not idle or incidental internal
   const answered = await outcome(value, "");
   const api = Akumas.of(world);
   await api.list();
-  await readAkumaWork(world, value.allocated.id);
+  await observeAkumaBoard(world, 12);
   assert.deepEqual(recorded.signals(), [], "lifecycle production, roster and internal reads are not observers");
   assert.equal((await Akumas.of(world).akuma(empty.allocated.id).wait({ timeoutMs: 0 })).reason, "completed");
   await api.status({ akuma: empty.allocated.id });

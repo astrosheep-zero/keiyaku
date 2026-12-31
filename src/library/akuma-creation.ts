@@ -1,23 +1,15 @@
 /** @architectureCompositionRoot */
 import { z } from "zod";
 import { contractIdSchema } from "../git/identity.js";
-import type { TellResult } from "../akuma/call-initial-tell.js";
+import type { TellReceipt } from "../akuma/akuma-owner.js";
 import { tellAnswerResult, type AkumaTellResult } from "../akuma/selection-observation.js";
-import { turnHistoryIdSchema, type SettledTurn } from "../akuma/projection.js";
+import { projectSettledTurn, turnHistoryIdSchema, type SettledTurn } from "../akuma/projection.js";
 import type { PublicSessionCoordinate } from "../akuma/coordinate.js";
 import { akumaIdSchema } from "../akuma/identity.js";
-import { randomUUID } from "node:crypto";
 import { recordPluginDiagnostic } from "../akuma/plugin-diagnostic.js";
 import type { ExecutionAttribution } from "../attribution/index.js";
 import { decodeAkumaCaller, type AkumaCaller } from "../akuma/caller.js";
-import {
-  prepareAkumaCall,
-  publishAkumaCall,
-  type AdmittedAkumaCall,
-  type InitialCallTell,
-} from "../akuma/akuma-call.js";
-import { discardPreparedCall } from "../akuma/publication.js";
-import { AkumaOwner } from "../akuma/akuma-owner.js";
+import { discardPreparedCall, forkAkuma, prepareAkumaCall, publishAkumaCall } from "../akuma/publication.js";
 import type { BodyLauncher } from "../akuma/body-launch.js";
 import { executeTellAkuma, observeAdmittedTellAkuma, type TellObserver } from "../akuma/akuma-selection-execution.js";
 import type { AkumaStatus } from "../akuma/akuma.js";
@@ -198,11 +190,10 @@ async function publishSpawnDispatch(input: Parameters<typeof publishDispatch>[0]
   try {
     const published = await publishDispatch(input);
     const warnings = published.seatClose?.map((lag) => `Dispatch lag: ${lag.diagnostic}`) ?? [];
-    const evidence = warnings.length === 0 ? {} : { warnings };
-    if (published.kind === "dispatched") return { ...evidence, contract: input.contractId };
+    if (published.kind === "dispatched") return { warnings, contract: input.contractId };
     const failure = published.failure;
     return {
-      ...evidence,
+      warnings,
       error:
         failure.kind === "conflict"
           ? `dispatch failed (conflict): ${failure.current.contractId}`
@@ -228,24 +219,40 @@ async function forkDispatch(
   }
 }
 
-async function callAlias(
-  path: WorldRoot,
-  alias: AkumaAlias | undefined,
-  akuma: AkumaId,
-  signal?: AbortSignal,
-): Promise<Readonly<{ alias?: AkumaAlias; previousAkumaId?: AkumaId; warnings?: readonly string[]; error?: string }>> {
-  if (alias === undefined) return {};
-  try {
-    const moved = await moveAlias({ world: path, alias, akumaId: akuma, ...(signal === undefined ? {} : { signal }) });
-    return {
-      alias,
-      ...(moved.closeWarning === undefined ? {} : { warnings: [`Alias lag: ${moved.closeWarning}`] }),
-      ...(moved.previous === null || moved.previous === akuma ? {} : { previousAkumaId: moved.previous }),
-    };
-  } catch (error) {
-    const primary = error instanceof AggregateError ? error.cause : error;
-    return { error: integrationFailure("alias", error, primary) };
+type BirthAssociations = {
+  alias?: AkumaAlias;
+  previousAkumaId?: AkumaId;
+  contract?: NonNullable<SpawnFacts["contract"]>;
+  errors: string[];
+  warnings: string[];
+};
+
+async function birthAssociations(
+  input: Readonly<{ path: WorldRoot; alias?: AkumaAlias | undefined; signal?: AbortSignal | undefined }>,
+  id: AkumaId,
+  dispatched?: Promise<DispatchAnswer>,
+): Promise<BirthAssociations> {
+  const { error, warnings, contract } = (await dispatched) ?? {};
+  const evidence: BirthAssociations = { errors: [], warnings: [...(warnings ?? [])] };
+  if (contract !== undefined) evidence.contract = contract;
+  if (error !== undefined) evidence.errors.push(error);
+  else if (input.alias !== undefined) {
+    const { path: world, alias, signal } = input;
+    try {
+      const { previous, closeWarning } = await moveAlias({
+        world,
+        alias,
+        akumaId: id,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      evidence.alias = alias;
+      if (previous !== null && previous !== id) evidence.previousAkumaId = previous;
+      if (closeWarning !== undefined) evidence.warnings.push(`Alias lag: ${closeWarning}`);
+    } catch (error) {
+      evidence.errors.push(integrationFailure("alias", error, error instanceof AggregateError ? error.cause : error));
+    }
   }
+  return evidence;
 }
 
 const CALL_INPUT_KEYS = [
@@ -269,26 +276,10 @@ const CALL_INPUT_KEYS = [
 export type SpawnCoordinates = Readonly<{ path: WorldRoot; cwd?: string }>;
 type ResolvedSpawnCoordinates = Readonly<{ path: WorldRoot; cwd: string }>;
 
-type ParsedCallInput = Omit<SpawnInput, "alias" | "prompt" | "contract" | "cwd" | "mode" | "timeoutMs"> &
-  Readonly<{
-    alias?: AkumaAlias;
-    mode: "wait" | "detach";
-    timeoutMs: number;
-    seat: ReturnType<typeof contractSeat>;
-    initialTell?: InitialCallTell;
-  }> &
-  ResolvedSpawnCoordinates;
+type PublishedCall = Awaited<ReturnType<typeof publishAkumaCall>>;
+type ParsedCallInput = ReturnType<typeof parseCallInput>;
 
-function initialCallTell(body: string | undefined, initiator: string | undefined): InitialCallTell | undefined {
-  if (body === undefined) return undefined;
-  return {
-    tellId: randomUUID(),
-    body,
-    ...(initiator === undefined ? {} : { initiator }),
-  };
-}
-
-function parseCallInput(input: SpawnInput, coordinates: ResolvedSpawnCoordinates): ParsedCallInput {
+function parseCallInput(input: SpawnInput, coordinates: ResolvedSpawnCoordinates) {
   const options = validateAkumaInput(spawnModeSchema, {
     ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
     ...(input.mode === undefined ? {} : { mode: input.mode }),
@@ -304,9 +295,7 @@ function parseCallInput(input: SpawnInput, coordinates: ResolvedSpawnCoordinates
   const home = optionalNonblank(input.home, "home");
   const settings = settingsOption(input.settings);
   const alias = parseSpawnAlias(input.alias);
-  const seat = contractSeat(input.contract);
-  const observe = input.observe;
-  const initialTell = initialCallTell(options.prompt, initiator);
+  const { observe } = input;
   return {
     ...coordinates,
     akumaName,
@@ -317,43 +306,23 @@ function parseCallInput(input: SpawnInput, coordinates: ResolvedSpawnCoordinates
     ...(settings === undefined ? {} : { settings }),
     ...(alias === undefined ? {} : { alias }),
     ...(bare === undefined ? {} : { bare }),
-    seat,
     ...(caller === undefined ? {} : { caller }),
     ...(initiator === undefined ? {} : { initiator }),
-    ...(initialTell === undefined ? {} : { initialTell }),
+    ...(options.prompt === undefined
+      ? {}
+      : { initialTell: { body: options.prompt, ...(initiator === undefined ? {} : { initiator }) } }),
     ...(observe === undefined ? {} : { observe }),
-  };
-}
-
-function callInputEvidence(admitted: AdmittedAkumaCall, parsed: ParsedCallInput): Omit<SpawnWaitHead, "cwd"> {
-  const errors =
-    admitted.failureStage !== undefined
-      ? [integrationFailure(admitted.failureStage, admitted.failure)]
-      : parsed.initialTell !== undefined && admitted.tell === undefined
-        ? [`tell failed: Akuma ${admitted.id} returned no exact initial Tell receipt`]
-        : [];
-  if (admitted.tell === undefined) return errors.length === 0 ? {} : { errors };
-  const tell = tellAnswerResult(admitted.id, admitted.tell);
-  if (tell.kind === "failed") errors.push(...tell.errors);
-  const warnings = [...(tell.warnings ?? [])];
-  if (parsed.mode === "detach" && admitted.tell.wake.kind === "pending") warnings.push("wake pending");
-  return {
-    tellId: tell.tellId,
-    ...(tell.turn === undefined ? {} : { turn: tell.turn }),
-    ...(tell.kind === "failed" && tell.undelivered === true ? { undelivered: true } : {}),
-    ...(warnings.length === 0 ? {} : { warnings }),
-    ...(errors.length === 0 ? {} : { errors }),
   };
 }
 
 async function observeSpawnInput(
   parsed: ParsedCallInput,
   id: AkumaId,
-  receipt: TellResult,
+  receipt: TellReceipt,
   head: SpawnWaitHead,
   reportDiagnostic?: (message: string) => void,
 ) {
-  const { observation, end, turn } = await observeAdmittedTellAkuma({
+  const { reason, end, turn } = await observeAdmittedTellAkuma({
     ...parsed,
     id,
     receipt,
@@ -367,16 +336,17 @@ async function observeSpawnInput(
       reportDiagnostic: callDiagnosticSink(pathsForAkumaId(parsed.path, id), "outcome observation", reportDiagnostic),
     }),
   });
-  const facts = {
-    answerState: observation.kind,
-    ...(observation.kind === "answered" ? { answer: observation.answer } : {}),
-    ...(end === undefined ? {} : { completedAt: end.completedAt }),
-    ...(end !== undefined ? { turn: `turn/${end.turnSequence}` as const } : turn === undefined ? {} : { turn }),
-  };
+  const outcome = end?.outcome;
   return {
-    facts,
+    facts:
+      end === undefined
+        ? {
+            answerState: reason === "deadline" ? ("deadline" as const) : ("unanswered" as const),
+            ...(turn === undefined ? {} : { turn }),
+          }
+        : spawnOutcomeFacts(projectSettledTurn(end)),
     ...(end === undefined && turn === undefined && receipt.wake.kind === "pending" ? { warning: "wake pending" } : {}),
-    ...(observation.kind === "failed" ? { error: `observation failed: ${observation.diagnostic}` } : {}),
+    ...(outcome?.kind === "failed" ? { error: `observation failed: ${outcome.diagnostic}` } : {}),
   };
 }
 
@@ -404,38 +374,62 @@ function spawnOutcomeFacts(outcome: SettledTurn) {
   };
 }
 
+function spawnHead(
+  parsed: ParsedCallInput,
+  { tell: receipt, child: { id }, failure, failureStage }: PublishedCall,
+  { errors, warnings, ...associations }: BirthAssociations,
+) {
+  const tell = receipt === undefined ? undefined : tellAnswerResult(id, receipt);
+  if (tell?.kind === "failed") errors.unshift(...tell.errors);
+  if (failureStage !== undefined) errors.unshift(integrationFailure(failureStage, failure));
+  else if (parsed.initialTell !== undefined && receipt === undefined)
+    errors.unshift(`tell failed: Akuma ${id} returned no exact initial Tell receipt`);
+  if (parsed.mode === "detach" && receipt?.wake.kind === "pending") warnings.unshift("wake pending");
+  if (tell?.warnings !== undefined) warnings.unshift(...tell.warnings);
+  return {
+    cwd: parsed.cwd,
+    ...associations,
+    errors,
+    warnings,
+    ...(tell === undefined ? {} : { tellId: tell.tellId }),
+    ...(tell?.turn === undefined ? {} : { turn: tell.turn }),
+    ...(tell?.kind === "failed" && tell.undelivered ? { undelivered: true as const } : {}),
+  };
+}
+
 /** Settle one admitted birth: detach, observe, or report the exact initial-Tell failure. */
 async function settleCall(
   parsed: ParsedCallInput,
-  admitted: AdmittedAkumaCall,
-  head: SpawnWaitHead,
+  admitted: PublishedCall,
+  associations: BirthAssociations,
   reportDiagnostic?: (message: string) => void,
 ): Promise<SpawnResult> {
-  const receipt = admitted.tell;
-  const { errors: associationErrors, warnings: associationWarnings, ...publication } = head;
-  const { errors: admissionErrors, warnings: admissionWarnings, ...evidence } = callInputEvidence(admitted, parsed);
-  const errors = [...(admissionErrors ?? []), ...(associationErrors ?? [])];
-  const warnings = [...(admissionWarnings ?? []), ...(associationWarnings ?? [])];
-  const answer = { ...publication, ...evidence };
+  const {
+    tell: receipt,
+    child: { id },
+    failure,
+    failureStage,
+  } = admitted;
+  const { errors, warnings, ...answer } = spawnHead(parsed, admitted, associations);
   const warningFacts = () => (warnings.length === 0 ? {} : { warnings: Object.freeze([...warnings]) });
   let observed: Partial<Pick<SpawnFacts, "answerState" | "answer" | "completedAt" | "turn">> = {};
   const result = (): SpawnResult => {
     const [first, ...rest] = errors;
-    const facts = { akumaId: admitted.id, ...answer, ...observed, ...warningFacts() };
+    const facts = { akumaId: id, ...answer, ...observed, ...warningFacts() };
     return first === undefined
       ? { kind: "spawned", ...facts }
       : { kind: "failed", ...facts, errors: Object.freeze([first, ...rest] as const) };
   };
   const failed = (reason: unknown) => withSpawnFailureReceipt(reason, result(), parsed.signal);
   // The wake's native exception still leads if cancellation also stopped a later association.
-  if (admitted.failureStage !== undefined && (parsed.initialTell === undefined || admitted.failureStage === "wake"))
-    throw failed(admitted.failure);
+  if (failureStage !== undefined && (parsed.initialTell === undefined || failureStage === "wake"))
+    throw failed(failure);
   if (receipt !== undefined && parsed.mode === "wait") {
     try {
       parsed.signal?.throwIfAborted();
       const observation = await observeSpawnInput(
         parsed,
-        admitted.id,
+        id,
         receipt,
         {
           ...answer,
@@ -479,8 +473,7 @@ export async function spawnAkumas(
         : path);
   const parsed = parseCallInput(input, { path, cwd });
   const prepared = await prepareAkumaCall(
-    parsed.path,
-    parsed,
+    path,
     {
       ...parsed,
       observeAnswer: parsed.mode === "wait",
@@ -488,35 +481,26 @@ export async function spawnAkumas(
       ...(execution === undefined ? {} : { execution }),
       ...(reportDiagnostic === undefined ? {} : { reportDiagnostic }),
     },
-    { cwdCanonical: true },
     spawn,
   );
   let publishing = false;
   const run = async (): Promise<SpawnResult> => {
     publishing = true;
     const admitted = await publishAkumaCall(prepared);
-    const dispatch: DispatchAnswer =
+    const id = admitted.child.id;
+    const associations = await birthAssociations(
+      parsed,
+      id,
       seat === undefined
-        ? {}
-        : await publishSpawnDispatch({
+        ? undefined
+        : publishSpawnDispatch({
             repository: parsed.signal === undefined ? seat.scope : { ...seat.scope, signal: parsed.signal },
-            akumaId: admitted.id,
+            akumaId: id,
             contractId: seat.id,
             callerWait: true,
-          });
-    const alias =
-      dispatch.error === undefined ? await callAlias(parsed.path, parsed.alias, admitted.id, parsed.signal) : {};
-    const errors = [dispatch.error, alias.error].filter((error) => error !== undefined);
-    const warnings = [...(dispatch.warnings ?? []), ...(alias.warnings ?? [])];
-    const head: SpawnWaitHead = {
-      cwd: admitted.cwd,
-      ...(dispatch.contract === undefined ? {} : { contract: dispatch.contract }),
-      ...(alias.alias === undefined ? {} : { alias: alias.alias }),
-      ...(alias.previousAkumaId === undefined ? {} : { previousAkumaId: alias.previousAkumaId }),
-      ...(errors.length === 0 ? {} : { errors }),
-      ...(warnings.length === 0 ? {} : { warnings }),
-    };
-    return await settleCall(parsed, admitted, head, reportDiagnostic);
+          }),
+    );
+    return await settleCall(parsed, admitted, associations, reportDiagnostic);
   };
   try {
     return parsed.mode === "wait" && parsed.initialTell !== undefined
@@ -526,13 +510,13 @@ export async function spawnAkumas(
             world: parsed.path,
             reportDiagnostic: reportDiagnostic ?? stderrPluginDiagnostic,
           },
-          { akumaIds: [prepared.publication.allocated.id] },
+          { akumaIds: [prepared.allocated.id] },
           parsed.signal,
           run,
         )
       : await run();
   } catch (error) {
-    if (!publishing) await discardPreparedCall(prepared.publication, error);
+    if (!publishing) await discardPreparedCall(prepared, error);
     throw error;
   }
 }
@@ -566,64 +550,38 @@ function parseForkInput(input: ForkInput & Readonly<{ path: WorldRoot }>) {
   };
 }
 
-async function tellForkedChild(
-  input: Readonly<{
-    spawn: BodyLauncher;
-    path: WorldRoot;
-    childAkumaId: AkumaId;
-    prompt: string;
-    initiator: string | undefined;
-    signal: AbortSignal | undefined;
-    reportDiagnostic?: (message: string) => void;
-  }>,
-): Promise<Readonly<{ tell?: AkumaTellResult; error?: string }>> {
+async function tellForkedChild(input: Parameters<typeof executeTellAkuma>[0], errors: string[]) {
   try {
-    const tell = await executeTellAkuma({
-      spawn: input.spawn,
-      path: input.path,
-      id: input.childAkumaId,
-      body: input.prompt,
-      outcomeObserved: outcomePluginObserver({
-        world: input.path,
-        reportDiagnostic: input.reportDiagnostic ?? stderrPluginDiagnostic,
-      }),
-      ...(input.initiator === undefined ? {} : { initiator: input.initiator }),
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    });
-    return { tell };
+    return await executeTellAkuma(input);
   } catch (error) {
-    const tell = error instanceof KeiyakuError ? error.tell : undefined;
-    return { ...(tell === undefined ? {} : { tell }), error: `tell failed: ${diagnostic(error)}` };
+    errors.push(`tell failed: ${diagnostic(error)}`);
+    return error instanceof KeiyakuError ? error.tell : undefined;
   }
 }
 
 function buildForkResult(
   childAkumaId: AkumaId,
   parent: Readonly<{ parentAkumaId?: AkumaId }>,
-  dispatch: DispatchAnswer,
-  moved: Awaited<ReturnType<typeof callAlias>>,
-  told: Readonly<{ tell?: AkumaTellResult; error?: string }>,
+  { errors, warnings, contract: _contract, ...association }: BirthAssociations,
+  tell?: AkumaTellResult,
 ): ForkResult {
-  const errors = [dispatch.error, moved.error, told.error].filter((error): error is string => error !== undefined);
-  const warnings = [...(dispatch.warnings ?? []), ...(moved.warnings ?? [])];
-  if (told.tell?.warnings !== undefined) warnings.push(...told.tell.warnings);
-  if (told.tell?.kind === "failed") errors.push(...told.tell.errors);
+  if (tell?.warnings !== undefined) warnings.push(...tell.warnings);
+  if (tell?.kind === "failed") errors.push(...tell.errors);
   const facts = {
     childAkumaId,
     ...parent,
-    ...(moved.alias === undefined ? {} : { alias: moved.alias }),
-    ...(moved.previousAkumaId === undefined ? {} : { previousAkumaId: moved.previousAkumaId }),
-    ...(told.tell?.tellId === undefined ? {} : { tellId: told.tell.tellId }),
-    ...(told.tell?.turn === undefined ? {} : { turn: told.tell.turn }),
-    ...(warnings.length === 0 ? {} : { warnings: warnings as [string, ...string[]] }),
+    ...association,
+    ...(tell === undefined ? {} : { tellId: tell.tellId }),
+    ...(tell?.turn === undefined ? {} : { turn: tell.turn }),
+    ...(warnings.length === 0 ? {} : { warnings }),
   };
-  if (errors.length === 0) return { kind: "forked", ...facts };
-  const undelivered = told.tell?.kind === "failed" && told.tell.undelivered === true;
+  const [first, ...rest] = errors;
+  if (first === undefined) return { kind: "forked", ...facts };
   return {
     kind: "failed",
     ...facts,
-    ...(undelivered ? { undelivered: true as const } : {}),
-    errors: errors as [string, ...string[]],
+    ...(tell?.kind === "failed" && tell.undelivered ? { undelivered: true } : {}),
+    errors: [first, ...rest],
   };
 }
 
@@ -638,7 +596,9 @@ export async function forkAkumas(
   const parent = parsed.selector === akuma ? {} : { parentAkumaId: akuma };
   parsed.signal?.throwIfAborted();
 
-  const receipt = await new AkumaOwner(akuma, path).fork(
+  const receipt = await forkAkuma(
+    path,
+    akuma,
     {
       ...(parsed.at === undefined ? {} : { at: parsed.at }),
       ...(parsed.bare === undefined ? {} : { bare: parsed.bare }),
@@ -660,21 +620,28 @@ export async function forkAkumas(
       ...(receipt.kind === "provider-forked-local-birth-failed" ? { session: receipt.session } : {}),
     };
   }
-  const dispatch: DispatchAnswer =
-    parsed.repository === undefined ? {} : await forkDispatch(parsed.repository, akuma, receipt.childAkumaId);
-  const moved =
-    dispatch.error === undefined ? await callAlias(path, parsed.alias, receipt.childAkumaId, parsed.signal) : {};
-  const canTell = parsed.prompt !== undefined && dispatch.error === undefined && moved.error === undefined;
-  const told = canTell
-    ? await tellForkedChild({
-        spawn,
-        path,
-        childAkumaId: receipt.childAkumaId,
-        prompt: parsed.prompt!,
-        initiator: parsed.initiator,
-        signal: parsed.signal,
-        ...(reportDiagnostic === undefined ? {} : { reportDiagnostic }),
-      })
-    : {};
-  return buildForkResult(receipt.childAkumaId, parent, dispatch, moved, told);
+  const associations = await birthAssociations(
+    { ...parsed, path },
+    receipt.childAkumaId,
+    parsed.repository === undefined ? undefined : forkDispatch(parsed.repository, akuma, receipt.childAkumaId),
+  );
+  const told =
+    parsed.prompt === undefined || associations.errors.length > 0
+      ? undefined
+      : await tellForkedChild(
+          {
+            spawn,
+            path,
+            id: receipt.childAkumaId,
+            body: parsed.prompt,
+            outcomeObserved: outcomePluginObserver({
+              world: path,
+              reportDiagnostic: reportDiagnostic ?? stderrPluginDiagnostic,
+            }),
+            ...(parsed.initiator === undefined ? {} : { initiator: parsed.initiator }),
+            ...(parsed.signal === undefined ? {} : { signal: parsed.signal }),
+          },
+          associations.errors,
+        );
+  return buildForkResult(receipt.childAkumaId, parent, associations, told);
 }

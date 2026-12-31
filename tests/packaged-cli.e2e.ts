@@ -253,35 +253,27 @@ test("published package installs one keiyaku CLI and runs against a real reposit
       inspect([
         "const { resolveProviderExecution } = await import(process.argv.at(-1));",
         'const selected = await resolveProviderExecution({ name: "pi", kind: "pi" });',
-        "process.stdout.write(JSON.stringify({",
-        "  name: selected.execution.name,",
-        "  kind: selected.execution.kind,",
-        "  hasStart: typeof selected.adapter.start === 'function',",
-        "}));",
+        "process.stdout.write(JSON.stringify(typeof selected.start === 'function'));",
       ]),
     ),
-    { name: "pi", kind: "pi", hasStart: true },
+    true,
   );
   assert.deepEqual(
     JSON.parse(
       inspect([
         "const { resolveProviderExecution } = await import(process.argv.at(-1));",
         'const selected = await resolveProviderExecution({ name: "claude", kind: "claude-agent-sdk" });',
-        "process.stdout.write(JSON.stringify({",
-        "  name: selected.execution.name,",
-        "  kind: selected.execution.kind,",
-        "  hasStart: typeof selected.adapter.start === 'function',",
-        "}));",
+        "process.stdout.write(JSON.stringify(typeof selected.start === 'function'));",
       ]),
     ),
-    { name: "claude", kind: "claude-agent-sdk", hasStart: true },
+    true,
   );
   assert.throws(
     () =>
       inspect([
         "const { resolveProviderExecution } = await import(process.argv.at(-1));",
         'const selected = await resolveProviderExecution({ name: "claude", kind: "claude-agent-sdk" });',
-        'await selected.adapter.start({ launchTells: [{ id: "launch", text: "start" }], cwd: process.cwd(), options: {}, session: { kind: "fresh" } }).result;',
+        'await selected.start({ launchTells: [{ id: "launch", text: "start" }], cwd: process.cwd(), options: {}, session: { kind: "fresh" } }).result;',
       ]),
     /Cannot find package/u,
   );

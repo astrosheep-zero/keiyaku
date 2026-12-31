@@ -7,7 +7,6 @@ import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from 
 import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
-export { readAkumaWork } from "./akuma-observe.js";
 import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent } from "./heart/index.js";
 import { reconcileHeartWal } from "./heart/storage.js";
 import {

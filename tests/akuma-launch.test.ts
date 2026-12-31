@@ -201,10 +201,12 @@ test("live Tell confirms exact steering, not a binding or terminal receipt", { t
   }));
   await recordTell(paths, { id: "opening", body: "opening", recordedAt: AT });
   const running = driveAkumaBody({ paths }, adapter, { signal: t.signal });
-  let submitting: ReturnType<typeof owner.tell> | undefined;
+  let submitting: ReturnType<typeof owner.settleTell> | undefined;
   try {
     await Promise.race([started.promise, running.then(() => assert.fail("no live provider"))]);
-    submitting = owner.tell("steer", "later", AT, {
+    const admitted = await owner.admitTell("steer", { tellId: "later", recordedAt: AT, signal: t.signal });
+    assert.ok(admitted.kind === "recorded");
+    submitting = owner.settleTell(admitted, {
       async spawn() { assert.fail("do not launch into a live Body"); },
     }, { signal: t.signal });
     await Promise.race([bound.promise, submitting.then(() => assert.fail("no live submission"))]);
@@ -213,7 +215,8 @@ test("live Tell confirms exact steering, not a binding or terminal receipt", { t
     assert.deepEqual(recorded.deliveries, []);
     accept.resolve();
     const receipt = await submitting;
-    assert.deepEqual(receipt.wake, { kind: "steering", historyId: `turn/${recorded.binding.turnSequence}` });
+    assert.deepEqual(receipt.wake, { kind: "submitted" });
+    assert.equal(receipt.turn, `turn/${recorded.binding.turnSequence}`);
     assert.equal((await readTell(paths, "later"))?.state, "pending");
     assert.equal((await readTurn(paths, recorded.binding.turnSequence))?.end, undefined);
   } finally {

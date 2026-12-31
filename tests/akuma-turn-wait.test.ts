@@ -24,8 +24,8 @@ async function turnFixture(t: TestContext) {
     paths, soul, snapshot, world,
     bodySequence: body.sequence,
     launchTells: snapshot.pending,
-    turnStarted: { emit: async () => undefined },
-    turnOutcome: { emit: async () => undefined },
+    turnStarted: async () => undefined,
+    turnOutcome: async () => undefined,
     now: () => AT,
     async open() {
       return BodySupervisor.open(paths, body.sequence, leash);

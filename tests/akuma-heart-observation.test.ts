@@ -6,9 +6,8 @@ import { bornDirectAkuma, heartFixture } from "./support/akuma-fixtures.js";
 import { deferred, temporaryDirectory } from "./support/process.js";
 import { BodySupervisor } from "../src/akuma/body-supervisor.js";
 import { observeAdmittedTellAkuma } from "../src/akuma/akuma-selection-execution.js";
-import { pendingTellReceipt } from "../src/akuma/call-initial-tell.js";
 import { recordTell, beginTurn, bindTellsToTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readTell, recordTellDeliveries } from "../src/akuma/heart/index.js";
-import { AkumaOwner } from "../src/akuma/akuma-owner.js";
+import { AkumaOwner, pendingTellReceipt } from "../src/akuma/akuma-owner.js";
 import { countRunningAkuma } from "../src/akuma/akuma.js";
 import { createLiveStatusReader, rosterListRow } from "../src/akuma/akuma-observe.js";
 import { World } from "../src/world.js";
@@ -103,13 +102,13 @@ test("live Tell observation shares its exact witness and retires the retained He
       },
     });
     assert.equal(result.reason, "completed");
-    assert.deepEqual(result.outcome, outcome);
-    assert.equal(result.completedAt, AT);
+    assert.deepEqual(result.end?.outcome, outcome);
+    assert.equal(result.end?.completedAt, AT);
     assert.equal(result.end?.turnSequence, turnSequence);
     assert.equal(connections.size, 1);
     assert.equal([...connections][0]!.isOpen, false);
     refuseDetail = true;
-    assert.deepEqual((await owner.tellOutcome("asked")).outcome, outcome);
+    assert.deepEqual((await owner.tellOutcome("asked")).end?.outcome, outcome);
     await assert.rejects(owner.tellOutcome("asked", { observe: () => assert.fail() }), detailFailure);
     assert.deepEqual(notified, [exact, exact, exact]);
   } finally {
@@ -197,11 +196,13 @@ test("bounded Tell and Wait keep their exact terminal when the free-leash rechec
     }
     return claim;
   });
-  const { observation, end } = await observeAdmittedTellAkuma({ path: root, id, receipt, closeAtBound: true, timeoutMs: duration });
+  const { reason, end } = await observeAdmittedTellAkuma({ path: root, id, receipt, boundStartedAt: performance.now(), timeoutMs: duration });
   assert.ok(expired);
   assert.equal(readsAfterExpiry, 0);
   assert.equal(end?.turnSequence, sequence);
-  assert.deepEqual(observation, { kind: "answered", answer, completedAt: AT });
+  assert.equal(reason, "completed");
+  assert.equal(end?.completedAt, AT);
+  assert.equal(end?.outcome.kind === "answered" && end.outcome.answer, answer);
   expired = false;
   const reader = createLiveStatusReader(paths, id);
   let witnessed: number | undefined;
@@ -231,7 +232,8 @@ test("observed Tell preserves the launch gap, then returns an explicit failed wa
     } },
   });
   assert.ok(rounds >= 3);
-  assert.deepEqual(result.observation, { kind: "unanswered" });
+  assert.equal(result.reason, "completed");
+  assert.equal(result.end, undefined);
   assert.deepEqual(result.receipt.wake, { kind: "failed", diagnostic: "spawn failed" });
   assert.equal((await readTell(parent.paths, "asked"))?.state, "pending");
 });

@@ -263,30 +263,17 @@ semantics require a frozen set; it is distinct from ordinary bounded observation
 and never becomes a catalogue command.
 
 The roster also answers one caller-scoped question inside the same World.
-Given one frozen caller coordinate — an external integration or an Akuma in this
-World — it returns the directly spawned Akumas and their transitively descended
-Akumas. Only frozen Soul caller edges are followed; fork origin is not a caller
-edge, and absent attribution is never inferred. The complete caller closure is
-computed across every akumaName before a requested akumaName narrows it, then
-presented in the same semantic activity order and bound. Each answer observes
-frozen caller edges directly from Souls; no persistent ancestry record stands
-beside Heart custody, so observation neither repairs nor writes one. An absent
-Soul is unborn evidence, an unreadable Soul is uncertainty rather than absence,
-and a readable downstream edge cannot bridge an unreadable one above it.
-Unprovable members are omitted honestly without claiming there is nothing more,
-and unborn or stillborn allocations never enter a caller-scoped set. A failed
-lifecycle read is uncertainty about that row alone and never erases the already
-proven Soul edge beneath its descendants. A member whose Heart is reclaimed
-after its Soul proved the edge is omitted rather than reported as unborn, and
-leaves the observed extent uncertain. An unreadable recognized Soul leaves
-the observed extent uncertain because it could be a missing part of the selected
-tree.
+For an external integration or a local Akuma, [Attribution](attribution.md)
+supplies the full transitive caller fleet before any akumaName or roster bound
+narrows it. Fork heritage and Soul do not establish caller ancestry. Missing
+origin is unknown, not inferred. Independently readable born members keep
+native activity order; unavailable Heart evidence cannot erase an ancestry
+edge or hide a readable descendant. Unborn and stillborn allocations do not
+enter the caller-scoped set.
 
-A caller-selected running count follows the same unbounded tree. Only proven
-Soul ancestry and readable running life increment it. Sleeping or life-unreadable
-ancestors still connect descendants through readable Souls; unreadable Souls
-block only unproven paths. Direct Souls, never a stored record, prove membership.
-Zero may include skipped entries; failed enumeration is unavailable.
+A caller-selected running count takes that same unbounded Attribution fleet
+and counts only members with proven running life. Zero may include skipped
+execution evidence; failure to observe membership is unavailable.
 
 ## Boundary
 

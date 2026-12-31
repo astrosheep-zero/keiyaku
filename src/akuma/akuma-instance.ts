@@ -53,17 +53,21 @@ function signalOption(value: unknown): AbortSignal | undefined {
   return value;
 }
 
-class AkumaHandle {
+const AKUMA_HANDLE = Symbol("Akuma handle");
+
+export class Akuma {
   readonly #root: WorldRoot;
   readonly #reportDiagnostic: (message: string) => void;
   readonly #spawn: BodyLauncher;
 
-  constructor(
+  private constructor(
+    token: typeof AKUMA_HANDLE,
     readonly id: AkumaId,
     root: WorldRoot,
     reportDiagnostic: (message: string) => void,
     spawn: BodyLauncher,
   ) {
+    if (token !== AKUMA_HANDLE) throw new TypeError("Akuma handles are created by Akumas.of");
     this.#root = root;
     this.#reportDiagnostic = reportDiagnostic;
     this.#spawn = spawn;
@@ -204,21 +208,6 @@ class AkumaHandle {
       ...(signal === undefined ? {} : { signal }),
       ...(options.initiator === undefined ? {} : { initiator: options.initiator }),
     });
-  }
-}
-
-const AKUMA_HANDLE = Symbol("Akuma handle");
-
-export class Akuma extends AkumaHandle {
-  private constructor(
-    token: typeof AKUMA_HANDLE,
-    id: AkumaId,
-    root: WorldRoot,
-    reportDiagnostic: (message: string) => void,
-    spawn: BodyLauncher,
-  ) {
-    if (token !== AKUMA_HANDLE) throw new TypeError("Akuma handles are created by Akumas.of");
-    super(id, root, reportDiagnostic, spawn);
   }
 }
 

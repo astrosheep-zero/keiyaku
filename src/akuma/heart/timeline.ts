@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import type { AkumaPaths } from "../identity.js";
+import type { AkumaPaths, parseExactHistorySelector } from "../identity.js";
 import {
   decodeActivityRow,
   decodeReportRow,
@@ -333,6 +333,21 @@ export function turnLosses(database: DatabaseSync, free: boolean, limit: number)
     lostTurns.push({ turnSequence: Number(row.sequence), reason });
   }
   return { watching, lostTurns };
+}
+
+export function exactTimelineFact(
+  heart: DatabaseSync,
+  { kind, sequence }: NonNullable<ReturnType<typeof parseExactHistorySelector>>,
+): TimelineFact | undefined {
+  const query =
+    kind === "turn"
+      ? `SELECT timeline.sequence, timeline.kind FROM turns
+        JOIN timeline ON timeline.sequence = turns.end_sequence WHERE turns.sequence = ?`
+      : `SELECT sequence, kind FROM timeline WHERE sequence = ? AND ${
+          kind === "report" ? "kind = 'report'" : "kind NOT IN ('call', 'turn-start', 'turn-end')"
+        }`;
+  const row = heart.prepare(query).get(sequence) as TimelineRow | undefined;
+  return row === undefined ? undefined : readTimelineBatch(heart, [row])[0];
 }
 
 export function activityFactSlice(database: DatabaseSync): ActivityFactSlice {

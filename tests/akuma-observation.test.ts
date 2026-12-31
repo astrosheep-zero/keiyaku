@@ -91,19 +91,20 @@ test("the live projection follows exact Tell delivery and receipt without writin
   const reader = createLiveStatusReader(paths, id);
   t.after(reader.clear);
   const before = (await activitySlice(paths)).highest;
-  const first = await reader.read();
+  const read = async () => (await reader.tellOutcome("steer", true)).live!();
+  const first = await read();
   await bindTellsToTurn(paths, { turnSequence: turn.sequence, tellIds: ["steer"], boundAt: AT });
-  assert.deepEqual(await reader.read(), first, "binding alone does not prove delivery");
+  assert.deepEqual(await read(), first, "binding alone does not prove delivery");
   await recordTellDeliveries(paths, [{
     tellId: "steer", route: "live", receipt: "required", turnSequence: turn.sequence, fence: "steer", deliveredAt: AT,
   }]);
-  const delivered = await reader.read();
+  const delivered = await read();
   assert.notDeepEqual(delivered, first);
-  assert.ok(delivered.status.recent?.some(row => row.id === admitted.tell.sequence && row.kind === "pending"));
+  assert.ok(delivered.status.pending?.some(row => row.id === admitted.tell.sequence));
   await recordTellReceipt(paths, {
     evidence: "fence", turnSequence: turn.sequence, fence: "steer", kind: "consumed", receivedAt: AT,
   });
-  const settled = await reader.read();
+  const settled = await read();
   assert.ok(settled.rows.some(row => row.id === admitted.tell.sequence && row.kind === "input"));
   assert.equal((await activitySlice(paths)).highest, before);
 });

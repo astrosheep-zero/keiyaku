@@ -14,7 +14,10 @@ import {
   finishBodyIfIdle,
   heartExists,
   isHeartAbsent,
-  readHeart,
+  readHasPendingTell,
+  readLatestBody,
+  readPause,
+  readHeartSoul,
   readOpenBoundTurns,
   readTellAction,
   readTurn,
@@ -23,8 +26,6 @@ import {
   type Soul,
 } from "./heart/index.js";
 import { worldRootForAkumaPaths, type AkumaPaths } from "./identity.js";
-import type { TellSettlement, TellWake } from "./call-initial-tell.js";
-export type { TellResult, TellWake } from "./call-initial-tell.js";
 import { emitPluginSignal } from "../plugin/akuma-signals.js";
 import { World, type WorldRoot } from "../world.js";
 import type { ProviderAdapter } from "./provider.js";
@@ -41,14 +42,20 @@ import {
 const LEASH_RETRY_MS = 100;
 export { CONTROL_RESPONSE_MS } from "./body-supervisor.js";
 
-type WakeEvidence = Pick<TellSettlement, "wake" | "action">;
+export type TellWake =
+  | Readonly<{ kind: "submitted" | "pending" }>
+  | Readonly<{ kind: "confirmation-stopped"; reason: "deadline" | "hung" | "untidy" | "stopped"; diagnostic: string }>
+  | Readonly<{ kind: "failed"; diagnostic: string; reason?: "undelivered"; logPath?: string }>;
+
+type WakeEvidence = Readonly<{ wake: TellWake; turn?: `turn/${number}` }>;
+export type TellWakeMode = "admission" | "submission" | "observe";
 
 export type TellWakeRuntime = Readonly<{
-  admissionOnly?: boolean;
-  witness?(evidence: WakeEvidence): void;
   spawn(paths: AkumaPaths): Promise<LiveBodyLaunch>;
   schedule?(milliseconds: number, signal: AbortSignal): Promise<void>;
 }>;
+
+type OwnedWake = TellWakeRuntime & Readonly<{ mode: TellWakeMode; witness(evidence: WakeEvidence): void }>;
 
 export type BodyRuntime = Readonly<{
   now(): string;
@@ -73,7 +80,7 @@ async function putDownBody(
   turnOutcome?: TurnOutcomeEmitter,
 ): Promise<void> {
   const settled = await cancelBodyTurns(paths, { bodySequence, at: now() });
-  for (const terminal of settled) await turnOutcome?.emit(terminal);
+  for (const terminal of settled) await turnOutcome?.(terminal);
 }
 
 async function putDownIfControlled(
@@ -111,13 +118,13 @@ async function bornSoul(
   leash: HeldAkumaLeash,
   now: string,
 ): Promise<Readonly<{ soul: Soul; created: boolean }> | null> {
-  const before = await readHeart(launch.paths);
-  if (before.soul !== null) return { soul: before.soul, created: false };
+  const before = await readHeartSoul(launch.paths);
+  if (before !== null) return { soul: before, created: false };
   if (launch.seed === undefined) throw new Error("Akuma wake has no born soul");
   const candidate: Soul = { ...launch.seed, createdAt: now };
   const result = await leash.birth(launch.paths, candidate, launch.birthSession, launch.birthInitiator);
   if (result === "sealed") return null;
-  const born = (await readHeart(launch.paths)).soul;
+  const born = await readHeartSoul(launch.paths);
   if (born === null || born.id !== candidate.id) {
     throw new Error("Akuma birth identity does not match its directory");
   }
@@ -163,11 +170,9 @@ async function prepareBodyExecution(
   if (birth === null) return null;
   const { soul } = birth;
   if ((await leash.completeInterruptBarrier(launch.paths)).kind === "unavailable") return null;
-  if (launch.seed === undefined) {
-    if ((await readHeart(launch.paths)).pending.length === 0) return null;
-  }
+  if (launch.seed === undefined && !(await readHasPendingTell(launch.paths))) return null;
   runtime.signal?.throwIfAborted();
-  const selected = adapter ?? (await resolveProviderExecution(soul.provider)).adapter;
+  const selected = adapter ?? await resolveProviderExecution(soul.provider);
   runtime.signal?.throwIfAborted();
   return { ...birth, adapter: selected };
 }
@@ -189,7 +194,7 @@ async function preserveBodyFailure(
   }
 }
 
-type TurnOutcomeEmitter = Readonly<{ emit(terminal: ObservedTurnEnd, caller?: AbortSignal): Promise<void> }>;
+type TurnOutcomeEmitter = (terminal: ObservedTurnEnd, caller?: AbortSignal) => Promise<void>;
 type BodyEndObservation =
   | AbnormalBodyEnd
   | Readonly<{
@@ -212,48 +217,44 @@ async function emitBodyBirth(launch: BodyLaunch, soul: Soul, world: WorldRoot, b
 }
 
 function turnStartedEmitter(launch: BodyLaunch, soul: Soul, world: WorldRoot) {
-  return {
-    async emit(turnSequence: number): Promise<void> {
-      try {
-        const turn = await readTurn(launch.paths, turnSequence);
-        if (turn === null) throw new Error(`Committed Turn ${turnSequence} is missing from Heart`);
-        await pluginHost(launch, world, "turn started").emit({
-          kind: "akuma.turn-started",
-          akumaId: soul.id,
-          turnSequence,
-          ...(turn.initiator === undefined ? {} : { initiator: turn.initiator }),
-        });
-      } catch (error) {
-        await recordPluginDiagnostic(launch.paths, "turn started", error);
-      }
-    },
+  return async (turnSequence: number): Promise<void> => {
+    try {
+      const turn = await readTurn(launch.paths, turnSequence);
+      if (turn === null) throw new Error(`Committed Turn ${turnSequence} is missing from Heart`);
+      await pluginHost(launch, world, "turn started").emit({
+        kind: "akuma.turn-started",
+        akumaId: soul.id,
+        turnSequence,
+        ...(turn.initiator === undefined ? {} : { initiator: turn.initiator }),
+      });
+    } catch (error) {
+      await recordPluginDiagnostic(launch.paths, "turn started", error);
+    }
   };
 }
 
 function turnOutcomeEmitter(launch: BodyLaunch, soul: Soul, world: WorldRoot): TurnOutcomeEmitter {
   const host = pluginHost(launch, world, "turn outcome");
-  return {
-    async emit({ bodySequence, turnSequence, completedAt, audience, outcome }, producerControl): Promise<void> {
-      if (audience.kind === "unavailable") host.reportDiagnostic(`audience unavailable: ${audience.diagnostic}`);
-      await host.emit(
-        {
-          kind: "akuma.turn-outcome",
-          akumaId: soul.id,
-          bodySequence,
-          turnSequence,
-          at: completedAt,
-          ...(audience.kind === "known" ? { audience: audience.owners } : {}),
-          outcome:
-            outcome.kind === "answered"
-              ? { kind: "answered", text: outcome.answer }
-              : outcome.kind === "canceled"
-                ? { kind: "canceled" }
-                : { kind: "failed", reason: outcome.diagnostic },
-          ...(launch.completion?.contractId === undefined ? {} : { contractId: launch.completion.contractId }),
-        },
-        producerControl,
-      );
-    },
+  return async ({ bodySequence, turnSequence, completedAt, audience, outcome }, producerControl): Promise<void> => {
+    if (audience.kind === "unavailable") host.reportDiagnostic(`audience unavailable: ${audience.diagnostic}`);
+    await host.emit(
+      {
+        kind: "akuma.turn-outcome",
+        akumaId: soul.id,
+        bodySequence,
+        turnSequence,
+        at: completedAt,
+        ...(audience.kind === "known" ? { audience: audience.owners } : {}),
+        outcome:
+          outcome.kind === "answered"
+            ? { kind: "answered", text: outcome.answer }
+            : outcome.kind === "canceled"
+              ? { kind: "canceled" }
+              : { kind: "failed", reason: outcome.diagnostic },
+        ...(launch.completion?.contractId === undefined ? {} : { contractId: launch.completion.contractId }),
+      },
+      producerControl,
+    );
   };
 }
 
@@ -361,7 +362,7 @@ async function finishBody(
 
 async function readCleanBodyEnd(paths: AkumaPaths, bodySequence: number): Promise<BodyEndObservation | null> {
   if (!(await heartExists(paths))) return null;
-  const body = (await readHeart(paths)).latestBody;
+  const body = await readLatestBody(paths);
   if (body?.sequence !== bodySequence || body.hung !== undefined || (body.end !== "exited" && body.end !== "put-down"))
     return null;
   return { bodySequence, end: body.end, at: body.endedAt };
@@ -389,7 +390,7 @@ export async function driveAkumaBody(
   try {
     const prepared = await prepareBodyExecution(launch, leash, runtime, adapter);
     if (prepared === null) {
-      if ((await readHeart(launch.paths)).pause !== null) return "held";
+      if ((await readPause(launch.paths)) !== null) return "held";
       return;
     }
     emitBodyEnd = bodyEndEmitter(launch, prepared.soul, world);
@@ -427,7 +428,7 @@ export async function driveAkumaBody(
       });
     } finally {
       leash.release();
-      for (const terminal of failedTurns) await emitTurnOutcome?.emit(terminal);
+      for (const terminal of failedTurns) await emitTurnOutcome?.(terminal);
     }
     if (finished !== null) await emitBodyEnd?.(finished);
     hung = finished?.end === "hung";
@@ -442,28 +443,28 @@ function diagnostic(error: unknown): string {
 
 type TellActionEvidence = Awaited<ReturnType<typeof readTellAction>>;
 
-export function evidencedTellWake(observed: TellActionEvidence): TellWake | null {
+export function evidencedTellWake(observed: TellActionEvidence): WakeEvidence | null {
   switch (observed.kind) {
     case "pending":
       return null;
     case "launch":
     case "live":
-      return { kind: observed.kind === "launch" ? "started" : "steering", historyId: `turn/${observed.turnSequence}` };
+      return { wake: { kind: "submitted" }, turn: `turn/${observed.turnSequence}` };
     case "undelivered":
-      return { kind: "failed", reason: "undelivered", diagnostic: "Heart recorded this Tell as undelivered" };
+      return { wake: { kind: "failed", reason: "undelivered", diagnostic: "Heart recorded this Tell as undelivered" } };
     case "submission-failed":
-      return { kind: "failed", diagnostic: observed.diagnostic };
+      return { wake: { kind: "failed", diagnostic: observed.diagnostic } };
     case "hung":
-      return { kind: "confirmation-stopped", reason: "hung", diagnostic: observed.diagnostic };
+      return { wake: { kind: "confirmation-stopped", reason: "hung", diagnostic: observed.diagnostic } };
     case "untidy":
-      return { kind: "confirmation-stopped", reason: "untidy", diagnostic: "Interrupt predecessor custody changed" };
+      return { wake: { kind: "confirmation-stopped", reason: "untidy", diagnostic: "Interrupt predecessor custody changed" } };
   }
 }
 
-function failedLaunch({ diagnostic, child }: BodyLaunchEnd, action?: TellWake | null): WakeEvidence {
+function failedLaunch({ diagnostic, child }: BodyLaunchEnd, turn?: WakeEvidence["turn"]): WakeEvidence {
   return {
     wake: { kind: "failed", diagnostic, ...(child === undefined ? {} : { logPath: child.log.path }) },
-    ...(action?.kind === "started" || action?.kind === "steering" ? { action } : {}),
+    ...(turn === undefined ? {} : { turn }),
   };
 }
 
@@ -489,11 +490,11 @@ async function settleMissingWorkdir(
       details.push(`Could not release settlement custody: ${diagnostic(error)}`);
     }
   }
-  let action: TellWake | null = null;
+  let turn: WakeEvidence["turn"];
   if (!undelivered && !signal.aborted) {
     try {
       const observed = await readTellAction(paths, tellId, signal);
-      action = evidencedTellWake(observed);
+      turn = evidencedTellWake(observed)?.turn;
       undelivered = observed.kind === "undelivered";
     } catch (error) {
       if (!signal.aborted || error !== signal.reason)
@@ -505,13 +506,13 @@ async function settleMissingWorkdir(
     ...(undelivered ? { reason: "undelivered" as const } : {}),
     diagnostic: details.join("\n"),
   };
-  return { wake, ...(action?.kind === "started" || action?.kind === "steering" ? { action } : {}) };
+  return { wake, ...(turn === undefined ? {} : { turn }) };
 }
 
 async function launchForTell(
   paths: AkumaPaths,
   tellId: string,
-  runtime: TellWakeRuntime,
+  runtime: OwnedWake,
   signal: AbortSignal,
   successorAfter: number | undefined,
 ): Promise<WakeEvidence | null> {
@@ -529,11 +530,11 @@ async function launchForTell(
     void launched.then((late) => late.release()).catch(() => undefined);
     if (signal.aborted && error === signal.reason) throw error;
     const end = { diagnostic: diagnostic(error) };
-    runtime.witness?.(failedLaunch(end));
+    runtime.witness(failedLaunch(end));
     const evidence = isKeiyakuError(error, "akuma-workdir-missing")
       ? await settleMissingWorkdir(paths, tellId, signal, error)
-      : failedLaunch(end, evidencedTellWake(await read()));
-    runtime.witness?.(evidence);
+      : failedLaunch(end, evidencedTellWake(await read())?.turn);
+    runtime.witness(evidence);
     return evidence;
   }
   try {
@@ -548,42 +549,46 @@ async function launchForTell(
           current.body.sequence > successorAfter &&
           current.body.end === undefined
         )
-          return { kind: "pending" } as const;
+          return { wake: { kind: "pending" } } as const;
         return evidencedTellWake(current);
       },
       runtime.schedule ?? abortableDelay,
       signal,
-      (end) => runtime.witness?.(failedLaunch(end)),
+      (end) => runtime.witness(failedLaunch(end)),
     );
     const { end, value } = result;
     let evidence: WakeEvidence;
-    if (end?.failed) evidence = failedLaunch(end, value);
-    else if (value !== null) evidence = { wake: value };
+    if (end?.failed) evidence = failedLaunch(end, value?.turn);
+    else if (value !== null) evidence = value;
     else if (end.held) return null;
     else
       evidence =
-        end.failed === false && runtime.admissionOnly === true ? { wake: { kind: "pending" } } : failedLaunch(end);
-    runtime.witness?.(evidence);
+        end.failed === false && runtime.mode === "admission" ? { wake: { kind: "pending" } } : failedLaunch(end);
+    runtime.witness(evidence);
     return evidence;
   } finally {
     child.release();
   }
 }
 
-function wakeFromFreeSeat(current: TellActionEvidence, followedBody: number | undefined): TellWake | null {
+function wakeFromFreeSeat(current: TellActionEvidence, followedBody: number | undefined): WakeEvidence | null {
   if (current.kind !== "pending") return evidencedTellWake(current);
   const { body, control } = current;
   if (body !== null && body.end === undefined && (control !== null || body.sequence === followedBody))
     return {
-      kind: "confirmation-stopped",
-      reason: "untidy",
-      diagnostic: "Previous Body released custody without settlement",
+      wake: {
+        kind: "confirmation-stopped",
+        reason: "untidy",
+        diagnostic: "Previous Body released custody without settlement",
+      },
     };
   if (control !== "interrupt" && body !== null && body.sequence === followedBody && body.end !== "exited")
     return {
-      kind: "confirmation-stopped",
-      reason: "stopped",
-      diagnostic: "Body stopped before confirming submission; admitted input is retained",
+      wake: {
+        kind: "confirmation-stopped",
+        reason: "stopped",
+        diagnostic: "Body stopped before confirming submission; admitted input is retained",
+      },
     };
   return null;
 }
@@ -591,27 +596,26 @@ function wakeFromFreeSeat(current: TellActionEvidence, followedBody: number | un
 export async function wakeRecordedTell(
   paths: AkumaPaths,
   tellId: string,
-  runtime: TellWakeRuntime,
+  runtime: OwnedWake,
   signal: AbortSignal,
-  submission: boolean,
 ): Promise<WakeEvidence> {
   const read = () => readTellAction(paths, tellId, signal);
   const delay = runtime.schedule ?? abortableDelay;
   let followedBody: number | undefined;
   for (;;) {
     const before = await read();
-    if (before.kind !== "pending") return { wake: evidencedTellWake(before)! };
+    if (before.kind !== "pending") return evidencedTellWake(before)!;
     const leash = await HeldAkumaLeash.try(paths, "observe");
     if (leash === null) {
       if (before.body !== null && before.body.end === undefined) followedBody = before.body.sequence;
-      if (!submission && (before.control === "interrupt" || followedBody !== undefined))
+      if (runtime.mode !== "submission" && (before.control === "interrupt" || followedBody !== undefined))
         return { wake: { kind: "pending" } };
       await delay(LEASH_RETRY_MS, signal);
       continue;
     }
     try {
       const wake = wakeFromFreeSeat(await read(), followedBody);
-      if (wake !== null) return { wake };
+      if (wake !== null) return wake;
     } finally {
       leash.release();
     }
@@ -620,7 +624,7 @@ export async function wakeRecordedTell(
       tellId,
       runtime,
       signal,
-      submission ? undefined : (before.body?.sequence ?? 0),
+      runtime.mode === "submission" ? undefined : (before.body?.sequence ?? 0),
     );
     if (wake !== null) return wake;
     await delay(LEASH_RETRY_MS, signal);

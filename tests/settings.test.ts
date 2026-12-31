@@ -30,7 +30,7 @@ async function loadNamed(value: SettingsFixture, name: string) {
     home: value.home,
     settings: await Settings.load({ cwd: value.project, home: value.home }),
   });
-  const { adapter } = await resolveProviderExecution(akumaName.provider);
+  const adapter = await resolveProviderExecution(akumaName.provider);
   const admission = adapter.admitOptions(akumaName.options);
   if (admission.kind === "refused") throw new TypeError(admission.diagnostic);
   return { ...akumaName, options: admission.options };

@@ -7,12 +7,11 @@ import {
 } from "./akuma-errors.js";
 import { isKeiyakuError } from "../errors.js";
 import { projectSettledTurn } from "./projection.js";
-import { pendingTellReceipt, type TellResult, type TellSettlement } from "./call-initial-tell.js";
 import type { WorldRoot } from "../world.js";
 import type { LiveStatusObservation, OutcomeObserver } from "./akuma-observe.js";
 import { isWaitAbort } from "./akuma-wait.js";
 import type { TurnEndFact } from "./heart/index.js";
-import { AkumaOwner } from "./akuma-owner.js";
+import { AkumaOwner, pendingTellReceipt, type TellReceipt } from "./akuma-owner.js";
 import type { AkumaStatus } from "./akuma.js";
 import { tellWakeRuntime } from "./body.js";
 import type { BodyLauncher } from "./body-launch.js";
@@ -56,21 +55,21 @@ async function admitExecutionTell(input: TellExecutionInput) {
 
 export async function executeTellAkuma(input: TellExecutionInput): Promise<AkumaTellResult> {
   if (input.wait === true) {
-    const { receipt, observation, end, turn } = await executeObservedTellAkuma(input);
+    const { receipt, reason, end, turn } = await executeObservedTellAkuma(input);
     return tellAnswerResult(
       input.id,
       receipt,
-      end === undefined ? (observation.kind === "deadline" ? "deadline" : "unanswered") : projectSettledTurn(end),
+      end === undefined ? (reason === "deadline" ? "deadline" : "unanswered") : projectSettledTurn(end),
       undefined,
       turn,
     );
   }
   const { owner, admission, receipt } = await admitExecutionTell(input);
-  let tell: TellSettlement = receipt;
+  let tell: TellReceipt = receipt;
   try {
     tell = await owner.settleTell(admission, tellWakeRuntime(input.spawn), {
       ...input,
-      admissionOnly: true,
+      mode: "admission",
       onProgress: (receipt) => {
         tell = receipt;
       },
@@ -82,32 +81,9 @@ export async function executeTellAkuma(input: TellExecutionInput): Promise<Akuma
   }
 }
 
-function tellObservation({ outcome, reason, completedAt }: Awaited<ReturnType<AkumaOwner["tellOutcome"]>>) {
-  if (outcome === null && reason === "deadline") return { kind: "deadline" } as const;
-  if (outcome === null || outcome.kind === "canceled") return { kind: "unanswered" } as const;
-  const time = completedAt === null ? {} : { completedAt };
-  return outcome.kind === "answered"
-    ? { kind: outcome.kind, answer: outcome.answer, ...time }
-    : { ...outcome, ...time };
-}
-
-async function retireTellWake(
-  stop: AbortController | undefined,
-  wake: Promise<TellSettlement> | undefined,
-  failures: unknown[],
-): Promise<void> {
-  if (stop === undefined) return;
-  stop.abort(new Error("Tell observation ended"));
-  try {
-    await wake;
-  } catch (error) {
-    if (!isWaitAbort(error, stop.signal) && !failures.includes(error)) failures.push(error);
-  }
-}
-
 function observedTellFailure(
   input: Pick<TellExecutionInput, "id" | "signal">,
-  receipt: TellSettlement,
+  receipt: TellReceipt,
   failures: readonly unknown[],
   witnessed: TurnEndFact | undefined,
   turn: `turn/${number}` | undefined,
@@ -134,21 +110,20 @@ export async function observeAdmittedTellAkuma(
   input: Readonly<{
     path: WorldRoot;
     id: AkumaStatus["id"];
-    receipt: TellResult;
+    receipt: TellReceipt;
     timeoutMs?: number;
-    closeAtBound?: boolean;
     signal?: AbortSignal;
-    startedAt?: number;
-    wake?: Promise<TellSettlement>;
+    boundStartedAt?: number;
+    wake?: Promise<TellReceipt>;
     stopWake?: AbortController;
-    knownReceipt?: () => TellSettlement;
+    knownReceipt?: () => TellReceipt;
     onObserve?: TellObserver;
     outcomeObserved?: OutcomeObserver;
   }>,
 ) {
-  const { receipt: tell } = input;
+  const { receipt: tell, boundStartedAt } = input;
   const owner = new AkumaOwner(input.id, input.path, input.outcomeObserved);
-  let settled: TellSettlement | undefined;
+  let settled: TellReceipt | undefined;
   let wakeError: { error: unknown } | undefined;
   let wakeState: "launching" | "settled" | "failed" = input.wake === undefined ? "settled" : "launching";
   void input.wake?.then(
@@ -162,20 +137,18 @@ export async function observeAdmittedTellAkuma(
     },
   );
   const known = () => settled ?? input.knownReceipt?.() ?? tell;
-  const admittedAt = input.startedAt ?? Date.parse(tell.row.at) - performance.timeOrigin;
-  const elapsed = Number.isFinite(admittedAt) ? Math.max(0, performance.now() - admittedAt) : 0;
-  const boundStartedAt = input.closeAtBound === true ? (input.startedAt ?? performance.now()) : undefined;
+  const elapsed = performance.now() - (Date.parse(tell.recordedAt) - performance.timeOrigin);
   const timeoutMs =
     input.timeoutMs === undefined || boundStartedAt !== undefined
       ? input.timeoutMs
-      : Math.max(0, input.timeoutMs - elapsed);
+      : Math.max(0, input.timeoutMs - (Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0));
   let witnessed: TurnEndFact | undefined;
   let turn: `turn/${number}` | undefined;
   let observed: Awaited<ReturnType<AkumaOwner["tellOutcome"]>> | undefined;
   const failures: unknown[] = [];
   try {
     await input.onObserve?.admitted?.(tellAnswerResult(input.id, tell), input.id);
-    observed = await owner.tellOutcome(tell.admission.tellId, {
+    observed = await owner.tellOutcome(tell.tellId, {
       witness: (end) => {
         witnessed = end;
       },
@@ -194,10 +167,16 @@ export async function observeAdmittedTellAkuma(
   } catch (error) {
     failures.push(error);
   }
-  await retireTellWake(input.stopWake, input.wake, failures);
+  if (input.stopWake !== undefined) {
+    const { signal } = input.stopWake;
+    input.stopWake.abort(new Error("Tell observation ended"));
+    await input.wake?.catch((error: unknown) => {
+      if (!isWaitAbort(error, signal) && !failures.includes(error)) failures.push(error);
+    });
+  }
   if (observed === undefined || failures.length > 0)
     throw observedTellFailure(input, known(), failures, witnessed, turn);
-  return { receipt: known(), observation: tellObservation(observed), end: observed.end, turn };
+  return { receipt: known(), ...observed, turn };
 }
 
 async function executeObservedTellAkuma(input: TellExecutionInput) {
@@ -205,9 +184,9 @@ async function executeObservedTellAkuma(input: TellExecutionInput) {
   const startedAt = performance.now();
   const observing = new AbortController();
   const signal = input.signal === undefined ? observing.signal : AbortSignal.any([input.signal, observing.signal]);
-  let known: TellSettlement = receipt;
+  let known: TellReceipt = receipt;
   const wake = owner.settleTell(admission, tellWakeRuntime(input.spawn), {
-    observeAnswer: true,
+    mode: "observe",
     signal,
     onProgress: (progress) => {
       known = progress;
@@ -221,8 +200,7 @@ async function executeObservedTellAkuma(input: TellExecutionInput) {
     wake,
     ...(retireWake ? { stopWake: observing } : {}),
     signal,
-    startedAt,
-    closeAtBound: true,
+    boundStartedAt: startedAt,
   });
 }
 

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { executeKillAkuma, executeTellAkuma } from "../src/akuma/akuma-selection-execution.js";
-import { driveAkumaBody, tellWakeRuntime } from "../src/akuma/body.js";
+import { driveAkumaBody } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
   activitySlice,
@@ -170,7 +170,7 @@ test("control canceled while waiting for Heart admission leaves no stop or inter
   const reason = new Error("caller stopped waiting");
   const { signal } = controller;
   const waiting = Promise.allSettled([
-    owner.interrupt("not admitted", { runtime: tellWakeRuntime(noBodyLaunch), signal }),
+    owner.admitTell("not admitted", { interrupt: true, signal }),
     owner.kill({ signal }),
   ]);
   const timer = setTimeout(() => controller.abort(reason), 20);
@@ -312,8 +312,8 @@ test("an answered Turn belongs only to the Tells delivered to it", async (t) => 
   }]);
   const outcome = { kind: "answered", answer: "done", session: { sessionId: "native" } } as const;
   await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome });
-  assert.deepEqual((await owner.tellOutcome("submitted", { timeoutMs: 0 })).outcome, outcome);
-  assert.equal((await owner.tellOutcome("only-bound", { timeoutMs: 0 })).outcome, null);
+  assert.deepEqual((await owner.tellOutcome("submitted", { timeoutMs: 0 })).end?.outcome, outcome);
+  assert.equal((await owner.tellOutcome("only-bound", { timeoutMs: 0 })).end, undefined);
   assert.equal((await readTell(paths, "only-bound"))?.state, "pending");
 });
 
@@ -328,8 +328,8 @@ test("a missing frozen directory refuses new input but not an exact Tell replay"
   assert.ok(prior.kind === "recorded");
   rmdirSync(cwd);
   await assert.rejects(owner.admitTell("new", { tellId: "never-admitted" }), /frozen execution directory/u);
-  const replay = await owner.tell("retain me", "original", at, { spawn: (p) => noBodyLaunch({ paths: p }) });
-  assert.deepEqual(replay.admission, { tellId: "original" });
+  const replay = await executeTellAkuma({ id: owner.id, path: root, body: "retain me", tellId: "original", recordedAt: at, spawn: noBodyLaunch });
+  assert.equal(replay.tellId, "original");
   assert.deepEqual((await readHeart(paths)).pending, [prior.tell]);
   assert.equal(await readTell(paths, "never-admitted"), null);
 });
@@ -373,7 +373,9 @@ test("ordinary Tell recovers binding-before-delivery loss without fabricating pr
   assert.equal((await owner.status()).life, "untidy");
   let driving: ReturnType<typeof driveAkumaBody> | undefined;
   try {
-    await owner.tell("new input", "new", at, {
+    const admitted = await owner.admitTell("new input", { tellId: "new", recordedAt: at });
+    assert.ok(admitted.kind === "recorded");
+    await owner.settleTell(admitted, {
       async spawn(wakePaths) {
         const successor = driveAkumaBody({ paths: wakePaths, refuseIfHeld: true }, answering("recovered"));
         driving = successor;

@@ -14,15 +14,15 @@ import {
   probeLeash,
   readRetirementSnapshot,
   readRosterSnapshot,
+  readStatusSnapshot,
   readSeal,
   type HeartSnapshot,
   type Soul,
-  type TimelineFact,
   type TurnEndFact,
   type WaitFactDetail,
   type WaitFacts,
 } from "./heart/index.js";
-import { pathsForAkumaId, worldRootForAkumaPaths, type AkumaId, type AkumaPaths } from "./identity.js";
+import { worldRootForAkumaPaths, type AkumaId, type AkumaPaths } from "./identity.js";
 import {
   drivingBody,
   localClosure,
@@ -32,10 +32,8 @@ import {
 } from "./heart/facts.js";
 import { projectFact, type ActivityRow, type TimelineItem } from "./projection.js";
 import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
-import { projectCurrentWork, summarizeFrontier, type CurrentWork } from "./status-projection.js";
-import { resolveProviderExecution } from "./providers/index.js";
-import { abortableDelay } from "./abort.js";
-import { World, type WorldRoot } from "../world.js";
+import { projectCurrentWork, summarizeFrontier } from "./status-projection.js";
+import { World } from "../world.js";
 import type { AkumaBoardRow, AkumaStatus } from "./akuma.js";
 
 async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill">>(
@@ -201,72 +199,46 @@ export async function observeStatusOutcome(status: AkumaStatus, observer?: Outco
 export type LiveStatusObservation = Readonly<{ status: AkumaStatus; rows: readonly TimelineItem[] }>;
 export type WaitStatusObservation = WaitFacts & Readonly<{ id: AkumaId; life: AkumaStatus["life"] }>;
 
-function statusProjector(world: string) {
-  return async function projectStatus(
-    snapshot: Pick<HeartSnapshot, "latestSession" | "latestBody"> & {
-      lastActivityAt: string | null;
-      surveillants?: SurveillanceAudience;
-    },
-    soul: Soul,
-    currentLife: AkumaStatus["life"],
-    rows: readonly ActivityRow[],
-    turnTiming: TurnTiming | undefined,
-  ): Promise<AkumaStatus> {
-    const resumeUnsupported =
-      currentLife === "stranded" &&
-      snapshot.latestSession?.provider === soul.provider.name &&
-      (await resolveProviderExecution(soul.provider)).adapter.resume === undefined;
-    const body = snapshot.latestBody;
-    const closure = currentLife === "killed" ? localClosure(body) : undefined;
-    const warnings = resumeUnsupported ? ["resume-unsupported"] : [];
-    if (closure) warnings.push(closure, body?.hung?.diagnostic ?? "provider stop unconfirmed");
-    const { surveillants } = snapshot;
-    if (surveillants?.kind === "unavailable") warnings.push(`surveillance unavailable: ${surveillants.diagnostic}`);
-    const origin = await World.prove(world)
-      .then((path) => readOrigin(path, soul.id))
-      .catch((error: unknown) => {
-        warnings.push(`attribution unavailable: ${boundedDiagnostic(error)}`);
-        return null;
-      });
-    return {
-      kind: "akuma",
-      id: soul.id,
-      birth: projectAkumaBirth(soul, origin?.caller),
-      life: currentLife,
-      cwd: soul.cwd,
-      provider: soul.provider.name,
-      ...(soul.options.model === undefined ? {} : { model: soul.options.model }),
-      ...(surveillants?.kind === "known" ? { surveillants: surveillants.owners } : {}),
-      ...(warnings.length ? { warnings } : {}),
-      ...summarizeFrontier(rows, drivingBody(body, currentLife), turnTiming),
-      ...(snapshot.lastActivityAt === null ? {} : { lastActivityAt: snapshot.lastActivityAt }),
-    };
-  };
-}
-
-function liveObservation(status: AkumaStatus, rows: readonly ActivityRow[]): LiveStatusObservation {
+async function projectStatus(
+  world: string,
+  { latestBody: body, lastActivityAt, surveillants, soul }: Pick<HeartSnapshot, "latestBody"> & {
+    lastActivityAt: string | null;
+    surveillants?: SurveillanceAudience;
+    soul: Soul;
+  },
+  currentLife: AkumaStatus["life"],
+  rows: readonly ActivityRow[],
+  turnTiming: TurnTiming | undefined,
+): Promise<AkumaStatus> {
+  const closure = currentLife === "killed" ? localClosure(body) : undefined;
+  const warnings: string[] = [];
+  if (closure) warnings.push(closure, body?.hung?.diagnostic ?? "provider stop unconfirmed");
+  if (surveillants?.kind === "unavailable") warnings.push(`surveillance unavailable: ${surveillants.diagnostic}`);
+  const origin = await World.prove(world)
+    .then((path) => readOrigin(path, soul.id))
+    .catch((error: unknown) => {
+      warnings.push(`attribution unavailable: ${boundedDiagnostic(error)}`);
+      return null;
+    });
   return {
-    status,
-    rows: collapseCompactTimeline(rows).map(
-      (row) => status.recent?.find(({ id }) => id === row.sequence) ?? compactTimelineItem(row),
-    ),
+    kind: "akuma",
+    id: soul.id,
+    birth: projectAkumaBirth(soul, origin?.caller),
+    life: currentLife,
+    cwd: soul.cwd,
+    provider: soul.provider.name,
+    ...(soul.options.model === undefined ? {} : { model: soul.options.model }),
+    ...(surveillants?.kind === "known" ? { surveillants: surveillants.owners } : {}),
+    ...(warnings.length ? { warnings } : {}),
+    ...summarizeFrontier(rows, drivingBody(body, currentLife), turnTiming),
+    ...(lastActivityAt === null ? {} : { lastActivityAt }),
   };
 }
 
 /** Operation-scoped read custody, with no cached fact or presentation fallback. */
 export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
   const reader = createStatusFactReader(paths);
-  const projectStatus = statusProjector(worldRootForAkumaPaths(paths));
-  const readStatus = async (signal?: AbortSignal) => {
-    try {
-      const { snapshot, soul, currentLife } = await bornObservation(paths, expected, () => reader.read(signal));
-      const rows = snapshot.timeline.map(projectFact);
-      return { status: await projectStatus(snapshot, soul, currentLife, rows, snapshot.turnTiming), rows };
-    } catch (error) {
-      reader.clear();
-      throw error;
-    }
-  };
+  const world = worldRootForAkumaPaths(paths);
   return {
     clear: reader.clear,
     async tellOutcome(
@@ -297,10 +269,19 @@ export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
           signal?.throwIfAborted();
           if ("error" in live) throw live.error;
           const rows = live.timeline.map(projectFact);
-          return liveObservation(
-            await projectStatus(observed.snapshot, observed.soul, exact.life, rows, live.turnTiming),
+          const status = await projectStatus(
+            world,
+            { latestBody: observed.snapshot.latestBody, lastActivityAt: live.lastActivityAt, soul: observed.soul },
+            exact.life,
             rows,
+            live.turnTiming,
           );
+          return {
+            status,
+            rows: collapseCompactTimeline(rows).map(
+              (row) => status.recent?.find(({ id }) => id === row.sequence) ?? compactTimelineItem(row),
+            ),
+          };
         },
       };
     },
@@ -322,43 +303,15 @@ export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
       );
       return { ...observed.snapshot, id: expected, life: observed.currentLife };
     },
-    async status(): Promise<AkumaStatus> {
-      return (await readStatus()).status;
-    },
-    async read(signal?: AbortSignal): Promise<LiveStatusObservation> {
-      const { status, rows } = await readStatus(signal);
-      return liveObservation(status, rows);
-    },
   };
 }
 
 export async function bornStatus(paths: AkumaPaths, expected: AkumaId): Promise<AkumaStatus> {
-  const reader = createLiveStatusReader(paths, expected);
-  try {
-    return await reader.status();
-  } finally {
-    reader.clear();
-  }
-}
-export async function readLiveStatus(
-  worldPath: WorldRoot,
-  id: AkumaId,
-  signal?: AbortSignal,
-): Promise<LiveStatusObservation> {
-  const reader = createLiveStatusReader(pathsForAkumaId(worldPath, id), id);
-  try {
-    return await reader.read(signal);
-  } finally {
-    reader.clear();
-  }
-}
-
-function currentWork(
-  { timeline, turnTiming }: Readonly<{ timeline: readonly TimelineFact[]; turnTiming: TurnTiming | undefined }>,
-  body: HeartSnapshot["latestBody"],
-  life: AkumaStatus["life"],
-): CurrentWork {
-  return projectCurrentWork(timeline.map(projectFact), drivingBody(body, life), turnTiming);
+  const world = worldRootForAkumaPaths(paths);
+  const { snapshot, soul, currentLife } = await bornObservation(paths, expected, () => readStatusSnapshot(paths));
+  return await projectStatus(
+    world, { ...snapshot, soul }, currentLife, snapshot.timeline.map(projectFact), snapshot.turnTiming,
+  );
 }
 
 function rosterWork(
@@ -367,21 +320,9 @@ function rosterWork(
 ): NonNullable<AkumaBoardRow["work"]> {
   if (work.kind === "unavailable") return work;
   try {
-    return currentWork(work, snapshot.latestBody, currentLife);
+    return projectCurrentWork(work.timeline.map(projectFact), drivingBody(snapshot.latestBody, currentLife), work.turnTiming);
   } catch (cause) {
     return { kind: "unavailable", cause };
-  }
-}
-
-/** Bounded native current work without status/detail or provider capability. */
-export async function readAkumaWork(worldPath: WorldRoot, id: AkumaId): Promise<CurrentWork> {
-  const paths = pathsForAkumaId(worldPath, id);
-  const reader = createStatusFactReader(paths);
-  try {
-    const { snapshot, currentLife } = await bornObservation(paths, id, () => reader.read(undefined, false));
-    return currentWork(snapshot, snapshot.latestBody, currentLife);
-  } finally {
-    reader.clear();
   }
 }
 
@@ -399,30 +340,6 @@ export function executionProgress(
 export function waitComplete(life: AkumaStatus["life"], pending: boolean): boolean {
   return executionProgress(life, pending) !== "advancing";
 }
-export function defaultWaitComplete(status: AkumaStatus): boolean {
-  return waitComplete(status.life, status.pending !== undefined);
-}
 
 export type WaitReason = "completed" | "deadline";
 export const OBSERVATION_POLL_MS = 100;
-
-export async function waitForObservation<T>(
-  input: Readonly<{
-    timeoutMs?: number;
-    remaining?: () => number;
-    signal?: AbortSignal;
-    observe(): Promise<T>;
-    complete(value: T): boolean;
-  }>,
-): Promise<Readonly<{ reason: WaitReason; value: T }>> {
-  const deadline = input.timeoutMs === undefined ? Infinity : performance.now() + input.timeoutMs;
-  const remaining = input.remaining ?? (() => deadline - performance.now());
-  for (;;) {
-    input.signal?.throwIfAborted();
-    const value = await input.observe();
-    input.signal?.throwIfAborted();
-    if (input.complete(value)) return { reason: "completed", value };
-    if (remaining() <= 0) return { reason: "deadline", value };
-    await abortableDelay(Math.min(OBSERVATION_POLL_MS, Math.max(0, remaining())), input.signal);
-  }
-}

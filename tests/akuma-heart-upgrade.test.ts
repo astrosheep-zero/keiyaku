@@ -66,7 +66,7 @@ test("non-v33 Hearts refuse reads, writes, wait and reconcile without changing t
       await assert.rejects(withHeartTransaction(paths, () => assert.fail("admitted unsupported writer")), UnsupportedHeartSchemaError);
       await assert.rejects(initializeHeart(paths), UnsupportedHeartSchemaError);
       await assert.rejects(owner.admitTell("must not be admitted"), UnsupportedHeartSchemaError);
-      await assert.rejects(owner.wait({ signal: AbortSignal.timeout(2_000) }), UnsupportedHeartSchemaError);
+      await assert.rejects(owner.waitReceipt({ signal: AbortSignal.timeout(2_000) }), UnsupportedHeartSchemaError);
       await assert.rejects(Keiyaku.for({ cwd: root, environment: {} }).reconcile({ selector: id }), UnsupportedHeartSchemaError);
       assert.deepEqual(retainedBytes(paths.heart), before);
     });

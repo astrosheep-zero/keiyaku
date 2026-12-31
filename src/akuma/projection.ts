@@ -168,11 +168,6 @@ type HistoryWindow = Readonly<{
 export type ActivityHistory = HistoryWindow & Readonly<{ rows: readonly TimelineItem[] }>;
 export type ActivityStreamSnapshot = HistoryWindow &
   Readonly<{ rows: readonly ActivityRow[]; lostTurns?: readonly LostTurn[] }>;
-export type ExactHistory =
-  | Readonly<{ kind: "exact"; outcome: SettledTurn }>
-  | Readonly<{ kind: "exact-report"; report: ReportRow }>
-  | Readonly<{ kind: "exact-activity"; row: ExactActivityRow }>
-  | Readonly<{ kind: "unknown-history"; id: string }>;
 export type HistoryCursor = Readonly<{ before?: number; since?: number; limit: number }>;
 
 function publicOutcome(outcome: TurnEndFact["outcome"]): OutcomeRow["outcome"] {
@@ -325,21 +320,4 @@ export function selectHistory<Row extends Readonly<{ sequence: number }>>(
     lowestRetained: timeline.lowestRetained,
     highest: timeline.highest,
   };
-}
-
-export function selectExactHistory(
-  rows: readonly ActivityRow[],
-  selector: Readonly<{ kind: "turn" | "report"; sequence: number }>,
-): ExactHistory {
-  const id = `${selector.kind}/${selector.sequence}`;
-  if (selector.kind === "report") {
-    const report = rows.find((row): row is ReportRow => row.kind === "report" && row.sequence === selector.sequence);
-    return report === undefined ? { kind: "unknown-history", id } : { kind: "exact-report", report };
-  }
-  const outcome = rows.find(
-    (row): row is OutcomeRow => row.kind === "outcome" && row.turnSequence === selector.sequence,
-  );
-  return outcome === undefined
-    ? { kind: "unknown-history", id }
-    : { kind: "exact", outcome: retainedTurnOutcome(outcome) };
 }

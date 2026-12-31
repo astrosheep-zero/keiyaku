@@ -53,6 +53,7 @@ import {
 import {
   ACTIVITY_LIMIT,
   activityFactSlice,
+  exactTimelineFact,
   currentTurnTailFacts,
   lastActivityAt,
   lastRetirementActivityAt,
@@ -129,7 +130,7 @@ async function readOrAbsent<T>(
   }
 }
 
-export function readSoulForTell(paths: AkumaPaths, signal?: AbortSignal): Promise<Soul | null> {
+export function readHeartSoul(paths: AkumaPaths, signal?: AbortSignal): Promise<Soul | null> {
   return withReadOnlyHeart(paths, soulFact, signal);
 }
 
@@ -138,21 +139,20 @@ export function readSoul(paths: AkumaPaths, signal?: AbortSignal): Promise<Soul 
 }
 
 export function readLatestBody(paths: AkumaPaths, signal?: AbortSignal): Promise<BodyFact | null> {
-  return readOrAbsent(paths, latestBodyFact, null, signal);
+  return withReadOnlyHeart(paths, latestBodyFact, signal);
 }
 
 export function readHasPendingTell(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
-  return readOrAbsent(paths, hasPendingTell, false, signal);
+  return withReadOnlyHeart(paths, hasPendingTell, signal);
 }
 
 export function readPause(paths: AkumaPaths, signal?: AbortSignal): Promise<PauseFact | null> {
-  return readOrAbsent(paths, pauseFact, null, signal);
+  return withReadOnlyHeart(paths, pauseFact, signal);
 }
 
 /** Read the current model and resume promise from the same snapshot. */
 export function readResumeSnapshot(paths: AkumaPaths, signal?: AbortSignal) {
-  return readOrAbsent(paths, (heart) => ({ soul: soulFact(heart), latestSession: latestSessionFact(heart) }),
-    { soul: null, latestSession: null }, signal);
+  return withReadOnlyHeart(paths, (heart) => ({ soul: soulFact(heart), latestSession: latestSessionFact(heart) }), signal);
 }
 
 export function heartExists(paths: AkumaPaths): Promise<boolean> {
@@ -209,6 +209,10 @@ export function activitySlice(paths: AkumaPaths): Promise<ActivityFactSlice> {
   return withReadOnlyHeart(paths, activityFactSlice);
 }
 
+export function readExactHistoryFact(paths: AkumaPaths, selector: Parameters<typeof exactTimelineFact>[1]) {
+  return withReadOnlyHeart(paths, (heart) => exactTimelineFact(heart, selector));
+}
+
 export type WaitFactDetail = Readonly<{
   reportAfter: number | null | undefined;
   includeTail: boolean;
@@ -260,27 +264,26 @@ export function createStatusFactReader(paths: AkumaPaths) {
         const tell = tellFact(heart, id);
         // A retry cannot replace this exact admission's first retained terminal.
         const end = terminalTurnForTell(heart, id);
-        const snapshot = { ...waitLifeFacts(heart), latestSession: latestSessionFact(heart), tell, end };
+        const snapshot = { ...lifecycle(heart), tell, end };
         if (!includeLive) return { ...snapshot, live: undefined };
         try {
-          return { ...snapshot, live: statusFacts(heart) };
+          return { ...snapshot, live: { ...statusFacts(heart), lastActivityAt: lastActivityAt(heart) } };
         } catch (error) {
           // The exact end remains observable even when optional detail cannot be read.
           return { ...snapshot, live: { error } };
         }
       }, signal),
     clear: reader.clear,
-    read: (signal?: AbortSignal, includeSurveillance = true) =>
-      reader.read(
-        (heart) => ({
-          ...waitLifeFacts(heart),
-          latestSession: latestSessionFact(heart),
-          ...(includeSurveillance ? { surveillants: observeSurveillance(heart) } : {}),
-          ...statusFacts(heart),
-        }),
-        signal,
-      ),
   };
+}
+
+export function readStatusSnapshot(paths: AkumaPaths) {
+  return withReadOnlyHeart(paths, (heart) => ({
+    ...lifecycle(heart),
+    lastActivityAt: lastActivityAt(heart),
+    surveillants: observeSurveillance(heart),
+    ...statusFacts(heart),
+  }));
 }
 
 type WaitLifeFacts = Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill"> &
@@ -928,29 +931,22 @@ export class HeldAkumaLeash {
     paths: AkumaPaths,
     expectedBodySequence: number,
     signal?: AbortSignal,
-  ): Promise<Readonly<{ target: StopFact; result: "recorded" | "already-killed" }> | null> {
+  ): Promise<boolean> {
     return await withHeartTransaction(
       paths,
       (heart) => {
         const target = stopFact(heart);
-        if (target === null) {
-          const existing = killFactForBody(heart, expectedBodySequence);
-          return existing === null
-            ? null
-            : { target: { bodySequence: expectedBodySequence, requestedAt: existing.at }, result: "already-killed" };
-        }
+        if (target === null) return killFactForBody(heart, expectedBodySequence) !== null;
         if (target.bodySequence !== expectedBodySequence) {
           throw new Error("Akuma stop target changed while kill was in progress");
         }
         const latest = latestBodyFact(heart);
         if (latest?.sequence !== target.bodySequence) throw new Error("Akuma stop target is not the latest Body");
-        if (latest.hung || latest.end === "exited") return null;
-        const result =
-          latestKillFact(heart)?.bodySequence === target.bodySequence
-            ? ("already-killed" as const)
-            : (insertKillFact(heart, target.bodySequence, target.requestedAt), "recorded" as const);
+        if (latest.hung || latest.end === "exited") return false;
+        if (latestKillFact(heart)?.bodySequence !== target.bodySequence)
+          insertKillFact(heart, target.bodySequence, target.requestedAt);
         deleteControl(heart, "stop");
-        return { target, result };
+        return true;
       },
       signal,
     );

@@ -107,7 +107,8 @@ test("reports keep exact text and identity while compact history truncates witho
     const preview = page.events.at(-1);
     assert.equal(preview?.address, recorded.reportId);
     assert.ok(preview?.text.endsWith("\u2026") && preview.text.length < text.length);
-    assert.deepEqual(await owner.history({ id: recorded.reportId }), { kind: "exact-report", report: row });
+    const { kind: _kind, ...report } = row;
+    assert.deepEqual(await owner.historyResult({ id: recorded.reportId }), { kind: "akuma-report", akumaId: id, ...report });
     const cli = await runCli(["history", id, "--id", recorded.reportId], { cwd: world });
     assert.equal(cli.exit, 0, cli.stderr);
     assert.equal(cli.stdout, text);
@@ -255,7 +256,7 @@ test("ordinary compaction removes report evidence and exposes loss at the same c
     const latest = await handle.report("retained");
     assert.ok(latest.kind === "recorded");
     const id = `report/${old.report.sequence}`;
-    assert.deepEqual(await owner.history({ id }), { kind: "unknown-history", id });
+    assert.deepEqual(await owner.historyResult({ id }), { kind: "akuma-unknown-history", akumaId: handle.id });
     const history = await handle.history({ since: old.report.sequence, limit: 2 });
     assert.equal(history.retentionLost, true);
     assert.equal(history.events.at(-1)?.address, latest.reportId);

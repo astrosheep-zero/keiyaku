@@ -246,7 +246,9 @@ test("rejected provider completion strands the Body despite open narration and a
   const adapter = answering((input) => submissions.push(input.launchTells.map(({ id }) => id)));
   let successor: ReturnType<typeof driveAkumaBody> | undefined;
   try {
-    await owner.tell("wake", "next", AT, {
+    const admitted = await owner.admitTell("wake", { tellId: "next", recordedAt: AT, signal: t.signal });
+    assert.ok(admitted.kind === "recorded");
+    await owner.settleTell(admitted, {
       async spawn(paths) {
         const driving = driveAkumaBody({ paths, refuseIfHeld: true }, adapter, runtime);
         successor = driving;
@@ -265,7 +267,7 @@ test("rejected provider completion strands the Body despite open narration and a
   assert.equal(settled.latestBody?.sequence, stranded.latestBody!.sequence + 1);
   assert.equal(settled.latestBody?.end, "exited");
   assert.deepEqual(settled.pending, []);
-  assert.equal((await owner.tellOutcome("queued", { timeoutMs: 0 })).outcome?.kind, "answered");
+  assert.equal((await owner.tellOutcome("queued", { timeoutMs: 0 })).end?.outcome.kind, "answered");
 });
 
 test("live receipts wait for the mapping made by their own Body's Tell delivery", { timeout: 10_000 }, async (t) => {

@@ -3,7 +3,7 @@ import type { ProviderExecution } from "../provider-recipe.js";
 
 export { decodeProviderRecipe as decodeProviderExecution } from "../provider-recipe.js";
 
-async function adapterFor(execution: ProviderExecution): Promise<ProviderAdapter> {
+export async function resolveProviderExecution(execution: ProviderExecution): Promise<ProviderAdapter> {
   if (execution.kind === "acp") return (await import("./acp/index.js")).createAcpProvider(execution);
   if (execution.kind === "antigravity")
     return (await import("./antigravity/index.js")).createAntigravityProvider(execution);
@@ -20,13 +20,4 @@ async function adapterFor(execution: ProviderExecution): Promise<ProviderAdapter
   if (execution.kind === "paseo") return (await import("./paseo/index.js")).createPaseoProvider(execution);
   if (execution.kind === "pi") return (await import("./pi/index.js")).createPiProvider(execution);
   throw new TypeError(`unknown Akuma provider kind ${(execution as ProviderExecution).kind}`);
-}
-
-export async function resolveProviderExecution(execution: ProviderExecution): Promise<
-  Readonly<{
-    execution: ProviderExecution;
-    adapter: ProviderAdapter;
-  }>
-> {
-  return Object.freeze({ execution, adapter: await adapterFor(execution) });
 }

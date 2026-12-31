@@ -444,19 +444,23 @@ test("retained Paseo execution reports through wake and ordinary queued Turns", 
     complete(first);
     await expectBodySettles(firstBody, "first Paseo Body did not complete");
     assert.equal((await readLatestTurnForBody(allocated.paths, 2))?.end?.outcome.kind, "answered");
-    const receipt = owner.tell("more work", "ordinary-wake", undefined, wake);
+    const waking = await owner.admitTell("more work", { tellId: "ordinary-wake" });
+    assert.ok(waking.kind === "recorded");
+    const receipt = owner.settleTell(waking, wake);
     const second = await launched[1]!.promise;
     await receipt;
     assert.equal(second.sendInput!.agentId, first.agent.id);
     assert.equal((await recordReport(allocated.paths, { ...reportExecution, text: "Retained creation context" })).kind, "recorded");
     const bodySequence = (await readHeart(allocated.paths)).latestBody!.sequence;
-    const continuation = owner.tell("pending continuation", "queued", undefined, wake);
+    const queued = await owner.admitTell("pending continuation", { tellId: "queued" });
+    assert.ok(queued.kind === "recorded");
+    const continuation = owner.settleTell(queued, wake);
     await waitForCondition("retained Tell pending behind native work", async () =>
       (await readTell(allocated.paths, "queued"))?.state === "pending");
     assistant(second, "second answer");
     complete(second);
     const third = await launched[2]!.promise;
-    assert.equal((await continuation).wake.kind, "started");
+    assert.ok((await continuation).turn, "submission confirms this continuation's Turn");
     assert.equal(third.sendInput!.agentId, first.agent.id);
     assert.match(third.sendInput!.text, /pending continuation/u);
     assistant(third, "third answer");

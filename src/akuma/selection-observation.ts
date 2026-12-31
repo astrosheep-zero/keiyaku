@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { akumaStatusSchema } from "./akuma.js";
 import { settledTurnSchema, turnHistoryIdSchema, type SettledTurn } from "./projection.js";
-import type { TellSettlement } from "./call-initial-tell.js";
+import type { TellReceipt } from "./akuma-owner.js";
 import { contractIdSchema } from "./dispatch-association.js";
 import type { KillEvidence } from "./heart/facts.js";
 import { akumaAliasSchema } from "../identity/selector.js";
@@ -94,7 +94,7 @@ export type AkumaWaitItem =
   | (WaitSubject & PreviousTurn & Readonly<{ state: "unavailable"; reason?: string }>)
   | Readonly<{ akuma: AkumaId; state: "missing" }>;
 
-function tellCaveats(receipt: TellSettlement) {
+function tellCaveats(receipt: TellReceipt) {
   const { wake, interruption } = receipt;
   const errors =
     wake.kind === "failed"
@@ -116,20 +116,20 @@ function tellCaveats(receipt: TellSettlement) {
 /** Project the exact admitted input and its witnessed outcome without rereading. */
 export function tellAnswerResult(
   akumaId: AkumaId,
-  receipt: TellSettlement,
+  receipt: TellReceipt,
   observed?: SettledTurn | "unanswered" | "deadline",
   stopped?: string,
   witnessedTurn?: TurnHistoryId,
 ): AkumaTellResult {
   const outcome = typeof observed === "object" ? observed : undefined;
   const { wake } = receipt;
-  const turn = outcome?.turn ?? witnessedTurn ?? ("historyId" in wake ? wake.historyId : receipt.action?.historyId);
+  const turn = outcome?.turn ?? witnessedTurn ?? receipt.turn;
   const { errors, warnings } = tellCaveats(receipt);
   if (outcome?.state === "failed") errors.push(outcome.reason);
   if (stopped !== undefined) errors.push(stopped);
   const facts = {
     akumaId,
-    tellId: receipt.admission.tellId,
+    tellId: receipt.tellId,
     ...(turn === undefined ? {} : { turn }),
     ...(outcome === undefined ? {} : { outcome }),
     ...(warnings.length === 0 ? {} : { warnings: Object.freeze(warnings) }),
@@ -147,7 +147,7 @@ export function tellAnswerResult(
 
 export function interruptedTellAnswer(
   id: AkumaId,
-  receipt: TellSettlement,
+  receipt: TellReceipt,
   reason: unknown,
   outcome?: SettledTurn,
   witnessedTurn?: TurnHistoryId,
