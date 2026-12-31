@@ -10,25 +10,18 @@ import type {
   KanshiDebtRowData,
   KanshiGateData,
 } from "../shared/kanshi-rpc.js";
-import { loadInstalledKeiyakuSdk, type KeiyakuSdk } from "./sdk.js";
+import { loadInstalledKeiyakuSdk, type KanshiCountsReport, type KanshiReport, type KeiyakuSdk } from "./sdk.js";
 import { raceAbort } from "./transport.js";
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+type BoardSection = KanshiReport["contracts" | "akumas" | "debts"];
+type SectionRow<Section extends BoardSection> = NonNullable<Exclude<Section, { kind: string }>["rows"]>[number];
+type ContractRow = SectionRow<KanshiReport["contracts"]>;
+type AkumaRow = SectionRow<KanshiReport["akumas"]>;
+type DebtRow = SectionRow<KanshiReport["debts"]>;
+type BoardGate = NonNullable<ContractRow["gates"]>[number];
 
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function asStrings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 }
 
 function formatAge(at: string | undefined, now: string): string | undefined {
@@ -61,45 +54,27 @@ const STALE_REASON: Record<string, string> = {
   "candidate-content-changed": "candidate changed",
 };
 
-const UNMET_ORDER: Record<string, number> = {
+const UNMET_ORDER = {
   unsatisfied: 0,
   stale: 1,
   "applicability-pending": 2,
   missing: 3,
 };
 
-function projectGate(raw: Record<string, unknown>): KanshiGateData {
-  const gate = asString(raw.gate) ?? "gate";
+function projectGate({ gate, requirementCount, unmet = [] }: BoardGate): KanshiGateData {
   const label = gateLabel(gate);
-  const requirementCount = asNumber(raw.requirementCount) ?? 1;
-  const unmet = Array.isArray(raw.unmet) ? raw.unmet.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined) : [];
-  if (unmet.length === 0) return { box: "x", label };
-  const states = unmet.map((item) => asString(item.state) ?? "missing");
-  const box: KanshiGateData["box"] = states.includes("unsatisfied")
-    ? "!"
-    : states.includes("stale")
-      ? "~"
-      : states.includes("applicability-pending")
-        ? "?"
-        : " ";
+  const [first] = [...unmet].sort((a, b) => UNMET_ORDER[a.state] - UNMET_ORDER[b.state]);
+  if (!first) return { box: "x", label };
+  const box = first.state === "unsatisfied" ? "!" : first.state === "stale" ? "~" : first.state === "applicability-pending" ? "?" : " ";
   const passed = Math.max(0, requirementCount - unmet.length);
-  const ordered = [...unmet].sort((a, b) => (UNMET_ORDER[asString(a.state) ?? "missing"] ?? 9) - (UNMET_ORDER[asString(b.state) ?? "missing"] ?? 9));
   const detailParts: string[] = [];
-  if (requirementCount > 1 && passed > 0) detailParts.push(`${passed}/${requirementCount}`);
-  if (requirementCount > 1 && passed === 0 && states.every((state) => state === "missing")) {
-    return { box, label, detail: `0/${requirementCount}` };
-  }
-  const first = ordered[0];
-  if (first) {
-    const state = asString(first.state) ?? "missing";
-    if (state === "unsatisfied") detailParts.push(gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied");
-    else if (state === "stale") {
-      const reason = STALE_REASON[asString(first.staleReason) ?? ""];
-      detailParts.push(reason ? `stale: ${reason}` : "stale");
-    } else if (state === "applicability-pending") {
-      const prior = asString(first.priorVerdict);
-      detailParts.push(prior ? `pending: ${prior}` : "pending");
-    }
+  if (requirementCount > 1 && (passed > 0 || first.state === "missing")) detailParts.push(`${passed}/${requirementCount}`);
+  if (first.state === "unsatisfied") detailParts.push(gate === "reviewed" ? "rejected" : gate === "verified" ? "failed" : "unsatisfied");
+  else if (first.state === "stale") {
+    const reason = first.staleReason && STALE_REASON[first.staleReason];
+    detailParts.push(reason ? `stale: ${reason}` : "stale");
+  } else if (first.state === "applicability-pending") {
+    detailParts.push(`pending: ${first.priorVerdict}`);
   }
   return { box, label, ...(detailParts.length > 0 ? { detail: detailParts.join("; ") } : {}) };
 }
@@ -114,15 +89,14 @@ function akumaMarkFor(life: string): string {
 }
 
 function contractMarkFor(
-  row: Record<string, unknown>,
+  row: ContractRow,
   gates: readonly KanshiGateData[],
-  akumas: readonly { label: string; life?: string }[],
+  akumas: Readonly<KanshiContractRowData["akumas"]>,
   dispatchIncomplete: boolean,
   akumasUnavailable: boolean,
 ): string {
-  const delivered = row.delivered === true;
-  const hasBlocker = Array.isArray(row.prerequisites) && row.prerequisites.some((entry) => asString(asRecord(entry)?.state) !== "unknown");
-  if (!delivered) {
+  const hasBlocker = row.prerequisites?.some(({ state }) => state !== "unknown");
+  if (!row.delivered) {
     if (akumas.length > 0) {
       if (akumas.some((item) => item.life === undefined || item.life === "running")) return "●";
       if (akumas.some((item) => item.life === "stranded" || item.life === "untidy" || item.life === "stillborn")) return "!";
@@ -137,73 +111,37 @@ function contractMarkFor(
   return "○";
 }
 
-function sectionMeta(section: Record<string, unknown> | undefined): {
-  status: "ok" | "absent" | "unavailable";
-  diagnostic?: string;
-  warnings: string[];
-} {
-  if (!section) return { status: "absent", warnings: [] };
-  const warnings = asStrings(section.warnings);
+function sectionMeta(section: BoardSection): Pick<KanshiBoardData["contracts"], "status" | "diagnostic" | "warnings"> {
+  const warnings = [...section.warnings ?? []];
+  if (!("kind" in section)) return { status: "ok", warnings };
   if (section.kind === "absent") return { status: "absent", warnings };
-  if (section.kind === "failed") {
-    const coordinate = asString(section.coordinate);
-    const diag = asString(section.diagnostic) ?? "unavailable";
-    return { status: "unavailable", diagnostic: coordinate ? `${coordinate} · ${diag}` : diag, warnings };
-  }
-  return { status: "ok", warnings };
+  const { coordinate, diagnostic } = section;
+  return { status: "unavailable", diagnostic: coordinate ? `${coordinate} · ${diagnostic}` : diagnostic, warnings };
 }
 
 function projectContractRow(
-  row: Record<string, unknown>,
+  row: ContractRow,
   observedAt: string,
   dispatchIncomplete: boolean,
   akumasUnavailable: boolean,
   akumaLifeById: ReadonlyMap<string, string>,
 ): KanshiContractRowData {
-  const id = asString(row.id) ?? "kei/unknown";
-  const title = asString(row.title) ?? "title unavailable";
-  const delivered = row.delivered === true;
-  const activityAge = formatAgo(asString(row.lastActivityAt), observedAt);
-  const deliverAge = delivered ? formatAgo(asString(row.deliveredAt), observedAt) : undefined;
+  const { id, title = "title unavailable", delivered = false, diffStat } = row;
+  const activityAge = formatAgo(row.lastActivityAt, observedAt);
+  const deliverAge = delivered ? formatAgo(row.deliveredAt, observedAt) : undefined;
   const deliverGate: KanshiGateData = {
     box: delivered ? "x" : " ",
     label: "deliver",
     ...(deliverAge && deliverAge !== activityAge ? { detail: deliverAge } : {}),
   };
-  const extraGates = Array.isArray(row.gates)
-    ? row.gates.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined).map(projectGate)
-    : [];
-  const gates = [deliverGate, ...extraGates];
+  const extraGates = row.gates?.map(projectGate) ?? [];
 
-  const diffRec = asRecord(row.diffStat);
-  const insertions = asNumber(diffRec?.insertions);
-  const deletions = asNumber(diffRec?.deletions);
-  const diffStat = insertions !== undefined && deletions !== undefined ? { insertions, deletions } : undefined;
-
-  const akumas: { label: string; life?: string }[] = [];
-  if (Array.isArray(row.akumas)) {
-    for (const rawLink of row.akumas) {
-      const link = asRecord(rawLink);
-      const linkId = asString(link?.id);
-      if (!linkId) continue;
-      const life = asString(link?.life) ?? akumaLifeById.get(linkId);
-      if (!akumasUnavailable && (life === "asleep" || life === "killed" || life === "stillborn")) continue;
-      const names = asStrings(link?.aliases);
-      for (const label of names.length > 0 ? names : [linkId]) {
-        akumas.push({ label, ...(life && life !== "running" ? { life } : {}) });
-      }
-    }
-  }
-
-  const needs: string[] = [];
-  if (Array.isArray(row.prerequisites)) {
-    for (const rawNeed of row.prerequisites) {
-      const need = asRecord(rawNeed);
-      const contractId = asString(need?.contractId);
-      const state = asString(need?.state);
-      if (!contractId) continue;
-      const short = contractId.startsWith("kei/") ? contractId.slice(4) : contractId;
-      needs.push(state && state !== "active" ? `${short} (${state})` : short);
+  const akumas: KanshiContractRowData["akumas"] = [];
+  for (const link of row.akumas ?? []) {
+    const life = link.life ?? akumaLifeById.get(link.id);
+    if (!akumasUnavailable && (life === "asleep" || life === "killed" || life === "stillborn")) continue;
+    for (const label of link.aliases ?? [link.id]) {
+      akumas.push({ label, ...(life && life !== "running" ? { life } : {}) });
     }
   }
 
@@ -214,92 +152,68 @@ function projectContractRow(
     delivered,
     ...(diffStat ? { diffStat } : {}),
     ...(activityAge ? { activityAge } : {}),
-    gates,
+    gates: [deliverGate, ...extraGates],
     akumas,
-    needs,
+    needs: row.prerequisites?.map(({ contractId: id, state }) => ({ id, state })) ?? [],
   };
 }
 
 function projectAkumaRow(
-  row: Record<string, unknown>,
+  row: AkumaRow,
   observedAt: string,
   mirrorAgentId?: string,
 ): KanshiAkumaRowData {
-  const id = asString(row.id) ?? "aku/unknown";
-  const aliases = asStrings(row.aliases);
+  const { id, life, work, aliases = [], contract } = row;
   const primary = aliases[0] ?? id;
   const otherAliases = aliases.slice(1).filter((name) => name !== primary);
-  const life = asString(row.life) ?? "running";
-  const work = asRecord(row.work);
-  const turnRec = work?.kind === "open" ? asRecord(work.turn) : undefined;
-  const turnSeq = asNumber(turnRec?.sequence);
-  const open = work?.kind === "open" && turnSeq !== undefined;
-  const workPending = Array.isArray(work?.pending) ? work.pending.length : undefined;
-  const pendingCount = workPending ?? asNumber(row.pending) ?? 0;
+  const pendingCount = (work?.kind !== "unavailable" ? work?.pending?.length : undefined) ?? row.pending ?? 0;
 
   const facts: string[] = [];
-  if (open) {
-    facts.push(`turn/${turnSeq}`);
-    const timing = asRecord(work?.turnTiming);
-    const elapsed = formatAge(asString(timing?.startedAt), observedAt);
+  let preview: string | undefined;
+  let previewIsCommand: boolean | undefined;
+  let awaitingApproval: string[] | undefined;
+  if (work?.kind === "open" && work.turn) {
+    facts.push(`turn/${work.turn.sequence}`);
+    const timing = work.turnTiming;
+    const elapsed = formatAge(timing?.startedAt, observedAt);
     if (elapsed !== undefined) facts.push(elapsed === "0s" ? "just started" : elapsed);
     if (timing?.lastActivityAt === null) {
       facts.push("no activity yet");
     } else {
-      const act = formatAgo(asString(timing?.lastActivityAt), observedAt);
+      const act = formatAgo(timing?.lastActivityAt, observedAt);
       if (act !== undefined) facts.push(`active ${act}`);
+    }
+
+    const { awaiting } = work;
+    if (awaiting) {
+      awaitingApproval = awaiting.requests.slice(0, 3).map(({ tool, action, resources }, i, shown) => {
+        const prefix = tool ? `${tool}: ` : "";
+        const targets = resources.length ? ` (${resources.join(", ")})` : "";
+        const clipped = awaiting.clipped && i === shown.length - 1 ? " (clipped)" : "";
+        return `${prefix}${action}${targets}${clipped}`;
+      });
+      if (!awaitingApproval.length) awaitingApproval.push(awaiting.clipped ? "approval requested (clipped)" : "approval requested");
+    } else {
+      const rawText = work.summary?.text;
+      if (rawText) {
+        preview = rawText.startsWith("run $ ") ? rawText.slice(4) : rawText;
+        previewIsCommand = preview.startsWith("$ ");
+      }
     }
   } else {
     facts.push(life);
     if (life !== "running") {
-      const lifeAge = formatAgo(asString(row.lifeAt), observedAt);
-      const actAge = formatAgo(asString(row.lastActivityAt), observedAt);
+      const lifeAge = formatAgo(row.lifeAt, observedAt);
+      const actAge = formatAgo(row.lastActivityAt, observedAt);
       if (lifeAge) facts.push(lifeAge);
       if (actAge && actAge !== lifeAge) facts.push(`active ${actAge}`);
     }
-    const outcome = work?.kind === "idle" ? asRecord(work.outcome) : undefined;
-    const verdict = asString(outcome?.verdict);
-    const historyId = asString(outcome?.historyId);
-    if (verdict && historyId) facts.push(`${verdict} ${historyId}`);
+    if (work?.kind === "idle" && work.outcome) facts.push(`${work.outcome.verdict} ${work.outcome.historyId}`);
   }
 
-  let preview: string | undefined;
-  let previewIsCommand: boolean | undefined;
-  let awaitingApproval: string[] | undefined;
-  if (open) {
-    const awaiting = asRecord(work?.awaiting);
-    if (awaiting) {
-      const reqs = Array.isArray(awaiting.requests) ? awaiting.requests : [];
-      awaitingApproval = reqs
-        .map((req) => {
-          const r = asRecord(req);
-          const tool = asString(r?.tool) ?? asString(r?.kind) ?? "approval";
-          const summary = asString(r?.summary);
-          return summary ? `${tool}: ${summary}` : tool;
-        })
-        .slice(0, 3);
-      if (awaitingApproval.length === 0) awaitingApproval = ["approval requested"];
-    } else {
-      const rawText = asString(asRecord(work?.summary)?.text);
-      if (rawText) {
-        if (rawText.startsWith("run $ ")) {
-          preview = rawText.slice(4);
-          previewIsCommand = true;
-        } else {
-          preview = rawText;
-          previewIsCommand = rawText.startsWith("$ ");
-        }
-      }
-    }
-  }
-
-  const warnings = asStrings(row.warnings);
-  if (work?.kind === "unavailable") {
-    warnings.push(`work unavailable · ${asString(work.diagnostic) ?? "failed"}`);
-  }
-
-  const parent = asString(row.parentAlias) ?? asString(row.parentAkumaId);
-  const contract = asString(row.contract);
+  const warnings = [...row.warnings ?? []];
+  if (work?.kind === "unavailable") warnings.push(`work unavailable · ${work.diagnostic}`);
+  const parent = row.parentAlias ?? row.parentAkumaId;
 
   return {
     id,
@@ -319,24 +233,16 @@ function projectAkumaRow(
   };
 }
 
-function projectDebtRow(row: Record<string, unknown>): KanshiDebtRowData {
-  const id = asString(row.id) ?? "debt/unknown";
-  const priority = asNumber(row.priority) ?? 2;
-  const title = asString(row.title) ?? id;
-  const disposition = row.disposition === "blocked" ? "blocked" : "ready";
-  const contractRec = asRecord(row.contract);
-  const contract = contractRec?.kind === "associated"
-    ? asString(contractRec.contractId)
-    : contractRec?.kind === "unavailable"
-      ? "contract association unavailable"
-      : undefined;
+function projectDebtRow({ id, priority, title, disposition, contract }: DebtRow): KanshiDebtRowData {
+  const association = contract?.kind === "associated" ? contract.contractId
+    : contract?.kind === "unavailable" ? "contract association unavailable" : undefined;
   return {
     id,
     priority,
     title,
     disposition,
     mark: disposition === "blocked" ? "‖" : "○",
-    ...(contract ? { contract } : {}),
+    ...(association ? { contract: association } : {}),
   };
 }
 
@@ -344,24 +250,22 @@ async function resolveCwd(cwd: string): Promise<string | null> {
   try {
     return await realpath(cwd);
   } catch (error) {
-    const code = asRecord(error)?.code;
+    const code = errorCode(error);
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
 
-async function resolveScope(sdk: KeiyakuSdk, realCwd: string | null): Promise<{ world: string | null; repo: unknown | undefined } | null> {
+async function resolveScope(sdk: KeiyakuSdk, realCwd: string | null) {
   if (!realCwd || !sdk.Kanshi || !sdk.World || !sdk.Repo) return null;
-  let repo: { readonly root: string; readonly cwd: string } | undefined;
-  try {
-    repo = await sdk.Repo.at(realCwd);
-  } catch (error) {
-    if (asRecord(error)?.code !== "no-git-world") throw error;
-  }
+  const repo = await sdk.Repo.at(realCwd).catch((error: unknown) => {
+    if (errorCode(error) !== "no-git-world") throw error;
+    return undefined;
+  });
   const located = await sdk.World.locate(repo ? { cwd: realCwd, repositoryRoot: repo.root } : realCwd);
   const world = located !== null && await sdk.World.established(located) ? located : null;
   if (world === null && repo === undefined) return null;
-  return { world, repo };
+  return { world, ...(repo ? { repo } : {}) };
 }
 
 const absentCounts = (): KanshiCountsData => ({ present: false, contracts: 0, runningAkumas: 0, debts: 0 });
@@ -378,13 +282,10 @@ async function readResolvedCounts(realCwd: string): Promise<KanshiCountsData> {
   const counts = await sdk.Kanshi.of(scope).counts();
   const unavailable: NonNullable<KanshiCountsData["unavailable"]> = [];
   const issues: string[] = [];
-  function count(field: typeof unavailable[number], value: unknown) {
-    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  function count(field: typeof unavailable[number], value: KanshiCountsReport["contracts" | "akuma" | "debts"]) {
+    if (typeof value === "number") return value;
     unavailable.push(field);
-    const rec = asRecord(value);
-    if (rec?.kind !== "absent") {
-      issues.push(`${field}: ${asString(asRecord(rec?.failure)?.message) ?? asString(rec?.diagnostic) ?? "unavailable"}`);
-    }
+    if (value.kind === "failed") issues.push(`${field}: ${value.failure.message}`);
     return 0;
   }
   const contracts = count("contracts", counts.contracts);
@@ -546,21 +447,20 @@ export async function readKanshiBoard(
     };
   }
   const report = await sdk.Kanshi.of(scope).board();
-  const reportObservedAt = asString(report.observedAt) ?? observedAt;
-  const akumaSection = asRecord(report.akumas);
-  const akumaMeta = sectionMeta(akumaSection);
-  const akumaRowsRaw = akumaMeta.status === "ok" && Array.isArray(akumaSection?.rows)
-    ? akumaSection.rows.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined)
-    : [];
+  const { observedAt: reportObservedAt, akumas, contracts, debts } = report;
+  const akumaSection = "kind" in akumas ? undefined : akumas;
+  const contractSection = "kind" in contracts ? undefined : contracts;
+  const debtSection = "kind" in debts ? undefined : debts;
+  const akumaRowsRaw = akumaSection?.rows ?? [];
   const akumaRows: KanshiAkumaRowData[] = [];
   const { world } = scope;
   // Navigation is optional. Bound the whole enrichment, including callers
   // whose client cannot cancel an exact-ID refresh.
   const signal = AbortSignal.timeout(1500);
-  async function project(row: Record<string, unknown>) {
-    const id = asString(row.id);
+  async function project(row: AkumaRow) {
+    const id = row.id;
     let mirrorId: string | undefined;
-    if (id && world && peekMirror && visible && !signal.aborted) {
+    if (world && peekMirror && visible && !signal.aborted) {
       mirrorId = await raceAbort(signal, async () => {
         const agentId = await peekMirror(world, id);
         signal.throwIfAborted();
@@ -573,51 +473,34 @@ export async function readKanshiBoard(
     akumaRows.push(...await Promise.all(akumaRowsRaw.slice(i, i + 4).map(project)));
   }
   const akumaLifeById = new Map(akumaRows.map((row) => [row.id, row.life]));
-
-  const contractSection = asRecord(report.contracts);
-  const contractMeta = sectionMeta(contractSection);
-  const dispatchPartial = asNumber(contractSection?.dispatchPartial);
+  const dispatchPartial = contractSection?.dispatchPartial;
   const dispatchIncomplete = dispatchPartial !== undefined || contractSection?.dispatchUnavailable === true;
-  const contractRowsRaw = contractMeta.status === "ok" && Array.isArray(contractSection?.rows)
-    ? contractSection.rows.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined)
-    : [];
-  const contractRows = contractRowsRaw.map((row) =>
-    projectContractRow(row, reportObservedAt, dispatchIncomplete, akumaMeta.status !== "ok", akumaLifeById),
-  );
-
-  const debtSection = asRecord(report.debts);
-  const debtMeta = sectionMeta(debtSection);
-  const debtRowsRaw = debtMeta.status === "ok" && Array.isArray(debtSection?.rows)
-    ? debtSection.rows.map(asRecord).filter((item): item is Record<string, unknown> => item !== undefined)
-    : [];
-  const debtRows = debtRowsRaw.map(projectDebtRow);
-
-  const countsRec = asRecord(contractSection?.counts);
-  const contractsTotal = (asNumber(countsRec?.delivered) ?? 0) + (asNumber(countsRec?.undelivered) ?? 0) || contractRows.length;
 
   return {
     present: true,
     observedAt: reportObservedAt,
     contracts: {
-      ...contractMeta,
-      total: contractsTotal,
-      ...(asNumber(contractSection?.skipped) !== undefined ? { skipped: asNumber(contractSection?.skipped) } : {}),
+      ...sectionMeta(contracts),
+      total: contractSection ? contractSection.counts.delivered + contractSection.counts.undelivered : 0,
+      ...(contractSection?.skipped !== undefined ? { skipped: contractSection.skipped } : {}),
       ...(dispatchPartial !== undefined ? { dispatchPartial } : {}),
-      rows: contractRows,
+      rows: contractSection?.rows?.map((row) =>
+        projectContractRow(row, reportObservedAt, dispatchIncomplete, akumaSection === undefined, akumaLifeById),
+      ) ?? [],
     },
     akumas: {
-      ...akumaMeta,
-      ...(asNumber(akumaSection?.total) !== undefined ? { total: asNumber(akumaSection?.total) } : {}),
-      ...(asNumber(akumaSection?.skipped) !== undefined ? { skipped: asNumber(akumaSection?.skipped) } : {}),
-      ...(akumaSection?.more === true ? { more: true } : {}),
+      ...sectionMeta(akumas),
+      ...(akumaSection?.total !== undefined ? { total: akumaSection.total } : {}),
+      ...(akumaSection?.skipped !== undefined ? { skipped: akumaSection.skipped } : {}),
+      ...(akumaSection?.more ? { more: true } : {}),
       rows: akumaRows,
     },
     debts: {
-      ...debtMeta,
-      ...(asNumber(debtSection?.total) !== undefined ? { total: asNumber(debtSection?.total) } : {}),
-      ...(asNumber(debtSection?.skipped) !== undefined ? { skipped: asNumber(debtSection?.skipped) } : {}),
-      ...(debtSection?.more === true ? { more: true } : {}),
-      rows: debtRows,
+      ...sectionMeta(debts),
+      ...(debtSection?.total !== undefined ? { total: debtSection.total } : {}),
+      ...(debtSection?.skipped !== undefined ? { skipped: debtSection.skipped } : {}),
+      ...(debtSection?.more ? { more: true } : {}),
+      rows: debtSection?.rows?.map(projectDebtRow) ?? [],
     },
   };
 }

@@ -12,13 +12,21 @@ import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/e
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import type { AgentEvent } from "../src/akuma/provider.js";
 import { soulFixture } from "./support/akuma-fixtures.js";
+import { accepted, repositoryWithMain } from "./support/library-verbs.js";
+import { contractMarkdown } from "./support/markdown.js";
 import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
 import { createCountsHub, readKanshiCounts } from "../plugins/paseo/plugin/server/kanshi.js";
-import type { CountsEvent } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
+import { kanshiBoardOutputSchema, type CountsEvent, type KanshiBoardData } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import { historySchema, tellSchema, type History } from "../plugins/paseo/plugin/server/keiyaku.js";
-import type { AkumaTellResult } from "../src/index.js";
+import { Keis, Repo, type AkumaTellResult } from "../src/index.js";
+import type { KanshiCountsReport, KanshiReport } from "../src/index.js";
 import { createMirror } from "../plugins/paseo/plugin/server/mirror.js";
 import { createSdkTransport } from "../plugins/paseo/plugin/server/sdk.js";
+import type {
+  KanshiCountsReport as PaseoCountsReport,
+  KanshiReport as PaseoBoardReport,
+  KeiyakuRepo,
+} from "../plugins/paseo/plugin/server/sdk.js";
 import { ProviderEventSchema, type ProviderConnection, type ProviderEvent,
   type ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
@@ -71,6 +79,7 @@ async function producerModel(root: string, akuId: string): Promise<Readonly<{ pr
 
 /** The host-supplied module surface Paseo's evaluator provides to a server bundle. */
 function runtimeRequire(name: string): unknown {
+  assert.notEqual(name, "@astrosheep/keiyaku", "the plugin must discover the installed SDK independently of host require");
   if (name === "@getpaseo/plugin") return pluginRuntime;
   if (name === "@getpaseo/plugin/server") return pluginServerRuntime;
   if (name === "@getpaseo/plugin/server/provider") return pluginProviderRuntime;
@@ -562,6 +571,7 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
   paths: Parameters<typeof endTurn>[0];
   bodySequence: number;
   turnSequence: number;
+  readBoard(cwd: string): Promise<KanshiBoardData>;
 }> | undefined> {
   const consumer = await consumerToolchain();
   if (consumer === undefined) return undefined;
@@ -582,13 +592,17 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
   const registrations: string[] = [];
   const hooks: string[] = [];
   const handlers: string[] = [];
+  let boardHandler: ((input: { cwd: string }) => Promise<unknown>) | undefined;
   const providers: ProviderRegistration[] = [];
   let cleanup: (() => Promise<void>) | undefined;
   let connection: ProviderConnection | undefined;
   t.after(async () => { await connection?.close(); await cleanup?.(); });
   cleanup = (await setup({
     registerProvider(provider: ProviderRegistration) { registrations.push(provider.id); providers.push(provider); },
-    handle(contract: { name: string }) { handlers.push(contract.name); },
+    handle(contract: { name: string }, run: (input: { cwd: string }) => Promise<unknown>) {
+      handlers.push(contract.name);
+      if (contract.name === "keiyaku.kanshi.board") boardHandler = run;
+    },
     addHook(name: string) { hooks.push(name); return () => {}; },
     registerSettings() { throw new Error("the bridge registers no settings"); },
     registerUsageSource() { throw new Error("the bridge registers no usage source"); },
@@ -631,12 +645,26 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
   await connection.send({ type: "session.open", requestId: "open", sessionId: "session", history: "replay",
     config: { cwd: value.root, env: {}, mcpServers: {}, settings: {}, persist: true,
       providerOptions: { world: value.root, akuId: value.allocated.id } } });
-  return { events, model: await producerModel(value.root, value.allocated.id),
+  return {
+    events, model: await producerModel(value.root, value.allocated.id),
     root: await realpath(value.root), akuId: value.allocated.id, paths: value.allocated.paths,
-    bodySequence: body.sequence, turnSequence: started.sequence };
+    bodySequence: body.sequence, turnSequence: started.sequence,
+    async readBoard(cwd) {
+      assert.ok(boardHandler);
+      return kanshiBoardOutputSchema.parse(await boardHandler({ cwd }));
+    },
+  };
 }
 
+// Instantiation checks the native values in the producer-to-consumer direction.
+function assertKanshiSdkTypes<
+  _Counts extends PaseoCountsReport,
+  _Board extends PaseoBoardReport,
+  _Repo extends KeiyakuRepo,
+>(): void {}
+
 test("the evaluated bundle mirrors a real Akuma through the public streaming surface", async (t) => {
+  assertKanshiSdkTypes<KanshiCountsReport, KanshiReport, Repo>();
   const consumer = await compiledConsumer(t);
   if (consumer === undefined) {
     t.skip("@getpaseo/server is not installed: the consumer's own plugin compiler is unavailable");
@@ -704,6 +732,42 @@ test("the evaluated bundle mirrors a real Akuma through the public streaming sur
   await until(() => started() === 2);
   assert.equal(started(), 2,
     `a later Turn (${later.sequence}) after an idle stretch arrives through the same observation, never a timer`);
+
+  await t.test("the Kanshi board shows the actual approval and its clipping", async () => {
+    await appendActivity(consumer.paths, { turnSequence: later.sequence, at, event: {
+      type: "permission",
+      requests: [
+        { id: "1", tool: "write", action: "edit files", resources: ["src/one.ts", "src/two.ts"] },
+        { id: "2", action: "read secret", resources: ["config.env"] },
+        { id: "3", tool: "bash", action: "run tests", resources: [] },
+        { id: "4", action: "run formatter", resources: [] },
+      ],
+      truncated: true,
+    } });
+    const board = await consumer.readBoard(consumer.root);
+    assert.deepEqual(board.akumas.rows.find(({ id }) => id === consumer.akuId)?.awaitingApproval, [
+      "write: edit files (src/one.ts, src/two.ts)", "read secret (config.env)", "bash: run tests (clipped)",
+    ]);
+  });
+
+  await t.test("the Kanshi board keeps non-active prerequisites copyable as canonical IDs", async () => {
+    const repository = repositoryWithMain();
+    const keis = Keis.of(await Repo.at(repository.path));
+    const bind = async (title: string, after: NonNullable<Parameters<typeof keis.bind>[0]["after"]> = []) =>
+      accepted(await keis.bind({ terms: contractMarkdown(title, {
+        Intent: "Present the board", Design: "Project the SDK facts", Region: "src/**",
+      }), gates: [], after }));
+    const active = await bind("Active prerequisite");
+    const abandoned = await bind("Abandoned prerequisite");
+    const dependent = await bind("Dependent contract", [active.contractId, abandoned.contractId]);
+    accepted(await abandoned.kei.abandon());
+
+    const board = await consumer.readBoard(repository.path);
+    assert.deepEqual(board.contracts.rows.find(({ id }) => id === dependent.contractId)?.needs, [
+      { id: active.contractId, state: "active" },
+      { id: abandoned.contractId, state: "abandoned" },
+    ]);
+  });
 });
 
 test("the installed SDK admits one Tell before submission and correlates its later typed evidence", async (t) => {

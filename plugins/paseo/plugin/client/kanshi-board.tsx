@@ -5,6 +5,7 @@ import { fontWeights, withAlpha } from "@astrosheep/paseo-ui/theme";
 import type {
   KanshiAkumaRowData,
   KanshiBoardData,
+  KanshiContractNeedData,
   KanshiContractRowData,
   KanshiDebtRowData,
   KanshiGateData,
@@ -101,8 +102,7 @@ function GatePill({ gate, p }: { gate: KanshiGateData; p: Palette }) {
   );
 }
 
-function NeedsPill({ need, p }: { need: string; p: Palette }) {
-  const canonical = need.startsWith("kei/") ? need : `kei/${need}`;
+function NeedsPill({ need, p }: { need: KanshiContractNeedData; p: Palette }) {
   return (
     <View
       style={{
@@ -114,7 +114,12 @@ function NeedsPill({ need, p }: { need: string; p: Palette }) {
         paddingVertical: 1,
       }}
     >
-      <CopyableId value={canonical} label={`needs ${shortRefId(need)}`} tone="warning" p={p} />
+      <CopyableId
+        value={need.id}
+        label={`needs ${shortRefId(need.id)}${need.state !== "active" ? ` (${need.state})` : ""}`}
+        tone="warning"
+        p={p}
+      />
     </View>
   );
 }
@@ -185,8 +190,8 @@ function ContractRowView({
         {row.gates.map((gate, i) => (
           <GatePill key={`${gate.label}-${i}`} gate={gate} p={p} />
         ))}
-        {row.needs.map((need, i) => (
-          <NeedsPill key={`${need}-${i}`} need={need} p={p} />
+        {row.needs.map((need) => (
+          <NeedsPill key={need.id} need={need} p={p} />
         ))}
       </View>
 

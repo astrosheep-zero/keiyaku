@@ -21,22 +21,112 @@ type PublicAkuma = {
   status(): Promise<unknown>;
   stream(options: Readonly<{ signal: AbortSignal }>): AsyncIterable<unknown>;
 };
+// Paseo checks even type-only edges and rejects imports into the enclosing
+// package. Keep only the structural SDK slice consumed here; the transport
+// tests check it against the package's public types.
+export type KeiyakuRepo = Readonly<{ root: string; cwd: string }>;
+
+type Absent = Readonly<{ kind: "absent" }>;
+type CountRead = number | Absent | Readonly<{
+  kind: "failed";
+  failure: Readonly<{ message: string; coordinate?: string }>;
+}>;
+export type KanshiCountsReport = Readonly<{
+  root: string | null;
+  observedAt: string;
+  contracts: CountRead;
+  akuma: CountRead;
+  debts: CountRead;
+}>;
+
+type BoardSection<Present> = Readonly<{ warnings?: readonly string[] }> & (
+  Present | Absent | Readonly<{ kind: "failed"; diagnostic: string; coordinate?: string }>
+);
+type BoardRows<Row> = BoardSection<Readonly<{
+  rows?: readonly Row[];
+  total?: number;
+  skipped?: number;
+  more?: true;
+}>>;
+type AkumaLife = "running" | "asleep" | "stranded" | "hung" | "untidy" | "killed" | "unborn" | "stillborn";
+type Verdict = "satisfied" | "unsatisfied";
+type UnmetRequirement = Readonly<
+  | { state: "missing" | "unsatisfied" }
+  | { state: "applicability-pending"; priorVerdict: Verdict }
+  | { state: "stale"; priorVerdict: Verdict; staleReason?: "candidate-content-changed" | "snapshot-changed" }
+>;
+type BoardGate = Readonly<{ gate: string; requirementCount: number; unmet?: readonly UnmetRequirement[] }>;
+type ContractRow = Readonly<{
+  id: string;
+  title?: string;
+  delivered?: true;
+  deliveredAt?: string;
+  lastActivityAt?: string;
+  diffStat?: Readonly<{ insertions: number; deletions: number }>;
+  gates?: readonly BoardGate[];
+  akumas?: readonly Readonly<{ id: string; aliases?: readonly string[]; life?: AkumaLife }>[];
+  prerequisites?: readonly Readonly<{ contractId: string; state: "active" | "abandoned" | "missing" | "unknown" }>[];
+}>;
+type ApprovalRequest = Readonly<{ id: string; tool?: string; action: string; resources: readonly string[] }>;
+type CurrentWork = Readonly<{ kind: "unavailable"; diagnostic: string }> | Readonly<{
+  kind: "open" | "idle";
+  turn?: Readonly<{ sequence: number }>;
+  turnTiming?: Readonly<{ startedAt: string; lastActivityAt?: string | null }>;
+  pending?: readonly Readonly<{ id: number }>[];
+  awaiting?: Readonly<{ kind: "permission"; id: number; requests: readonly ApprovalRequest[]; clipped?: true }>;
+  outcome?: Readonly<{ verdict: "answered" | "failed" | "canceled"; historyId: string }>;
+  summary?: Readonly<{ text: string }>;
+}>;
+type AkumaRow = Readonly<{
+  id: string;
+  life: AkumaLife;
+  lifeAt?: string;
+  lastActivityAt?: string;
+  pending?: number;
+  aliases?: readonly string[];
+  parentAlias?: string;
+  parentAkumaId?: string;
+  contract?: string;
+  work?: CurrentWork;
+  warnings?: readonly string[];
+}>;
+type DebtRow = Readonly<{
+  id: string;
+  title: string;
+  priority: 0 | 1 | 2 | 3;
+  disposition: "ready" | "blocked";
+  contract?: Readonly<{ kind: "associated"; contractId: string } | { kind: "unavailable" }>;
+}>;
+export type KanshiReport = Readonly<{
+  kind: "world";
+  observedAt: string;
+  contracts: BoardSection<Readonly<{
+    rows?: readonly ContractRow[];
+    counts: Readonly<{ delivered: number; undelivered: number }>;
+    skipped?: number;
+    dispatchPartial?: number;
+    dispatchUnavailable?: true;
+  }>>;
+  akumas: BoardRows<AkumaRow>;
+  debts: BoardRows<DebtRow>;
+}>;
+
 export type KeiyakuSdk = {
   Akuma: {
     prototype: { stream: unknown };
   };
   Akumas: { of(world: string): { akuma(akuId: string): PublicAkuma } };
   Repo?: {
-    at(path: string): Promise<{ readonly root: string; readonly cwd: string }>;
+    at(path: string): Promise<KeiyakuRepo>;
   };
   World?: {
     locate(input: string | Readonly<{ cwd: string; repositoryRoot?: string }>): Promise<string | null>;
     established(world: string): Promise<boolean>;
   };
   Kanshi?: {
-    of(scope: Readonly<{ world?: string | null; repo?: unknown }>): {
-      counts(): Promise<Record<string, unknown>>;
-      board(): Promise<Record<string, unknown>>;
+    of(scope: Readonly<{ world?: string | null; repo?: KeiyakuRepo }>): {
+      counts(): Promise<KanshiCountsReport>;
+      board(): Promise<KanshiReport>;
     };
   };
 };

@@ -29,6 +29,11 @@ export const kanshiContractAkumaSchema = z.object({
   life: z.string().optional(),
 });
 
+const kanshiContractNeedSchema = z.object({
+  id: z.string(),
+  state: z.enum(["active", "abandoned", "missing", "unknown"]),
+});
+
 export const kanshiContractRowSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -38,7 +43,7 @@ export const kanshiContractRowSchema = z.object({
   activityAge: z.string().optional(),
   gates: z.array(kanshiGateSchema),
   akumas: z.array(kanshiContractAkumaSchema),
-  needs: z.array(z.string()),
+  needs: z.array(kanshiContractNeedSchema),
 });
 
 export const kanshiAkumaRowSchema = z.object({
@@ -109,6 +114,7 @@ export const kanshiBoardOutputSchema = z.object({
 });
 
 export type KanshiGateData = z.infer<typeof kanshiGateSchema>;
+export type KanshiContractNeedData = z.infer<typeof kanshiContractNeedSchema>;
 export type KanshiContractRowData = z.infer<typeof kanshiContractRowSchema>;
 export type KanshiAkumaRowData = z.infer<typeof kanshiAkumaRowSchema>;
 export type KanshiDebtRowData = z.infer<typeof kanshiDebtRowSchema>;
