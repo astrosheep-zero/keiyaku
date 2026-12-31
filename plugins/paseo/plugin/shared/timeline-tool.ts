@@ -211,6 +211,7 @@ function extractInputFields(verb: Verb, input: Record<string, unknown> = {}) {
     region: [flag("shared", "shared")],
     verify: [typeof input.index === "number" ? `check #${input.index}` : undefined, flag("includeDirty", "include dirty")],
     deliver: [flag("includeDirty", "include dirty")],
+    review: [read("verdict")],
     wait: [read("completion"), read("duration") ?? read("for")],
     "debt.update": [read("state"), priority, editCount],
     ls: [read("lifecycle"), flag("mine", "mine")],
@@ -440,48 +441,112 @@ function extractDispatchAnswer(verb: Verb, structured: Record<string, unknown> |
   return undefined;
 }
 
-// Preview only the literal operands we can identify without duplicating the CLI grammar.
+const SHELL_BOOL_FLAGS = new Set([
+  "--json", "--dry-run", "--include-dirty", "--materialize-conflict", "--overwrite",
+  "--bare", "--interrupt", "--any", "--all", "--full", "--answer", "--mine", "--settled",
+  "--no-target", "--clear-after", "--shared", "--satisfied", "--unsatisfied", "--retry-hooks",
+]);
+const SHELL_VALUE_FLAGS = new Set([
+  "-C", "--cwd", "--repo", "--world", "--alias", "--contract", "--workdir", "--wait", "--duration",
+  "--at", "--id", "--before", "--since", "--limit", "--debt", "--target", "--gates", "--fork-of",
+  "--message", "--index", "--summary", "--note", "--title", "--body", "--state", "--priority", "--needs", "--confirm",
+]);
+const SHELL_REPEAT_FLAGS = new Set(["--after", "--path", "--old", "--new"]);
+const SHELL_GLOBAL_FLAGS = new Set(["-C", "--cwd", "--repo", "--world"]);
+const HISTORY_ITEM_PATTERN = /^(?:[1-9][0-9]*|(?:turn|report)\/[1-9][0-9]*)$/u;
+
+// Preview only the literal operands and known flags we can identify without duplicating CLI validation.
 function shellInvocation(command: unknown) {
   if (typeof command !== "string") return null;
   const [inv, ...rest] = extractCommandInvocations(command);
   if (!inv || rest.length || (inv.program !== "keiyaku" && inv.program !== "kei")) return null;
 
   const words: (string | undefined)[] = [];
-  let options = true, collect = true, stdin = false, json = false, dryRun = false;
+  const flags: Record<string, true> = Object.create(null);
+  const values: Record<string, string> = Object.create(null);
+  const repeats: Record<string, string[]> = Object.create(null);
+  let options = true, collect = true, stdin = false;
   for (let i = 0; i < inv.args.length; i++) {
     const { value, literal } = inv.args[i]!;
     if (options && literal) {
       if (value === "--help" || value === "-h") return null;
       if (value === "--") { options = false; continue; }
-      if (value === "--json") { json = true; continue; }
-      if (value === "--dry-run") { dryRun = true; continue; }
-      if (value === "--include-dirty") continue;
-      const flag = value.split("=", 1)[0];
-      if (flag === "-C" || flag === "--cwd" || flag === "--repo" || flag === "--world") {
-        if (flag === value && (!inv.args[++i] || inv.args[i]!.value.startsWith("-"))) return null;
+      if (value === "-") { stdin ||= collect; continue; }
+      if (value.startsWith("-")) {
+        const eq = value.indexOf("=");
+        const flag = eq >= 0 ? value.slice(0, eq) : value;
+        if (eq < 0 && SHELL_BOOL_FLAGS.has(flag)) { flags[flag] = true; continue; }
+        if (SHELL_VALUE_FLAGS.has(flag) || SHELL_REPEAT_FLAGS.has(flag)) {
+          const inline = eq >= 0 ? value.slice(eq + 1) : undefined;
+          const next = inline === undefined ? inv.args[++i] : undefined;
+          if (inline === undefined && (!next || (SHELL_GLOBAL_FLAGS.has(flag) && next.value.startsWith("-")))) return null;
+          if (flag === "--body" && next?.literal && next.value === "-") { stdin = true; continue; }
+          const resolved = inline ?? (next?.literal ? next.value : undefined);
+          if (resolved !== undefined) {
+            if (SHELL_REPEAT_FLAGS.has(flag)) (repeats[flag] ??= []).push(resolved);
+            else values[flag] = resolved;
+          }
+          continue;
+        }
+        // An unmodeled option may consume the next word; don't guess at operands beyond it.
+        collect = false;
         continue;
       }
-      if (value === "-") { stdin ||= collect; continue; }
-      // An unmodeled option may consume the next word; don't guess at operands beyond it.
-      if (value.startsWith("-")) { collect = false; continue; }
     }
     if (collect) words.push(literal ? value : undefined);
   }
   const [sub, action] = words;
-  const verb = keiyakuVerb(sub === "debt" ? `debt.${action}` : sub ?? null);
+  const unsurveil = sub === "unsurveil";
+  const verb = unsurveil ? "surveil" : keiyakuVerb(sub === "debt" ? `debt.${action}` : sub ?? null);
   if (!verb) return null;
   const [first, ...tail] = words.slice(sub === "debt" ? 2 : 1);
   const text = stdin ? inv.stdinText : undefined;
-  const input: Record<string, unknown> = { dryRun };
+  const olds = repeats["--old"] ?? [];
+  const news = repeats["--new"] ?? [];
+  const edits = olds.length > 0 && olds.length === news.length ? olds.map((old, i) => ({ old, new: news[i]! })) : undefined;
+  const index = values["--index"] && /^[1-9][0-9]*$/u.test(values["--index"]) ? Number(values["--index"]) : undefined;
+  const priority = values["--priority"] && /^[0-3]$/u.test(values["--priority"]) ? Number(values["--priority"]) : undefined;
+  const gates = values["--gates"] !== undefined ? (values["--gates"] ? values["--gates"].split(",").map((g) => g.trim()).filter(Boolean) : []) : undefined;
+  const historyImplicit = verb === "history" && first !== undefined && tail.length === 0 && HISTORY_ITEM_PATTERN.test(first);
+  const input: Record<string, unknown> = {
+    dryRun: Boolean(flags["--dry-run"]),
+    ...(flags["--include-dirty"] ? { includeDirty: true } : {}),
+    ...(flags["--bare"] ? { bare: true } : {}),
+    ...(flags["--interrupt"] ? { interrupt: true } : {}),
+    ...(flags["--full"] ? { full: true } : {}),
+    ...(flags["--mine"] ? { mine: true } : {}),
+    ...(flags["--shared"] ? { shared: true } : {}),
+    ...(unsurveil ? { off: true } : {}),
+    ...(values["--alias"] ? { alias: values["--alias"] } : {}),
+    ...(values["--contract"] ? { contract: values["--contract"] } : {}),
+    ...(values["--at"] ? { at: values["--at"] } : {}),
+    ...(values["--wait"] ? { wait: values["--wait"] } : {}),
+    ...(values["--duration"] ? { duration: values["--duration"] } : {}),
+    ...(values["--fork-of"] ? { forkOf: values["--fork-of"] } : {}),
+    ...(values["--message"] ? { message: values["--message"] } : {}),
+    ...(values["--note"] ? { note: values["--note"] } : {}),
+    ...(values["--state"] ? { state: values["--state"] } : {}),
+    ...(flags["--no-target"] ? { target: null } : values["--target"] ? { target: values["--target"] } : {}),
+    ...(gates !== undefined ? { gates } : {}),
+    ...(flags["--clear-after"] ? { after: [] } : repeats["--after"] ? { after: repeats["--after"] } : {}),
+    ...(repeats["--path"] ? { paths: repeats["--path"] } : {}),
+    ...(flags["--all"] ? { completion: "all", lifecycle: "all" } : flags["--any"] ? { completion: "any" } : flags["--settled"] ? { lifecycle: "settled" } : {}),
+    ...(flags["--satisfied"] ? { verdict: "satisfied" } : flags["--unsatisfied"] ? { verdict: "unsatisfied" } : {}),
+    ...(flags["--answer"] ? { item: "answer" } : values["--id"] ? { item: values["--id"] } : verb === "history" && (historyImplicit ? first : tail[0]) ? { item: historyImplicit ? first : tail[0] } : {}),
+    ...(index !== undefined ? { index } : {}),
+    ...(priority !== undefined ? { priority } : {}),
+    ...(edits ? { edits } : {}),
+  };
   if (verb === "bind") input.terms = text;
-  else if (verb === "debt.add") input.title = first;
+  else if (verb === "debt.add") input.title = first ?? heading(text);
+  else if (verb === "debt.update") input.debt = first;
   else if (verb === "spawn") input.akumaName = first;
   else if (verb === "report") input.text = text ?? first;
-  else if (verb === "wait") input.selectors = [first, ...tail];
-  else input.selector = first;
+  else if (verb === "wait") input.selectors = [first, ...tail].filter((s): s is string => s !== undefined);
+  else if (!historyImplicit) input.selector = first;
   if (isDispatch(verb)) input.prompt = text ?? tail[0];
-  if (verb === "review") input.summary = text;
-  return { verb, input, json, command };
+  if (verb === "review") input.summary = values["--summary"] ?? text;
+  return { verb, input, json: Boolean(flags["--json"]), command };
 }
 
 function normalizeCapture(item: TimelineToolCallLike) {
