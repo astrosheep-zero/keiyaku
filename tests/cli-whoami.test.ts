@@ -7,8 +7,8 @@ import test from "node:test";
 import { Square, harnessOwner } from "@astrosheep/square";
 import { Akumas, Keis, Repo, World } from "../src/index.js";
 import { HeldAkumaLeash, beginTurn, breakBody, endTurn, type Soul } from "../src/akuma/heart/index.js";
-import { LEASH_SCHEMA, HEART_SCHEMA } from "../src/akuma/heart/schema.js";
-import { encodeSoulRow } from "../src/akuma/heart/soul.js";
+import { LEASH_SCHEMA, HEART_SCHEMA } from "../src/akuma/heart/storage.js";
+import { encodeSoul } from "../src/akuma/heart/facts.js";
 import { allocateAkumaDirectory, type AkumaId } from "../src/akuma/identity.js";
 import {
   GIT_REF,
@@ -256,7 +256,7 @@ test("whoami preserves current WAL and keeps Alias and Heart readable when Dispa
   try {
     database.exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; ${HEART_SCHEMA}
       PRAGMA foreign_keys=ON; BEGIN IMMEDIATE`);
-    database.prepare("INSERT INTO soul VALUES (1, ?)").run(...encodeSoulRow(soul));
+    database.prepare("INSERT INTO soul VALUES (1, ?)").run(encodeSoul(soul));
     database.prepare("INSERT INTO bodies VALUES (1, ?, NULL, NULL, NULL, NULL)").run(AT);
     database.exec("INSERT INTO timeline VALUES (1, 'turn-start')");
     database.prepare("INSERT INTO turns (sequence, body_sequence, started_at, initiator) VALUES (1, 1, ?, 'CurrentSeat')").run(AT);

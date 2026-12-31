@@ -1,30 +1,30 @@
-import type { DatabaseSync } from "node:sqlite";
-import type {
-  CallFact,
-  ReportFact,
-  SurveillanceFact,
-  TellFact,
-  TurnEndFact,
-  TurnStartFact,
-  TurnTiming,
-} from "./facts.js";
-import { surveillanceFactsAt } from "./surveillance.js";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { AkumaPaths } from "../identity.js";
 import {
-  decodeReportRow,
   decodeActivityRow,
-  decodeCallRow,
+  decodeReportRow,
   decodeTurnRow,
+  heartCorruptionError,
+  soulFact,
+  surveillanceFactSchema,
+  turnColumns,
   type ActivityFact,
-  type ReportRow,
   type ActivityRow,
-  type CallRow,
+  type ReportFact,
+  type ReportRow,
+  type SurveillanceFact,
+  type TellBinding,
+  type TellDelivery,
+  type TellFact,
+  type TurnEndFact,
   type TurnRow,
-} from "./rows.js";
-import { decodeTellBatch, tellBatchAtSequences, tellStateSql } from "./tells.js";
+  type TurnStartFact,
+  type TurnTiming,
+} from "./facts.js";
+import { createHeartReader, tryLeash } from "./storage.js";
 
 export type TimelineFact =
   | TurnStartFact
-  | CallFact
   | ReportFact
   | ActivityFact
   | TellFact
@@ -74,17 +74,15 @@ export function lastRetirementActivityAt(database: DatabaseSync): string | null 
   const row = database
     .prepare(
       `SELECT CASE timeline.kind
-      WHEN 'call' THEN calls.at
       WHEN 'activity' THEN activity.at
       WHEN 'report' THEN reports.at
       WHEN 'tell' THEN tells.recorded_at
     END AS at
     FROM timeline
-    LEFT JOIN calls ON timeline.kind = 'call' AND calls.sequence = timeline.sequence
     LEFT JOIN activity ON timeline.kind = 'activity' AND activity.sequence = timeline.sequence
     LEFT JOIN reports ON timeline.kind = 'report' AND reports.sequence = timeline.sequence
     LEFT JOIN tells ON timeline.kind = 'tell' AND tells.sequence = timeline.sequence
-    WHERE timeline.kind IN ('call', 'activity', 'report', 'tell')
+    WHERE timeline.kind IN ('activity', 'report', 'tell')
     ORDER BY timeline.sequence DESC LIMIT 1`,
     )
     .get() as { at: string | null } | undefined;
@@ -138,12 +136,11 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
       `WITH open_turns AS (
       SELECT sequence FROM turns WHERE end_sequence IS NULL
     ), protected_tells(sequence) AS (
-      SELECT sequence FROM tells WHERE ${tellStateSql} = 'pending'
+      SELECT sequence FROM tells WHERE ${pendingTellSql}
       UNION SELECT tells.sequence FROM tells JOIN tell_disposition_members m ON m.tell_id = tells.id
       UNION SELECT i.sequence FROM open_turns t JOIN tell_bindings b ON b.turn_sequence = t.sequence JOIN tells i ON i.id = b.tell_id
     ), protected_turns(sequence) AS (
       SELECT sequence FROM open_turns
-      UNION SELECT turn_sequence FROM calls WHERE sequence >= ?
       UNION SELECT turn_sequence FROM activity WHERE sequence >= ?
       UNION SELECT turn_sequence FROM reports WHERE sequence >= ?
       UNION SELECT sequence FROM turns WHERE end_sequence >= ?
@@ -155,7 +152,6 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
       UNION SELECT MAX(sequence) FROM activity
         WHERE turn_sequence IN (SELECT sequence FROM open_turns)
         AND json_extract(event_json, '$.type') = 'permission' GROUP BY turn_sequence
-      UNION SELECT sequence FROM calls WHERE turn_sequence IN (SELECT sequence FROM protected_turns)
       UNION SELECT end_sequence FROM turns WHERE sequence IN (SELECT sequence FROM protected_turns) AND end_sequence IS NOT NULL
       UNION SELECT sequence FROM protected_tells
       UNION SELECT s.sequence FROM surveillance s WHERE s.binding_frontier IS NULL
@@ -163,7 +159,62 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
     )
     DELETE FROM timeline WHERE sequence < ? AND sequence NOT IN protected`,
     )
-    .run(cutoff.sequence, cutoff.sequence, cutoff.sequence, cutoff.sequence, cutoff.sequence);
+    .run(cutoff.sequence, cutoff.sequence, cutoff.sequence, cutoff.sequence);
+}
+
+type TellRow = Pick<TellFact, "sequence" | "id" | "body" | "recordedAt" | "state"> & {
+  initiator: string | null;
+  deliveries: string;
+  binding: string | null;
+};
+
+export const pendingTellSql = `NOT EXISTS (SELECT 1 FROM tell_terminal_receipts WHERE tell_id = tells.id)`;
+
+export function selectTellFacts(database: DatabaseSync, selection: string, ...args: SQLInputValue[]): readonly TellFact[] {
+  const rows = database
+    .prepare(
+      `SELECT sequence, id, body, initiator, recorded_at AS recordedAt,
+         CASE WHEN ${pendingTellSql} THEN 'pending' ELSE 'told' END AS state,
+         (SELECT json_group_array(json_patch(
+           json_object('turnSequence', turn_sequence, 'route', route, 'deliveredAt', delivered_at),
+           json_object('receipt', receipt)) ORDER BY tell_deliveries.sequence)
+          FROM tell_deliveries WHERE tell_id = tells.id) AS deliveries,
+         (SELECT json_object('turnSequence', turn_sequence, 'boundAt', bound_at)
+          FROM tell_bindings WHERE tell_id = tells.id ORDER BY tell_bindings.sequence DESC LIMIT 1) AS binding
+       FROM tells WHERE ${selection} ORDER BY sequence`,
+    )
+    .all(...args) as unknown as readonly TellRow[];
+  return rows.map(({ initiator, deliveries, binding, ...tell }) => {
+    const delivered = JSON.parse(deliveries) as TellDelivery[];
+    const bound = binding === null ? undefined : (JSON.parse(binding) as TellBinding);
+    if (
+      delivered.some(({ turnSequence }) => !Number.isSafeInteger(turnSequence)) ||
+      (bound !== undefined && !Number.isSafeInteger(bound.turnSequence))
+    )
+      throw new RangeError("Akuma Tell references a Turn outside the safe integer range");
+    return {
+      kind: "tell",
+      ...tell,
+      ...(initiator === null ? {} : { initiator }),
+      deliveries: delivered,
+      ...(bound === undefined ? {} : { binding: bound }),
+    };
+  });
+}
+
+function surveillanceFactsAt(heart: DatabaseSync, sequences: string): readonly SurveillanceFact[] {
+  return heart
+    .prepare(
+      `SELECT sequence, owner, binding_frontier IS NOT NULL AS off, at
+      FROM surveillance WHERE sequence IN (SELECT value FROM json_each(?))`,
+    )
+    .all(sequences)
+    .map(({ sequence, owner, off, at }) => {
+      const fact = surveillanceFactSchema.safeParse({ kind: "surveillance", sequence, owner, off: off === 1, at });
+      if (!fact.success)
+        throw heartCorruptionError(`Invalid surveillance fact ${String(sequence)}`, { cause: fact.error });
+      return fact.data;
+    });
 }
 
 type TimelineRow = Readonly<{
@@ -171,71 +222,48 @@ type TimelineRow = Readonly<{
   kind: TimelineFact["kind"];
 }>;
 
-type TimelineBatch = Readonly<{
-  rows: readonly TimelineRow[];
-  turns: readonly TurnRow[];
-  calls: readonly CallRow[];
-  reports: readonly ReportRow[];
-  activity: readonly ActivityRow[];
-  surveillance: readonly SurveillanceFact[];
-  tells: ReturnType<typeof tellBatchAtSequences>;
-}>;
-
-function readTimelineBatch(database: DatabaseSync, rows: readonly TimelineRow[]): TimelineBatch {
-  const sequences = (kind: TimelineRow["kind"]) =>
-    JSON.stringify(rows.filter((row) => row.kind === kind).map((row) => row.sequence));
-  const turns = database
-    .prepare(
-      `SELECT sequence, body_sequence, started_at, end_sequence, outcome,
-    history_id, session_json, answer, answer_json, schema_json, initiator, diagnostic, completed_at FROM turns
-    WHERE sequence IN (SELECT value FROM json_each(?)) OR end_sequence IN (SELECT value FROM json_each(?))
-    ORDER BY sequence`,
-    )
-    .all(sequences("turn-start"), sequences("turn-end")) as unknown as readonly TurnRow[];
-  const calls = database
-    .prepare(
-      `SELECT sequence, turn_sequence, body, at FROM calls
-    WHERE sequence IN (SELECT value FROM json_each(?)) ORDER BY sequence`,
-    )
-    .all(sequences("call")) as unknown as readonly CallRow[];
-  const activity = database
-    .prepare(
-      `SELECT sequence, turn_sequence, event_json, at FROM activity
-    WHERE sequence IN (SELECT value FROM json_each(?)) ORDER BY sequence`,
-    )
-    .all(sequences("activity")) as unknown as readonly ActivityRow[];
-  const reports = database
-    .prepare(
-      `SELECT sequence, body_sequence, turn_sequence, text, at
-    FROM reports WHERE sequence IN (SELECT value FROM json_each(?)) ORDER BY sequence`,
-    )
-    .all(sequences("report")) as unknown as readonly ReportRow[];
-  const tells = tellBatchAtSequences(
-    database,
-    rows.filter((row) => row.kind === "tell").map((row) => row.sequence),
-  );
-  const surveillance = rows.some((row) => row.kind === "surveillance")
-    ? surveillanceFactsAt(database, sequences("surveillance"))
-    : [];
-  return { rows, turns, calls, reports, activity, surveillance, tells };
-}
-
-export function decodeTimelineBatch(batch: TimelineBatch): readonly TimelineFact[] {
-  const facts = new Map<number, TimelineFact>();
-  for (const row of batch.turns) {
-    const { end, ...start } = decodeTurnRow(row);
-    facts.set(start.sequence, start);
-    if (end !== undefined) facts.set(end.sequence, end);
+function readTimelineBatch(database: DatabaseSync, rows: readonly TimelineRow[]): readonly TimelineFact[] {
+  const groups = new Map<TimelineRow["kind"], number[]>();
+  for (const { kind, sequence } of rows) {
+    const group = groups.get(kind);
+    if (group === undefined) groups.set(kind, [sequence]);
+    else group.push(sequence);
   }
-  for (const row of batch.calls) facts.set(row.sequence, decodeCallRow(row));
-  for (const row of batch.reports) facts.set(row.sequence, decodeReportRow(row));
-  for (const fact of batch.surveillance) facts.set(fact.sequence, fact);
-  for (const row of batch.activity) facts.set(row.sequence, decodeActivityRow(row));
-  for (const fact of decodeTellBatch(batch.tells)) facts.set(fact.sequence, fact);
-  return batch.rows.map((row) => {
-    const fact = facts.get(row.sequence);
-    if (fact === undefined || fact.kind !== row.kind)
-      throw new Error(`Akuma timeline references missing ${row.kind} ${row.sequence}`);
+  const keys = (kind: TimelineRow["kind"]) => JSON.stringify(groups.get(kind) ?? []);
+  const selected = "SELECT value FROM json_each(?)";
+  const facts = new Map<number, TimelineFact>();
+  if (groups.has("turn-start") || groups.has("turn-end")) {
+    const turns = database.prepare(
+      `SELECT ${turnColumns} FROM turns WHERE sequence IN (${selected}) OR end_sequence IN (${selected})`,
+    ).all(keys("turn-start"), keys("turn-end")) as unknown as TurnRow[];
+    for (const row of turns) {
+      const { end, ...start } = decodeTurnRow(row);
+      facts.set(start.sequence, start);
+      if (end !== undefined) facts.set(end.sequence, end);
+    }
+  }
+  if (groups.has("activity")) {
+    const activity = database.prepare(
+      `SELECT sequence, turn_sequence, event_json, at FROM activity WHERE sequence IN (${selected})`,
+    ).all(keys("activity")) as unknown as ActivityRow[];
+    for (const row of activity) facts.set(row.sequence, decodeActivityRow(row));
+  }
+  if (groups.has("report")) {
+    const reports = database.prepare(
+      `SELECT sequence, body_sequence, turn_sequence, text, at FROM reports WHERE sequence IN (${selected})`,
+    ).all(keys("report")) as unknown as ReportRow[];
+    for (const row of reports) facts.set(row.sequence, decodeReportRow(row));
+  }
+  if (groups.has("tell")) {
+    for (const fact of selectTellFacts(database, `sequence IN (${selected})`, keys("tell")))
+      facts.set(fact.sequence, fact);
+  }
+  if (groups.has("surveillance")) {
+    for (const fact of surveillanceFactsAt(database, keys("surveillance"))) facts.set(fact.sequence, fact);
+  }
+  return rows.map(({ sequence, kind }) => {
+    const fact = facts.get(sequence);
+    if (fact === undefined || fact.kind !== kind) throw new Error(`Akuma timeline references missing ${kind} ${sequence}`);
     return fact;
   });
 }
@@ -243,7 +271,6 @@ export function decodeTimelineBatch(batch: TimelineBatch): readonly TimelineFact
 // The status frontier and its bounded Wait tail use the same retained membership.
 const turnTimelineSelection = `
       SELECT sequence FROM turns WHERE sequence = :turn
-      UNION SELECT sequence FROM calls WHERE turn_sequence = :turn
       UNION SELECT sequence FROM reports WHERE turn_sequence = :turn
       UNION SELECT sequence FROM activity WHERE turn_sequence = :turn
       UNION SELECT tells.sequence FROM tells
@@ -262,7 +289,7 @@ export function currentTurnTailFacts(database: DatabaseSync, turn: number): read
       ORDER BY sequence DESC LIMIT ${RAW_TAIL_SCAN_LIMIT}`,
     )
     .all({ turn }) as unknown as TimelineRow[];
-  return decodeTimelineBatch(readTimelineBatch(database, rows.reverse()));
+  return readTimelineBatch(database, rows.reverse());
 }
 
 /** Select the latest Turn, its delivered input, pending input and latest retained outcome. */
@@ -274,11 +301,11 @@ export function statusFacts(database: DatabaseSync) {
     .prepare(
       `WITH selected(sequence) AS (${turnTimelineSelection}
       UNION SELECT MAX(end_sequence) FROM turns WHERE end_sequence IS NOT NULL
-      UNION SELECT sequence FROM tells WHERE ${tellStateSql} = 'pending'
+      UNION SELECT sequence FROM tells WHERE ${pendingTellSql}
     ) SELECT timeline.sequence, timeline.kind FROM timeline JOIN selected USING(sequence) ORDER BY sequence`,
     )
     .all({ turn: frontier?.sequence ?? null }) as unknown as readonly TimelineRow[];
-  const timeline = decodeTimelineBatch(readTimelineBatch(database, rows));
+  const timeline = readTimelineBatch(database, rows);
   const turn = timeline.find((fact) => fact.kind === "turn-start");
   return { timeline, turnTiming: turn === undefined ? undefined : observeTurnTiming(database, turn) };
 }
@@ -309,17 +336,12 @@ export function turnLosses(database: DatabaseSync, free: boolean, limit: number)
 }
 
 export function activityFactSlice(database: DatabaseSync): ActivityFactSlice {
-  const bounds = database.prepare("SELECT MIN(sequence) AS lowest, MAX(sequence) AS highest FROM timeline").get() as {
-    lowest: number | null;
-    highest: number | null;
-  };
-  const rows = database
-    .prepare("SELECT sequence, kind FROM timeline ORDER BY sequence")
-    .all() as unknown as readonly TimelineRow[];
+  const rows = database.prepare("SELECT sequence, kind FROM timeline WHERE kind <> 'call' ORDER BY sequence")
+    .all() as unknown as TimelineRow[];
   return {
-    rows: decodeTimelineBatch(readTimelineBatch(database, rows)),
-    lowestRetained: bounds.lowest,
-    highest: bounds.highest,
+    rows: readTimelineBatch(database, rows),
+    lowestRetained: rows[0]?.sequence ?? null,
+    highest: rows.at(-1)?.sequence ?? null,
   };
 }
 
@@ -332,4 +354,54 @@ export function activityFactSlice(database: DatabaseSync): ActivityFactSlice {
 export function timelineDataVersion(database: DatabaseSync): number {
   const row = database.prepare("PRAGMA data_version").get() as { data_version?: number } | undefined;
   return row?.data_version ?? 0;
+}
+
+export const STREAM_WINDOW = 500;
+
+/** One live observation's current retained timeline, or a no-change witness. */
+export type TimelineRead =
+  | Readonly<{ changed: false }>
+  | Readonly<{ changed: true; born: boolean; slice: ActivityFactSlice; lostTurns: readonly LostTurn[] }>;
+
+/**
+ * One operation-owned reader of the retained timeline. It keeps its read
+ * custody between observations, skips decoding when the same connection's
+ * change counter still names the observed snapshot, and renews that gate
+ * whenever a replaced Heart gives it a new connection.
+ */
+export function createTimelineReader(paths: AkumaPaths): Readonly<{
+  read(signal?: AbortSignal): Promise<TimelineRead>;
+  clear(): void;
+}> {
+  const reader = createHeartReader(paths);
+  let generation = -1;
+  let version: number | undefined;
+  let watching = false;
+  const sample = (free: boolean, signal?: AbortSignal): Promise<TimelineRead> =>
+    reader.read((heart) => {
+      const current = reader.generation();
+      const observed = timelineDataVersion(heart);
+      if (current === generation && observed === version && !(free && watching)) return { changed: false };
+      generation = current;
+      version = observed;
+      const losses = turnLosses(heart, free, STREAM_WINDOW);
+      watching = losses.watching;
+      return {
+        changed: true,
+        born: soulFact(heart) !== null,
+        slice: activityFactSlice(heart),
+        lostTurns: losses.lostTurns,
+      };
+    }, signal);
+  return {
+    clear: reader.clear,
+    async read(signal?: AbortSignal): Promise<TimelineRead> {
+      const initial = await sample(false, signal);
+      if (!watching) return initial;
+      // A crash can release the seat without changing SQLite's data_version.
+      // Re-read under the free seat: a natural terminal may have won the race.
+      using seat = await tryLeash(paths, "observe");
+      return seat === null ? initial : await sample(true, signal);
+    },
+  };
 }

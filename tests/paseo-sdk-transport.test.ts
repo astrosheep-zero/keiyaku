@@ -131,7 +131,7 @@ test("a native Pi completion reaches a Paseo edit detail through the public proj
   await writeFile(join(value.root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
   await leash.birth(value.allocated.paths, value.soul);
   const body = await leash.recordBody(value.allocated.paths, { leashTakenAt: at });
-  const started = await beginTurn(value.allocated.paths, { bodySequence: body.sequence, startedAt: at, call: "work" });
+  const started = await beginTurn(value.allocated.paths, { bodySequence: body.sequence, startedAt: at });
   const narrated: AgentEvent[] = [];
   const emit = (event: AgentEvent): void => void narrated.push(event);
   const pi: PiEventState = { answer: "", assistantSeen: false, tools: new ToolObservations(emit) };
@@ -662,7 +662,7 @@ async function compiledConsumer(t: TestContext): Promise<Readonly<{
   await writeFile(join(value.root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
   await leash.birth(value.allocated.paths, value.soul, undefined, "observer");
   const body = await leash.recordBody(value.allocated.paths, { leashTakenAt: at });
-  const started = await beginTurn(value.allocated.paths, { bodySequence: body.sequence, startedAt: at, call: "work" });
+  const started = await beginTurn(value.allocated.paths, { bodySequence: body.sequence, startedAt: at });
   await appendActivity(value.allocated.paths, { turnSequence: started.sequence, at,
     event: { type: "thought", text: "checking the real core" } });
   await appendActivity(value.allocated.paths, { turnSequence: started.sequence, at,
@@ -769,7 +769,7 @@ test("the evaluated bundle mirrors a real Akuma through the public streaming sur
   // One observation for the session's whole life, idle included: sealing this
   // Turn and starting a later one must arrive through that same subscription,
   // with no interval, timer or reopen.
-  const later = await beginTurn(consumer.paths, { bodySequence: consumer.bodySequence, startedAt: at, call: "later" });
+  const later = await beginTurn(consumer.paths, { bodySequence: consumer.bodySequence, startedAt: at });
   const started = () => events.filter((event) => event.type === "session.turn" && event.state === "started").length;
   await until(() => started() === 2);
   assert.equal(started(), 2,

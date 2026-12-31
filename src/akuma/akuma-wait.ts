@@ -13,7 +13,7 @@ import {
 import { pathsForAkumaId, reportHistoryIdSchema, type AkumaId } from "./identity.js";
 import { localClosure } from "./heart/facts.js";
 import type { WaitFacts, WaitReportFrontier } from "./heart/index.js";
-import { UnsupportedHistoricalHeartError } from "./heart/schema.js";
+import { UnsupportedHeartSchemaError } from "./heart/storage.js";
 import type { AkumaStatus } from "./akuma.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { projectFact, projectSettledTurn } from "./projection.js";
@@ -187,7 +187,7 @@ export function createAkumaWaitObserver(
         items.set(id, completionItem(snapshot, includeInvocationDetail));
         unavailable.delete(id);
       } catch (error) {
-        if (error instanceof UnsupportedHistoricalHeartError) throw error;
+        if (error instanceof UnsupportedHeartSchemaError) throw error;
         const stopped = signal !== undefined && isWaitAbort(error, signal);
         const member = unavailableWaitMember(id, witnessed, error, stopped);
         if (member !== undefined) items.set(id, member);

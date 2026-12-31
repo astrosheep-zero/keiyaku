@@ -8,9 +8,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import {
-  appendActivity, beginTurn, endTurn, recordReport, recordSurveillance, recordTell,
+  appendActivity, beginTurn, endTurn, insertActivityFact, recordReport, recordSurveillance, recordTell,
 } from "../src/akuma/heart/index.js";
-import { insertActivityFact } from "../src/akuma/heart/rows.js";
 import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { pruneActivityFacts } from "../src/akuma/heart/timeline.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";

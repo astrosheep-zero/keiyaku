@@ -7,7 +7,6 @@ import { settleAkumaKill } from "./akuma-owner.js";
 import { acquireLeash } from "./control.js";
 import { AkumaResetStopError, removeAkumaCustody, removeEmptyDirectory, removeKnownRegularFile } from "./custody.js";
 import { classifyHeartSchema, isHeartAbsent, readLifeSnapshot, type HeldAkumaLeash } from "./heart/index.js";
-import { HeartNeedsUpgradeError } from "./heart/schema.js";
 import { akumaRunRoot } from "./identity.js";
 
 /** Retired caller-lineage record bytes remain known reset custody, never adoption. */
@@ -67,7 +66,7 @@ async function prepareReset(entry: KnownAkuma): Promise<PreparedReset | null> {
     throw new AkumaResetStopError(`Akuma ${id} lacks proven provider retirement`);
   } catch (error) {
     leash?.release();
-    if (error instanceof HeartNeedsUpgradeError || isHeartAbsent(error)) {
+    if (isHeartAbsent(error)) {
       throw new AkumaResetStopError(`Akuma ${id} could not be verified stopped: ${error.message}`);
     }
     throw error;

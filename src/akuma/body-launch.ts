@@ -3,10 +3,8 @@ import { z } from "zod";
 import { akumaCallerSchema, type AkumaCaller } from "./caller.js";
 import { abortableDelay } from "./abort.js";
 import { akumaWorkdirMissingError } from "./akuma-errors.js";
-import type { Soul } from "./heart/index.js";
+import { decodeSoulSeed, sessionAdmissionSchema, type Soul } from "./heart/facts.js";
 import { akumaPathsSchema, type AkumaId, type AkumaPaths } from "./identity.js";
-import { decodeSoulSeed } from "./heart/soul.js";
-import { sessionAdmissionSchema } from "./heart/rows.js";
 
 export const BODY_LAUNCH_PROTOCOL_VERSION = 2;
 const LAUNCH_SEED_KEYS = new Set(["id", "akumaName", "description", "provider", "options", "cwd", "origin", "bare"]);

@@ -1,33 +1,30 @@
 import { selectHistoryPage } from "../history.js";
 import { z } from "zod";
 import {
-  fileChangeSchema,
-  diffstatSchema,
   permissionRequestSchema,
   type SearchScope,
   type ToolCall,
   type ToolResult,
-} from "./heart/activity-schema.js";
+  type ReportFactWire,
+  type SurveillanceFact,
+  type TellDelivery,
+} from "./heart/facts.js";
 import type { TimelineFact, TurnEndFact, LostTurn } from "./heart/index.js";
-import type { ReportFactWire, SurveillanceFact, TellDelivery } from "./heart/facts.js";
 
 const countSchema = z.number().int().nonnegative();
 const timestampSchema = z.string().refine((value) => Number.isFinite(Date.parse(value)), "expected timestamp");
-const strictDiffstatSchema = diffstatSchema.strict().readonly();
-export const publicFileChangeSchema = fileChangeSchema
-  .extend({
-    diffstat: strictDiffstatSchema.exactOptional(),
-    patch: fileChangeSchema.shape.patch.unwrap().exactOptional(),
-    content: fileChangeSchema.shape.content.unwrap().exactOptional(),
-  })
-  .strict()
-  .readonly();
 export const publicPermissionRequestSchema = permissionRequestSchema
   .extend({ tool: permissionRequestSchema.shape.tool.unwrap().exactOptional() })
   .strict()
   .readonly();
 export type PublicPermissionRequest = z.output<typeof publicPermissionRequestSchema>;
-type PublicFileChange = z.output<typeof publicFileChangeSchema>;
+type PublicFileChange = Readonly<{
+  op: "add" | "update" | "delete" | "unspecified";
+  path: string;
+  diffstat?: Readonly<{ added: number; removed: number }>;
+  patch?: string;
+  content?: string;
+}>;
 
 // Public call observations admit zero-based read positions and omit private display text.
 type PublicToolCall =
@@ -48,13 +45,6 @@ export type TurnStartRow = Readonly<{
   sequence: number;
   bodySequence: number;
   at: string;
-}>;
-type CallRow = Readonly<{
-  kind: "call";
-  sequence: number;
-  turnSequence: number;
-  at: string;
-  text: string;
 }>;
 export type PermissionRow = Readonly<{
   kind: "permission";
@@ -105,7 +95,7 @@ export type TellRow = Readonly<{
   state: "pending" | "told";
   deliveries: readonly Omit<TellDelivery, "receipt">[];
 }>;
-export type ExactActivityRow = PermissionRow | CallRow | ReportRow | SurveillanceFact | TextRow | TellRow | ToolRow;
+export type ExactActivityRow = PermissionRow | ReportRow | SurveillanceFact | TextRow | TellRow | ToolRow;
 export type ActivityRow = TurnStartRow | ExactActivityRow | OutcomeRow;
 
 const timelineItemKindSchema = z.enum([
@@ -258,8 +248,6 @@ export function projectFact(fact: TimelineFact): ActivityRow {
         at: fact.completedAt,
         outcome: publicOutcome(fact.outcome),
       };
-    case "call":
-      return { kind: "call", sequence: fact.sequence, turnSequence: fact.turnSequence, at: fact.at, text: fact.body };
     case "report":
     case "surveillance":
       return fact;

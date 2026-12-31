@@ -1,122 +1,92 @@
 import { basename } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { z } from "zod";
 import { akumaIdFromDirectoryName, parsePublicHistoryId, type AkumaPaths } from "../identity.js";
-import { decodeRuntimeModel, withoutModel } from "../provider-recipe.js";
+import { decodeRuntimeModel } from "../provider-recipe.js";
 import {
+  BodyControlledError,
+  HeartUnbornError,
+  decodeAgentEvent,
+  decodeSessionRow,
+  decodeTurnRow,
+  drivingBody,
+  encodeSessionCoordinate,
+  heartCorruptionError,
+  insertSessionFact,
+  insertSoulFact,
+  life,
+  localClosure,
+  parseHeartJson,
+  reportFactSchema,
+  setSoulModel,
+  soulFact,
+  turnColumns,
   type AbnormalBodyEnd,
+  type AgentEvent,
   type BodyEnd,
   type BodyFact,
   type ForkPoint,
   type HeartSnapshot,
   type InterruptCompletion,
+  type KillFact,
+  type LeashProbe,
   type PauseFact,
+  type ReportAdmission,
+  type ReportFact,
+  type ResumeCoordinate,
   type SealFact,
   type SessionFact,
+  type SessionRow,
   type Soul,
+  type StopFact,
+  type SurveillanceAudience,
   type TellDeliveryInput,
   type TellFact,
   type TellReceiptInput,
   type TurnEndFact,
   type ObservedTurnEnd,
   type TurnFact,
-  type TurnOutcome,
+  type TurnRow,
   type TurnStartFact,
   type TurnTiming,
-  type ReportAdmission,
-  BodyControlledError,
-  HeartUnbornError,
-  heartCorruptionError,
-  localClosure,
-  drivingBody,
-  life,
-  type LeashProbe,
 } from "./facts.js";
-import {
-  answeredTurnFact,
-  bodyFact,
-  completeInterruptBarrier as judgeInterruptBarrier,
-  endBodyFact,
-  finishBodyFact,
-  deleteStopControl,
-  insertReportFact,
-  insertActivityFact,
-  insertTurnEndFact,
-  insertTurnStartFact,
-  insertKillFact,
-  insertSessionFact,
-  insertStopControl,
-  killFactForBody,
-  latestBodyFact,
-  insertInterruptBarrier,
-  isTellProtectedByPause,
-  latestKillFact,
-  latestSessionFact,
-  latestTurnFactForBody,
-  latestTurnEndFact,
-  lastAnsweredTurnFact,
-  pauseFact,
-  sessionFactForCoordinate,
-  stopFact,
-  turnFact,
-  openTurnsForBody,
-  terminalTurnForTell,
-} from "./rows.js";
-import type { AgentEvent } from "./activity-schema.js";
-import {
-  insertTellDeliveryFact,
-  insertTellBindingFact,
-  openBoundTurns,
-  pendingTellFacts,
-  pendingTellCount,
-  hasPendingTell,
-  requireTell,
-  tellFact,
-  tellIdsForFence,
-  tellTerminalWriter,
-  tellWasUndelivered,
-} from "./tells.js";
 import {
   ACTIVITY_LIMIT,
   activityFactSlice,
   currentTurnTailFacts,
-  statusFacts,
-  timelineDataVersion,
-  turnLosses,
-  type LostTurn,
-  lastActivityAt as readLastActivityAt,
+  lastActivityAt,
   lastRetirementActivityAt,
   observeTurnTiming,
+  pendingTellSql,
   pruneActivityFacts,
+  selectTellFacts,
+  statusFacts,
   waitReportFrontier,
+  type TimelineFact,
   type ActivityFactSlice,
 } from "./timeline.js";
-import type { TimelineFact } from "./timeline.js";
 import {
   createHeartReader,
-  HeldAkumaLeash,
+  insertSealFact,
   isHeartAbsent,
   probeLeash,
   readSealFromLeash,
-  recordPendingTell,
+  sealFact,
+  tryLeash,
   withHeartTransaction,
   withReadOnlyHeart,
 } from "./storage.js";
-import { setSoulModel, soulFact } from "./soul.js";
-import { changeSurveillanceFact, observeSurveillance } from "./surveillance.js";
 export {
   HeartAbsentError,
-  HeldAkumaLeash,
   classifyHeartSchema,
   checkpointHeartBestEffort,
   initializeHeart,
   isHeartAbsent,
   probeLeash,
-  readSoulForTell,
-  upgradeHeartIfNeeded,
 } from "./storage.js";
-
+export { createTimelineReader, CURRENT_TURN_TAIL_LIMIT, STREAM_WINDOW } from "./timeline.js";
+export type { LostTurn, TimelineFact } from "./timeline.js";
 export { BodyControlledError, life, lifeAt } from "./facts.js";
-export { drainPendingTells } from "./tells.js";
 export type {
   AbnormalBodyEnd,
   AkumaLife,
@@ -145,22 +115,48 @@ export async function readInterruptCompletion(
   return result.kind === "clear" ? { kind: "unavailable", evidence: "untidy" } : result;
 }
 
-export async function readSoul(paths: AkumaPaths): Promise<Soul | null> {
+async function readOrAbsent<T>(
+  paths: AkumaPaths,
+  read: (heart: DatabaseSync) => T,
+  absent: T,
+  signal?: AbortSignal,
+): Promise<T> {
   try {
-    return await withReadOnlyHeart(paths, soulFact);
+    return await withReadOnlyHeart(paths, read, signal);
   } catch (error) {
-    if (isHeartAbsent(error)) return null;
+    if (isHeartAbsent(error)) return absent;
     throw error;
   }
 }
 
-export async function heartExists(paths: AkumaPaths): Promise<boolean> {
-  try {
-    return await withReadOnlyHeart(paths, () => true);
-  } catch (error) {
-    if (isHeartAbsent(error)) return false;
-    throw error;
-  }
+export function readSoulForTell(paths: AkumaPaths, signal?: AbortSignal): Promise<Soul | null> {
+  return withReadOnlyHeart(paths, soulFact, signal);
+}
+
+export function readSoul(paths: AkumaPaths, signal?: AbortSignal): Promise<Soul | null> {
+  return readOrAbsent(paths, soulFact, null, signal);
+}
+
+export function readLatestBody(paths: AkumaPaths, signal?: AbortSignal): Promise<BodyFact | null> {
+  return readOrAbsent(paths, latestBodyFact, null, signal);
+}
+
+export function readHasPendingTell(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
+  return readOrAbsent(paths, hasPendingTell, false, signal);
+}
+
+export function readPause(paths: AkumaPaths, signal?: AbortSignal): Promise<PauseFact | null> {
+  return readOrAbsent(paths, pauseFact, null, signal);
+}
+
+/** Read the current model and resume promise from the same snapshot. */
+export function readResumeSnapshot(paths: AkumaPaths, signal?: AbortSignal) {
+  return readOrAbsent(paths, (heart) => ({ soul: soulFact(heart), latestSession: latestSessionFact(heart) }),
+    { soul: null, latestSession: null }, signal);
+}
+
+export function heartExists(paths: AkumaPaths): Promise<boolean> {
+  return readOrAbsent(paths, () => true, false);
 }
 
 export async function readSeal(paths: AkumaPaths): Promise<SealFact | null> {
@@ -187,10 +183,6 @@ export async function appendActivity(
   });
 }
 
-type ActivitySlice = ActivityFactSlice;
-export type { TimelineFact } from "./timeline.js";
-export { CURRENT_TURN_TAIL_LIMIT } from "./timeline.js";
-
 export type CurrentModelUpdate = "recorded" | "unchanged" | "not-current-body";
 
 /**
@@ -213,68 +205,8 @@ export async function recordCurrentModel(
   });
 }
 
-export async function activitySlice(paths: AkumaPaths): Promise<ActivitySlice> {
-  return await withReadOnlyHeart(paths, (heart) => activityFactSlice(heart));
-}
-
-export async function readStatusFacts(paths: AkumaPaths, signal?: AbortSignal): Promise<ActivitySlice["rows"]> {
-  return await withReadOnlyHeart(paths, (heart) => statusFacts(heart).timeline, signal);
-}
-
-export const STREAM_WINDOW = 500;
-export type { LostTurn };
-
-/** One live observation's current retained timeline, or a no-change witness. */
-export type TimelineRead =
-  | Readonly<{ changed: false }>
-  | Readonly<{ changed: true; born: boolean; slice: ActivityFactSlice; lostTurns: readonly LostTurn[] }>;
-
-/**
- * One operation-owned reader of the retained timeline. It keeps its read
- * custody between observations, skips decoding when the same connection's
- * change counter still names the observed snapshot, and renews that gate
- * whenever a replaced Heart gives it a new connection.
- */
-export function createTimelineReader(paths: AkumaPaths): Readonly<{
-  read(signal?: AbortSignal): Promise<TimelineRead>;
-  clear(): void;
-}> {
-  const reader = createHeartReader(paths);
-  let generation = -1;
-  let version: number | undefined;
-  let watching = false;
-  const sample = (free: boolean, signal?: AbortSignal): Promise<TimelineRead> =>
-    reader.read((heart) => {
-      const current = reader.generation();
-      const observed = timelineDataVersion(heart);
-      if (current === generation && observed === version && !(free && watching)) return { changed: false };
-      generation = current;
-      version = observed;
-      const losses = turnLosses(heart, free, STREAM_WINDOW);
-      watching = losses.watching;
-      return {
-        changed: true,
-        born: soulFact(heart) !== null,
-        slice: activityFactSlice(heart),
-        lostTurns: losses.lostTurns,
-      };
-    }, signal);
-  return {
-    clear: reader.clear,
-    async read(signal?: AbortSignal): Promise<TimelineRead> {
-      const initial = await sample(false, signal);
-      if (!watching) return initial;
-      // A crash can release the seat without changing SQLite's data_version.
-      // Re-read under the free seat: a natural terminal may have won the race.
-      const seat = await HeldAkumaLeash.try(paths, "observe");
-      if (!seat) return initial;
-      try {
-        return await sample(true, signal);
-      } finally {
-        seat.release();
-      }
-    },
-  };
+export function activitySlice(paths: AkumaPaths): Promise<ActivityFactSlice> {
+  return withReadOnlyHeart(paths, activityFactSlice);
 }
 
 export type WaitFactDetail = Readonly<{
@@ -289,11 +221,11 @@ export function createStatusFactReader(paths: AkumaPaths) {
   return {
     wait: (
       { reportAfter, includeTail, includeTiming }: WaitFactDetail,
-      driving: (snapshot: LifeSnapshot) => number | undefined,
+      driving: (snapshot: WaitLifeFacts) => number | undefined,
       signal?: AbortSignal,
     ): Promise<WaitFacts> =>
       reader.read((heart) => {
-        const snapshot = lifeSnapshot(heart);
+        const snapshot = waitLifeFacts(heart);
         const reportFrontier = reportAfter === undefined ? undefined : waitReportFrontier(heart, reportAfter);
         const outcome = latestTurnEndFact(heart);
         const body = driving(snapshot);
@@ -327,8 +259,8 @@ export function createStatusFactReader(paths: AkumaPaths) {
       reader.read((heart) => {
         const tell = tellFact(heart, id);
         // A retry cannot replace this exact admission's first retained terminal.
-        const end = terminalTurnForTell(heart, id)?.end;
-        const snapshot = { ...lifeSnapshot(heart), tell, end };
+        const end = terminalTurnForTell(heart, id);
+        const snapshot = { ...waitLifeFacts(heart), latestSession: latestSessionFact(heart), tell, end };
         if (!includeLive) return { ...snapshot, live: undefined };
         try {
           return { ...snapshot, live: statusFacts(heart) };
@@ -341,7 +273,8 @@ export function createStatusFactReader(paths: AkumaPaths) {
     read: (signal?: AbortSignal, includeSurveillance = true) =>
       reader.read(
         (heart) => ({
-          ...lifeSnapshot(heart),
+          ...waitLifeFacts(heart),
+          latestSession: latestSessionFact(heart),
           ...(includeSurveillance ? { surveillants: observeSurveillance(heart) } : {}),
           ...statusFacts(heart),
         }),
@@ -350,12 +283,12 @@ export function createStatusFactReader(paths: AkumaPaths) {
   };
 }
 
-type LifeSnapshot = Pick<HeartSnapshot, "soul" | "latestBody" | "latestSession" | "latestKill"> &
+type WaitLifeFacts = Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill"> &
   Readonly<{ hasPendingTell: boolean; lastActivityAt: string | null }>;
 
 export type WaitReportFrontier = ReturnType<typeof waitReportFrontier>;
 
-export type WaitFacts = LifeSnapshot &
+export type WaitFacts = WaitLifeFacts &
   Readonly<{
     reportFrontier: WaitReportFrontier;
     outcome: TurnEndFact | undefined;
@@ -373,12 +306,11 @@ function lifecycle(heart: DatabaseSync, id?: Soul["id"]) {
   };
 }
 
-function lifeSnapshot(heart: DatabaseSync): LifeSnapshot {
+function waitLifeFacts(heart: DatabaseSync): WaitLifeFacts {
   return {
     ...lifecycle(heart),
-    latestSession: latestSessionFact(heart),
     hasPendingTell: hasPendingTell(heart),
-    lastActivityAt: readLastActivityAt(heart),
+    lastActivityAt: lastActivityAt(heart),
   };
 }
 
@@ -402,51 +334,6 @@ type TellAdmission = Readonly<{ kind: "not-born" }> | Readonly<{ kind: "recorded
 
 type TellInput = Omit<TellFact, "sequence" | "state" | "deliveries" | "binding">;
 
-type TellAdmissionInputs = Readonly<{
-  heart: DatabaseSync;
-  tell: TellInput;
-  body: BodyFact | null;
-  pause: PauseFact | null;
-  interrupt: boolean;
-}>;
-
-function judgeExistingTell(inputs: TellAdmissionInputs, existing: TellFact): TellAdmission | InterruptTellAdmission {
-  const { heart, tell, body, pause, interrupt } = inputs;
-  if (
-    existing.body !== tell.body ||
-    existing.initiator !== tell.initiator ||
-    (!interrupt && existing.recordedAt !== tell.recordedAt)
-  )
-    throw new Error(`tell ${tell.id} reused different input`);
-  if (!interrupt) return { kind: "recorded", tell: existing };
-  const barrier =
-    body !== null && pause !== null && isTellProtectedByPause(heart, tell.id, body.sequence) ? pause : undefined;
-  return {
-    kind: "recorded",
-    tell: existing,
-    ...(barrier === undefined ? {} : { barrier }),
-  };
-}
-
-function judgeNewTell(inputs: TellAdmissionInputs): InterruptTellAdmission {
-  const { heart, tell, body, pause, interrupt } = inputs;
-  if (interrupt) {
-    if (body?.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
-    if (body === null) return { kind: "unavailable", evidence: "untidy" };
-    if (pause !== null && pause.bodySequence !== body.sequence) return { kind: "unavailable", evidence: "untidy" };
-    const admitted = recordPendingTell(heart, tell);
-    const barrier =
-      pause ??
-      insertInterruptBarrier(heart, {
-        bodySequence: body.sequence,
-        tellId: tell.id,
-        at: tell.recordedAt,
-      });
-    return { ...admitted, barrier };
-  }
-  return recordPendingTell(heart, tell);
-}
-
 function soulAt(heart: DatabaseSync, id: Soul["id"]): Soul | null {
   const soul = soulFact(heart);
   if (soul !== null && soul.id !== id) throw heartCorruptionError("Akuma soul does not match its coordinate");
@@ -455,6 +342,12 @@ function soulAt(heart: DatabaseSync, id: Soul["id"]): Soul | null {
 
 type NewTellStop = Readonly<{ cause: unknown }>;
 type TellAdmissionOptions = Readonly<{ signal?: AbortSignal; newTellStop?: NewTellStop }>;
+
+function assertSameTell(tell: TellInput, existing: TellFact, interrupt: boolean): void {
+  if (existing.body !== tell.body || existing.initiator !== tell.initiator ||
+      (!interrupt && existing.recordedAt !== tell.recordedAt))
+    throw new Error(`tell ${tell.id} reused different input`);
+}
 
 export function recordTell(
   paths: AkumaPaths,
@@ -478,10 +371,21 @@ export async function recordTell(
       if (soulAt(heart, akumaIdFromDirectoryName(basename(paths.directory)).id) === null) return { kind: "not-born" };
       const existing = tellFact(heart, tell.id);
       if (existing === null && options.newTellStop !== undefined) throw options.newTellStop.cause;
-      const body = latestBodyFact(heart);
+      const body = interrupt ? latestBodyFact(heart) : null;
       const pause = interrupt ? pauseFact(heart) : null;
-      const inputs: TellAdmissionInputs = { heart, tell, body, pause, interrupt };
-      return existing === null ? judgeNewTell(inputs) : judgeExistingTell(inputs, existing);
+      if (existing !== null) {
+        assertSameTell(tell, existing, interrupt);
+        return body !== null && pause !== null && isTellProtectedByPause(heart, tell.id, body.sequence)
+          ? { kind: "recorded", tell: existing, barrier: pause }
+          : { kind: "recorded", tell: existing };
+      }
+      if (!interrupt) return recordPendingTell(heart, tell);
+      if (body?.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
+      if (body === null || (pause !== null && pause.bodySequence !== body.sequence))
+        return { kind: "unavailable", evidence: "untidy" };
+      const admitted = recordPendingTell(heart, tell);
+      const barrier = pause ?? insertInterruptBarrier(heart, body.sequence, tell.id, tell.recordedAt);
+      return { ...admitted, barrier };
     },
     options.signal,
   );
@@ -667,7 +571,7 @@ export async function requestStop(
         if (body.end === "exited" && !body.hung) return { kind: "already-stopped", body };
         if (seat !== null) {
           insertKillFact(heart, body.sequence, at);
-          if (stopFact(heart)?.bodySequence === body.sequence) deleteStopControl(heart);
+          if (stopFact(heart)?.bodySequence === body.sequence) deleteControl(heart, "stop");
           return { kind: "witnessed", body };
         }
         if (body.hung !== undefined) return { kind: "hung", body };
@@ -722,14 +626,17 @@ export async function cancelBodyTurns(
 
 export async function beginTurn(
   paths: AkumaPaths,
-  input: Readonly<{ bodySequence: number; startedAt: string; call?: string; initiator?: string }>,
+  input: Readonly<{ bodySequence: number; startedAt: string; initiator?: string }>,
 ): Promise<TurnStartFact> {
   return await withHeartTransaction(paths, (heart) => {
     if (pauseFact(heart)?.bodySequence === input.bodySequence) throw new BodyControlledError();
     if (stopFact(heart)?.bodySequence === input.bodySequence) throw new BodyControlledError();
-    const fact = insertTurnStartFact(heart, input);
+    const sequence = Number(heart.prepare("INSERT INTO timeline(kind) VALUES ('turn-start')").run().lastInsertRowid);
+    heart.prepare("INSERT INTO turns(sequence, body_sequence, started_at, initiator) VALUES (?, ?, ?, ?)")
+      .run(sequence, input.bodySequence, input.startedAt, input.initiator ?? null);
     pruneActivityFacts(heart, ACTIVITY_LIMIT);
-    return fact;
+    const { bodySequence, startedAt, initiator } = input;
+    return { kind: "turn-start", sequence, bodySequence, startedAt, ...(initiator === undefined ? {} : { initiator }) };
   });
 }
 
@@ -777,12 +684,7 @@ export async function readLatestTurnForBody(paths: AkumaPaths, bodySequence: num
   return await withReadOnlyHeart(paths, (heart) => latestTurnFactForBody(heart, bodySequence));
 }
 
-type TurnEndInput = Readonly<{ turnSequence: number; outcome: TurnOutcome; completedAt: string }>;
-
-function admitTurnEnd(heart: DatabaseSync, input: TurnEndInput, excluding: readonly string[] = []): ObservedTurnEnd {
-  const audience = observeSurveillance(heart, excluding);
-  return { ...insertTurnEndFact(heart, { kind: "turn-end", ...input }), audience };
-}
+type TurnEndInput = Omit<TurnEndFact, "kind" | "sequence">;
 
 function pruneAfterTurnEnds(heart: DatabaseSync, terminals: readonly ObservedTurnEnd[]): void {
   // Maintenance also consults surveillance. Do not let unreadable optional
@@ -807,9 +709,11 @@ export async function finishBodyIfIdle(
     if (stopFact(heart)?.bodySequence === input.sequence || pauseFact(heart)?.bodySequence === input.sequence) {
       return { kind: "controlled" };
     }
-    const pending = pendingTellFacts(heart);
-    if (pending.length > 0) return { kind: "pending", tells: pending.map((tell) => tell.id) };
-    finishBodyFact(heart, input);
+    const tells = heart.prepare(`SELECT id FROM tells WHERE ${pendingTellSql} ORDER BY sequence`)
+      .all().map(({ id }) => id as string);
+    if (tells.length > 0) return { kind: "pending", tells };
+    heart.prepare("UPDATE bodies SET end = 'exited', ended_at = ? WHERE sequence = ? AND end IS NULL")
+      .run(input.at, input.sequence);
     return { kind: "finished" };
   });
 }
@@ -840,7 +744,7 @@ export function readRosterSnapshot(paths: AkumaPaths, includeWork = false) {
   return withReadOnlyHeart(paths, (heart) => {
     const roster = {
       ...lifecycle(heart),
-      lastActivityAt: readLastActivityAt(heart),
+      lastActivityAt: lastActivityAt(heart),
       pending: pendingTellCount(heart),
       surveillants: observeSurveillance(heart),
     };
@@ -853,46 +757,30 @@ export function readRosterSnapshot(paths: AkumaPaths, includeWork = false) {
   });
 }
 
-export async function readRetirementSnapshot(paths: AkumaPaths) {
-  try {
-    return await withReadOnlyHeart(paths, (heart) => ({
-      ...lifecycle(heart),
-      hasPendingTell: hasPendingTell(heart),
-      retirementActivityAt: lastRetirementActivityAt(heart),
-    }));
-  } catch (error) {
-    if (isHeartAbsent(error)) return null;
-    throw error;
-  }
+export function readRetirementSnapshot(paths: AkumaPaths) {
+  return readOrAbsent(paths, (heart) => ({
+    ...lifecycle(heart),
+    hasPendingTell: hasPendingTell(heart),
+    retirementActivityAt: lastRetirementActivityAt(heart),
+  }), null);
 }
 
 export async function readHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<HeartSnapshot> {
-  try {
-    return await withReadOnlyHeart(
-      paths,
-      (heart) => ({
-        ...lifecycle(heart),
-        latestSession: latestSessionFact(heart),
-        pending: pendingTellFacts(heart),
-        stop: stopFact(heart),
-        pause: pauseFact(heart),
-      }),
-      signal,
-    );
-  } catch (error) {
-    if (isHeartAbsent(error)) {
-      return {
-        soul: null,
-        latestBody: null,
-        latestSession: null,
-        pending: [],
-        latestKill: null,
-        stop: null,
-        pause: null,
-      };
-    }
-    throw error;
-  }
+  return readOrAbsent(paths, (heart) => ({
+    ...lifecycle(heart),
+    latestSession: latestSessionFact(heart),
+    pending: pendingTellFacts(heart),
+    stop: stopFact(heart),
+    pause: pauseFact(heart),
+  }), {
+    soul: null,
+    latestBody: null,
+    latestSession: null,
+    pending: [],
+    latestKill: null,
+    stop: null,
+    pause: null,
+  }, signal);
 }
 
 /** Read the addressed actor's Soul and open Turn initiator in one strict observation. */
@@ -919,7 +807,7 @@ export async function readForkPoint(paths: AkumaPaths, historyId: string): Promi
   if (turnSequence === null) return null;
   try {
     return await withReadOnlyHeart(paths, (heart) => {
-      const turn = answeredTurnFact(heart, turnSequence);
+      const turn = selectTurn(heart, "WHERE outcome = 'answered' AND sequence = ?", turnSequence);
       const outcome = turn?.end?.outcome;
       if (outcome?.kind !== "answered" || outcome.historyId === undefined) return null;
       const recipe = sessionFactForCoordinate(heart, outcome.session);
@@ -932,11 +820,599 @@ export async function readForkPoint(paths: AkumaPaths, historyId: string): Promi
         session: outcome.session,
         provider: recipe.provider,
         cwd: recipe.cwd,
-        options: { ...withoutModel(recipe.options), ...(current === undefined ? {} : { model: current }) },
+        options: { ...recipe.options, ...(current === undefined ? {} : { model: current }) },
       };
     });
   } catch (error) {
     if (isHeartAbsent(error)) return null;
     throw error;
   }
+}
+
+export class HeldAkumaLeash {
+  private closed = false;
+  private bodySequence: number | undefined;
+
+  private constructor(private readonly database: DatabaseSync) {}
+
+  static async try(paths: AkumaPaths, mode: "observe"): Promise<Pick<HeldAkumaLeash, "release"> | null>;
+  static async try(paths: AkumaPaths): Promise<HeldAkumaLeash | null>;
+  static async try(paths: AkumaPaths, mode?: "observe"): Promise<HeldAkumaLeash | null> {
+    const database = await tryLeash(paths, mode);
+    return database === null ? null : new HeldAkumaLeash(database);
+  }
+
+  async birth(
+    paths: AkumaPaths,
+    soul: Soul,
+    session?: Omit<SessionFact, "sequence">,
+    owner?: string,
+  ): Promise<"born" | "already-born" | "sealed"> {
+    if (sealFact(this.database) !== null) return "sealed";
+    return await withHeartTransaction(paths, (heart) => {
+      if (soulFact(heart) !== null) return "already-born";
+      insertSoulFact(heart, soul);
+      if (session !== undefined) insertSessionFact(heart, session);
+      changeSurveillanceFact(heart, owner, false, soul.createdAt);
+      return "born";
+    });
+  }
+
+  async sealIfUnborn(paths: AkumaPaths, input: Readonly<{ evidence: string; at: string }>): Promise<"born" | "sealed"> {
+    if (sealFact(this.database) !== null) return "sealed";
+    if ((await withReadOnlyHeart(paths, soulFact)) !== null) return "born";
+    insertSealFact(this.database, input);
+    this.database.exec("COMMIT");
+    this.closed = true;
+    this.database.close();
+    return "sealed";
+  }
+
+  readSeal(): SealFact | null {
+    return sealFact(this.database);
+  }
+
+  async completeInterruptBarrier(
+    paths: AkumaPaths,
+    expected?: PauseFact,
+    signal?: AbortSignal,
+  ): Promise<InterruptCompletion> {
+    if (this.closed) throw new Error("Akuma interrupt completion requires a held leash");
+    return await withHeartTransaction(paths, (heart) => judgeInterruptBarrier(heart, expected), signal);
+  }
+
+  /** An idle wake holder may settle only the exact still-unsubmitted input. */
+  async settleUndeliveredTell(paths: AkumaPaths, tellId: string, signal: AbortSignal): Promise<boolean> {
+    if (this.closed || this.bodySequence !== undefined) throw new Error("Tell settlement requires an idle held leash");
+    return await withHeartTransaction(
+      paths,
+      (heart) => {
+        const body = latestBodyFact(heart);
+        if (body !== null && (body.end === undefined || body.hung !== undefined)) return false;
+        const tell = tellFact(heart, tellId);
+        if (tell === null || tell.deliveries.length !== 0) return false;
+        if (tell.state === "told") return tellWasUndelivered(heart, tellId);
+        return tellTerminalWriter(heart, "undelivered", new Date().toISOString(), true)(tellId);
+      },
+      signal,
+    );
+  }
+
+  async recordBody(paths: AkumaPaths, input: Readonly<{ leashTakenAt: string }>): Promise<BodyFact> {
+    if (this.closed || this.bodySequence !== undefined) throw new Error("Akuma leash cannot start another Body");
+    const sequence = await withHeartTransaction(paths, (heart) => {
+      const completion = judgeInterruptBarrier(heart);
+      if (completion.kind === "unavailable") throw new BodyControlledError();
+      const predecessor = latestBodyFact(heart);
+      if (predecessor?.hung !== undefined) throw new Error("Akuma successor is permanently gated by hung custody");
+      const stop = stopFact(heart);
+      if (stop !== null) {
+        if (predecessor?.sequence === stop.bodySequence && predecessor.end === "put-down")
+          insertKillFact(heart, stop.bodySequence, stop.requestedAt);
+        deleteControl(heart, "stop");
+      }
+      return Number(heart.prepare("INSERT INTO bodies(leash_taken_at) VALUES (?)").run(input.leashTakenAt).lastInsertRowid);
+    });
+    this.bodySequence = sequence;
+    return { sequence, leashTakenAt: input.leashTakenAt };
+  }
+
+  async recordBodyHung(paths: AkumaPaths, input: Readonly<{ sequence: number; diagnostic: string; at: string }>) {
+    if (this.closed || this.bodySequence !== input.sequence) {
+      throw new Error(`Akuma Body ${input.sequence} is not owned by this leash`);
+    }
+    return await withHeartTransaction(paths, (heart) => markBodyHung(heart, input));
+  }
+
+  async settleStop(
+    paths: AkumaPaths,
+    expectedBodySequence: number,
+    signal?: AbortSignal,
+  ): Promise<Readonly<{ target: StopFact; result: "recorded" | "already-killed" }> | null> {
+    return await withHeartTransaction(
+      paths,
+      (heart) => {
+        const target = stopFact(heart);
+        if (target === null) {
+          const existing = killFactForBody(heart, expectedBodySequence);
+          return existing === null
+            ? null
+            : { target: { bodySequence: expectedBodySequence, requestedAt: existing.at }, result: "already-killed" };
+        }
+        if (target.bodySequence !== expectedBodySequence) {
+          throw new Error("Akuma stop target changed while kill was in progress");
+        }
+        const latest = latestBodyFact(heart);
+        if (latest?.sequence !== target.bodySequence) throw new Error("Akuma stop target is not the latest Body");
+        if (latest.hung || latest.end === "exited") return null;
+        const result =
+          latestKillFact(heart)?.bodySequence === target.bodySequence
+            ? ("already-killed" as const)
+            : (insertKillFact(heart, target.bodySequence, target.requestedAt), "recorded" as const);
+        deleteControl(heart, "stop");
+        return { target, result };
+      },
+      signal,
+    );
+  }
+
+  release(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.database.exec("ROLLBACK");
+    } finally {
+      this.database.close();
+    }
+  }
+}
+
+type BodyRow = Readonly<{
+  sequence: number;
+  leash_taken_at: string;
+  hung_diagnostic: string | null;
+  hung_at: string | null;
+  end: BodyEnd | null;
+  ended_at: string | null;
+}>;
+
+function decodeBodyRow(row: BodyRow): BodyFact {
+  return {
+    sequence: row.sequence,
+    leashTakenAt: row.leash_taken_at,
+    ...(row.hung_diagnostic === null ? {} : { hung: { diagnostic: row.hung_diagnostic, at: row.hung_at! } }),
+    ...(row.end === null ? {} : { end: row.end }),
+    ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
+  };
+}
+
+function insertKillFact(database: DatabaseSync, bodySequence: number, at: string): void {
+  database
+    .prepare("INSERT OR IGNORE INTO kills(body_sequence, evidence, at) VALUES (?, 'killed', ?)")
+    .run(bodySequence, at);
+}
+
+function endBodyFact(
+  database: DatabaseSync,
+  input: Readonly<{ sequence: number; end: BodyEnd; at: string }>,
+): AbnormalBodyEnd | undefined {
+  const { sequence: bodySequence, end, at } = input;
+  const row = database
+    .prepare("UPDATE bodies SET end = ?, ended_at = ? WHERE sequence = ? AND end IS NULL RETURNING hung_at")
+    .get(end, at, bodySequence);
+  if (end !== "broke-off" || row?.hung_at !== null) return undefined;
+  const audience = observeSurveillance(database);
+  return { bodySequence, end, at, audience };
+}
+
+function markBodyHung(
+  database: DatabaseSync,
+  input: Readonly<{ sequence: number; diagnostic: string; at: string }>,
+): AbnormalBodyEnd {
+  const result = database
+    .prepare(
+      `UPDATE bodies SET hung_diagnostic = ?, hung_at = ?
+    WHERE sequence = ? AND hung_diagnostic IS NULL`,
+    )
+    .run(input.diagnostic, input.at, input.sequence);
+  if (result.changes !== 1) throw new Error(`Akuma Body ${input.sequence} cannot record hung custody`);
+  const { sequence: bodySequence, at, diagnostic } = input;
+  const audience = observeSurveillance(database);
+  return { bodySequence, end: "hung", at, diagnostic, audience };
+}
+
+const bodyColumns = "sequence, leash_taken_at, hung_diagnostic, hung_at, end, ended_at";
+
+function selectBody(database: DatabaseSync, tail: string, ...args: SQLInputValue[]): BodyFact | null {
+  const row = database.prepare(`SELECT ${bodyColumns} FROM bodies ${tail}`).get(...args) as BodyRow | undefined;
+  return row === undefined ? null : decodeBodyRow(row);
+}
+
+function bodyFact(database: DatabaseSync, sequence: number): BodyFact | null {
+  return selectBody(database, "WHERE sequence = ?", sequence);
+}
+
+function latestBodyFact(database: DatabaseSync): BodyFact | null {
+  return selectBody(database, "ORDER BY sequence DESC LIMIT 1");
+}
+
+function selectKill(database: DatabaseSync, tail: string, ...args: SQLInputValue[]): KillFact | null {
+  const row = database.prepare(`SELECT sequence, body_sequence AS bodySequence, evidence, at FROM kills ${tail}`)
+    .get(...args) as KillFact | undefined;
+  return row === undefined ? null : { ...row };
+}
+
+function latestKillFact(database: DatabaseSync): KillFact | null {
+  return selectKill(database, "ORDER BY sequence DESC LIMIT 1");
+}
+
+function killFactForBody(database: DatabaseSync, bodySequence: number): KillFact | null {
+  return selectKill(database, "WHERE body_sequence = ?", bodySequence);
+}
+
+function selectSession(database: DatabaseSync, condition: string, ...args: SQLInputValue[]): SessionFact | null {
+  const row = database.prepare(`SELECT sequence, provider, coordinate_json, cwd, options_json, admitted_at
+    FROM sessions ${condition} ORDER BY sequence DESC LIMIT 1`).get(...args) as SessionRow | undefined;
+  return row === undefined ? null : decodeSessionRow(row);
+}
+
+function latestSessionFact(database: DatabaseSync): SessionFact | null {
+  return selectSession(database, "");
+}
+
+function sessionFactForCoordinate(database: DatabaseSync, coordinate: ResumeCoordinate): SessionFact | null {
+  return selectSession(database, "WHERE coordinate_json = ?", encodeSessionCoordinate(coordinate));
+}
+
+function deleteControl(database: DatabaseSync, kind: "pause" | "stop"): void {
+  database.prepare("DELETE FROM control WHERE kind = ?").run(kind);
+}
+
+function insertStopControl(database: DatabaseSync, bodySequence: number, at: string, owner?: string): void {
+  database
+    .prepare("INSERT OR IGNORE INTO control(kind, value_json, at) VALUES ('stop', ?, ?)")
+    .run(JSON.stringify({ bodySequence, owner }), at);
+}
+
+function insertInterruptBarrier(database: DatabaseSync, bodySequence: number, tellId: string, at: string): PauseFact {
+  const value = JSON.stringify({ bodySequence, frontierTellId: tellId });
+  database.prepare("INSERT INTO control(kind, value_json, at) VALUES ('pause', ?, ?)").run(value, at);
+  return { bodySequence, requestedAt: at, frontierTellId: tellId };
+}
+
+function judgeInterruptBarrier(
+  database: DatabaseSync,
+  expected?: PauseFact,
+  consume = true,
+): InterruptCompletion {
+  const barrier = pauseFact(database);
+  if (expected !== undefined && barrier !== null && !samePause(barrier, expected))
+    return settledPreviousBarrier(database, expected);
+  if (barrier === null) {
+    if (expected === undefined) return { kind: "clear" };
+    return settledPreviousBarrier(database, expected);
+  }
+  const latest = latestBodyFact(database);
+  if (latest?.sequence !== barrier.bodySequence) return { kind: "unavailable", evidence: "untidy" };
+  if (latest.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
+  if (latest.end === undefined || !consume) return { kind: "unavailable", evidence: "untidy" };
+  deleteControl(database, "pause");
+  return { kind: "completed" };
+}
+
+function settledPreviousBarrier(database: DatabaseSync, expected: PauseFact): InterruptCompletion {
+  const previous = bodyFact(database, expected.bodySequence);
+  if (previous?.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
+  if (previous?.end !== undefined) return { kind: "completed" };
+  return { kind: "unavailable", evidence: "untidy" };
+}
+
+function samePause(left: PauseFact, right: PauseFact): boolean {
+  return left.bodySequence === right.bodySequence && left.frontierTellId === right.frontierTellId;
+}
+
+function stopFact(database: DatabaseSync): StopFact | null {
+  const row = database.prepare("SELECT value_json, at FROM control WHERE kind = 'stop'").get() as
+    | ControlRow
+    | undefined;
+  if (row === undefined) return null;
+  const value = parseHeartJson<{ bodySequence: unknown; owner?: unknown }>(row.value_json);
+  if (!Number.isSafeInteger(value.bodySequence) || (value.bodySequence as number) <= 0) {
+    throw new Error("Akuma stop control has an invalid Body sequence");
+  }
+  if (value.owner !== undefined && (typeof value.owner !== "string" || value.owner === "")) {
+    throw new Error("Akuma stop control has an invalid Owner");
+  }
+  return {
+    bodySequence: value.bodySequence as number,
+    requestedAt: row.at,
+    ...(value.owner === undefined ? {} : { owner: value.owner }),
+  };
+}
+
+type ControlRow = Readonly<{ value_json: string; at: string }>;
+
+const pauseControlSchema = z
+  .object({ bodySequence: z.number().int().positive(), frontierTellId: z.string().refine((value) => value.trim() !== "").optional() })
+  .strict();
+
+function pauseFact(database: DatabaseSync): PauseFact | null {
+  const row = database.prepare("SELECT value_json, at FROM control WHERE kind = 'pause'").get() as
+    | ControlRow
+    | undefined;
+  if (row === undefined) return null;
+  let value: z.infer<typeof pauseControlSchema>;
+  try {
+    value = pauseControlSchema.parse(parseHeartJson<unknown>(row.value_json));
+  } catch (error) {
+    throw heartCorruptionError("Akuma pause control is malformed", { cause: error });
+  }
+  if (value.frontierTellId !== undefined) {
+    const tell = database.prepare("SELECT 1 FROM tells WHERE id = ?").get(value.frontierTellId);
+    if (tell === undefined) throw heartCorruptionError("Akuma pause control references a missing Tell frontier");
+  }
+  return {
+    bodySequence: value.bodySequence,
+    requestedAt: row.at,
+    ...(value.frontierTellId === undefined ? {} : { frontierTellId: value.frontierTellId }),
+  };
+}
+
+function isTellProtectedByPause(database: DatabaseSync, tellId: string, bodySequence: number): boolean {
+  const pause = pauseFact(database);
+  if (pause?.bodySequence !== bodySequence) return false;
+  if (pause.frontierTellId === undefined) return true;
+  const tell = database.prepare("SELECT sequence FROM tells WHERE id = ?").get(tellId) as
+    | { sequence: number }
+    | undefined;
+  const frontier = database.prepare("SELECT sequence FROM tells WHERE id = ?").get(pause.frontierTellId) as
+    | { sequence: number }
+    | undefined;
+  if (tell === undefined || frontier === undefined)
+    throw heartCorruptionError("Akuma pause control references a missing Tell frontier");
+  return tell.sequence >= frontier.sequence;
+}
+
+function openTurnsForBody(database: DatabaseSync, bodySequence: number): readonly number[] {
+  return database
+    .prepare("SELECT sequence FROM turns WHERE body_sequence = ? AND end_sequence IS NULL ORDER BY sequence")
+    .all(bodySequence)
+    .map((row) => Number(row.sequence));
+}
+
+function admitTurnEnd(
+  database: DatabaseSync,
+  input: TurnEndInput,
+  excluding: readonly string[] = [],
+): ObservedTurnEnd {
+  const audience = observeSurveillance(database, excluding);
+  const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('turn-end')").run().lastInsertRowid);
+  const { outcome } = input;
+  const answered = outcome.kind === "answered";
+  const result = database
+    .prepare(
+      `UPDATE turns SET end_sequence = ?, outcome = ?, history_id = ?, session_json = ?,
+      answer = ?, answer_json = ?, diagnostic = ?, completed_at = ?
+      WHERE sequence = ? AND end_sequence IS NULL AND outcome IS NULL RETURNING body_sequence`,
+    )
+    .get(
+      sequence,
+      outcome.kind,
+      answered ? (outcome.historyId ?? null) : null,
+      answered ? encodeSessionCoordinate(outcome.session) : null,
+      answered ? outcome.answer : null,
+      null,
+      outcome.kind === "failed" ? outcome.diagnostic : null,
+      input.completedAt,
+      input.turnSequence,
+    );
+  if (result === undefined) throw new Error(`Akuma Turn ${input.turnSequence} is not open`);
+  return { ...input, kind: "turn-end", sequence, bodySequence: Number(result.body_sequence), audience };
+}
+
+function selectTurn(database: DatabaseSync, tail: string, ...args: SQLInputValue[]): TurnFact | null {
+  const row = database.prepare(`SELECT ${turnColumns} FROM turns ${tail}`).get(...args) as TurnRow | undefined;
+  return row === undefined ? null : decodeTurnRow(row);
+}
+
+function lastAnsweredTurnFact(database: DatabaseSync): TurnFact | null {
+  return selectTurn(database, "WHERE outcome = 'answered' ORDER BY end_sequence DESC LIMIT 1");
+}
+
+function latestTurnFactForBody(database: DatabaseSync, bodySequence: number): TurnFact | null {
+  return selectTurn(database, "WHERE body_sequence = ? ORDER BY sequence DESC LIMIT 1", bodySequence);
+}
+
+function latestTurnEndFact(database: DatabaseSync): TurnEndFact | undefined {
+  return selectTurn(database, "WHERE end_sequence IS NOT NULL ORDER BY end_sequence DESC LIMIT 1")?.end;
+}
+
+function turnFact(database: DatabaseSync, turnSequence: number): TurnFact | null {
+  return selectTurn(database, "WHERE sequence = ?", turnSequence);
+}
+
+function terminalTurnForTell(database: DatabaseSync, tellId: string): TurnEndFact | undefined {
+  return selectTurn(database, `WHERE sequence = (
+    SELECT t.sequence FROM tell_bindings b JOIN turns t ON t.sequence = b.turn_sequence
+    WHERE b.tell_id = ? AND t.end_sequence IS NOT NULL
+      AND (t.outcome <> 'answered' OR EXISTS (
+        SELECT 1 FROM tell_deliveries d WHERE d.tell_id = b.tell_id AND d.turn_sequence = t.sequence
+      ))
+    ORDER BY b.sequence LIMIT 1
+  )`, tellId)?.end;
+}
+
+function hasPendingTell(database: DatabaseSync): boolean {
+  return database.prepare(`SELECT 1 FROM tells WHERE ${pendingTellSql} LIMIT 1`).get() !== undefined;
+}
+
+export function insertTellFact(
+  database: DatabaseSync,
+  tell: TellInput,
+): number {
+  const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('tell')").run().lastInsertRowid);
+  database
+    .prepare("INSERT INTO tells(id, sequence, body, initiator, schema_json, recorded_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(tell.id, sequence, tell.body, tell.initiator ?? null, null, tell.recordedAt);
+  return sequence;
+}
+
+function tellFact(database: DatabaseSync, id: string): TellFact | null {
+  return selectTellFacts(database, "id = ?", id)[0] ?? null;
+}
+
+function requireTell(database: DatabaseSync, id: string): void {
+  if (database.prepare("SELECT 1 FROM tells WHERE id = ?").get(id) === undefined) throw new Error(`unknown tell ${id}`);
+}
+
+function tellWasUndelivered(database: DatabaseSync, id: string): boolean {
+  const query = database.prepare(
+    "SELECT undelivered FROM tell_terminal_receipts WHERE tell_id = ? AND kind = 'undelivered'",
+  );
+  return query.get(id)?.undelivered === 1;
+}
+
+function insertTellDeliveryFact(database: DatabaseSync, input: TellDeliveryInput): boolean {
+  const { tellId, turnSequence, fence, route, deliveredAt } = input;
+  const receipt = input.route === "live" ? input.receipt : null;
+  const insert = database.prepare(`INSERT OR IGNORE INTO tell_deliveries
+    (tell_id, turn_sequence, fence, route, receipt, delivered_at) VALUES (?, ?, ?, ?, ?, ?)`);
+  if (insert.run(tellId, turnSequence, fence, route, receipt, deliveredAt).changes === 0) {
+    const existing = database
+      .prepare("SELECT route, receipt FROM tell_deliveries WHERE tell_id = ? AND turn_sequence = ? AND fence = ?")
+      .get(tellId, turnSequence, fence);
+    if (existing?.route !== route || existing?.receipt !== receipt)
+      throw new Error(`tell delivery ${tellId} has conflicting evidence`);
+    return false;
+  }
+  if (receipt !== "required") tellTerminalWriter(database, receipt ?? route, deliveredAt)(tellId);
+  return true;
+}
+
+function tellTerminalWriter(database: DatabaseSync, kind: string, at: string, exact = false) {
+  const insert =
+    database.prepare(`INSERT INTO tell_terminal_receipts(tell_id, kind, received_at, undelivered) VALUES (?, ?, ?, ?)
+    ON CONFLICT(tell_id, kind) DO UPDATE SET undelivered = 1 WHERE excluded.undelivered > undelivered`);
+  return (id: string) => insert.run(id, kind, at, Number(exact && kind === "undelivered")).changes !== 0;
+}
+
+function tellIdsForFence(database: DatabaseSync, turnSequence: number, fence: string): readonly string[] {
+  return database
+    .prepare(
+      `SELECT tell_id FROM tell_deliveries
+    WHERE turn_sequence = ? AND fence = ? ORDER BY sequence`,
+    )
+    .all(turnSequence, fence)
+    .map((row) => (row as { tell_id: string }).tell_id);
+}
+
+function pendingTellCount(database: DatabaseSync): number {
+  return Number(database.prepare(`SELECT COUNT(*) AS n FROM tells WHERE ${pendingTellSql}`).get()!.n);
+}
+
+function pendingTellFacts(database: DatabaseSync): readonly TellFact[] {
+  return selectTellFacts(database, pendingTellSql);
+}
+
+function insertTellBindingFact(
+  database: DatabaseSync,
+  input: Readonly<{ tellId: string; turnSequence: number; boundAt: string }>,
+): void {
+  const insert = database.prepare(`INSERT INTO tell_bindings(tell_id, turn_sequence, bound_at) VALUES (?, ?, ?)
+    ON CONFLICT(tell_id, turn_sequence) DO NOTHING`);
+  insert.run(input.tellId, input.turnSequence, input.boundAt);
+}
+
+function openBoundTurns(database: DatabaseSync, bodySequence: number): readonly number[] {
+  return database
+    .prepare(
+      `SELECT DISTINCT turns.sequence AS sequence
+    FROM turns
+    JOIN tell_bindings ON tell_bindings.turn_sequence = turns.sequence
+    WHERE turns.body_sequence = ? AND turns.end_sequence IS NULL
+    ORDER BY turns.sequence`,
+    )
+    .all(bodySequence)
+    .map((row) => (row as { sequence: number }).sequence);
+}
+/** Insert one already-admitted pending Tell into an already-open Heart transaction. */
+function recordPendingTell(
+  heart: DatabaseSync,
+  tell: TellInput,
+): Readonly<{ kind: "recorded"; tell: TellFact }> {
+  const sequence = insertTellFact(heart, tell);
+  changeSurveillanceFact(heart, tell.initiator, false, tell.recordedAt);
+  pruneActivityFacts(heart, ACTIVITY_LIMIT);
+  return { kind: "recorded", tell: { sequence, ...tell, state: "pending", deliveries: [] } };
+}
+
+export function drainPendingTells(
+  pending: readonly TellFact[],
+  activeTurnSequences: readonly number[] = [],
+  pause?: PauseFact | null,
+  bodySequence?: number,
+): readonly TellFact[] {
+  let available = pending;
+  if (pause !== undefined && pause !== null && pause.bodySequence === bodySequence) {
+    if (pause.frontierTellId === undefined) {
+      available = [];
+    } else {
+      const frontier = pending.find((tell) => tell.id === pause.frontierTellId);
+      available = frontier === undefined ? [] : pending.filter((tell) => tell.sequence < frontier.sequence);
+    }
+  }
+  return available.filter(
+    (tell) => tell.binding === undefined || !activeTurnSequences.includes(tell.binding.turnSequence),
+  );
+}
+
+function insertReportFact(database: DatabaseSync, input: Omit<ReportFact, "kind" | "sequence">): ReportFact {
+  const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('report')").run().lastInsertRowid);
+  const fact = reportFactSchema.parse({ kind: "report", sequence, ...input });
+  database
+    .prepare("INSERT INTO reports(sequence, body_sequence, turn_sequence, text, at) VALUES (?, ?, ?, ?, ?)")
+    .run(sequence, input.bodySequence, input.turnSequence, input.text, input.at);
+  return fact;
+}
+
+export function insertActivityFact(
+  database: DatabaseSync,
+  input: Readonly<{ turnSequence: number; event: AgentEvent; at: string }>,
+): number {
+  const sequence = Number(database.prepare("INSERT INTO timeline(kind) VALUES ('activity')").run().lastInsertRowid);
+  database
+    .prepare("INSERT INTO activity(sequence, turn_sequence, event_json, at) VALUES (?, ?, ?, ?)")
+    .run(sequence, input.turnSequence, JSON.stringify(decodeAgentEvent(input.event)), input.at);
+  return sequence;
+}
+
+function observeSurveillance(heart: DatabaseSync, excluding: readonly string[] = []): SurveillanceAudience {
+  try {
+    const owners = heart.prepare(
+      `SELECT s.owner FROM surveillance s
+      WHERE s.binding_frontier IS NULL
+        AND s.sequence = (SELECT MAX(sequence) FROM surveillance WHERE owner = s.owner)
+        AND s.owner <> ''
+      ORDER BY s.owner`,
+    ).all().map(({ owner }) => owner as string).filter((owner) => !excluding.includes(owner));
+    return { kind: "known", owners };
+  } catch (error) {
+    return { kind: "unavailable", diagnostic: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function changeSurveillanceFact(
+  heart: DatabaseSync,
+  owner: string | undefined,
+  off: boolean,
+  at = new Date().toISOString(),
+): boolean {
+  if (!owner?.trim()) return false;
+  const standing = heart.prepare("SELECT binding_frontier FROM surveillance WHERE owner = ? ORDER BY sequence DESC LIMIT 1")
+    .get(owner)?.binding_frontier === null;
+  if (off !== standing) return false;
+  const sequence = Number(heart.prepare("INSERT INTO timeline(kind) VALUES ('surveillance')").run().lastInsertRowid);
+  heart.prepare("INSERT INTO surveillance (sequence, owner, binding_frontier, at) VALUES (?, ?, ?, ?)")
+    .run(sequence, owner, off ? 0 : null, at);
+  return true;
 }

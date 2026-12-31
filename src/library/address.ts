@@ -1,8 +1,8 @@
 /** @architectureCompositionRoot */
 import { KeiyakuError, errorCategory } from "../errors.js";
 import { readAliases } from "../alias/index.js";
-import { knownAkuma, readAkumaCompleteRoster } from "../akuma/akuma.js";
-import { akumaAddressability, requireBornAkuma } from "../akuma/akuma-probe.js";
+import { readAkumaCompleteRoster } from "../akuma/akuma.js";
+import { requireBornAkuma } from "../akuma/akuma-probe.js";
 import { parseAkumaId, type AkumaId } from "../akuma/identity.js";
 import {
   matchesAkumaGlob,
@@ -90,11 +90,11 @@ type AddressedAkuma = Readonly<{
 }>;
 
 /** Resolve one selector and prove its birth through the native addressability owner. */
-export async function addressAkuma(input: UncheckedAkumaAddressInput, forWrite = false): Promise<AddressedAkuma> {
+export async function addressAkuma(input: UncheckedAkumaAddressInput, _forWrite = false): Promise<AddressedAkuma> {
   const values = requireInput(input, "Akuma address input", ["path", "akuma"]);
   const path = await World.prove(nonblank(values.path, "path"));
   const id = await directId(path, nonblank(values.akuma, "akuma"));
-  await requireBornAkuma(path, id, forWrite);
+  await requireBornAkuma(path, id);
   return { path, id };
 }
 
@@ -149,10 +149,7 @@ type ResolvedAkumaSet = Readonly<{
 
 type AkumaSetOptions = Readonly<{ forWrite?: boolean }>;
 
-export async function readAkumaSet(
-  input: UncheckedAkumaSetAddressInput,
-  options: AkumaSetOptions = {},
-): Promise<ResolvedAkumaSet> {
+export async function readAkumaSet(input: UncheckedAkumaSetAddressInput): Promise<ResolvedAkumaSet> {
   const values = requireInput(input, "Akuma set address input", ["path", "akuma"]);
   if (!Array.isArray(values.akuma) || values.akuma.length === 0)
     throw new KeiyakuError("invalid-input", "akuma must be a nonempty selector array");
@@ -161,14 +158,6 @@ export async function readAkumaSet(
   const rosterIds = hasSelectorKind(selectors, "glob")
     ? (await readAkumaCompleteRoster(path)).rows.map((row) => row.id)
     : [];
-  if (options.forWrite && hasSelectorKind(selectors, "glob")) {
-    // Keep the observed roster order; supported predecessors have no readable activity order yet.
-    const observed = new Set(rosterIds);
-    for (const { id } of (await knownAkuma(path)).rows) {
-      if (observed.has(id) || !selectors.some((s) => s.kind === "glob" && matchesAkumaGlob(s.value, id))) continue;
-      if ((await akumaAddressability(path, id)).kind === "needs-upgrade") rosterIds.push(id);
-    }
-  }
   const aliases = hasSelectorKind(selectors, "alias")
     ? new Map((await readAliases(path)).map((binding) => [binding.alias, binding.akumaId]))
     : new Map<AkumaAlias, AkumaId>();
@@ -187,9 +176,9 @@ export async function readAkumaSet(
 
 export async function addressAkumaSet(
   input: UncheckedAkumaSetAddressInput,
-  options: AkumaSetOptions = {},
+  _options: AkumaSetOptions = {},
 ): Promise<ResolvedAkumaSet> {
-  const resolved = await readAkumaSet(input, options);
-  for (const id of resolved.explicit) await requireBornAkuma(resolved.path, id, options.forWrite);
+  const resolved = await readAkumaSet(input);
+  for (const id of resolved.explicit) await requireBornAkuma(resolved.path, id);
   return resolved;
 }

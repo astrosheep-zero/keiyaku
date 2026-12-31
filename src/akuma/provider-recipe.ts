@@ -10,7 +10,6 @@ const effortText = z
 const systemPromptModeSchema = z.enum(["append", "replace"], {
   error: "provider option systemPromptMode must be append, replace",
 });
-export type SystemPromptMode = z.infer<typeof systemPromptModeSchema>;
 export const providerOptionsSchema = z
   .object({
     model: modelText.optional(),

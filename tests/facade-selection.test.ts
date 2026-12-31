@@ -38,7 +38,7 @@ async function running(t: TestContext, world: WorldRoot, draw: string) {
   const member = await bornDirectAkuma({ root: world, draw, akumaName: "worker", createdAt: AT });
   t.after(() => member.leash.release());
   const body = await member.leash.recordBody(member.paths, { leashTakenAt: AT });
-  const turn = await beginTurn(member.paths, { bodySequence: body.sequence, startedAt: AT, call: "work" });
+  const turn = await beginTurn(member.paths, { bodySequence: body.sequence, startedAt: AT });
   return { ...member, body, turn };
 }
 

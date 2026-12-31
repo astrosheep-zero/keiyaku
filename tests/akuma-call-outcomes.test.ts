@@ -154,7 +154,7 @@ test("Tell keeps its exact answer alongside wake and observation failures", asyn
   let prior: number;
   try {
     const body = await leash.recordBody(paths, { leashTakenAt: AT });
-    const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: AT, call: "earlier" });
+    const turn = await beginTurn(paths, { bodySequence: body.sequence, startedAt: AT });
     prior = turn.sequence;
     await endTurn(paths, {
       turnSequence: prior,

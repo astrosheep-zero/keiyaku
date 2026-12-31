@@ -228,9 +228,8 @@ export function compactTimelineItem(row: CompactRow): TimelineItem {
       };
     case "said":
       return { ...item, kind: row.kind, text: previewLines(row.text, "", 3, row.truncated).join("\n") };
-    case "tell":
-    case "call": {
-      const kind = row.kind === "tell" && row.state === "pending" ? "pending" : "input";
+    case "tell": {
+      const kind = row.state === "pending" ? "pending" : "input";
       return { ...item, kind, text: previewLines(row.text, "", 1)[0]! };
     }
     case "thought":

@@ -4,12 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import {
-  appendActivity, beginTurn, createTimelineReader, HeartAbsentError, HeldAkumaLeash,
+  appendActivity, beginTurn, createTimelineReader, HeartAbsentError, HeldAkumaLeash, insertActivityFact, insertTellFact,
   initializeHeart, readTurn, recordTellDeliveries,
 } from "../src/akuma/heart/index.js";
-import { insertActivityFact } from "../src/akuma/heart/rows.js";
 import { createHeartReader, withHeartTransaction } from "../src/akuma/heart/storage.js";
-import { insertTellFact } from "../src/akuma/heart/tells.js";
 import { timelineDataVersion } from "../src/akuma/heart/timeline.js";
 import { Akumas, type AkumaStreamSnapshot } from "../src/index.js";
 import { runProcess } from "../src/runtime/proc/run.js";

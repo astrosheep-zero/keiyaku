@@ -8,7 +8,8 @@ import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
 export { readAkumaWork } from "./akuma-observe.js";
-import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent, upgradeHeartIfNeeded } from "./heart/index.js";
+import { CURRENT_TURN_TAIL_LIMIT, isHeartAbsent } from "./heart/index.js";
+import { reconcileHeartWal } from "./heart/storage.js";
 import {
   akumaIdFromDirectoryName,
   akumaIdSchema,
@@ -155,41 +156,33 @@ export async function knownAkuma(
 
 export type HeartReconcileSummary = Readonly<{ upgradedHearts?: number; errors?: readonly [string, ...string[]] }>;
 
-async function reconcileHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
+async function reconcileHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
   try {
-    return (await upgradeHeartIfNeeded(paths, signal)) === "upgraded";
+    await reconcileHeartWal(paths, signal);
   } catch (error) {
-    if (isHeartAbsent(error)) return false;
-    throw error;
+    if (!isHeartAbsent(error)) throw error;
   }
 }
 
-export function reconcileAkumaHeart(world: WorldRoot, id: AkumaId, signal?: AbortSignal): Promise<boolean> {
-  return reconcileHeart(pathsForAkumaId(world, id), signal);
+export async function reconcileAkumaHeart(world: WorldRoot, id: AkumaId, signal?: AbortSignal): Promise<false> {
+  await reconcileHeart(pathsForAkumaId(world, id), signal);
+  return false;
 }
 
 export async function reconcileAkumaHearts(world: WorldRoot, signal?: AbortSignal): Promise<HeartReconcileSummary> {
   const { rows } = await knownAkuma(world);
   const outcomes = await boundedMap(rows, async ({ id, paths }) => {
-    if (signal?.aborted) return false;
+    if (signal?.aborted) return undefined;
     try {
-      return await reconcileHeart(paths, signal);
+      await reconcileHeart(paths, signal);
+      return undefined;
     } catch (error) {
       return `${id}: ${error instanceof Error ? error.message : String(error)}`;
     }
   });
   signal?.throwIfAborted();
-  const errors: string[] = [];
-  let upgradedHearts = 0;
-  for (const outcome of outcomes) {
-    if (outcome === true) upgradedHearts += 1;
-    else if (typeof outcome === "string") errors.push(outcome);
-  }
-  const [first, ...rest] = errors;
-  return {
-    ...(upgradedHearts === 0 ? {} : { upgradedHearts }),
-    ...(first === undefined ? {} : { errors: [first, ...rest] }),
-  };
+  const [first, ...rest] = outcomes.filter((outcome) => outcome !== undefined);
+  return first === undefined ? {} : { errors: [first, ...rest] };
 }
 
 /** Read only the selected candidates before ordering and bounding. */

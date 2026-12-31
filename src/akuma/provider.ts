@@ -10,9 +10,9 @@ const AGENT_THOUGHT_TEXT_LIMIT = 4_000;
 const OBSERVED_TEXT_TRUNCATION_MARKER = "\n…[truncated]";
 export const AGENT_EVENT_QUEUE_LIMIT = 256;
 
-export { decodeAgentEvent } from "./heart/activity-schema.js";
-export type { AgentEvent, PermissionRequest, SearchScope, ToolCall, ToolResult } from "./heart/activity-schema.js";
-import type { AgentEvent, ToolCall, ToolResult, ToolInput } from "./heart/activity-schema.js";
+export { decodeAgentEvent } from "./heart/facts.js";
+export type { AgentEvent, PermissionRequest, SearchScope, ToolCall, ToolResult } from "./heart/facts.js";
+import type { AgentEvent, ToolCall, ToolResult, ToolInput } from "./heart/facts.js";
 
 function boundedToolCall(call: ToolCall): Readonly<{ value: ToolCall; truncated: boolean }> {
   switch (call.kind) {
@@ -266,10 +266,6 @@ export function modelEvent(model?: string): Extract<AgentEvent, { type: "model" 
 
 export function noteEvent(note: string): Extract<AgentEvent, { type: "note" }> {
   return { type: "note", text: note.replace(/\s+/g, " ").trim() };
-}
-
-export function unknownEvent(kind: string): Extract<AgentEvent, { type: "unknown" }> {
-  return { type: "unknown", kind };
 }
 
 type EventWaiter = Readonly<{ resolve(value: IteratorResult<AgentEvent>): void }>;

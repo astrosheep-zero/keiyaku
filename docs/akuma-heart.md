@@ -21,35 +21,15 @@ implementation boundaries do not create synchronous public APIs, a daemon,
 a queue, or a persistent cache. Existing Heart custody is opened without
 creating it; only a true absence becomes absence. Corruption and unsupported
 schema are hard failures, never partial reading, silent repair, or compatibility
-decoding. Schema versions 29 and 30 remain retained historical authority, but
-ordinary access refuses them before acquiring a Heart writer. Wait surfaces that
-permanent refusal without retrying it. Read-only SQLite bookkeeping can leave
-empty transaction companions or update its coordination cache; it never
-checkpoints or changes retained history. This build has no converter for those
-versions. Current-format observation stays read-only. Reading a directly
-supported predecessor reports that an upgrade is required without changing its
-retained history or checkpointing its transaction log. Only an explicit Heart
-write transaction can convert that predecessor. Explicit Heart reconciliation
-converts supported predecessors without admitting new facts. For current-format
-Hearts it acquires a writer only to checkpoint a non-empty transaction log while
-execution custody is free, leaving logical facts unchanged. Settling a Body may
-also checkpoint its current-format transaction log before releasing execution
-custody. Ordinary writes commit conversion only with an actual admitted fact change. Both paths
-preserve retained facts, their relationships, and allocation high-water marks.
-Refusal, failure, and an ordinary operation that changes no facts leave the
-predecessor and its retained history intact. Tell admission may observe the unchanged frozen Soul coordinate
-on a verified supported predecessor for its filesystem preflight. This narrow
-observation neither exposes predecessor history to public readers nor converts
-it; the actual admitted write still owns conversion.
-
-To recover history, first stop all writers through their owning build. Once
-quiescent, copy the entire Akuma custody directory, including the Heart's
-transaction companions if present, the leash, and the execution log. Keep the
-original untouched. Open only that copy in a separate World with a previously
-installed compatible build, preserving its recognized identity and directory
-layout. That build may upgrade the copy. If writers cannot be quiesced or no
-compatible build is available, leave the original intact; it cannot be read by
-this build.
+decoding. Only the current Heart format is interpreted. A recognized schema
+version other than the current version refuses access before a writer is
+opened, and every admitted transaction rechecks the format. Wait surfaces that
+permanent refusal without retrying it. There is no conversion or upgrade
+recovery. Read-only SQLite bookkeeping can leave empty transaction companions
+or update its coordination cache; it never checkpoints or changes retained
+history. Explicit reconciliation may checkpoint a non-empty transaction log
+while execution custody is free, leaving logical facts unchanged. Settling a
+Body may also checkpoint before releasing execution custody.
 
 Contended mutation admission waits without blocking unrelated observations or
 control handling, within a bounded acquisition interval. Cancellation may stop
@@ -115,8 +95,8 @@ work derives from the retained frontier, without a second timeline or store.
 
 The latest worker activity is the last retained provider narration or explicit
 progress report in durable timeline order, not the greatest timestamp. Input
-admission and delivery, historical Calls, surveillance, and life transitions
-are not worker activity. Heart preserves the input and lifecycle evidence
+admission and delivery, surveillance, and life transitions are not worker
+activity. Heart preserves the input and lifecycle evidence
 independently. For the driving Body's open Turn, only evidence from that Turn
 can qualify. Its opening, latest worker activity, and latest report are distinct
 facts. No retained evidence proves liveness, and uncertain activity is not
@@ -178,8 +158,8 @@ stop. It does not supply a missing Body end, provider closure, interrupt
 completion or Turn outcome. A normal exit needs no witness; repeating a
 witness cannot clear the original fault or authorize succession.
 
-Admitted Tells are the sole authority for input to new Turns. Historical Call
-facts remain readable history, not a source of executable input; their retained
+Admitted Tells are the sole input authority for new Turns and retained input
+history. Obsolete Call records are not read or projected; retained Turn
 outcomes and native fork points remain unchanged. Tell admission retains the
 input and its optional submitting initiator under the original Tell identity.
 This is opaque integration attribution, with no participant lookup or historical
@@ -215,9 +195,6 @@ existing delivery evidence. It changes no Turn, control, or other input. Pending
 read models, not durable stages; only the absence of terminal evidence makes a
 Tell pending. Terminal evidence follows the Tell's own retention, not the
 retention of the Turn that supplied it.
-Supported historical conversion preserves the original delivery, binding and
-receipt evidence, including receipts with no retained mapping, and derives
-terminal witnesses only for retained Tells.
 
 Admitted Tell and that absence are the ordinary queue; no second durable
 pending-input record is needed. A successful Turn can be followed by another
@@ -250,15 +227,12 @@ Body nor projection supplies a competing event interpretation. Validation of
 retained activity preserves historical acceptance and never manufactures
 execution, resume, fork, or recovery evidence.
 
-Heart owns durable fact decoding and conditional judgments. Addressed Tell and Kill
-may carry a proved need for supported conversion to their native
-admission without treating it as proof of birth. Addressing itself never
-converts the Heart or interprets unsupported facts. Provider owns native
-execution evidence; [akuma-provider.md](akuma-provider.md) defines its boundary.
-The public surface consumes Heart's pure projection without accessing database
-handles. Reset can classify predecessor custody without converting it. A supported
-predecessor remains subject to the same stop and leash proof as current custody;
-if observation requires an upgrade, reset stops before deletion. A failed
-inspection is not proof of an unsupported format. Unsupported historical
-custody is classified without interpreting its facts, as owned by
-[akuma.md](akuma.md) and [world.md](world.md).
+Heart owns durable fact decoding and conditional judgments. Addressing never
+interprets unsupported facts or substitutes their presence for proof of birth.
+Provider owns native execution evidence; [akuma-provider.md](akuma-provider.md)
+defines its boundary. The public surface consumes Heart's pure projection
+without accessing database handles. A schema mismatch does not remove recognized
+reset custody: reset must still prove exclusive leash custody, without
+interpreting unsupported Heart facts. A failed inspection is not proof of an
+unsupported format. The reset boundary is owned by [akuma.md](akuma.md) and
+[world.md](world.md).

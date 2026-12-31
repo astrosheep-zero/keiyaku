@@ -13,11 +13,9 @@ export const resumeCoordinateSchema = z.union([
 ]);
 export type ResumeCoordinate = z.infer<typeof resumeCoordinateSchema>;
 // The published form names which coordinate is usable instead of dispatching on field presence.
-export const publicSessionCoordinateSchema = z.union([
-  z.strictObject({ kind: z.literal("file"), sessionFile: coordinateText }).readonly(),
-  z.strictObject({ kind: z.literal("session"), sessionId: coordinateText }).readonly(),
-]);
-export type PublicSessionCoordinate = z.output<typeof publicSessionCoordinateSchema>;
+export type PublicSessionCoordinate =
+  | Readonly<{ kind: "file"; sessionFile: string }>
+  | Readonly<{ kind: "session"; sessionId: string }>;
 
 export function decodeResumeCoordinate(value: unknown): ResumeCoordinate | null {
   const result = resumeCoordinateSchema.safeParse(value);

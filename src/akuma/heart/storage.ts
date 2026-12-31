@@ -3,44 +3,188 @@ import { lstat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
 import type { AkumaPaths } from "../identity.js";
-import type {
-  BodyFact,
-  InterruptCompletion,
-  LeashProbe,
-  PauseFact,
-  SessionFact,
-  Soul,
-  StopFact,
-  TellFact,
-} from "./facts.js";
-import { BodyControlledError } from "./facts.js";
-import {
-  HEART_SCHEMA,
-  LEASH_SCHEMA,
-  UnsupportedHeartSchemaError,
-  assertLeashSchemaVersion,
-  checkHeartSchema,
-  upgradeHeartSchema,
-} from "./schema.js";
-import {
-  deleteStopControl,
-  completeInterruptBarrier as judgeInterruptBarrier,
-  insertBodyFact,
-  insertKillFact,
-  insertSealFact,
-  insertSessionFact,
-  killFactForBody,
-  latestBodyFact,
-  latestKillFact,
-  markBodyHung,
-  sealExists,
-  sealFact,
-  stopFact,
-} from "./rows.js";
-import { insertTellFact, tellFact, tellTerminalWriter, tellWasUndelivered } from "./tells.js";
-import { ACTIVITY_LIMIT, pruneActivityFacts } from "./timeline.js";
-import { insertSoulFact, soulFact } from "./soul.js";
-import { changeSurveillanceFact } from "./surveillance.js";
+import { heartCorruptionError, type LeashProbe, type SealFact } from "./facts.js";
+
+const HEART_SCHEMA_VERSION = 33n;
+const LEASH_SCHEMA_VERSION = 4;
+
+export class UnsupportedHeartSchemaError extends Error {
+  override name = "UnsupportedHeartSchemaError";
+}
+
+function checkHeartSchema(database: DatabaseSync, path: string): void {
+  const query = database.prepare("SELECT version FROM akuma_schema WHERE singleton = 1");
+  query.setReadBigInts(true);
+  const version = query.get()?.version;
+  if (typeof version !== "bigint") throw heartCorruptionError(`Akuma heart schema version is corrupt: ${path}`);
+  if (version !== HEART_SCHEMA_VERSION)
+    throw new UnsupportedHeartSchemaError(`Akuma heart schema version must be ${HEART_SCHEMA_VERSION}; found ${version}: ${path}`);
+}
+
+function assertLeashSchemaVersion(database: DatabaseSync): void {
+  if (database.prepare("SELECT version FROM leash_schema WHERE singleton = 1").get()?.version !== LEASH_SCHEMA_VERSION)
+    throw new Error(`Akuma leash schema version must be ${LEASH_SCHEMA_VERSION}`);
+}
+
+export const HEART_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS akuma_schema (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    version INTEGER NOT NULL CHECK (version = ${HEART_SCHEMA_VERSION})
+  ) STRICT;
+  INSERT OR IGNORE INTO akuma_schema(singleton, version) VALUES (1, ${HEART_SCHEMA_VERSION});
+  CREATE TABLE IF NOT EXISTS soul (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    soul_json TEXT NOT NULL CHECK (json_valid(soul_json))
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS bodies (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    leash_taken_at TEXT NOT NULL,
+    hung_diagnostic TEXT,
+    hung_at TEXT,
+    end TEXT CHECK (end IN ('exited', 'broke-off', 'put-down')),
+    ended_at TEXT,
+    CHECK ((hung_diagnostic IS NULL AND hung_at IS NULL)
+      OR (hung_diagnostic IS NOT NULL AND hung_at IS NOT NULL))
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS sessions (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    coordinate_json TEXT NOT NULL CHECK (json_valid(coordinate_json)),
+    cwd TEXT NOT NULL,
+    options_json TEXT NOT NULL CHECK (json_valid(options_json)),
+    admitted_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS turns (
+    sequence INTEGER PRIMARY KEY REFERENCES timeline(sequence) ON DELETE CASCADE,
+    body_sequence INTEGER NOT NULL REFERENCES bodies(sequence),
+    started_at TEXT NOT NULL,
+    initiator TEXT,
+    end_sequence INTEGER UNIQUE REFERENCES timeline(sequence) ON DELETE SET NULL,
+    outcome TEXT CHECK (outcome IN ('answered', 'failed', 'invalid-output', 'canceled')),
+    history_id TEXT UNIQUE,
+    session_json TEXT CHECK (session_json IS NULL OR json_valid(session_json)),
+    answer TEXT,
+    answer_json TEXT CHECK (answer_json IS NULL OR json_valid(answer_json)),
+    schema_json TEXT CHECK (schema_json IS NULL OR json_valid(schema_json)),
+    diagnostic TEXT,
+    completed_at TEXT,
+    CHECK (
+      (outcome = 'answered' AND session_json IS NOT NULL AND answer IS NOT NULL AND diagnostic IS NULL
+        AND ((schema_json IS NULL AND answer_json IS NULL) OR (schema_json IS NOT NULL AND answer_json IS NOT NULL)))
+      OR (outcome = 'failed' AND history_id IS NULL AND session_json IS NULL AND answer IS NULL
+        AND answer_json IS NULL AND diagnostic IS NOT NULL)
+      OR (outcome = 'invalid-output' AND answer IS NOT NULL AND answer_json IS NULL
+        AND diagnostic IS NOT NULL AND schema_json IS NOT NULL)
+      OR (outcome = 'canceled' AND history_id IS NULL AND session_json IS NULL AND answer IS NULL
+        AND answer_json IS NULL AND diagnostic IS NULL)
+      OR (outcome IS NULL AND end_sequence IS NULL AND history_id IS NULL AND session_json IS NULL
+        AND answer IS NULL AND answer_json IS NULL AND diagnostic IS NULL AND completed_at IS NULL)
+    )
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS timeline (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL DEFAULT 'turn-start'
+      CHECK (kind IN ('turn-start', 'activity', 'tell', 'turn-end', 'report', 'surveillance'))
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS surveillance (
+    sequence INTEGER PRIMARY KEY REFERENCES timeline(sequence) ON DELETE CASCADE,
+    owner TEXT NOT NULL CHECK (owner <> ''),
+    binding_frontier INTEGER CHECK (binding_frontier >= 0),
+    at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS surveillance_by_owner ON surveillance(owner, sequence);
+  CREATE TABLE IF NOT EXISTS reports (
+    sequence INTEGER PRIMARY KEY REFERENCES timeline(sequence) ON DELETE CASCADE,
+    body_sequence INTEGER NOT NULL REFERENCES bodies(sequence),
+    turn_sequence INTEGER NOT NULL REFERENCES turns(sequence) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS reports_by_turn ON reports(turn_sequence);
+  CREATE TABLE IF NOT EXISTS activity_retention (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    checked_sequence INTEGER NOT NULL
+  ) STRICT;
+  INSERT OR IGNORE INTO activity_retention(singleton, checked_sequence) VALUES (1, 0);
+  CREATE TABLE IF NOT EXISTS activity (
+    sequence INTEGER PRIMARY KEY REFERENCES timeline(sequence) ON DELETE CASCADE,
+    turn_sequence INTEGER NOT NULL REFERENCES turns(sequence) ON DELETE CASCADE,
+    event_json TEXT NOT NULL CHECK (json_valid(event_json)),
+    at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tells (
+    id TEXT PRIMARY KEY,
+    sequence INTEGER NOT NULL UNIQUE REFERENCES timeline(sequence) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    initiator TEXT,
+    schema_json TEXT CHECK (schema_json IS NULL OR json_valid(schema_json)),
+    recorded_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tell_bindings (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    tell_id TEXT NOT NULL REFERENCES tells(id) ON DELETE CASCADE,
+    turn_sequence INTEGER NOT NULL REFERENCES turns(sequence) ON DELETE CASCADE,
+    bound_at TEXT NOT NULL,
+    UNIQUE (tell_id, turn_sequence)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tell_deliveries (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    tell_id TEXT NOT NULL REFERENCES tells(id) ON DELETE CASCADE,
+    route TEXT NOT NULL CHECK (route IN ('launch', 'live')),
+    turn_sequence INTEGER NOT NULL REFERENCES turns(sequence) ON DELETE CASCADE,
+    fence TEXT NOT NULL,
+    receipt TEXT CHECK (receipt IN ('unavailable', 'required')),
+    delivered_at TEXT NOT NULL,
+    CHECK ((route = 'launch' AND receipt IS NULL) OR (route = 'live' AND receipt IS NOT NULL)),
+    UNIQUE (tell_id, turn_sequence, fence)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tell_terminal_receipts (
+    tell_id TEXT NOT NULL REFERENCES tells(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    undelivered INTEGER NOT NULL CHECK (undelivered = 0 OR (undelivered = 1 AND kind = 'undelivered')),
+    PRIMARY KEY (tell_id, kind)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tell_dispositions (
+    body_sequence INTEGER PRIMARY KEY REFERENCES bodies(sequence),
+    decided_at TEXT NOT NULL,
+    resolved_at TEXT
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tell_disposition_members (
+    body_sequence INTEGER NOT NULL REFERENCES tell_dispositions(body_sequence) ON DELETE CASCADE,
+    tell_id TEXT NOT NULL REFERENCES tells(id),
+    PRIMARY KEY (body_sequence, tell_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS activity_by_turn ON activity(turn_sequence);
+  CREATE INDEX IF NOT EXISTS tell_bindings_by_turn ON tell_bindings(turn_sequence);
+  CREATE INDEX IF NOT EXISTS tell_deliveries_by_turn ON tell_deliveries(turn_sequence);
+  CREATE INDEX IF NOT EXISTS tell_disposition_members_by_tell ON tell_disposition_members(tell_id);
+  CREATE TABLE IF NOT EXISTS control (
+    kind TEXT PRIMARY KEY CHECK (kind IN ('stop', 'pause')),
+    value_json TEXT NOT NULL CHECK (json_valid(value_json)),
+    at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS kills (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    body_sequence INTEGER NOT NULL UNIQUE REFERENCES bodies(sequence),
+    evidence TEXT NOT NULL CHECK (evidence = 'killed'),
+    at TEXT NOT NULL
+  ) STRICT;
+`;
+
+export const LEASH_SCHEMA = `
+  PRAGMA journal_mode=DELETE;
+  CREATE TABLE IF NOT EXISTS leash_schema (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    version INTEGER NOT NULL CHECK (version = ${LEASH_SCHEMA_VERSION})
+  ) STRICT;
+  INSERT OR IGNORE INTO leash_schema(singleton, version) VALUES (1, ${LEASH_SCHEMA_VERSION});
+  CREATE TABLE IF NOT EXISTS seal (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    evidence TEXT NOT NULL,
+    at TEXT NOT NULL
+  ) STRICT;
+`;
 
 const SQLITE_CANTOPEN = 14;
 const TRANSACTION_ACQUISITION_MS = 5_000;
@@ -64,11 +208,11 @@ function isBusy(error: unknown): boolean {
   return value?.code === "ERR_SQLITE_BUSY" || (typeof value?.errcode === "number" && (value.errcode & 0xff) === 5);
 }
 
-async function openExistingDatabase(path: string, timeout?: number, mode: "rw" | "ro" = "rw"): Promise<DatabaseSync> {
+async function openExistingDatabase(path: string, mode: "rw" | "ro" = "rw"): Promise<DatabaseSync> {
   const uri = pathToFileURL(path);
   uri.searchParams.set("mode", mode);
   try {
-    return timeout === undefined ? new DatabaseSync(uri.href) : new DatabaseSync(uri.href, { timeout });
+    return new DatabaseSync(uri.href, { timeout: 0 });
   } catch (error) {
     if ((error as { errcode?: unknown }).errcode === SQLITE_CANTOPEN) {
       try {
@@ -83,10 +227,15 @@ async function openExistingDatabase(path: string, timeout?: number, mode: "rw" |
   }
 }
 
+async function assertCurrentHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  using reader = await openExistingDatabase(paths.heart, "ro");
+  await acquire(() => checkHeartSchema(reader, paths.heart), signal);
+}
+
 export async function classifyHeartSchema(paths: AkumaPaths): Promise<"supported" | "unsupported" | "absent"> {
   try {
-    using database = await openExistingDatabase(paths.heart, 0, "ro");
-    await acquire(() => checkHeartSchema(database, paths.heart, true));
+    await assertCurrentHeart(paths);
     return "supported";
   } catch (error) {
     if (isHeartAbsent(error)) return "absent";
@@ -116,51 +265,41 @@ async function acquire<T>(operation: () => T, signal?: AbortSignal): Promise<T> 
   }
 }
 
-async function beginTransaction(
+async function transact<T>(
   database: DatabaseSync,
   path: string,
-  mode: "read" | "write" | "frozen-soul",
+  mode: "read" | "write",
+  body: (database: DatabaseSync) => T,
   signal?: AbortSignal,
-): Promise<ReturnType<typeof checkHeartSchema>> {
-  return await acquire(() => {
+): Promise<T> {
+  await acquire(() => {
     try {
       database.exec(mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED");
       // DEFERRED acquires its snapshot on the first read, not on BEGIN.
-      return checkHeartSchema(database, path, mode !== "read");
+      checkHeartSchema(database, path);
     } catch (error) {
       rollbackTransaction(database);
       throw error;
     }
   }, signal);
+  try {
+    const result = body(database);
+    database.exec("COMMIT");
+    return result;
+  } catch (error) {
+    rollbackTransaction(database);
+    throw error;
+  }
 }
 
-async function observeHeart<T>(
+export async function withReadOnlyHeart<T>(
   paths: AkumaPaths,
-  mode: "read" | "frozen-soul",
   body: (database: DatabaseSync) => T,
   signal?: AbortSignal,
 ): Promise<T> {
   signal?.throwIfAborted();
-  const database = await openExistingDatabase(paths.heart, 0, "ro");
-  try {
-    await beginTransaction(database, paths.heart, mode, signal);
-    return finishTransaction(database, body);
-  } finally {
-    database.close();
-  }
-}
-
-export function withReadOnlyHeart<T>(
-  paths: AkumaPaths,
-  body: (database: DatabaseSync) => T,
-  signal?: AbortSignal,
-): Promise<T> {
-  return observeHeart(paths, "read", body, signal);
-}
-
-/** The frozen Soul layout is unchanged across the supported write-side predecessors. */
-export function readSoulForTell(paths: AkumaPaths, signal?: AbortSignal): Promise<Soul | null> {
-  return observeHeart(paths, "frozen-soul", soulFact, signal);
+  using database = await openExistingDatabase(paths.heart, "ro");
+  return await transact(database, paths.heart, "read", body, signal);
 }
 
 export type HeartRead = <T>(body: (database: DatabaseSync) => T, signal?: AbortSignal) => Promise<T>;
@@ -207,12 +346,11 @@ export function createHeartReader(paths: AkumaPaths): HeartReader {
         });
         if (identity?.dev !== current.dev || identity?.ino !== current.ino) release();
         if (database === undefined) {
-          database = await openExistingDatabase(paths.heart, 0, "ro");
+          database = await openExistingDatabase(paths.heart, "ro");
           identity = current;
           opened += 1;
         }
-        await beginTransaction(database, paths.heart, "read", signal);
-        return finishTransaction(database, body);
+        return await transact(database, paths.heart, "read", body, signal);
       } catch (error) {
         release();
         throw error;
@@ -229,81 +367,10 @@ export async function withHeartTransaction<T>(
   body: (database: DatabaseSync) => T,
   signal?: AbortSignal,
 ): Promise<T> {
+  await assertCurrentHeart(paths, signal);
   signal?.throwIfAborted();
-  using reader = await openExistingDatabase(paths.heart, 0, "ro");
-  // Pin the predecessor's WAL through a possible rollback; current writers close normally.
-  if ((await acquire(() => checkHeartSchema(reader, paths.heart, true), signal)) === undefined) reader.close();
-  signal?.throwIfAborted();
-  using database = await openExistingDatabase(paths.heart, 0);
-  const upgrade = await beginTransaction(database, paths.heart, "write", signal);
-  return finishTransaction(database, body, upgrade);
-}
-
-async function heartWalSize(paths: AkumaPaths): Promise<number> {
-  return await lstat(`${paths.heart}-wal`).then(
-    (stat) => stat.size,
-    () => 0,
-  );
-}
-
-function checkpoint(database: DatabaseSync): void {
-  database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
-}
-
-/** Housekeeping must never disturb a settled Body outcome. */
-export async function checkpointHeartBestEffort(paths: AkumaPaths): Promise<void> {
-  try {
-    if ((await heartWalSize(paths)) === 0) return;
-    {
-      using reader = await openExistingDatabase(paths.heart, 0, "ro");
-      if (checkHeartSchema(reader, paths.heart, true) !== undefined) return;
-    }
-    using database = await openExistingDatabase(paths.heart, 0, "rw");
-    checkpoint(database);
-  } catch {
-    // A busy, absent, or otherwise unavailable Heart does not alter settlement.
-  }
-}
-
-/** Reconcile without admitting an execution or surveillance fact. */
-export async function upgradeHeartIfNeeded(paths: AkumaPaths, signal?: AbortSignal): Promise<"upgraded" | "current"> {
-  signal?.throwIfAborted();
-  let observed: ReturnType<typeof checkHeartSchema>;
-  {
-    using reader = await openExistingDatabase(paths.heart, 0, "ro");
-    observed = await acquire(() => checkHeartSchema(reader, paths.heart, true), signal);
-  }
-  if (observed === undefined) {
-    if ((await heartWalSize(paths)) === 0) return "current";
-    const claim = await HeldAkumaLeash.try(paths, "observe");
-    if (claim === null) return "current";
-    try {
-      using database = await openExistingDatabase(paths.heart, 0, "rw");
-      checkpoint(database);
-      return "current";
-    } finally {
-      claim.release();
-    }
-  }
-
-  signal?.throwIfAborted();
-  using database = await openExistingDatabase(paths.heart, 0, "rw");
-  const upgrade = await beginTransaction(database, paths.heart, "write", signal);
-  const result = finishTransaction(database, () => {
-    // Another writer may have converted it while this operation waited.
-    if (upgrade === undefined) return "current";
-    database.exec("PRAGMA cache_spill=OFF");
-    upgradeHeartSchema(database, upgrade);
-    return "upgraded";
-  });
-  if (result === "upgraded") {
-    try {
-      checkpoint(database);
-    } catch {
-      // Conversion is already committed.
-    }
-  }
-  return result;
+  using database = await openExistingDatabase(paths.heart);
+  return await transact(database, paths.heart, "write", body, signal);
 }
 
 function rollbackTransaction(database: DatabaseSync): void {
@@ -314,219 +381,85 @@ function rollbackTransaction(database: DatabaseSync): void {
   }
 }
 
-function finishTransaction<T>(
-  database: DatabaseSync,
-  body: (database: DatabaseSync) => T,
-  upgrade?: ReturnType<typeof checkHeartSchema>,
-): T {
+async function hasHeartWal(paths: AkumaPaths): Promise<boolean> {
   try {
-    let changes: ReturnType<DatabaseSync["prepare"]> | undefined;
-    if (upgrade !== undefined) {
-      database.exec("PRAGMA cache_spill=OFF");
-      upgradeHeartSchema(database, upgrade);
-      changes = database.prepare("SELECT total_changes() AS count");
-      changes.setReadBigInts(true);
-    }
-    const before = changes?.get()?.count;
-    const result = body(database);
-    // The writer's own fact changes, not its result shape, justify publishing the conversion.
-    database.exec(changes !== undefined && changes.get()?.count === before ? "ROLLBACK" : "COMMIT");
-    return result;
+    return (await lstat(`${paths.heart}-wal`)).size > 0;
   } catch (error) {
-    rollbackTransaction(database);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
 }
 
-/** Insert one already-admitted pending Tell into an already-open Heart transaction. */
-export function recordPendingTell(
-  heart: DatabaseSync,
-  tell: Omit<TellFact, "sequence" | "state" | "deliveries" | "binding">,
-): Readonly<{ kind: "recorded"; tell: TellFact }> {
-  const sequence = insertTellFact(heart, tell);
-  changeSurveillanceFact(heart, tell.initiator, false, tell.recordedAt);
-  pruneActivityFacts(heart, ACTIVITY_LIMIT);
-  return { kind: "recorded", tell: { sequence, ...tell, state: "pending", deliveries: [] } };
+async function checkpoint(paths: AkumaPaths): Promise<void> {
+  using database = await openExistingDatabase(paths.heart);
+  checkHeartSchema(database, paths.heart);
+  database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+}
+
+/** Housekeeping must never disturb a settled Body outcome. */
+export async function checkpointHeartBestEffort(paths: AkumaPaths): Promise<void> {
+  try {
+    if (!(await hasHeartWal(paths))) return;
+    await assertCurrentHeart(paths);
+    await checkpoint(paths);
+  } catch {
+    // A busy, absent, or otherwise unavailable Heart does not alter settlement.
+  }
+}
+
+export async function reconcileHeartWal(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
+  await assertCurrentHeart(paths, signal);
+  if (!(await hasHeartWal(paths))) return;
+  signal?.throwIfAborted();
+  using seat = await tryLeash(paths, "observe");
+  if (seat !== null) await checkpoint(paths);
 }
 
 export async function initializeHeart(paths: AkumaPaths): Promise<void> {
-  const heart = new DatabaseSync(paths.heart);
   try {
+    await assertCurrentHeart(paths);
+  } catch (error) {
+    if (!isHeartAbsent(error)) throw error;
+    using heart = new DatabaseSync(paths.heart);
     heart.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
     heart.exec(HEART_SCHEMA);
     checkHeartSchema(heart, paths.heart);
-  } finally {
-    heart.close();
   }
-  const leash = new DatabaseSync(paths.leash);
-  try {
-    leash.exec(LEASH_SCHEMA);
-    assertLeashSchemaVersion(leash);
-  } finally {
-    leash.close();
-  }
+  using leash = new DatabaseSync(paths.leash);
+  leash.exec(LEASH_SCHEMA);
+  assertLeashSchemaVersion(leash);
 }
 
-export class HeldAkumaLeash {
-  private closed = false;
-  private bodySequence: number | undefined;
-
-  private constructor(private readonly database: DatabaseSync) {}
-
-  static async try(paths: AkumaPaths, mode: "observe"): Promise<Pick<HeldAkumaLeash, "release"> | null>;
-  static async try(paths: AkumaPaths): Promise<HeldAkumaLeash | null>;
-  static async try(paths: AkumaPaths, mode?: "observe"): Promise<HeldAkumaLeash | null> {
-    const database = await openExistingDatabase(paths.leash, 0, mode === "observe" ? "ro" : "rw");
-    try {
-      // The rollback-journal leash permits concurrent observers, never a Body alongside them.
-      database.exec(mode === "observe" ? "BEGIN DEFERRED" : "BEGIN EXCLUSIVE");
-      assertLeashSchemaVersion(database);
-      return new HeldAkumaLeash(database);
-    } catch (error) {
-      database.close();
-      if (isBusy(error)) return null;
-      throw error;
-    }
-  }
-
-  async birth(
-    paths: AkumaPaths,
-    soul: Soul,
-    session?: Omit<SessionFact, "sequence">,
-    owner?: string,
-  ): Promise<"born" | "already-born" | "sealed"> {
-    if (sealExists(this.database)) return "sealed";
-    return await withHeartTransaction(paths, (heart) => {
-      if (soulFact(heart) !== null) return "already-born";
-      insertSoulFact(heart, soul);
-      if (session !== undefined) insertSessionFact(heart, session);
-      changeSurveillanceFact(heart, owner, false, soul.createdAt);
-      return "born";
-    });
-  }
-
-  async sealIfUnborn(paths: AkumaPaths, input: Readonly<{ evidence: string; at: string }>): Promise<"born" | "sealed"> {
-    if (sealExists(this.database)) return "sealed";
-    if ((await withReadOnlyHeart(paths, (heart) => soulFact(heart))) !== null) return "born";
-    insertSealFact(this.database, input);
-    this.database.exec("COMMIT");
-    this.closed = true;
-    this.database.close();
-    return "sealed";
-  }
-
-  readSeal(): ReturnType<typeof sealFact> {
-    return sealFact(this.database);
-  }
-
-  async completeInterruptBarrier(
-    paths: AkumaPaths,
-    expected?: PauseFact,
-    signal?: AbortSignal,
-  ): Promise<InterruptCompletion> {
-    if (this.closed) throw new Error("Akuma interrupt completion requires a held leash");
-    return await withHeartTransaction(paths, (heart) => judgeInterruptBarrier(heart, expected), signal);
-  }
-
-  /** An idle wake holder may settle only the exact still-unsubmitted input. */
-  async settleUndeliveredTell(paths: AkumaPaths, tellId: string, signal: AbortSignal): Promise<boolean> {
-    if (this.closed || this.bodySequence !== undefined) throw new Error("Tell settlement requires an idle held leash");
-    return await withHeartTransaction(
-      paths,
-      (heart) => {
-        const body = latestBodyFact(heart);
-        if (body !== null && (body.end === undefined || body.hung !== undefined)) return false;
-        const tell = tellFact(heart, tellId);
-        if (tell === null || tell.deliveries.length !== 0) return false;
-        if (tell.state === "told") return tellWasUndelivered(heart, tellId);
-        return tellTerminalWriter(heart, "undelivered", new Date().toISOString(), true)(tellId);
-      },
-      signal,
-    );
-  }
-
-  async recordBody(paths: AkumaPaths, input: Readonly<{ leashTakenAt: string }>): Promise<BodyFact> {
-    if (this.closed || this.bodySequence !== undefined) throw new Error("Akuma leash cannot start another Body");
-    const sequence = await withHeartTransaction(paths, (heart) => {
-      const completion = judgeInterruptBarrier(heart);
-      if (completion.kind === "unavailable") throw new BodyControlledError();
-      const stop = stopFact(heart);
-      if (stop !== null) {
-        const predecessor = latestBodyFact(heart);
-        if (predecessor?.sequence === stop.bodySequence && predecessor.end === "put-down") {
-          insertKillFact(heart, stop.bodySequence, stop.requestedAt);
-        }
-        deleteStopControl(heart);
-      }
-      return insertBodyFact(heart, input);
-    });
-    this.bodySequence = sequence;
-    return { sequence, leashTakenAt: input.leashTakenAt };
-  }
-
-  async recordBodyHung(paths: AkumaPaths, input: Readonly<{ sequence: number; diagnostic: string; at: string }>) {
-    if (this.closed || this.bodySequence !== input.sequence) {
-      throw new Error(`Akuma Body ${input.sequence} is not owned by this leash`);
-    }
-    return await withHeartTransaction(paths, (heart) => markBodyHung(heart, input));
-  }
-
-  async settleStop(
-    paths: AkumaPaths,
-    expectedBodySequence: number,
-    signal?: AbortSignal,
-  ): Promise<Readonly<{ target: StopFact; result: "recorded" | "already-killed" }> | null> {
-    return await withHeartTransaction(
-      paths,
-      (heart) => {
-        const target = stopFact(heart);
-        if (target === null) {
-          const existing = killFactForBody(heart, expectedBodySequence);
-          return existing === null
-            ? null
-            : { target: { bodySequence: expectedBodySequence, requestedAt: existing.at }, result: "already-killed" };
-        }
-        if (target.bodySequence !== expectedBodySequence) {
-          throw new Error("Akuma stop target changed while kill was in progress");
-        }
-        const latest = latestBodyFact(heart);
-        if (latest?.sequence !== target.bodySequence) throw new Error("Akuma stop target is not the latest Body");
-        if (latest.hung || latest.end === "exited") return null;
-        const result =
-          latestKillFact(heart)?.bodySequence === target.bodySequence
-            ? ("already-killed" as const)
-            : (insertKillFact(heart, target.bodySequence, target.requestedAt), "recorded" as const);
-        deleteStopControl(heart);
-        return { target, result };
-      },
-      signal,
-    );
-  }
-
-  release(): void {
-    if (this.closed) return;
-    this.closed = true;
-    try {
-      this.database.exec("ROLLBACK");
-    } finally {
-      this.database.close();
-    }
+export async function tryLeash(paths: AkumaPaths, mode?: "observe"): Promise<DatabaseSync | null> {
+  const database = await openExistingDatabase(paths.leash, mode === "observe" ? "ro" : "rw");
+  try {
+    // The rollback-journal leash permits concurrent observers, never a Body alongside them.
+    database.exec(mode === "observe" ? "BEGIN DEFERRED" : "BEGIN EXCLUSIVE");
+    assertLeashSchemaVersion(database);
+    return database;
+  } catch (error) {
+    database.close();
+    if (isBusy(error)) return null;
+    throw error;
   }
 }
 
 export async function probeLeash(paths: AkumaPaths): Promise<LeashProbe> {
-  const claim = await HeldAkumaLeash.try(paths, "observe");
-  if (claim === null) return "held";
-  claim.release();
-  return "free";
+  using seat = await tryLeash(paths, "observe");
+  return seat === null ? "held" : "free";
 }
 
-export async function readSealFromLeash(paths: AkumaPaths): Promise<ReturnType<typeof sealFact>> {
-  const leash = await openExistingDatabase(paths.leash);
-  try {
-    assertLeashSchemaVersion(leash);
-    return sealFact(leash);
-  } finally {
-    leash.close();
-  }
+export function sealFact(database: DatabaseSync): SealFact | null {
+  const row = database.prepare("SELECT evidence, at FROM seal WHERE singleton = 1").get() as SealFact | undefined;
+  return row === undefined ? null : { evidence: row.evidence, at: row.at };
+}
+
+export function insertSealFact(database: DatabaseSync, input: SealFact): void {
+  database.prepare("INSERT OR IGNORE INTO seal(singleton, evidence, at) VALUES (1, ?, ?)").run(input.evidence, input.at);
+}
+
+export async function readSealFromLeash(paths: AkumaPaths): Promise<SealFact | null> {
+  using leash = await openExistingDatabase(paths.leash, "ro");
+  assertLeashSchemaVersion(leash);
+  return sealFact(leash);
 }
