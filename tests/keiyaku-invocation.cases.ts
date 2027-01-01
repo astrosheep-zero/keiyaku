@@ -1,4 +1,5 @@
-import { isKeiyakuError } from "../src/errors.js";
+import { formatZodError, isKeiyakuError } from "../src/errors.js";
+import { z } from "zod";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -53,9 +54,7 @@ test("facet delegates reads and mutations using selected Repo but invocation Wor
   const appointment = relative(second.path, bound.worktreePath);
   assert.ok(appointment && !isAbsolute(appointment) && !appointment.startsWith(`..${sep}`));
 
-  const local = Keiyaku.for({ cwd: first.path, environment: {}, home });
-  await assert.rejects(facet.ls({ selector: "debt/" }), /repo has no consumer/u);
-  const selectedDebts = await local.ls({ selector: "debt/" });
+  const selectedDebts = await facet.ls({ selector: "debt/" });
   assert.ok(selectedDebts.kind === "debt-catalogue" && "rows" in selectedDebts);
   assert.deepEqual(selectedDebts.rows.map(({ id }) => id), [debtA]);
   const selectedWorkers = await facet.ls({ selector: "aku/worker/*", lifecycle: "all" });
@@ -69,9 +68,9 @@ test("facet delegates reads and mutations using selected Repo but invocation Wor
   assert.equal(contractWait.contract, native?.id);
   assert.equal(contractWait.phase, native?.summary?.phase);
   assert.equal(contractWait.state, "waiting");
-  await assert.rejects(facet.wait({ selectors: [worker.id], duration: "0ms" }), /repo has no consumer/u);
+  const unusedRepo = Keiyaku.for({ cwd: first.path, repo: join(home, "absent"), environment: {}, home });
   assert.deepEqual(
-    (await local.wait({ selectors: [worker.id], duration: "0ms" })).members,
+    (await unusedRepo.wait({ selectors: [worker.id], duration: "0ms" })).members,
     (await Akumas.of(worldA).wait({ akuma: [worker.id], timeoutMs: 0 })).results,
   );
 });
@@ -88,33 +87,32 @@ test("generic empty inputs and execution controls match typed calls", async (t) 
   await assert.rejects(facet.run("review", undefined as never), (error: unknown) => isKeiyakuError(error, "usage"));
 });
 
-test("explicit repo applicability is admitted before coordinate discovery", async () => {
-  const facet = Keiyaku.for({ cwd: "/nonexistent-keiyaku-cwd", repo: "/nonexistent-keiyaku-repo", environment: {} });
-  const id = "aku/worker/1234abcd";
-  const worldOnly = [
-    ["debt.add", { title: "x" }], ["debt.addDocument", { markdown: "x" }],
-    ["debt.update", { debt: "debt/example-1234abcd", note: "x" }], ["debt.doctor", {}],
-    ["report", { text: "x" }], ["surveil", { selector: id }], ["tell", { selector: id, prompt: "x" }],
-    ["settings", {}], ["nuke", {}],
-    ["show", { selector: "debt/example-1234abcd" }], ["ls", { selector: "debt/" }], ["ls", { selector: "aku/" }],
-    ["history", { selector: id }], ["wait", { selectors: [id] }], ["kill", { selector: id }], ["spawn", { akumaName: "worker" }],
-  ] as const;
-  for (const [name, input] of worldOnly) {
-    await assert.rejects(facet.run(name, input), /repo has no consumer/u, name);
+test("coordinate shape and contradictory intent are still checked before discovery", async () => {
+  const cwd = "/nonexistent-keiyaku-cwd";
+  for (const repo of [" ", 42, "broken\0path"]) {
+    assert.throws(() => Keiyaku.for({ cwd, repo: repo as string, environment: {} }), /repo must be a nonblank path string/u);
   }
-  const explicitRepo = [
-    ["show", { selector: "kei/example" }], ["ls", { selector: "kei/" }], ["ls", { selector: "aku/*/*" }],
-    ["history", { selector: "kei/example" }], ["wait", { selectors: [id, "kei/example"] }],
-    ["spawn", { akumaName: "worker", contract: "kei/example" }],
-    ["status", { selector: id }], ["kanshi", {}], ["whoami", {}], ["fork", { selector: id, at: "turn/1" }],
-  ] as const;
-  for (const [name, input] of explicitRepo) {
-    await assert.rejects(facet.run(name, input), /invocation cwd is not an existing directory/u, name);
-  }
+  const facet = Keiyaku.for({ cwd, repo: "/nonexistent-keiyaku-repo", environment: {} });
   await assert.rejects(
     facet.run("kill", { selector: "kei/example" }),
     (error: unknown) => isKeiyakuError(error, "usage") && !error.message.includes("invocation cwd"),
   );
+});
+
+test("unknown top-level fields list the keys admitted by the verb", async () => {
+  const facet = Keiyaku.for({ cwd: "/nonexistent-keiyaku-cwd", environment: {} });
+  await assert.rejects(
+    facet.run("history", { selector: "@worker", last: 3 } as never),
+    /Unrecognized key: "last" \(valid keys: selector, item, before, since, limit, full\)/u,
+  );
+
+  const schema = z.union([
+    z.strictObject({ selector: z.string(), item: z.string().optional() }).readonly(),
+    z.strictObject({ selector: z.string(), limit: z.number().optional() }).transform((value) => value),
+  ]).optional();
+  const parsed = schema.safeParse({ selector: "@worker", last: 3 });
+  assert.ok(!parsed.success);
+  assert.equal(formatZodError(parsed.error, schema), 'Unrecognized key: "last" (valid keys: selector, item, limit)');
 });
 
 test("Contract operations read project Settings from the selected Repo rather than the invocation World", async (t) => {

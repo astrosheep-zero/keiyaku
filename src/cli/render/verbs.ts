@@ -134,16 +134,19 @@ function renderWait(input: VerbInput<"wait">, result: VerbOutput<"wait">, contex
   );
   const rows = result.members.map((member) => {
     if ("contract" in member) return contractWaitMemberText(member);
-    const row = akumaWaitMemberText(member, member.alias ?? selectedAlias, now, context.columns, aliasWidth);
-    if (
-      member.report === undefined ||
-      (member.state === "running" &&
-        member.events !== undefined &&
-        !("reason" in member.events) &&
-        member.events.some((entry) => entry.kind === "report" && entry.address === member.report?.report))
-    )
-      return row;
-    return [row, `  ${member.report.report}`, ...exactIndentedLines(member.report.text, "    ")].join("\n");
+    const render = (item: typeof member) =>
+      akumaWaitMemberText(item, member.alias ?? selectedAlias, now, context.columns, aliasWidth);
+    const { report } = member;
+    if (report === undefined) return render(member);
+    if (member.state === "running" && member.events !== undefined && !("reason" in member.events)) {
+      const index = member.events.findIndex((entry) => entry.kind === "report" && entry.address === report.report);
+      const entry = member.events[index];
+      if (entry?.kind === "report") {
+        const text = exactIndentedLines(report.text, "").join("\n");
+        return render({ ...member, events: member.events.with(index, { ...entry, text }) });
+      }
+    }
+    return [render(member), `  ${report.report}`, ...exactIndentedLines(report.text, "    ")].join("\n");
   });
   const states = new Map<string, number>();
   for (const { state } of result.members) states.set(state, (states.get(state) ?? 0) + 1);

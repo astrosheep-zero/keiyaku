@@ -7,6 +7,8 @@ import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
 import { temporaryDirectory } from "./support/process.js";
+import { bornLineageAkuma } from "./support/akuma-fixtures.js";
+import { runCli } from "./support/cli-fixtures.js";
 
 test("invocation reconciliation requires authority without creating a missing World", async (t) => {
   const directory = temporaryDirectory(t, "keiyaku-reconcile-");
@@ -25,16 +27,20 @@ test("invocation reconciliation requires authority without creating a missing Wo
   );
 });
 
-test("Akuma reconcile refuses globs, hook retry, and a Repo override before discovery", async () => {
-  const { path } = repositoryWithMain();
-  const cwd = join(path, "nonexistent");
-  const invocation = Keiyaku.for({ cwd, environment: {} });
+test("Akuma reconcile ignores an unused Repo, but still refuses globs and hook retry", async (t) => {
+  const cwd = await World.at(temporaryDirectory(t, "keiyaku-reconcile-heart-"));
+  const { id } = await bornLineageAkuma({ root: cwd, akumaName: "worker", draw: "1234abcd", createdAt: "2026-10-30T00:00:00.000Z" });
+  const repo = join(cwd, "no-such-repo");
+  const invocation = Keiyaku.for({ cwd, repo, environment: {} });
+  assert.deepEqual(await invocation.reconcile({ selector: id }), { kind: "akuma", akumaId: id });
+  const cli = await runCli(["reconcile", "--repo", repo, id, "--json"], { cwd });
+  assert.equal(cli.exit, 0, cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout), { kind: "akuma", akumaId: id });
+
   await assert.rejects(invocation.reconcile({ selector: "aku/*/*" }), /expected a Contract ID, Akuma ID or alias/u);
-  await assert.rejects(invocation.run("reconcile", { selector: "@legacy", retryHooks: true }), /only valid for Contract/u);
-  await assert.rejects(
-    Keiyaku.for({ cwd, repo: path, environment: {} }).reconcile({ selector: "aku/claude/1234abcd" }),
-    /repo has no consumer for reconcile/u,
-  );
+  const invalid = await runCli(["reconcile", "@legacy", "--repo", repo, "--retry-hooks"], { cwd: join(cwd, "missing") });
+  assert.notEqual(invalid.exit, 0);
+  assert.match(invalid.stderr, /only valid for Contract/u);
 });
 
 test("create hooks stop at the first failure and receipts only report completed commands in this invocation", async () => {

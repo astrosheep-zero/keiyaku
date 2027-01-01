@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type KeiyakuErrorCategory = "invalid-input" | "authority-corruption" | "aborted" | "internal";
 
 export type KeiyakuErrorCode =
@@ -109,13 +111,26 @@ function selectIssues(issues: readonly ZodIssueLike[]): readonly ZodIssueLike[] 
   return selected;
 }
 
-function formatZodIssue(issue: ZodIssueLike): string {
+function inputKeys(schema: z.core.$ZodType): string[] {
+  if (schema instanceof z.ZodObject) return Object.keys(schema.shape);
+  if (schema instanceof z.ZodUnion) return schema.options.flatMap(inputKeys);
+  if (schema instanceof z.ZodReadonly || schema instanceof z.ZodOptional || schema instanceof z.ZodExactOptional)
+    return inputKeys(schema.unwrap());
+  if (schema instanceof z.ZodPipe) return inputKeys(schema.in instanceof z.ZodTransform ? schema.out : schema.in);
+  return [];
+}
+
+function formatZodIssue(issue: ZodIssueLike, keyHint: string): string {
   const path = issuePath(issue);
   if (issue.code === "invalid_union" && issue.errors !== undefined && issue.errors.length > 0) {
     const branches = [
       ...new Set(
         issue.errors
-          .map((branch) => selectIssues(branch).map(formatZodIssue).join("; "))
+          .map((branch) =>
+            selectIssues(branch)
+              .map((child) => formatZodIssue(child, issue.path.length === 0 ? keyHint : ""))
+              .join("; "),
+          )
           .filter((text) => text.length > 0),
       ),
     ];
@@ -124,10 +139,14 @@ function formatZodIssue(issue: ZodIssueLike): string {
       return path.length === 0 ? joined : `${path}: ${joined}`;
     }
   }
-  return path.length === 0 ? issue.message : `${path}: ${issue.message}`;
+  const message =
+    issue.path.length === 0 && issue.code === "unrecognized_keys" ? issue.message + keyHint : issue.message;
+  return path.length === 0 ? message : `${path}: ${message}`;
 }
 
-export function formatZodError(error: Readonly<{ issues: readonly ZodIssueLike[] }>): string {
+export function formatZodError(error: Readonly<{ issues: readonly ZodIssueLike[] }>, schema?: z.core.$ZodType): string {
   if (error.issues.length === 0) return "invalid input";
-  return [...new Set(selectIssues(error.issues).map(formatZodIssue))].join("; ");
+  const keys = schema === undefined ? [] : [...new Set(inputKeys(schema))];
+  const keyHint = schema === undefined ? "" : ` (valid keys: ${keys.join(", ") || "none"})`;
+  return [...new Set(selectIssues(error.issues).map((issue) => formatZodIssue(issue, keyHint)))].join("; ");
 }

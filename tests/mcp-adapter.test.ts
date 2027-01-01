@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, McpError, ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { createKeiyakuMcpServer } from "../src/mcp/adapter.js";
@@ -77,14 +77,14 @@ test("MCP publishes the facet without observing a World and preserves shared res
   assert.equal(added.isError, false);
   assert.equal(modelOutputSchemas["debt.add"].parse(added.structuredContent).kind, "accepted");
   const selection = { selector: "debt/" };
-  const listed = await client.callTool({ name: "ls", arguments: selection });
+  const listed = await client.callTool({ name: "ls", arguments: { ...selection, repo: join(cwd, "missing-repo") } });
   assert.equal(listed.structuredContent, undefined);
   assert.equal(tools.find(({ name }) => name === "ls")?.outputSchema, undefined);
   const value = await Keiyaku.for({ cwd, environment, home: cwd }).ls(selection);
   const text = renderVerb("ls", selection, { kind: "returned", value }, { columns: DEFAULT_CLI_COLUMNS, color: false });
   assert.deepEqual(listed.content, [{ type: "text", text }]);
 
-  const refused = await client.callTool({ name: "spawn", arguments: { akumaName: "missing" } });
+  const refused = await client.callTool({ name: "spawn", arguments: { akumaName: "missing", repo: join(cwd, "missing-repo") } });
   assert.equal(refused.isError, true);
   assert.equal(refused._meta?.["keiyaku/disposition"], "refused");
   assert.equal(refused.structuredContent, undefined);
@@ -104,10 +104,15 @@ test("MCP uses authored flat fields while native admission decides coordinate ap
   assert.equal(bind({ cwd: missing, repo: cwd, terms: "terms" }).valid, true);
   assert.equal(bind({ terms: 7 }).valid, false);
   assert.throws(() => modelInputSchema(z.strictObject({ repo: z.string() })), /coordinate collides.*repo/u);
+  const wait = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(tools.find(({ name }) => name === "wait")?.inputSchema)));
+  assert.equal(wait({ selectors: ["@worker"], cwd: missing, repo: cwd }).valid, true);
+  assert.equal(wait({ selectors: ["@worker"], repo: 7 }).valid, false);
 
   for (const [name, args, expected] of [
     ["bind", { terms: "terms", forkOf: "kei/source" }, /exactly one of terms or forkOf/u],
-    ["ls", { selector: "debt/", repo: cwd }, /repo has no consumer/u],
+    ["wait", { selectors: ["@worker"], repo: " " }, /repo: must be a nonblank path string/u],
+    ["wait", { selectors: ["@worker"], repo: 7 }, /repo: .*expected string/u],
+    ["reconcile", { selector: "@worker", repo: cwd, retryHooks: true }, /only valid for Contract/u],
     ["tell", { selector: "@worker", prompt: "work", wait: true }, /wait.*string|expected string/u],
   ] as const) {
     const result = await client.callTool({ name, arguments: { ...args, cwd: missing } });
@@ -141,7 +146,7 @@ test("MCP carries a mixed-availability incomplete Wait and one terminal owner re
   }
   const mixed = await client.callTool({
     name: "wait",
-    arguments: { selectors: [running.allocated.id, peer.id], completion: "all", duration: "0ms" },
+    arguments: { selectors: [running.allocated.id, peer.id], completion: "all", duration: "0ms", repo: join(cwd, "missing-repo") },
   });
   assert.equal(mixed.isError, false, JSON.stringify(mixed));
   const value = modelOutputSchemas.wait.parse(mixed.structuredContent);
@@ -213,6 +218,49 @@ test("MCP reports a returned partial Spawn, then carries native Tell and Wait", 
       restoreReceipt();
     }
   }
+});
+
+test("MCP forwards opt-in Contract progress without coupling transport to the result", async (t) => {
+  const { path: cwd } = repositoryWithMain();
+  const { contractId } = accepted(await Keis.of(await Repo.at(cwd)).bind({
+    terms: document("exit 0"), target: null, gates: ["reviewed"],
+  }));
+  const client = await mcpFixture(t, { cwd, environment: {}, version: "test" });
+  const send = InMemoryTransport.prototype.send;
+  const notifications: z.output<typeof ProgressNotificationSchema>["params"][] = [];
+  let loseProgress = false;
+  t.mock.method(InMemoryTransport.prototype, "send", async function (this: InMemoryTransport, ...args: Parameters<typeof send>) {
+    if ("method" in args[0] && args[0].method === "notifications/progress") {
+      notifications.push(ProgressNotificationSchema.parse(args[0]).params);
+      if (loseProgress) throw new Error("progress channel unavailable");
+    }
+    await send.apply(this, args);
+  });
+
+  const args = { selector: contractId };
+  const quiet = await client.callTool({ name: "verify", arguments: args });
+  assert.equal(quiet.isError, false, JSON.stringify(quiet));
+  assert.equal(notifications.length, 0);
+
+  for (const [name, expected] of [["verify", /check 1\/1: declaration.*started/u], ["deliver", /deliver admitted/u]] as const) {
+    const seen: number[] = [];
+    const reply = await client.callTool({ name, arguments: args }, undefined, {
+      onprogress: ({ progress }) => { seen.push(progress); },
+    });
+    assert.equal(reply.isError, false, JSON.stringify(reply));
+    assert.match(notifications.map(({ message }) => message).join("\n"), expected);
+    assert.deepEqual(seen, notifications.map((_, index) => index + 1));
+    notifications.length = 0;
+  }
+
+  loseProgress = true;
+  const review = await client.callTool({
+    name: "review", arguments: { ...args, verdict: "satisfied", summary: "Reviewed" },
+    _meta: { progressToken: "review-progress" },
+  });
+  assert.equal(review.isError, false, JSON.stringify(review));
+  assert.equal(review._meta?.["keiyaku/disposition"], "accepted");
+  assert.equal(notifications[0]?.progressToken, "review-progress");
 });
 
 test("MCP conflict handoff describes dirty capture in the shared recovery vocabulary", async (t) => {

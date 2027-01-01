@@ -39,6 +39,7 @@ are declared with their producing owner
 and checked before coordinate discovery, World establishment, or product
 observation; validation never resolves a product merely to judge input shape.
 Contradictory caller intent remains usage, distinct from an execution failure.
+Unknown top-level business fields are diagnosed with the fields the verb admits.
 
 MCP and Pi publish the facet's operations through one internal model tool
 catalogue, subject to the administration and raw-import exclusion owned by
@@ -100,8 +101,9 @@ repositories, while World-scoped Settings reads and Akuma operations continue
 to read the invocation World. Every invocation face applies the
 same repository-selection rule before coordinate discovery: a Repo is required
 for Contract operations, optional for composite observation or association
-where it can contribute evidence, and refused for a selection that consumes
-only World authority. The facet adapts caller-supplied
+where it can contribute evidence, and ignored for a selection that consumes only
+World authority. A supplied Repo coordinate must still be well-formed and
+nonblank before discovery, even if the selection does not use it. The facet adapts caller-supplied
 coordinates and Contract selection. Invocation context can carry a host Owner
 and known execution provenance (provider, model, and effort), never as model
 business input. Construction validates and snapshots context synchronously,
@@ -115,8 +117,8 @@ require it to operate.
 
 Explicit reconciliation selects the Contract owner for one Contract and the
 Heart owner for one Akuma identity or Alias. An Akuma selection uses only the
-invocation World and refuses a Repo override or an explicit retry of Contract
-hooks. With neither subject selected, it composes Contract reconciliation when
+invocation World, ignores a valid Repo override, and refuses an explicit retry
+of Contract hooks. With neither subject selected, it composes Contract reconciliation when
 there is a Repo and Heart reconciliation when the invocation World is already
 established. It never establishes a missing World. An existing Akuma-only
 World can reconcile without Git; absence of both coordinates refuses. The
@@ -237,7 +239,8 @@ observes new retained progress reports from its frozen Akuma selection. Each
 wait starts from the report frontier it first observes for each member, so earlier
 reports do not wake it. A newer witnessed report interrupts observation in either
 completion mode but satisfies no member; witnessed group completion takes
-precedence. The reporting member carries the exact report address and a bounded preview.
+precedence. The reporting member carries the exact address and authored report
+text subject only to a safety cap, separate from its ordinary timeline preview.
 Observed unfinished work makes the result incomplete even after an any-mode
 satisfaction or report. Otherwise failed, canceled, missing, or unavailable
 members make it a failure. The same judgment governs classification at the

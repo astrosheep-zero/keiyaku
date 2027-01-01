@@ -49,9 +49,11 @@ It retains narration, reasoning, progress reports, approval changes, input and
 other semantic events, failed tools, and unresolved starts. Ordinary completed
 tools are omitted. Each omitted interval carries its exact retained logical
 event count, including at the edges and when the view clips older signals.
-Narration, reasoning, and reports share one bounded prose preview regardless of
-provider. Previews keep semantic role, time, and copyable address separate from
-content, signal clipping, and imply no duration. Exact evidence is unchanged.
+Narration, reasoning, and reports in ordinary timeline snapshots share one
+bounded prose preview regardless of provider. Previews keep semantic role, time,
+and copyable address separate from content, signal clipping, and imply no
+duration. A report that wakes invocation wait instead carries its authored text
+up to a generous safety cap; exact retained evidence is unchanged.
 Current work derives from retained evidence without interpreting preview text.
 A born status reports its frozen execution directory and provider, and the
 Akuma's one current model. The model is the selection its birth admitted until

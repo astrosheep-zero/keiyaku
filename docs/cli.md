@@ -20,7 +20,9 @@ authored JSON documents and default values. Discovery may omit validator noise;
 both transports use the same strict owner validation as native invocation.
 Protocol validation,
 connection lifetime, and cancellation remain at that edge; the facet and product
-owners retain their native admission, result, and retirement semantics. Text and
+owners retain their native admission, result, and retirement semantics. MCP can
+relay native Contract execution progress when the client requests it; progress is
+best-effort and never changes execution or the final receipt. Text and
 outcome classification are shared with the CLI rather than re-decided by the
 transport. Structured output is reserved for routing operations and carries a compact
 model-boundary projection of the producing owner's answer, described by the
@@ -51,8 +53,9 @@ between an omitted selector and an explicit one. Leaf help and the executable
 parser are the only owners of that grammar. A parse or acquisition refusal
 performs no product operation and does not create runtime state. The edge
 supplies explicit invocation inputs to [public-keiyaku.md](public-keiyaku.md),
-which owns coordinate discovery, selection, and caller attribution. All invocation edges honor the same repository-selection applicability,
-refusing a repository override for World-only work before observation. An Akuma's
+which owns coordinate discovery, selection, and caller attribution. All invocation
+edges validate the supplied repository coordinate before observation and ignore
+it when the selected work consumes only World authority. An Akuma's
 execution directory is a birth choice, not a global invocation coordinate. When draft
 preservation fails, the edge presents that failure's diagnostic without
 replacing the original operation outcome or claiming the draft was saved.

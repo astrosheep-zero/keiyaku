@@ -6,6 +6,7 @@ import {
   type RepoUse,
 } from "./keiyaku-coordinates.js";
 import { isKeiyakuError, formatZodError } from "../errors.js";
+import { isRepoCoordinate } from "./repo-policy.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
 import { parseDuration } from "../duration.js";
@@ -148,8 +149,8 @@ export class Keiyaku {
     )
       throw usageError("environment must be a string record");
     if (input.home !== undefined && typeof input.home !== "string") throw usageError("home must be a string");
-    if (input.repo !== undefined && (typeof input.repo !== "string" || !input.repo.trim()))
-      throw usageError("repo must be a nonblank string");
+    if (input.repo !== undefined && !isRepoCoordinate(input.repo))
+      throw usageError("repo must be a nonblank path string");
     return new Keiyaku(input);
   }
 
@@ -162,11 +163,9 @@ export class Keiyaku {
     try {
       parsed = verbs[name].input.parse(input === undefined ? {} : input) as ParsedInput<K>;
     } catch (error) {
-      if (error instanceof ZodError) throw usageError(formatZodError(error));
+      if (error instanceof ZodError) throw usageError(formatZodError(error, verbs[name].input));
       throw error;
     }
-    if (this.#input.repo !== undefined && repoUse(name, parsed) === "none")
-      throw usageError(`repo has no consumer for ${name}`);
     const observe = run?.observe;
     return this.#execute[name](parsed, {
       ...(signal === undefined ? {} : { signal }),

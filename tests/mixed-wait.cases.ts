@@ -13,6 +13,7 @@ import { repositoryAt } from "../src/git/repository.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { classifyVerb } from "../src/library/keiyaku-verbs.js";
+import { renderVerb } from "../src/cli/render/verbs.js";
 import { KeiyakuError } from "../src/errors.js";
 import { bornBody, bornLineageAkuma } from "./support/akuma-fixtures.js";
 import { withWaitDriver } from "./support/contract-wait.js";
@@ -132,6 +133,8 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       await barrier(reportedWait, baseline(), "wait stopped before its report baseline");
       const head = "a new milestone\n  details ";
       const marker = "\u{1f642}";
+      const tail = "\nline three\nline four\nline five, past the ordinary preview";
+      const reportText = head + marker.repeat(400) + tail;
       const received = [];
       for (let i = 0; i < 31; i++) {
         const text = `wait step ${i}`;
@@ -140,17 +143,14 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       const done = { ...tool, id: "quiet-tool" };
       await append({ ...done, phase: "started" });
       await append({ ...done, phase: "completed", result: { status: "ok" } });
-      const admitted = await worker.report(head + marker.repeat(400));
+      const admitted = await worker.report(reportText);
       assert.ok(admitted.kind === "recorded");
       const reported = await reportedWait;
       assert.equal(reported.elapsedMs, 0, "the report woke the wait while its deadline stayed unexpired");
       assert.equal(reported.members[0]?.state, "waiting");
       const member = reported.members[1];
       assert.ok(member?.state === "running" && "akuma" in member);
-      assert.deepEqual(member.report, {
-        report: admitted.reportId,
-        text: `${head}${marker.repeat(360 - head.replace("\n", "").length)}\u2026`,
-      });
+      assert.deepEqual(member.report, { report: admitted.reportId, text: reportText });
       assert.equal(member.quiet, undefined);
       assert.ok(member.events !== undefined && !("reason" in member.events));
       assert.deepEqual(member.events.slice(0, -1), [
@@ -159,8 +159,14 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       const activity = member.events.at(-1);
       assert.ok(activity?.kind === "report");
       assert.equal(activity.address, admitted.reportId);
-      assert.equal(activity.text, member.report?.text);
-      assert.equal(classifyVerb("wait", { kind: "returned", value: reported }), "incomplete");
+      assert.ok(activity.text.endsWith("\u2026"));
+      assert.ok(!activity.text.includes("line five"));
+      const completion = { kind: "returned", value: reported } as const;
+      assert.equal(classifyVerb("wait", completion), "incomplete");
+      const rendered = renderVerb("wait", reportInput, completion, { columns: 100, color: false });
+      assert.equal(rendered.split(admitted.reportId).length - 1, 1, rendered);
+      assert.equal(rendered.split("a new milestone").length - 1, 1, rendered);
+      assert.match(rendered, /line five, past the ordinary preview/u);
 
       const laterWait = within(() => facet.wait({ ...reportInput, duration: "10s" }));
       await barrier(laterWait, baseline(), "wait stopped before its second report baseline");
@@ -224,7 +230,8 @@ test("an unbounded mixed wait reports only activity since its first observation"
   await barrier(waiting, sql.until(BASELINE, 1), "unbounded wait exited before sampling its baseline");
   const text = "during wait";
   const said = await append(text);
-  const report = await Akumas.of(f.world).akuma(id).report("wake the wait");
+  const grapheme = "e\u0301";
+  const report = await Akumas.of(f.world).akuma(id).report(grapheme.repeat(4_001));
   assert.ok(report.kind === "recorded");
   const [contract, worker] = (await waiting).members;
   assert.equal(contract?.state, "waiting");
@@ -234,6 +241,7 @@ test("an unbounded mixed wait reports only activity since its first observation"
   assert.deepEqual(worker.events.slice(0, -1), [{ kind: "said", id: said, at: AT, text }]);
   const last = worker.events.at(-1);
   assert.ok(last?.kind === "report" && last.address === report.reportId);
+  assert.deepEqual(worker.report, { report: report.reportId, text: `${grapheme.repeat(3_999)}\u2026` });
 });
 
 test("mixed all waits for both members, freezing aliases/globs and first-seen order", async t => {

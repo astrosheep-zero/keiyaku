@@ -10,7 +10,6 @@ import { installOutcome, installHarnesses, renderInstallText } from "./commands/
 import { resolveInvocationCoordinates, resolveInvocationCwd } from "./coordinates.js";
 import { BindDraftError, preserveBindDraft } from "./draft.js";
 import {
-  assertExplicitRepoUse,
   usageGuideForCommand,
   type ParsedCommand,
   type ParsedInvocation,
@@ -256,7 +255,6 @@ export async function runCliCommand(invocation: ParsedCommandInvocation, input: 
   const processCwd = input.cwd ?? process.cwd();
   const recoveryCoordinates = { cwd: resolve(processCwd, cwd ?? "."), ...(repo === undefined ? {} : { repo }) };
   try {
-    assertExplicitRepoUse(command, repo);
     if (!("name" in command)) {
       const result = await installHarnesses(command.harnesses, environment);
       return cliExitCode(emit(command.output, result, () => renderInstallText(result), installOutcome(result)));

@@ -39,8 +39,9 @@ validates them once rather than requiring callers to forge brands.
 
 Malformed caller input and Markdown fail before repository observation. The
 invocation facet admits the same caller values on its typed and generic faces,
-including omitted empty input, and refuses inapplicable coordinate selection
-before discovering a World or Repo. Domain non-admission is a returned refusal
+including omitted empty input. A supplied Repo coordinate must be well-formed
+and nonblank before discovery; a valid coordinate is ignored for World-only
+selections. Domain non-admission is a returned refusal
 or retry, never an expected exception.
 Exceptional failures distinguish caller mistakes, corrupt authority, uncertain
 publication, cancellation before admission, and unexpected internal failures.

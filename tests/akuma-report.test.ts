@@ -93,7 +93,7 @@ test("one live CLI report reaches history and waiting observers before normal re
     reportId = recorded.reportId;
     const woke = (await observing).members[0];
     assert.ok(woke && "akuma" in woke && woke.state === "running");
-    assert.equal(woke.report?.report, reportId);
+    assert.deepEqual(woke.report, { report: reportId, text });
     assert.equal(woke.turnTiming, undefined);
 
     const changed = await stream.next();
@@ -109,7 +109,6 @@ test("one live CLI report reaches history and waiting observers before normal re
     const preview = (await handle.history()).events.at(-1);
     assert.equal(preview?.address, reportId);
     assert.deepEqual(woke.events, [preview]);
-    assert.equal(woke.report?.text, preview?.text);
     assert.ok(preview?.text.endsWith("\u2026") && preview.text.length < text.length);
     const { kind: _kind, ...reportFields } = row;
     assert.deepEqual(await handle.history({ id: reportId }), { kind: "akuma-report", akumaId: id, ...reportFields });

@@ -10,7 +10,7 @@ import { contractAkumaLinkSchema } from "../kanshi/report.js";
 import { contractAfterEdgeSchema } from "../protocol/read/status.js";
 import { gateReportSchema, unmetRequirementsSchema, verdictSchema } from "../protocol/result-leaves.js";
 import { normalVerificationCheckSchema } from "../protocol/verify.js";
-import { acceptsRepo } from "./keiyaku-coordinates.js";
+import { isRepoCoordinate } from "./repo-policy.js";
 import {
   verbDispositionIsError,
   verbs,
@@ -478,29 +478,25 @@ export function modelToolOutput(
 
 const excluded = new Set<VerbName>(["nuke", "settings", "debt.doctor", "debt.addDocument"]);
 
-const coordinate = z
-  .string()
-  .refine((value) => /\S/u.test(value), "must be a nonblank string")
-  .exactOptional();
-
 const coordinates = {
-  cwd: coordinate,
-  repo: coordinate,
+  cwd: z
+    .string()
+    .refine((value) => /\S/u.test(value), "must be a nonblank string")
+    .exactOptional(),
+  repo: z.string().refine(isRepoCoordinate, "must be a nonblank path string").exactOptional(),
 };
 
-export function modelCoordinates(name: VerbName) {
-  return z.strictObject(acceptsRepo(name) ? coordinates : { cwd: coordinates.cwd });
-}
+export const modelCoordinates = z.strictObject(coordinates);
 
 /** Extend the authored strict business object without dropping pure refinements. */
-export function modelInputSchema(input: z.core.$ZodType, worldOnly = false): z.ZodType {
+export function modelInputSchema(input: z.core.$ZodType): z.ZodType {
   const business = input instanceof z.ZodReadonly ? input.unwrap() : input;
   if (!(business instanceof z.ZodObject) || !(business.def.catchall instanceof z.ZodNever))
     throw new Error("MCP business inputs must be strict objects");
   for (const key of Object.keys(coordinates)) {
     if (Object.hasOwn(business.shape, key)) throw new Error(`MCP coordinate collides with business field: ${key}`);
   }
-  return business.safeExtend(worldOnly ? { cwd: coordinates.cwd } : coordinates);
+  return business.safeExtend(coordinates);
 }
 
 type JsonSchema = z.core.JSONSchema.BaseSchema;
@@ -563,7 +559,7 @@ export function modelJsonSchema(schema: z.ZodType, position: "input" | "output" 
 export function describeModelTools() {
   const entries = Object.entries(verbs).filter(([name]) => !excluded.has(name as VerbName));
   return entries.map(([name, entry]) => {
-    const schema = modelJsonSchema(modelInputSchema(entry.input, !acceptsRepo(name as VerbName)));
+    const schema = modelJsonSchema(modelInputSchema(entry.input));
     const outputSchema = hasOutputSchema(name) ? modelJsonSchema(modelOutputSchemas[name], "output") : undefined;
     return {
       verb: name as VerbName,

@@ -48,7 +48,7 @@ async function bundle(path, source, exports, compact = false) {
 }
 
 await Promise.all([
-  bundle("shared/cli-parse.js", "src/cli/parse.ts", "assertExplicitRepoUse, parseArgv", true),
+  bundle("shared/cli-parse.js", "src/cli/parse.ts", "parseArgv", true),
   bundle("server/kanshi-board.js", "src/cli/render/kanshi-board-data.ts", "projectKanshiBoardData"),
   // Paseo does not allow relative imports out of its plugin directory, even for
   // types. The transport test checks this local signature against the source.

@@ -35,8 +35,8 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   spawn: ({ contract }) => (contract === undefined ? "none" : "required"),
 };
 
-export function acceptsRepo(name: VerbName): boolean {
-  return repoPolicies[name] !== "none";
+export function isRepoCoordinate(value: unknown): value is string {
+  return typeof value === "string" && /\S/u.test(value) && !value.includes("\0");
 }
 
 export function repoUse(name: VerbName, input: object): RepoUse {

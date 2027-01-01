@@ -12,6 +12,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { VerbName } from "../library/keiyaku-verbs.js";
 import { describeModelTools } from "../library/model-tools.js";
+import type { ExecutionObservation, ExecutionObserver } from "../protocol/execution-observation.js";
 import { callModelTool } from "./call.js";
 import { serverDescription, serverInstructions } from "./description.js";
 
@@ -56,6 +57,20 @@ function createMcpServer(version: string): Server {
   );
 }
 
+function progressMessage(event: ExecutionObservation): string {
+  switch (event.kind) {
+    case "admitted":
+      return `${event.fact.kind} admitted`;
+    case "stage":
+      return `${event.stage} ${event.state}`;
+    case "verification": {
+      const { index, total, phase, name } = event.observation;
+      const state = event.observation.kind === "phase" ? event.observation.state : event.observation.stream;
+      return `check ${index}/${total}: ${phase}${name === undefined ? "" : ` (${name})`} ${state}`;
+    }
+  }
+}
+
 export function createKeiyakuMcpServer(input: McpAdapterInput): Readonly<{ server: Server; close(): Promise<void> }> {
   const cwd = input.cwd;
   const environment = { ...input.environment };
@@ -71,7 +86,18 @@ export function createKeiyakuMcpServer(input: McpAdapterInput): Readonly<{ serve
     const entry = catalogue.find((tool) => tool.name === request.params.name);
     if (entry === undefined) throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${request.params.name}`);
     const owner = antigravityOwner(request.params._meta?.["antigravity.google/conversation_id"], antigravity);
-    const operation = call(entry.verb, request.params.arguments, extra.signal, owner);
+    const token = extra._meta?.progressToken;
+    let progress = 0;
+    // The native observer boundary contains synchronous and asynchronous transport failures.
+    const observe: ExecutionObserver | undefined =
+      token !== undefined && (entry.verb === "verify" || entry.verb === "deliver" || entry.verb === "review")
+        ? (event) =>
+            extra.sendNotification({
+              method: "notifications/progress",
+              params: { progressToken: token, progress: ++progress, message: progressMessage(event) },
+            })
+        : undefined;
+    const operation = call(entry.verb, request.params.arguments, extra.signal, owner, observe);
     pending.add(operation);
     void operation.finally(() => pending.delete(operation)).catch(() => {});
     return operation;
@@ -82,6 +108,7 @@ export function createKeiyakuMcpServer(input: McpAdapterInput): Readonly<{ serve
     args: Record<string, unknown> | undefined,
     signal: AbortSignal,
     owner: Owner | undefined,
+    observe: ExecutionObserver | undefined,
   ): Promise<CallToolResult> {
     const directory = antigravity ? await antigravityDirectory(server, args?.cwd, signal) : cwd;
     try {
@@ -100,6 +127,7 @@ export function createKeiyakuMcpServer(input: McpAdapterInput): Readonly<{ serve
           ...(owner === undefined ? {} : { identity: { owner } }),
         },
         signal,
+        observe,
       );
       return { ...result, _meta: { "keiyaku/disposition": disposition } };
     } catch (error) {

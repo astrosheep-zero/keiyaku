@@ -4,7 +4,7 @@ export function serverDescription(version: string): string {
 }
 
 export function serverInstructions(): string {
-  return `Coordinates: cwd is the working directory; repo overrides the Contract Git repo.
+  return `Coordinates: cwd is the working directory; repo overrides the Contract Git repo when used.
 Common calls (? = optional). In Pi codemode, prefix tool names with keiyaku_.
 Observe: kanshi({}); ls({selector: "kei/" | "debt/" | "aku/" | "aku/*/*" | "aku/<name>/*"}).
   status({selector?}); show({selector?}); history({selector?, item?, limit?}); region({selector? | paths? | shared?}).
@@ -12,7 +12,7 @@ Contracts: bind({terms | forkOf, target?, gates?, after?, debt?}); terms is Mark
   amend({selector?, edits?: [{old, new}], target?, gates?, after?}).
   verify({selector?, index?, includeDirty?}); deliver({selector?, dryRun?, includeDirty?}); review({selector?, verdict: "satisfied" | "unsatisfied", summary}).
   abandon({selector?, note?}); omit a Contract selector in its worktree.
-Reconcile: reconcile({selector?, retryHooks?}); kei/... repairs Contract effects, aku/... or @alias upgrades one Heart (no repo or retryHooks), omission reconciles the available repo and existing invocation World.
+Reconcile: reconcile({selector?, retryHooks?}); kei/... repairs Contract effects, aku/... or @alias upgrades one Heart (no retryHooks), omission reconciles the available repo and existing invocation World.
 Akumas: spawn({akumaName, prompt?, alias?, contract?, workdir?}); tell({selector, prompt, interrupt?, wait?}); fork({selector, at?, prompt?, alias?}).
   kill({selector}); report({text}); surveil({selector, off?}) (off: true to unsurveil). Address an Akuma by aku/... or @alias.
   wait({selectors: [...], completion?: "any" | "all", duration?}); takes Contract IDs, Akuma IDs, aliases, or Akuma globs.

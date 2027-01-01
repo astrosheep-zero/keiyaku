@@ -13,6 +13,7 @@ import { modelCoordinates, modelToolOutput } from "../library/model-tools.js";
 import { failureReceipt } from "../library/outcome.js";
 import { invocationAudience, renderVerb } from "../cli/render/verbs.js";
 import { DEFAULT_CLI_COLUMNS } from "../cli/render/terminal.js";
+import type { ExecutionObserver } from "../protocol/execution-observation.js";
 
 /** Execute one model-facing tool call and project its answer exactly once for MCP and Pi. */
 export async function callModelTool(
@@ -20,22 +21,22 @@ export async function callModelTool(
   args: Readonly<Record<string, unknown>> | undefined,
   invocation: KeiyakuFor,
   signal?: AbortSignal,
+  observe?: ExecutionObserver,
 ) {
   const { cwd, repo, ...business } = args ?? {};
   const input = business as VerbInput<VerbName>;
   let completion: VerbCompletion<VerbOutput<VerbName>>;
   try {
-    const parsed = modelCoordinates(name).safeParse({
+    const parsed = modelCoordinates.safeParse({
       ...(cwd === undefined ? {} : { cwd }),
       ...(repo === undefined ? {} : { repo }),
     });
     if (!parsed.success) throw usageError(formatZodError(parsed.error));
     const coordinates = { ...parsed.data, cwd: resolve(invocation.cwd, parsed.data.cwd ?? ".") };
-    const value = await Keiyaku.for({ ...invocation, ...coordinates }).run(
-      name,
-      input,
-      signal === undefined ? {} : { signal },
-    );
+    const value = await Keiyaku.for({ ...invocation, ...coordinates }).run(name, input, {
+      ...(signal === undefined ? {} : { signal }),
+      ...(observe === undefined ? {} : { observe }),
+    });
     completion = { kind: "returned", value };
   } catch (error) {
     completion = { kind: "threw", error };

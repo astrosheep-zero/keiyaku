@@ -19,5 +19,3 @@ export type ParsedInvocation =
   | { version: true };
 
 export function parseArgv(argv: readonly string[]): ParsedInvocation;
-
-export function assertExplicitRepoUse(command: CliCommand, repo: string | undefined): void;

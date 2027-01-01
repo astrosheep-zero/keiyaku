@@ -5,7 +5,7 @@ import { World, type WorldRoot } from "../world.js";
 import { Repo } from "./repo.js";
 import type { RepoUse } from "./repo-policy.js";
 
-export { acceptsRepo, repoUse, type RepoUse } from "./repo-policy.js";
+export { repoUse, type RepoUse } from "./repo-policy.js";
 
 export function usageError(message: string): KeiyakuError {
   return new KeiyakuError("invalid-input", message, { code: "usage" });

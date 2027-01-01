@@ -68,13 +68,14 @@ EOF`, "");
   const edits = shell(`kei amend - <<'EOF'\n[{"old":"A","new":"B"}]\nEOF`, "");
   assert.equal(edits?.prompt, "- A\n+ B");
   assert.equal(shell("kei report 'One check left'", "")?.prompt, "One check left");
+  assert.equal(shell("kei --repo=/other kill @worker", "")?.target, "@worker");
 });
 
 test("unresolved or unsupported shell calls keep the native shell block", () => {
   for (const command of [
     "npm test && keiyaku status", "kei status $UNKNOWN", 'kei tell @worker "$UNKNOWN"',
     "keiyaku status --help", "kei --version", "kei install pi", "kei debt doctor", "kei not-a-verb",
-    "kei status --not-a-flag", "kei deliver --dry-run --message nope", "kei --repo=/other kill @worker",
+    "kei status --not-a-flag", "kei deliver --dry-run --message nope", "kei --repo= kill @worker",
   ]) {
     assert.equal(shell(command, ""), null, command);
   }

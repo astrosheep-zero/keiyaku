@@ -199,8 +199,9 @@ failures remain explicit.
 Compact tool previews look through shell launchers and leading setup to the
 command, favor readable arguments over JSON, preserve copyable file coordinates
 and keep success quiet. Bounded prose preserves punctuation and relative
-indentation. Exact activity, answers and reports retain full recovery without
-preview clipping.
+indentation. A waking report is shown once with its authored text up to the
+safety cap, in place of its bounded timeline preview when present. Exact
+activity, answers and reports retain full recovery without preview clipping.
 
 **Contract history.** Immutable journal pages in append order with local
 timestamps, optional Dispatch rows with resolved aliases (collapsing same-minute

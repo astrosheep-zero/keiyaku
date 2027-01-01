@@ -18,7 +18,6 @@ import type { AkumaStatus } from "./akuma.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { projectFact, projectSettledTurn } from "./projection.js";
 import { abortableDelay } from "./abort.js";
-import { prosePreview } from "./timeline-text.js";
 import { projectSignalWindow } from "./status-projection.js";
 
 export type NativeWaitResult = Readonly<{ reason: WaitReason; results: readonly AkumaWaitItem[] }>;
@@ -28,6 +27,19 @@ export const waitReportSchema = z
   .readonly()
   .meta({ id: "WaitReport" });
 type WaitReport = Readonly<{ id: AkumaId; preview: z.output<typeof waitReportSchema> }>;
+
+const REPORT_GRAPHEME_LIMIT = 4_000;
+const reportGraphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
+
+function boundedReportText(text: string): string {
+  let count = 0;
+  let end = 0;
+  for (const { index } of reportGraphemes.segment(text)) {
+    if (++count === REPORT_GRAPHEME_LIMIT) end = index;
+    if (count > REPORT_GRAPHEME_LIMIT) return `${text.slice(0, end)}\u2026`;
+  }
+  return text;
+}
 
 export function isWaitAbort(error: unknown, signal: AbortSignal): boolean {
   if (!signal.aborted) return false;
@@ -167,7 +179,7 @@ export function createAkumaWaitObserver(
     if (!watermarks.has(id)) watermarks.set(id, frontier.sequence);
     if (frontier.report !== undefined) {
       const { sequence, text } = frontier.report;
-      report = { id, preview: { report: `report/${sequence}`, text: prosePreview(text) } };
+      report = { id, preview: { report: `report/${sequence}`, text: boundedReportText(text) } };
     }
   };
   const satisfied = (id: AkumaId) =>

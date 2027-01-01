@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertExplicitRepoUse, CliUsageError, parseArgv, type ParsedCommand } from "../src/cli/parse.js";
+import { CliUsageError, parseArgv, type ParsedCommand } from "../src/cli/parse.js";
 
 function command(argv: readonly string[]): ParsedCommand {
   const parsed = parseArgv(argv);
@@ -28,11 +28,14 @@ test("global coordinates may surround a verb, but are not its execution director
   });
 });
 
-test("repository overrides apply to repository consumers, including mixed waits", () => {
-  for (const argv of [["status", "kei/example"], ["wait", "@worker", "kei/example"], ["spawn", "worker", "--contract", "kei/example"]])
-    assert.doesNotThrow(() => assertExplicitRepoUse(command(argv), "/repo"), argv.join(" "));
-  for (const argv of [["ls", "debt/"], ["spawn", "worker"], ["wait", "@worker"], ["kill", "@worker"]])
-    assert.throws(() => assertExplicitRepoUse(command(argv), "/repo"), /--repo has no consumer/u, argv.join(" "));
+test("valid repository overrides parse for Repo and World selections", () => {
+  for (const argv of [["wait", "@worker", "kei/example"], ["wait", "@worker"], ["ls", "debt/"], ["spawn", "worker"]]) {
+    assert.deepEqual(parseArgv([...argv, "--repo", "/repo"]), { repo: "/repo", command: command(argv) });
+  }
+  refuses([
+    [["wait", "@worker", "--repo", " "], /--repo requires a path/u],
+    [["wait", "@worker", "--repo", "broken\0path"], /--repo requires a path/u],
+  ]);
 });
 
 test("option matrices preserve supplied, cleared, nested, and alias forms", () => {

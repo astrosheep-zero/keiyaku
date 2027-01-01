@@ -1,5 +1,5 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
-import { repoUse } from "../library/repo-policy.js";
+import { isRepoCoordinate, repoUse } from "../library/repo-policy.js";
 import { DEBT_COMMAND_SPECS, isDebtAction, parseDebtCommand, type DebtAction } from "./commands/debt-grammar.js";
 import {
   AKUMA_COMMAND_SPECS,
@@ -109,14 +109,6 @@ export function commandRepoUse(command: ParsedCommand) {
   return "name" in command ? repoUse(command.name, command.input) : "none";
 }
 
-export function assertExplicitRepoUse(command: ParsedCommand, repo: string | undefined): void {
-  if (repo === undefined || commandRepoUse(command) !== "none") return;
-  const name = commandName(command);
-  throw new CliUsageError(
-    name === "spawn" ? "--repo has no consumer without --contract" : `--repo has no consumer for ${name}`,
-  );
-}
-
 type InvocationPaths = { cwd?: string; repo?: string };
 
 const HELP_FLAGS: readonly string[] = ["--help", "-h"];
@@ -128,7 +120,12 @@ function pathRefusal(
   value: string | undefined,
 ): string | undefined {
   if (paths[name] !== undefined) return `${name === "cwd" ? "-C/--cwd" : "--repo"} may appear only once`;
-  if (value === undefined || value.startsWith("-") || isBlankInput(value)) return `${flag} requires a path`;
+  if (
+    value === undefined ||
+    value.startsWith("-") ||
+    (name === "repo" ? !isRepoCoordinate(value) : isBlankInput(value))
+  )
+    return `${flag} requires a path`;
   paths[name] = value;
   return undefined;
 }

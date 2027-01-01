@@ -4,7 +4,7 @@ import {
   stripToolPrefix,
 } from "@astrosheep/paseo-ui/envelope";
 import { extractCommandHeadline, extractCommandInvocations } from "@astrosheep/paseo-ui/shell-command";
-import { assertExplicitRepoUse, parseArgv } from "./cli-parse.js";
+import { parseArgv } from "./cli-parse.js";
 import type { ParsedInvocation } from "./cli-parse.d.ts";
 
 export const KEIYAKU_TOOL_KIND = "keiyaku-tool";
@@ -453,7 +453,6 @@ function shellInvocation(command: unknown) {
   let parsed: ParsedInvocation;
   try {
     parsed = parseArgv(inv.argv.slice(1));
-    if ("command" in parsed) assertExplicitRepoUse(parsed.command, parsed.repo);
   } catch {
     return null;
   }
