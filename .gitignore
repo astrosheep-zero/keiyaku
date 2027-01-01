@@ -3,6 +3,7 @@ build/
 coverage/
 *.log
 .keiyaku/akuma/
+.keiyaku/cache/
 .keiyaku/carrier-gates/
 .keiyaku/dispatch/
 .keiyaku/debts/
