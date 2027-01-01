@@ -568,7 +568,11 @@ async function checkClientRegistration(contribute: PluginClientContribution, pro
       theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: false },
     }));
     assert.match(boardHeader, /"監視"/u);
-    assert.ok(boardHeader.includes(JSON.stringify(providerSeal.trim())), "Kanshi header uses the provider seal");
+    const sealMatch = boardHeader.match(/"svg":("(?:\\.|[^"\\])*")/u);
+    assert.ok(sealMatch, "Kanshi header renders an inline SVG seal");
+    const boardSeal = JSON.parse(sealMatch[1]!) as string;
+    assert.equal(pluginRuntime.findSvgIconProblem(boardSeal), null);
+    assert.notEqual(boardSeal.trim(), providerSeal.trim(), "Kanshi and provider use distinct seals");
     const item = transform.transform({ phase: "complete", item: { type: "tool_call", callId: "tell",
       name: "keiyaku_tools.tell", status: "completed", error: null, detail: { type: "unknown",
         input: { selector: "@scout", prompt: "Summarize", wait: "2m" }, output: { structuredContent: {
