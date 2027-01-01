@@ -160,6 +160,8 @@ function AkumaRowView({ row, p, ruled, compact, onOpenAgent }: RowChromeProps & 
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const isRunning = row.life === "running";
+  const isSettled = row.life === "asleep" || row.life === "killed" || row.life === "stillborn";
+  const paddingVertical = isRunning ? (compact ? 7 : 8.5) : isSettled ? (compact ? 3.5 : 4.5) : (compact ? 5.5 : 6.5);
   const headColor = isRunning ? p.ink : p.subject;
   const turn = row.facts[0]?.startsWith("turn/") ? row.facts[0] : undefined;
   const rightFacts = turn ? row.facts.slice(1) : row.facts;
@@ -170,7 +172,7 @@ function AkumaRowView({ row, p, ruled, compact, onOpenAgent }: RowChromeProps & 
   const activityChrome = { marginLeft: ROW_CONTENT_INSET, borderLeftWidth: 2, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 5 };
 
   return (
-    <View style={{ ...topRule(p, ruled), paddingVertical: isRunning ? (compact ? 7 : 8.5) : (compact ? 5.5 : 6.5), gap: isRunning ? 5 : 3.5 }}>
+    <View style={{ ...topRule(p, ruled), paddingVertical, gap: isRunning ? 5 : 3.5 }}>
       <View style={{ ...rowChrome(8, "flex-start"), justifyContent: "space-between" }}>
         <View style={{ ...rowChrome(MARK_GAP), ...flexText }}>
           <StatusMark mark={row.mark} p={p} />
@@ -226,7 +228,7 @@ function AkumaRowView({ row, p, ruled, compact, onOpenAgent }: RowChromeProps & 
         </Text>
       ))}
 
-      {afterAliases || row.contract || row.parent ? (
+      {!isSettled && (afterAliases || row.contract || row.parent) ? (
         <View style={insetMeta}>
           {showId && row.id ? <CopyableId value={row.id} p={p} /> : null}
           {row.otherAliases.map((extra, i) => (
@@ -382,11 +384,6 @@ export function KanshiBoardView({
     );
   }
 
-  const running = board.akumas.rows.filter((row) => row.life === "running");
-  const other = board.akumas.rows.filter((row) => row.life !== "running");
-  const renderAkumas = (rows: KanshiAkumaRowData[], prefix: string) => rows.map((row, index) => (
-    <AkumaRowView key={row.id || `${prefix}-${index}`} row={row} p={p} ruled={index > 0} compact={compact} onOpenAgent={onOpenAgent} />
-  ));
   const debts = board.debts.rows;
   const shown = filter === "all" && debtPreviewLimit !== undefined && debts.length > debtPreviewLimit
     ? debts.slice(0, debtPreviewLimit) : debts;
@@ -408,15 +405,9 @@ export function KanshiBoardView({
             <ContractRowView key={row.id || `c-${i}`} row={row} p={p} ruled={i > 0} compact={compact} clampTitles={clampTitles} />
           )) : name === "debts" ? shown.map((row, i) => (
             <DebtRowView key={row.id || `d-${i}`} row={row} p={p} ruled={i > 0} compact={compact} clampTitles={clampTitles} />
-          )) : running.length && other.length ? (
-            <>
-              {renderAkumas(running, "ar")}
-              <SectionHeader p={p} rule style={{ gap: 6, paddingTop: 6, paddingBottom: 2 }}>
-                <Text style={{ ...p.monoSmall, color: p.faint, letterSpacing: 0.4 }}>attention · {other.length}</Text>
-              </SectionHeader>
-              {renderAkumas(other, "ao")}
-            </>
-          ) : renderAkumas(board.akumas.rows, "a")}
+          )) : board.akumas.rows.map((row, i) => (
+            <AkumaRowView key={row.id || `a-${i}`} row={row} p={p} ruled={i > 0} compact={compact} onOpenAgent={onOpenAgent} />
+          ))}
         </SectionFrame>
       ))}
     </View>

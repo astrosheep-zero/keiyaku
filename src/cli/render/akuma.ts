@@ -1,3 +1,4 @@
+import { akumaLifecycle } from "../../akuma/heart/lifecycle.js";
 import type { AkumaKillResult } from "../../akuma/selection-observation.js";
 import type { ForkResult, SpawnResult } from "../../library/akuma-creation.js";
 import type { AkumaKanshiRow } from "../../kanshi/report.js";
@@ -136,7 +137,12 @@ function lifeFactTone(life: AkumaKanshiRow["life"]): "warning" | "error" | "mute
   return life === "stranded" || life === "untidy" ? "error" : "muted";
 }
 
-function worldAkumaFacts(row: AkumaKanshiRow, open: ReturnType<typeof openWork>, observedAt: string): KanshiSpan[] {
+function worldAkumaFacts(
+  row: AkumaKanshiRow,
+  open: ReturnType<typeof openWork>,
+  observedAt: string,
+  pending: number,
+): KanshiSpan[] {
   const facts: KanshiSpan[] = [];
   if (open !== undefined) {
     facts.push({ text: `turn/${open.turn.sequence}`, tone: "muted" });
@@ -152,7 +158,6 @@ function worldAkumaFacts(row: AkumaKanshiRow, open: ReturnType<typeof openWork>,
         tone: outcome.verdict === "failed" ? "error" : "muted",
       });
   }
-  const pending = worldPendingCount(row, open);
   if (pending > 0) facts.push({ text: `${pending} pending`, tone: "warning" });
   return facts;
 }
@@ -161,15 +166,17 @@ export function worldAkumaRowLines(
   row: AkumaKanshiRow,
   observedAt: string,
   { owner }: Pick<TextRenderContext, "owner">,
-): readonly KanshiBoardLine[] {
+): { lines: readonly KanshiBoardLine[]; compact: boolean } {
+  const settled = akumaLifecycle(row.life) === "settled";
   const alias = row.aliases?.[0];
   const open = openWork(row);
-  const facts = worldAkumaFacts(row, open, observedAt);
+  const pending = worldPendingCount(row, open);
+  const facts = worldAkumaFacts(row, open, observedAt, pending);
   const markTone = row.life === "running" ? "success" : row.life === "stillborn" ? "error" : lifeFactTone(row.life);
   const parent = row.parentAkumaId === undefined ? undefined : (row.parentAlias ?? row.parentAkumaId);
-  const meta = akumaMeta(row, owner, parent);
+  const meta = settled ? undefined : akumaMeta(row, owner, parent);
   const indent = BOARD_ROW_INDENT.length;
-  return [
+  const lines: KanshiBoardLine[] = [
     {
       kind: "row",
       mark: akumaMark(row.life),
@@ -186,6 +193,7 @@ export function worldAkumaRowLines(
     ...warningLines(row.warnings).map((text) => ({ kind: "diagnostic" as const, indent, text })),
     ...(meta === undefined ? [] : [{ kind: "muted", indent, text: meta } as const]),
   ];
+  return { lines, compact: settled && pending === 0 && row.work?.kind !== "open" && lines.length === 1 };
 }
 
 function akumaMeta(row: AkumaKanshiRow, owner: string | undefined, parent: string | undefined): string | undefined {

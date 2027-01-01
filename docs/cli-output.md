@@ -147,10 +147,12 @@ failures appear once for the section.
   identity with open-Turn timing or lifecycle age, pending-input count, and
   current open-Turn work or approval requests (omitting internal sequence
   numbers and never repeating stale speech or an earlier Turn's outcome under
-  non-open rows), followed by remaining identity, Contract association, nonempty
-  caller watching state, and parent lineage. Sub-second or skewed open-Turn
-  clocks report immediacy rather than implying elapsed time. No chat timeline or
-  answer preview appears on the World board.
+  non-open rows). Active and faulted rows keep subordinate identity, Contract
+  association, nonempty caller watching state, and parent lineage. Settled rows
+  omit that context; adjacent clean settled rows form a compact list of
+  single-line entries. Warnings and pending input remain explicit when present.
+  Sub-second or skewed open-Turn clocks report immediacy rather than implying
+  elapsed time. No chat timeline or answer preview appears on the World board.
 - **Debts:** native order; rows lead with priority and title, omit redundant
   `ready` on open ready rows, and keep `blocked` and Contract associations
   visible.

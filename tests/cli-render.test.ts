@@ -23,6 +23,7 @@ import { placementLines } from "../src/cli/render/receipt.js";
 import { namedValueLines } from "../src/cli/render/settings.js";
 import { renderVerb } from "../src/cli/render/verbs.js";
 import { changeId, contractId, gate, requirementId, snapshotId } from "../src/core/facts/types.js";
+import { parseAkumaAlias } from "../src/identity/selector.js";
 import { Keiyaku } from "../src/index.js";
 import type { ContractHistoryEvent } from "../src/library/contract-types.js";
 import type { Settings } from "../src/settings.js";
@@ -415,6 +416,34 @@ test("standalone Contract and Debt catalogues put titles first and keep native s
   assert.ok(debts.indexOf("P1  Ready for work") < debts.indexOf("P2  Waiting to start"));
   assert.match(debts, /debt\/blocked \u00b7 blocked/u);
   assert.ok(debts.trimEnd().endsWith("\u2026"));
+});
+
+test("standalone Akuma catalogue keeps settled metadata and row separators", () => {
+  const peer = parseAkumaId("aku/worker/abcd1235").id;
+  const text = renderVerb(
+    "ls",
+    { selector: "aku/*/*" },
+    {
+      kind: "returned",
+      value: {
+        kind: "akuma-catalogue",
+        observedAt: AKUMA_ACTIVITY_AT,
+        rows: [
+          { id: akuma, aliases: [parseAkumaAlias("@solver")], life: "asleep", contract, surveillants: ["watcher"] },
+          { id: peer, life: "killed" },
+        ],
+      },
+    },
+    { ...context, owner: "watcher" },
+  );
+  assert.deepEqual(text.split("\n"), [
+    "AKUMA",
+    "",
+    "  \u25cb  @solver  asleep",
+    `     ${akuma} \u00b7 ${contract} \u00b7 watching`,
+    "",
+    `  \u00d7  ${peer}  killed`,
+  ]);
 });
 
 test("spawn distinguishes a malformed definition from absence", async (t) => {

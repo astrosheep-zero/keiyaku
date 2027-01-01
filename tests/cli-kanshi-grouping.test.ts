@@ -73,6 +73,38 @@ test("World preserves section and owner order, links, live work and bounded tota
   assert.doesNotMatch(text, /debt\/held|canceled turn\/3|^ +5 /mu);
 });
 
+test("World packs consecutive clean settled Akumas without losing faults, warnings, or pending input", () => {
+  const parent = parseAkumaId("aku/worker/00000009").id;
+  const rows = (["asleep", "killed", "stillborn", "hung", "asleep"] as const).map((life, i): AkumaKanshiRow => ({
+    id: parseAkumaId(`aku/worker/0000000${i + 1}`).id,
+    life,
+    ...(life === "stillborn" ? {} : { aliases: [parseAkumaAlias(`@worker-${i + 1}`), parseAkumaAlias("@backup")] }),
+    contract: first.id,
+    surveillants: ["lead"],
+    parentAkumaId: parent,
+    ...(i === 0
+      ? {
+          lifeAt: "2026-01-01T09:58:05.000Z",
+          work: { kind: "idle", outcome: { verdict: "answered", historyId: "turn/3" } },
+        }
+      : {}),
+    ...(i === 4 ? { pending: 1, warnings: ["partial observation"] } : {}),
+  }));
+  assert.deepEqual(render({ akumas: { rows } }).split("\n"), [
+    "AKUMA  5",
+    "",
+    "  \u25cb  @worker-1  asleep \u00b7 2m ago \u00b7 answered turn/3",
+    "  \u00d7  @worker-2  killed",
+    "  !  aku/worker/00000003  stillborn",
+    "",
+    "  ?  @worker-4  hung",
+    `     aku/worker/00000004 \u00b7 @backup \u00b7 ${first.id} \u00b7 watching \u00b7 by ${parent}`,
+    "",
+    "  \u25cb  @worker-5  asleep \u00b7 1 pending",
+    "     ! partial observation",
+  ]);
+});
+
 test("unavailable sections and row diagnostics leave readable peers intact", () => {
   const text = render({
     contracts: { kind: "failed", diagnostic: "Repo unreadable" },

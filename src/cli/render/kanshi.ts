@@ -134,7 +134,7 @@ function skippedLine(count: number, subject: string): KanshiBoardLine {
 function catalogueBoardBlock<Row>(
   label: "AKUMA" | "DEBTS",
   section: BoardSection<Row>,
-  rowLines: (row: Row) => readonly KanshiBoardLine[],
+  renderRow: (row: Row) => { lines: readonly KanshiBoardLine[]; compact?: boolean },
 ): readonly KanshiBoardLine[] {
   const akuma = label === "AKUMA";
   const warnings: readonly KanshiBoardLine[] = akuma
@@ -144,9 +144,16 @@ function catalogueBoardBlock<Row>(
   const { rows = [], skipped, more, total } = section;
   if (rows.length === 0 && more === undefined && skipped === undefined && warnings.length === 0) return [];
   const omissions = skipped === undefined ? [] : [skippedLine(skipped, akuma ? "unreadable heart" : "journal")];
+  let previousCompact = false;
+  const body = rows.flatMap((row) => {
+    const { lines, compact = false } = renderRow(row);
+    const adjacentCompact = previousCompact && compact;
+    previousCompact = compact;
+    return adjacentCompact ? lines : [blank, ...lines];
+  });
   return [
     boardSection(label, rows.length, section),
-    ...rows.flatMap((row) => [blank, ...rowLines(row)]),
+    ...body,
     ...(akuma ? [...warnings, ...omissions] : [...omissions, ...warnings]),
     ...(more ? [{ kind: "muted", indent: 2, text: boardMoreLine(rows.length, total) } as const] : []),
   ];
@@ -228,7 +235,7 @@ export function projectKanshiBoard(report: KanshiReport, context: TextRenderCont
   const blocks = [
     contractBoardBlock(report.contracts, report.observedAt),
     catalogueBoardBlock("AKUMA", report.akumas, (row) => worldAkumaRowLines(row, report.observedAt, context)),
-    catalogueBoardBlock("DEBTS", report.debts, worldDebtRowLines),
+    catalogueBoardBlock("DEBTS", report.debts, (row) => ({ lines: worldDebtRowLines(row) })),
   ].filter((block) => block.length > 0);
   return blocks.length === 0
     ? [{ kind: "muted", indent: 0, text: "○ world empty" }]
