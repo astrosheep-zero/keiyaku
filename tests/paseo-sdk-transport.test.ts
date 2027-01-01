@@ -54,12 +54,13 @@ async function compilePaseo() {
   assert.ok(typeof serverBundle === "string" && typeof clientBundle === "string");
   const clientFactory = globalThis.eval(clientBundle) as (load: (name: string) => unknown) => { default: PluginClientContribution };
   const fragment = Symbol("Fragment");
-  const jsx = (type: unknown, props: { children?: unknown }) => typeof type === "function" ? type(props) : props.children;
+  const jsx = (type: unknown, props: { children?: unknown }) => typeof type === "function" ? type(props) : type === "Icon" ? props : props.children;
   const hostModules = new Map<string, unknown>([
-    ["zod", zod], ["@getpaseo/plugin", pluginRuntime], ["@getpaseo/plugin/client", {}],
+    ["zod", zod], ["@getpaseo/plugin", pluginRuntime], ["@getpaseo/plugin/client", { useWorkspace: () => undefined }],
     ["react", { Fragment: fragment, useMemo: (run: () => unknown) => run(),
       useState: (value: unknown) => [value, () => {}], useRef: (current: unknown) => ({ current }),
-      useCallback: (fn: unknown) => fn, useEffect: () => {} }],
+      useCallback: (fn: unknown) => fn, useEffect: () => {},
+      useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }],
     ["react/jsx-runtime", { jsx, jsxs: jsx, Fragment: fragment }],
     ["react-native", { View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView" }],
     ["@getpaseo/plugin/client/ui", { ComposerPill: "ComposerPill", Icon: "Icon", ScrollView: "ScrollView", useToast: () => ({}) }],
@@ -537,18 +538,18 @@ function assertSdkTypes<
   _Projector extends (report: _Board, mirrorIds?: Parameters<typeof bundledProjector>[1]) => ReturnType<typeof bundledProjector>,
 >(): void {}
 
-async function checkClientRegistration(contribute: PluginClientContribution) {
+async function checkClientRegistration(contribute: PluginClientContribution, providerSeal: string) {
   const added: string[] = [], removed: string[] = [];
   const track = (name: string) => { added.push(name); return () => { removed.push(name); }; };
   let transform!: typeof keiyakuToolTimelineTransformer;
   let renderer!: PluginTimelineRendererContribution;
   let slash!: Parameters<PluginClientContext["addSlashCommand"]>[0];
-  let panelId: string | undefined;
+  let panel!: Parameters<PluginClientContext["addWorkspacePanel"]>[0];
   const cleanup = await contribute({
     addTimelineTransformer(value: typeof transform) { transform = value; return track("transformer"); },
     addTimelineRenderer(value: typeof renderer) { renderer = value; return track("renderer"); },
     addComposerPillItem: () => track("pill"),
-    addWorkspacePanel({ id }: { id: string }) { panelId = id; return track("panel"); },
+    addWorkspacePanel(value: typeof panel) { panel = value; return track("panel"); },
     addCommandCenterItem: () => track("command"),
     addSlashCommand(value: typeof slash) { slash = value; return track("slash"); },
   } as unknown as PluginClientContext);
@@ -560,7 +561,12 @@ async function checkClientRegistration(contribute: PluginClientContribution) {
     await slash.onSubmit({ context: "workspace", args: "", workspaceLayout: {
       open(target: unknown) { opened.push(target); },
     } } as Parameters<typeof slash.onSubmit>[0]);
-    assert.deepEqual(opened, [{ panelId }]);
+    assert.deepEqual(opened, [{ panelId: panel.id }]);
+    const boardHeader = JSON.stringify((panel.Component as (props: unknown) => unknown)({
+      theme: { colors: { background: "#fff" } }, layout: { platform: "web", compact: false },
+    }));
+    assert.match(boardHeader, /"監視"/u);
+    assert.ok(boardHeader.includes(JSON.stringify(providerSeal.trim())), "Kanshi header uses the provider seal");
     const item = transform.transform({ phase: "complete", item: { type: "tool_call", callId: "tell",
       name: "keiyaku_tools.tell", status: "completed", error: null, detail: { type: "unknown",
         input: { selector: "@scout", prompt: "Summarize", wait: "2m" }, output: { structuredContent: {
@@ -594,7 +600,6 @@ async function checkClientRegistration(contribute: PluginClientContribution) {
 test("Paseo compiles and registers both entries; the real public SDK feeds the registered mirror", { timeout: 90_000 }, async (t) => {
   assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, typeof Akumas, AkumaTellResult, typeof sourceProjector>();
   const bundle = await compilePaseo();
-  await t.test("client registers a renderable timeline card and Kanshi surfaces", () => checkClientRegistration(bundle.client));
   let provider!: ProviderRegistration;
   const registered: string[] = [];
   type CountsContext = Pick<PluginSubscriptionContext<CountsEvent>, "push" | "signal">;
@@ -615,6 +620,7 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   const { readPluginProviderIcon } = await import(pathToFileURL(join(serverDirectory, "plugins/provider-icon.js")).href);
   const svg = await readPluginProviderIcon(resolve("plugins/paseo/plugin"), provider.icon);
   assert.equal(pluginRuntime.findSvgIconProblem(svg), null);
+  await t.test("client registers a renderable timeline card and Kanshi surfaces", () => checkClientRegistration(bundle.client, svg));
   assert.deepEqual(registered, ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"]);
 
   const value = await soulFixture("paseo-sdk-bundle-");

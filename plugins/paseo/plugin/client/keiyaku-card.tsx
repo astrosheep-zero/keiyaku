@@ -17,7 +17,6 @@ import {
   buildPalette,
   flexText,
   rowChrome,
-  SectionHeader,
   SEAL_CHAR,
   SEAL_GAP,
   SealStamp,
@@ -78,7 +77,7 @@ function keiyakuDiffTokens(p: Palette): DiffTokens {
     text: p.ink,
     muted: p.muted,
     add: p.success,
-    remove: p.vermilion,
+    remove: p.red,
     surface: p.insetBg,
     headerBg: p.subtleSurface,
     border: p.divider,
@@ -165,7 +164,7 @@ export function KeiyakuToolCard({
   const danger = hasDanger(data);
   const landed = data.status === "completed" && isLanded(data);
   const warning = data.status === "running" || data.badges.some((b) => b.tone === "warning");
-  const sealColor = danger ? p.vermilion : warning ? p.warning : landed ? p.success : p.muted;
+  const sealColor = danger ? p.red : warning ? p.warning : landed ? p.success : p.muted;
   const hasBody = Boolean(data.body?.trim());
   const hasDrawerContent = Boolean(hasBody || data.prompt || hasEdits || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
@@ -218,9 +217,10 @@ export function KeiyakuToolCard({
     );
     return (
       <View key={label} style={{ gap: 4, ...rule }}>
-        <SectionHeader p={p} trailing={copy ? copyIdButton : null}>
+        <View style={{ ...rowChrome(8), justifyContent: "space-between" }}>
           <Text style={{ ...p.monoSmall, color: p.faint }}>{label}</Text>
-        </SectionHeader>
+          {copy ? copyIdButton : null}
+        </View>
         <ScrollView style={{ maxHeight: height }} nestedScrollEnabled>
           {markdown ? <MarkdownBlock text={value} tokens={mdTokens} type={type} />
             : <Text selectable style={{ ...p.monoSmall, color: p.muted }}>{value}</Text>}
@@ -236,7 +236,7 @@ export function KeiyakuToolCard({
         <View style={{ ...rowChrome(6, "baseline"), ...flexText }}>
           <Text style={{ ...p.mono, color: p.muted, flexShrink: 0 }} numberOfLines={1}>{data.title}</Text>
           {data.target ? (
-            <Text style={{ ...p.ui, color: expanded ? p.ink : p.subject, fontWeight: expanded ? fontWeights.medium : fontWeights.regular, flex: 1, minWidth: 0 }} numberOfLines={1}>
+            <Text style={{ ...p.ui, color: expanded ? p.ink : p.sub, fontWeight: expanded ? fontWeights.medium : fontWeights.regular, flex: 1, minWidth: 0 }} numberOfLines={1}>
               {data.target}
             </Text>
           ) : null}
@@ -244,7 +244,7 @@ export function KeiyakuToolCard({
         {diffSummary && (diffSummary.added > 0 || diffSummary.removed > 0) ? (
           <Text style={p.monoSmall}>
             <Text style={{ color: p.success }}>{`+${diffSummary.added}`}</Text>{" "}
-            <Text style={{ color: p.vermilion }}>{`-${diffSummary.removed}`}</Text>
+            <Text style={{ color: p.red }}>{`-${diffSummary.removed}`}</Text>
           </Text>
         ) : null}
         {badges.length > 0 ? (
@@ -260,7 +260,7 @@ export function KeiyakuToolCard({
         {canExpand ? <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={11} color={p.faint} /> : null}
       </View>
       {!expanded && preview ? (
-        <Text style={{ ...p.uiSmall, color: data.error ? p.vermilion : p.muted, paddingLeft: SUMMARY_INSET }} numberOfLines={2}>{preview}</Text>
+        <Text style={{ ...p.uiSmall, color: data.error ? p.red : p.muted, paddingLeft: SUMMARY_INSET }} numberOfLines={2}>{preview}</Text>
       ) : null}
     </View>
   );
@@ -278,7 +278,7 @@ export function KeiyakuToolCard({
           style={{
             marginTop: 4,
             backgroundColor: p.drawerBg,
-            borderColor: danger ? withAlpha(p.vermilion, p.dark ? 0.36 : 0.3) : p.edge,
+            borderColor: danger ? withAlpha(p.red, p.dark ? 0.36 : 0.3) : p.edge,
             borderWidth: 0.5,
             borderRadius: 4,
             paddingHorizontal: compact ? 10 : 12,
@@ -298,7 +298,7 @@ export function KeiyakuToolCard({
               {otherBadges.map((b, i) => <Text key={i} style={{ ...p.monoSmall, color: toneColor(b.tone, p) }}>{formatBadgeText(b)}</Text>)}
             </View>
           ) : null}
-          {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
+          {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.red }}>{data.error}</Text> : null}
           {!hasBody && !hasEdits && !data.prompt && data.rows.length === 0 && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
           {data.rows.length > 0 ? (
             <View style={{ gap: 4 }}>
@@ -318,9 +318,10 @@ export function KeiyakuToolCard({
           {reasonAboveEdits ? renderSection(reasonAboveEdits, 0) : null}
           {hasEdits ? (
             <View style={{ gap: 4, ...(reasonAboveEdits || data.rows.length > 0 ? { ...topRule(p, true, 0.5), paddingTop: 7 } : {}) }}>
-              <SectionHeader p={p} trailing={canFloatCopyOnSection ? copyIdButton : null}>
+              <View style={{ ...rowChrome(8), justifyContent: "space-between" }}>
                 <Text style={{ ...p.monoSmall, color: p.faint }}>Edits</Text>
-              </SectionHeader>
+                {canFloatCopyOnSection ? copyIdButton : null}
+              </View>
               <ScrollView style={{ maxHeight: compact ? 260 : 340 }} nestedScrollEnabled>
                 <DiffBlock edits={data.edits} tokens={diffTokens} type={type} maxLines={120} />
               </ScrollView>
