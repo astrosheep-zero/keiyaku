@@ -1,11 +1,13 @@
 import { basename } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { KeiyakuError } from "../../errors.js";
 import { z } from "zod";
 import { akumaIdFromDirectoryName, parsePublicHistoryId, type AkumaPaths } from "../identity.js";
 import { decodeRuntimeModel } from "../provider-recipe.js";
 import {
   BodyControlledError,
   HeartUnbornError,
+  MAX_HEART_IMAGE_BYTES,
   decodeAgentEvent,
   decodeSessionRow,
   decodeTurnRow,
@@ -40,6 +42,7 @@ import {
   type SurveillanceAudience,
   type TellDeliveryInput,
   type TellFact,
+  type TellImage,
   type TellReceiptInput,
   type TurnEndFact,
   type ObservedTurnEnd,
@@ -250,9 +253,10 @@ export function createStatusFactReader(paths: AkumaPaths) {
     tellOutcome: (id: string, includeLive: boolean, signal?: AbortSignal) =>
       reader.read((heart) => {
         const tell = tellFact(heart, id);
+        const refusal = tell?.state === "told" ? imageRefusal(undeliveredReceipt(heart, id)) : undefined;
         // A retry cannot replace this exact admission's first retained terminal.
-        const end = terminalTurnForTell(heart, id);
-        const snapshot = { ...lifecycle(heart), tell, end };
+        const end = terminalTurnForTell(heart, id, refusal !== undefined);
+        const snapshot = { ...lifecycle(heart), tell, end, refusal };
         if (!includeLive) return { ...snapshot, live: undefined };
         try {
           return { ...snapshot, live: { ...statusFacts(heart), lastActivityAt: lastActivityAt(heart) } };
@@ -335,11 +339,22 @@ function soulAt(heart: DatabaseSync, id: Soul["id"]): Soul | null {
 type NewTellStop = Readonly<{ cause: unknown }>;
 type TellAdmissionOptions = Readonly<{ signal?: AbortSignal; newTellStop?: NewTellStop }>;
 
+function sameTellImages(current: readonly TellImage[] = [], prior: readonly TellImage[] = []): boolean {
+  return (
+    current.length === prior.length &&
+    current.every(({ mimeType, sha256 }, position) => {
+      const image = prior[position];
+      return image?.mimeType === mimeType && image.sha256 === sha256;
+    })
+  );
+}
+
 function assertSameTell(tell: TellInput, existing: TellFact, interrupt: boolean): void {
   if (
     existing.body !== tell.body ||
     existing.initiator !== tell.initiator ||
-    (!interrupt && existing.recordedAt !== tell.recordedAt)
+    (!interrupt && existing.recordedAt !== tell.recordedAt) ||
+    !sameTellImages(tell.images, existing.images)
   )
     throw new Error(`tell ${tell.id} reused different input`);
 }
@@ -364,7 +379,7 @@ export async function recordTell(
     paths,
     (heart) => {
       if (soulAt(heart, akumaIdFromDirectoryName(basename(paths.directory)).id) === null) return { kind: "not-born" };
-      const existing = tellFact(heart, tell.id);
+      const existing = tellFactWithImages(heart, tell.id);
       if (existing === null && options.newTellStop !== undefined) throw options.newTellStop.cause;
       const body = interrupt ? latestBodyFact(heart) : null;
       const pause = interrupt ? pauseFact(heart) : null;
@@ -379,6 +394,7 @@ export async function recordTell(
         if (body === null || (pause !== null && pause.bodySequence !== body.sequence))
           return { kind: "unavailable", evidence: "untidy" };
       }
+      assertTellImageBudget(heart, tell.images);
       const sequence = insertTellFact(heart, tell);
       changeSurveillanceFact(heart, tell.initiator, false, tell.recordedAt);
       pruneActivityFacts(heart, ACTIVITY_LIMIT);
@@ -481,7 +497,7 @@ export function recordReport(
 }
 
 export function readTell(paths: AkumaPaths, id: string): Promise<TellFact | null> {
-  return withReadOnlyHeart(paths, (heart) => tellFact(heart, id));
+  return withReadOnlyHeart(paths, (heart) => tellFactWithImages(heart, id));
 }
 
 /** The receipt judge observes only retained witnesses of this exact admitted input. */
@@ -491,7 +507,8 @@ export async function readTellAction(paths: AkumaPaths, id: string, signal?: Abo
     (heart) => {
       const tell = tellFact(heart, id);
       if (tell === null) throw new Error(`Recorded Tell ${id} is missing from Heart`);
-      if (tellWasUndelivered(heart, id)) return { kind: "undelivered" } as const;
+      const negative = tellNegativeEvidence(heart, id);
+      if (negative !== undefined) return negative;
       const delivery = tell.deliveries[0];
       if (delivery !== undefined) {
         const turn = turnFact(heart, delivery.turnSequence);
@@ -504,7 +521,7 @@ export async function readTellAction(paths: AkumaPaths, id: string, signal?: Abo
       const pause = pauseFact(heart);
       if (pause !== null && pause.bodySequence !== body?.sequence) return { kind: "untidy" } as const;
       if (tell.binding !== undefined) {
-        const bound = turnFact(heart, tell.binding.turnSequence);
+        const bound = selectTurn(heart, "WHERE sequence = ? AND launch_refused = 0", tell.binding.turnSequence);
         if (bound?.bodySequence === body?.sequence && bound?.end?.outcome.kind === "failed")
           return { kind: "submission-failed", diagnostic: bound.end.outcome.diagnostic } as const;
       }
@@ -659,8 +676,8 @@ export async function beginTurn(
 export async function bindTellsToTurn(
   paths: AkumaPaths,
   input: Readonly<{ turnSequence: number; tellIds: readonly string[]; boundAt: string }>,
-): Promise<void> {
-  await withHeartTransaction(paths, (heart) => {
+): Promise<ReadonlyMap<string, readonly TellImage[]>> {
+  return await withHeartTransaction(paths, (heart) => {
     const turn = turnFact(heart, input.turnSequence);
     if (turn === null) throw new Error(`Akuma Turn ${input.turnSequence} is missing`);
     for (const tellId of input.tellIds) {
@@ -668,6 +685,7 @@ export async function bindTellsToTurn(
       if (isTellProtectedByPause(heart, tellId, turn.bodySequence)) throw new BodyControlledError();
       insertTellBindingFact(heart, { tellId, turnSequence: input.turnSequence, boundAt: input.boundAt });
     }
+    return selectTellImages(heart, input.tellIds);
   });
 }
 
@@ -709,8 +727,40 @@ function pruneAfterTurnEnds(heart: DatabaseSync, terminals: readonly ObservedTur
     pruneActivityFacts(heart, ACTIVITY_LIMIT, true);
 }
 
-export async function endTurn(paths: AkumaPaths, input: TurnEndInput): Promise<ObservedTurnEnd> {
+type ImageRefusalInput = Readonly<{ turnSequence: number; tellIds: readonly string[]; diagnostic: string; at: string }>;
+
+function admitImageRefusals(heart: DatabaseSync, { turnSequence, tellIds, diagnostic, at }: ImageRefusalInput): void {
+  const turn = turnFact(heart, turnSequence);
+  const body = latestBodyFact(heart);
+  if (!turn || turn.end || !body || body.sequence !== turn.bodySequence || body.end || body.hung || !tellIds.length)
+    throw new Error(`Akuma Turn ${turnSequence} cannot settle image refusal`);
+  const attached = heart.prepare(`SELECT 1 FROM tell_bindings b JOIN tell_images i ON i.tell_id = b.tell_id
+    WHERE b.tell_id = ? AND b.turn_sequence = ? LIMIT 1`);
+  for (const id of tellIds) {
+    const tell = tellFact(heart, id);
+    if (tell?.state !== "pending" || !attached.get(id, turnSequence) ||
+      tell.deliveries.some((delivery) => delivery.turnSequence === turnSequence))
+      throw new Error(`Akuma Tell ${id} has no unsubmitted image binding to Turn ${turnSequence}`);
+    if (isTellProtectedByPause(heart, id, body.sequence)) throw new BodyControlledError();
+    tellTerminalWriter(heart, "undelivered", at, tell.deliveries.length === 0, diagnostic)(id);
+  }
+}
+
+export async function refuseLiveImageTell(paths: AkumaPaths, input: ImageRefusalInput): Promise<void> {
+  await withHeartTransaction(paths, (heart) => {
+    admitImageRefusals(heart, input);
+    pruneActivityFacts(heart, ACTIVITY_LIMIT, true);
+  });
+}
+
+export async function endTurn(paths: AkumaPaths, input: TurnEndInput, refusedImages?: readonly string[]): Promise<ObservedTurnEnd> {
   return await withHeartTransaction(paths, (heart) => {
+    if (refusedImages !== undefined) {
+      if (input.outcome.kind !== "failed") throw new Error("An unsubmitted launch cannot produce an answer");
+      const { turnSequence, completedAt: at, outcome: { diagnostic } } = input;
+      admitImageRefusals(heart, { turnSequence, tellIds: refusedImages, diagnostic, at });
+      heart.prepare("UPDATE turns SET launch_refused = 1 WHERE sequence = ?").run(turnSequence);
+    }
     const terminal = admitTurnEnd(heart, input);
     pruneAfterTurnEnds(heart, [terminal]);
     return terminal;
@@ -1232,18 +1282,19 @@ function turnFact(database: DatabaseSync, turnSequence: number): TurnFact | null
   return selectTurn(database, "WHERE sequence = ?", turnSequence);
 }
 
-function terminalTurnForTell(database: DatabaseSync, tellId: string): TurnEndFact | undefined {
+function terminalTurnForTell(database: DatabaseSync, tellId: string, deliveredOnly: boolean): TurnEndFact | undefined {
   return selectTurn(
     database,
     `WHERE sequence = (
     SELECT t.sequence FROM tell_bindings b JOIN turns t ON t.sequence = b.turn_sequence
     WHERE b.tell_id = ? AND t.end_sequence IS NOT NULL
-      AND (t.outcome <> 'answered' OR EXISTS (
+      AND ((? = 0 AND t.outcome <> 'answered' AND t.launch_refused = 0) OR EXISTS (
         SELECT 1 FROM tell_deliveries d WHERE d.tell_id = b.tell_id AND d.turn_sequence = t.sequence
       ))
     ORDER BY b.sequence LIMIT 1
   )`,
     tellId,
+    Number(deliveredOnly),
   )?.end;
 }
 
@@ -1251,27 +1302,79 @@ function hasPendingTell(database: DatabaseSync): boolean {
   return database.prepare(`SELECT 1 FROM tells WHERE ${pendingTellSql} LIMIT 1`).get() !== undefined;
 }
 
+function assertTellImageBudget(database: DatabaseSync, images: readonly TellImage[] = []): void {
+  if (images.length === 0) return;
+  const incoming = images.reduce((sum, image) => sum + image.bytes.length, 0);
+  const retained = database.prepare("SELECT COALESCE(SUM(length(bytes)), 0) AS total FROM tell_images").get()!;
+  if (Number(retained.total) + incoming > MAX_HEART_IMAGE_BYTES)
+    throw new KeiyakuError("invalid-input", "Akuma Heart images would exceed the 64 MiB retained byte limit");
+}
+
 export function insertTellFact(database: DatabaseSync, tell: TellInput): number {
   const sequence = insertTimelineFact(database, "tell");
   database
     .prepare("INSERT INTO tells(id, sequence, body, initiator, schema_json, recorded_at) VALUES (?, ?, ?, ?, ?, ?)")
     .run(tell.id, sequence, tell.body, tell.initiator ?? null, null, tell.recordedAt);
+  if (tell.images?.length) {
+    const insert = database.prepare(
+      "INSERT INTO tell_images(tell_id, position, mime_type, bytes, sha256) VALUES (?, ?, ?, ?, ?)",
+    );
+    tell.images.forEach(({ mimeType, bytes, sha256 }, position) =>
+      insert.run(tell.id, position, mimeType, bytes, sha256),
+    );
+  }
   return sequence;
+}
+
+function selectTellImages(database: DatabaseSync, ids: readonly string[]): ReadonlyMap<string, readonly TellImage[]> {
+  const rows = database
+    .prepare(
+      `SELECT tell_id AS tellId, mime_type AS mimeType, bytes, sha256 FROM tell_images
+      WHERE tell_id IN (SELECT value FROM json_each(?)) ORDER BY tell_id, position`,
+    )
+    .all(JSON.stringify(ids)) as unknown as readonly (TellImage & { tellId: string })[];
+  const grouped = new Map<string, TellImage[]>();
+  for (const { tellId, ...image } of rows) {
+    const images = grouped.get(tellId);
+    if (images === undefined) grouped.set(tellId, [image]);
+    else images.push(image);
+  }
+  return grouped;
 }
 
 function tellFact(database: DatabaseSync, id: string): TellFact | null {
   return selectTellFacts(database, "id = ?", id)[0] ?? null;
 }
 
+function tellFactWithImages(database: DatabaseSync, id: string): TellFact | null {
+  const tell = tellFact(database, id);
+  if (tell === null) return null;
+  const images = selectTellImages(database, [id]).get(id);
+  return images === undefined ? tell : { ...tell, images };
+}
+
 function requireTell(database: DatabaseSync, id: string): void {
   if (database.prepare("SELECT 1 FROM tells WHERE id = ?").get(id) === undefined) throw new Error(`unknown tell ${id}`);
 }
 
+function undeliveredReceipt(database: DatabaseSync, id: string) {
+  return database.prepare(
+    "SELECT undelivered, image_refusal FROM tell_terminal_receipts WHERE tell_id = ? AND kind = 'undelivered'",
+  ).get(id) as { undelivered: number; image_refusal: string | null } | undefined;
+}
+
+function imageRefusal(receipt: ReturnType<typeof undeliveredReceipt>) {
+  if (receipt?.image_refusal == null) return undefined;
+  return { kind: "image-refused", diagnostic: receipt.image_refusal, undelivered: receipt.undelivered === 1 } as const;
+}
+
+function tellNegativeEvidence(database: DatabaseSync, id: string) {
+  const receipt = undeliveredReceipt(database, id);
+  return imageRefusal(receipt) ?? (receipt?.undelivered === 1 ? { kind: "undelivered" } as const : undefined);
+}
+
 function tellWasUndelivered(database: DatabaseSync, id: string): boolean {
-  const query = database.prepare(
-    "SELECT undelivered FROM tell_terminal_receipts WHERE tell_id = ? AND kind = 'undelivered'",
-  );
-  return query.get(id)?.undelivered === 1;
+  return undeliveredReceipt(database, id)?.undelivered === 1;
 }
 
 function insertTellDeliveryFact(database: DatabaseSync, input: TellDeliveryInput): boolean {
@@ -1291,11 +1394,13 @@ function insertTellDeliveryFact(database: DatabaseSync, input: TellDeliveryInput
   return true;
 }
 
-function tellTerminalWriter(database: DatabaseSync, kind: string, at: string, exact = false) {
-  const insert =
-    database.prepare(`INSERT INTO tell_terminal_receipts(tell_id, kind, received_at, undelivered) VALUES (?, ?, ?, ?)
-    ON CONFLICT(tell_id, kind) DO UPDATE SET undelivered = 1 WHERE excluded.undelivered > undelivered`);
-  return (id: string) => insert.run(id, kind, at, Number(exact && kind === "undelivered")).changes !== 0;
+function tellTerminalWriter(database: DatabaseSync, kind: string, at: string, exact = false, refusal?: string) {
+  const insert = database.prepare(`INSERT INTO tell_terminal_receipts(tell_id, kind, received_at, undelivered, image_refusal)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(tell_id, kind) DO UPDATE SET undelivered = MAX(undelivered, excluded.undelivered),
+      image_refusal = COALESCE(image_refusal, excluded.image_refusal)
+    WHERE excluded.undelivered > undelivered OR (image_refusal IS NULL AND excluded.image_refusal IS NOT NULL)`);
+  return (id: string) => insert.run(id, kind, at, Number(exact && kind === "undelivered"), refusal ?? null).changes !== 0;
 }
 
 function tellIdsForFence(database: DatabaseSync, turnSequence: number, fence: string): readonly string[] {

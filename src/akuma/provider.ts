@@ -20,7 +20,7 @@ export type {
   ToolInput,
   ToolResult,
 } from "./heart/facts.js";
-import type { AgentEvent, ToolCall, ToolInput, ToolResult } from "./heart/facts.js";
+import type { AgentEvent, TellImage, ToolCall, ToolInput, ToolResult } from "./heart/facts.js";
 
 // An already bounded adapter preview carries its loss into the event, not its JSON.
 const clippedToolCalls = new WeakSet<ToolCall>();
@@ -417,6 +417,20 @@ export function tellRegistry<Key>(fenceOf: (id: string) => string = (id) => id):
   };
 }
 
+export type LaunchTell = Readonly<{ id: string; text: string; images?: readonly TellImage[] }>;
+
+// This is pre-submission evidence, never a generic native prompt error.
+export class ImageTellRefusal extends Error {
+  constructor(readonly tellIds: readonly string[], diagnostic: string) {
+    super(diagnostic);
+  }
+}
+
+export function refuseTellImages(tells: readonly LaunchTell[], diagnostic: string): void {
+  const ids = tells.filter((tell) => tell.images?.length).map((tell) => tell.id);
+  if (ids.length > 0) throw new ImageTellRefusal(ids, diagnostic);
+}
+
 export function launchPrompt(tells: readonly Readonly<{ text: string }>[]): string {
   return tells
     .map((tell) => tell.text)
@@ -429,7 +443,7 @@ export type Session = Readonly<{
   events: AsyncIterable<AgentEvent>;
   receipts?: AsyncIterable<TellReceipt>;
   completion: Promise<TurnResult>;
-  tell?(tell: Readonly<{ id: string; text: string }>): Promise<TellSubmission>;
+  tell?(tell: LaunchTell): Promise<TellSubmission>;
 }>;
 
 /**
@@ -574,7 +588,7 @@ export function createProviderAttempt<Result>(
 }
 
 export type DriveInput = Readonly<{
-  launchTells: readonly Readonly<{ id: string; text: string }>[];
+  launchTells: readonly LaunchTell[];
   cwd: string;
   options: ProviderOptions;
   /** Fresh execution context, never part of the persisted personality recipe. */

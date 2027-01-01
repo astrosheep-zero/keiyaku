@@ -144,11 +144,13 @@ Address may use the explicit advanced complete library observation for this
 frozen expansion; it never becomes a second public catalogue.
 
 Explicit Heart reconciliation addresses one exact Akuma identity or Alias, or
-all recognized Akumas in the captured World. It needs no Repo, Contract,
-execution custody, or provider startup. A current or absent Heart contributes
-no upgrade. An unreadable or unsupported Heart fails an addressed request;
-a World request reports each such Heart without suppressing upgrades of its
-peers. Reconciliation does not authorize a roster, status, history, or Wait
+all recognized Akumas in the captured World. The caller supplies no Repo,
+Contract, or execution custody, and reconciliation never starts a provider.
+The Heart owner must obtain exclusive execution custody before upgrading and
+refuses an upgrade while that custody is busy. A current or absent Heart
+contributes no upgrade. An unreadable or unsupported Heart also fails an
+addressed request; a World request reports individual failures without
+suppressing upgrades of its peers. Reconciliation does not authorize a roster, status, history, or Wait
 observation to convert Heart custody.
 
 Selection composes public Akuma handles after address expansion. Plural

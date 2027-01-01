@@ -15,7 +15,7 @@ import {
 import { executeWaitAkuma, isWaitAbort, startWaitClock } from "./akuma-wait.js";
 import { createAkumaStream, type AkumaStreamSnapshot } from "./akuma-stream.js";
 import { observeLaunchPath } from "./body-launch.js";
-import { evidencedTellWake, wakeRecordedTell, type TellWake, type TellWakeMode, type TellWakeRuntime } from "./body.js";
+import { evidencedTellWake, tellWakeFailed, wakeRecordedTell, type TellWake, type TellWakeMode, type TellWakeRuntime } from "./body.js";
 import { acquireLeash, confirmAction, confirmationTimedOut } from "./control.js";
 import {
   HeldAkumaLeash,
@@ -39,7 +39,13 @@ import {
   type PauseFact,
 } from "./heart/index.js";
 import { parseExactHistorySelector, pathsForAkumaId, type AkumaId, type AkumaPaths } from "./identity.js";
-import { HeartUnbornError, type ReportAdmission, heartCorruptionError, localClosure } from "./heart/facts.js";
+import {
+  HeartUnbornError,
+  type ReportAdmission,
+  type TellImage,
+  heartCorruptionError,
+  localClosure,
+} from "./heart/facts.js";
 import type { ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "./projection.js";
 import { projectFact, projectSettledTurn, selectHistory } from "./projection.js";
 import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
@@ -313,13 +319,14 @@ export class AkumaOwner {
     body: string,
     options: Readonly<{
       tellId?: string;
+      images?: readonly TellImage[];
       recordedAt?: string;
       initiator?: string;
       signal?: AbortSignal;
       interrupt?: boolean;
     }> = {},
   ): Promise<InterruptTellAdmission & Readonly<{ workdirUnavailable?: true }>> {
-    const { initiator, signal } = options;
+    const { initiator, images, signal } = options;
     const soul = await readSoul(this.paths, signal, { allowAbsent: false });
     if (soul === null) return { kind: "not-born" };
     if (soul.id !== this.id) throw heartCorruptionError("Akuma soul does not match its coordinate");
@@ -335,6 +342,7 @@ export class AkumaOwner {
       kind: "tell" as const,
       id: options.tellId ?? randomUUID(),
       body,
+      ...(images === undefined ? {} : { images }),
       recordedAt: options.recordedAt ?? new Date().toISOString(),
       ...(initiator === undefined ? {} : { initiator }),
     };
@@ -360,6 +368,7 @@ export class AkumaOwner {
       observe?: (observation: LiveStatusObservation) => void | Promise<void>;
       witness?: (end: TurnEndFact) => void;
       witnessTurn?: (turn: `turn/${number}`) => void;
+      witnessRefusal?: (wake: Extract<TellWake, { kind: "image-refused" }>) => void;
       wake?: () => "launching" | "settled" | "failed";
     }> = {},
   ): Promise<Readonly<{ reason: WaitReason; end: TurnEndFact | undefined }>> {
@@ -383,25 +392,29 @@ export class AkumaOwner {
     };
     const deadline = options.timeoutMs === undefined ? Infinity : performance.now() + options.timeoutMs;
     const remaining = clock?.remaining ?? (() => deadline - performance.now());
+    const observeStep = async () => {
+      signal?.throwIfAborted();
+      const { tell, life, live, refusal } = await reader.tellOutcome(
+        tellId,
+        observe !== undefined,
+        signal,
+        clock?.beforeRead,
+        witness,
+      );
+      if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
+      const delivery = tell.deliveries[0];
+      if (delivery !== undefined) options.witnessTurn?.(`turn/${delivery.turnSequence}`);
+      if (refusal !== undefined) options.witnessRefusal?.(refusal);
+      const progress = executionProgress(life, true, options.wake?.());
+      await announce();
+      if (live !== undefined) await observe?.(await live());
+      signal?.throwIfAborted();
+      return refusal !== undefined || witnessed !== undefined ||
+        (tell.state === "told" && tell.binding === undefined) || progress === "stopped";
+    };
     try {
       for (;;) {
-        signal?.throwIfAborted();
-        const { tell, life, live } = await reader.tellOutcome(
-          tellId,
-          observe !== undefined,
-          signal,
-          clock?.beforeRead,
-          witness,
-        );
-        if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
-        const delivery = tell.deliveries[0];
-        if (delivery !== undefined) options.witnessTurn?.(`turn/${delivery.turnSequence}`);
-        const progress = executionProgress(life, true, options.wake?.());
-        await announce();
-        if (live !== undefined) await observe?.(await live());
-        signal?.throwIfAborted();
-        if (witnessed !== undefined || (tell.state === "told" && tell.binding === undefined) || progress === "stopped")
-          return { reason: "completed", end: witnessed };
+        if (await observeStep()) return { reason: "completed", end: witnessed };
         const left = remaining();
         if (left <= 0) return { reason: "deadline", end: witnessed };
         await wake.wait(500, left);
@@ -461,7 +474,7 @@ export class AkumaOwner {
     };
     if (mode === "observe") return await settle(options.signal ?? new AbortController().signal);
     return await confirmAction(options.signal, settle, async (signal) => {
-      if (receipt.wake.kind === "failed") return receipt;
+      if (tellWakeFailed(receipt.wake)) return receipt;
       let custody = "";
       try {
         if (barrier !== undefined && receipt.interruption?.kind === "pending") {

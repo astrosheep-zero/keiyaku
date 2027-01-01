@@ -129,8 +129,12 @@ eligible pending input into another Turn under its held leash. Clean idle
 settlement atomically refuses pending input or admitted control, so input racing
 settlement is either drained there or remains pending for an ordinary wake.
 Failed provider setup or execution strands the Body and retains unrelated
-pending input. There is no automatic successor launch, terminalization of queued
-input, or recovery service; a later ordinary Tell can wake retained work.
+pending input. A proved image capability refusal instead settles the exact
+refused Tell without retrying it. A refused launch closes its unsubmitted Turn;
+after provider retirement the same Body may drain the other inputs. A refused
+live Tell does not end the active Turn. Neither case supplies a delivery
+witness for that attempt. There is no automatic successor Body launch or
+recovery service; a later ordinary Tell can wake retained work.
 
 ## Tell And Control
 

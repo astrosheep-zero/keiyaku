@@ -17,6 +17,7 @@ import {
 import { executeTellAkuma } from "./akuma-selection-execution.js";
 import { type AkumaStatus } from "./akuma.js";
 import { type KillEvidence } from "./heart/index.js";
+import { decodeTellImages, type TellImageInput } from "./heart/facts.js";
 import { captureAkumaHost, type AkumaHostOptions } from "../body-host.js";
 export type { AkumaHostOptions } from "../body-host.js";
 import type { BodyLauncher } from "./body-launch.js";
@@ -44,7 +45,13 @@ export type AkumaReportResult =
   | Readonly<{ kind: "refused"; reason: "not-born" | "not-executing" }>;
 
 export type AkumaTellOptions = AkumaSignalOptions &
-  Readonly<{ interrupt?: boolean; initiator?: string; wait?: boolean; timeoutMs?: number }>;
+  Readonly<{
+    images?: readonly TellImageInput[];
+    interrupt?: boolean;
+    initiator?: string;
+    wait?: boolean;
+    timeoutMs?: number;
+  }>;
 export type { AkumaTellResult, KillEvidence };
 
 function signalOption(value: unknown): AbortSignal | undefined {
@@ -87,15 +94,20 @@ export class Akuma {
     if (typeof options !== "object" || options === null || Array.isArray(options))
       throw new KeiyakuError("invalid-input", "Akuma tell options must be an object");
     const unknown = Object.keys(options).find(
-      (key) => !["interrupt", "initiator", "signal", "timeoutMs", "wait"].includes(key),
+      (key) => !["images", "interrupt", "initiator", "signal", "timeoutMs", "wait"].includes(key),
     );
     if (unknown !== undefined)
       throw new KeiyakuError("invalid-input", `Akuma tell options has unknown field: ${unknown}`);
     validateTellObservation(options);
     const signal = signalOption(options.signal);
     signal?.throwIfAborted();
+    const { images: attachments, ...execution } = options;
+    const images = decodeTellImages(attachments);
+    if (images === undefined && prompt.trim() === "")
+      throw new KeiyakuError("invalid-input", "Akuma tell prompt must be nonblank unless images are supplied");
     const input = {
-      ...options,
+      ...execution,
+      ...(images === undefined ? {} : { images }),
       spawn: this.#spawn,
       path: this.#root,
       id: this.id,

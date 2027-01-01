@@ -2,6 +2,7 @@ import type { ModelRef, V2Event } from "@opencode/client";
 import { SessionMessage } from "@opencode/schema/session-message";
 import {
   createProviderAttempt,
+  refuseTellImages,
   launchPrompt,
   tellRegistry,
   type ProviderAdapter,
@@ -316,7 +317,8 @@ async function openTurn(input: DriveSessionInput, runtime: NativeOpencodeRuntime
   let submissions: Promise<unknown> = admission.initial;
   return {
     ...turn.session(initial),
-    tell(tell) {
+    async tell(tell) {
+      refuseTellImages([tell], "opencode-sdk does not support image attachments");
       const next = submissions.then(async () => {
         if (turn.terminal || signal.aborted) return { kind: "turn-ended" } as const;
         const id = SessionMessage.ID.create();
@@ -344,6 +346,7 @@ export function createOpencodeProvider(
       }
     },
     ...providerLifecycle(async (input, custody) => {
+      refuseTellImages(input.launchTells, "opencode-sdk does not support image attachments");
       admit(input.options);
       const resumeID = input.session.kind === "resume" ? sessionId(input.session.coordinate) : undefined;
       const runtime = await openRuntime({

@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { AkumaCaller } from "../src/akuma/caller.js";
-import { HeldAkumaLeash, readSoul } from "../src/akuma/heart/index.js";
+import { HeldAkumaLeash, readSoul, readTell, recordTell } from "../src/akuma/heart/index.js";
+import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { parseAkumaId, pathsForAkumaId } from "../src/akuma/identity.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";
 import { claudeProvider } from "../src/akuma/providers/claude/index.js";
 import { attributionDbPath, readOrigin } from "../src/attribution/index.js";
 import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
-import { Akumas, Keiyaku, KeiyakuError, World, type WorldRoot } from "../src/index.js";
+import { Akumas, Keiyaku, KeiyakuError, World, type TellImageInput, type TellImageMimeType, type WorldRoot } from "../src/index.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
-import { allocatedHeart, bornLineageAkuma, claudeBodyLaunch, driveWithTell, seedLegacySchema } from "./support/akuma-fixtures.js";
-import { answering, fixtureHost } from "./support/akuma-tell.js";
+import { allocatedHeart, bornDirectAkuma, bornLineageAkuma, claudeBodyLaunch, driveWithTell, seedLegacySchema } from "./support/akuma-fixtures.js";
+import { answering, bornWorld, fixtureHost } from "./support/akuma-tell.js";
 import { cleanupSpawnCapableFixtureForTest, installAkumaBodyPidReceipt, temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
 
@@ -138,6 +140,7 @@ test("the roster stays compact while status, wait and exact history agree on the
   }
   const status = await handle.status();
   assert.deepEqual({ cwd: status.cwd, outcome: status.outcome }, { cwd: world, outcome });
+  assert.ok(!("lastActivityAt" in status), "the provider's session coordinate is not worker activity");
   assert.deepEqual(await handle.history({ id: turn }), { kind: "akuma-exact", akumaId: id, outcome });
   assert.deepEqual((await handle.wait()).status, { akuma: id, ...outcome });
 
@@ -151,6 +154,78 @@ test("the roster stays compact while status, wait and exact history agree on the
     leash.release();
   }
   assert.equal(await handle.kill(), "already-stopped");
+});
+
+function imageInput(mimeType: TellImageMimeType, bytes: Uint8Array): TellImageInput {
+  return { mimeType, data: Buffer.from(bytes).toString("base64") };
+}
+
+test("image-only SDK Tell retains ordered input and replays exactly, without loading pixels for observation", async (t) => {
+  const { spawn, bodies } = fixtureHost(t, adapter, AT);
+  const { akuma, allocated: { paths } } = await bornWorld(temporaryDirectory(t, "kei-image-tell-"), "1a6e0001", spawn);
+  const pixels = [Uint8Array.of(255, 0, 17), Uint8Array.of(32, 0, 13, 9)];
+  const images = [imageInput("image/png", pixels[0]!), imageInput("image/webp", pixels[1]!)];
+  const submitted = akuma.tell("", { images, wait: true, timeoutMs: 5_000 });
+  images.reverse(); // The caller no longer owns the admitted order after submission.
+  const result = await submitted;
+  await Promise.all(bodies);
+  const tell = await readTell(paths, result.tellId);
+  assert.ok(tell?.images);
+  assert.equal(tell.body, "");
+  assert.equal(tell.state, "told");
+  assert.deepEqual(tell.images, pixels.map((bytes, position) => ({
+    mimeType: position === 0 ? "image/png" : "image/webp", bytes, sha256: createHash("sha256").update(bytes).digest("hex"),
+  })));
+  const replay = { kind: "tell", id: tell.id, body: tell.body, recordedAt: tell.recordedAt, images: tell.images } as const;
+  assert.deepEqual(await recordTell(paths, replay), { kind: "recorded", tell });
+  const [first, second] = tell.images;
+  assert.ok(first && second);
+  await assert.rejects(recordTell(paths, { ...replay, images: [second, first] }), /reused different input/u);
+  await assert.rejects(recordTell(paths, { ...replay, images: [{ ...first, mimeType: "image/jpeg" }, second] }), /reused different input/u);
+
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    assert.ok(!sql.includes("tell_images"), "public observation must not query Tell attachments");
+    return prepare.call(this, sql);
+  });
+  const status = await akuma.status();
+  assert.equal(status.outcome?.state, "done");
+  const history = await akuma.history();
+  const stream = akuma.stream()[Symbol.asyncIterator]();
+  try {
+    const window = await stream.next();
+    assert.equal(window.done, false);
+    assert.ok(history.events.some((event) => event.kind === "input" && event.id === tell.sequence && !("images" in event)));
+    const entry = window.value.rows.find((row) => row.kind === "tell");
+    assert.ok(entry && entry.tellId === tell.id && !("images" in entry));
+  } finally {
+    await stream.return?.();
+  }
+});
+
+test("retained image bytes share one Heart budget and are released with their Tell", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "kei-image-budget-"));
+  const { id, paths, leash } = await bornDirectAkuma({ root: world, akumaName: "claude", draw: "1a6e0002", createdAt: AT });
+  try {
+    await leash.recordBody(paths, { leashTakenAt: AT });
+    const akuma = Akumas.of(world).akuma(id);
+    const mib = 1024 * 1024;
+    const large = imageInput("image/png", new Uint8Array(5 * mib));
+    const full = [large, large, large, imageInput("image/gif", new Uint8Array(mib))];
+    const { tellId: oldest } = await akuma.tell(" ", { images: full });
+    for (let i = 0; i < 3; i++) await akuma.tell(" ", { images: full });
+    const single = [imageInput("image/jpeg", Uint8Array.of(1))];
+    await assert.rejects(akuma.tell("", { images: single }), { category: "invalid-input", message: /64 MiB/u });
+    await withHeartTransaction(paths, (db) => {
+      assert.equal(db.prepare("SELECT COUNT(*) AS count FROM tells").get()?.count, 4);
+      db.prepare("DELETE FROM timeline WHERE sequence = (SELECT sequence FROM tells WHERE id = ?)").run(oldest);
+      assert.equal(db.prepare("SELECT COUNT(*) AS count FROM tell_images").get()?.count, 12);
+    });
+    const admitted = await akuma.tell("", { images: single });
+    assert.ok(admitted.tellId);
+  } finally {
+    leash.release();
+  }
 });
 
 const caller = { kind: "external", integration: "test", id: "root" } as const;

@@ -165,9 +165,11 @@ reading a World. Successful loads are reused; failed checks retry on demand.
   search. Unwitnessed results end only the associated tool item as canceled.
 - **Steer & prompt**: message text, text attachments, review comments,
   forge/GitHub references, and uploaded-file metadata are passed in order as
-  one nonblank plain-text Tell. Attachment-only messages are allowed; uploaded
-  file contents are never read. Commands, images, and output schemas are
-  refused. Ordinary Steer calls SDK `tell` without interrupting (holding racing
+  one Tell. The `prompt.image` capability forwards PNG, JPEG, GIF, and WebP
+  attachments in order to the image-capable Keiyaku SDK, with or without text.
+  Uploaded file contents are never read, and image bytes do not enter the
+  mirror timeline. Commands, other image types, and output schemas are refused.
+  Ordinary Steer calls SDK `tell` without interrupting (holding racing
   history publication until correlated via `clientMessageId` and admitted
   `tellId`). Auto prompts correlate only their own Tell's latest delivery and
   open Turn; pending or ended Tells still

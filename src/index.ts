@@ -57,6 +57,7 @@ export type {
   KillEvidence,
 } from "./akuma/index.js";
 export type { TellObserver } from "./akuma/akuma-selection-execution.js";
+export type { TellImageInput, TellImageMimeType } from "./akuma/heart/facts.js";
 export type { LiveStatusObservation } from "./akuma/akuma-observe.js";
 export type { ContractId, ContractState } from "./core/facts/types.js";
 export { Kanshi } from "./kanshi/index.js";

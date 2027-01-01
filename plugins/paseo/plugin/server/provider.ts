@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { stripVTControlCharacters } from "node:util";
 import { negotiateProviderCapabilities, type ProviderConnection, type ProviderEvent, type ProviderPrompt, type ProviderRegistration, type ProviderStatus } from "@getpaseo/plugin/server/provider";
 import type { AkumaTransport } from "./transport.js";
-import { messageText, tellPresentation } from "./message.js";
+import { extractMessage, tellPresentation, type ExtractedMessage } from "./message.js";
 import { createMirror } from "./mirror.js";
 import { modelConfig, mirrorTarget } from "./model.js";
 import type { StopAttempt } from "./stop.js";
@@ -25,7 +25,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
     ...(probe === undefined ? {} : { status: probe }),
     async connect(request): Promise<ProviderConnection> {
       if (!request.versions.includes(1)) throw new Error("Provider protocol version 1 is required");
-      const capabilities = negotiateProviderCapabilities(request.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime"]);
+      const capabilities = negotiateProviderCapabilities(request.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "prompt.image", "session.can_stop_runtime"]);
       const listeners = new Set<(event: ProviderEvent) => void>();
       const local = new Map<string, { stop(): Promise<void>; stopExecution(requestId: string): Promise<void>; prompt(prompt: ProviderPrompt): Promise<void> }>();
       let closed = false;
@@ -121,10 +121,10 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
                 const respond = (result: Extract<ProviderEvent, { type: "session.prompt_result" }>["result"]) => emit({
                   type: "session.prompt_result", sessionId: input.sessionId, clientMessageId: prompt.clientMessageId, result,
                 });
-                let text: string;
+                let message: ExtractedMessage;
                 try {
                   cancellation.signal.throwIfAborted();
-                  text = messageText(prompt);
+                  message = extractMessage(prompt);
                 } catch (error) {
                   const failure = error instanceof Error ? error : new Error(String(error));
                   respond({ type: "failed", error: { message: failure.message } });
@@ -139,7 +139,8 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
                 const release = mirror.hold();
                 const submission = (async () => {
                   try {
-                    const admitted = tellPresentation(await transport.tell(world, target.akuId, cancellation.signal, text), text, steerTurnId);
+                    const receipt = await transport.tell(world, target.akuId, cancellation.signal, message.text, message.images);
+                    const admitted = tellPresentation(receipt, message.text, steerTurnId);
                     // Observe once while publication is held. An idle send may have
                     // started real work even when its receipt still says pending.
                     await session.observe();
@@ -152,7 +153,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
                     respond({ type: "failed", error: { message: failure.message } });
                     await session.observe();
                     // Do not let the host treat an uncertain write as "unavailable"
-                    // and replace execution before resubmitting the same text.
+                    // and replace execution before resubmitting the same input.
                     throw failure;
                   } finally {
                     release(!cancellation.signal.aborted);

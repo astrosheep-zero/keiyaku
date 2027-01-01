@@ -27,12 +27,13 @@ import {
   launchPrompt,
   modelEvent,
   noteEvent,
+  refuseTellImages,
   tellRegistry,
   type AttemptCustody,
   type ForkInput,
+  type LaunchTell,
   type ProviderAdapter,
   type Session,
-  type TellSubmission,
   type TurnResult,
 } from "../../provider.js";
 import { providerLifecycle, type DriveSessionInput } from "../lifecycle.js";
@@ -243,6 +244,21 @@ async function retirePiSession(native: PiNativeSession): Promise<void> {
   if (failure !== undefined) throw failure;
 }
 
+function piImages(native: PiNativeSession, tells: readonly LaunchTell[]) {
+  if (!tells.some((tell) => tell.images?.length)) return [];
+  const { model, settingsManager } = native;
+  if (settingsManager.getBlockImages()) refuseTellImages(tells, "Pi settings block image attachments");
+  if (model?.api === "pi-virtual") refuseTellImages(tells, "Pi cannot verify image support before virtual model routing");
+  if (model?.input.includes("image") !== true) refuseTellImages(tells, "Pi session model does not support image attachments");
+  return tells.flatMap((tell) =>
+    (tell.images ?? []).map(({ bytes, mimeType }) => ({
+      type: "image" as const,
+      data: Buffer.from(bytes).toString("base64"),
+      mimeType,
+    })),
+  );
+}
+
 async function drivePi(
   sdk: PiSdk,
   config: PiConfig,
@@ -312,6 +328,7 @@ async function drivePi(
       return retired;
     },
   });
+  let images: ReturnType<typeof piImages>;
   try {
     // Deliver every queued Tell at the next native boundary, not one per Turn.
     agent.steeringMode = "all";
@@ -336,6 +353,7 @@ async function drivePi(
     });
     await abortable(binding, signal);
     signal.throwIfAborted();
+    images = piImages(native, input.launchTells);
     events.emit({ type: "session", coordinate: { sessionFile: native.sessionFile, sessionId: native.sessionId } });
     for (const failure of extensionErrors) {
       events.emit(noteEvent(`Pi extension load failed: ${failure.path}: ${failure.error}`));
@@ -349,7 +367,9 @@ async function drivePi(
   prompting = Promise.resolve().then(async () => {
     if (signal.aborted || turn.terminal) return;
     try {
-      await native.prompt(launchPrompt(input.launchTells));
+      const text = launchPrompt(input.launchTells);
+      if (images.length > 0) await native.prompt(text, { images, expandPromptTemplates: false });
+      else await native.prompt(text);
       if (turn.terminal) return;
       if (aborting) return finish(aborted);
       if (terminalFailure !== null) return finish({ kind: "failed", diagnostic: terminalFailure });
@@ -364,11 +384,13 @@ async function drivePi(
   });
   return {
     ...turn.session(native.sessionId),
-    tell: (tell: Readonly<{ id: string; text: string }>): Promise<TellSubmission> => {
-      if (turn.terminal) return Promise.resolve({ kind: "turn-ended" });
+    async tell(tell) {
+      if (turn.terminal) return { kind: "turn-ended" };
+      const { text } = tell;
+      const images = piImages(native, [tell]);
       const message: PiNativeMessage = {
         role: "user",
-        content: [{ type: "text", text: tell.text }],
+        content: [...(text.length > 0 || images.length === 0 ? [{ type: "text" as const, text }] : []), ...images],
         timestamp: new Date().getTime(),
       };
       const submission = tells.register(message, tell.id);

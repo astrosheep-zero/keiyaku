@@ -4,6 +4,7 @@ import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import * as acp from "@agentclientprotocol/sdk";
 import { isKeiyakuError } from "../src/errors.js";
+import { decodeTellImages } from "../src/akuma/heart/facts.js";
 import type { AgentEvent, DriveInput, Session } from "../src/akuma/provider.js";
 import { createAcpEventState } from "../src/akuma/providers/acp/events.js";
 import { decodeAntigravityConfig } from "../src/akuma/providers/antigravity/config.js";
@@ -347,6 +348,52 @@ test(
     await attempt.closed;
   },
 );
+
+const imageTell = { id: "vision", text: "", images: decodeTellImages([{ mimeType: "image/gif", data: "AQID" }])! };
+const imageBlock = { type: "image", mimeType: "image/gif", data: "AQID" };
+
+test("Antigravity submits advertised images on launch and live handoff", timeout, async (t) => {
+  const f = fake({ capabilities: { ...caps, promptCapabilities: { image: true } } });
+  const attempt = f.provider.start(fresh({ launchTells: [{ ...imageTell, text: "inspect" }] }));
+  t.after(() => attempt.forceDispose());
+  const session = await attempt.result;
+  const p0 = await f.prompt();
+  const receipt = session.tell!(imageTell);
+  const p1 = await f.prompt(1);
+  assert.deepEqual(f.prompts, [
+    { sessionId, prompt: [{ type: "text", text: "inspect" }, imageBlock] },
+    { sessionId, prompt: [imageBlock] },
+  ]);
+  p0.end();
+  assert.deepEqual(await receipt, accepted("vision"));
+  await p1.message("seen", "step-1");
+  p1.end();
+  assert.deepEqual(await session.completion, { kind: "answered", answer: "seen", historyId: "step-1" });
+  await attempt.closed;
+});
+
+test("Antigravity refuses unadvertised images before prompt or handoff", timeout, async (t) => {
+  const unsupported = fake();
+  const refused = unsupported.provider.start(fresh({ launchTells: [imageTell] }));
+  await assert.rejects(refused.result, /ACP session does not support image attachments/u);
+  await refused.closed;
+  assert.deepEqual(unsupported.prompts, []);
+
+  const { f, attempt, session, prompt } = await start();
+  t.after(() => attempt.forceDispose());
+  await assert.rejects(session.tell!(imageTell), /ACP session does not support image attachments/u);
+  const receipt = steer(session, "text");
+  const successor = await f.prompt(1);
+  assert.deepEqual(f.prompts.map(({ prompt }) => prompt), [
+    [{ type: "text", text: "begin" }], [{ type: "text", text: "steer text" }],
+  ]);
+  prompt.end();
+  assert.deepEqual(await receipt, accepted("text"));
+  await successor.message("done", "step-1");
+  successor.end();
+  assert.equal((await session.completion).kind, "answered");
+  await attempt.closed;
+});
 
 test("a tell crossing natural completion runs exactly once on the same session", timeout, async () => {
   const { f, attempt, session, prompt: p0 } = await start();

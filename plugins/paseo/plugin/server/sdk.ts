@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ProviderStatus } from "@getpaseo/plugin/server/provider";
 import type { KanshiBoardInput } from "./kanshi-board.js";
 import { historySchema, tellSchema, type History } from "./keiyaku.js";
+import type { TellImageInput } from "./message.js";
 import { stopAttempt } from "./stop.js";
 import { raceAbort, type AkumaTransport, type AliasBinding, type AliasesReader, type CallerReader } from "./transport.js";
 
@@ -19,7 +20,7 @@ const callerSchema = z.discriminatedUnion("kind", [
 ]);
 
 type PublicAkuma = {
-  tell(text: string, options: Readonly<{ signal: AbortSignal }>): Promise<unknown>;
+  tell(text: string, options: Readonly<{ signal: AbortSignal; images?: readonly TellImageInput[] }>): Promise<unknown>;
   kill(options: Readonly<{ signal: AbortSignal }>): Promise<unknown>;
   status(): Promise<unknown>;
   stream(options: Readonly<{ signal: AbortSignal }>): AsyncIterable<unknown>;
@@ -239,9 +240,9 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
     }
   }
 
-  const tell: AkumaTransport["tell"] = async (world, akuId, signal, text) => {
+  const tell: AkumaTransport["tell"] = async (world, akuId, signal, text, images) => {
     const value = await request(signal, (sdk, requestSignal) =>
-      sdk.Akumas.of(world).akuma(akuId).tell(text, { signal: requestSignal }));
+      sdk.Akumas.of(world).akuma(akuId).tell(text, { signal: requestSignal, ...(images === undefined ? {} : { images }) }));
     const decoded = tellSchema.parse(value);
     if (decoded.akumaId !== akuId)
       throw new Error("Keiyaku Tell outcome is uncertain: the admission receipt did not name the selected Akuma");

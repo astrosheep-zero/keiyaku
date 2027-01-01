@@ -117,9 +117,11 @@ function tellCaveats(receipt: TellReceipt) {
       ? [
           `wake failed${wake.reason === undefined ? "" : ` (${wake.reason})`}: ${newline < 0 ? wake.diagnostic : wake.diagnostic.slice(0, newline)}${wake.logPath === undefined ? "" : `; log ${wake.logPath}`}${newline < 0 ? "" : wake.diagnostic.slice(newline)}`,
         ]
-      : wake.kind === "confirmation-stopped"
-        ? [`confirmation stopped (${wake.reason}): ${wake.diagnostic}`]
-        : [];
+      : wake.kind === "image-refused"
+        ? [wake.diagnostic]
+        : wake.kind === "confirmation-stopped"
+          ? [`confirmation stopped (${wake.reason}): ${wake.diagnostic}`]
+          : [];
   const warnings =
     interruption?.kind === "pending"
       ? ["interrupt pending"]
@@ -157,7 +159,8 @@ export function tellAnswerResult(
         kind: "failed",
         ...facts,
         errors: Object.freeze([first, ...rest] as const),
-        ...(wake.kind === "failed" && wake.reason === "undelivered" ? { undelivered: true } : {}),
+        ...((wake.kind === "failed" && wake.reason === "undelivered") ||
+          (wake.kind === "image-refused" && wake.undelivered) ? { undelivered: true } : {}),
       };
 }
 

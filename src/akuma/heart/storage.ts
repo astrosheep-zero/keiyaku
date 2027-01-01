@@ -3,20 +3,25 @@ import { lstat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
 import type { AkumaPaths } from "../identity.js";
-import { heartCorruptionError, type LeashProbe, type SealFact } from "./facts.js";
+import { heartCorruptionError, TELL_IMAGE_MIME_TYPES, type LeashProbe, type SealFact } from "./facts.js";
 
-const HEART_SCHEMA_VERSION = 33n;
+const HEART_SCHEMA_VERSION = 34n;
+const UPGRADABLE_HEART_SCHEMA_VERSION = 33n;
 const LEASH_SCHEMA_VERSION = 4;
 
 export class UnsupportedHeartSchemaError extends Error {
   override name = "UnsupportedHeartSchemaError";
 }
 
-function checkHeartSchema(database: DatabaseSync, path: string): void {
+function readHeartSchemaVersion(database: DatabaseSync, path: string): bigint {
   const query = database.prepare("SELECT version FROM akuma_schema WHERE singleton = 1");
   query.setReadBigInts(true);
   const version = query.get()?.version;
   if (typeof version !== "bigint") throw heartCorruptionError(`Akuma heart schema version is corrupt: ${path}`);
+  return version;
+}
+
+function checkHeartSchemaVersion(version: bigint, path: string): void {
   if (version !== HEART_SCHEMA_VERSION)
     throw new UnsupportedHeartSchemaError(
       `Akuma heart schema version must be ${HEART_SCHEMA_VERSION}; found ${version}: ${path}`,
@@ -28,12 +33,30 @@ function assertLeashSchemaVersion(database: DatabaseSync): void {
     throw new Error(`Akuma leash schema version must be ${LEASH_SCHEMA_VERSION}`);
 }
 
-export const HEART_SCHEMA = `
+const HEART_VERSION_SCHEMA = `
   CREATE TABLE IF NOT EXISTS akuma_schema (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     version INTEGER NOT NULL CHECK (version = ${HEART_SCHEMA_VERSION})
   ) STRICT;
   INSERT OR IGNORE INTO akuma_schema(singleton, version) VALUES (1, ${HEART_SCHEMA_VERSION});
+`;
+
+const TELL_IMAGES_SCHEMA = `
+  CREATE TABLE tell_images (
+    tell_id TEXT NOT NULL REFERENCES tells(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    mime_type TEXT NOT NULL CHECK (mime_type IN ('${TELL_IMAGE_MIME_TYPES.join("', '")}')),
+    bytes BLOB NOT NULL CHECK (length(bytes) > 0),
+    sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+    PRIMARY KEY (tell_id, position)
+  ) STRICT;
+`;
+
+const LAUNCH_REFUSED_COLUMN = "launch_refused INTEGER NOT NULL DEFAULT 0 CHECK (launch_refused IN (0, 1))";
+const IMAGE_REFUSAL_COLUMN = "image_refusal TEXT";
+
+export const HEART_SCHEMA = `
+  ${HEART_VERSION_SCHEMA}
   CREATE TABLE IF NOT EXISTS soul (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     soul_json TEXT NOT NULL CHECK (json_valid(soul_json))
@@ -70,6 +93,7 @@ export const HEART_SCHEMA = `
     schema_json TEXT CHECK (schema_json IS NULL OR json_valid(schema_json)),
     diagnostic TEXT,
     completed_at TEXT,
+    ${LAUNCH_REFUSED_COLUMN},
     CHECK (
       (outcome = 'answered' AND session_json IS NOT NULL AND answer IS NOT NULL AND diagnostic IS NULL
         AND ((schema_json IS NULL AND answer_json IS NULL) OR (schema_json IS NOT NULL AND answer_json IS NOT NULL)))
@@ -122,6 +146,7 @@ export const HEART_SCHEMA = `
     schema_json TEXT CHECK (schema_json IS NULL OR json_valid(schema_json)),
     recorded_at TEXT NOT NULL
   ) STRICT;
+  ${TELL_IMAGES_SCHEMA}
   CREATE TABLE IF NOT EXISTS tell_bindings (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     tell_id TEXT NOT NULL REFERENCES tells(id) ON DELETE CASCADE,
@@ -145,6 +170,7 @@ export const HEART_SCHEMA = `
     kind TEXT NOT NULL,
     received_at TEXT NOT NULL,
     undelivered INTEGER NOT NULL CHECK (undelivered = 0 OR (undelivered = 1 AND kind = 'undelivered')),
+    ${IMAGE_REFUSAL_COLUMN},
     PRIMARY KEY (tell_id, kind)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS tell_dispositions (
@@ -229,10 +255,14 @@ async function openExistingDatabase(path: string, mode: "rw" | "ro" = "rw"): Pro
   }
 }
 
-async function assertCurrentHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
+async function observeHeartSchemaVersion(paths: AkumaPaths, signal?: AbortSignal): Promise<bigint> {
   signal?.throwIfAborted();
   using reader = await openExistingDatabase(paths.heart, "ro");
-  await acquire(() => checkHeartSchema(reader, paths.heart), signal);
+  return await acquire(() => readHeartSchemaVersion(reader, paths.heart), signal);
+}
+
+async function assertCurrentHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
+  checkHeartSchemaVersion(await observeHeartSchemaVersion(paths, signal), paths.heart);
 }
 
 export async function classifyHeartSchema(paths: AkumaPaths): Promise<"supported" | "unsupported" | "absent"> {
@@ -270,15 +300,15 @@ async function acquire<T>(operation: () => T, signal?: AbortSignal): Promise<T> 
 async function transact<T>(
   database: DatabaseSync,
   path: string,
-  mode: "read" | "write",
+  mode: "read" | "write" | "upgrade",
   body: (database: DatabaseSync) => T,
   signal?: AbortSignal,
 ): Promise<T> {
   await acquire(() => {
     try {
-      database.exec(mode === "write" ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED");
+      database.exec(mode === "read" ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE");
       // DEFERRED acquires its snapshot on the first read, not on BEGIN.
-      checkHeartSchema(database, path);
+      if (mode !== "upgrade") checkHeartSchemaVersion(readHeartSchemaVersion(database, path), path);
     } catch (error) {
       rollbackTransaction(database);
       throw error;
@@ -394,7 +424,7 @@ async function hasHeartWal(paths: AkumaPaths): Promise<boolean> {
 
 async function checkpoint(paths: AkumaPaths): Promise<void> {
   using database = await openExistingDatabase(paths.heart);
-  checkHeartSchema(database, paths.heart);
+  checkHeartSchemaVersion(readHeartSchemaVersion(database, paths.heart), paths.heart);
   database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
 }
 
@@ -409,12 +439,42 @@ export async function checkpointHeartBestEffort(paths: AkumaPaths): Promise<void
   }
 }
 
-export async function reconcileHeartWal(paths: AkumaPaths, signal?: AbortSignal): Promise<void> {
-  await assertCurrentHeart(paths, signal);
-  if (!(await hasHeartWal(paths))) return;
+async function upgradeHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
   signal?.throwIfAborted();
-  using seat = await tryLeash(paths, "observe");
-  if (seat !== null) await checkpoint(paths);
+  using seat = await tryLeash(paths);
+  if (seat === null) throw new Error(`Cannot upgrade Akuma Heart while execution custody is busy: ${paths.heart}`);
+  using database = await openExistingDatabase(paths.heart);
+  const upgraded = await transact(
+    database,
+    paths.heart,
+    "upgrade",
+    (heart) => {
+      const version = readHeartSchemaVersion(heart, paths.heart);
+      if (version !== UPGRADABLE_HEART_SCHEMA_VERSION) {
+        checkHeartSchemaVersion(version, paths.heart);
+        return false;
+      }
+      heart.exec(`DROP TABLE akuma_schema; ${HEART_VERSION_SCHEMA} ${TELL_IMAGES_SCHEMA}
+        ALTER TABLE turns ADD COLUMN ${LAUNCH_REFUSED_COLUMN};
+        ALTER TABLE tell_terminal_receipts ADD COLUMN ${IMAGE_REFUSAL_COLUMN};`);
+      return true;
+    },
+    signal,
+  );
+  if (await hasHeartWal(paths)) database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+  return upgraded;
+}
+
+export async function reconcileHeartStorage(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
+  const version = await observeHeartSchemaVersion(paths, signal);
+  if (version === UPGRADABLE_HEART_SCHEMA_VERSION) return await upgradeHeart(paths, signal);
+  checkHeartSchemaVersion(version, paths.heart);
+  if (await hasHeartWal(paths)) {
+    signal?.throwIfAborted();
+    using seat = await tryLeash(paths, "observe");
+    if (seat !== null) await checkpoint(paths);
+  }
+  return false;
 }
 
 export async function initializeHeart(paths: AkumaPaths): Promise<void> {
@@ -425,7 +485,7 @@ export async function initializeHeart(paths: AkumaPaths): Promise<void> {
     using heart = new DatabaseSync(paths.heart);
     heart.exec("PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL");
     heart.exec(HEART_SCHEMA);
-    checkHeartSchema(heart, paths.heart);
+    checkHeartSchemaVersion(readHeartSchemaVersion(heart, paths.heart), paths.heart);
   }
   using leash = new DatabaseSync(paths.leash);
   leash.exec(LEASH_SCHEMA);

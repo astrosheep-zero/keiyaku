@@ -11,9 +11,10 @@ import type { WorldRoot } from "../world.js";
 import type { LiveStatusObservation, OutcomeObserver } from "./akuma-observe.js";
 import { isWaitAbort } from "./akuma-wait.js";
 import type { TurnEndFact } from "./heart/index.js";
+import type { TellImage } from "./heart/facts.js";
 import { AkumaOwner, pendingTellReceipt, type TellReceipt } from "./akuma-owner.js";
 import type { AkumaStatus } from "./akuma.js";
-import { tellWakeRuntime } from "./body.js";
+import { tellWakeFailed, tellWakeRuntime, type TellWake } from "./body.js";
 import type { BodyLauncher } from "./body-launch.js";
 import {
   interruptedTellAnswer,
@@ -32,6 +33,7 @@ type TellExecutionInput = Readonly<{
   path: WorldRoot;
   id: AkumaStatus["id"];
   body: string;
+  images?: readonly TellImage[];
   tellId?: string;
   recordedAt?: string;
   initiator?: string;
@@ -129,14 +131,18 @@ export async function observeAdmittedTellAkuma(
   void input.wake?.then(
     (receipt) => {
       settled = receipt;
-      wakeState = receipt.wake.kind === "failed" || receipt.wake.kind === "confirmation-stopped" ? "failed" : "settled";
+      wakeState = tellWakeFailed(receipt.wake) || receipt.wake.kind === "confirmation-stopped" ? "failed" : "settled";
     },
     (error: unknown) => {
       wakeError = { error };
       wakeState = "failed";
     },
   );
-  const known = () => settled ?? input.knownReceipt?.() ?? tell;
+  let refusal: Extract<TellWake, { kind: "image-refused" }> | undefined;
+  const known = () => {
+    const receipt = settled ?? input.knownReceipt?.() ?? tell;
+    return refusal === undefined ? receipt : { ...receipt, wake: refusal };
+  };
   const elapsed = performance.now() - (Date.parse(tell.recordedAt) - performance.timeOrigin);
   const timeoutMs =
     input.timeoutMs === undefined || boundStartedAt !== undefined
@@ -154,6 +160,9 @@ export async function observeAdmittedTellAkuma(
       },
       witnessTurn: (known) => {
         turn = known;
+      },
+      witnessRefusal: (wake) => {
+        refusal = wake;
       },
       ...(boundStartedAt === undefined ? {} : { boundStartedAt }),
       wake: () => {

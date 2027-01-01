@@ -296,7 +296,12 @@ association and never infers Repo from World or World from Repo. `Akumas.akumaNa
 catalogues are grouped on Akumas, with captured-World access and standalone
 explicit configuration coordinates over the same definition owner. Its bounded
 catalogue and native error remain public; no public definition
-loader joins the root. The independent Debt product
+loader joins the root. A single Akuma handle accepts optional PNG, JPEG, GIF,
+or WebP attachments on Tell, including without nonblank prompt text. The root
+exposes the caller's attachment types, not Heart's storage representation.
+[Heart](akuma-heart.md) owns attachment admission and retention;
+[providers](akuma-provider.md) either submit attachments natively or explicitly
+refuse them rather than dropping them. The independent Debt product
 likewise captures World and does not read or write Contract authority except
 through the settlement owner. Its collection offers creation, a bounded list
 including readiness disposition, and diagnosis. Every catalogue covers the flat

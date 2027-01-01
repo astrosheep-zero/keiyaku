@@ -6,6 +6,7 @@ import { Akumas, Debts, Keis, KeiyakuError, Repo, World, type DebtId } from "../
 import { debtAuthorityFile } from "./support/debt.js";
 import { withGitShim } from "./support/git.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
+import { temporaryDirectory } from "./support/process.js";
 
 test("malformed product inputs refuse before Git or Debt authority is read", async () => {
   const raw = repositoryWithMain();
@@ -67,6 +68,28 @@ test("malformed product inputs refuse before Git or Debt authority is read", asy
     }
     assert.equal(existsSync(marker), false, "validation must not invoke Git");
   });
+});
+
+test("SDK Tell rejects invalid attachment inputs before admission", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "kei-image-input-"));
+  const akuma = Akumas.of(world).akuma("aku/claude/1a6e0001");
+  const image = { mimeType: "image/png", data: "AA==" } as const;
+  const large = { ...image, data: Buffer.alloc(5 * 1024 * 1024).toString("base64") };
+  await assert.rejects(akuma.tell(null as never, { images: [image] }), { category: "invalid-input", message: /must be a string/u });
+  await assert.rejects(akuma.tell(" ", { images: [] }), { category: "invalid-input", message: /nonblank/u });
+  for (const [images, message] of [
+    [null, /must be an array/u],
+    [[{ ...image, mimeType: "image/svg+xml" }], /MIME type/u],
+    [[{ ...image, data: "" }], /nonempty/u],
+    [[{ ...image, data: "AA" }], /canonical base64/u],
+    [[{ ...image, data: "AB==" }], /canonical base64/u],
+    [[{ ...image, data: "AA==\n" }], /canonical base64/u],
+    [Array(11).fill(image), /at most 10/u],
+    [[{ ...image, data: Buffer.alloc(5 * 1024 * 1024 + 1).toString("base64") }], /5 MiB/u],
+    [[large, large, large, large], /16 MiB/u],
+  ] as const) {
+    await assert.rejects(akuma.tell("work", { images: images as never }), { category: "invalid-input", message });
+  }
 });
 
 test("an unrepresentable target remains a typed bind refusal", async () => {

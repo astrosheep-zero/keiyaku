@@ -12,7 +12,7 @@ import { observeAdmittedTellAkuma } from "../src/akuma/akuma-selection-execution
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { BodySupervisor } from "../src/akuma/body-supervisor.js";
 import {
-  activitySlice, beginTurn, bindTellsToTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readHeart, readTell,
+  activitySlice, appendActivity, beginTurn, bindTellsToTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readHeart, readTell,
   readTurn, recordTell, recordTellDeliveries,
 } from "../src/akuma/heart/index.js";
 import {
@@ -20,7 +20,7 @@ import {
   UnsupportedHeartSchemaError, withHeartTransaction, withReadOnlyHeart,
 } from "../src/akuma/heart/storage.js";
 import { allocateAkumaDirectory, type AkumaPaths } from "../src/akuma/identity.js";
-import { Keis, Keiyaku, nuke, Repo, World } from "../src/index.js";
+import { Akumas, Keis, Keiyaku, nuke, Repo, World } from "../src/index.js";
 import type { WorldRoot } from "../src/world.js";
 import { bornDirectAkuma, heartFixture } from "./support/akuma-fixtures.js";
 import { answering } from "./support/akuma-tell.js";
@@ -63,8 +63,8 @@ function walSize(heart: string): number {
 
 function retainedFacts(db: DatabaseSync) {
   return Object.fromEntries(
-    ["soul", "bodies", "turns", "tells", "tell_bindings", "tell_deliveries", "reports", "timeline", "sqlite_sequence"]
-      .map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()]),
+    ["soul", "bodies", "turns", "tells", "tell_bindings", "tell_deliveries", "tell_terminal_receipts", "activity", "reports", "timeline", "sqlite_sequence"]
+      .map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all().map(({ launch_refused: _launch, image_refusal: _image, ...row }) => row)]),
   );
 }
 
@@ -347,8 +347,8 @@ test("unchanged Body observations do not wake the Turn, but a new Tell does", as
   }
 });
 
-test("non-v33 Hearts refuse reads, writes, wait and reconcile without changing bytes, and reset requires the exclusive leash", async (t) => {
-  for (const version of [29, 30, 31, 32, 34]) {
+test("unrecognized Hearts refuse reads, writes, wait and reconcile without changing bytes, and reset requires the exclusive leash", async (t) => {
+  for (const version of [29, 30, 31, 32, 35]) {
     await t.test(`v${version}`, async (t) => {
       const { id, paths, root, owner } = await unsupportedFixture(t, version);
       const before = retainedBytes(paths.heart);
@@ -379,7 +379,21 @@ test("non-v33 Hearts refuse reads, writes, wait and reconcile without changing b
   }
 });
 
-test("an existing v33 Heart keeps Turn outcomes and accepts new Tells without reading its Call rows", async (t) => {
+// All retained fact tables are identical between v33 and v34 except for the new image table.
+function fixtureAsV33(paths: AkumaPaths) {
+  using db = new DatabaseSync(paths.heart);
+  db.exec(`BEGIN IMMEDIATE;
+    DROP TABLE tell_images;
+    ALTER TABLE turns DROP COLUMN launch_refused;
+    ALTER TABLE tell_terminal_receipts DROP COLUMN image_refusal;
+    DROP TABLE akuma_schema;
+    CREATE TABLE akuma_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      version INTEGER NOT NULL CHECK (version = 33)) STRICT;
+    INSERT INTO akuma_schema VALUES (1, 33);
+    COMMIT;`);
+}
+
+test("explicit reconciliation upgrades an idle v33 Heart in place without changing retained facts", async (t) => {
   const root = await World.at(temporaryDirectory(t, "keiyaku-heart-format-"));
   const { id, paths } = await allocateAkumaDirectory({ worldRoot: root, akumaName: "claude", draw: () => "33abcdef" });
   {
@@ -408,19 +422,55 @@ test("an existing v33 Heart keeps Turn outcomes and accepts new Tells without re
       db.prepare("INSERT INTO calls VALUES (?, ?, 'old prompt', ?)").run(sequence, turn.sequence, AT);
       return Number(sequence);
     });
+    const activitySequence = await appendActivity(paths, { turnSequence: turn.sequence, event: { type: "note", text: "old activity" }, at: AT });
     const outcome = { kind: "answered", answer: "old answer", historyId: "old-fork", session: { sessionId: "native" } } as const;
     const end = await endTurn(paths, { turnSequence: turn.sequence, completedAt: AT, outcome });
+    assert.deepEqual(await finishBodyIfIdle(paths, { sequence: body.sequence, at: AT }), { kind: "finished" });
     const recorded = await recordTell(paths, input);
     assert.ok(recorded.kind === "recorded");
+    const before = await withReadOnlyHeart(paths, retainedFacts);
+    const inode = statSync(paths.heart).ino;
+    fixtureAsV33(paths);
+    const api = Akumas.of(root);
+    await assert.rejects(api.akuma(id).status(), UnsupportedHeartSchemaError);
+    await assert.rejects(api.akuma(id).tell("new input"), UnsupportedHeartSchemaError);
+    {
+      using db = new DatabaseSync(paths.heart, { readOnly: true });
+      assert.equal(db.prepare("SELECT version FROM akuma_schema").get()?.version, 33);
+      assert.deepEqual(retainedFacts(db), before);
+    }
+    leash.release();
+    assert.deepEqual(await api.reconcile({ akuma: id }), { kind: "akuma", akumaId: id, upgraded: true });
+    assert.deepEqual(await api.reconcile({ akuma: id }), { kind: "akuma", akumaId: id, upgraded: false });
+    assert.equal(statSync(paths.heart).ino, inode);
+    assert.deepEqual(await withReadOnlyHeart(paths, retainedFacts), before);
     assert.deepEqual((await activitySlice(paths)).rows.map(({ kind, sequence }) => [kind, sequence]), [
-      ["turn-start", turn.sequence], ["turn-end", end.sequence], ["tell", recorded.tell.sequence],
+      ["turn-start", turn.sequence], ["activity", activitySequence], ["turn-end", end.sequence], ["tell", recorded.tell.sequence],
     ]);
     assert.deepEqual((await readTurn(paths, turn.sequence))?.end?.outcome, outcome);
-    await withReadOnlyHeart(paths, (db) => {
-      assert.equal(db.prepare("SELECT version FROM akuma_schema").get()?.version, 33);
+    await withHeartTransaction(paths, (db) => {
+      assert.equal(db.prepare("SELECT version FROM akuma_schema").get()?.version, 34);
+      assert.throws(() => db.exec("UPDATE akuma_schema SET version = 33"), /CHECK constraint/u);
+      assert.deepEqual(db.prepare("SELECT * FROM tell_images").all(), []);
       assert.equal(db.prepare("SELECT body FROM calls WHERE sequence = ?").get(call)?.body, "old prompt");
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     });
+    assert.equal((await recordTell(paths, { ...input, id: "after-upgrade" })).kind, "recorded");
+  } finally {
+    leash.release();
+  }
+});
+
+test("a running v33 Heart refuses an upgrade under the Body's leash", async (t) => {
+  const { root, id, paths, leash } = await bornIn(t, "keiyaku-reconcile-busy-");
+  try {
+    await leash.recordBody(paths, { leashTakenAt: AT });
+    fixtureAsV33(paths);
+    const api = Akumas.of(root);
+    await assert.rejects(api.reconcile({ akuma: id }), /upgrade.*execution custody is busy/u);
+    using db = new DatabaseSync(paths.heart, { readOnly: true });
+    assert.equal(db.prepare("SELECT version FROM akuma_schema").get()?.version, 33);
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'tell_images'").get(), undefined);
   } finally {
     leash.release();
   }
@@ -433,6 +483,9 @@ test("World reconcile keeps Contract progress beside per-Heart failures", async 
   const contracts = Keis.of(await Repo.at(root));
   const { contractId } = accepted(await contracts.bind({ terms: document() }));
   const unsupported = await unsupportedFixture(t, 31, root);
+  const upgradable = await bornDirectAkuma({ root, akumaName: "claude", draw: "33abcdef", createdAt: AT });
+  upgradable.leash.release();
+  fixtureAsV33(upgradable.paths);
   const corrupt = await allocateAkumaDirectory({ worldRoot: root, akumaName: "claude", draw: () => "31abcdef" });
   writeFileSync(corrupt.paths.heart, "not a database");
   const before = retainedBytes(unsupported.paths.heart);
@@ -444,7 +497,8 @@ test("World reconcile keeps Contract progress beside per-Heart failures", async 
   }));
   const report = await invocation.reconcile({ retryHooks: true });
   assert.equal(report.kind, "world");
-  assert.equal(report.upgradedHearts, undefined);
+  assert.equal(report.upgradedHearts, 1);
+  assert.deepEqual(await invocation.reconcile({ selector: upgradable.id }), { kind: "akuma", akumaId: upgradable.id });
   assert.deepEqual(report.contracts?.flatMap((row) => row.effects?.map((effect) => effect.kind) ?? []), ["worktree-hooks"]);
   assert.equal(report.errors?.length, 2);
   assert.ok(report.errors?.some((error) => error.startsWith(unsupported.id) && error.includes("found 31:")));

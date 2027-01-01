@@ -265,8 +265,8 @@ export function createLiveStatusReader(paths: AkumaPaths, expected: AkumaId) {
           if (end !== undefined) witness?.(end);
         },
       );
-      const { tell, live } = observed.snapshot;
-      const exact = { tell, life: observed.currentLife };
+      const { tell, live, refusal } = observed.snapshot;
+      const exact = { tell, refusal, life: observed.currentLife };
       if (live === undefined) return { ...exact, live };
       return {
         ...exact,

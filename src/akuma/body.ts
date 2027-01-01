@@ -45,10 +45,15 @@ export { CONTROL_RESPONSE_MS } from "./body-supervisor.js";
 export type TellWake =
   | Readonly<{ kind: "submitted" | "pending" }>
   | Readonly<{ kind: "confirmation-stopped"; reason: "deadline" | "hung" | "untidy" | "stopped"; diagnostic: string }>
-  | Readonly<{ kind: "failed"; diagnostic: string; reason?: "undelivered"; logPath?: string }>;
+  | Readonly<{ kind: "failed"; diagnostic: string; reason?: "undelivered"; logPath?: string }>
+  | Extract<Awaited<ReturnType<typeof readTellAction>>, { kind: "image-refused" }>;
 
 type WakeEvidence = Readonly<{ wake: TellWake; turn?: `turn/${number}` }>;
 export type TellWakeMode = "admission" | "submission" | "observe";
+
+export function tellWakeFailed(wake: TellWake): boolean {
+  return wake.kind === "failed" || wake.kind === "image-refused";
+}
 
 export type TellWakeRuntime = Readonly<{
   spawn(paths: AkumaPaths): Promise<LiveBodyLaunch>;
@@ -454,6 +459,8 @@ export function evidencedTellWake(observed: TellActionEvidence): WakeEvidence | 
       return { wake: { kind: "submitted" }, turn: `turn/${observed.turnSequence}` };
     case "undelivered":
       return { wake: { kind: "failed", reason: "undelivered", diagnostic: "Heart recorded this Tell as undelivered" } };
+    case "image-refused":
+      return { wake: observed };
     case "submission-failed":
       return { wake: { kind: "failed", diagnostic: observed.diagnostic } };
     case "hung":

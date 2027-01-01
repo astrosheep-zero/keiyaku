@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { appendActivity, beginTurn, bindTellsToTurn, endTurn, HeldAkumaLeash, readHeart, recordSurveillance, recordTellDeliveries } from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, bindTellsToTurn, endTurn, HeldAkumaLeash, readHeart, readTell, recordSurveillance, recordTellDeliveries } from "../src/akuma/heart/index.js";
 import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/events.js";
 import { ToolObservations } from "../src/akuma/providers/tool-observations.js";
 import type { AgentEvent } from "../src/akuma/provider.js";
@@ -20,7 +20,8 @@ import type { projectKanshiBoardData as bundledProjector } from "../plugins/pase
 import type { projectKanshiBoardData as sourceProjector } from "../src/cli/render/kanshi-board-data.js";
 import { kanshiBoardOutputSchema, type CountsEvent, type KanshiBoardData } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import { tellSchema, type History } from "../plugins/paseo/plugin/server/keiyaku.js";
-import { Keis, Repo, type Akumas, type AkumaTellResult, type KanshiCountsReport, type KanshiReport } from "../src/index.js";
+import { Keis, Repo, type Akumas, type AkumaTellOptions, type AkumaTellResult, type KanshiCountsReport, type KanshiReport } from "../src/index.js";
+import type { Tell } from "../plugins/paseo/plugin/server/message.js";
 import { createMirror } from "../plugins/paseo/plugin/server/mirror.js";
 import { createSdkTransport } from "../plugins/paseo/plugin/server/sdk.js";
 import type {
@@ -533,8 +534,9 @@ function assertSdkTypes<
   _Counts extends PaseoCountsReport,
   _Board extends PaseoBoardReport,
   _Repo extends KeiyakuRepo,
-  _Akumas extends { of(world: string): { aliases: NonNullable<ReturnType<KeiyakuSdk["Akumas"]["of"]>["aliases"]> } },
+  _Akumas extends KeiyakuSdk["Akumas"] & { of(world: string): { aliases: NonNullable<ReturnType<KeiyakuSdk["Akumas"]["of"]>["aliases"]> } },
   _Tell extends zod.output<typeof tellSchema>,
+  _Images extends NonNullable<AkumaTellOptions["images"]>,
   _Projector extends (report: _Board, mirrorIds?: Parameters<typeof bundledProjector>[1]) => ReturnType<typeof bundledProjector>,
 >(): void {}
 
@@ -598,7 +600,7 @@ async function checkClientRegistration(contribute: PluginClientContribution, pro
 }
 
 test("Paseo compiles and registers both entries; the real public SDK feeds the registered mirror", { timeout: 90_000 }, async (t) => {
-  assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, typeof Akumas, AkumaTellResult, typeof sourceProjector>();
+  assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, typeof Akumas, AkumaTellResult, NonNullable<Parameters<Tell>[4]>, typeof sourceProjector>();
   const bundle = await compilePaseo();
   let provider!: ProviderRegistration;
   const registered: string[] = [];
@@ -648,8 +650,9 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   assert.deepEqual(await provider.status({}), { available: true });
   const transport = createSdkTransport({ entry: publicEntry });
   t.after(() => transport.close());
-  const connection = await provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message"] });
+  const connection = await provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message", "prompt.image"] });
   t.after(() => connection.close());
+  assert.ok(connection.capabilities.includes("prompt.image"));
   await writeFile(join(root, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
   await leash.birth(paths, value.soul, undefined, "observer");
   const { sequence: bodySequence } = await leash.recordBody(paths, { leashTakenAt: at });
@@ -669,7 +672,10 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   await observe({ type: "tool_execution_start", toolCallId: "edit-1", toolName: "edit", args: { path: "src/a.ts" } });
 
   const events: ProviderEvent[] = [];
-  connection.onEvent((event) => events.push(ProviderEventSchema.parse(event)));
+  connection.onEvent((event) => {
+    ProviderEventSchema.parse(event);
+    events.push(event);
+  });
   await connection.send({ type: "session.open", requestId: "open", sessionId: "session", history: "replay",
     config: { cwd: root, env: {}, mcpServers: {}, settings: {}, persist: true, providerOptions: { world: root, akuId } } });
   const items = () => events.flatMap((event) => event.type === "timeline.item" ? [event.item] : []);
@@ -760,6 +766,42 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
         break;
       }
     } finally { await stream.return?.(); }
+  });
+  await t.test("image-only and mixed Paseo prompts persist in Heart without exposing pixels in stream or mirror", async (t) => {
+    const png = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAioAAAAASUVORK5CYII=" } as const;
+    const gif = { mimeType: "image/gif", data: "R0lGODlhAQABAIABAP///wAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" } as const;
+    const { Akumas } = await import(pathToFileURL(publicEntry).href) as Pick<typeof import("../src/index.js"), "Akumas">;
+    const akuma = Akumas.of(value.root).akuma(akuId);
+    for (const [clientMessageId, text, images] of [["image-only", "", [png]], ["mixed", "Compare these", [gif, png]]] as const) {
+      const content = images.map((image) => ({ type: "image" as const, ...image }));
+      await connection.send({ type: "session.prompt", sessionId: "session", prompt: {
+        clientMessageId, delivery: "auto", input: { type: "message",
+          content: [...content, ...(text ? [{ type: "text" as const, text }] : [])] },
+      } });
+      assert.ok(events.some((event) => event.type === "session.prompt_result" &&
+        event.clientMessageId === clientMessageId && event.result.type === "completed"));
+      const messages = items().filter((item) => item.type === "user_message" && item.clientMessageId === clientMessageId);
+      const prefix = "keiyaku:tell/";
+      const [message] = messages;
+      assert.ok(message?.id);
+      assert.ok(message.id.startsWith(prefix));
+      const tellId = message.id.slice(prefix.length);
+      assert.deepEqual(items().filter((item) => item.id === message.id), [{ type: "user_message", id: message.id, text, clientMessageId }]);
+      const tell = await readTell(paths, tellId);
+      assert.ok(tell?.images);
+      assert.equal(tell.body, text);
+      assert.deepEqual(tell.images.map(({ mimeType, bytes }) => ({ mimeType, data: Buffer.from(bytes).toString("base64") })), images);
+
+      const stream = akuma.stream({ signal: t.signal })[Symbol.asyncIterator]();
+      try {
+        const window = await stream.next();
+        assert.ok(!window.done);
+        const row = window.value.rows.find((row) => row.kind === "tell" && row.tellId === tellId);
+        assert.ok(row?.kind === "tell" && row.text === text && !("images" in row));
+        const observed = JSON.stringify([window.value, events]);
+        for (const { data } of images) assert.ok(!observed.includes(data), "input bytes are not observation data");
+      } finally { await stream.return?.(); }
+    }
   });
   await append({ type: "assistant", text: "progress" }, later);
   await answer("distinct answer", later);

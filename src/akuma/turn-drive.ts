@@ -12,6 +12,7 @@ import {
   recordSession,
   recordTellDeliveries,
   recordTellReceipt,
+  refuseLiveImageTell,
   type BodyControlSnapshot,
   type ObservedTurnEnd,
   type ResumeCoordinate,
@@ -24,7 +25,9 @@ import { keiyakuExecutionInstructions, type ExecutionAssociationReader } from ".
 import { withoutModel } from "./provider-recipe.js";
 import {
   encodeAgentEvent,
+  ImageTellRefusal,
   type AgentEvent,
+  type LaunchTell,
   type ProviderAdapter,
   type ProviderAttempt,
   type Session,
@@ -212,6 +215,10 @@ async function pumpReceipts(writers: TurnWriters): Promise<void> {
   }
 }
 
+function providerTell(tell: Pick<TellFact, "id" | "body">, images: LaunchTell["images"]): LaunchTell {
+  return { id: tell.id, text: tell.body, ...(images === undefined ? {} : { images }) };
+}
+
 async function submitPendingLiveTells(
   writers: TurnWriters,
   pending: readonly TellFact[],
@@ -225,10 +232,21 @@ async function submitPendingLiveTells(
     attempted.add(tell.id);
     const outcome = await writeWitness(async () => {
       if (!mayWrite()) return "turn-ended" as const;
-      await bindTellsToTurn(input.paths, { turnSequence, tellIds: [tell.id], boundAt: input.now() });
+      const images = await bindTellsToTurn(input.paths, { turnSequence, tellIds: [tell.id], boundAt: input.now() });
       if (!mayWrite()) return "turn-ended" as const;
-      const submission = await tellLive({ id: tell.id, text: tell.body });
-      if (!mayWrite() || submission.kind === "turn-ended") return "turn-ended" as const;
+      const submission = await tellLive(providerTell(tell, images.get(tell.id))).catch((error: unknown) => {
+        if (error instanceof ImageTellRefusal) return error;
+        throw error;
+      });
+      if (!mayWrite()) return "turn-ended" as const;
+      if (submission instanceof ImageTellRefusal) {
+        if (submission.tellIds.length !== 1 || submission.tellIds[0] !== tell.id) throw submission;
+        await refuseLiveImageTell(input.paths, {
+          turnSequence, tellIds: [tell.id], diagnostic: submission.message, at: input.now(),
+        });
+        return "processed" as const;
+      }
+      if (submission.kind === "turn-ended") return "turn-ended" as const;
       await recordTellDeliveries(input.paths, [
         {
           tellId: tell.id,
@@ -239,7 +257,7 @@ async function submitPendingLiveTells(
           deliveredAt: input.now(),
         },
       ]);
-      return "accepted" as const;
+      return "processed" as const;
     });
     if (outcome === "turn-ended") return outcome;
   }
@@ -247,7 +265,7 @@ async function submitPendingLiveTells(
 }
 
 type TurnSources = {
-  admission: Session;
+  admission: Session | ImageTellRefusal;
   event: IteratorResult<AgentEvent>;
   heart: BodyControlSnapshot;
   tell: "live" | "turn-ended";
@@ -284,7 +302,10 @@ function createTurnWakeups(signal: AbortSignal) {
           // The tuple checks the source/value pairing before this callback.
           if (kind !== "receipt-failure") publish({ kind, value } as TurnWake);
         },
-        (error: unknown) => publish({ kind: "failed", source: kind, error }),
+        (error: unknown) => {
+          if (kind === "admission" && error instanceof ImageTellRefusal) publish({ kind, value: error });
+          else publish({ kind: "failed", source: kind, error });
+        },
       );
     },
     async next(): Promise<TurnWake> {
@@ -336,9 +357,9 @@ async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typ
     bodySequence: input.bodySequence,
     startedAt: input.now(),
   });
-  const launchTells = input.launchTells.map((tell) => ({ id: tell.id, text: tell.body }));
-  const tellIds = launchTells.map((tell) => tell.id);
-  await bindTellsToTurn(input.paths, { turnSequence, tellIds, boundAt: input.now() });
+  const tellIds = input.launchTells.map((tell) => tell.id);
+  const images = await bindTellsToTurn(input.paths, { turnSequence, tellIds, boundAt: input.now() });
+  const launchTells = input.launchTells.map((tell) => providerTell(tell, images.get(tell.id)));
   await input.turnStarted(turnSequence);
   const providerInput = {
     launchTells,
@@ -386,7 +407,7 @@ async function consumeTurn(
   { turnSequence, tellIds, recipe }: Awaited<ReturnType<typeof prepareTurn>>,
   heart: BodyControlSnapshot,
   wakeups: ReturnType<typeof createTurnWakeups>,
-  sealOutcome: (result: TurnResult, session: ResumeCoordinate | undefined) => Promise<void>,
+  sealOutcome: (result: TurnResult, session: ResumeCoordinate | undefined, refusal?: ImageTellRefusal) => Promise<void>,
 ): Promise<boolean> {
   const { supervisor } = input;
   const { mayWrite, closeWrites } = wakeups;
@@ -416,6 +437,10 @@ async function consumeTurn(
     if (supervisor.signal.aborted) break;
     switch (wake.kind) {
       case "admission":
+        if (wake.value instanceof ImageTellRefusal) {
+          await sealOutcome({ kind: "failed", diagnostic: wake.value.message }, undefined, wake.value);
+          return closed === true;
+        }
         writers = { input, turnSequence, drive: wake.value, writeWitness, mayWrite };
         iterator = await observeAdmittedSession(writers, tellIds, wakeups);
         if (iterator !== undefined) tellLive = wake.value.tell;
@@ -468,7 +493,7 @@ export async function driveTurn(input: DriveTurnInput): Promise<TurnDriveResult>
   let retired = false;
   let admissionAttempted = false;
   let ending: TurnDriveResult = { kind: "stopped" };
-  const commit = async (result: TurnResult, session?: ResumeCoordinate): Promise<void> => {
+  const commit = async (result: TurnResult, session?: ResumeCoordinate, refusal?: ImageTellRefusal): Promise<void> => {
     const outcome: TurnOutcome =
       result.kind === "failed"
         ? result
@@ -476,9 +501,13 @@ export async function driveTurn(input: DriveTurnInput): Promise<TurnDriveResult>
           ? { kind: "failed", diagnostic: "Provider answered without a resumable session" }
           : { ...result, session };
     admissionAttempted = true;
-    const terminal = await endTurn(input.paths, { turnSequence: startingTurn!, outcome, completedAt: input.now() });
+    const terminal = await endTurn(
+      input.paths, { turnSequence: startingTurn!, outcome, completedAt: input.now() }, refusal?.tellIds,
+    );
     await input.turnOutcome(terminal, supervisor.signal);
-    ending = outcome.kind === "answered" ? { kind: "continue" } : { kind: "failed", diagnostic: outcome.diagnostic };
+    ending = outcome.kind === "answered" || refusal !== undefined
+      ? { kind: "continue" }
+      : { kind: "failed", diagnostic: outcome.diagnostic };
   };
   try {
     const recipe = await turnRecipe(input.paths, input.soul);

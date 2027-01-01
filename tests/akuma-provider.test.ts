@@ -1,8 +1,8 @@
 import { failDispatcherRetirement, nativeEndpoint, opencodeFixture, ownedOpenCode } from "./support/opencode-v2.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import test, { type TestContext } from "node:test";
 import type { Query, SDKMessage, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
@@ -23,12 +23,15 @@ import {
   type ResumeCoordinate,
   type Session,
 } from "../src/akuma/provider.js";
+import { decodeTellImages } from "../src/akuma/heart/facts.js";
 import { KeiyakuError } from "../src/errors.js";
 import { createClaudeProvider } from "../src/akuma/providers/claude/index.js";
 import { createCodexAppServerProvider } from "../src/akuma/providers/codex-app-server/index.js";
 import { createOpencodeProvider } from "../src/akuma/providers/opencode-sdk/index.js";
 import { composeHeadlessPermissionConfig } from "../src/akuma/providers/opencode-sdk/session.js";
-import { createEventBus } from "@earendil-works/pi-coding-agent";
+import * as pi from "@earendil-works/pi-coding-agent";
+import { bornWorld, fixtureHost } from "./support/akuma-tell.js";
+import { readTell, recordTell } from "../src/akuma/heart/index.js";
 import { createPiProvider, type PiSdk } from "../src/akuma/providers/pi/index.js";
 import { createAcpProvider, decodeAcpConfig } from "../src/akuma/providers/acp/index.js";
 import { createAcpEventState, emitAcpUpdate } from "../src/akuma/providers/acp/events.js";
@@ -60,6 +63,15 @@ function freshInput(
     .map((text, index) => ({ id: `launch-${index}`, text }));
   return { signal: new AbortController().signal, cwd: "/tmp", options: {}, ...extra, launchTells, session: { kind: "fresh" } };
 }
+
+const [png, jpeg, gif, webp] = decodeTellImages([
+  { mimeType: "image/png", data: "AQ==" },
+  { mimeType: "image/jpeg", data: "Ag==" },
+  { mimeType: "image/gif", data: "Aw==" },
+  { mimeType: "image/webp", data: "BA==" },
+])!;
+const nativePng = { type: "image", mimeType: "image/png", data: "AQ==" };
+const nativeWebp = { type: "image", mimeType: "image/webp", data: "BA==" };
 
 async function collectEvents(events: AsyncIterable<AgentEvent>, observe?: (event: AgentEvent) => void) {
   const collected: AgentEvent[] = [];
@@ -256,7 +268,7 @@ test("a throwing terminal flush fences duplicates, ends narration, and still win
   assert.deepEqual(await drainChannel(turn.events), [{ type: "assistant", text: "final narration" }]);
 });
 
-function fakeAcp(root: string, mode: "arguments" | "config" | "cancel") {
+function fakeAcp(root: string, mode: "arguments" | "config" | "cancel" | "images") {
   const executable = join(root, "fake-acp.mjs");
   const path = join(root, "acp-log.jsonl");
   writeFileSync(executable, acpStdioAgent({
@@ -279,7 +291,9 @@ const configOptions = () => [
         const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
         log({ kind: "descendant", pid: child.pid });
       }
-      return { protocolVersion: params.protocolVersion, agentCapabilities: { loadSession: true } };
+      return { protocolVersion: params.protocolVersion, agentCapabilities: {
+        loadSession: true, ...(mode === "images" ? { promptCapabilities: { image: true } } : {}),
+      } };
     }`,
     sessionNew: '() => ({ sessionId: "fresh-session" })',
     sessionLoad: `({ params }) => {
@@ -313,7 +327,7 @@ const configOptions = () => [
     config: { argvBefore: [executable], argvAfter: ["stdio"], ...config },
     env: { ACP_TEST_LOG: path, ACP_TEST_MODE: mode },
   });
-  return { provider, records: () => readWireLog(path) };
+  return { provider, records: () => (existsSync(path) ? readWireLog(path) : []) };
 }
 
 function readWireLog(path: string): Record<string, unknown>[] {
@@ -354,6 +368,27 @@ test("ACP stdio preserves fresh arguments, exact resume, and model-before-effort
     { sessionId, configId: "model", value: "k28" }, { sessionId, configId: "thinking", value: "low" },
   ]);
   assert.equal((resumed.records()[0]?.params as { sessionId: string }).sessionId, sessionId);
+});
+
+test("ACP gates image launch on advertised prompt capability", async (t) => {
+  const cwd = temporaryDirectory(t, "keiyaku-acp-images-");
+  const input = {
+    ...freshInput("", { cwd }),
+    launchTells: [{ id: "one", text: "compare", images: [png!] }, { id: "two", text: "", images: [webp!] }],
+  };
+  const supported = fakeAcp(cwd, "images");
+  const { turn, outcome } = await completedAttempt(supported.provider.start(input));
+  assert.equal(turn.tell, undefined);
+  assert.deepEqual(outcome, acpAnswer);
+  assert.deepEqual(supported.records().map((entry) => entry.params), [{
+    sessionId: "fresh-session", prompt: [{ type: "text", text: "compare" }, nativePng, nativeWebp],
+  }]);
+
+  const unsupported = fakeAcp(temporaryDirectory(t, "keiyaku-acp-no-images-"), "arguments");
+  const refused = unsupported.provider.start(input);
+  await assert.rejects(refused.result, /ACP session does not support image attachments/u);
+  await refused.closed;
+  assert.deepEqual(unsupported.records(), []);
 });
 
 test("ACP preserves invocation input across completion replay and refuses conflicting selection", () => {
@@ -486,6 +521,42 @@ test("OpenCode retains its native answer boundary and file changes", async (t) =
   ]);
 });
 
+test("an OpenCode image refusal does not poison co-batched or later text Tells", async (t) => {
+  for (const coBatched of [false, true]) await t.test(coBatched ? "co-batched text" : "later text wake", async (t) => {
+    const native = opencodeFixture(t);
+    native.controls.onPrompt = (id) => {
+      native.started(id);
+      native.complete();
+    };
+    const adapter = createOpencodeProvider(undefined, native.open);
+    const now = "2026-10-01T00:00:00.000Z";
+    const { spawn, bodies } = fixtureHost(t, adapter, now);
+    const { akuma, allocated: { paths } } = await bornWorld(temporaryDirectory(t, "kei-image-refusal-"), "1a6e0003", async (launch) => {
+      if (coBatched) await recordTell(launch.paths, { kind: "tell", id: "text", body: "keep working", recordedAt: now });
+      return await spawn(launch);
+    });
+    const gif = { mimeType: "image/gif", data: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" } as const;
+    const image = await akuma.tell("", { images: [gif], wait: true, timeoutMs: 5_000 });
+    assert.deepEqual(image, {
+      kind: "failed", akumaId: akuma.id, tellId: image.tellId, undelivered: true,
+      errors: ["opencode-sdk does not support image attachments"],
+    });
+    await Promise.all(bodies);
+    assert.deepEqual((await readTell(paths, image.tellId))?.deliveries, []);
+    if (!coBatched) {
+      assert.equal(native.prompts.length, 0);
+      const text = await akuma.tell("keep working", { wait: true, timeoutMs: 5_000 });
+      assert.equal(text.kind, "told");
+      assert.equal(text.outcome?.state, "done");
+      await Promise.all(bodies);
+    }
+    assert.deepEqual(native.prompts.map(({ body }) => body.text), ["keep working"]);
+    const idle = await akuma.wait({ timeoutMs: 0 });
+    assert.equal(idle.status.state, "done");
+    assert.ok(!("pending" in idle.status));
+  });
+});
+
 test("OpenCode v2 composes headless permission rules below caller actions", () => {
   const base = composeHeadlessPermissionConfig();
   assert.deepEqual(base, { permissions: [
@@ -564,8 +635,10 @@ const piAnswer = { type: "message_end", message: {
   role: "assistant", provider: "vendor", model: "actual", content: [{ type: "text", text: "done" }],
 } };
 
-function fakePi(events: NativePiEvent[] = [], hold = false) {
+function fakePi(events: NativePiEvent[] = [], hold = false, imageModel = false) {
+  const settingsManager = pi.SettingsManager.inMemory({});
   const prompt = promiseBarrier<void>();
+  const prompts: unknown[][] = [];
   const steered: NativePiEvent[] = [];
   const listeners = new Set<(event: NativePiEvent) => void>();
   const calls: string[] = [];
@@ -584,13 +657,16 @@ function fakePi(events: NativePiEvent[] = [], hold = false) {
     sessionFile: "/sessions/pi.jsonl",
     sessionId: "pi-session",
     sessionManager: manager,
+    settingsManager,
+    ...(imageModel ? { model: { id: "vision", provider: "vendor", input: ["text", "image"] } } : {}),
     extensionRunner: { emit: async () => {}, onError: () => () => {} },
     bindExtensions: async () => {},
     abort: async () => {},
     dispose: () => { calls.push("disposed"); },
     agent: { steeringMode: "one-at-a-time", steer: (message: NativePiEvent) => steered.push(message), subscribe },
     subscribe,
-    async prompt() {
+    async prompt(...args: unknown[]) {
+      prompts.push(args);
       if (hold) await prompt.promise;
       for (const event of events) for (const listener of listeners) listener(event);
     },
@@ -607,7 +683,7 @@ function fakePi(events: NativePiEvent[] = [], hold = false) {
     },
   };
   const sdk: PiSdk = {
-    createEventBus,
+    createEventBus: pi.createEventBus,
     createBashToolDefinition: () => ({ name: "fixture-bash" }) as ReturnType<PiSdk["createBashToolDefinition"]>,
     createAgentSessionFromServices: async (options) => {
       assert.equal(options.services, services);
@@ -625,13 +701,13 @@ function fakePi(events: NativePiEvent[] = [], hold = false) {
   };
   return {
     provider: createPiProvider(undefined, async () => sdk),
-    calls, steered, finish: prompt.resolve, listeners,
+    calls, prompts, steered, finish: prompt.resolve, listeners, settingsManager,
     emit: (event: NativePiEvent) => { for (const listener of listeners) listener(event); },
   };
 }
 
 test("Pi uses exact session-file coordinates and reports the native model, not the selection", async () => {
-  const { provider, calls, listeners } = fakePi([
+  const { provider, calls, listeners, prompts } = fakePi([
     { type: "summarization_retry_scheduled", errorMessage: "temporarily unavailable" },
     { type: "compaction_end", result: { summary: "private summary" }, aborted: false },
     piAnswer,
@@ -663,8 +739,121 @@ test("Pi uses exact session-file coordinates and reports the native model, not t
   await assert.rejects(unavailable.result, /Pi model .* is unavailable/u);
   await unavailable.closed;
   assert.equal(listeners.size, 0);
+  assert.deepEqual(prompts, [["work"], ["continue"]]);
   assert.deepEqual(calls, [model, "disposed", "open /sessions/source.jsonl", "disposed", "open /sessions/source.jsonl",
     "fork entry-exact", "vendor/missing", "invalidated"]);
+});
+
+test("Pi submits native launch and live images without weakening receipt identity", async () => {
+  for (const text of ["/literal", ""]) {
+    const fake = fakePi([piAnswer], true, true);
+    const tell = { id: "vision", text, images: [png!, webp!] };
+    const attempt = fake.provider.start({ ...freshInput(""), launchTells: [tell] });
+    try {
+      const turn = await attempt.result;
+      assert.deepEqual(fake.prompts, [[text, { images: [nativePng, nativeWebp], expandPromptTemplates: false }]]);
+      const receipt = turn.tell!(tell);
+      const settled = settlementProbe(receipt, ({ kind }) => kind);
+      const message = fake.steered[0]!;
+      assert.deepEqual(message.content, [...(text ? [{ type: "text", text }] : []), nativePng, nativeWebp]);
+      fake.emit({ type: "message_end", message: { ...message } });
+      await tick();
+      assert.equal(settled(), null);
+      fake.emit({ type: "message_end", message });
+      assert.deepEqual(await receipt, { kind: "accepted", fence: "pi-session:vision" });
+    } finally {
+      fake.finish();
+      await attempt.closed;
+    }
+  }
+});
+
+test("Pi's effective model and image policy refuse launch and live images before admission", async (t) => {
+  for (const blocked of [false, true]) await t.test(blocked ? "images blocked" : "text-only model", async (t) => {
+    const root = temporaryDirectory(t, "keiyaku-pi-image-capability-");
+    const settingsManager = pi.SettingsManager.inMemory({ images: { blockImages: blocked } });
+    const modelRuntime = await pi.ModelRuntime.create({
+      credentials: {
+        read: async () => undefined, list: async () => [],
+        modify: async () => assert.fail("offline fixture must not write credentials"),
+        delete: async () => assert.fail("offline fixture must not delete credentials"),
+      },
+      modelsPath: null, allowModelNetwork: false, refreshOnCreate: false,
+    });
+    const started = promiseBarrier<void>();
+    const finish = promiseBarrier<void>();
+    let requests = 0;
+    const modelId = blocked ? "vision" : "text";
+    const provider = createPiProvider(undefined, async () => ({
+      ...pi,
+      getAgentDir: () => root,
+      SessionManager: { create: (cwd: string) => pi.SessionManager.create(cwd, root) } as typeof pi.SessionManager,
+      createAgentSessionServices: (options) => pi.createAgentSessionServices({
+        ...options, settingsManager, modelRuntime,
+        resourceLoaderOptions: {
+          ...options.resourceLoaderOptions,
+          noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+          extensionFactories: [(api: pi.ExtensionAPI) => api.registerProvider("image-policy-fixture", {
+            api: "image-policy-fixture", apiKey: "offline", baseUrl: "https://unused.invalid",
+            models: [{ id: modelId, name: modelId, input: blocked ? ["text", "image"] : ["text"],
+              reasoning: false, contextWindow: 100_000, maxTokens: 128, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+            streamSimple(model) {
+              requests++;
+              const message = {
+                role: "assistant" as const, api: model.api, provider: model.provider, model: model.id,
+                content: [{ type: "text" as const, text: "done" }], stopReason: "stop" as const, timestamp: Date.now(),
+                usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+              };
+              return {
+                async *[Symbol.asyncIterator]() {
+                  started.resolve();
+                  await finish.promise;
+                  yield { type: "done", reason: "stop", message };
+                },
+                result: async () => message,
+              } as never;
+            },
+          })],
+        },
+      }),
+    }));
+    const model = `image-policy-fixture/${modelId}`;
+    const diagnostic = blocked ? "Pi settings block image attachments" : "Pi session model does not support image attachments";
+    const tell = { id: "vision", text: "", images: [png!] };
+    const launch = provider.start({ ...freshInput("", { cwd: root, options: { model } }), launchTells: [tell] });
+    try {
+      await assert.rejects(launch.result, { message: diagnostic, tellIds: [tell.id] });
+      await launch.closed;
+      assert.equal(requests, 0);
+
+      settingsManager.setBlockImages(false);
+      const adapter = { ...provider, start: (input: Parameters<typeof provider.start>[0]) =>
+        provider.start({ ...input, options: { ...input.options, model } }) };
+      const { spawn, bodies } = fixtureHost(t, adapter, "2026-10-01T00:00:00.000Z");
+      const { akuma, allocated: { paths } } = await bornWorld(root, "1a6e0004", spawn);
+      const working = akuma.tell("keep working", { wait: true, timeoutMs: 5_000 });
+      try {
+        await Promise.race([started.promise, working.then(() => assert.fail("Pi settled before native request"))]);
+        settingsManager.setBlockImages(blocked);
+        const image = await akuma.tell("", {
+          images: [{ mimeType: "image/png", data: nativePng.data }], wait: true, timeoutMs: 5_000,
+        });
+        assert.deepEqual(image, { kind: "failed", akumaId: akuma.id, tellId: image.tellId, undelivered: true, errors: [diagnostic] });
+        assert.deepEqual((await readTell(paths, image.tellId))?.deliveries, []);
+        assert.equal((await akuma.wait({ timeoutMs: 0 })).status.state, "running");
+      } finally {
+        finish.resolve();
+        await Promise.all(bodies);
+      }
+      const result = await working;
+      assert.equal(result.outcome?.state, "done");
+      assert.equal(requests, 1);
+    } finally {
+      finish.resolve();
+      await launch.forceDispose();
+    }
+  });
 });
 
 test("Pi live tells need the exact native message; logical disposal is not native retirement", async () => {
@@ -744,14 +933,14 @@ const claudeInit = { type: "system", subtype: "init", session_id: CLAUDE_SESSION
 const claudeDone = { type: "result", subtype: "success", session_id: CLAUDE_SESSION, result: "done" } as SDKMessage;
 
 function controlledClaude(tail?: () => Promise<void>) {
-  const attached = promiseBarrier<{ first: Promise<IteratorResult<SDKUserMessage>>; pull: () => Promise<IteratorResult<SDKUserMessage>> }>();
+  const attached = promiseBarrier<{ opening: SDKUserMessage | undefined; first: Promise<IteratorResult<SDKUserMessage>>; pull: () => Promise<IteratorResult<SDKUserMessage>> }>();
   let receive = promiseBarrier<readonly SDKMessage[] | undefined>();
   const provider = createClaudeProvider(async () => ({
     query({ prompt }) {
       const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
       const query = (async function* () {
-        await input.next();
-        attached.resolve({ first: input.next(), pull: () => input.next() });
+        const { value: opening } = await input.next();
+        attached.resolve({ opening, first: input.next(), pull: () => input.next() });
         yield claudeInit;
         for (;;) {
           const batch = await receive.promise;
@@ -766,10 +955,38 @@ function controlledClaude(tail?: () => Promise<void>) {
     },
   }));
   return {
-    start: () => provider.start(freshInput("launch")), input: attached.promise,
+    start: (launchTells = freshInput("launch").launchTells) => provider.start({ ...freshInput(""), launchTells }),
+    input: attached.promise,
     output: (...messages: SDKMessage[]) => receive.resolve(messages),
   };
 }
+
+test("Claude sends Anthropic image blocks on launch and live Tell", async () => {
+  const images = [png!, webp!];
+  const blocks = [nativePng, nativeWebp].map(({ data, mimeType }) => ({
+    type: "image", source: { type: "base64", media_type: mimeType, data },
+  }));
+  for (const text of ["inspect", ""]) {
+    const fake = controlledClaude();
+    const tell = { id: "vision", text, images };
+    const attempt = fake.start([tell]);
+    try {
+      const turn = await attempt.result;
+      const input = await fake.input;
+      const expected = [...(text ? [{ type: "text", text }] : []), ...blocks];
+      assert.deepEqual(input.opening?.message.content, expected);
+      const receipt = turn.tell!(tell);
+      assert.deepEqual((await input.first).value?.message.content, expected);
+      const next = input.pull();
+      assert.equal((await receipt).kind, "accepted");
+      fake.output(claudeDone);
+      assert.equal((await next).done, true);
+    } finally {
+      await attempt.forceDispose();
+      await attempt.closed;
+    }
+  }
+});
 
 test("Claude Tell admission requires a post-yield pull, and native failure fences pending Tells", async () => {
   const ended = { kind: "turn-ended" };
@@ -778,6 +995,7 @@ test("Claude Tell admission requires a post-yield pull, and native failure fence
     const attempt = fake.start();
     const turn = await attempt.result;
     const input = await fake.input;
+    assert.equal(input.opening?.message.content, "launch");
     const submitted = turn.tell!({ id: "one", text: "steer" });
     const settled = settlementProbe(submitted, ({ kind }) => kind);
     assert.equal((await input.first).value?.message.content, "steer");
@@ -973,8 +1191,9 @@ lines.on("line", (line) => {
       return reply({ thread: { id: "thread-child" } });
     case "thread/resume": return reply({ thread: { id: params.threadId } });
     case "turn/start": {
-      reply({ turn: { id: "turn-1" } });
       const scenario = params.input[0].text;
+      if (scenario === "refuse launch") return send({ id, error: { message: "native launch refused" } });
+      reply({ turn: { id: "turn-1" } });
       if (scenario === "steer") return;
       if (scenario === "hang") {
         keepAlive = setInterval(() => {}, 1000);
@@ -1067,6 +1286,56 @@ test("Codex start, fork and resume keep exact native coordinates and separate ex
   })));
 });
 
+test("Codex materializes ordered private images for launch and steer, then retires the directory", async (t) => {
+  const fake = fakeCodex(t);
+  const attempt = createCodexAppServerProvider(fake.executable).start({
+    ...freshInput("", { cwd: fake.cwd }),
+    launchTells: [{ id: "one", text: "steer", images: [png!] }, { id: "two", text: "", images: [jpeg!] }],
+  });
+  t.after(() => attempt.forceDispose());
+  const turn = await attempt.result;
+  assert.deepEqual(await turn.tell!({ id: "live", text: "", images: [gif!, webp!] }), {
+    kind: "accepted", fence: "turn-1:live",
+  });
+  const [launch] = fake.params("turn/start") as { input: unknown[] }[];
+  const [steer] = fake.params("turn/steer") as { clientUserMessageId: string; input: unknown[] }[];
+  assert.deepEqual(launch!.input[0], { type: "text", text: "steer" });
+  assert.equal(steer!.clientUserMessageId, "live");
+  const items = [...launch!.input.slice(1), ...steer!.input] as { type: string; path: string }[];
+  assert.deepEqual(items.map(({ type, path }) => [type, basename(path)]), [
+    ["localImage", "0.png"], ["localImage", "1.jpg"], ["localImage", "2.gif"], ["localImage", "3.webp"],
+  ]);
+  const directory = dirname(items[0]!.path);
+  for (const [index, { path }] of items.entries()) {
+    assert.equal(dirname(path), directory);
+    assert.deepEqual(readFileSync(path), Buffer.from([index + 1]));
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+  }
+  assert.deepEqual(await turn.tell!({ id: "done", text: "no acknowledgement" }), { kind: "turn-ended" });
+  assert.equal((await turn.completion).kind, "answered");
+  await attempt.closed;
+  assert.equal(existsSync(directory), false);
+});
+
+test("Codex retires image files on abort and on refused launch", async (t) => {
+  const fake = fakeCodex(t);
+  const provider = createCodexAppServerProvider(fake.executable);
+  for (const [i, text] of ["steer", "refuse launch"].entries()) {
+    const attempt = provider.start({ ...freshInput("", { cwd: fake.cwd }), launchTells: [{ id: "one", text, images: [png!] }] });
+    t.after(() => attempt.forceDispose());
+    if (text === "steer") await attempt.result;
+    else await assert.rejects(attempt.result, /native launch refused/u);
+    const { input } = fake.params("turn/start")[i] as { input: [unknown, { path: string }] };
+    const directory = dirname(input[1].path);
+    if (text === "steer") {
+      assert.equal(existsSync(directory), true);
+      await attempt.abort();
+    }
+    await attempt.closed;
+    assert.equal(existsSync(directory), false);
+  }
+});
+
 test("Codex correlates steers to the admitted Turn and fences them at cancellation or native terminal", async (t) => {
   const fake = fakeCodex(t);
   const provider = createCodexAppServerProvider(fake.executable);
@@ -1113,15 +1382,20 @@ test("Codex Fork cancellation retires the app-server without a native reply", { 
 
 test("Codex force disposal retires a child hung after the native terminal", { timeout: 5_000 }, async (t) => {
   const fake = fakeCodex(t);
-  const attempt = createCodexAppServerProvider(fake.executable).start(freshInput("hang", { cwd: fake.cwd }));
+  const attempt = createCodexAppServerProvider(fake.executable).start({
+    ...freshInput("", { cwd: fake.cwd }), launchTells: [{ id: "one", text: "hang", images: [png!] }],
+  });
   try {
     const turn = await attempt.result;
     assert.deepEqual(await turn.completion, { kind: "answered", answer: "", historyId: "turn-1" });
     await waitForFixtureFile(fake.terminalEof);
     const pid = Number(fake.environment().fixturePid);
+    const { input } = fake.params("turn/start")[0] as { input: [unknown, { path: string }] };
     assert.equal(processExists(pid), true);
+    assert.equal(existsSync(input[1].path), true);
     await expectBodySettles(attempt.forceDispose(), "force disposal waited for the terminal drain fallback", 750);
     await attempt.closed;
+    assert.equal(existsSync(dirname(input[1].path)), false);
     await waitForProcessExit(pid);
   } finally {
     await attempt.forceDispose();

@@ -60,6 +60,7 @@ export type Stream = (world: string, akuId: string, signal: AbortSignal) => Asyn
  */
 export type AkumaTransport = Readonly<{
   stream: Stream;
+  /** Submit text and optional image bytes; observation never returns those bytes. */
   tell: Tell;
   stop: Stop;
   status: StatusReader;

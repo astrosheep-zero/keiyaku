@@ -2,7 +2,7 @@ import type * as AcpSdk from "@agentclientprotocol/sdk";
 import { Readable, Writable } from "node:stream";
 import { spawnStdioProcess, type StdioProcess } from "../../../runtime/proc/stdio.js";
 import { abortable } from "../../abort.js";
-import type { AttemptCustody, DriveInput } from "../../provider.js";
+import { launchPrompt, refuseTellImages, type AttemptCustody, type DriveInput, type LaunchTell } from "../../provider.js";
 import type { ProviderExecution } from "../../provider-recipe.js";
 import { akumaExecutionEnvironment } from "../execution-environment.js";
 
@@ -172,8 +172,25 @@ export function successfulAcpStop(reason: AcpSdk.StopReason): boolean {
   return reason === "end_turn" || reason === "max_tokens" || reason === "max_turn_requests";
 }
 
-export function promptAcp({ acp, agent }: AcpConnection, sessionId: string, text: string) {
-  return agent.request(acp.methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] });
+export function assertAcpPromptImages({ capabilities }: AcpConnection, tells: readonly LaunchTell[]): void {
+  if (capabilities?.promptCapabilities?.image !== true)
+    refuseTellImages(tells, "ACP session does not support image attachments");
+}
+
+export function promptAcp(connection: AcpConnection, sessionId: string, tells: readonly LaunchTell[]) {
+  assertAcpPromptImages(connection, tells);
+  const { acp, agent } = connection;
+  const text = launchPrompt(tells);
+  const images = tells.flatMap((tell) => tell.images ?? []);
+  const prompt: AcpSdk.ContentBlock[] = [
+    ...(text.length > 0 || images.length === 0 ? [{ type: "text" as const, text }] : []),
+    ...images.map(({ bytes, mimeType }) => ({
+      type: "image" as const,
+      data: Buffer.from(bytes).toString("base64"),
+      mimeType,
+    })),
+  ];
+  return agent.request(acp.methods.agent.session.prompt, { sessionId, prompt });
 }
 
 type Selection = readonly [id: string | undefined, value: string | undefined];

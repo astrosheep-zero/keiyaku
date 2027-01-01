@@ -189,7 +189,10 @@ Akuma and directory on a coded `KeiyakuError`. Distinguished Akuma failures use 
 class, preserving their owner evidence and category.
 When that directory instead disappears after admission and the exact input is
 proved undelivered, the wake receipt retains the diagnosis. Status and Wait
-observe the settled input as no longer pending without inventing a Turn.
+observe the settled input as no longer pending without inventing a Turn. An
+observed image capability refusal reports the exact input and its cause, not
+submission. Other callers can still acknowledge admission without observing
+the later refusal.
 Tell may observe the exact retained text outcome; without a caller-supplied
 bound that observation has no product time limit. Ending observation does not
 retract input. The first input of a Spawn is admitted only after

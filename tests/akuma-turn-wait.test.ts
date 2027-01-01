@@ -3,8 +3,11 @@ import { rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { BodySupervisor } from "../src/akuma/body-supervisor.js";
-import { activitySlice, heartExists, readHeart, recordTell, requestStop } from "../src/akuma/heart/index.js";
-import type { AgentEvent } from "../src/akuma/provider.js";
+import { AkumaOwner } from "../src/akuma/akuma-owner.js";
+import { decodeTellImages } from "../src/akuma/heart/facts.js";
+import { activitySlice, heartExists, readHeart, readTell, readTellAction, recordTell, requestStop } from "../src/akuma/heart/index.js";
+import type { AgentEvent, LaunchTell } from "../src/akuma/provider.js";
+import { createOpencodeProvider } from "../src/akuma/providers/opencode-sdk/index.js";
 import { driveTurn } from "../src/akuma/turn-drive.js";
 import { World } from "../src/index.js";
 import { bornDirectAkuma } from "./support/akuma-fixtures.js";
@@ -12,13 +15,16 @@ import { agentEvents, controlledAttempt } from "./support/akuma-tell.js";
 import { deferred, settlementProbe, temporaryDirectory, waitForCondition } from "./support/process.js";
 
 const AT = "2026-10-01T00:00:00.000Z";
+const openingImages = decodeTellImages([{ mimeType: "image/png", data: "AwE=" }])!;
 
-async function turnFixture(t: TestContext) {
+async function turnFixture(t: TestContext, withImage = false) {
   const world = await World.at(temporaryDirectory(t, "kei-turn-wait-"));
   const { paths, soul, leash } = await bornDirectAkuma({ root: world, akumaName: "claude", draw: "f8930001", createdAt: AT });
   t.after(() => leash.release());
   const body = await leash.recordBody(paths, { leashTakenAt: AT });
-  await recordTell(paths, { kind: "tell", id: "opening", body: "work", recordedAt: AT });
+  await recordTell(paths, {
+    kind: "tell", id: "opening", body: "work", recordedAt: AT, ...(withImage ? { images: openingImages } : {}),
+  });
   const snapshot = await readHeart(paths);
   return {
     paths, soul, snapshot, world, bodySequence: body.sequence, launchTells: snapshot.pending,
@@ -39,6 +45,61 @@ function stalledPull(t: TestContext) {
     events: { [Symbol.asyncIterator]: () => ({ next: () => pull.promise }) } as AsyncIterable<AgentEvent>,
   };
 }
+
+test("Body loads bound image bytes for launch and live submission, not for pending polls", async (t) => {
+  const fixture = await turnFixture(t, true);
+  const supervisor = await fixture.open();
+  assert.ok(!("images" in supervisor.current().pending[0]!));
+  const launches: LaunchTell[] = [];
+  const steers: LaunchTell[] = [];
+  const attempt = controlledAttempt({
+    events: agentEvents({ type: "session", coordinate: { sessionId: "vision" } }),
+    session: { async tell(tell) {
+      steers.push(tell);
+      return { kind: "accepted", fence: "image-steer" };
+    } },
+  });
+  const adapter = { ...attempt.adapter, start: (input: Parameters<typeof attempt.adapter.start>[0]) => {
+    launches.push(...input.launchTells);
+    return attempt.adapter.start(input);
+  } };
+  const settling = driveTurn({ ...fixture, adapter, supervisor });
+  try {
+    const liveImages = decodeTellImages([{ mimeType: "image/gif", data: "AQID" }])!;
+    await recordTell(fixture.paths, { kind: "tell", id: "live", body: "", recordedAt: AT, images: liveImages });
+    await waitForCondition("live image Tell delivery", async () => (await readTell(fixture.paths, "live"))?.deliveries.length === 1);
+    assert.deepEqual(launches, [{ id: "opening", text: "work", images: openingImages }]);
+    assert.deepEqual(steers, [{ id: "live", text: "", images: liveImages }]);
+    attempt.completion.resolve({ kind: "answered", answer: "done" });
+    await waitForCondition("committed outcome", async () => (await activitySlice(fixture.paths)).rows.some(row => row.kind === "turn-end"));
+    attempt.retired.resolve();
+    assert.deepEqual(await settling, { kind: "continue" });
+  } finally {
+    supervisor.cancel("control");
+    await settling.catch(() => undefined);
+    await supervisor.close();
+  }
+});
+
+test("a refused image launch settles only that input, not co-batched text", async (t) => {
+  const fixture = await turnFixture(t, true);
+  await recordTell(fixture.paths, { kind: "tell", id: "co-batched-text", body: "text", recordedAt: AT });
+  const supervisor = await fixture.open();
+  const adapter = createOpencodeProvider(undefined, () => assert.fail("image refusal must precede runtime setup"));
+  try {
+    assert.deepEqual(await driveTurn({ ...fixture, launchTells: supervisor.current().pending, adapter, supervisor }), { kind: "continue" });
+    assert.deepEqual(await readTellAction(fixture.paths, "opening"), {
+      kind: "image-refused", undelivered: true, diagnostic: "opencode-sdk does not support image attachments",
+    });
+    assert.deepEqual((await readTell(fixture.paths, "opening"))?.deliveries, []);
+    assert.deepEqual((await readHeart(fixture.paths)).pending.map(({ id }) => id), ["co-batched-text"]);
+    assert.equal((await readTellAction(fixture.paths, "co-batched-text")).kind, "pending");
+    const owner = new AkumaOwner(fixture.soul.id, fixture.world);
+    assert.equal((await owner.tellOutcome("co-batched-text", { timeoutMs: 0 })).end, undefined);
+  } finally {
+    await supervisor.close();
+  }
+});
 
 test("a stalled provider pull gets one registration while control snapshots change", async (t) => {
   const fixture = await turnFixture(t);

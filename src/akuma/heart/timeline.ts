@@ -23,7 +23,14 @@ import {
 } from "./facts.js";
 import { createHeartReader, tryLeash } from "./storage.js";
 
-export type TimelineFact = TurnStartFact | ReportFact | ActivityFact | TellFact | TurnEndFact | SurveillanceFact;
+type TimelineTellFact = Omit<TellFact, "images">;
+export type TimelineFact =
+  | TurnStartFact
+  | ReportFact
+  | ActivityFact
+  | TimelineTellFact
+  | TurnEndFact
+  | SurveillanceFact;
 export type ActivityFactSlice = Readonly<{
   rows: readonly TimelineFact[];
   lowestRetained: number | null;
@@ -170,7 +177,7 @@ export function selectTellFacts(
   database: DatabaseSync,
   selection: string,
   ...args: SQLInputValue[]
-): readonly TellFact[] {
+): readonly TimelineTellFact[] {
   const rows = database
     .prepare(
       `SELECT sequence, id, body, initiator, recorded_at AS recordedAt,

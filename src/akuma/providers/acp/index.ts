@@ -1,7 +1,6 @@
 import { KeiyakuError } from "../../../errors.js";
 import { abortable } from "../../abort.js";
 import {
-  launchPrompt,
   type AttemptCustody,
   type ProviderAdapter,
   type ProviderOptionAdmission,
@@ -129,7 +128,7 @@ async function startAcpSession(
   signal.throwIfAborted();
   native.attach(sessionId);
   emit({ type: "session", coordinate: { sessionId } });
-  void promptAcp(native, sessionId, launchPrompt(input.launchTells)).then(
+  void promptAcp(native, sessionId, input.launchTells).then(
     ({ stopReason }) =>
       finish(
         successfulAcpStop(stopReason)

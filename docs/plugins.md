@@ -62,9 +62,11 @@ decision layer.
 
 Paseo provider availability witnesses only whether the installed Keiyaku SDK
 is compatible; it neither reads a World nor starts execution. The mirror
-submits message text and text-renderable attachments in their original order
-as one Tell. Uploaded files contribute metadata, never implicitly read file
-contents. Commands, images, and requested output schemas remain unsupported.
+submits message text and text-renderable attachments in order as one Tell,
+with ordered PNG, JPEG, GIF, or WebP images when supplied. Images can be the
+entire Tell. Uploaded files contribute metadata, never implicitly read file
+contents. Image bytes are input custody, not mirror timeline content. Commands,
+other image types, and requested output schemas remain unsupported.
 
 ## Contract And Selection
 

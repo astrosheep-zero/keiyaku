@@ -16,7 +16,7 @@ import contribute from "../plugins/paseo/plugin/index.server.js";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
 import { createRegistrationHandoff } from "../plugins/paseo/plugin/server/handoff.js";
 import { registerModelCorrection } from "../plugins/paseo/plugin/server/model.js";
-import type { Tell, TellAdmission } from "../plugins/paseo/plugin/server/message.js";
+import type { Tell, TellAdmission, TellImageInput } from "../plugins/paseo/plugin/server/message.js";
 import { stopAttempt, type Stop } from "../plugins/paseo/plugin/server/stop.js";
 import type { AkumaTransport, StatusReader } from "../plugins/paseo/plugin/server/transport.js";
 import { type History, type Row } from "../plugins/paseo/plugin/server/keiyaku.js";
@@ -40,7 +40,8 @@ type MockTransport = Readonly<{
 async function harness(t: TestContext, mock: MockTransport = {}, automatic = true,
   handoff?: ReturnType<typeof createRegistrationHandoff>) {
   const root = await mkdtemp(join(tmpdir(), "paseo-provider-"));
-  const calls: Record<string, string>[] = [], queued: (History | Error)[] = [];
+  const calls: { op: "tell" | "stop"; world: string; akuId: string; text?: string; images?: readonly TellImageInput[] }[] = [];
+  const queued: (History | Error)[] = [];
   let waiting: ((outcome: History | Error) => void) | undefined;
   const produce = (outcome: History | Error) => { const slot = waiting; waiting = undefined; slot === undefined ? queued.push(outcome) : slot(outcome); };
   const read = async (world: string, akuId: string, signal: AbortSignal): Promise<History> => {
@@ -62,9 +63,9 @@ async function harness(t: TestContext, mock: MockTransport = {}, automatic = tru
   }
   const transport: AkumaTransport = {
     stream: frames,
-    tell: async (world, akuId, signal, text) => {
-      calls.push({ op: "tell", world, akuId, text });
-      return mock.tell ? await mock.tell(world, akuId, signal, text) : (() => { throw new Error("unexpected Tell"); })();
+    tell: async (world, akuId, signal, text, images) => {
+      calls.push({ op: "tell", world, akuId, text, ...(images === undefined ? {} : { images }) });
+      return mock.tell ? await mock.tell(world, akuId, signal, text, images) : (() => { throw new Error("unexpected Tell"); })();
     },
     stop: async (world, akuId, signal) => {
       calls.push({ op: "stop", world, akuId });
@@ -74,7 +75,7 @@ async function harness(t: TestContext, mock: MockTransport = {}, automatic = tru
     close: async () => {},
   };
   const bridge = createProvider(transport, handoff);
-  const connection = await bridge.provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime", "session.archive"] });
+  const connection = await bridge.provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message", "prompt.steer", "prompt.image", "session.can_stop_runtime", "session.archive"] });
   const events: ProviderEvent[] = [];
   connection.onEvent((event) => events.push(event));
   const config: ProviderSessionConfig = { cwd: root, env: {}, mcpServers: {}, settings: {}, persist: true, providerOptions: { world: root, akuId: "aku/test/1" } };
@@ -171,7 +172,7 @@ test("open, lifecycle-owned refresh, reply mapping, and persisted replay through
   const h = await harness(t, { window: async () => { reads++; return rows; } }, false);
   await h.open();
   assert.equal(reads, 1);
-  assert.deepEqual(h.connection.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime"]);
+  assert.deepEqual(h.connection.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "prompt.image", "session.can_stop_runtime"]);
   assert.deepEqual(turns(h.events).map((e) => [e.turnId, e.state]), [["session:turn/2", "started"]]);
   assert.deepEqual([await h.bridge.refresh({ world: h.root, akuId: "aku/other/1" }), reads], [{ woken: 0 }, 1], "an unrelated World is never woken");
   const alias = join(h.root, "alias");
@@ -460,8 +461,9 @@ test("the post-admission hook sets the initial mirror title without requiring a 
 
 const promptInput = (id = "client-1", text = "change direction", delivery: "steer" | "auto" = "steer"): Extract<ProviderInput, Record<"type", "session.prompt">> => ({ type: "session.prompt", sessionId: "session", prompt: { clientMessageId: id, delivery, clearPendingPermissions: true, input: { type: "message", content: [{ type: "text", text }] } } });
 const tellReceipt = (tellId = "new-tell"): TellAdmission => ({ kind: "told", akumaId: akumaId({ akumaName: "test", suffix: "00000001" }), tellId });
+const png = { type: "image", mimeType: "image/png", data: "AQID" } as const;
 
-test("live steering correlates the optimistic message before racing history and never interrupts", async (t) => {
+test("image-only live steering correlates the optimistic message before racing history and never interrupts", async (t) => {
   let rows: Row[] = [turn(1)];
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
@@ -471,15 +473,20 @@ test("live steering correlates the optimistic message before racing history and 
       await Promise.race([blocked, new Promise<never>((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }); })]);
       return receipt;
     } });
-  const submission = h.connection.send(promptInput());
-  rows = [turn(1), { kind: "tell", sequence: 3, at, tellId: receipt.tellId, text: "change direction", state: "pending", deliveries: [] }, answer(4, 1)];
+  const prompt = promptInput();
+  prompt.prompt.input = { type: "message", content: [{ type: "text", text: " " }, png] };
+  const submission = h.connection.send(prompt);
+  rows = [turn(1), { kind: "tell", sequence: 3, at, tellId: receipt.tellId, text: "", state: "pending", deliveries: [] }, answer(4, 1)];
   await settle(h);
   assert.equal(items(h.events).length, 0, "a racing snapshot waits for exact Tell identity");
   release();
   await submission;
-  assert.deepEqual(h.calls, [{ op: "tell", world: await realpath(h.root), akuId: "aku/test/1", text: "change direction" }]);
-  assert.deepEqual(promptResults(h.events).map((event) => event.result), [{ type: "steer", turnId: "session:turn/1" }]);
-  assert.deepEqual(items(h.events).filter((event) => event.item.type === "user_message").map((event) => event.item), [{ type: "user_message", id: "keiyaku:tell/new-tell", text: "change direction", clientMessageId: "client-1" }]);
+  assert.deepEqual(h.calls, [{ op: "tell", world: await realpath(h.root), akuId: "aku/test/1",
+    text: "", images: [{ mimeType: png.mimeType, data: png.data }] }]);
+  assert.deepEqual(promptResults(h.events).map(({ result, clientMessageId }) => ({ result, clientMessageId })), [
+    { result: { type: "steer", turnId: "session:turn/1" }, clientMessageId: "client-1" },
+  ]);
+  assert.deepEqual(items(h.events).filter((event) => event.item.type === "user_message").map((event) => event.item), [{ type: "user_message", id: "keiyaku:tell/new-tell", text: "", clientMessageId: "client-1" }]);
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started", "completed"]);
   assert.ok(h.events.findIndex((event) => event.type === "session.prompt_result") < h.events.findIndex((event) => event.type === "session.turn" && event.state === "completed"));
   await settle(h);
@@ -489,7 +496,7 @@ test("live steering correlates the optimistic message before racing history and 
   await h.open();
   assert.equal(h.calls.length, 1, "reopen only reads, never resends");
   assert.deepEqual(items(h.events).filter((event) => event.item.type === "user_message").map((event) => event.item), [
-    { type: "user_message", id: "keiyaku:tell/new-tell", text: "change direction" },
+    { type: "user_message", id: "keiyaku:tell/new-tell", text: "" },
   ]);
 });
 
@@ -516,27 +523,41 @@ test("auto prompt acknowledgments follow exact Tell delivery without inventing l
   assert.deepEqual(turns(h.events).slice(-2).map((event) => [event.turnId, event.state]), [["session:turn/443", "started"], ["session:turn/443", "completed"]]);
 });
 
-test("textual attachments enter Tell in order without reading uploaded files", async (t) => {
-  const h = await harness(t, { tell: async () => tellReceipt() });
+test("text and attachments enter Tell in order without reading uploaded files", async (t) => {
+  let nextTell = 0;
+  const h = await harness(t, { tell: async () => tellReceipt(`tell/${++nextTell}`) });
   const uploaded = { type: "uploaded_file", id: "upload", fileName: "notes.txt", mimeType: "text/plain",
     size: 42, path: join(h.root, "not-on-disk.txt") } as const;
+  const jpeg = { type: "image", mimeType: "image/jpeg", data: "BAUG" } as const;
+  const webp = { type: "image", mimeType: "image/webp", data: "BwgJ" } as const;
+  const captioned = promptInput("captioned", "", "auto");
+  captioned.prompt.input = { type: "message", content: [png, { type: "text", text: "Caption" }] };
   const mixed = promptInput("mixed", "", "auto");
   mixed.prompt.input = { type: "message", content: [
-    { type: "text", text: "Look at these" },
-    { type: "text", mimeType: "text/plain", text: "Quoted context" },
-    { type: "review", mimeType: "application/paseo-review", mode: "base", cwd: h.root, baseRef: "main", comments: [] },
+    { type: "text", mimeType: "text/plain", text: "Quoted context" }, jpeg,
+    { type: "review", mimeType: "application/paseo-review", mode: "base", cwd: h.root, baseRef: "main", comments: [] }, webp,
     { type: "github_issue", mimeType: "application/github-issue", number: 7, title: "Follow-up", url: "https://example.test/issues/7" },
   ] };
   const fileOnly = promptInput("file-only", "", "auto");
   fileOnly.prompt.input = { type: "message", content: [{ type: "text", text: " " }, uploaded] };
-  await h.connection.send(mixed);
-  await h.connection.send(fileOnly);
-  assert.deepEqual(h.calls.map(({ text }) => text), [
-    ["Look at these", "Quoted context", `Paseo review attachment (base)\nCWD: ${h.root}\nBase: main`,
+  const prompts = [captioned, mixed, fileOnly];
+  for (const prompt of prompts) await h.connection.send(prompt);
+  const texts = [
+    "Caption",
+    ["Quoted context", `Paseo review attachment (base)\nCWD: ${h.root}\nBase: main`,
       "GitHub Issue #7: Follow-up\nhttps://example.test/issues/7"].join("\n\n"),
     `Uploaded file: notes.txt\nPath: ${uploaded.path}\nMIME: text/plain\nSize: 42 bytes`,
+  ];
+  assert.deepEqual(h.calls.map(({ text, images }) => [text, images]), [
+    [texts[0], [{ data: png.data, mimeType: png.mimeType }]],
+    [texts[1], [{ data: jpeg.data, mimeType: jpeg.mimeType }, { data: webp.data, mimeType: webp.mimeType }]],
+    [texts[2], undefined],
   ]);
-  assert.deepEqual(promptResults(h.events).map(({ result }) => result.type), ["completed", "completed"]);
+  assert.deepEqual(items(h.events).map(({ item }) => item), prompts.map(({ prompt }, i) => ({
+    type: "user_message", id: `keiyaku:tell/tell/${i + 1}`, text: texts[i], clientMessageId: prompt.clientMessageId,
+  })));
+  assert.deepEqual(promptResults(h.events).map(({ clientMessageId, result }) => [clientMessageId, result.type]),
+    prompts.map(({ prompt }) => [prompt.clientMessageId, "completed"]));
 });
 
 test("unsupported input refuses before Tell admission and ambiguous failure never retries", async (t) => {
@@ -546,16 +567,20 @@ test("unsupported input refuses before Tell admission and ambiguous failure neve
   for (const [override, diagnostic] of [
     [{ outputSchema: { type: "object" } }, /output schemas/u],
     [{ input: { type: "command", name: "foo", arguments: "" } }, /commands/u],
-    [{ input: { type: "message", content: [{ type: "image", data: "", mimeType: "image/png" }] } }, /images?/u],
+    [{ input: { type: "message", content: [{ type: "text", text: "still invalid" }, { ...png, mimeType: "image/svg+xml" }] } }, /unsupported image attachment MIME type/iu],
+    [{ input: { type: "message", content: [{ ...png, data: "" }] } }, /nonempty data/u],
     [{ input: { type: "message", content: [{ type: "text", text: " " }] } }, /nonblank/u],
   ] satisfies [Partial<typeof base.prompt>, RegExp][]) {
     await assert.rejects(h.connection.send({ ...base, prompt: { ...base.prompt, ...override } }), diagnostic);
+    const result = promptResults(h.events).at(-1)?.result;
+    assert.ok(result?.type === "failed");
+    assert.match(result.error.message, diagnostic);
   }
   assert.equal(calls, 0);
-  assert.equal(promptResults(h.events).length, 4);
+  assert.equal(promptResults(h.events).length, 5);
   await assert.rejects(h.connection.send(promptInput("client-1", "change direction", "auto")), /may already be recorded/u);
   assert.equal(calls, 1);
-  assert.equal(promptResults(h.events).length, 5, "exactly one receipt per request");
+  assert.equal(promptResults(h.events).length, 6, "exactly one receipt per request");
   const failed = promptResults(h.events).at(-1)?.result;
   assert.equal(failed?.type, "failed");
   if (failed?.type === "failed") assert.match(failed.error.message, /connection lost after write.*may already be recorded.*not retried/u);

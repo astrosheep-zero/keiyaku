@@ -47,10 +47,19 @@ a later consumption receipt. Queueing input, first yielding it, or receiving a
 transport acknowledgement alone does not prove admission. If execution ends
 before admission is witnessed, the input is not delivered; a later terminal
 cannot retract admission already witnessed. A provider without native admission
-evidence carries pending text into a later launch instead. Stronger native
+evidence carries pending input into a later launch instead. Stronger native
 receipts remain authoritative where available; previously recorded deliveries
 that require them still do. Missing evidence remains missing; adapters and Body
 do not synthesize it.
+
+Launch and live input may carry ordered PNG, JPEG, GIF, or WebP attachments,
+including without accompanying text. An adapter submits them as native input
+or explicitly refuses unsupported attachments before claiming admission.
+It never silently drops, substitutes, or narrates the pixels. A capability
+refusal identifies only the inputs it cannot carry and proves no submission in
+that attempt. It is distinct from an unknown submission or general native
+failure. Adapters use effective native capability and policy at submission,
+not the mere availability of an image-shaped API.
 
 Where overlapping prompts transfer execution, a witnessed native handoff
 admits the steering input. Handoffs are serialized and the Turn stays open

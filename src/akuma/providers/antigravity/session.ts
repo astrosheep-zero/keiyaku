@@ -1,16 +1,22 @@
 import type * as Acp from "@agentclientprotocol/sdk";
 import {
   type AgentEventChannel,
-  launchPrompt,
   modelEvent,
   type AttemptCustody,
+  type LaunchTell,
   type PermissionRequest,
   type Session,
   type TellSubmission,
   type TurnResult,
 } from "../../provider.js";
 import { createAcpEventState, flushAcpEvents, type AcpEventState } from "../acp/events.js";
-import { acpDiagnostic, promptAcp, successfulAcpStop, type AcpConnection } from "../acp/transport.js";
+import {
+  acpDiagnostic,
+  assertAcpPromptImages,
+  promptAcp,
+  successfulAcpStop,
+  type AcpConnection,
+} from "../acp/transport.js";
 import { nonblank, object } from "../decode.js";
 import type { DriveSessionInput } from "../lifecycle.js";
 import { providerTurn } from "../turn.js";
@@ -68,28 +74,30 @@ function promptDriver(
           : { kind: "failed", diagnostic: failure },
       );
   };
-  const send = (seq: number, text: string) => {
+  const send = (seq: number, tells: readonly LaunchTell[]) => {
+    const response = promptAcp(native, sessionId, tells);
     inFlight++;
-    void promptAcp(native, sessionId, text).then(
+    void response.then(
       (response) => settle(seq, response),
       (error: unknown) => settle(seq, { error }),
     );
   };
-  const tell: NonNullable<Session["tell"]> = ({ id, text }) => {
+  const tell: NonNullable<Session["tell"]> = async (tell) => {
+    assertAcpPromptImages(native, [tell]);
     const submission = queue.then(() => {
       // If the successor finished first, only a stale predecessor remains on the wire.
       if (turn.terminal || signal.aborted || failure !== undefined || latest !== undefined) return ended;
       return new Promise<TellSubmission>((resolve) => {
         const prevSeq = activeSeq;
-        handoff = { prevSeq, nextSeq: ++activeSeq, tellId: id, resolve };
-        send(activeSeq, text);
+        handoff = { prevSeq, nextSeq: ++activeSeq, tellId: tell.id, resolve };
+        send(activeSeq, [tell]);
       });
     });
     queue = submission;
     return submission;
   };
   signal.addEventListener("abort", end, { once: true });
-  return { start: (text: string) => send(0, text), tell, end };
+  return { start: (tells: readonly LaunchTell[]) => send(0, tells), tell, end };
 }
 
 function permissionHandler(events: AgentEventChannel, interactive: boolean, retired: AbortSignal): PermissionHandler {
@@ -169,7 +177,7 @@ export async function startSession(
     emit({ type: "session", coordinate: { sessionId } });
     if (model !== undefined) emit(modelEvent(model));
     prompts = promptDriver(native, sessionId, turn, narration, finish);
-    prompts.start(launchPrompt(input.launchTells));
+    prompts.start(input.launchTells);
     void native.exited.then((exit) =>
       finish({
         kind: "failed",

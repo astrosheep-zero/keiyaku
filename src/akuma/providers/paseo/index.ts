@@ -14,6 +14,7 @@ import { abortable } from "../../abort.js";
 import {
   type AttemptCustody,
   type DriveInput,
+  refuseTellImages,
   launchPrompt,
   modelEvent,
   type ProviderAdapter,
@@ -392,6 +393,7 @@ export function createPaseoProvider(
     admitOptions: optionAdmission,
     ...providerLifecycle(async (input, custody) => {
       custody.signal.throwIfAborted();
+      refuseTellImages(input.launchTells, "paseo does not support image attachments");
       const environment = akumaExecutionEnvironment(process.env, execution.env);
       const sockets = new PaseoSockets();
       const client = (dependencies.createClient ?? ((value) => new DaemonClient(value)))({

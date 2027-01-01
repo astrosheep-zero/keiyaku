@@ -24,12 +24,14 @@ schema are hard failures, never partial reading, silent repair, or compatibility
 decoding. Only the current Heart format is interpreted. A recognized schema
 version other than the current version refuses access before a writer is
 opened, and every admitted transaction rechecks the format. Wait surfaces that
-permanent refusal without retrying it. There is no conversion or upgrade
-recovery. Read-only SQLite bookkeeping can leave empty transaction companions
-or update its coordination cache; it never checkpoints or changes retained
-history. Explicit reconciliation may checkpoint a non-empty transaction log
-while execution custody is free, leaving logical facts unchanged. Settling a
-Body may also checkpoint before releasing execution custody.
+permanent refusal without retrying it. Only explicit reconciliation may
+upgrade the recognized prior Heart format (version 33 to 34). It upgrades
+in place atomically under exclusive execution custody, refuses busy custody,
+and leaves existing logical facts unchanged. Read-only SQLite bookkeeping can
+leave empty transaction companions or update its coordination cache; it never
+checkpoints or changes retained history. Explicit reconciliation may checkpoint
+a non-empty transaction log while execution custody is free. Settling a Body
+may also checkpoint before releasing execution custody.
 
 Filesystem change notifications only prompt fresh observations; they establish
 no facts. A bounded fallback observes custody changes that leave no file write.
@@ -116,8 +118,8 @@ the later of durable life and the timestamp of the last retained input,
 provider narration, or report in durable order. Candidate selection and final
 revalidation use that same evidence; arbitrary Heart writes do not renew it.
 Custody metadata may conservatively bound which unread Hearts need opening,
-but never decides membership, order, extent, life or staleness. Heart gains no
-new durable activity index, cache, daemon, or migration.
+but never decides membership, order, extent, life or staleness. This observation
+needs no new durable activity index, cache, daemon, or migration.
 
 ## Durable Facts And Judges
 
@@ -170,7 +172,17 @@ Admitted Tells are the sole input authority for new Turns and retained input
 history. Obsolete Call records are not read or projected; retained Turn
 outcomes and native fork points remain unchanged. Tell admission retains the
 input and its optional submitting initiator under the original Tell identity.
-This is opaque integration attribution, with no participant lookup or historical
+Image attachments are immutable, admission-owned raster bytes, retained and
+removed with their owning Tell. Nonempty attachments may be the entire input.
+The ordered media types and content digests are part of replay equality.
+Admission limits each image to 5 MiB, each Tell to 10 images and 16 MiB,
+and each Heart to 64 MiB of retained attachments. Execution reads the retained
+bytes; ordinary status, history, and stream do not load or expose them.
+A proved pre-submission image capability refusal settles only the named bound
+Tells, with its cause and without asserting that any prior delivery did not
+occur. Heart records refusal and any failed launch Turn together. The failure
+of an unsubmitted batch is not outcome evidence for its other inputs.
+Initiator is opaque integration attribution, with no participant lookup or historical
 identity rewriting. Reusing the same Tell identity cannot replace that attribution. Turn admission
 retains the opening input's initiator independently of later Tell retention,
 Body succession, or the process producing its outcome. Binding a Tell to a Turn

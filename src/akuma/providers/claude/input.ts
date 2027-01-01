@@ -1,4 +1,5 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { launchPrompt, type LaunchTell } from "../../provider.js";
 
 type Deferred = Readonly<{
   promise: Promise<void>;
@@ -43,10 +44,22 @@ export type ClaudeInput = Readonly<{
   fail(error: unknown): void;
 }>;
 
-export function claudeUserMessage(text: string): SDKUserMessage {
+export function claudeUserMessage(tells: readonly LaunchTell[]): SDKUserMessage {
+  const text = launchPrompt(tells);
+  const images = tells.flatMap((tell) => tell.images ?? []);
+  const content: SDKUserMessage["message"]["content"] =
+    images.length === 0
+      ? text
+      : [
+          ...(text.length === 0 ? [] : [{ type: "text" as const, text }]),
+          ...images.map(({ bytes, mimeType }) => ({
+            type: "image" as const,
+            source: { type: "base64" as const, media_type: mimeType, data: Buffer.from(bytes).toString("base64") },
+          })),
+        ];
   return {
     type: "user",
-    message: { role: "user", content: text },
+    message: { role: "user", content },
     parent_tool_use_id: null,
   };
 }

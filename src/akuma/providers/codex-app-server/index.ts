@@ -1,8 +1,12 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { LineRpcProcess } from "../../../runtime/proc/line-rpc.js";
 import {
   type AgentEventChannel,
   createProviderAttempt,
   launchPrompt,
+  type LaunchTell,
   modelEvent,
   type AttemptCustody,
   type ForkInput,
@@ -46,20 +50,60 @@ function turnId(result: unknown): string {
   return id;
 }
 
+const imageExtension = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
+type CodexInput = { type: "text"; text: string } | { type: "localImage"; path: string };
+
+function ownCodexInput(signal: AbortSignal) {
+  let directory: string | undefined;
+  let writing = Promise.resolve();
+  let sealed = false;
+  let nextFile = 0;
+  return {
+    async materialize(tells: readonly LaunchTell[]): Promise<CodexInput[]> {
+      const text = launchPrompt(tells);
+      const images = tells.flatMap((tell) => tell.images ?? []);
+      const input: CodexInput[] = text.length > 0 || images.length === 0 ? [{ type: "text", text }] : [];
+      if (images.length === 0) return input;
+      if (sealed) throw new Error("Codex image input is retired");
+      const write = writing.then(async () => {
+        signal.throwIfAborted();
+        directory ??= await mkdtemp(join(tmpdir(), "keiyaku-codex-images-"));
+        for (const { bytes, mimeType } of images) {
+          signal.throwIfAborted();
+          const path = join(directory, `${nextFile++}${imageExtension[mimeType]}`);
+          await writeFile(path, bytes, { mode: 0o600 });
+          input.push({ type: "localImage", path });
+        }
+      });
+      // Retirement waits for every admitted writer, even if a particular write failed.
+      writing = write.catch(() => undefined);
+      await write;
+      return input;
+    },
+    async close() {
+      sealed = true;
+      await writing;
+      if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
 async function steerTurn(
-  server: LineRpcProcess,
+  { server, materialize }: ReturnType<typeof ownCodexServer>,
   state: CodexTurnState,
-  tell: Readonly<{ id: string; text: string }>,
+  tell: LaunchTell,
 ): ReturnType<NonNullable<Session["tell"]>> {
   if (state.settled) return { kind: "turn-ended" };
   if (state.threadId === undefined || state.turnId === undefined)
     throw new Error("codex app-server turn is not admitted");
   let reply: unknown;
   try {
+    const input = await materialize([tell]);
+    if (state.settled) return { kind: "turn-ended" };
     reply = await server.request("turn/steer", {
       threadId: state.threadId,
       expectedTurnId: state.turnId,
-      input: [{ type: "text", text: tell.text }],
+      input,
       clientUserMessageId: tell.id,
     });
   } catch (error) {
@@ -136,7 +180,7 @@ async function codexThreadConfig(
 }
 
 async function admitTurn(
-  server: LineRpcProcess,
+  { server, materialize }: ReturnType<typeof ownCodexServer>,
   input: DriveSessionInput,
   state: CodexTurnState,
   events: AgentEventChannel,
@@ -165,15 +209,12 @@ async function admitTurn(
   if (model !== undefined) events.emit(modelEvent(model));
   input.signal?.throwIfAborted();
   events.emit({ type: "session", coordinate: { sessionId: state.threadId } });
+  const turnInput = await materialize(input.launchTells);
+  input.signal.throwIfAborted();
   state.turnId = turnId(
     await server.request("turn/start", {
       threadId: state.threadId,
-      input: [
-        {
-          type: "text",
-          text: launchPrompt(input.launchTells),
-        },
-      ],
+      input: turnInput,
       ...(input.options.model === undefined ? {} : { model: input.options.model }),
       ...(input.options.effort === undefined ? {} : { effort: input.options.effort }),
       approvalPolicy: "never",
@@ -222,6 +263,7 @@ function ownCodexServer(
     cwd: input.cwd,
     env: akumaExecutionEnvironment(process.env, execution.env, [], input.execution),
   });
+  const { materialize, close } = ownCodexInput(custody.signal);
   let retainRetirement!: (operation: Promise<void>) => void;
   const retired = new Promise<void>((resolve) => {
     retainRetirement = resolve;
@@ -234,16 +276,18 @@ function ownCodexServer(
     if (closing === undefined) retainRetirement((closing = forcing ?? server.endInputAndDrain()));
     return force ? forcing! : closing;
   };
-  const stop = (forced: boolean) => {
+  const closed = retired.finally(() => server.exited.finally(close));
+  const stop = async (forced: boolean) => {
     stopTurn?.(`codex app-server ${forced ? "force-disposed" : "interrupted"}`);
-    return retire(forced || stopTurn !== undefined);
+    await retire(forced || stopTurn !== undefined);
+    await closed;
   };
   custody.own({
-    closed: retired.finally(() => server.exited),
+    closed,
     abort: () => stop(false),
     forceDispose: () => stop(true),
   });
-  return { server, retire };
+  return { server, retire, materialize };
 }
 
 async function startCodex(
@@ -256,9 +300,10 @@ async function startCodex(
     throw new Error("Codex app-server resume requires sessionId");
   signal.throwIfAborted();
   const turn = providerTurn();
-  const { server, retire } = ownCodexServer(execution, input, custody, (diagnostic) => {
+  const owned = ownCodexServer(execution, input, custody, (diagnostic) => {
     turn.finish({ kind: "failed", diagnostic });
   });
+  const { server, retire } = owned;
   const state: CodexTurnState = {
     get settled() {
       return turn.terminal;
@@ -292,7 +337,7 @@ async function startCodex(
     }),
   );
   try {
-    await admitTurn(server, input, state, turn.events, execution.config);
+    await admitTurn(owned, input, state, turn.events, execution.config);
     signal.throwIfAborted();
   } catch (error) {
     if (turn.fail(error)) void retire(true);
@@ -301,7 +346,7 @@ async function startCodex(
   }
   return {
     ...turn.session(state.turnId!),
-    tell: (tell) => steerTurn(server, state, tell),
+    tell: (tell) => steerTurn(owned, state, tell),
   };
 }
 

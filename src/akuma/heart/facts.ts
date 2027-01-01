@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { KeiyakuError } from "../../errors.js";
 import { z } from "zod";
@@ -154,11 +155,57 @@ export type TellBinding = Readonly<{
   boundAt: string;
 }>;
 
+export const TELL_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export type TellImageMimeType = (typeof TELL_IMAGE_MIME_TYPES)[number];
+export type TellImageInput = Readonly<{ data: string; mimeType: TellImageMimeType }>;
+export type TellImage = Readonly<{ mimeType: TellImageMimeType; bytes: Uint8Array; sha256: string }>;
+
+const MAX_TELL_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TELL_IMAGES = 10;
+const MAX_TELL_TOTAL_IMAGE_BYTES = 16 * 1024 * 1024;
+export const MAX_HEART_IMAGE_BYTES = 64 * 1024 * 1024;
+
+function decodeTellImageInput(value: unknown, position: number): TellImage {
+  const label = `Akuma Tell image ${position + 1}`;
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new KeiyakuError("invalid-input", `${label} must be an object`);
+  const { mimeType: inputMimeType, data } = value as Partial<Record<keyof TellImageInput, unknown>>;
+  const mimeType = TELL_IMAGE_MIME_TYPES.find((type) => type === inputMimeType);
+  if (mimeType === undefined) throw new KeiyakuError("invalid-input", `${label} has an unsupported MIME type`);
+  if (typeof data !== "string" || data.length === 0)
+    throw new KeiyakuError("invalid-input", `${label} must contain nonempty base64 data`);
+  const tooLarge = () => new KeiyakuError("invalid-input", `${label} exceeds the 5 MiB byte limit`);
+  if (data.length > Math.ceil(MAX_TELL_IMAGE_BYTES / 3) * 4) throw tooLarge();
+  const decoded = Buffer.from(data, "base64");
+  if (decoded.length === 0 || decoded.toString("base64") !== data)
+    throw new KeiyakuError("invalid-input", `${label} must contain canonical base64 data`);
+  if (decoded.length > MAX_TELL_IMAGE_BYTES) throw tooLarge();
+  const bytes = new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength);
+  return { mimeType, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+export function decodeTellImages(value: unknown): readonly TellImage[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new KeiyakuError("invalid-input", "Akuma Tell images must be an array");
+  if (value.length > MAX_TELL_IMAGES) throw new KeiyakuError("invalid-input", "Akuma Tell may have at most 10 images");
+  const images: TellImage[] = [];
+  let total = 0;
+  for (let position = 0; position < value.length; position++) {
+    const image = decodeTellImageInput(value[position], position);
+    total += image.bytes.length;
+    if (total > MAX_TELL_TOTAL_IMAGE_BYTES)
+      throw new KeiyakuError("invalid-input", "Akuma Tell images exceed the 16 MiB total byte limit");
+    images.push(image);
+  }
+  return images.length === 0 ? undefined : images;
+}
+
 export type TellFact = Readonly<{
   kind: "tell";
   sequence: number;
   id: string;
   body: string;
+  images?: readonly TellImage[];
   initiator?: string;
   recordedAt: string;
   state: "pending" | "told";
@@ -217,7 +264,7 @@ export type HeartSnapshot = Readonly<{
   soul: Soul | null;
   latestBody: BodyFact | null;
   latestSession: SessionFact | null;
-  pending: readonly TellFact[];
+  pending: readonly Omit<TellFact, "images">[];
   latestKill: KillFact | null;
   stop: StopFact | null;
   pause: PauseFact | null;

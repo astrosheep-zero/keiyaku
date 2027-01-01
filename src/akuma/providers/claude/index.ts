@@ -4,7 +4,6 @@ import { abortable } from "../../abort.js";
 import type { Options, Query, SDKMessage, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import {
   createProviderAttempt,
-  launchPrompt,
   type AttemptCustody,
   type ForkInput,
   type ProviderAdapter,
@@ -288,7 +287,7 @@ async function driveClaude(
   let submission = 0;
   const evidence: ClaudeQueryEvidence = { stderr: "", nativeResult: false };
   const turn = providerTurn(input.end);
-  const launch = input.push(claudeUserMessage(launchPrompt(drive.launchTells)));
+  const launch = input.push(claudeUserMessage(drive.launchTells));
   void launch.catch(() => undefined);
   let query: Query;
   try {
@@ -320,7 +319,7 @@ async function driveClaude(
       if (turn.terminal || input.closed) return { kind: "turn-ended" };
       const fence = `claude:${run}:${++submission}`;
       try {
-        await input.push(claudeUserMessage(tell.text));
+        await input.push(claudeUserMessage([tell]));
         return { kind: "accepted", fence };
       } catch (error) {
         if (isClaudeTurnEnded(error)) return { kind: "turn-ended" };
