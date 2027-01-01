@@ -51,8 +51,9 @@ including on an ignored collision; that lag does not change the Contract's claim
 Delivery captures a candidate and frozen placement policy. After that leading
 fact is admitted, a later delivery with the same worktree-content identity
 continues the non-terminal candidate and reuses its delivery data and recorded
-target base without adding another delivery fact. Changed content replaces
-the candidate under the ordinary delivery rules. A conflict normally refuses
+target base without adding another delivery fact. Explicit conflict handoff checks
+integration against the current target even when the candidate is unchanged.
+Changed content replaces the candidate under the ordinary delivery rules. A conflict normally refuses
 without changing Contract authority; explicit conflict handoff may project it
 into the appointed workspace without treating the projection as delivery. Its
 public result names the handoff base and the conflict's recovery meaning: callers

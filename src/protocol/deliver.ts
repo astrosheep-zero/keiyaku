@@ -207,10 +207,11 @@ async function prepareDeliveryAttempt(
   if (state.terms.gates.includes(VERIFIED) && verification.kind === "refused")
     return { ...verification, document: key };
   let changeId: ChangeId | undefined;
+  let delivery: ReturnType<typeof matchingDelivery>;
   if (!input.overwrite && state.delivery !== null) {
     changeId = await worktreeChangeId(scope, state, tender);
-    const delivery = matchingDelivery(state, changeId, input.overwrite);
-    if (delivery !== undefined) return { kind: "reuse", document: key, delivery };
+    delivery = matchingDelivery(state, changeId, input.overwrite);
+    if (delivery !== undefined && !input.materializeConflict) return { kind: "reuse", document: key, delivery };
   }
   const prepared = await prepareCapturedDelivery(
     scope,
@@ -218,7 +219,8 @@ async function prepareDeliveryAttempt(
     { ...input, title, document, changeId, targetObservation },
     tender,
   );
-  if (prepared.kind === "prepared") return { ...prepared, document: key };
+  if (prepared.kind === "prepared")
+    return delivery === undefined ? { ...prepared, document: key } : { kind: "reuse", document: key, delivery };
   return { kind: "refused", refusal: prepared.refusal, document: key, handoffBase: prepared.tenderSnapshot };
 }
 

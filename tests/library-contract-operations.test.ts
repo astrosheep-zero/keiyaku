@@ -31,6 +31,37 @@ test("bind and amend preserve exact authored bytes and report changed sections",
   assert.equal(present(await kei.state()).terms.document.bytes, bytes.replace("Reference notes only.", "Changed reference notes."));
 });
 
+for (const conflict of [true, false]) {
+  test(`explicit handoff checks the moved target for an unchanged delivery (${conflict ? "conflict" : "clean"})`, async () => {
+    const repository = repositoryWithMain({ files: { "a.txt": "base\n" } });
+    const { kei: contract, worktreePath } = accepted(await Keis.of(await cachedRepoAt(repository.path)).bind({
+      terms: document(), target: "main", gates: ["reviewed"],
+    }));
+    assert.ok(worktreePath);
+    commitCandidateFiles(repository, worktreePath, { "a.txt": "candidate\n" });
+    const first = accepted(await contract.deliver());
+    const git = await cachedRepositoryAt(repository.path);
+    const journal = await readRef(git, GIT_REF);
+    commitCandidateFiles(repository, repository.path, conflict ? { "a.txt": "target\n" } : { "b.txt": "target\n" });
+    const targetHead = repository.run(["rev-parse", "refs/heads/main"]).trim();
+
+    const result = await contract.deliver({ materializeConflict: true, overwrite: false });
+    if (conflict) {
+      assert.equal(result.kind, "handoff", JSON.stringify(result));
+      assert.match(readFileSync(join(worktreePath, "a.txt"), "utf8"), /<<<<<<< /u);
+      assert.equal(repository.run(["-C", worktreePath, "rev-parse", "MERGE_HEAD"]).trim(), targetHead);
+      assert.equal(await readRef(git, GIT_REF), journal);
+    } else {
+      const reused = accepted(result);
+      assert.equal(reused.candidate, first.candidate);
+      const history = await contract.history();
+      assert.equal(history.kind, "contract");
+      if (history.kind !== "contract") throw new Error("expected contract history");
+      assert.equal(history.events.filter((event) => event.kind === "deliver").length, 1);
+    }
+  });
+}
+
 test("plain conflict is inert; an older delivery cannot retire a newer handoff", async () => {
   const repository = repositoryWithMain({ files: { "a.txt": "base\n", "z.txt": "base\n" } });
   const contracts = Keis.of(await cachedRepoAt(repository.path));
