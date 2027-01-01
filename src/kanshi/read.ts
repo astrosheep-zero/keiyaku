@@ -24,7 +24,8 @@ import {
   readDirectActiveDependents,
 } from "../protocol/read/status.js";
 import { readDebtHolderProjectionAt, type DebtHolderProjection } from "../settlement/holder.js";
-import { observeDebtBoard } from "../debt/operations.js";
+import { contractNeedResolver } from "../settlement/debt-needs.js";
+import { observeActiveDebtBoard, type ExternalNeedResolver } from "../debt/operations.js";
 import type { WorldRoot } from "../world.js";
 import {
   hasKnownContractBlocker,
@@ -152,17 +153,20 @@ async function holdersAt(observation: GitReadObservation): Promise<Holders> {
     return failure(error);
   }
 }
-async function debtRowsAt(world: WorldRoot | null): Promise<BoardSection<DebtKanshiRow>> {
+async function debtRowsAt(
+  world: WorldRoot | null,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<BoardSection<DebtKanshiRow>> {
   if (world === null) return absent;
   try {
-    const active = (await observeDebtBoard(world)).flatMap((row): readonly DebtKanshiRow[] =>
+    const observed = await observeActiveDebtBoard(world, DEBT_VISIBLE_ROWS, resolveExternal);
+    const rows = observed.rows.flatMap((row): readonly DebtKanshiRow[] =>
       row.disposition === "ready" || row.disposition === "blocked" ? [{ ...row, disposition: row.disposition }] : [],
     );
-    const rows = active.slice(0, DEBT_VISIBLE_ROWS);
     return {
       ...(rows.length === 0 ? {} : { rows }),
-      ...(active.length === 0 ? {} : { total: active.length }),
-      ...(active.length > rows.length ? { more: true } : {}),
+      ...(observed.total === 0 ? {} : { total: observed.total }),
+      ...(observed.total > rows.length ? { more: true } : {}),
     };
   } catch (error) {
     return boardFailure(error);
@@ -474,7 +478,7 @@ export async function observeKanshi(
           (error) => ({ kind: "unavailable" as const, section: boardFailure(error) }),
         )
       : Promise.resolve({ kind: "unavailable" as const, section: absent }),
-    debtRowsAt(world),
+    debtRowsAt(world, contractNeedResolver(scope, world)),
     gitBoard,
   ]);
   const akumaProduct: BoardSection<AkumaKanshiRow> =

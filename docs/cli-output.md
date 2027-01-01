@@ -84,7 +84,8 @@ and underlying causes.
   summary) without claiming acceptance. Placement receipts append separate
   nonempty groups for confirmed dependent claims and unblocked dependents
   (distinguishing undelivered dependents from gate-blocked attempts) in
-  descriptive form without recommending actions.
+  descriptive form without recommending actions. The unblocked group also
+  describes newly ready Debts observed after settlement.
 - **Verification.** An ordinary all-satisfied run collapses to one summary; any
   reused, unrecorded, unsatisfied, stopped, or retained check retains its
   declaration position, verdict or stop, admission state, and retained scratch.

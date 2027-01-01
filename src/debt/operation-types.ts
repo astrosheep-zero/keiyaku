@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { DebtPriority, DebtState } from "./document.js";
-import { debtIdSchema, type DebtId } from "./identity.js";
+import { debtIdSchema, type DebtNeedId } from "./identity.js";
 
 /** A producer has completely observed this collection; absence means known empty. */
 export function nonEmptyDebtValues<T>(values: readonly T[]): readonly T[] | undefined {
@@ -40,7 +40,7 @@ export type AddDebtInput = Readonly<{
   title: string;
   body?: string;
   priority?: DebtPriority;
-  needs?: readonly DebtId[];
+  needs?: readonly DebtNeedId[];
   signal?: AbortSignal;
 }>;
 export type AddDebtDocumentInput = Readonly<{
@@ -58,6 +58,6 @@ export type UpdateDebtInput = Readonly<{
   note?: string;
   state?: DebtState;
   priority?: DebtPriority;
-  needs?: readonly DebtId[];
+  needs?: readonly DebtNeedId[];
   signal?: AbortSignal;
 }>;

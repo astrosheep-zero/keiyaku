@@ -64,13 +64,14 @@ current situation rather than a history.
 Settlement retains its internal idempotent completion judgment; there is no
 public terminal batch operation.
 
-Debt owns prerequisite dependencies only. They name complete Debt identities
-and retain their declared order. Newly declared missing targets, self dependencies,
-and duplicate input entries are refused. Cycles may be written and diagnosis
-reports their components. Reopening a prerequisite blocks open dependents on
-fresh observation without writing those dependents, changing closed dependents,
-or reversing an accepted Contract. Debt does not invent a dependency from a
-directory, a Contract, a caller, or a Git branch.
+Debt prerequisites explicitly name complete Debt or Contract identities in
+declared order. New targets must be proved to exist; self dependencies and
+duplicate entries are refused. Only terminal Debts and accepted Contracts
+release their dependents. Missing or unknown Contract state blocks open work
+without making its document corrupt or preventing unrelated updates. Diagnosis
+reports proved missing targets and cycles among Debts. Reopening a prerequisite
+blocks open dependents on fresh observation without rewriting them or reversing
+Contract acceptance. Debt never infers a dependency.
 
 Debt retains no creator attribution and does not infer authorship from its
 caller. Persistence reads interpret known content and ignore unknown content;
@@ -118,9 +119,9 @@ cleanup carries no Debt fact and cannot alter authority. When cleanup fails
 after a confirmed write, the completed judgment retains a compact diagnostic;
 cleanup failure never turns committed work into a refusal or retry.
 
-Debt Markdown deliberately contains no Contract association. Settlement owns
-the optional DebtHolder relationship and its consequences; Debt contributes a
-complete identity and its lifecycle primitive only after Settlement has judged
-the association. Debt presentation and command spelling belong to
+A prerequisite is not a holder association. Debt records no DebtHolder in its
+Markdown and consumes Contract prerequisite states as observations, never as
+Contract or Git authority. Settlement owns holder judgment and its consequences.
+Debt presentation and command spelling belong to
 [cli-debt.md](cli-debt.md); package composition belongs to
 [public-api.md](public-api.md).

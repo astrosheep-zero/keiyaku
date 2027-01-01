@@ -14,7 +14,7 @@ import { KeiyakuError } from "../src/errors.js";
 import { contractJournalPath } from "../src/git/identity.js";
 import { executeGit, withPrivateGitIndex } from "../src/git/process.js";
 import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-observation.js";
-import { GIT_FORMAT_PATH, repositoryAt, updateRefsAtomically, writeBlob, writeStateCommit } from "../src/git/repository.js";
+import { GIT_FORMAT_PATH, GIT_REF, repositoryAt, updateRefsAtomically, writeBlob, writeStateCommit } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { renderKanshiText } from "../src/cli/render/kanshi.js";
 import type { ContractKanshiDetail, KanshiReport } from "../src/kanshi/report.js";
@@ -118,6 +118,63 @@ test("a separate Repo cannot attach its DebtHolder evidence to the selected Worl
   const damaged = (await sameWorld.board()).debts;
   assert.match(damaged.warnings?.join(" ") ?? "", /holder association unavailable/u);
   assert.deepEqual((await mixed.board()).debts, worldOnly);
+});
+
+test("Kanshi projects Contract prerequisites from this World and distinguishes missing from unreadable", async () => {
+  const { bind, world, view, repository } = await fixture();
+  const prerequisite = await bind("Contract prerequisite");
+  const facet = Keiyaku.for({ cwd: world, environment: {} });
+  const { id } = accepted(await facet.debtAdd({ title: "Follow-up", needs: [prerequisite.contractId] }));
+  const disposition = async (selected = view) => {
+    const { debts } = await selected.board();
+    assert.ok(!("kind" in debts));
+    return debts.rows?.find((row) => row.id === id)?.disposition;
+  };
+  assert.equal(await disposition(), "blocked");
+  commitCandidate(repository, prerequisite.worktreePath!);
+  assert.equal(accepted(await prerequisite.kei.deliver()).placement?.placed, true);
+  assert.equal(await disposition(), "ready");
+  assert.equal(await disposition(Kanshi.of({ world, repo: await Repo.at(repositoryWithMain().path) })), "blocked");
+
+  const journal = contractJournalPath(prerequisite.contractId, "terminal");
+  await replacePrivateState(repository, { [journal]: "unreadable journal\n" });
+  assert.equal(await disposition(), "blocked");
+  const unknown = await facet.show({ selector: id });
+  assert.ok(unknown.kind === "present" && "id" in unknown);
+  assert.deepEqual(unknown.needs, [{ id: prerequisite.contractId, state: "unknown" }]);
+  assert.deepEqual(await facet.debtDoctor(), { kind: "present" });
+  await replacePrivateState(repository, { [journal]: null });
+  assert.equal(await disposition(), "blocked");
+  assert.deepEqual(await facet.debtDoctor(), {
+    kind: "present",
+    issues: [{ kind: "missing-target", debtId: id, target: prerequisite.contractId }],
+  });
+});
+
+test("Kanshi does not observe a Contract need below the visible Debt rows", async () => {
+  const { bind, debts, repository, world } = await fixture();
+  const prerequisite = await bind("Offscreen prerequisite");
+  for (let index = 0; index < 10; index++) {
+    accepted(await debts.add({ title: `Visible Debt ${index + 1}`, priority: 1 }));
+  }
+  const facet = Keiyaku.for({ cwd: world, environment: {} });
+  const hidden = accepted(await facet.debtAdd({ title: "Hidden Debt", priority: 3, needs: [prerequisite.contractId] }));
+  const trace = join(repository.path, ".git", "state-read-trace");
+  await withGitShim([
+    `if [ "$1 $2 $3 $4" = "rev-parse --verify --quiet ${GIT_REF}" ]; then`,
+    '  printf "state read\\n" >> "$TRACE"',
+    "fi",
+    'exec "$KEIYAKU_REAL_GIT" "$@"',
+  ].join("\n"), { TRACE: trace }, async (gitPath) => {
+    const repo = await Repo.at(world, { gitPath });
+    const { debts } = await Kanshi.of({ world, repo }).board();
+    assert.ok(!("kind" in debts));
+    assert.equal(debts.total, 11);
+    assert.equal(debts.more, true);
+    assert.equal(debts.rows?.length, 10);
+    assert.ok(debts.rows?.every(({ id }) => id !== hidden.id));
+    assert.equal(readFileSync(trace, "utf8"), "state read\n");
+  });
 });
 
 test("the ranked World retains readable peers through independent association and owner failures", async (t) => {

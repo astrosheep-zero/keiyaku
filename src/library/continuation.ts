@@ -1,5 +1,7 @@
 import { contractState } from "../core/facts/observation.js";
 import type { ContractId, ContractState } from "../core/facts/types.js";
+import { debtPrioritySchema, type DebtPriority } from "../debt/document.js";
+import { debtIdSchema, type DebtId } from "../debt/identity.js";
 import { observeActiveContractWorld, observeContractAt } from "../git/observe.js";
 import { withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
 import {
@@ -44,18 +46,22 @@ const normalStop = z.union([
     .readonly(),
 ]);
 const dependentIds = z.array(contractIdSchema).min(1).readonly().exactOptional();
+const unlockedDebtSchema = z.strictObject({ id: debtIdSchema, priority: debtPrioritySchema, title: z.string() }).readonly();
 export const continuationNormalReportSchema = z
   .strictObject({
     claimed: dependentIds,
     stopped: z.array(normalStop).min(1).readonly().exactOptional(),
     undelivered: dependentIds,
+    unlockedDebts: z.array(unlockedDebtSchema).min(1).readonly().exactOptional(),
   })
   .readonly();
 type DependentStop = Readonly<{ contractId: ContractId }> & PlacementStopEvidence;
+export type UnlockedDebt = Readonly<{ id: DebtId; priority: DebtPriority; title: string }>;
 export type ContinuationReport = Readonly<{
   claimed?: readonly ContractId[];
   stopped?: readonly DependentStop[];
   undelivered?: readonly ContractId[];
+  unlockedDebts?: readonly UnlockedDebt[];
 }>;
 export function compactContinuationStop(contractId: ContractId, stop: PlacementStop): DependentStop {
   const base = { contractId, ...(stop.diagnostic === undefined ? {} : { diagnostic: stop.diagnostic }) };

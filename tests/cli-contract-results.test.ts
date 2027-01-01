@@ -140,6 +140,7 @@ test("continuation separates claimed and unblocked dependents from a child's con
     continuation: {
       claimed: [contractId("kei/landed-child")],
       undelivered: [contractId("kei/untendered-child")],
+      unlockedDebts: [{ id: "debt/follow-up", title: "Follow-up", priority: 1 }],
       stopped: [
         { contractId: child, reason: "integration-conflict" },
         {
@@ -167,8 +168,17 @@ test("continuation separates claimed and unblocked dependents from a child's con
     text,
     /kei\/gated-child \u00b7 awaiting review \u00b7 audit applicability pending \(recorded satisfied\)/u,
   );
-  assert.match(text, /\u25cb kei\/untendered-child \u00b7 undelivered/u);
+  assert.match(text, /\u25cb kei\/untendered-child \u00b7 undelivered\n    \u25cb debt\/follow-up \u00b7 P1 \u2014 Follow-up/u);
   assert.doesNotMatch(text, /^ +available +/mu, "child evidence does not offer a fresh parent tender");
+});
+
+test("a Debt-only continuation renders an unblocked row with a terminal-safe title", () => {
+  const text = deliveryText({
+    placement: movement,
+    continuation: { unlockedDebts: [{ id: "debt/follow-up", title: "Follow\nup", priority: 0 }] },
+  });
+  assert.match(text, /  Unblocked\n    \u25cb debt\/follow-up \u00b7 P0 \u2014 Follow up/u);
+  assert.doesNotMatch(text, /Automatically placed/u);
 });
 
 test("review exits successfully when its placed candidate conflicts with a dependent", async () => {

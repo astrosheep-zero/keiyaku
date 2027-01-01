@@ -1,7 +1,7 @@
 import { KeiyakuError } from "../errors.js";
 import { isMap, parseDocument, stringify } from "yaml";
 import { z } from "zod";
-import { canonicalDebtId, type DebtId } from "./identity.js";
+import { canonicalDebtId, canonicalDebtNeedId, type DebtId, type DebtNeedId } from "./identity.js";
 
 export const debtNonblankTextSchema = z.string().refine((value) => value.trim() !== "");
 export const debtStateSchema = z.enum(["open", "done", "drop"]);
@@ -18,7 +18,7 @@ export type DebtDocument = Readonly<{
   title: string;
   state: DebtState;
   priority: DebtPriority;
-  needs: readonly DebtId[];
+  needs: readonly DebtNeedId[];
   note: string;
   createdAt: string;
   updatedAt: string;
@@ -97,10 +97,17 @@ function debtId(value: unknown, field: string, fail: (message: string) => never)
     return fail(`${field} must be a canonical DebtId`);
   }
 }
-function debtIds(value: unknown, field: string, fail: (message: string) => never): readonly DebtId[] {
-  if (!Array.isArray(value)) fail(`${field} must be an array`);
-  const ids = value.map((item) => debtId(item, field, fail));
-  if (new Set(ids).size !== ids.length) fail(`${field} must not contain duplicates`);
+function needs(value: unknown, fail: (message: string) => never): readonly DebtNeedId[] {
+  if (!Array.isArray(value)) fail("needs must be an array");
+  const ids = value.map((item) => {
+    if (typeof item !== "string") fail("needs must contain Debt or Contract IDs");
+    try {
+      return canonicalDebtNeedId(item);
+    } catch {
+      return fail("needs must contain canonical Debt or Contract IDs");
+    }
+  });
+  if (new Set(ids).size !== ids.length) fail("needs must not contain duplicates");
   return ids;
 }
 function fields(
@@ -111,7 +118,7 @@ function fields(
   return {
     title: title(value.title, fail),
     priority: priority(value.priority, fail),
-    needs: debtIds(value.needs, "needs", fail),
+    needs: needs(value.needs, fail),
     note: typeof value.note === "string" ? value.note : fail("note must be a string"),
     body,
   };

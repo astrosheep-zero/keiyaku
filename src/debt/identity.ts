@@ -3,8 +3,10 @@ import { z } from "zod";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { fitIdentityStem, normalizeIdentityStem } from "../identity/normalize.js";
+import { contractId, type ContractId } from "../core/facts/types.js";
 
 export type DebtId = `debt/${string}`;
+export type DebtNeedId = DebtId | ContractId;
 const STEM_CODE_POINTS = 32;
 const DEBT_FILENAME_BYTES = 255;
 const DEBT_EXTENSION_BYTES = Buffer.byteLength(".md");
@@ -41,6 +43,26 @@ export const debtIdSchema = z
       return canonicalDebtId(value);
     } catch {
       context.addIssue({ code: "custom", message: "expected canonical DebtId" });
+      return z.NEVER;
+    }
+  });
+
+export function isContractNeedId(id: DebtNeedId): id is ContractId {
+  return id.startsWith("kei/");
+}
+
+export function canonicalDebtNeedId(value: string): DebtNeedId {
+  return value.startsWith("kei/") ? contractId(value) : canonicalDebtId(value);
+}
+
+export const debtNeedIdSchema = z
+  .string()
+  .regex(/^(?:debt|kei)\/[^/]+$/u, "expected flat Debt or Contract ID")
+  .transform((value, context) => {
+    try {
+      return canonicalDebtNeedId(value);
+    } catch {
+      context.addIssue({ code: "custom", message: "expected canonical Debt or Contract ID" });
       return z.NEVER;
     }
   });

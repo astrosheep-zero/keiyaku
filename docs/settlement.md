@@ -10,6 +10,15 @@ holder changes with Contract admission and gives Settlement its opportunity
 outside Git custody. CLI never settles directly, and Kanshi may only consume
 the read projection.
 
+## Contract prerequisites of Debts
+
+Settlement supplies read-only Contract prerequisite evidence to Debt through
+World composition. Only the repository's own World may use its Contract
+journals as proof; a separate World cannot borrow that authority. Read only
+explicitly referenced Contract identities, and distinguish proved absence from
+unavailable proof. Observation never claims a DebtHolder or writes either
+product. Debt owns how this evidence affects its graph.
+
 ## DebtHolder
 
 Each Debt has one canonical current holder record naming the Contract that holds

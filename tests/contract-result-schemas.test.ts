@@ -92,13 +92,20 @@ test("bind and verify keep optional diagnostics and decided continuation without
   const blocked = roundTrip("verify", { ...native, placement: { placed: false, reason: "prerequisites-unsatisfied", blockedBy, observed: ahead } });
   assert.deepEqual(blocked.blockedBy, blockedBy);
   assert.match(blocked.detail ?? "", /observed: bbbbbbb/u);
-  const placed = roundTrip("verify", { ...native, placement: { placed: true, target: "refs/heads/main", before: snapshot, after: ahead, diff: "1 file changed" } });
+  const unlockedDebts = [{ id: "debt/follow-up", priority: 0, title: "Follow-up" }];
+  const placed = roundTrip("verify", {
+    ...native, continuation: { unlockedDebts },
+    placement: { placed: true, target: "refs/heads/main", before: snapshot, after: ahead, diff: "1 file changed" },
+  });
   assert.equal(placed.placed, true);
+  assert.deepEqual(placed.continuation, { unlockedDebts });
   assert.match(placed.detail ?? "", /target: refs\/heads\/main[\s\S]*diff: 1 file changed/u);
 
   for (const malformed of [
     { ...verify, verdict: "incomplete" }, { ...verify, checks: [] }, { ...verify, extra: true },
     { ...verify, checks: [{ ...verify.checks[0], status: "stopped" }] },
+    { ...placed, continuation: { unlockedDebts: [] } },
+    { ...placed, continuation: { unlockedDebts: [{ ...unlockedDebts[0], priority: 4 }] } },
   ]) assert.equal(modelOutputSchemas.verify.safeParse(malformed).success, false);
   for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "failed", "execution-stopped", "retry"]) {
     const malformed = { ...native, continuation: { stopped: [{ contractId: "kei/child", reason }] } };

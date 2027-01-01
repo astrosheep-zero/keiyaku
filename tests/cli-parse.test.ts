@@ -115,9 +115,14 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
     acquire: { summary: true },
     output: "text",
   });
-  assert.deepEqual(command(["debt", "add", "Title", "--body", "", "--needs", "debt/a, debt/b"]), {
+  assert.deepEqual(command(["debt", "add", "Title", "--body", "", "--needs", "debt/a, kei/b"]), {
     name: "debt.add",
-    input: { title: "Title", body: "", needs: ["debt/a", "debt/b"] },
+    input: { title: "Title", body: "", needs: ["debt/a", "kei/b"] },
+    output: "text",
+  });
+  assert.deepEqual(command(["debt", "update", "debt/a", "--needs", "kei/b, debt/c"]), {
+    name: "debt.update",
+    input: { debt: "debt/a", needs: ["kei/b", "debt/c"] },
     output: "text",
   });
   assert.deepEqual(command(["debt", "add", "Title", "--body=-"]), {

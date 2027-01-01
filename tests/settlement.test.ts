@@ -1,6 +1,6 @@
-import { accepted, document, present, repositoryWithMain } from "./support/library-verbs.js";
+import { accepted, commitCandidate, document, present, repositoryWithMain } from "./support/library-verbs.js";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { describe } from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -15,10 +15,12 @@ import { withGitDecodeChannel, withGitReadObservation } from "../src/git/read-ob
 import { readDebtHoldersAt } from "../src/settlement/holder.js";
 import { settle, type SettlementReport } from "../src/settlement/settle.js";
 
-import { Debts } from "../src/debt/index.js";
+import { Debts, type DebtMutationResult } from "../src/debt/index.js";
+import { renderVerb } from "../src/cli/render/verbs.js";
+import { cliJson } from "./support/cli-fixtures.js";
 import { World } from "../src/world.js";
 import { cachedRepoAt, cachedRepositoryAt, waitForFile, withGitShim } from "./support/git.js";
-import type { DebtId } from "../src/debt/identity.js";
+import { debtAuthorityPath, type DebtId } from "../src/debt/identity.js";
 import { deferred } from "./support/process.js";
 
 async function settlementWorld() {
@@ -92,6 +94,69 @@ test("bind and abandon retain accepted facts and the shared holder fence retirem
   assert.equal(abandoned.errors, undefined);
   assert.equal(present(await bound.kei.state()).terminal?.kind, "abandoned");
   await assertHolder(fixture, debtId, "released");
+});
+
+test("review from a retiring worktree observes only open Debts made ready by placement", async () => {
+  const { world, contracts, debts } = await settlementWorld();
+  const bind = async (title: string) => accepted(await contracts.bind({
+    terms: document().replace("# Library verbs", `# ${title}`), gates: ["reviewed"],
+  }));
+  const { contractId, worktreePath } = await bind("Unlock work");
+  const other = await bind("Still active");
+  const add = async (title: string, priority: number, ...needs: string[]) => {
+    const result = await cliJson<DebtMutationResult>(
+      ["debt", "add", title, "--priority", String(priority), "--needs", needs.join(",")], { cwd: world.path },
+    );
+    assert.equal(result.exit, 0, result.stderr);
+    return { id: accepted(result.value).id, priority, title };
+  };
+  const last = await add("A later priority", 2, contractId);
+  const second = await add("Z second", 1, contractId);
+  const first = await add("B first", 1, contractId);
+  await add("Still blocked", 0, contractId, other.contractId);
+  accepted(await debts.add({ title: "Already ready" }));
+
+  const cwd = worktreePath!;
+  commitCandidate(world, cwd);
+  const kei = Keis.of(await cachedRepoAt(cwd)).kei(contractId);
+  assert.equal(accepted(await kei.deliver()).continuation, undefined);
+  const input = { verdict: "satisfied", summary: "Reviewed candidate" } as const;
+  const reviewed = accepted(await kei.review(input));
+  assert.equal(reviewed.placement?.placed, true);
+  assert.equal(existsSync(cwd), false);
+  assert.deepEqual(reviewed.continuation, { unlockedDebts: [first, second, last] });
+  const text = renderVerb("review", input, { kind: "returned", value: reviewed }, { columns: 120, color: false });
+  assert.ok(text.includes(`  Unblocked\n    \u25cb ${first.id} \u00b7 P1 \u2014 B first`));
+});
+
+test("verification placement observes a dependent Debt after settling the held Debt", async () => {
+  const { world, contracts, debts } = await settlementWorld();
+  const { id: debt } = accepted(await debts.add({ title: "Held work" }));
+  const title = "Debt-only follow-up";
+  const { id } = accepted(await debts.add({ title, needs: [debt], priority: 0 }));
+  const { kei, worktreePath } = accepted(await contracts.bind({ debt, terms: document("echo passed"), gates: ["verified"] }));
+  commitCandidate(world, worktreePath!);
+  const delivered = accepted(await kei.deliver());
+  assert.equal(delivered.placement?.placed, false);
+  const verified = accepted(await kei.verify());
+  assert.equal(verified.placement?.placed, true);
+  assert.deepEqual(verified.continuation, { unlockedDebts: [{ id, priority: 0, title }] });
+  const held = await debts.debt(debt).read();
+  assert.equal(held.kind === "present" ? held.state : held.kind, "done");
+});
+
+test("unreadable Debt authority warns without changing accepted delivery placement", async () => {
+  const { world, contracts, debts } = await settlementWorld();
+  const { id } = accepted(await debts.add({ title: "Corrupt authority" }));
+  writeFileSync(debtAuthorityPath(join(world.path, ".keiyaku", "debts"), id), "Not a valid Debt document\n");
+  const { kei, worktreePath } = accepted(await contracts.bind({ terms: document(), gates: [] }));
+  commitCandidate(world, worktreePath!);
+  const delivered = accepted(await kei.deliver());
+  assert.equal(classifyVerb("deliver", { kind: "returned", value: delivered }), "accepted");
+  assert.equal(delivered.placement?.placed, true);
+  assert.equal(present(await kei.state()).terminal?.kind, "claimed");
+  assert.equal(delivered.continuation, undefined);
+  assert.match(delivered.warnings?.join("\n") ?? "", /Debt unlock observation unavailable:/u);
 });
 
 // Three independent worlds: each case owns its repository snapshot, Git shim, temporary

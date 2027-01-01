@@ -145,9 +145,11 @@ export type {
   DebtId,
   DebtList,
   DebtMutationResult,
+  DebtNeedId,
   DebtReadResult,
   DebtShowResult,
   DebtUpdateResult,
+  ExternalNeedState,
   UpdateDebtInput,
 } from "./debt/index.js";
 export { World } from "./world.js";

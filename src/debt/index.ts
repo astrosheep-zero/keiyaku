@@ -8,6 +8,7 @@ import {
   type DebtDoctorIssue,
   type DebtRef,
   type DebtSummary,
+  type ExternalNeedState,
 } from "./board.js";
 import {
   nonEmptyDebtValues,
@@ -20,16 +21,18 @@ import {
 } from "./operation-types.js";
 import type { WorldRoot } from "../world.js";
 import { type DebtPriority, type DebtState } from "./document.js";
-import type { DebtId } from "./identity.js";
+import type { DebtId, DebtNeedId } from "./identity.js";
 import {
   addDebt,
   addDebtDocument,
   listDebts,
+  readDebtBoard,
   readDebtDetail,
   updateDebt,
   type AddDebtDocumentInput,
   type AddDebtInput,
   type DebtBodyEdit,
+  type ExternalNeedResolver,
   type UpdateDebtInput,
 } from "./operations.js";
 import { readBoard } from "./store.js";
@@ -62,6 +65,7 @@ export type {
   DebtDetail,
   DebtDoctorIssue,
   DebtId,
+  DebtNeedId,
   DebtMutationResult,
   DebtPriority,
   DebtRef,
@@ -71,6 +75,7 @@ export type {
   DebtSummary,
   DebtUpdateResult,
   DebtWarning,
+  ExternalNeedState,
   UpdateDebtInput,
 };
 export { boundedListLimit as debtRowViewLimit } from "../bounded-list.js";
@@ -137,8 +142,12 @@ class DebtsHandle {
 }
 export type Debts = DebtsHandle;
 
-export async function showDebt(world: WorldRoot, id: DebtId): Promise<DebtReadResult> {
-  const debt = await readDebtDetail(world, id);
+export async function showDebt(
+  world: WorldRoot,
+  id: DebtId,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtReadResult> {
+  const debt = await readDebtDetail(world, id, resolveExternal);
   return debt === null ? { kind: "missing", id } : { kind: "present", id, ...debt };
 }
 export async function catalogueDebts(
@@ -146,11 +155,12 @@ export async function catalogueDebts(
   selection: LifecycleSelection,
   limit?: number,
   ids?: ReadonlySet<string>,
+  resolveExternal?: ExternalNeedResolver,
 ): Promise<DebtList> {
-  return { ...(await listDebts(world, selection, limit, ids)), kind: "debt-catalogue" };
+  return { ...(await listDebts(world, selection, limit, ids, resolveExternal)), kind: "debt-catalogue" };
 }
-export async function diagnoseDebts(world: WorldRoot): Promise<DebtDoctorReport> {
-  const issues = nonEmptyDebtValues(diagnoseBoard((await readBoard(world)).board));
+export async function diagnoseDebts(world: WorldRoot, resolveExternal?: ExternalNeedResolver): Promise<DebtDoctorReport> {
+  const issues = nonEmptyDebtValues(diagnoseBoard(await readDebtBoard(world, resolveExternal)));
   return { kind: "present", ...(issues === undefined ? {} : { issues }) };
 }
 

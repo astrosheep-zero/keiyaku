@@ -44,8 +44,8 @@ function mutationReceipt(head: string, warnings: readonly DebtWarning[] = []): s
   return [head, ...warnings.flatMap((warning) => ["  ! warning", ...exactIndentedLines(warning, "    ")])].join("\n");
 }
 
-function edge(label: string, ref: DebtRef): string {
-  return `  ${label} ${ref.id} · ${dispositionText(ref.state)}`;
+function renderNeed(ref: DebtRef): string {
+  return `  needs ${safeText(ref.id)} · ${dispositionText(ref.state)}`;
 }
 
 export function worldDebtRowLines(row: DebtSummary & Pick<DebtKanshiRow, "contract">): readonly KanshiBoardLine[] {
@@ -88,7 +88,7 @@ function renderShowDetail(id: string, debt: Extract<DebtReadResult, { kind: "pre
     `  created  ${textTimestamp(debt.createdAt)}`,
     `  updated  ${textTimestamp(debt.updatedAt)}`,
   ];
-  for (const need of debt.needs ?? []) lines.push(edge("needs", need));
+  for (const need of debt.needs ?? []) lines.push(renderNeed(need));
   if (debt.note !== undefined) {
     if (debt.note.includes("\n")) lines.push("  note", ...exactIndentedLines(debt.note, "  "));
     else lines.push(`  note  ${safeText(debt.note)}`);

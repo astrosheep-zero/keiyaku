@@ -47,7 +47,9 @@ Catalogue presentation shares one concise row between standalone lists and
 World: complete identity, disposition, priority, title, and any supplied
 association, each stated once without a width-dependent variant. Exact activity
 testimony, complete body and current explanation belong to targeted detail together with
-prerequisite availability from the same observation.
+prerequisite availability from the same observation. Prerequisite selection
+accepts complete Debt and Contract identities. Addressed detail exposes their
+observed states without treating an unavailable Contract as a missing one.
 
 Debt presentation exposes open, done, and dropped work. Ready and blocked are
 derived views of open work and its prerequisites, never stored progress.

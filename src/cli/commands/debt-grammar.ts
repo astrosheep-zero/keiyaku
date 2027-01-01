@@ -1,6 +1,6 @@
 import { CliUsageError, commandGuide } from "../usage.js";
 import { editPairs, scanArgs, type LeafSpec, type LeafToken, type ScannedArgs } from "../scan.js";
-import type { DebtId, DebtPriority, DebtState } from "../../debt/index.js";
+import type { DebtNeedId, DebtPriority, DebtState } from "../../debt/index.js";
 import type { CliRequest } from "../parse.js";
 
 export type DebtAction = "add" | "doctor" | "update";
@@ -15,7 +15,7 @@ export const DEBT_COMMAND_SPECS = {
       needs: "raw-value",
       body: "raw-value",
     },
-    usage: `debt add <TITLE> [--priority 0..3] [--needs <debt/...,debt/...>] [--body <text>|-]\ndebt add -`,
+    usage: `debt add <TITLE> [--priority 0..3] [--needs <debt/...|kei/...>] [--body <text>|-]\ndebt add -`,
   },
   doctor: {
     stdin: undefined,
@@ -35,7 +35,7 @@ export const DEBT_COMMAND_SPECS = {
       priority: "value",
       needs: "raw-value",
     },
-    usage: `debt update <debt/...> [--title <text>] [--body <text>|- | (--old <text> --new <text>)... | -]\n  [--note <text>] [--state open|done|drop]\n  [--priority 0..3] [--needs <debt/...,debt/...>]`,
+    usage: `debt update <debt/...> [--title <text>] [--body <text>|- | (--old <text> --new <text>)... | -]\n  [--note <text>] [--state open|done|drop]\n  [--priority 0..3] [--needs <debt/...|kei/...>]`,
   },
 } as const satisfies Readonly<Record<DebtAction, LeafSpec & { stdin: DebtStdin | undefined }>>;
 
@@ -57,7 +57,7 @@ function debtCommonFields(flags: ScannedDebt["flags"], fail: (message: string) =
       ...(priority === undefined ? {} : { priority: Number(priority) as DebtPriority }),
       ...(needs === undefined
         ? {}
-        : { needs: needs === "" ? [] : (needs.split(",").map((item) => item.trim()) as DebtId[]) }),
+        : { needs: needs === "" ? [] : (needs.split(",").map((item) => item.trim()) as DebtNeedId[]) }),
     },
   };
 }

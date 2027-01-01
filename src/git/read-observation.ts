@@ -1,5 +1,7 @@
+import { constants } from "node:fs";
+import { access, lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { authorityCorruptionError } from "../core/facts/errors.js";
-
 import { gitObjectId } from "./identity.js";
 import { parseTreeEntries, validPath, type TreeEntry } from "./tree.js";
 import type { GitOid, GitSnapshot } from "./repository.js";
@@ -43,16 +45,54 @@ async function readExactRef(repository: GitRepository, ref: string): Promise<Git
   }
 }
 
+function missingRefStorage(error: unknown): false {
+  if (!(error instanceof Error) || !("code" in error)) throw error;
+  if (error.code === "ENOENT") return false;
+  throw new GitPlumbingError({ status: null, stderr: "", message: error.message }, { cause: error });
+}
+
+async function legacyPrivateRefAbsent(repository: GitRepository): Promise<boolean> {
+  const backend = await executeGit(repository, ["config", "--local", "--default", "files", "--get", "extensions.refstorage"]);
+  if (backend.toString("utf8").trim() !== "files") return false;
+  const loose = join(repository.commonDirectory, GIT_REF);
+  if (await lstat(loose).then(() => true, missingRefStorage)) {
+    await access(loose, constants.R_OK).catch(missingRefStorage);
+    return false;
+  }
+  // A quiet miss cannot prove absence if Git could not read the other carrier.
+  await access(join(repository.commonDirectory, "packed-refs"), constants.R_OK).catch(missingRefStorage);
+  return true;
+}
+
+async function readPrivateRefAfterQuietMiss(repository: GitRepository, miss: GitPlumbingError): Promise<GitOid | null> {
+  try {
+    await executeGit(repository, ["show-ref", "--exists", GIT_REF]);
+  } catch (error) {
+    if (!(error instanceof GitPlumbingError)) throw error;
+    if (error.status === 2) return null;
+    if (error.status !== 129) throw error;
+    // Older Git does not support --exists. Only the known files backend can prove absence here.
+    if (await legacyPrivateRefAbsent(repository)) return null;
+  }
+  // An exact ref can exist yet fail to resolve, or have appeared since the first lookup.
+  const oid = await readExactRef(repository, GIT_REF);
+  if (oid === null) throw miss;
+  return oid;
+}
+
 export async function readRef(repository: GitRepository, ref: string): Promise<GitOid | null> {
   assertAssertionRef(ref);
   // User branches are literal coordinates, not revision expressions.
   if (ref.startsWith("refs/heads/") && ref !== GIT_REF) return readExactRef(repository, ref);
   try {
     const oid = (await executeGit(repository, ["rev-parse", "--verify", "--quiet", ref])).toString("utf8").trim();
+    if (oid.length === 0 && ref === GIT_REF) throw authorityCorruptionError(`empty Git ref lookup: ${ref}`);
     return oid.length === 0 ? null : gitObjectId(oid, `ref ${ref}`);
   } catch (error) {
-    if (error instanceof GitPlumbingError && error.status === 1) return null;
-    throw error;
+    if (!(error instanceof GitPlumbingError) || error.status !== 1) throw error;
+    if (ref !== GIT_REF) return null;
+    if (error.stdout.length !== 0 || error.stderr.length !== 0) throw error;
+    return readPrivateRefAfterQuietMiss(repository, error);
   }
 }
 

@@ -230,7 +230,11 @@ An attempt's fresh judgment takes precedence over discovery. A gate-only stop
 acknowledges satisfied prerequisites without implying that gates passed or that
 placement is guaranteed. Unmet prerequisites or operational uncertainty never
 establish an unlock. This evidence describes the invocation's observation, not
-exclusive causation or when implementation may start.
+exclusive causation or when implementation may start. After settlement, a
+placement receipt may also report a read-only observation of open Debts whose
+prerequisites are fully satisfied and include a Contract accepted or a Debt
+settled in that invocation. An absent Debt ledger is quiet; an unavailable
+Debt observation warns without changing the placement judgment.
 
 Ordinary continuation does not repeat each child's complete movement receipt;
 that detail remains available from the addressed child. Exceptional invocation

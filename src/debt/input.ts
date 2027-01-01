@@ -1,7 +1,7 @@
 import { formatZodError, KeiyakuError } from "../errors.js";
 import { z } from "zod";
 import { debtPrioritySchema, debtStateSchema } from "./document.js";
-import { canonicalDebtId, debtIdSchema, type DebtId } from "./identity.js";
+import { canonicalDebtId, debtNeedIdSchema, type DebtId } from "./identity.js";
 import type { AddDebtDocumentInput, AddDebtInput, UpdateDebtInput } from "./operations.js";
 
 export function record(value: unknown, label: string): Record<string, unknown> {
@@ -28,7 +28,7 @@ export function debtId(value: unknown): DebtId {
 const optionalText = z.string().exactOptional();
 const titleSchema = z.string().regex(/\S/u, "title must be nonblank");
 const idsSchema = z
-  .array(debtIdSchema)
+  .array(debtNeedIdSchema)
   .readonly()
   .refine((ids) => new Set(ids).size === ids.length, {
     message: "Debt needs must not contain duplicates",
@@ -38,7 +38,7 @@ export const addDebtInputSchema = z.strictObject({
   title: titleSchema,
   body: optionalText,
   priority: debtPrioritySchema.exactOptional().describe("0 highest; default 2."),
-  needs: idsSchema.describe("Prerequisite debt/... IDs."),
+  needs: idsSchema.describe("Prerequisite debt/... or kei/... IDs."),
 });
 export const debtBodyEditSchema = z
   .strictObject({
@@ -62,7 +62,7 @@ export const updateDebtInputSchema = z
     note: optionalText,
     state: debtStateSchema.exactOptional(),
     priority: debtPrioritySchema.exactOptional().describe("0 highest."),
-    needs: idsSchema.describe("Replace prerequisites; [] clears."),
+    needs: idsSchema.describe("Replace prerequisites (debt/... or kei/... IDs); [] clears."),
   })
   .refine((value) => UPDATE_FIELDS.some((field) => value[field] !== undefined), {
     message: "update requires at least one field",

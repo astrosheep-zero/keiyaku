@@ -5,7 +5,12 @@ import { formatZodError } from "../errors.js";
 import { type ContractId, type ContractState, type ContractTerms, type JournalEntry } from "../core/facts/types.js";
 import { observeDispatchesAt, type Dispatch } from "../dispatch/index.js";
 import { contractJournal, observeContractJournals } from "../git/observe.js";
-import { withGitDecodeChannel, withGitReadObservation, type GitReadObservation } from "../git/read-observation.js";
+import {
+  withGitDecodeChannel,
+  withGitReadObservation,
+  type GitDecodeChannel,
+  type GitReadObservation,
+} from "../git/read-observation.js";
 import {
   deliveryOperation,
   stateOperation,
@@ -83,13 +88,14 @@ import { decodeContractDocument } from "../document/decode.js";
 import { abandonOperation } from "../protocol/abandon.js";
 import { amendOperation } from "../protocol/amend.js";
 import { previewDeliveryOperation } from "../protocol/delivery-preview.js";
-import { completeCandidate, readPlacementDiffStat } from "../protocol/completion.js";
+import { completeCandidate, readPlacementDiffStat, type PlacementReceipt } from "../protocol/completion.js";
 import { type ExecutionObserver } from "../protocol/execution-observation.js";
 import type { ContractCheckpoint } from "../protocol/progress.js";
 import { admitReviewOperation } from "../protocol/review.js";
 import { verifyOperation } from "../protocol/verify.js";
 import { releaseDebtHolder, releaseDebtHolderWithFence, debtHolderObservationSelection } from "../settlement/holder.js";
-import { continueDeliveredDependents } from "./continuation.js";
+import { observeUnlockedDebts } from "../settlement/debt-needs.js";
+import { continueDeliveredDependents, type ContinuationReport, type UnlockedDebt } from "./continuation.js";
 import { invokeContract, type AddressedInvocation } from "./invocation.js";
 import { reconcileAffectedContracts } from "./reconcile.js";
 import { observeRegion, warnBroadRegion } from "./region.js";
@@ -923,13 +929,43 @@ function normalizeDeliverInput(input: DeliverInput | undefined): DeliverValues {
 async function afterAdmission(context: AddressedInvocation, hooks: WorktreeHooks, checkpoint?: ContractCheckpoint) {
   const completion = checkpoint === undefined ? undefined : await advanceAndContinue(context, checkpoint);
   await reconcileAffectedContracts(context, hooks);
-  return completion;
+  if (completion?.tail.placement.placed !== true) return completion;
+  const { tail } = completion;
+  const unlockedDebts = await observePlacementDebtUnlocks(context, tail.continuation?.claimed ?? []);
+  return unlockedDebts.length === 0
+    ? completion
+    : { ...completion, tail: { ...tail, continuation: { ...tail.continuation, unlockedDebts } } };
+}
+
+async function observePlacementDebtUnlocks(
+  { scope, channel, contractId, progress }: AddressedInvocation,
+  claimed: readonly ContractId[],
+): Promise<readonly UnlockedDebt[]> {
+  const settled = progress.snapshot().effects.flatMap((record) =>
+    record.kind === "movement" && record.effect.kind === "debt-settled" ? [record.effect.debtId] : [],
+  );
+  const satisfied = new Set([contractId, ...claimed, ...settled]);
+  // Terminal cleanup may have retired the invoking worktree.
+  const primary = scope.effectiveCwd === scope.primaryWorktree ? scope : { ...scope, effectiveCwd: scope.primaryWorktree };
+  const observe = (read: GitDecodeChannel) => observeUnlockedDebts(primary, read, satisfied);
+  try {
+    return await (primary === scope ? observe(channel) : withGitDecodeChannel(primary, observe));
+  } catch (error) {
+    progress.recordWarning(
+      contractId,
+      `Debt unlock observation unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return [];
+  }
 }
 
 async function advanceAndContinue(
   { progress: accumulator, scope, channel, contractId }: AddressedInvocation,
   checkpoint: ContractCheckpoint,
-) {
+): Promise<{
+  integration: Delivery["integration"] | undefined;
+  tail: { placement: PlacementReceipt; continuation?: ContinuationReport };
+}> {
   const { signal } = scope;
   const { checkpoint: completed, placement } = await completeCandidate({
     repository: scope,

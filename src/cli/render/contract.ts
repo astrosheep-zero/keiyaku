@@ -185,6 +185,8 @@ function continuationLines(
     else stopped.push(`  dependent  ${contractId}`, ...placementLines({ placed: false, ...stop }, ids));
   }
   for (const contractId of continuation?.undelivered ?? []) unblocked.push(`    ○ ${contractId} · undelivered`);
+  for (const { id, priority, title } of continuation?.unlockedDebts ?? [])
+    unblocked.push(`    \u25cb ${id} \u00b7 P${priority} \u2014 ${safeText(title)}`);
   return {
     stopped,
     groups: [

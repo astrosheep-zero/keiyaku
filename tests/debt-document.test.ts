@@ -11,6 +11,7 @@ import {
 import {
   deriveLocalStem,
   canonicalDebtId,
+  canonicalDebtNeedId,
   physicalDebtSegment,
   DEBT_LOCAL_ID_BYTES,
 } from "../src/debt/identity.js";
@@ -75,6 +76,18 @@ test("stored Debt authority preserves unknown keys while validating known conten
       () => parseDebtCreationDocument(`---\ntitle: New\n${closed}\n---\n`),
       /unknown debt front matter key/u,
     );
+});
+
+test("creation and stored Markdown preserve mixed prerequisite order and refuse invalid IDs", () => {
+  const markdown = (needs: string) => `---\ntitle: Mixed needs\nneeds: [${needs}]\n---\n`;
+  const expected = ["kei/predecessor", "debt/older", "kei/other"].map(canonicalDebtNeedId);
+  const creation = parseDebtCreationDocument(markdown(expected.join(", ")));
+  assert.deepEqual(creation.needs, expected);
+  const stored = storedDocument(creation);
+  assert.deepEqual(parseDebtDocument(serializeDebtDocument(stored), coordinate).needs, expected);
+  assert.throws(() => parseDebtCreationDocument(markdown("kei/other, debt/older, kei/other")), /duplicates/u);
+  assert.throws(() => parseDebtCreationDocument(markdown("kei/other/nonflat")), /canonical/u);
+  assert.throws(() => canonicalDebtId("kei/other"), /debt ID must be/u);
 });
 
 test("Debt states are a closed ledger vocabulary and corrupt state names remain visible", () => {

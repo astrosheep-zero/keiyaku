@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Debts, type DebtId } from "../src/debt/index.js";
-import { parseDebtDocument, type DebtDocument } from "../src/debt/document.js";
+import { parseDebtDocument, serializeDebtDocument, type DebtDocument } from "../src/debt/document.js";
+import { contractId, type ContractId } from "../src/core/facts/types.js";
+import { listDebts, type ExternalNeedResolver } from "../src/debt/operations.js";
 import { debtAuthorityFile } from "./support/debt.js";
 import { World, type WorldRoot } from "../src/world.js";
 
@@ -21,6 +23,35 @@ async function readDetail(debts: ReturnType<typeof Debts.of>, id: DebtId) {
   if (read.kind !== "present") throw new Error("missing Debt detail");
   return read;
 }
+
+test("standalone Debt observes existing Contract needs as unknown without borrowing authority", async (t) => {
+  const { root, debts } = await fixture(t);
+  const need = contractId("kei/predecessor");
+  const blocked = await debts.add({ title: "Blocked", priority: 3 });
+  assert.equal(blocked.kind, "accepted");
+  assert.equal((await debts.add({ title: "Ready", priority: 0 })).kind, "accepted");
+  const handle = debts.debt(blocked.id);
+  assert.deepEqual((await handle.update({ needs: [need] })).kind, "refused");
+  const file = debtAuthorityFile(root, blocked.id);
+  const stored = parseDebtDocument(readFileSync(file), blocked.id);
+  writeFileSync(file, serializeDebtDocument({ ...stored, needs: [need] }));
+
+  assert.deepEqual((await readDetail(debts, blocked.id)).needs, [{ id: need, state: "unknown" }]);
+  assert.equal((await debts.list()).rows.find(({ id }) => id === blocked.id)?.disposition, "blocked");
+  assert.deepEqual(await debts.doctor(), { kind: "present" });
+  assert.deepEqual(await handle.update({ note: "Unrelated" }), { kind: "accepted", changes: ["note"] });
+
+  const calls: (readonly ContractId[])[] = [];
+  const resolve: ExternalNeedResolver = async (ids) => {
+    calls.push(ids);
+    return new Map([[need, "accepted"]]);
+  };
+  assert.equal((await listDebts(root, "active", 1, undefined, resolve)).more, true);
+  assert.deepEqual(calls, []);
+  const observed = await listDebts(root, "active", undefined, undefined, resolve);
+  assert.equal(observed.rows.find(({ id }) => id === blocked.id)?.disposition, "ready");
+  assert.deepEqual(calls, [[need]]);
+});
 
 test("Debt add, update, terminal, and reopen publish atomically and retain native reads", async (t) => {
   const { root, debts } = await fixture(t);

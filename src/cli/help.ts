@@ -310,7 +310,7 @@ const DEBT_HELP = {
   add: {
     purpose: "Create open work from flags or a Debt document on stdin.",
     details:
-      "The stdin document is Markdown starting with '# <title>' or YAML front matter (title, priority, needs) followed by a body. --body - reads the body from stdin. --needs takes one comma-separated value.",
+      "The stdin document is Markdown starting with '# <title>' or YAML front matter (title, priority, needs) followed by a body. --body - reads the body from stdin. --needs takes comma-separated Debt or Contract IDs.",
   },
   doctor: {
     purpose: "Check Debts for inconsistencies without changing them.",
@@ -318,7 +318,7 @@ const DEBT_HELP = {
   update: {
     purpose: "Replace a Debt's fields, apply exact body edits, or change its disposition.",
     details: [
-      "Omitted fields are preserved. --needs replaces prerequisites with one comma-separated value.",
+      "Omitted fields are preserved. --needs replaces prerequisites with comma-separated Debt or Contract IDs.",
       '--body "", --note "", and --needs "" clear their fields; --body - reads replacement text from stdin.',
       "For targeted body edits (mutually exclusive with --body), pass repeatable --old <text> --new <text> pairs,",
       'or pass - to read a JSON array of {"oldText":"...","newText":"..."} objects from stdin.',

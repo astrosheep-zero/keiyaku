@@ -1,12 +1,16 @@
 import { KeiyakuError } from "../errors.js";
 import { SqliteTransactionLockError } from "../coordination/sqlite-transaction-lock.js";
+import type { ContractId } from "../core/facts/types.js";
 import {
+  addedNeeds,
   projectDebtDetail,
+  projectDebtSummary,
   relationProblem,
-  projectRows,
+  selectDebts,
   type DebtBoard,
   type DebtDetail,
   type DebtSummary,
+  type ExternalNeedStates,
 } from "./board.js";
 import {
   parseDebtCreationDocument,
@@ -14,7 +18,7 @@ import {
   type DebtCreationDocument,
   type DebtDocument,
 } from "./document.js";
-import { allocateLocalId, deriveLocalStem, type DebtId } from "./identity.js";
+import { allocateLocalId, deriveLocalStem, isContractNeedId, type DebtId, type DebtNeedId } from "./identity.js";
 import { nukeDebtAuthority, readBoard, readDebtDocument, replaceAuthority, withDebtLocks } from "./store.js";
 import type { WorldRoot } from "../world.js";
 import { boundedListLimit, projectBoundedList, type LifecycleSelection } from "../bounded-list.js";
@@ -70,22 +74,40 @@ function addDocument(base: DebtCreationDocument, board: DebtBoard, at: string): 
     updatedAt: at,
   };
 }
-function boardWith(board: DebtBoard, document: DebtDocument): DebtBoard {
-  const debts = new Map(board.debts);
-  debts.set(document.id, document);
-  return { debts };
+export type ExternalNeedResolver = (ids: readonly ContractId[]) => Promise<ExternalNeedStates>;
+
+async function withExternalNeeds(
+  board: DebtBoard,
+  needs: readonly DebtNeedId[],
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtBoard> {
+  if (resolveExternal === undefined) return board;
+  const ids = [...new Set(needs.filter(isContractNeedId))];
+  return ids.length === 0 ? board : { ...board, external: await resolveExternal(ids) };
 }
+
+async function newRelationProblem(
+  board: DebtBoard,
+  before: DebtDocument | null,
+  after: DebtDocument,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<string | null> {
+  const added = addedNeeds(before, after);
+  return relationProblem(await withExternalNeeds(board, added, resolveExternal), after.id, added);
+}
+
 export async function create(
   world: WorldRoot,
   base: DebtCreationDocument,
   signal?: AbortSignal,
+  resolveExternal?: ExternalNeedResolver,
 ): Promise<DebtMutationResult> {
   const result = await withDebtLocks(
     { world, allocation: true, ids: [], ...(signal === undefined ? {} : { signal }) },
     async () => {
       const snapshot = await readBoard(world),
         next = addDocument(base, snapshot.board, currentTimestamp());
-      const problem = relationProblem(boardWith(snapshot.board, next), null, next);
+      const problem = await newRelationProblem(snapshot.board, null, next, resolveExternal);
       if (problem !== null) return { kind: "refused", reason: "invalid-graph", diagnostic: problem } as const;
       const replaced = await replaceAuthority({
         world,
@@ -99,7 +121,11 @@ export async function create(
   return result === "busy" ? retry("busy") : result;
 }
 
-export async function addDebt(world: WorldRoot, input: AddDebtInput): Promise<DebtMutationResult> {
+export async function addDebt(
+  world: WorldRoot,
+  input: AddDebtInput,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtMutationResult> {
   return create(
     world,
     {
@@ -111,10 +137,15 @@ export async function addDebt(world: WorldRoot, input: AddDebtInput): Promise<De
       needs: input.needs ?? [],
     },
     input.signal,
+    resolveExternal,
   );
 }
-export async function addDebtDocument(world: WorldRoot, input: AddDebtDocumentInput): Promise<DebtMutationResult> {
-  return create(world, parseDebtCreationDocument(input.markdown), input.signal);
+export async function addDebtDocument(
+  world: WorldRoot,
+  input: AddDebtDocumentInput,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtMutationResult> {
+  return create(world, parseDebtCreationDocument(input.markdown), input.signal, resolveExternal);
 }
 
 function applyBodyEdits(current: string, edits: readonly DebtBodyEdit[]): string {
@@ -172,7 +203,7 @@ async function writeAddressedDebt<Result extends DebtUpdateResult | SettledDebtR
   world: WorldRoot,
   id: DebtId,
   signal: AbortSignal | undefined,
-  decide: (current: DebtDocument, board: DebtBoard) => DebtWrite<Result>,
+  decide: (current: DebtDocument, board: DebtBoard) => DebtWrite<Result> | Promise<DebtWrite<Result>>,
 ) {
   const result = await withDebtLocks(
     { world, allocation: false, ids: [id], ...(signal === undefined ? {} : { signal }) },
@@ -180,7 +211,7 @@ async function writeAddressedDebt<Result extends DebtUpdateResult | SettledDebtR
       const snapshot = await readBoard(world);
       const current = snapshot.board.debts.get(id);
       if (current === undefined) return { kind: "refused", reason: "debt-missing" } as const;
-      const plan = decide(current, snapshot.board);
+      const plan = await decide(current, snapshot.board);
       if (!("next" in plan)) return plan;
       const now = currentTimestamp();
       const updatedAt = now > current.updatedAt ? now : new Date(Date.parse(current.updatedAt) + 1).toISOString();
@@ -196,10 +227,15 @@ async function writeAddressedDebt<Result extends DebtUpdateResult | SettledDebtR
   return result === "busy" ? retry("busy") : result;
 }
 
-export async function updateDebt(world: WorldRoot, id: DebtId, input: UpdateDebtInput): Promise<DebtUpdateResult> {
-  return writeAddressedDebt<DebtUpdateResult>(world, id, input.signal, (current, board) => {
+export async function updateDebt(
+  world: WorldRoot,
+  id: DebtId,
+  input: UpdateDebtInput,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtUpdateResult> {
+  return writeAddressedDebt<DebtUpdateResult>(world, id, input.signal, async (current, board) => {
     const next = updateDocument(current, input);
-    const problem = relationProblem(boardWith(board, next), current, next);
+    const problem = await newRelationProblem(board, current, next, resolveExternal);
     if (problem !== null) return { kind: "refused", reason: "invalid-graph", diagnostic: problem };
     const changes = nonEmptyDebtValues(updateFieldChanges(current, next));
     return changes === undefined ? { kind: "accepted" } : { next, result: { kind: "accepted", changes } };
@@ -216,31 +252,57 @@ export async function settleDebt(world: WorldRoot, id: DebtId): Promise<SettledD
   });
 }
 
+async function debtRows(
+  board: DebtBoard,
+  selected: readonly DebtDocument[],
+  resolveExternal?: ExternalNeedResolver,
+): Promise<readonly DebtSummary[]> {
+  const observed = resolveExternal === undefined
+    ? board
+    : await withExternalNeeds(board, selected.flatMap((debt) => debt.state === "open" ? debt.needs : []), resolveExternal);
+  return selected.map((debt) => projectDebtSummary(observed, debt));
+}
+
 export async function listDebts(
   world: WorldRoot,
   selection: LifecycleSelection,
   limit?: number,
   ids?: ReadonlySet<string>,
+  resolveExternal?: ExternalNeedResolver,
 ) {
   const selectedLimit = boundedListLimit(limit);
   const board = (await readBoard(world)).board;
-  const { rows, hasMore } = projectBoundedList(
-    projectRows(board, selection).filter((row) => ids === undefined || ids.has(row.id)),
-    selectedLimit,
-  );
-  return { rows, ...(hasMore ? { more: true as const } : {}) };
+  const { rows, hasMore } = projectBoundedList(selectDebts(board, selection, ids), selectedLimit);
+  return { rows: await debtRows(board, rows, resolveExternal), ...(hasMore ? { more: true as const } : {}) };
 }
-export async function readDebtDetail(world: WorldRoot, id: DebtId): Promise<DebtDetail | null> {
+export async function readDebtDetail(
+  world: WorldRoot,
+  id: DebtId,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtDetail | null> {
   const debt = await readDebtDocument(world, id);
   if (debt === undefined) return null;
   const selected = new Map<DebtId, DebtDocument>([[id, debt]]);
   for (const reference of debt.needs) {
-    if (selected.has(reference)) continue;
+    if (isContractNeedId(reference) || selected.has(reference)) continue;
     const document = await readDebtDocument(world, reference);
     if (document !== undefined) selected.set(reference, document);
   }
-  return projectDebtDetail({ debts: selected }, id);
+  return projectDebtDetail(await withExternalNeeds({ debts: selected }, debt.needs, resolveExternal), id);
 }
 export async function observeDebtBoard(world: WorldRoot): Promise<readonly DebtSummary[]> {
-  return projectRows((await readBoard(world)).board, "all");
+  const board = (await readBoard(world)).board;
+  return debtRows(board, selectDebts(board, "all"));
+}
+
+export async function observeActiveDebtBoard(world: WorldRoot, limit: number, resolveExternal?: ExternalNeedResolver) {
+  const board = (await readBoard(world)).board;
+  const active = selectDebts(board, "active");
+  return { rows: await debtRows(board, active.slice(0, limit), resolveExternal), total: active.length };
+}
+
+export async function readDebtBoard(world: WorldRoot, resolveExternal?: ExternalNeedResolver): Promise<DebtBoard> {
+  const board = (await readBoard(world)).board;
+  if (resolveExternal === undefined) return board;
+  return withExternalNeeds(board, [...board.debts.values()].flatMap(({ needs }) => needs), resolveExternal);
 }
