@@ -90,6 +90,43 @@ async function cancelUnbornLaunch(owned: LiveBodyLaunch): Promise<void> {
 type Launch = (allocated: AllocatedAkuma) => Promise<LiveBodyLaunch>;
 type ConfirmedBirth = Readonly<{ child: AllocatedAkuma; tell?: never; failure?: unknown; failureStage?: "birth" }>;
 
+async function watchBirth(
+  paths: AkumaPaths,
+  launch: LiveBodyLaunch,
+  signal: AbortSignal | undefined,
+  completion: { exit?: { cause: unknown } },
+  observeSoul: () => Promise<boolean>,
+) {
+  const deadline = performance.now() + BIRTH_TIMEOUT_MS;
+  const wake = createDirectoryWake([...heartWatchFiles(paths.heart), paths.leash], signal);
+  const noteExit = (cause: unknown) => {
+    completion.exit = { cause };
+    wake.close();
+  };
+  void launch.completed.then((end) => noteExit(new Error(end.diagnostic)), noteExit);
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const exited = completion.exit;
+      if (await observeSoul()) return;
+      const leash = await HeldAkumaLeash.try(paths);
+      try {
+        const seal = leash?.readSeal();
+        if (seal != null) throw new Error(seal.evidence);
+      } finally {
+        leash?.release();
+      }
+      if (exited !== undefined) throw exited.cause;
+      if (completion.exit !== undefined) continue;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error("Akuma birth timed out before Soul admission");
+      await wake.wait(500, remaining);
+    }
+  } finally {
+    wake.close();
+  }
+}
+
 async function publishAllocated(
   child: AllocatedAkuma,
   launch: Launch,
@@ -107,36 +144,6 @@ async function publishAllocated(
     if (soul !== null && soul.id !== id)
       throw new KeiyakuError("authority-corruption", `Akuma birth found a different Soul: ${soul.id}`);
     return (confirmed = soul !== null);
-  };
-  const watchBirth = async (launch: LiveBodyLaunch) => {
-    const deadline = performance.now() + BIRTH_TIMEOUT_MS;
-    const wake = createDirectoryWake([...heartWatchFiles(paths.heart), paths.leash], signal);
-    const noteExit = (cause: unknown) => {
-      completion.exit = { cause };
-      wake.close();
-    };
-    void launch.completed.then((end) => noteExit(new Error(end.diagnostic)), noteExit);
-    try {
-      for (;;) {
-        signal?.throwIfAborted();
-        const exited = completion.exit;
-        if (await observeSoul()) return;
-        const leash = await HeldAkumaLeash.try(paths);
-        try {
-          const seal = leash?.readSeal();
-          if (seal != null) throw new Error(seal.evidence);
-        } finally {
-          leash?.release();
-        }
-        if (exited !== undefined) throw exited.cause;
-        if (completion.exit !== undefined) continue;
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) throw new Error("Akuma birth timed out before Soul admission");
-        await wake.wait(500, remaining);
-      }
-    } finally {
-      wake.close();
-    }
   };
   const settleUnborn = async (cause: unknown) => {
     if (await observeSoul()) return;
@@ -157,7 +164,7 @@ async function publishAllocated(
     await initializeHeart(paths);
     signal?.throwIfAborted();
     owned = await launch(child);
-    await watchBirth(owned);
+    await watchBirth(paths, owned, signal, completion, observeSoul);
     if (awaitAsleep) await awaitAsleepBirth(paths, signal);
   } catch (error) {
     const cause = signal?.aborted === true ? signal.reason : error;

@@ -113,6 +113,25 @@ function rejectWaitFailures(
   }
 }
 
+function collectWaitMembers(
+  { subjects, aliases }: ReturnType<typeof freezeSubjects>,
+  contracts: ReadonlyMap<ContractId, ContractMember>,
+  akumas: ReturnType<typeof createAkumaWaitObserver> | undefined,
+  expired: boolean,
+  report: ReturnType<ReturnType<typeof createAkumaWaitObserver>["reported"]>,
+): InvocationWaitMember[] {
+  return subjects.map((subject) => {
+    if (subject.kind === "contract") return contracts.get(subject.id)!;
+    const member = akumas!.resultItem(subject.id, expired);
+    const alias = aliases.get(subject.id);
+    return {
+      ...member,
+      ...(alias === undefined ? {} : { alias }),
+      ...(report?.id === subject.id ? { report: report.preview } : {}),
+    };
+  });
+}
+
 async function observeSubjects(
   input: WaitInput,
   { subjects, aliases }: ReturnType<typeof freezeSubjects>,
@@ -172,16 +191,7 @@ async function observeSubjects(
     const completed = complete();
     const report = completed ? undefined : akumas?.reported();
     const expired = !completed && report === undefined && !missing() && clock.expired();
-    const members: InvocationWaitMember[] = subjects.map((subject) => {
-      if (subject.kind === "contract") return contracts.get(subject.id)!;
-      const member = akumas!.resultItem(subject.id, expired);
-      const alias = aliases.get(subject.id);
-      return {
-        ...member,
-        ...(alias === undefined ? {} : { alias }),
-        ...(report?.id === subject.id ? { report: report.preview } : {}),
-      };
-    });
+    const members = collectWaitMembers({ subjects, aliases }, contracts, akumas, expired, report);
     return {
       kind: "wait",
       members,
