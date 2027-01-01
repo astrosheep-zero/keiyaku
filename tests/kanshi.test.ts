@@ -448,9 +448,9 @@ test("addressed status reads current direct dependencies in both directions, unl
   const id = selected.contractId;
   accepted(await second.kei.abandon());
   const incoming = await bind("New dependent");
-  accepted(await incoming.kei.amend({ after: [id] }));
+  accepted(await incoming.kei.amend({ reason: "Link the incoming prerequisite.", after: [id] }));
   const outgoing = await bind("Former dependent", { after: [id] });
-  accepted(await outgoing.kei.amend({ after: [] }));
+  accepted(await outgoing.kei.amend({ reason: "Clear the outgoing prerequisite.", after: [] }));
   const indirect = await bind("Indirect dependent", { after: [incoming.contractId] });
   await bind("Stacking target only", { target: id });
 

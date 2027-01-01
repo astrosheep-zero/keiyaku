@@ -78,6 +78,7 @@ test("Contract history summarizes journal events while exact reads retain the hi
     kind: "amend",
     id: "2",
     at: "2026-09-28T15:19:00Z",
+    note: "Include the new source.\nExplain the changed scope.",
     document,
     gates: [gate("reviewed")],
     changes: { sections: ["Region"], insertions: 1, deletions: 0, gatesRemoved: [gate("verified")] },
@@ -121,7 +122,7 @@ test("Contract history summarizes journal events while exact reads retain the hi
   let previousPosition = -1;
   for (const fact of [
     "bound to main @ 1111111",
-    "amended Region (+1 -0) \u00b7 gates -verify",
+    "amended Region (+1 -0) \u00b7 gates -verify \u2014 Include the new source.",
     "dispatched @alpha, @beta",
     "\u00d7 review \u2014 Missing cleanup.",
     "delivered aaaaaaa \u2014 Fixed parser cleanup.",
@@ -131,13 +132,14 @@ test("Contract history summarizes journal events while exact reads retain the hi
     assert.ok(position > previousPosition, fact);
     previousPosition = position;
   }
-  assert.doesNotMatch(timeline, /Second line omitted|Original intent|a{64}/u);
+  assert.doesNotMatch(timeline, /Explain the changed scope|Second line omitted|Original intent|a{64}/u);
   const exact = { kind: "contract-exact", contractId: contract, event: amend, previousDocument: previous } as const;
   const diff = renderContractHistory(exact);
   assert.match(diff, /changed  Region \(\+1 -0\) \u00b7 gates -verify[\s\S]*\+src\/b\.ts/u);
   assert.doesNotMatch(diff, /Original intent/u);
   const longTerms = document + "historical line\n".repeat(150) + "end of historical terms\n";
   const full = renderContractHistory({ ...exact, event: { ...amend, document: longTerms } }, { full: true });
+  assert.match(full, /note\n  Include the new source\.\n  Explain the changed scope\./u);
   assert.ok(
     full.includes(
       longTerms

@@ -81,9 +81,11 @@ test("generic empty inputs and execution controls match typed calls", async (t) 
   assert.deepEqual(await facet.run("whoami"), await facet.whoami());
   const reason = new Error("stop before observation");
   const signal = AbortSignal.abort(reason);
-  for (const verb of ["amend", "deliver", "verify", "abandon", "show", "status", "history", "reconcile", "debt.doctor", "kanshi", "region", "whoami", "settings", "nuke"] as const) {
+  for (const verb of ["deliver", "verify", "abandon", "show", "status", "history", "reconcile", "debt.doctor", "kanshi", "region", "whoami", "settings", "nuke"] as const) {
     await assert.rejects(facet.run(verb, undefined, { signal }), (error) => error === reason);
   }
+  await assert.rejects(facet.run("amend", { reason: "Retain patch locally.", target: null }, { signal }),
+    (error: unknown) => error === reason);
   await assert.rejects(facet.run("review", undefined as never), (error: unknown) => isKeiyakuError(error, "usage"));
 });
 

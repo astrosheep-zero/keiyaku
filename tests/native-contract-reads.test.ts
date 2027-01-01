@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderContractHistory } from "../src/cli/render/contract-history.js";
+import { decodeJournal, encodeEntry } from "../src/core/facts/codec.js";
+import { runCli } from "./support/cli-fixtures.js";
 import { renderContractGuidance } from "../src/contract-guidance.js";
 import { classifyVerb } from "../src/library/keiyaku-classify.js";
 import { parseAkumaId } from "../src/akuma/identity.js";
@@ -40,8 +42,10 @@ test("Contract history pages journal addresses, and an exact address recovers it
     }),
   );
   const original = present(await bound.kei.state()).terms.document.bytes;
+  const reason = "Land into the parent first.\n  Keep placement ordered.";
   accepted(
     await bound.kei.amend({
+      reason,
       edits: [{ oldText: "Keep the CLI from owning a second lifecycle.", newText: "The amended objective." }],
       after: [parent.contractId],
       target: parent.contractId,
@@ -80,6 +84,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
     kind: "amend",
     id: "2",
     at: amendment.event.at,
+    note: reason,
     changes: {
       sections: ["Intent"],
       insertions: 1,
@@ -116,6 +121,31 @@ test("Contract history pages journal addresses, and an exact address recovers it
   assert.ok(boundedAmendment.kind === "contract");
   assert.equal(boundedAmendment.omitted, 1);
   assert.deepEqual(boundedAmendment.events, [amendment.event]);
+
+  const options = { cwd: repository.path, environment: process.env };
+  const list = await runCli(["history", bound.contractId], options);
+  assert.equal(list.exit, 0, list.stderr);
+  assert.match(list.stdout, /amended [^\n]* \u2014 Land into the parent first\./u);
+  assert.doesNotMatch(list.stdout, /Keep placement ordered/u);
+  const exact = await runCli(["history", bound.contractId, "2"], options);
+  assert.equal(exact.exit, 0, exact.stderr);
+  assert.match(exact.stdout, /  note\n  Land into the parent first\.\n    Keep placement ordered\./u);
+
+  const abandoned = await runCli(["abandon", bound.contractId, "--reason", "Superseded by the parent."], options);
+  assert.equal(abandoned.exit, 0, abandoned.stderr);
+  assert.match(abandoned.stdout, /  reason\n  Superseded by the parent\./u);
+  const raw = repository.run(["show", `${GIT_REF}:${contractJournalPath(bound.contractId, "terminal")}`]);
+  const entries = decodeJournal(`${raw.trimEnd()}\n`);
+  const recorded = entries.find((entry) => entry.kind === "amend");
+  assert.ok(recorded && recorded.v === 1);
+  assert.equal(recorded.data.note, reason);
+  assert.deepEqual(decodeJournal(encodeEntry(recorded)), [recorded]);
+  const { note: _note, ...data } = recorded.data;
+  const legacy = { ...recorded, data };
+  assert.deepEqual(decodeJournal(encodeEntry(legacy)), [legacy]);
+  const terminal = entries.at(-1);
+  assert.ok(terminal?.kind === "abandoned" && terminal.v === 1);
+  assert.equal(terminal.data.note, "Superseded by the parent.");
 });
 
 test("Contract history numbers Verification testimony in its historical declarations", async () => {
@@ -137,7 +167,7 @@ test("Contract history numbers Verification testimony in its historical declarat
   assert.ok(before.kind === "contract");
   assert.equal(before.gateDetails?.find(({ requirement }) => requirement === check.requirement)?.index, 3);
 
-  accepted(await kei.amend({ edits: [{ oldText: declarations, newText: [b, a, a].join("\n\n") }] }));
+  accepted(await kei.amend({ reason: "Reorder verification declarations.", edits: [{ oldText: declarations, newText: [b, a, a].join("\n\n") }] }));
   const history = await kei.history({ since: 1 });
   assert.ok(history.kind === "contract");
   const row = history.events.find((event) => event.kind === "attestation" && event.requirement === check.requirement);
@@ -169,7 +199,7 @@ test("retired journal lines are ignored without rewriting them or blocking live 
   assert.doesNotMatch(renderContractGuidance(observed), /^## Arc$/mu);
   assert.deepEqual(rowLabels(await kei.history()), ["bind 1"]);
 
-  const edit = { edits: [{ oldText: "Call only the package-root API.", newText: "Live amended terms." }] };
+  const edit = { reason: "Update live terms.", edits: [{ oldText: "Call only the package-root API.", newText: "Live amended terms." }] };
   if (process.platform === "win32") {
     accepted(await kei.amend(edit));
   } else {
@@ -195,6 +225,7 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   const bound = accepted(await contracts.bind({ terms: document(), target: null }));
   accepted(
     await bound.kei.amend({
+      reason: "Capture the updated objective before dispatch.",
       edits: [{ oldText: "Keep the CLI from owning a second lifecycle.", newText: "Retained amended objective." }],
     }),
   );

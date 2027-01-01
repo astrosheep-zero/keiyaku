@@ -44,10 +44,10 @@ test("forks copy admitted defaults and honor overrides through both native and i
     assert.equal(status.debt, debtId);
   }
 
-  const cleared = accepted(await fork.kei.amend({ target: null }));
+  const cleared = accepted(await fork.kei.amend({ reason: "Stop targeting release.", target: null }));
   assert.equal(cleared.target, null);
   assert.equal(present(await fork.kei.state()).coordinates.target, undefined);
-  const repeated = accepted(await fork.kei.amend({ target: null }));
+  const repeated = accepted(await fork.kei.amend({ reason: "Confirm targetless delivery.", target: null }));
   assert.equal(repeated.target, undefined);
   const history = await fork.kei.history();
   assert.ok(history.kind === "contract");

@@ -96,9 +96,6 @@ import { observeRegion, warnBroadRegion } from "./region.js";
 import { readContractObservationAt, type ContractObservation } from "../protocol/read/status.js";
 import { VERIFIED, verificationPositions } from "../verification/declaration.js";
 
-/** An amendment's library conclusion: admitted terms, or the fact that no change was requested. */
-type AmendConclusion = AmendOutcome | Readonly<{ kind: "unchanged"; contractId: ContractId }>;
-
 export type Guidance = Readonly<{ kind: "present"; guidance: string }> | Readonly<{ kind: "missing"; id: ContractId }>;
 
 const KEIYAKU_HANDLE = Symbol("Kei handle");
@@ -224,8 +221,8 @@ export class Kei {
 
   async abandon(input?: AbandonInput): Promise<AbandonOutcome> {
     const note = validated(() => {
-      const values = input === undefined ? undefined : requireInput(input, "abandon input", ["note"]);
-      return optionalNonblank(values?.note, "abandon note");
+      const values = input === undefined ? undefined : requireInput(input, "abandon input", ["reason"]);
+      return optionalNonblank(values?.reason, "abandon reason");
     });
     return abandonContract(this.#access, note);
   }
@@ -276,13 +273,13 @@ function runAddressed<Answer extends Readonly<{ kind: string; contractId?: Contr
 
 export async function amendContract(
   access: ContractAccess,
-  { edits, target, gates: names, after }: PreparedAmend,
+  { reason, edits, target, gates: names, after }: PreparedAmend,
 ): Promise<AmendOutcome> {
   const { composition, contractId } = access;
   const gates = names === undefined ? undefined : derivedGates(composition, names);
   const hooks = derivedHooks(composition);
   const plan = edits === undefined ? undefined : validated(() => prepareAmendDocument(edits));
-  const answer = await runAddressed<AmendConclusion>(access, "amend", {}, async (context) => {
+  return runAddressed<AmendOutcome>(access, "amend", {}, async (context) => {
     let changedSections: ReadonlySet<string> | undefined;
     let region: readonly string[] | undefined;
     const deriveAmendment = (source: ContractTerms) => {
@@ -296,13 +293,13 @@ export async function amendContract(
         verification: documentDerivation(amended).verification,
       };
     };
-    const requested = edits !== undefined || target !== undefined || gates !== undefined || after !== undefined;
     const admission = await amendOperation({
       ...context,
       ...(target === undefined ? {} : { target }),
-      ...(requested ? { deriveAmendment } : {}),
+      note: reason,
+      deriveAmendment,
     });
-    if (admission.kind === "unchanged") return { kind: "unchanged", contractId };
+    if (admission.kind === "unchanged") return { kind: "accepted", contractId };
     if (admission.kind !== "accepted") return mutationStop(contractId, admission);
     const { value } = admission;
     const changes = [...(changedSections ?? []), ...changedAmendTerms(value.source, value.terms)];
@@ -317,7 +314,6 @@ export async function amendContract(
       ...overlaps,
     };
   });
-  return answer.kind === "unchanged" ? { kind: "accepted", contractId } : answer;
 }
 
 export async function deliverContract(
@@ -636,6 +632,7 @@ function amendHistoryRecord(
   return {
     ...common,
     kind: "amend",
+    ...(entry.data.note === undefined ? {} : { note: entry.data.note }),
     ...(entry.data.target === null ? { target: null } : historyTarget(entry.data.target)),
     ...(changes === undefined ? {} : { changes }),
     document: entry.data.document.bytes,

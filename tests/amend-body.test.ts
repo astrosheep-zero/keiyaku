@@ -110,11 +110,11 @@ test("malformed amend edits declare invalid input before Git observation", async
     const before = readFileSync(log, "utf8");
     assert.match(before, /worktree list/u, "repository discovery proves Git tracing is active");
     await assert.rejects(
-      () => contracts.kei("kei/missing" as never).amend({ edits: [{ oldText: "same", newText: "same" }] }),
+      () => contracts.kei("kei/missing" as never).amend({ reason: "Check the edit", edits: [{ oldText: "same", newText: "same" }] }),
       { name: "KeiyakuError", category: "invalid-input", message: /identical/u },
     );
     await assert.rejects(
-      () => contracts.kei("kei/missing" as never).amend({ edits: [{ old: "design", new: "different" }] } as never),
+      () => contracts.kei("kei/missing" as never).amend({ reason: "Check the edit", edits: [{ old: "design", new: "different" }] } as never),
       { name: "KeiyakuError", category: "invalid-input", message: /Unrecognized keys: "old", "new"/u },
     );
     assert.equal(readFileSync(log, "utf8"), before, "invalid edits perform no Git observation");
@@ -124,7 +124,7 @@ test("malformed amend edits declare invalid input before Git observation", async
   }
 });
 
-test("an empty amendment is inert, CLI document edits preserve omitted terms, and explicit empties clear them", async () => {
+test("CLI document edits preserve omitted terms, and explicit empties clear them", async () => {
   const repository = repositoryWithMain();
   const contracts = Keis.of(await Repo.at(repository.path));
   const prerequisite = accepted(await contracts.bind({ terms: authoredContract(), target: null, gates: [] }));
@@ -132,14 +132,9 @@ test("an empty amendment is inert, CLI document edits preserve omitted terms, an
     terms: source, target: null, gates: ["reviewed"], after: [prerequisite.contractId],
   }));
   const state = async () => present(await kei.state());
-  const before = await state();
-  assert.deepEqual(await kei.amend({}), { kind: "accepted", contractId });
-  const unchanged = await state();
-  assert.equal(unchanged.head, before.head, "no journal entry for unchanged terms");
-  assert.deepEqual(unchanged.terms, before.terms);
 
   async function cli(args: readonly string[], stdin?: string) {
-    return runCli(["amend", contractId, ...args], {
+    return runCli(["amend", contractId, "--reason", "Revise document", ...args], {
       cwd: repository.path,
       environment: process.env,
       ...(stdin === undefined ? {} : { readStdin: async () => stdin }),
@@ -166,7 +161,7 @@ test("an empty amendment is inert, CLI document edits preserve omitted terms, an
   assert.equal(reformat.exit, 0, reformat.stderr);
   assert.match(reformat.stdout, /changed document/u);
 
-  accepted(await kei.amend({ after: [], gates: [] }));
+  accepted(await kei.amend({ reason: "Remove obligations.", after: [], gates: [] }));
   const cleared = await state();
   assert.deepEqual(cleared.terms.after, []);
   assert.deepEqual(cleared.terms.gates, []);

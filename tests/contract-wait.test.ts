@@ -26,7 +26,7 @@ let shared: Promise<Awaited<ReturnType<typeof fixture>>> | undefined;
 const sharedFixture = () => (shared ??= fixture());
 
 async function amend(handle: Kei, oldText: string, objective: string) {
-  accepted(await handle.amend({ edits: [{ oldText, newText: objective }] }));
+  accepted(await handle.amend({ reason: "Change the observed objective.", edits: [{ oldText, newText: objective }] }));
 }
 
 test("Contract waits witness their own journal changes and preserve plural progress", async (t) => {

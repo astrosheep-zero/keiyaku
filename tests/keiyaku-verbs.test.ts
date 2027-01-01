@@ -30,8 +30,8 @@ export type TypedVerbParity = Assert<
 export type RequiredBusinessInputsStayRequired = Assert<
   Exact<
     {
-      [K in "spawn" | "fork" | "tell" | "kill" | "ls" | "debt.update"]: {} extends VerbInput<K> ? K : never;
-    }["spawn" | "fork" | "tell" | "kill" | "ls" | "debt.update"],
+      [K in "amend" | "spawn" | "fork" | "tell" | "kill" | "ls" | "debt.update"]: {} extends VerbInput<K> ? K : never;
+    }["amend" | "spawn" | "fork" | "tell" | "kill" | "ls" | "debt.update"],
     never
   >
 >;
@@ -69,7 +69,12 @@ test("discovery admits canonical selections and pure owner input", async () => {
   for (const [name, input, expected] of [
     ["bind", { forkOf: "@short" }],
     ["bind", { terms: "x", gates: ["invalid gate"] }],
-    ["amend", { after: ["bad"] }],
+    ["amend", { reason: "Change prerequisites", after: ["bad"] }, /^after/u],
+    ["amend", { target: null }, /^reason/u],
+    ["amend", { reason: " \t", target: null }, /amend reason must be nonblank/u],
+    ["amend", { reason: "Just checking" }, /at least one of edits, target, gates, or after/u],
+    ["abandon", { note: "legacy" }, /Unrecognized key: "note"/u],
+    ["abandon", { reason: " \t" }, /^reason: Must not be blank/u],
     ["spawn", { akumaName: "Bad Name" }],
     ["spawn", { akumaName: "worker", alias: "Bad Name" }],
     ["fork", { selector: "@worker", at: "turn/0" }],

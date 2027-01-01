@@ -74,9 +74,10 @@ Then:
 - **Revisit your own terms (`Intent` > other written terms).** When code reality or Deliverer `report` evidence
   challenges `Design`, `Region`, `Verification`, or `target`/`after` (or exposes a flawed premise in `Intent`),
   never pressure the Deliverer into blind compliance. Use `tell` for changes within the terms; where written
-  terms or topology must change, `amend` immediately (including `oldText`/`newText` document edits, `target`, `after`,
-  or `gates`, plus the parent's terms if needed). If `Intent` itself changes fundamentally, `abandon` and `bind`
-  a new `kei` (or explicitly `amend` `## Intent`).
+  terms or topology must change, `amend` immediately. Give a nonblank `--reason <text>` and request at least
+  one change: `oldText`/`newText` document edits, `target`, `after`, or `gates`. Amend the parent's terms if
+  needed. If `Intent` itself changes fundamentally, `abandon` (optionally with `--reason <text>`) and
+  `bind` a new `kei`, or explicitly `amend` `## Intent`.
 - **For a combined delivery**, treat every child as a real gate: give it a narrow `Region`, run explicit
   `verify`, and review its full diff for shortcuts and redundancy before landing. Bind dependent Stage N+1
   only after Stage N lands; if a landed child or `report` changes the plan, `amend` the parent first.

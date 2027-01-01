@@ -124,7 +124,7 @@ test("bind selection preserves explicit identity, worktree context, mixed gate b
   ).contractId;
   const observedGates = async () => (await observeContract(repository, mixed)).state?.terms.gates;
   assert.deepEqual(await observedGates(), ["reviewed", "verified", "security-audited"]);
-  await runCli(["-C", gates.path, "amend", mixed, "--gates", ""], {
+  await runCli(["-C", gates.path, "amend", mixed, "--reason", "Clear acceptance gates", "--gates", ""], {
     environment: {},
     readStdin: async () => {
       throw new Error("gate-only amend must not read stdin");

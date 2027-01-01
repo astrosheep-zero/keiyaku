@@ -32,8 +32,9 @@ export const CONTRACT_COMMAND_SPECS = {
     { positional: "none", stdin: "optional" },
   ),
   amend: contractSpec(
-    "amend [<kei/...>] [--old <text> --new <text>]... [--after <kei/...> [--after <kei/...>]... | --clear-after] [--gates <name,...>] [--target <branch|kei/...> | --no-target] [--repo <path>] [-]",
+    "amend [<kei/...>] --reason <text> [--old <text> --new <text>]... [--after <kei/...> [--after <kei/...>]... | --clear-after] [--gates <name,...>] [--target <branch|kei/...> | --no-target] [--repo <path>] [-]",
     {
+      reason: "value",
       old: "raw-repeat",
       new: "raw-repeat",
       after: "repeat",
@@ -63,7 +64,7 @@ export const CONTRACT_COMMAND_SPECS = {
     { satisfied: "boolean", unsatisfied: "boolean", summary: "value" },
     { stdin: "optional" },
   ),
-  abandon: contractSpec("abandon [<kei/...>] [--note <text>] [--repo <path>]", { note: "value" }),
+  abandon: contractSpec("abandon [<kei/...>] [--reason <text>] [--repo <path>]", { reason: "value" }),
   show: contractSpec("show [<kei/...>] [--repo <path>]\nshow <debt/...>"),
   kanshi: contractSpec("kanshi [--repo <path>]", {}, { positional: "none" }),
   status: contractSpec("status [<kei/...|aku/...|@alias>] [--repo <path>]"),
@@ -143,15 +144,28 @@ function parseBind(parts: ContractTokens): VerbRequest<"bind"> | Extract<Pending
 }
 
 function parseAmend(parts: ContractTokens): CliRequest {
+  const reason = optionalFlag(parts.flags, "reason");
+  if (reason === undefined) refuse("amend", "amend requires --reason <text>");
   const edits = editPairs(parts.flags, parts.stdin, (message) => refuse("amend", message));
   const after = repeatedFlag(parts.flags, "after");
   if (parts.flags["clear-after"] === true && after.length > 0)
     refuse("amend", "--clear-after and --after are mutually exclusive");
   const gates = parseGateNames(parts, "amend");
   const target = parseTargetOption(parts, "amend");
+  if (
+    !parts.stdin &&
+    edits === undefined &&
+    target === undefined &&
+    gates === undefined &&
+    after.length === 0 &&
+    parts.flags["clear-after"] !== true
+  ) {
+    refuse("amend", "amend requires a document edit, target, gates, or prerequisites");
+  }
   // Omitted fields stay omitted: only an explicit empty selection clears anything.
   const base = {
     ...parts.selected,
+    reason,
     ...(parts.flags["clear-after"] === true ? { after: [] } : parts.flags.after === undefined ? {} : { after }),
     ...(gates === undefined ? {} : { gates }),
     ...(target === undefined ? {} : { target }),
@@ -302,8 +316,8 @@ export function parseContractCommand(command: ContractCommand, args: readonly Le
     case "review":
       return parseReview(parts);
     case "abandon": {
-      const note = optionalFlag(parts.flags, "note");
-      return { name: "abandon", input: { ...selected, ...(note === undefined ? {} : { note }) }, output };
+      const reason = optionalFlag(parts.flags, "reason");
+      return { name: "abandon", input: { ...selected, ...(reason === undefined ? {} : { reason }) }, output };
     }
     case "show":
       if (positionals.length > 1) refuse("show", "show accepts at most one selector");

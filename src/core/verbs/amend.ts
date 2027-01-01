@@ -19,7 +19,7 @@ export type AmendEdit<Failure = never> = Readonly<{
 export type AmendInput<Failure = never> = Readonly<{
   contractId: ContractId;
   at: string;
-  /** Absent when the amendment requests no change: an ordinary no-op, not an empty edit. */
+  /** Absent when there are no prepared terms to offer. */
   edit?: AmendEdit<Failure>;
 }>;
 
@@ -35,7 +35,7 @@ export type AmendRefusal =
     }>
   | TargetContractRefusal;
 
-/** The owner's answer for a well-formed amendment request, including one that asks for nothing. */
+/** Only prepared terms can produce an offer. */
 export type AmendDecision<Failure> = OfferDecision<AmendRefusal | Failure> | Readonly<{ kind: "unchanged" }>;
 
 export function decideAmend<Failure>({

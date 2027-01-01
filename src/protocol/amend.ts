@@ -27,35 +27,21 @@ type AmendOperationInput = MutationOperationInput &
   Readonly<{
     source?: ContractTerms;
     target?: string | null;
-    deriveAmendment?: (source: ContractTerms) => Readonly<{
+    note?: string;
+    deriveAmendment: (source: ContractTerms) => Readonly<{
       terms: ContractTerms;
       verification: VerificationDeclarationPreparation;
     }>;
   }>;
 
-/** No target selection and no document derivation is one amendment that requests no change. */
-function requestsEdit(input: AmendOperationInput): boolean {
-  return input.target !== undefined || input.deriveAmendment !== undefined;
-}
-
 type Amendment = Readonly<{ source: ContractTerms; target?: ContractTarget | null }> &
-  ReturnType<NonNullable<AmendOperationInput["deriveAmendment"]>>;
+  ReturnType<AmendOperationInput["deriveAmendment"]>;
 type TargetInputRefusal = Readonly<{ kind: "invalid-target" | "target-missing" }> | TargetWorkspaceRefusal;
 type AmendmentRefusal = AmendRefusal | VerificationDeclarationRefusal | TargetInputRefusal;
 
 /** An amendment either admits terms or answers that the Contract already stands as asked. */
 type AmendFinal = (AcceptedAdmission & Readonly<{ value: Amendment }>) | Readonly<{ kind: "unchanged" }>;
 type AmendAdmission = AmendFinal | Exclude<ProtocolResult<AmendmentRefusal>, AcceptedAdmission>;
-/** Empty intent keeps the owner's existence and terminal judgment and admits nothing. */
-async function unchangedAmend(input: AmendOperationInput): Promise<AmendAdmission> {
-  const observation = await observeContractsAt(input.scope, input.channel, [input.contractId]);
-  const decision = decideAmend<never>({
-    input: { contractId: input.contractId, at: timestamp() },
-    attempt: { entryUlids: [] },
-    observation: observation.decision,
-  });
-  return decision.kind === "offer" ? { kind: "unchanged" } : decision;
-}
 
 type AmendTargetSelection = Extract<BindTargetSelection, { kind: "explicit" | "contract" | "targetless" }>;
 
@@ -98,7 +84,11 @@ async function prepareAmendmentAt(
       ? { kind: "refused", refusal }
       : {
           kind: "prepared",
-          data: { ...amendment.terms, ...(replacement === undefined ? {} : { target: replacement }) },
+          data: {
+            ...amendment.terms,
+            ...(replacement === undefined ? {} : { target: replacement }),
+            ...(input.note === undefined ? {} : { note: input.note }),
+          },
         };
   return { target, replacement, expectedRef, preparation };
 }
@@ -138,10 +128,7 @@ async function attemptAmendment(
   const before = await observeContractsAt(scope, channel, [contractId]);
   const state = contractState(before.decision, contractId);
   const source = input.source ?? state?.terms;
-  const amendment =
-    source === undefined || input.deriveAmendment === undefined
-      ? undefined
-      : { source, ...input.deriveAmendment(source) };
+  const amendment = source === undefined ? undefined : { source, ...input.deriveAmendment(source) };
   const prepared =
     amendment === undefined
       ? undefined
@@ -194,7 +181,6 @@ async function attemptAmendment(
 }
 
 export async function amendOperation(input: AmendOperationInput): Promise<AmendAdmission> {
-  if (!requestsEdit(input)) return await unchangedAmend(input);
   const selection: AmendTargetSelection | null | undefined =
     input.target === undefined
       ? undefined

@@ -186,7 +186,7 @@ const dispatchKinds = { spawn: "spawned", tell: "told", fork: "forked" } as cons
 const isDispatch = (verb: Verb): verb is keyof typeof dispatchKinds => Object.hasOwn(dispatchKinds, verb);
 const listPreview = (items: string[]) => items.length > 2 ? `${items[0]} +${items.length - 1}` : items.join(", ");
 const aliasAndName = (alias?: string, name?: string) => alias && name ? `${alias} (${name})` : alias ?? name;
-const authoredField: Partial<Record<Verb, string>> = { bind: "terms", report: "text", review: "summary", abandon: "note", deliver: "message" };
+const authoredField: Partial<Record<Verb, string>> = { bind: "terms", report: "text", review: "summary", abandon: "reason", deliver: "message" };
 
 const selector = (i: Fields) => text(i, "selector") ?? text(i, "debt") ?? text(i, "contract") ?? text(i, "akuma");
 const flag = (i: Fields, key: string, label = key) => i[key] === true ? label : undefined;
@@ -222,7 +222,7 @@ const inputProjectors: Partial<Record<Verb, (i: Fields) => InputFields>> = {
   amend: (i) => {
     const { count, edits } = editFields(i);
     const after = showList(i.after, (items) => items.length ? `after ${listPreview(items)}` : "after: none");
-    return { edits, subtitle: facts(count, placement(i), gates(i), after) };
+    return { edits, prompt: text(i, "reason"), subtitle: facts(count, placement(i), gates(i), after) };
   },
   history: (i) => {
     const item = text(i, "item");
@@ -553,7 +553,8 @@ export function buildKeiyakuToolCard(
   const bodyKind: KeiyakuBodyKind = (!shell && tellAnswer) || (verb === "history" && input?.item === "answer") ? "answer"
     : verb === "show" ? "document" : verb === "wait" ? "output" : "receipt";
   const preview = !READ_ONLY_VERBS.has(verb) && status === "completed"
-    ? (isDispatch(verb) ? prompt : undefined) ?? (shell || result ? undefined : firstLine(rawText)) : undefined;
+    ? (isDispatch(verb) || verb === "amend" || verb === "abandon" ? prompt : undefined)
+      ?? (shell || result ? undefined : firstLine(rawText)) : undefined;
   const summary = warning ?? structured.summary ?? tellAnswer ?? details.summary
     ?? (preview ? clip(singleLine(preview), 160) : undefined) ?? subtitle
     ?? (shell && status === "running" && !target ? extractCommandHeadline(shell.command) : undefined);

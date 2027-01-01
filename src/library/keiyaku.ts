@@ -201,10 +201,7 @@ export class Keiyaku {
       verifyContract(await this.#contract(selector), { ...input, ...executionSignal(controls) }, controls.observe),
     review: async ({ selector, ...input }, controls) =>
       reviewContract(await this.#contract(selector), { ...input, ...executionSignal(controls) }, controls.observe),
-    abandon: async ({ selector, note }) => {
-      const message = optionalNonblank(note, "abandon note");
-      return abandonContract(await this.#contract(selector), message);
-    },
+    abandon: async ({ selector, reason }) => abandonContract(await this.#contract(selector), reason),
     show: async ({ selector }) => {
       if (selector?.startsWith("debt/")) return debt.debtShow(this.#input, canonicalDebtId(selector));
       const { cwd, scope } = await this.#keis();
@@ -469,7 +466,7 @@ export class Keiyaku {
   bind(input: VerbInput<"bind">, run?: VerbRunFor<"bind">): Promise<BindOutcome> {
     return this.run("bind", input, run);
   }
-  amend = this.#verb("amend", {});
+  amend = this.#verb("amend");
   deliver = this.#verb("deliver", {});
   verify = this.#verb("verify", {});
   review = this.#verb("review");

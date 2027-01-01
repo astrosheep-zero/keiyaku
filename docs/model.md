@@ -33,8 +33,9 @@ original bytes remain unchanged. Public caller inputs remain closed.
 A delivery may retain the caller's note as bounded intent independently of its
 integration commit message. Each recorded delivery owns its note; reuse of an
 earlier integration preserves that commit's original message without replacing
-the new delivery's intent. A delivery recorded without a note remains complete
-authority and requires no migration. Notes never participate in candidate
+the new delivery's intent. Admitted amendments and abandonments retain any
+caller-supplied reason as a journal note. Facts recorded without a note remain
+complete authority without migration. Notes never participate in candidate
 identity, testimony currentness, or placement eligibility.
 
 Contract observation interprets each selected journal once against one frozen

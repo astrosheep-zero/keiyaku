@@ -198,9 +198,13 @@ export const verbs = Object.freeze({
   },
   amend: {
     description:
-      "Edit Contract terms via exact oldText/newText string replacements, or change target, prerequisites, or gates; retargeting stales verify while unchanged diff keeps review.",
+      "Amend Contract terms with a reason and at least one change: document edits, target, prerequisites, or gates. Retargeting stales verify while unchanged diff keeps review.",
     input: amendInputSchema
-      .extend({
+      .safeExtend({
+        ...workingContract,
+        reason: amendInputSchema.shape.reason.describe(
+          "Why this Contract is being amended (required; recorded in Contract history).",
+        ),
         edits: amendInputSchema.shape.edits.describe(
           "Exact substring replacements [{ oldText, newText }] against persisted Contract document bytes (inspect current text with show).",
         ),
@@ -214,7 +218,6 @@ export const verbs = Object.freeze({
           "Branch, active kei/... (child lands into parent worktree), or null (clear to targetless); omit keeps current.",
         ),
       })
-      .extend(workingContract)
       .readonly(),
     effect: "write",
   },
@@ -267,7 +270,9 @@ export const verbs = Object.freeze({
     input: z
       .strictObject({
         ...workingContract,
-        note: optText,
+        reason: nonblank
+          .exactOptional()
+          .describe("Optional reason for abandoning this Contract (recorded in Contract history)."),
       })
       .readonly(),
     effect: "destroy",

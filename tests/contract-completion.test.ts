@@ -202,7 +202,7 @@ exec "$KEIYAKU_REAL_GIT" "$@"
       void landing.catch(() => undefined);
       try {
         await waitForFile(pinned, 5000);
-        accepted(await fresh.kei.amend({ after: [upstream.id, remaining.contractId] }));
+        accepted(await fresh.kei.amend({ reason: "Wait for the remaining prerequisite.", after: [upstream.id, remaining.contractId] }));
       } finally {
         writeFileSync(release, "");
         await landing.catch(() => undefined);

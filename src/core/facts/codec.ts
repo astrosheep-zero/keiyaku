@@ -205,6 +205,7 @@ function validateData(kind: JournalEntry["kind"], value: unknown): unknown {
         ...(object.target === undefined
           ? {}
           : { target: object.target === null ? null : targetValue(object.target, `${path}.target`) }),
+        ...(object.note === undefined ? {} : { note: stringValue(object.note, `${path}.note`) }),
       } satisfies AmendData;
     }
     case "deliver": {

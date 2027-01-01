@@ -237,7 +237,7 @@ test("native checks run in document order and independent scratch, then retain e
   const details = async (scripts?: readonly string[]) => {
     if (scripts) {
       const next = fences(scripts);
-      accepted(await contract.amend({ edits: [{ oldText: current, newText: next }] }));
+      accepted(await contract.amend({ reason: "Update the verification declaration.", edits: [{ oldText: current, newText: next }] }));
       current = next;
     }
     const detail = await contract.observe();

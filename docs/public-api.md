@@ -87,11 +87,10 @@ Contract fact. Markdown is decoded only at the library edge; public callers do
 not receive a decoded document, direct journal writer, Git handle, placement
 operation, or private verification runner.
 
-Amendment takes one object whose every business field is optional, and an
-amendment that names none is a request for no change rather than an empty
-replacement: the active Contract answers unchanged and admits no fact. A field
-the caller omitted is not a field the caller replaced, so only an explicit
-empty selection clears a list it names.
+To amend, the caller supplies a nonblank reason and requests at least one
+change. Omission retains admitted terms; only an explicit empty selection
+clears a list. To abandon, the caller may give a nonblank reason. Admitted
+reasons remain in Contract history under the [journal owner](model.md).
 
 A bind target carries exactly three caller intents, and this chapter is their
 sole owner. An explicit target is either a caller-selected existing branch or an active

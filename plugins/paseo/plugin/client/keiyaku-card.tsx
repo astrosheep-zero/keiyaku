@@ -49,7 +49,8 @@ function formatBadgeText(badge: KeiyakuBadge): string {
 function promptLabelForVerb(verb: string): string {
   if (verb === "bind") return "Terms";
   if (verb === "review") return "Review";
-  if (verb === "report" || verb === "deliver" || verb === "abandon") return "Note";
+  if (verb === "amend" || verb === "abandon") return "Reason";
+  if (verb === "report" || verb === "deliver") return "Note";
   return "Prompt";
 }
 
@@ -204,9 +205,11 @@ export function KeiyakuToolCard({
     label: promptLabelForVerb(data.verb), value: data.prompt, markdown: true,
     height: compact ? 260 : 340, copy: canFloatCopyOnSection && !hasEdits && (promptFirst || !hasBody), footer: false,
   } : null;
-  const sections = (promptFirst ? [promptSection, bodySection] : [bodySection, promptSection]).filter((section) => section !== null);
-  const renderSection = ({ label, value, markdown, height, copy, footer }: typeof sections[number], i: number) => {
-    const ruled = i > 0 || hasEdits || data.rows.length > 0;
+  const reasonAboveEdits = data.verb === "amend" && hasEdits ? promptSection : null;
+  const sections = (promptFirst ? [promptSection, bodySection] : [bodySection, reasonAboveEdits ? null : promptSection]).filter((section) => section !== null);
+  const renderSection = (section: typeof sections[number], i: number) => {
+    const { label, value, markdown, height, copy, footer } = section;
+    const ruled = i > 0 || (hasEdits && section !== reasonAboveEdits) || data.rows.length > 0;
     const rule = ruled ? { ...topRule(p, true, 0.5), paddingTop: footer ? 6 : 7 } : undefined;
     if (footer) return (
       <View key={label} style={rule}>
@@ -312,8 +315,9 @@ export function KeiyakuToolCard({
               ))}
             </View>
           ) : null}
+          {reasonAboveEdits ? renderSection(reasonAboveEdits, 0) : null}
           {hasEdits ? (
-            <View style={{ gap: 4, ...(data.rows.length > 0 ? { ...topRule(p, true, 0.5), paddingTop: 7 } : {}) }}>
+            <View style={{ gap: 4, ...(reasonAboveEdits || data.rows.length > 0 ? { ...topRule(p, true, 0.5), paddingTop: 7 } : {}) }}>
               <SectionHeader p={p} trailing={canFloatCopyOnSection ? copyIdButton : null}>
                 <Text style={{ ...p.monoSmall, color: p.faint }}>Edits</Text>
               </SectionHeader>

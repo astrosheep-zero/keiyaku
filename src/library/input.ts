@@ -16,17 +16,23 @@ export const amendEditSchema = z
 
 export const amendEditsSchema = z.array(amendEditSchema).min(1, "edits must contain at least one edit").readonly();
 
-/** Every amendment field is optional; naming none requests an unchanged, fact-free amendment. */
-export const amendInputSchema = z.strictObject({
-  target: z
-    .string()
-    .refine((value) => value.trim() !== "", "target must be nonblank")
-    .nullable()
-    .exactOptional(),
-  edits: amendEditsSchema.exactOptional(),
-  after: z.array(z.string()).readonly().exactOptional(),
-  gates: z.array(z.string()).readonly().exactOptional(),
-});
+export const amendInputSchema = z
+  .strictObject({
+    reason: z.string().regex(/\S/u, "amend reason must be nonblank"),
+    target: z
+      .string()
+      .refine((value) => value.trim() !== "", "target must be nonblank")
+      .nullable()
+      .exactOptional(),
+    edits: amendEditsSchema.exactOptional(),
+    after: z.array(z.string()).readonly().exactOptional(),
+    gates: z.array(z.string()).readonly().exactOptional(),
+  })
+  .refine(
+    ({ edits, target, gates, after }) =>
+      edits !== undefined || target !== undefined || gates !== undefined || after !== undefined,
+    "amend requires at least one of edits, target, gates, or after",
+  );
 
 export function requireMarkdown(value: unknown, label = "markdown"): string {
   if (typeof value !== "string") throw new KeiyakuError("invalid-input", `${label} must be a string`);

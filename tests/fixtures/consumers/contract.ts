@@ -99,6 +99,10 @@ Keis.of(repo).bind({ terms, after: ["kei/unbranded"] });
 repo.bind(input);
 // @ts-expect-error a Delivery review takes an input object
 (null as unknown as Delivery).review("satisfied");
+void selected.amend({ reason: "Clear gates", gates: [] });
+void selected.abandon({ reason: "Superseded" });
+// @ts-expect-error a native amendment requires a reason
+selected.amend({ gates: [] });
 // @ts-expect-error abandonment takes an options object
 selected.abandon("manual");
 void [

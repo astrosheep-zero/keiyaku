@@ -417,7 +417,7 @@ test("stop-only verification preserves the distinction between retry and failure
   }
 });
 
-test("recovery snapshots remain copyable and abandon refusal does not print the note", () => {
+test("recovery snapshots remain copyable and abandon refusal does not echo the supplied reason", () => {
   const snapshot = snapshotId("e".repeat(40));
   const peer = contractId("kei/peer");
   const text = renderVerb(
@@ -433,11 +433,11 @@ test("recovery snapshots remain copyable and abandon refusal does not print the 
   assert.ok(text.includes(`${peer} \u00b7 recovery snapshot  ${snapshot}`));
   const refused = renderVerb(
     "abandon",
-    { selector: id, note: "not admitted" },
+    { selector: id, reason: "not admitted" },
     { kind: "returned", value: { kind: "refused", contractId: id, reason: { kind: "terminal" } } },
     context,
   );
-  assert.doesNotMatch(refused, /not admitted|note/u);
+  assert.doesNotMatch(refused, /not admitted/u);
 });
 
 const overlapContext = { ...context, columns: 100 };
@@ -486,7 +486,7 @@ test("overlap receipt distinguishes known absence from unavailable observation",
   assert.doesNotMatch(await renderOverlaps([]), /\n  overlap  /u);
   const unavailable = renderVerb(
     "amend",
-    { selector: id },
+    { selector: id, reason: "Update the region", edits: [{ oldText: "src/a.ts", newText: "src/*.ts" }] },
     {
       kind: "returned",
       value: acceptedReceipt("amend", {

@@ -159,8 +159,8 @@ function reachedLines(head: HeadInput & { value: ContractEvidence }, showAdmissi
   } else if (showAdmission && value.kind === "accepted") lines.push(`  admitted  ${operation}`);
   if (operation === "deliver" && value.kind === "accepted" && !("admission" in value) && "message" in input)
     lines.push(...receiptPayload("note", input.message));
-  if (operation === "abandon" && value.kind === "accepted" && "note" in input)
-    lines.push(...receiptPayload("note", input.note));
+  if (operation === "abandon" && value.kind === "accepted" && "reason" in input)
+    lines.push(...receiptPayload("reason", input.reason));
   if ("worktreeChanges" in value) lines.push(...dirtyLines(value.worktreeChanges));
   return lines;
 }

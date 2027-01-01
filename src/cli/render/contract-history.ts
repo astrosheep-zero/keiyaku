@@ -145,7 +145,8 @@ function eventLine(event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>): 
     }
     case "amend": {
       const parts = amendSummaryParts(event.changes, event.target);
-      return parts.length === 0 ? "amended" : `amended ${parts.join(" · ")}`;
+      const preview = inlineSummary(event.note);
+      return `amended${parts.length === 0 ? "" : ` ${parts.join(" · ")}`}${preview === undefined ? "" : ` — ${preview}`}`;
     }
     case "deliver": {
       const preview = inlineSummary(event.note);
@@ -197,9 +198,11 @@ function semanticBody(
     case "bind":
       return [`  start commit  ${shortGitId(event.start)}`, ...termFacts(event)];
     case "amend": {
-      if (!showAmendDiff) return termFacts(event);
       const parts = amendSummaryParts(event.changes, event.target);
-      return parts.length === 0 ? [] : [`  changed  ${parts.join(" \u00b7 ")}`];
+      return [
+        ...(showAmendDiff ? (parts.length === 0 ? [] : [`  changed  ${parts.join(" \u00b7 ")}`]) : termFacts(event)),
+        ...receiptPayload("note", event.note),
+      ];
     }
     case "deliver":
       return [

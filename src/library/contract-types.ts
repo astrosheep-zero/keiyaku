@@ -49,6 +49,7 @@ export type ContractJournalRow =
         target?: HistoryTarget | null;
         targetIncarnation?: HistoryIncarnation;
         changes?: AmendHistoryChanges;
+        note?: string;
       }> &
       HistoryTerms)
   | (HistoryCommon &
@@ -143,6 +144,7 @@ export type AmendEdit = Readonly<{
 }>;
 
 export type AmendInput = Readonly<{
+  reason: string;
   /** Explicit existing branch, active Contract, or `null` to clear; omission retains the target. */
   target?: string | null;
   edits?: readonly AmendEdit[];
@@ -163,7 +165,7 @@ export type ContractResolution =
   | Readonly<{ kind: "resolved"; id: ContractId }>
   | Readonly<{ kind: "refused"; refusal: ContractSelectorRefusal }>;
 export type ReviewInput = Readonly<{ verdict: AttestationData["verdict"]; summary: string; signal?: AbortSignal }>;
-export type AbandonInput = Readonly<{ note?: string }>;
+export type AbandonInput = Readonly<{ reason?: string }>;
 export type VerifyInput = Readonly<{ index?: number; includeDirty?: boolean; signal?: AbortSignal }>;
 export type DeliverInput = Readonly<{
   message?: string;

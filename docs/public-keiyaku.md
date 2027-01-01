@@ -28,9 +28,9 @@ merge alternative input structures or reinterpret authored JSON values.
 Typed calls and generic execution cross that
 same boundary, with the same business inputs and optional execution controls.
 Omitted business input has the same meaning on both faces when the operation
-accepts an empty input. An amendment's fields are all optional, so both faces
-carry a request that names none straight to the Contract owner's unchanged
-answer instead of inventing a replacement. Cancellation belongs to execution
+accepts an empty input. Neither face accepts an amendment without both a
+nonblank reason and a requested change. Both accept abandonment without a
+reason, but a supplied reason must be nonblank. Cancellation belongs to execution
 rather than business intent; an already-cancelled invocation stops before
 coordinate discovery or product observation. After entry, cancellation reaches
 native owners that support it without inventing interruption for other

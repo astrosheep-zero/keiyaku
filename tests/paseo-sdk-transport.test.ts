@@ -510,14 +510,15 @@ async function checkClientRegistration(contribute: PluginClientContribution) {
     const edits = [{ oldText: "Old title", newText: "New title\nSecond line" }];
     const amended = transform.transform({ phase: "complete", item: { type: "tool_call", callId: "amend",
       name: "keiyaku_amend", status: "completed", error: null, detail: { type: "unknown",
-        input: { selector: "kei/demo-1234", edits }, output: { content: [{ type: "text", text: "amended document" }] },
+        input: { selector: "kei/demo-1234", reason: "Clarify the title", edits }, output: { content: [{ type: "text", text: "amended document" }] },
       },
     } })?.items[0];
     assert.ok(amended && amended.kind === renderer.kind);
     const collapsed = render(amended, false);
     assert.match(collapsed, /"\+2".*"-1"/u);
+    assert.match(collapsed, /Clarify the title/u);
     assert.doesNotMatch(collapsed, /Old title|New title/u);
-    assert.match(render(amended, true), /"Edits".*"-".*"Old title".*"\+".*"New title".*"Second line".*amended document/u);
+    assert.match(render(amended, true), /"Reason".*Clarify the title.*"Edits".*"-".*"Old title".*"\+".*"New title".*"Second line".*amended document/u);
   } finally { await cleanup(); }
   assert.deepEqual(removed, added.toReversed());
 }

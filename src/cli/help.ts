@@ -64,6 +64,8 @@ const CONTRACT_HELP = {
   amend: {
     purpose: "Change a Contract's document, target, prerequisites, or acceptance gates.",
     details: [
+      "Supply a nonblank --reason <text> for history and request at least one change.",
+      "",
       "Document edits replace exact substrings in the persisted Contract document bytes,",
       "then revalidate the full document (including # Title, Intent, Design, Region, and Verification).",
       "The text to replace must be nonempty, match uniquely, and differ from its replacement.",
@@ -85,8 +87,6 @@ const CONTRACT_HELP = {
       "Omission keeps the current target, even after its Contract is accepted or abandoned.",
       "Self-targets and destination cycles refuse. Use refs/heads/kei/... for a branch named kei/....",
       "Retargeting requires fresh verify; unchanged candidate content keeps its review.",
-      "",
-      "Naming no edit at all reports the active Contract unchanged and writes nothing.",
     ].join("\n"),
   },
   deliver: {

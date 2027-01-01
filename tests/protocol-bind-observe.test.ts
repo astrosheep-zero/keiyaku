@@ -36,14 +36,14 @@ test("bind and Region amendments warn on broad declarations without blocking adm
   const exact = accepted(await contracts.bind({ terms }));
   assert.equal(exact.warnings, undefined);
 
-  const amended = accepted(await exact.kei.amend({ edits: [{ oldText: narrow, newText: broad }] }));
+  const amended = accepted(await exact.kei.amend({ reason: "Broaden the observed region.", edits: [{ oldText: narrow, newText: broad }] }));
   const bound = accepted(await contracts.bind({ terms: terms.replace(narrow, broad) }));
   assert.equal(bound.warnings?.length, 1);
   assert.ok(bound.warnings?.[0]?.includes("**, *, src/**, tests/**, */**"));
   assert.match(bound.warnings?.[0] ?? "", /Broad Region.*overlap.*sibling Contracts/u);
   assert.deepEqual(amended.warnings, bound.warnings);
 
-  const otherEdit = accepted(await exact.kei.amend({ edits: [{ oldText: "# Targeted observation", newText: "# New title" }] }));
+  const otherEdit = accepted(await exact.kei.amend({ reason: "Rename the Contract.", edits: [{ oldText: "# Targeted observation", newText: "# New title" }] }));
   assert.equal(otherEdit.warnings, undefined);
 });
 
@@ -55,7 +55,7 @@ test("bind and amend refuse a missing branch even when Git can resolve nearby na
   const refused = { kind: "target-missing" } as const;
   await assertRefused(() => contracts.bind({ terms: contractBody(), target: "release" }), refused);
   const { kei } = accepted(await contracts.bind({ terms: contractBody(), target: "release/next" }));
-  await assertRefused(() => kei.amend({ target: "release" }), refused);
+  await assertRefused(() => kei.amend({ reason: "Try the release branch.", target: "release" }), refused);
 });
 
 test("ordinary protocol bind preserves both admission and SQLite retirement failures", async () => {

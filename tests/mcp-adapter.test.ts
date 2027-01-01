@@ -104,7 +104,8 @@ test("MCP uses authored flat fields while native admission decides coordinate ap
     const tool = tools.find((tool) => tool.name === name);
     assert.ok(tool);
     const validate = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(tool.inputSchema)));
-    const input = name === "amend" ? {} : { debt: "debt/demo" };
+    const input = name === "amend" ? { reason: "Update terms" } : { debt: "debt/demo" };
+    if (name === "amend") assert.equal(validate({ target: null }).valid, false);
     assert.equal(validate({ ...input, edits: [{ oldText: "before", newText: "" }] }).valid, true);
     assert.equal(validate({ ...input, edits: [{ old: "before", new: "after" }] }).valid, false);
   }
@@ -118,6 +119,11 @@ test("MCP uses authored flat fields while native admission decides coordinate ap
 
   for (const [name, args, expected] of [
     ["bind", { terms: "terms", forkOf: "kei/source" }, /exactly one of terms or forkOf/u],
+    ["amend", { target: null }, /reason:.*expected string/u],
+    ["amend", { reason: " \t", target: null }, /amend reason must be nonblank/u],
+    ["amend", { reason: "Just checking" }, /at least one of edits, target, gates, or after/u],
+    ["abandon", { note: "legacy" }, /Unrecognized key.*note/u],
+    ["abandon", { reason: " \t" }, /reason:.*Must not be blank/u],
     ["wait", { selectors: ["@worker"], repo: " " }, /repo: must be a nonblank path string/u],
     ["wait", { selectors: ["@worker"], repo: 7 }, /repo: .*expected string/u],
     ["reconcile", { selector: "@worker", repo: cwd, retryHooks: true }, /only valid for Contract/u],
@@ -307,7 +313,7 @@ test("MCP separates a terminal-negative check from a retryable publication stop"
   t.after(() => rmSync(lock, { force: true }));
   const retry = await client.callTool({
     name: "amend",
-    arguments: { selector: contractId, edits: [{ oldText: "exit 7", newText: "exit 0" }] },
+    arguments: { selector: contractId, reason: "Repair the failing check", edits: [{ oldText: "exit 7", newText: "exit 0" }] },
   });
   assert.equal(retry.isError, true);
   assert.equal(retry._meta?.["keiyaku/disposition"], "retryable");

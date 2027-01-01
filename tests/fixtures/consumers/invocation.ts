@@ -18,7 +18,8 @@ void [
   api.deliver(), api.verify(), api.abandon(), api.show(), api.show({}), api.show({ selector: "kei/example" }),
   api.status(), api.status({}), api.reconcile(), api.whoami(),
   api.run("show"), api.run("show", {}), api.run("status"), api.run("status", {}),
-  api.run("amend"), api.run("deliver", undefined, run), api.run("verify"), api.run("abandon"),
+  api.run("amend", { reason: "Clear gates", gates: [] }), api.run("deliver", undefined, run), api.run("verify"),
+  api.run("abandon"), api.run("abandon", { reason: "Superseded" }),
   api.run("reconcile"), api.run("debt.doctor"), api.run("kanshi"), api.run("region"),
   api.run("whoami"), api.run("settings"), api.run("nuke"),
   api.settings(), api.nuke(), api.kanshi(), api.region(), api.debtDoctor(),
@@ -27,6 +28,12 @@ void [
   api.kill({ selector: "aku/worker/*" }), api.tell({ selector: "@worker", prompt: "go", wait: "30s" }),
   reconcile, close,
 ];
+// @ts-expect-error generic amendment requires explicit business input
+api.run("amend");
+// @ts-expect-error an amendment requires a reason
+api.amend({ target: null });
+// @ts-expect-error abandonment takes reason, not note
+api.abandon({ note: "legacy" });
 // @ts-expect-error review requires explicit business input
 api.review();
 // @ts-expect-error generic review also requires an input argument

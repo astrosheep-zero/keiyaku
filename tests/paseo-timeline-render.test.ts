@@ -72,20 +72,23 @@ EOF`, "");
 test("amend and Debt edits preserve exact text separately from prompts and receipts", () => {
   const edits = [{ oldText: "  A\n  B\n", newText: "" }];
   const debt = "debt/demo";
+  const reason = "Narrow the terms";
   const heredoc = "- <<'EOF'\n" + JSON.stringify(edits) + "\nEOF";
   for (const projected of [
-    card("keiyaku_amend", { selector: contractId, edits }, "receipt"),
+    card("keiyaku_amend", { selector: contractId, reason, edits }, "receipt"),
     card("mcp__keiyaku__debt_update", { debt, edits }, "receipt"),
-    shell(`kei amend ${contractId} ${heredoc}`, "receipt"),
+    shell(`kei amend ${contractId} --reason '${reason}' ${heredoc}`, "receipt"),
     shell(`kei debt update ${debt} ${heredoc}`, "receipt"),
   ]) {
     assert.ok(projected);
     assert.deepEqual(projected.edits, edits);
     assert.equal(projected.subtitle, "1 edit");
-    assert.equal(projected.prompt, null);
+    assert.equal(projected.prompt, projected.verb === "amend" ? reason : null);
+    if (projected.verb === "amend") assert.equal(projected.summary, reason);
     assert.equal(projected.body, "receipt");
   }
-  assert.deepEqual(shell("kei amend --old A --new B", "")?.edits, [{ oldText: "A", newText: "B" }]);
+  assert.deepEqual(shell("kei amend --reason Correct --old A --new B", "")?.edits, [{ oldText: "A", newText: "B" }]);
+  assert.equal(shell("kei abandon --reason Superseded", "receipt")?.prompt, "Superseded");
 });
 
 test("unresolved or unsupported shell calls keep the native shell block", () => {

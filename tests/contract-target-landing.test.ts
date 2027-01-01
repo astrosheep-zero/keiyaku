@@ -26,7 +26,7 @@ test("sibling landings compose into their parent, preserving evidence, local byt
   const mainBefore = head(raw);
   const first = await bindLanding(contracts, parentId, ["reviewed", "verified"], "test -f first.txt");
   const second = await bindLanding(contracts, parentId);
-  const cycle = await parent.amend({ target: second.contractId });
+  const cycle = await parent.amend({ reason: "Try landing into the second Contract.", target: second.contractId });
   assert.ok(cycle.kind === "refused");
   assert.equal(cycle.reason.kind, "cyclic-target");
   assert.deepEqual(present(await parent.state()), parentBefore);
@@ -151,7 +151,7 @@ test("explicit retarget recovers a child of an accepted or abandoned parent with
     assert.equal(stranded.reason.kind, "target-contract-terminal");
 
     const amended = await cliJson<{ kind: string; target?: string }>([
-      "-C", raw.path, "amend", before.id, "--target", "main",
+      "-C", raw.path, "amend", before.id, "--reason", "Recover from a settled target", "--target", "main",
     ], { environment: {} });
     assert.equal(amended.value.kind, "accepted", amended.stdout);
     assert.equal(amended.value.target, "refs/heads/main");

@@ -32,6 +32,9 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(renderAkumaHelp("surveil"), /usage  keiyaku surveil <aku\/\.\.\.\|@name>/u);
   assert.match(renderAkumaHelp("unsurveil"), /usage  keiyaku unsurveil <aku\/\.\.\.\|@name>/u);
   const amendHelp = renderContractHelp("amend");
+  assert.match(amendHelp, /amend .*--reason <text>/u);
+  assert.match(amendHelp, /at least one change/u);
+  assert.match(renderContractHelp("abandon"), /abandon .*\[--reason <text>\]/u);
   assert.ok(amendHelp.includes("--old <text> --new <text>"));
   assert.ok(amendHelp.includes('{"oldText":"...","newText":"..."}'));
   const verifyHelp = renderContractHelp("verify");

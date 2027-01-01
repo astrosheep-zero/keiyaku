@@ -105,7 +105,9 @@ const CALL_QUALIFIERS: Readonly<Record<string, (args: Record<string, unknown>) =
       targetQualifier(args.target),
       gatesQualifier(args.gates),
       afterQualifier(args.after),
+      quotedQualifier(args.reason),
     ]),
+  abandon: (args) => quotedQualifier(args.reason),
   history: (args) => asString(args.item),
   review: (args) =>
     joinParts([

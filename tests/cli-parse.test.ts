@@ -73,8 +73,8 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
     input: { forkOf: "kei/source", debt: "debt/item", target: null, gates: [] },
   });
   const selector = "kei/example";
+  const reason = "  Clarify terms  ";
   for (const [argv, fields] of [
-    [[], {}],
     [["--after", "kei/pre", "--target", "main"], { after: ["kei/pre"], target: "main" }],
     [["--clear-after", "--gates", "", "--no-target"], { after: [], gates: [], target: null }],
     [
@@ -87,18 +87,23 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
       },
     ],
   ] as const)
-    assert.deepEqual(command(["amend", selector, ...argv]), {
+    assert.deepEqual(command(["amend", selector, "--reason", reason, ...argv]), {
       name: "amend",
-      input: { selector, ...fields },
+      input: { selector, reason, ...fields },
       output: "text",
     });
-  assert.deepEqual(command(["amend", selector, "-"]), {
+  assert.deepEqual(command(["amend", selector, "--reason", reason, "-"]), {
     name: "amend",
-    input: { selector },
+    input: { selector, reason },
     acquire: { edits: true },
     output: "text",
   });
 
+  assert.deepEqual(command(["abandon", selector, "--reason", "  Superseded  "]), {
+    name: "abandon",
+    input: { selector, reason: "  Superseded  " },
+    output: "text",
+  });
   assert.deepEqual(command(["review", "--satisfied", "--summary", "  keep  "]), {
     name: "review",
     input: { verdict: "satisfied", summary: "  keep  " },
@@ -200,7 +205,10 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
 });
 
 test("malformed option matrix refuses before operation", () => {
-  for (const verb of ["bind", "amend"]) refuses([[[verb, "--target", "main", "--no-target", verb === "bind" ? "-" : "kei/example"], /mutually exclusive/u]]);
+  refuses([
+    [["bind", "--target", "main", "--no-target", "-"], /mutually exclusive/u],
+    [["amend", "--reason", "Retarget", "--target", "main", "--no-target"], /mutually exclusive/u],
+  ]);
   for (const value of ["0", "-1", "01", "1e2", "9007199254740992"]) assert.throws(() => command(["verify", "--index", value]), CliUsageError, value);
   for (const options of [["--overwrite"], ["--materialize-conflict"], ["--message", "unused"]])
     refuses([[["deliver", "--dry-run", ...options], /not valid with --dry-run/u]]);
@@ -215,10 +223,15 @@ test("malformed option matrix refuses before operation", () => {
     [["bind", "--gates", "--json", "-"], /--gates requires a value/u],
     [["bind", "--no-target=true", "-"], /does not take a value/u],
     [["bind", "--clear-after", "-"], /not valid for bind/u],
-    [["amend", "--after", "kei/pre", "--clear-after"], /mutually exclusive/u],
-    [["amend", "--old", "a"], /must be paired/u],
-    [["amend", "--old", "", "--new", "b"], /nonempty/u],
-    [["amend", "--old", "a", "--new", "b", "-"], /cannot be combined/u],
+    [["amend", "--after", "kei/pre"], /amend requires --reason <text>/u],
+    [["amend", "--reason", " \t", "--no-target"], /--reason requires a nonblank value/u],
+    [["amend", "--reason", "Just checking"], /amend requires a document edit, target, gates, or prerequisites/u],
+    [["amend", "--reason", "Replace prerequisite", "--after", "kei/pre", "--clear-after"], /mutually exclusive/u],
+    [["amend", "--reason", "Edit", "--old", "a"], /must be paired/u],
+    [["amend", "--reason", "Edit", "--old", "", "--new", "b"], /nonempty/u],
+    [["amend", "--reason", "Edit", "--old", "a", "--new", "b", "-"], /cannot be combined/u],
+    [["abandon", "--reason", " \t"], /--reason requires a nonblank value/u],
+    [["abandon", "--note", "legacy"], /--note is not valid for abandon/u],
     [["review", "--satisfied"], /requires exactly one of --summary/u],
     [["review", "--satisfied", "--summary", "ok", "-"], /requires exactly one of --summary/u],
     [["review", "--satisfied", "--summary", " \t"], /--summary requires a nonblank value/u],

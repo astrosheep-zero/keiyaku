@@ -159,8 +159,7 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   const bound = accepted(await facet.bind({ terms: document("true"), target: null, gates: ["verified", "reviewed"] }));
   const selector = bound.contractId;
   commitCandidate(repository, bound.worktreePath!);
-  accepted(await facet.amend({ selector }));
-  accepted(await facet.amend({ selector, edits: [{ oldText: "Call only the package-root API.", newText: "Invoke through the facet." }] }));
+  accepted(await facet.amend({ selector, reason: "Exercise invocation attribution.", edits: [{ oldText: "Call only the package-root API.", newText: "Invoke through the facet." }] }));
   accepted(await facet.review({ selector, verdict: "unsatisfied", summary: "Additional work remains" }));
   assert.equal(await checkAdmission(facet.verify({ selector })), "admitted");
   assert.equal(await checkAdmission(facet.verify({ selector })), "reused");
