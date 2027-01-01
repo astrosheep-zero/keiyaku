@@ -1,6 +1,6 @@
 import { allocatedHeart, bornBody, bornLineageAkuma, recordTell } from "./support/akuma-fixtures.js";
 import assert from "node:assert/strict";
-import {
+import fs, {
   existsSync,
   mkdirSync,
   readFileSync,
@@ -8,12 +8,13 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { beginTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readHeart, recordTellDeliveries } from "../src/akuma/heart/index.js";
 import { akumaRunRoot, type AllocatedAkuma } from "../src/akuma/identity.js";
 import { readRetentionCandidate, retireInactiveAkuma } from "../src/akuma/retention.js";
-import { moveAlias } from "../src/alias/index.js";
+import { moveAlias, readAliases, tryAcquireAliasCustody } from "../src/alias/index.js";
 import { contractId } from "../src/core/facts/types.js";
 import { publishDispatch } from "../src/dispatch/index.js";
 import { repositoryAt } from "../src/git/repository.js";
@@ -115,7 +116,11 @@ test("a sweep keeps cutoff, protected and unknown custody while retiring eligibl
   try {
     const aliased = await oldAkuma(world, "c0000002");
     const pending = await oldAkuma(world, "c0000003");
-    await moveAlias({ world, alias: parseAkumaAlias("@kept"), akumaId: aliased.id });
+    const keptAlias = parseAkumaAlias("@kept");
+    await moveAlias({ world, alias: keptAlias, akumaId: exact.id });
+    for (const name of ["@old", "@also-old"]) {
+      await moveAlias({ world, alias: parseAkumaAlias(name), akumaId: aliased.id });
+    }
     await recordTell(pending.paths, { id: "pending-tell", body: "still recoverable", recordedAt: OLD });
     ageAkuma(pending, OLD);
 
@@ -134,8 +139,19 @@ test("a sweep keeps cutoff, protected and unknown custody while retiring eligibl
     const noncanonical = join(akumaRunRoot(world), "Bad_Name-12345678");
     mkdirSync(noncanonical);
 
-    assert.deepEqual([...(await sweepInactiveAkumas(world, { now }))].sort(), [older.id, foreign.id].sort());
-    for (const kept of [exact, running, aliased, pending]) assert.equal(existsSync(kept.paths.heart), true);
+    const custody = await tryAcquireAliasCustody(world);
+    assert.ok(custody);
+    try {
+      assert.deepEqual(await sweepInactiveAkumas(world, { now }), []);
+      assert.ok(existsSync(aliased.paths.heart));
+      assert.equal((await readAliases(world)).filter(({ akumaId }) => akumaId === aliased.id).length, 2);
+    } finally {
+      custody.release();
+    }
+    assert.deepEqual([...(await sweepInactiveAkumas(world, { now }))].sort(), [older.id, aliased.id, foreign.id].sort());
+    assert.equal(existsSync(aliased.paths.directory), false);
+    assert.deepEqual(await readAliases(world), [{ alias: keptAlias, akumaId: exact.id }]);
+    for (const kept of [exact, running, pending]) assert.equal(existsSync(kept.paths.heart), true);
     assert.equal(existsSync(unborn.paths.heart), true);
     assert.equal(existsSync(stillborn.paths.leash), true);
     assert.equal(existsSync(join(foreign.paths.directory, "foreign.bin")), true);
@@ -144,6 +160,34 @@ test("a sweep keeps cutoff, protected and unknown custody while retiring eligibl
   } finally {
     holder.release();
   }
+});
+
+test("a failed Alias replacement keeps custody available for the next sweep", async (t) => {
+  const world = await worldAt(t, "keiyaku-retention-alias-retry-");
+  const { id, paths } = await oldAkuma(world, "c0000004");
+  const alias = parseAkumaAlias("@old");
+  await moveAlias({ world, alias, akumaId: id });
+
+  const authority = join(world, ".keiyaku", "akuma", "alias.json");
+  const rename = fs.renameSync;
+  const replacement = t.mock.method(fs, "renameSync", (...args: Parameters<typeof rename>) => {
+    if (args[1] === authority) throw Object.assign(new Error("Alias replacement denied"), { code: "EACCES" });
+    rename(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await sweepInactiveAkumas(world), []);
+    assert.equal(replacement.mock.callCount(), 1);
+    assert.ok(existsSync(paths.heart));
+    assert.ok(existsSync(paths.leash));
+    assert.deepEqual(await readAliases(world), [{ alias, akumaId: id }]);
+  } finally {
+    replacement.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await sweepInactiveAkumas(world), [id]);
+  assert.equal(existsSync(paths.directory), false);
+  assert.deepEqual(await readAliases(world), []);
 });
 
 test("Dispatch retention requires a terminal Contract and the publication seat", async (t) => {
@@ -195,7 +239,7 @@ test("a pending Tell observed by the final read prevents removal", async (contex
         (await recordTell(allocated.paths, { id: "late-tell", body: "late", recordedAt: OLD })).kind,
         "recorded",
       );
-      assert.equal(await retire(), false);
+      assert.equal(await retire(async () => assert.fail("a refused retirement cannot clear aliases")), false);
       return "retained";
     },
   });

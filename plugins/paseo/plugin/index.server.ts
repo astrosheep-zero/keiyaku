@@ -57,10 +57,12 @@ export default function contribute(server: PluginServerContext & { readonly pase
     unsubscribe = () => { removeOpen(); removeCreate(); };
   }
   server.handle(refreshRpc, (input, context: RefreshContext) => {
+    counts.notify(input.world);
     if (!service && !input.titleOnly) start(context.paseo);
     return refreshOrReopen(context.paseo, input, mirror.refresh, { permissions: context.account?.permissions });
   });
   server.handle(attachRpc, (input, context: RefreshContext) => {
+    counts.notify(input.world);
     if (!service) start(context.paseo);
     const permissions = context.account?.permissions;
     return attach(input, context, directory, transport.caller,

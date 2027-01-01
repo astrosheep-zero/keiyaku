@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import fs, { mkdirSync, type FSWatcher } from "node:fs";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { appendActivity, beginTurn, bindTellsToTurn, endTurn, HeldAkumaLeash, readHeart, recordSurveillance, recordTellDeliveries } from "../src/akuma/heart/index.js";
 import { translatePiEvent, type PiEventState } from "../src/akuma/providers/pi/events.js";
@@ -29,7 +30,7 @@ import type {
   KeiyakuSdk,
 } from "../plugins/paseo/plugin/server/sdk.js";
 import { ProviderEventSchema, type ProviderEvent, type ProviderRegistration } from "@getpaseo/plugin/server/provider";
-import type { PluginServerContext, PluginServerContribution } from "@getpaseo/plugin/server";
+import type { PluginServerContext, PluginServerContribution, PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { PluginClientContext, PluginClientContribution, PluginTimelineRendererContribution } from "@getpaseo/plugin/client";
 import type { keiyakuToolTimelineTransformer } from "../plugins/paseo/plugin/client/transform.js";
 import * as pluginRuntime from "@getpaseo/plugin";
@@ -158,7 +159,7 @@ test("Kanshi keeps missing workspaces subscribed and reports discovery failures 
   await waitForCondition("missing workspace observed", () => events.length > 0);
   assert.deepEqual(events.shift(), absentCounts);
   const next = async () => {
-    t.mock.timers.tick(10_000);
+    t.mock.timers.tick(60_000);
     await waitForCondition("next subscription count", () => events.length > 0);
     return events.shift();
   };
@@ -203,6 +204,56 @@ test("Kanshi keeps missing workspaces subscribed and reports discovery failures 
   });
 });
 
+test("count subscriptions refresh on workspace changes and notify, and release their watchers", { timeout: 8_000 }, async t => {
+  const { entry } = await fakeTransport(t);
+  const root = await realpath(dirname(entry));
+  await symlink(entry, join(root, "keiyaku"));
+  usePath(t, root);
+  const cwd = join(root, "workspace");
+  const debts = join(cwd, ".keiyaku", "debts");
+  await mkdir(debts, { recursive: true });
+
+  const watch = fs.watch;
+  const active = new Map<string, FSWatcher>();
+  const instrumented = t.mock.method(fs, "watch", (
+    path: string, options: { persistent: boolean; recursive: boolean }, changed: (event: string, filename: string | null) => void,
+  ) => {
+    assert.equal(options.persistent, false);
+    const watcher = watch(path, options, changed);
+    active.set(path, watcher);
+    watcher.once("close", () => active.delete(path));
+    return watcher;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { instrumented.mock.restore(); syncBuiltinESMExports(); });
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const hub = createCountsHub();
+  t.after(() => hub.close());
+  const events: CountsEvent[] = [];
+  const subscribe = () => hub.subscribe({ cwd }, { signal: t.signal, async push(event) { events.push(event); } });
+  const wait = (description: string, condition: () => boolean) => waitForCondition(description, condition, { budgetMs: 2_000 });
+  const release = await subscribe();
+  await wait("initial counts and watchers", () => events.length === 1 && active.has(debts));
+  t.mock.timers.tick(10_000);
+  // Use the real watcher's event boundary without depending on OS change delivery timing.
+  active.get(debts)!.emit("change", "change", "example.md");
+  await wait("workspace change refresh", () => events.length >= 2);
+  assert.deepEqual(events, [counts(3), counts(3)]);
+
+  hub.notify(cwd);
+  hub.notify(cwd);
+  await wait("RPC invalidation refresh", () => events.length >= 3);
+  assert.deepEqual(events, [counts(3), counts(3), counts(3)]);
+  hub.notify();
+  release();
+  await wait("last listener released all watchers", () => active.size === 0);
+
+  await subscribe();
+  await wait("new subscription has fresh watchers", () => events.length === 4 && active.has(debts));
+  hub.close();
+  await wait("hub closed all watchers", () => active.size === 0);
+});
+
 test("count subscriptions keep lexical parents distinct from physical symlink parents", { timeout: 5_000 }, async t => {
   const root = await realpath(temporaryDirectory(t, "paseo-count-parent-"));
   const a = join(root, "a"), b = join(root, "b");
@@ -232,7 +283,8 @@ test("restored workspaces share one count read and one timer across path aliases
     const gate = deferred();
     const reads: string[] = [];
     const timers = new Set<() => void>();
-    t.mock.method(globalThis, "setInterval", (tick: () => void) => {
+    t.mock.method(globalThis, "setInterval", (tick: () => void, interval: number) => {
+      assert.equal(interval, 60_000);
       // The initial lookup already saw ENOENT. Restore before the first poll.
       if (recovery === "early" && !timers.size) mkdirSync(canonical);
       timers.add(tick);
@@ -545,12 +597,15 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   await t.test("client registers a renderable timeline card and Kanshi surfaces", () => checkClientRegistration(bundle.client));
   let provider!: ProviderRegistration;
   const registered: string[] = [];
+  type CountsContext = Pick<PluginSubscriptionContext<CountsEvent>, "push" | "signal">;
   let readBoard!: (cwd: string) => Promise<KanshiBoardData>;
+  let watchCounts!: (cwd: string, context: CountsContext) => Promise<() => void>;
   const cleanup = await bundle.server({
     registerProvider(value: ProviderRegistration) { provider = value; },
-    handle({ name }: { name: string }, run: (input: { cwd: string }) => Promise<unknown>) {
+    handle({ name }: { name: string }, run: (input: { cwd: string }, context?: CountsContext) => Promise<unknown>) {
       registered.push(name);
       if (name === "keiyaku.kanshi.board") readBoard = async (cwd) => kanshiBoardOutputSchema.parse(await run({ cwd }));
+      if (name === "keiyaku.kanshi.counts.watch") watchCounts = (cwd, context) => run({ cwd }, context) as Promise<() => void>;
     },
     addHook: () => () => {}, before: () => () => {}, on: () => () => {},
   } as unknown as PluginServerContext);
@@ -570,6 +625,19 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   const bin = temporaryDirectory(t, "paseo-sdk-bin-");
   await symlink(join(publicPackage, "build/src/cli/index.js"), join(bin, "keiyaku"));
   usePath(t, bin, true);
+  await t.test("passive board reads do not refresh subscribed counts", async t => {
+    const cwd = temporaryDirectory(t, "paseo-quiescent-workspace-");
+    const events: CountsEvent[] = [];
+    const release = await watchCounts(cwd, { signal: t.signal, async push(event) { events.push(event); } });
+    try {
+      await waitForCondition("initial counts", () => events.length > 0);
+      assert.equal((await readBoard(cwd)).present, false);
+      await delay(500); // Let any board-triggered debounce elapse, well before the fallback.
+      assert.deepEqual(events, [absentCounts]);
+    } finally {
+      release();
+    }
+  });
   assert.ok(provider.status);
   assert.deepEqual(await provider.status({}), { available: true });
   const transport = createSdkTransport({ entry: publicEntry });

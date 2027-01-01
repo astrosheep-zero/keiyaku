@@ -126,7 +126,7 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
   // Pending and open-bound input keep their exact delivery and audience proof.
   // Historical disposition members retain storage integrity only; no decision
   // or resolution state is consulted.
-  database
+  const { changes } = database
     .prepare(
       `WITH open_turns AS (
       SELECT sequence FROM turns WHERE end_sequence IS NULL
@@ -155,6 +155,7 @@ export function pruneActivityFacts(database: DatabaseSync, limit: number, protec
     DELETE FROM timeline WHERE sequence < ? AND sequence NOT IN protected`,
     )
     .run(cutoff.sequence, cutoff.sequence, cutoff.sequence, cutoff.sequence);
+  if (changes > 0) database.exec("PRAGMA incremental_vacuum(64)");
 }
 
 type TellRow = Pick<TellFact, "sequence" | "id" | "body" | "recordedAt" | "state"> & {

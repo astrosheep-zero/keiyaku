@@ -423,7 +423,7 @@ export async function initializeHeart(paths: AkumaPaths): Promise<void> {
   } catch (error) {
     if (!isHeartAbsent(error)) throw error;
     using heart = new DatabaseSync(paths.heart);
-    heart.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    heart.exec("PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL");
     heart.exec(HEART_SCHEMA);
     checkHeartSchema(heart, paths.heart);
   }

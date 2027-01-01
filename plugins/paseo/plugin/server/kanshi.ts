@@ -1,5 +1,6 @@
+import { watch, type FSWatcher } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { PluginSubscriptionContext } from "@getpaseo/plugin/server";
 import type { CountsEvent, KanshiBoardData, KanshiCountsData } from "../shared/kanshi-rpc.js";
 import { projectKanshiBoardData } from "./kanshi-board.js";
@@ -33,7 +34,8 @@ async function scopedKanshi(realCwd: string | null) {
   });
   const located = await World.locate(repo ? { cwd: realCwd, repositoryRoot: repo.root } : realCwd);
   const world = located !== null && await World.established(located) ? located : null;
-  return world === null && repo === undefined ? null : { world, kanshi: Kanshi.of({ world, ...(repo ? { repo } : {}) }) };
+  return world === null && repo === undefined ? null :
+    { world, repoRoot: repo?.root, kanshi: Kanshi.of({ world, ...(repo ? { repo } : {}) }) };
 }
 
 const absentCounts = (): KanshiCountsData => ({ present: false, contracts: 0, runningAkumas: 0, debts: 0 });
@@ -43,8 +45,12 @@ export async function readKanshiCounts(cwd: string): Promise<KanshiCountsData> {
   return realCwd === null ? absentCounts() : readResolvedCounts(realCwd);
 }
 
-async function readResolvedCounts(realCwd: string): Promise<KanshiCountsData> {
+async function readResolvedCounts(
+  realCwd: string,
+  observeScope?: (root: string, repoRoot: string | undefined) => void,
+): Promise<KanshiCountsData> {
   const scope = await scopedKanshi(realCwd);
+  observeScope?.(scope?.world ?? scope?.repoRoot ?? realCwd, scope?.repoRoot);
   if (!scope) return absentCounts();
   const counts = await scope.kanshi.counts();
   const unavailable: NonNullable<KanshiCountsData["unavailable"]> = [];
@@ -78,7 +84,11 @@ export function createCountsHub(read = readResolvedCounts) {
     cwd: string;
     resolved: boolean;
     listeners: Set<Listener>;
-    timer: ReturnType<typeof setInterval> | undefined;
+    timer?: ReturnType<typeof setInterval> | undefined;
+    refresh?: ReturnType<typeof setTimeout> | undefined;
+    root?: string | undefined;
+    watchers: Map<string, FSWatcher>;
+    invalidated: boolean;
     reading: boolean;
     latest: CountsEvent | undefined;
   };
@@ -88,13 +98,71 @@ export function createCountsHub(read = readResolvedCounts) {
   const registry = (producer: Producer) => producer.resolved ? canonical : pending;
   const owns = (producer: Producer) => registry(producer).get(producer.cwd) === producer;
 
+  function invalidate(producer: Producer) {
+    if (!owns(producer) || !producer.listeners.size) return;
+    producer.invalidated = true;
+    if (!producer.reading && producer.refresh === undefined) {
+      producer.refresh = setTimeout(() => {
+        producer.refresh = undefined;
+        void poll(producer);
+      }, 300);
+    }
+  }
+
+  function closeWatchers(producer: Producer) {
+    for (const watcher of producer.watchers.values()) watcher.close();
+    producer.watchers.clear();
+  }
+
+  function watchScope(producer: Producer, root: string, repoRoot: string | undefined) {
+    producer.root = root;
+    const management = join(root, ".keiyaku");
+    const paths = new Map([
+      [management, false],
+      [join(management, "akuma"), true],
+      [join(management, "debts"), false],
+    ]);
+    if (repoRoot !== undefined) paths.set(join(repoRoot, ".git", "refs"), true);
+    for (const [path, watcher] of producer.watchers) {
+      if (!paths.has(path)) {
+        producer.watchers.delete(path);
+        watcher.close();
+      }
+    }
+    for (const [path, recursive] of paths) {
+      if (producer.watchers.has(path)) continue;
+      try {
+        const watcher = watch(path, { persistent: false, recursive }, (event, filename) => {
+          // Read-only Heart observations can create SQLite companions.
+          if (filename?.endsWith("-shm") || (event === "rename" && filename?.endsWith("-wal"))) return;
+          if (producer.watchers.get(path) === watcher) invalidate(producer);
+        });
+        producer.watchers.set(path, watcher);
+        watcher.on("error", () => {
+          if (producer.watchers.get(path) === watcher) producer.watchers.delete(path);
+          watcher.close();
+        });
+      } catch {
+        // The optional directory or watch support may be absent.
+      }
+    }
+  }
+
+  function stop(producer: Producer) {
+    clearInterval(producer.timer);
+    clearTimeout(producer.refresh);
+    producer.timer = producer.refresh = undefined;
+    producer.invalidated = false;
+    closeWatchers(producer);
+  }
+
   // Only move a pending spelling or a producer that rechecked its own path.
   // An unrelated subscriber's lexical spelling cannot move a physical owner.
   function promote(producer: Producer, realCwd: string): Producer {
     registry(producer).delete(producer.cwd);
     const owner = canonical.get(realCwd);
     if (owner) {
-      clearInterval(producer.timer);
+      stop(producer);
       const moved = [...producer.listeners];
       for (const listener of moved) {
         listener.producer = owner;
@@ -106,6 +174,8 @@ export function createCountsHub(read = readResolvedCounts) {
       }
       return owner;
     }
+    closeWatchers(producer);
+    producer.root = undefined;
     producer.cwd = realCwd;
     producer.resolved = true;
     producer.latest = undefined;
@@ -114,9 +184,16 @@ export function createCountsHub(read = readResolvedCounts) {
   }
 
   async function poll(producer: Producer) {
-    if (!producer.listeners.size) return;
-    producer.timer ??= setInterval(() => void poll(producer), 10_000);
-    if (producer.reading) return;
+    if (!owns(producer) || !producer.listeners.size || producer.reading) return;
+    producer.timer ??= setInterval(() => {
+      if (producer.reading) return;
+      // Reattach in case an optional directory was replaced or appeared.
+      closeWatchers(producer);
+      void poll(producer);
+    }, 60_000);
+    clearTimeout(producer.refresh);
+    producer.refresh = undefined;
+    producer.invalidated = false;
     producer.reading = true;
     const { cwd, resolved, listeners } = producer;
     let event: CountsEvent | undefined;
@@ -126,6 +203,8 @@ export function createCountsHub(read = readResolvedCounts) {
       // A subscriber can already have promoted us while realpath was pending.
       if (!resolved && producer.resolved && realCwd !== producer.cwd) return;
       if (realCwd === null) {
+        closeWatchers(producer);
+        producer.root = undefined;
         event = absentCounts();
       } else {
         if (!producer.resolved || realCwd !== producer.cwd) {
@@ -135,7 +214,9 @@ export function createCountsHub(read = readResolvedCounts) {
             return;
           }
         }
-        event = await read(realCwd);
+        event = await read(realCwd, (root, repoRoot) => {
+          if (owns(producer) && listeners === producer.listeners && listeners.size) watchScope(producer, root, repoRoot);
+        });
       }
     } catch (error) {
       event = { error: error instanceof Error ? error.message : String(error) };
@@ -148,6 +229,7 @@ export function createCountsHub(read = readResolvedCounts) {
         else {
           producer.latest = event;
           for (const listener of listeners) listener.send(event);
+          if (producer.invalidated) invalidate(producer);
         }
       }
     }
@@ -165,7 +247,10 @@ export function createCountsHub(read = readResolvedCounts) {
       const resolved = typeof realCwd === "string";
       if (resolved) producer = producer ? promote(producer, realCwd) : canonical.get(realCwd);
       if (!producer) {
-        producer = { cwd: realCwd ?? raw, resolved, listeners: new Set(), timer: undefined, reading: false, latest: undefined };
+        producer = {
+          cwd: realCwd ?? raw, resolved, listeners: new Set(), watchers: new Map(),
+          invalidated: false, reading: false, latest: undefined,
+        };
         registry(producer).set(producer.cwd, producer);
       }
       const listener: Listener = {
@@ -176,8 +261,7 @@ export function createCountsHub(read = readResolvedCounts) {
         signal.removeEventListener("abort", release);
         const active = listener.producer;
         if (!active.listeners.delete(listener) || active.listeners.size) return;
-        clearInterval(active.timer);
-        active.timer = undefined;
+        stop(active);
         if (active.reading) {
           active.listeners = new Set();
           active.latest = undefined;
@@ -190,6 +274,24 @@ export function createCountsHub(read = readResolvedCounts) {
       if (producer.latest !== undefined) listener.send(producer.latest);
       else void poll(producer);
       return release;
+    },
+    notify(cwd?: string) {
+      if (lifetime.signal.aborted || (!canonical.size && !pending.size)) return;
+      if (cwd === undefined) {
+        for (const producer of canonical.values()) invalidate(producer);
+        for (const producer of pending.values()) invalidate(producer);
+        return;
+      }
+      const raw = isAbsolute(cwd) ? cwd : resolve(cwd);
+      void resolveCwd(cwd).catch(() => null).then(realCwd => {
+        if (lifetime.signal.aborted) return;
+        const path = realCwd ?? raw;
+        const unresolved = pending.get(raw);
+        if (unresolved) invalidate(unresolved);
+        for (const producer of canonical.values()) {
+          if (producer.cwd === path || producer.root === path) invalidate(producer);
+        }
+      });
     },
     close() { lifetime.abort(); },
   };

@@ -17,8 +17,13 @@ is never partly read, silently repaired, or replaced by a cached registry.
 
 Moving an alias replaces or creates exactly that selector's target and reports
 the prior target when present. It does not inspect the Akuma's heart, append an
-event log, inherit aliases, maintain a reverse index, probe target existence, or
-provide a separate deletion/sweep authority.
+event log, inherit aliases, maintain a reverse index, or probe target existence.
+Once inactive retention has confirmed eligibility, Alias removes all bindings
+to that Akuma in one durable update under Alias custody, leaving unrelated
+bindings unchanged. Retirement does not remove Akuma custody until that update
+is confirmed, so a failed update leaves custody for a later sweep to retry.
+If removal subsequently fails, the cleared bindings are not restored; cleanup
+with no matching bindings is a no-op.
 
 ## Concurrency And Boundary
 

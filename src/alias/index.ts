@@ -128,7 +128,7 @@ export async function readAliases(world: WorldRoot): Promise<readonly AliasBindi
 }
 
 export type HeldAliasCustody = Readonly<{
-  bindings: readonly AliasBinding[];
+  removeForAkuma(akumaId: AkumaId): Promise<void>;
   release(): void;
 }>;
 
@@ -143,7 +143,16 @@ export async function tryAcquireAliasCustody(world: WorldRoot): Promise<HeldAlia
   const held = await tryAcquireSqliteTransactionLock({ path: location.lock, mode: "immediate" });
   if (held === null) return null;
   try {
-    return { bindings: await read(location.authority), release: () => held.close() };
+    let bindings = await read(location.authority);
+    return {
+      async removeForAkuma(akumaId) {
+        const remaining = bindings.filter((binding) => binding.akumaId !== akumaId);
+        if (remaining.length === bindings.length) return;
+        await replaceFileDurably(location.authority, canonical(remaining));
+        bindings = remaining;
+      },
+      release: () => held.close(),
+    };
   } catch (error) {
     held.close();
     throw error;

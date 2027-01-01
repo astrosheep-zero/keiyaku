@@ -52,11 +52,13 @@ decision layer.
   another outcome.
 - **Shared demand.** Paseo views of the same canonical workspace share live
   observations while subscribed, delivering an active producer's latest
-  observation to concurrent joiners. Polling ends once observers leave (after
-  any brief client handoff across view switches); client views may keep the
-  last observed snapshot as a reconnecting placeholder, but a failed
-  observation never stands for a witnessed zero or preserves a previous success
-  as current.
+  observation to concurrent joiners. Counts refresh on workspace changes and
+  Paseo execution activity, with a slower fallback when change observation is
+  incomplete. Passive board reads do not trigger count refresh. Refresh
+  resources end once observers leave (after any brief client handoff
+  across view switches). A client may keep its last snapshot as a reconnecting
+  placeholder; a failed observation never witnesses zero or makes previous
+  success current.
 
 Paseo provider availability witnesses only whether the installed Keiyaku SDK
 is compatible; it neither reads a World nor starts execution. The mirror

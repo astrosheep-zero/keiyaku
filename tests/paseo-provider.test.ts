@@ -372,7 +372,7 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   assert.deepEqual(c, a);
   releaseC();
   release();
-  t.mock.timers.tick(10_000);
+  t.mock.timers.tick(40_000);
   await waitForCondition("next canonical workspace observation", () => b.length === 2);
   assert.equal(a.length, 1);
   assert.deepEqual(b.at(-1), { error: "counts unavailable" });
@@ -382,13 +382,13 @@ test("capsule subscribers share one fresh read per canonical cwd and retire with
   assert.deepEqual(d, [b.at(-1)]);
   releaseD();
   stop.abort();
-  t.mock.timers.tick(30_000);
+  t.mock.timers.tick(60_000);
   assert.equal(reads.length, 2);
   await hub.subscribe({ cwd }, listener(a));
   await waitForCondition("fresh read after resubscription", () => a.length === 2);
   assert.deepEqual(a.at(-1), { present: true, contracts: 0, runningAkumas: 3, debts: 0 });
   hub.close();
-  t.mock.timers.tick(30_000);
+  t.mock.timers.tick(60_000);
   assert.equal(reads.length, 3);
 });
 

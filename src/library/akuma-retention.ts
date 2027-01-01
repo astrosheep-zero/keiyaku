@@ -1,6 +1,6 @@
 /** @architectureCompositionRoot */
 import { isKeiyakuError } from "../errors.js";
-import { tryAcquireAliasCustody, readAliases } from "../alias/index.js";
+import { tryAcquireAliasCustody } from "../alias/index.js";
 import { knownAkuma, type KnownAkuma } from "../akuma/akuma.js";
 import type { DispatchAssociation } from "../akuma/dispatch-association.js";
 import type { AkumaId } from "../akuma/identity.js";
@@ -67,14 +67,11 @@ async function retireCandidate(
       entry,
       now,
       retireUnderCustody: async (retire) => {
-        const retireOrRetain = async (): Promise<AkumaRetentionReceipt> => ((await retire()) ? "retired" : "retained");
-        // Alias writers use this same authority lock. Holding it across the
-        // Dispatch judgment and removal means an Alias cannot appear between
-        // the final check and the deletion.
         const aliases = await tryAcquireAliasCustody(world);
         if (aliases === null) return "retained";
+        const retireOrRetain = async (): Promise<AkumaRetentionReceipt> =>
+          (await retire(() => aliases.removeForAkuma(entry.id))) ? "retired" : "retained";
         try {
-          if (aliases.bindings.some((binding) => binding.akumaId === entry.id)) return "retained";
           if (repository === undefined) return await retireOrRetain();
           try {
             // Dispatch publication takes this same private-state seat. Holding
@@ -133,7 +130,6 @@ export async function sweepInactiveAkumas(
   ).filter((entry): entry is KnownAkuma => entry !== null);
   if (candidates.length === 0) return [];
 
-  const aliases = new Set((await readAliases(world)).map((binding) => binding.akumaId));
   const repository = await retentionRepository(world);
   const associations = await observeDispatchAssociations(
     repository,
@@ -141,7 +137,6 @@ export async function sweepInactiveAkumas(
   );
   const retired: AkumaId[] = [];
   for (const entry of candidates) {
-    if (aliases.has(entry.id)) continue;
     if (!(await dispatchAssociationIsRetirable(repository, associations.get(entry.id)!))) continue;
     if (await retireCandidate(world, repository, entry, now)) retired.push(entry.id);
   }

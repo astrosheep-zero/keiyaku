@@ -9,7 +9,7 @@ import { driveAkumaBody } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
   activitySlice, appendActivity, beginTurn, bindTellsToTurn, BodyControlledError, breakBody, cancelBodyTurns,
-  drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, HeldAkumaLeash, probeLeash, readForkPoint,
+  drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, HeldAkumaLeash, insertActivityFact, probeLeash, readForkPoint,
   readHeart, readLatestTurnForBody, readSoul, readSurveillants, readTell, readTellAction, readTurn, recordCurrentModel,
   recordSession, recordSurveillance, recordTell, recordTellDeliveries, recordTellReceipt, requestStop,
 } from "../src/akuma/heart/index.js";
@@ -619,6 +619,26 @@ test("pruning retains the evidence for Tells referenced by historical facts", as
   assert.equal(await readTell(paths, "unreferenced"), null);
   assert.equal((await readTell(paths, "referenced"))?.state, "told");
   assert.deepEqual((await readHeart(paths)).pending, []);
+});
+
+test("pruning reclaims a bounded number of pages in a new Heart", async (t) => {
+  const { paths, at, openTurn } = await running(t);
+  const turn = await openTurn();
+  const event = { type: "note" as const, text: "x".repeat(8_000) };
+  await withHeartTransaction(paths, (db) => {
+    assert.equal(db.prepare("PRAGMA auto_vacuum").get()?.auto_vacuum, 2);
+    for (let i = 0; i < 128; i++) insertActivityFact(db, { turnSequence: turn.sequence, event, at });
+  });
+  await endTurn(paths, { turnSequence: turn.sequence, completedAt: at, outcome: { kind: "canceled" } });
+  await openTurn();
+  await withHeartTransaction(paths, (db) => {
+    const pages = () => Number(db.prepare("PRAGMA page_count").get()?.page_count);
+    const before = pages();
+    pruneActivityFacts(db, 1, true);
+    assert.ok(before > pages(), "the Heart actually reclaimed pages");
+    assert.ok(before - pages() <= 64, "one pruning pass has bounded reclamation");
+    assert.ok(Number(db.prepare("PRAGMA freelist_count").get()?.freelist_count) > 0);
+  });
 });
 
 test("protected backlog amortizes sweeps and releasing a Tell triggers reclamation", async (t) => {

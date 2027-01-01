@@ -79,22 +79,23 @@ by Heart, never directory metadata; a missing or unreadable instant never proves
 staleness. Unborn and stillborn allocations are outside this policy.
 
 Only a born, readable, stopped entry can be retired. A held execution seat, an
-admitted pending Tell, a current Alias binding, or a Dispatch association whose
-Contract is not terminal keeps the Akuma. A Contract in `claimed` or `abandoned`
-is terminal; every other phase, a missing Contract, and any failed, corrupt, or
-unavailable Git, Dispatch, or Contract observation keep the candidate.
+admitted pending Tell or a Dispatch association whose Contract is not terminal
+keeps the Akuma. An Alias binding does not extend inactive retention. A
+Contract in `claimed` or `abandoned` is terminal; every other phase, a
+missing Contract, and any failed, corrupt, or unavailable Git, Dispatch, or
+Contract observation keep the candidate.
 Unrecognized bytes and noncanonical run directories are never adopted or
 removed.
 
 Before removal, the final judgment holds the Alias authority lock and, in a Git
 World, the same private-state publication seat Dispatch publication uses. Alias
-and Dispatch observations are read under that custody and removal happens
-before it is released, so a new reference cannot commit between the final
-judgment and deletion. The last step under that custody re-reads Heart: an
-admitted pending Tell, a changed life, or a changed age retains the entry. Tell
-admission does not take that cross-authority custody, so a Tell observed by the
-final read is preserved while an admission immediately after it is a documented
-best-effort boundary rather than an atomic guarantee. A busy authority also
+and Dispatch authorities are observed under that custody, so a new reference
+cannot commit between the final judgment and deletion. A final Heart read
+precedes retirement effects and retains the entry if it finds an admitted
+pending Tell, a changed life, or a changed age. Tell admission does not take
+that cross-authority custody, so a Tell observed by the final read is preserved
+while an admission immediately after it is a documented best-effort boundary
+rather than an atomic guarantee. A busy authority also
 retains the candidate. Dispatch and Contract observation uses the World's Git
 repository; a World without one has no Dispatch authority.
 

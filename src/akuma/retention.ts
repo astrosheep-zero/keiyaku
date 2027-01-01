@@ -16,7 +16,9 @@ export function retentionNow(): number {
 export type AkumaRetentionReceipt = "retired" | "retained" | "busy";
 
 /** A cross-authority custody decision that may hold its locks across the effect. */
-export type AkumaRetirementCustody = (retire: () => Promise<boolean>) => Promise<AkumaRetentionReceipt>;
+export type AkumaRetirementCustody = (
+  retire: (beforeRemoval?: () => Promise<void>) => Promise<boolean>,
+) => Promise<AkumaRetentionReceipt>;
 
 /**
  * The later durable life or activity instant, or null when either present
@@ -78,8 +80,8 @@ function inactiveAgeAnchor(
  * recognized custody. The caller's custody action runs while the leash is
  * held and may hold Alias or Dispatch publication custody across the `retire`
  * action, so a concurrent wake, alias move, or new Dispatch cannot interleave
- * between the final judgment and removal. `retire` itself re-reads Heart as the
- * last step before deleting and refuses when the entry is no longer eligible.
+ * between the final judgment and removal. `retire` re-reads Heart before any
+ * retirement effects, then runs the caller's prerequisite before removing bytes.
  * Tell admission has no shared custody here: a pending Tell observed by that
  * final read is preserved, but an admission immediately after it is a
  * documented best-effort boundary, not an atomic guarantee. A busy leash,
@@ -104,8 +106,9 @@ export async function retireInactiveAkuma(
       return isStale(input.now, inactiveAgeAnchor(snapshot, currentLife));
     };
     if (!(await eligible())) return "retained";
-    return await input.retireUnderCustody(async () => {
+    return await input.retireUnderCustody(async (beforeRemoval) => {
       if (!(await eligible())) return false;
+      if (beforeRemoval) await beforeRemoval();
       await removeAkumaCustody(input.entry);
       return true;
     });
