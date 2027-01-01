@@ -39,12 +39,20 @@ test("SDK and invocation forks attribute the invoking caller separately from lin
   const world = await World.at(temporaryDirectory(t, "keiyaku-fork-caller-"));
   const source = await allocatedHeart(world, "claude", "f0a10001");
   const output = join(world, "birth.json");
+  const aliasOutput = join(world, "alias.json");
+  await moveAlias({ world, alias: parseAkumaAlias("@fork"), akumaId: source.id });
   writeFileSync(join(world, "birth.mjs"), `
     import { writeFileSync } from "node:fs";
     export default {
       manifest: { id: "birth", apiVersion: 1 },
       activate() {
-        return { signals: { "akuma.born": signal => writeFileSync(${JSON.stringify(output)}, JSON.stringify(signal)) } };
+        return { signals: {
+          "akuma.born": signal => writeFileSync(${JSON.stringify(output)}, JSON.stringify(signal)),
+          "akuma.alias-moved": signal => {
+            writeFileSync(${JSON.stringify(aliasOutput)}, JSON.stringify(signal));
+            throw new Error("alias observer failed");
+          },
+        } };
       }
     };
   `);
@@ -56,9 +64,10 @@ test("SDK and invocation forks attribute the invoking caller separately from lin
     createProviderAttempt(undefined, async () => ({ session: { sessionId: "native-fork" } })),
   );
   const { spawn, bodies } = fixtureHost(t, adapter, AT);
-  const api = akumasWithLauncher(world, spawn);
+  const diagnostics: string[] = [];
+  const api = akumasWithLauncher(world, spawn, { reportDiagnostic: message => diagnostics.push(message) });
   const caller = { kind: "akuma", world, akumaId: parseAkumaId("aku/delegator/1234abcd").id } as const;
-  const forked = await api.fork({ akuma: source.id, at: turn, caller, initiator: "Invoker", bare: false });
+  const forked = await api.fork({ akuma: source.id, at: turn, caller, initiator: "Invoker", bare: false, alias: "@fork" });
   assert.ok(forked.kind === "forked");
   await Promise.all(bodies);
   const child = await readSoul(pathsForAkumaId(world, forked.childAkumaId));
@@ -70,6 +79,13 @@ test("SDK and invocation forks attribute the invoking caller separately from lin
   assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), {
     kind: "akuma.born", akumaId: forked.childAkumaId, bodySequence: 1, origin, caller, initiator: "Invoker",
   });
+  assert.deepEqual(JSON.parse(readFileSync(aliasOutput, "utf8")), {
+    kind: "akuma.alias-moved", alias: "@fork", akumaId: forked.childAkumaId, previousAkumaId: source.id,
+  });
+  assert.deepEqual(await api.aliases({ akumaIds: [source.id, forked.childAkumaId] }), [
+    { alias: "@fork", akumaId: forked.childAkumaId },
+  ]);
+  assert.ok(diagnostics.some(message => message.includes("alias observer failed")));
 
   const pidReceiptPath = join(world, "body-pids");
   const restore = installAkumaBodyPidReceipt(pidReceiptPath);

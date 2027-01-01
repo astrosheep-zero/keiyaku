@@ -147,7 +147,7 @@ test("nested Akuma attaches beneath the unique persisted parent across canonical
     [{ attached: true }, true, ["parent-mirror"]], "attachment follows continuation pages to the final-page mirror");
   const canonicalChild = await realpath(childWorld);
   assert.deepEqual(h.create.mock.calls[0]?.arguments[0], {
-    parent: "parent-mirror", cwd: "/cwd/parent-mirror", title: childId,
+    parent: "parent-mirror", cwd: "/cwd/parent-mirror",
     config: { provider: "keiyaku/mirror", options: { world: canonicalChild, akuId: childId } },
     idempotencyKey: `keiyaku:${canonicalChild}:${childId}`,
   });

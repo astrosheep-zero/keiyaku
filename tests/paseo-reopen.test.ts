@@ -15,6 +15,11 @@ import { kanshiBoardRpc, type KanshiBoardData } from "../plugins/paseo/plugin/sh
 import { bornDirectAkuma } from "./support/akuma-fixtures.js";
 import { beginTurn, endTurn } from "../src/akuma/heart/index.js";
 import { World } from "../src/world.js";
+import { moveAlias } from "../src/alias/index.js";
+import { parseAkumaId } from "../src/akuma/identity.js";
+import { parseAkumaAlias } from "../src/identity/selector.js";
+import { createSdkTransport } from "../plugins/paseo/plugin/server/sdk.js";
+import type { AliasesReader } from "../plugins/paseo/plugin/server/transport.js";
 import { createReopener } from "../plugins/paseo/plugin/server/reopen.js";
 import { createDirectoryIndex } from "../plugins/paseo/plugin/server/directory.js";
 import { directorySubscriptions } from "./support/paseo-directory.js";
@@ -32,6 +37,7 @@ type HarnessOptions = {
   afterReload?: (id: string, world: string) => PaseoAgent | null;
   reload?: (id: string) => Promise<void>;
   emitUnarchiveOnReload?: boolean;
+  aliases?: AliasesReader;
 };
 const updatedAt = "2026-10-01T00:00:00.000Z";
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -81,7 +87,7 @@ async function harness(t: TestContext, options: HarnessOptions = {}, worldPath?:
   const paseo = createPaseoApi(client);
   t.after(() => paseo.dispose());
   return { world, paseo, client, listed, fetched, reloaded, refreshLocal: async () => ({ woken: 0 }), stream,
-    ...createReopener(directory) };
+    ...createReopener(directory, undefined, options.aliases) };
 }
 
 test("refresh reopens only the canonical persisted mirror through reload", async t => {
@@ -92,6 +98,48 @@ test("refresh reopens only the canonical persisted mirror through reload", async
     { includeArchived: true, includeBackground: true, statuses: ["idle", "error", "closed"] },
   ]);
   assert.deepEqual([h.fetched, h.reloaded], [["mirror", "mirror"], ["mirror"]]);
+});
+
+test("title-only refresh converges both bindings on a warm index without reopening or unarchiving", async t => {
+  const akuId = parseAkumaId("aku/test/1234abcd").id;
+  const previous = parseAkumaId("aku/test/8765abcd").id;
+  const alias = parseAkumaAlias("@reviewer");
+  const transport = createSdkTransport({ entry: resolve("build/src/index.js") });
+  t.after(() => transport.close());
+  const agents: PaseoAgent[] = [];
+  const h = await harness(t, { agents, aliases: transport.aliases });
+  const world = await World.at(h.world);
+  agents.push({ ...snapshot("current", world, akuId, updatedAt), title: akuId },
+    { ...snapshot("previous", world, previous), title: `${alias} (${previous})` });
+  await moveAlias({ world, alias, akumaId: akuId });
+  const wake = t.mock.fn(h.refreshLocal);
+  const baseRef = h.paseo.agents.ref.bind(h.paseo.agents);
+  const updated: string[] = [];
+  const titleOnly = (id: string, permissions?: readonly string[]) => h.refreshOrReopen(h.paseo,
+    { world, akuId: id, titleOnly: true, unarchive: true }, wake, { permissions });
+  // The pinned client sees an archived mirror but cannot rename it.
+  assert.deepEqual(await titleOnly(akuId), { woken: 0 });
+  const seeded = h.listed.length;
+  t.mock.method(h.paseo.agents, "ref", (target: Parameters<typeof baseRef>[0]) => {
+    const handle = baseRef(target);
+    return Object.assign(handle, { async update({ title }: { title: string }) {
+      const index = agents.findIndex(agent => agent.id === handle.id);
+      const renamed = agents[index] = { ...agents[index]!, title };
+      h.stream.update({ kind: "upsert", agent: renamed });
+      updated.push(handle.id);
+    } });
+  });
+  assert.deepEqual(await titleOnly(previous, ["workspace.read"]), { woken: 0 });
+  assert.deepEqual(updated, []);
+  assert.deepEqual(await Promise.all([titleOnly(previous), titleOnly(akuId)]), [{ woken: 0 }, { woken: 0 }]);
+  assert.deepEqual(await titleOnly(akuId), { woken: 0 });
+  assert.deepEqual(agents.map(agent => [agent.title, agent.archivedAt]), [[`${alias} (${akuId})`, updatedAt], [previous, null]]);
+  assert.deepEqual([updated.toSorted(), h.listed.length, wake.mock.callCount(), h.reloaded], [["current", "previous"], seeded, 0, []]);
+
+  await moveAlias({ world, alias, akumaId: previous });
+  const local = async () => ({ woken: 1 });
+  assert.deepEqual(await h.refreshOrReopen(h.paseo, { world, akuId: previous }, local), { woken: 1 });
+  assert.deepEqual([agents[1]?.title, h.listed.length, h.reloaded], [`${alias} (${previous})`, seeded, []]);
 });
 
 test("directory movement after reload does not repeat the mutation", async t => {

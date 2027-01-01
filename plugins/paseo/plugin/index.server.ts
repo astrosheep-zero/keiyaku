@@ -19,9 +19,9 @@ type RefreshContext = PluginHandlerContext & { readonly account?: { readonly per
 export default function contribute(server: PluginServerContext & { readonly paseo?: PaseoApi }) {
   const service = server.paseo;
   const directory = createDirectoryIndex(service);
-  const { refreshOrReopen, recover, isReopening } = createReopener(directory, service);
-  const counts = createCountsHub();
   const transport = createSdkTransport();
+  const { refreshOrReopen, recover, isReopening } = createReopener(directory, service, transport.aliases);
+  const counts = createCountsHub();
   const handoff = createRegistrationHandoff();
   const mirror = createProvider(transport, handoff, isReopening);
   server.registerProvider(mirror.provider);
@@ -57,12 +57,14 @@ export default function contribute(server: PluginServerContext & { readonly pase
     unsubscribe = () => { removeOpen(); removeCreate(); };
   }
   server.handle(refreshRpc, (input, context: RefreshContext) => {
-    if (!service) start(context.paseo);
+    if (!service && !input.titleOnly) start(context.paseo);
     return refreshOrReopen(context.paseo, input, mirror.refresh, { permissions: context.account?.permissions });
   });
-  server.handle(attachRpc, (input, context) => {
+  server.handle(attachRpc, (input, context: RefreshContext) => {
     if (!service) start(context.paseo);
-    return attach(input, context, directory, transport.caller);
+    const permissions = context.account?.permissions;
+    return attach(input, context, directory, transport.caller,
+      !permissions || permissions.includes("workspace.write") ? transport.aliases : undefined);
   });
   server.handle(kanshiCountsRpc, ({ cwd }) => readKanshiCounts(cwd));
   server.handle(kanshiBoardRpc, ({ cwd }, context) => readKanshiBoard(cwd, directory.peekMirror, async (id, world, akuId) => {
@@ -70,7 +72,7 @@ export default function contribute(server: PluginServerContext & { readonly pase
     return current?.agent.id === id && await matchesCanonicalMirror(current.agent, world, akuId);
   }));
   server.handle(kanshiCountsSubscription, counts.subscribe);
-  const removeModelCorrection = registerModelCorrection(server, transport.status);
+  const removeModelCorrection = registerModelCorrection(server, transport.status, transport.aliases);
   const removeHooks = registerRegistrationHooks(server, handoff);
   return async () => {
     lifetime.abort();

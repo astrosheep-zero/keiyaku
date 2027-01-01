@@ -86,8 +86,7 @@ async function connect(signal) {
         signal.removeEventListener("abort", abort);
     }
 }
-// A title attempt owns its short-lived connection, so canceling it cannot retire
-// the successful runtime RPC connection. Close and all in-flight work are awaited.
+// Manual backfill owns its connection. Close and all in-flight work are awaited.
 export async function backfillMirrorTitles(path, akuId, signal = AbortSignal.timeout(30_000), openClient = connect) {
     const connected = await openClient(signal);
     let closing;
@@ -109,6 +108,11 @@ export function createForwarder(openClient = connect) {
         async activate(context) {
             const world = await realpath(context.world);
             const body = {};
+            const close = async (connection) => {
+                const previous = connection.client;
+                delete connection.client;
+                await previous?.then((connected) => connected.close()).catch(() => { });
+            };
             const hint = async (connection, rpc, input, cancellation) => {
                 const signal = AbortSignal.any([AbortSignal.timeout(1500), ...(cancellation ? [cancellation] : [])]);
                 signal.throwIfAborted();
@@ -128,23 +132,13 @@ export function createForwarder(openClient = connect) {
                     ]);
                 }
                 catch (error) {
-                    if (connection.client === pending)
-                        delete connection.client;
-                    void pending.then((connected) => connected.close()).catch(() => { });
+                    if (!connection.keepOnFailure && connection.client === pending)
+                        void close(connection);
                     // The host owns the single diagnostic and non-authoritative silence.
                     throw error;
                 }
                 finally {
                     signal.removeEventListener("abort", abort);
-                }
-            };
-            const syncTitles = async (akumaId, cancellation) => {
-                const signal = AbortSignal.any([AbortSignal.timeout(1500), ...(cancellation ? [cancellation] : [])]);
-                try {
-                    await backfillMirrorTitles(world, akumaId, signal, openClient);
-                }
-                catch (error) {
-                    console.warn(`Keiyaku mirror title synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
                 }
             };
             const refresh = async (event, cancellation) => {
@@ -162,16 +156,24 @@ export function createForwarder(openClient = connect) {
                     }
                 }
                 finally {
-                    if (!report)
-                        await syncTitles(event.akumaId, cancellation);
-                    if (report || event.kind === "akuma.body-ended") {
-                        const previous = connection.client;
-                        delete connection.client;
-                        await previous?.then((connected) => connected.close()).catch(() => { });
-                    }
+                    if (report || event.kind === "akuma.body-ended")
+                        await close(connection);
                 }
             };
             return { signals: {
+                    async "akuma.alias-moved"({ akumaId, previousAkumaId }, cancellation) {
+                        const ids = new Set([akumaId, previousAkumaId ?? akumaId]);
+                        const connection = { keepOnFailure: true };
+                        try {
+                            const results = await Promise.allSettled([...ids].map((akuId) => hint(connection, refreshRpc, { world, akuId, titleOnly: true }, cancellation)));
+                            for (const result of results)
+                                if (result.status === "rejected")
+                                    throw result.reason;
+                        }
+                        finally {
+                            await close(connection);
+                        }
+                    },
                     "akuma.turn-started": refresh,
                     "akuma.reported": refresh,
                     "akuma.turn-outcome": refresh,

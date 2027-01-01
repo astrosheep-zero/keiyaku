@@ -15,6 +15,7 @@ import { moveAlias } from "../alias/index.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
 import { publishDispatch, readDispatch } from "../dispatch/index.js";
 import { akumaAliasSchema, parseSpawnAlias, type AkumaAlias } from "../identity/selector.js";
+import { emitPluginSignal, stderrPluginDiagnostic } from "../plugin/akuma-signals.js";
 import type { Settings } from "../settings.js";
 import { World, type WorldRoot } from "../world.js";
 import { addressAkuma } from "./address.js";
@@ -191,7 +192,8 @@ type BirthAssociations = {
 async function birthAssociations(
   input: Readonly<{ path: WorldRoot; alias?: AkumaAlias | undefined; signal?: AbortSignal | undefined }>,
   id: AkumaId,
-  dispatched?: Promise<DispatchAnswer>,
+  dispatched: Promise<DispatchAnswer> | undefined,
+  reportDiagnostic = stderrPluginDiagnostic,
 ): Promise<BirthAssociations> {
   const { error, warnings, contract } = (await dispatched) ?? {};
   const evidence: BirthAssociations = { errors: [], warnings: [...(warnings ?? [])] };
@@ -211,6 +213,17 @@ async function birthAssociations(
       if (closeWarning !== undefined) evidence.warnings.push(`Alias lag: ${closeWarning}`);
     } catch (error) {
       evidence.errors.push(integrationFailure("alias", error, error instanceof AggregateError ? error.cause : error));
+    }
+    if (evidence.alias !== undefined) {
+      await emitPluginSignal(
+        { world, reportDiagnostic },
+        {
+          kind: "akuma.alias-moved",
+          alias,
+          akumaId: id,
+          ...(evidence.previousAkumaId === undefined ? {} : { previousAkumaId: evidence.previousAkumaId }),
+        },
+      );
     }
   }
   return evidence;
@@ -345,6 +358,7 @@ export async function spawnAkumas(
           contractId: seat.id,
           callerWait: true,
         }),
+    reportDiagnostic,
   );
   return settleCall(parsed, admitted, associations);
 }
@@ -452,6 +466,7 @@ export async function forkAkumas(
     { ...parsed, path },
     receipt.childAkumaId,
     parsed.repository === undefined ? undefined : forkDispatch(parsed.repository, akuma, receipt.childAkumaId),
+    reportDiagnostic,
   );
   const told =
     parsed.prompt === undefined || associations.errors.length > 0

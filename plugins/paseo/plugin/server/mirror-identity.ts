@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
-import type { PaseoAgent } from "@getpaseo/client";
+import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
+import { raceAbort, type AliasBinding, type AliasesReader } from "./transport.js";
 
 const antigravityPersistence = z.object({
   version: z.literal(1),
@@ -46,5 +47,37 @@ export async function matchesCanonicalMirror(agent: PaseoAgent, world: string, a
     return await realpath(identity.world) === world;
   } catch {
     return false;
+  }
+}
+
+export function formatMirrorTitle(akuId: string, bindings: readonly AliasBinding[]): string {
+  const bound = bindings.filter(binding => binding.akumaId === akuId).map(binding => binding.alias);
+  return bound.length ? `${bound.join(", ")} (${akuId})` : akuId;
+}
+
+export async function resolveMirrorTitle(world: string, akuId: string, readAliases: AliasesReader | undefined,
+  signal: AbortSignal): Promise<string | undefined> {
+  if (!readAliases) return undefined;
+  try {
+    return formatMirrorTitle(akuId, await raceAbort(signal, () => readAliases(world, [akuId], signal)));
+  } catch (error) {
+    console.warn(`Keiyaku mirror aliases unavailable for ${akuId}: ${String(error)}`);
+    return undefined;
+  }
+}
+
+export async function syncMirrorTitle(paseo: PaseoApi, agent: Pick<PaseoAgent, "id" | "title">,
+  world: string, akuId: string, readAliases: AliasesReader | undefined, signal: AbortSignal): Promise<void> {
+  if (!readAliases || signal.aborted) return;
+  try {
+    // Paseo 0.23.2+ exposes update; 0.22.x still supplies the rest of the handle.
+    const handle = paseo.agents.ref(agent.id) as ReturnType<PaseoApi["agents"]["ref"]> &
+      Readonly<{ update?(patch: Readonly<{ title?: string }>): Promise<void> }>;
+    if (!handle.update) return;
+    const title = await resolveMirrorTitle(world, akuId, readAliases, signal);
+    if (title !== undefined && title !== agent.title)
+      await raceAbort(signal, () => handle.update?.({ title }));
+  } catch (error) {
+    console.warn(`Keiyaku mirror title update failed for ${akuId}: ${String(error)}`);
   }
 }

@@ -98,8 +98,9 @@ test("activation directory survives caller disposal and peeks only complete unam
   await caller.paseo.dispose();
   assert.deepEqual([await peek(), await directory.peekMirror("/", "aku/test/1"),
     (await first.mirrors(world, "aku/test/1"))[0]?.status], ["one", undefined, "idle"]);
-  service.update({ kind: "upsert", agent: { ...value, status: "closed", updatedAt: later } });
+  service.update({ kind: "upsert", agent: { ...value, status: "closed", updatedAt: later, title: "renamed" } });
   first.assertCurrent();
+  assert.equal(first.current(value.id)?.title, "renamed");
   const next = await directory.read(caller.paseo, t.signal);
   assert.deepEqual([(await next.mirrors(world, "aku/test/1"))[0]?.status, caller.lists.length, service.lists.length],
     ["closed", 0, 2]);

@@ -9,6 +9,7 @@ const MAX_BUFFERED_AGENTS = 4096;
 type Candidate = Readonly<Pick<PaseoAgent, "id" | "archivedAt" | "status">>;
 type Fact = Candidate & Readonly<{
   updatedAt: string;
+  title: string | null;
   native?: { provider: string; sessionId: string };
   mirror?: { world: string; akuId: string };
 }>;
@@ -35,6 +36,7 @@ function fact(agent: PaseoAgent): Fact {
   const native = persistedNativeIdentity(agent);
   const mirror = persistedMirrorIdentity(agent);
   return { id: agent.id, archivedAt: agent.archivedAt, status: agent.status, updatedAt: agent.updatedAt,
+    title: agent.title ?? null,
     ...(native ? { native } : {}),
     ...(mirror ? { mirror } : {}),
   };
@@ -45,7 +47,7 @@ const keys = (value: Fact) => [
   ...(value.native ? [nativeKey(value.native.provider, value.native.sessionId)] : []),
   ...(value.mirror ? [mirrorKey(value.mirror.akuId)] : []),
 ];
-const identity = ({ updatedAt: _updatedAt, status: _status, ...value }: Fact) => JSON.stringify(value);
+const identity = ({ updatedAt: _updatedAt, status: _status, title: _title, ...value }: Fact) => JSON.stringify(value);
 
 function membersOf(generation: Generation, key: string): Fact[] {
   return [...generation.members.get(key) ?? []].map(id => generation.facts.get(id)!);

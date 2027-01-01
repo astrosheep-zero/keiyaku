@@ -14,6 +14,7 @@ import { kanshiCountsSubscription, type CountsEvent } from "../plugins/paseo/plu
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import contribute from "../plugins/paseo/plugin/index.server.js";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
+import { registerModelCorrection } from "../plugins/paseo/plugin/server/model.js";
 import type { Tell, TellAdmission } from "../plugins/paseo/plugin/server/message.js";
 import { stopAttempt, type Stop } from "../plugins/paseo/plugin/server/stop.js";
 import type { AkumaTransport, StatusReader } from "../plugins/paseo/plugin/server/transport.js";
@@ -425,10 +426,34 @@ test("registered plugin seam creates one canonical mirror and reuses its snapsho
   assert.deepEqual([providerId, [...handlers.keys()], before.mock.calls.map((call) => call.arguments[0])], ["keiyaku", ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"], ["agent.create", "agent.session_open"]]);
   const caller = { kind: "external", integration: "codex", id: "native-codex" } as const;
   assert.deepEqual(await handlers.get("attach")!({ world: alias, akuId, caller }), { attached: true });
-  assert.deepEqual(create.mock.calls[0]?.arguments[0], { parent: "parent", cwd: root, title: akuId, config: { provider: "keiyaku/mirror", options: { world, akuId } }, idempotencyKey: `keiyaku:${world}:${akuId}` });
-  assert.deepEqual(wire, [{ config: { provider: "keiyaku", model: "mirror", cwd: root, title: akuId, providerOptions: { world, akuId } }, callerAgentId: "parent", idempotencyKey: `keiyaku:${world}:${akuId}`, labels: {} }]);
+  assert.deepEqual(create.mock.calls[0]?.arguments[0], { parent: "parent", cwd: root, config: { provider: "keiyaku/mirror", options: { world, akuId } }, idempotencyKey: `keiyaku:${world}:${akuId}` });
+  assert.deepEqual(wire, [{ config: { provider: "keiyaku", model: "mirror", cwd: root, providerOptions: { world, akuId } }, callerAgentId: "parent", idempotencyKey: `keiyaku:${world}:${akuId}`, labels: {} }]);
   assert.deepEqual(await handlers.get("attach")!({ world: alias, akuId, caller }), { attached: true });
   assert.equal(wire.length, 1, "the warm repeat does not resubmit create");
+});
+
+test("the post-admission hook sets the initial mirror title without requiring a model read", async t => {
+  const before = t.mock.fn<PluginServerContext["before"]>(() => () => {});
+  const create = before<"agent.create">;
+  type Hook = Parameters<typeof create>[1];
+  const world = await realpath(temporaryDirectory(t, "paseo-initial-title-"));
+  const akuId = "aku/test/1234abcd";
+  const request = { config: { provider: "keiyaku", cwd: world, model: "mirror", providerOptions: { world, akuId } },
+    workspaceId: null, metadata: {} };
+  const context = { signal: t.signal } as Parameters<Hook>[1];
+  t.mock.method(console, "warn", () => {});
+  let aliasesAvailable = true;
+  registerModelCorrection({ before }, async () => { throw new Error("status unavailable"); }, async (root, ids) => {
+    if (!aliasesAvailable) throw new Error("aliases unavailable");
+    assert.deepEqual([root, ids], [world, [akuId]]);
+    return [{ alias: "@reviewer", akumaId: akuId }];
+  });
+  const hook = before.mock.calls[0]!.arguments[1] as Hook;
+  assert.equal((await hook({ request }, context))?.config.title, `@reviewer (${akuId})`);
+  aliasesAvailable = false;
+  assert.equal((await hook({ request }, context))?.config.title, akuId);
+  const explicit = { ...request, config: { ...request.config, title: "caller title" } };
+  assert.equal((await hook({ request: explicit }, context))?.config.title, "caller title");
 });
 
 const promptInput = (id = "client-1", text = "change direction", delivery: "steer" | "auto" = "steer"): Extract<ProviderInput, Record<"type", "session.prompt">> => ({ type: "session.prompt", sessionId: "session", prompt: { clientMessageId: id, delivery, clearPendingPermissions: true, input: { type: "message", content: [{ type: "text", text }] } } });

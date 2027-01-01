@@ -3,8 +3,8 @@ import type { PaseoAgent } from "@getpaseo/client";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
 import type { attachRpc } from "../shared/attach-rpc.js";
-import { raceAbort, type CallerReader } from "./transport.js";
-import { matchesCanonicalMirror, persistedNativeIdentity } from "./mirror-identity.js";
+import { raceAbort, type AliasesReader, type CallerReader } from "./transport.js";
+import { matchesCanonicalMirror, persistedNativeIdentity, syncMirrorTitle } from "./mirror-identity.js";
 import { StaleDirectory, type DirectoryEvidence, type DirectoryIndex } from "./directory.js";
 
 type Input = z.output<typeof attachRpc.input>;
@@ -16,7 +16,8 @@ function skip(reason: string) {
 }
 
 /** Each attempt owns its ancestry; daemon creation owns concurrency/idempotency. */
-export async function attach(input: Input, { paseo }: PluginHandlerContext, directory: DirectoryIndex, readCaller?: CallerReader) {
+export async function attach(input: Input, { paseo }: PluginHandlerContext, directory: DirectoryIndex,
+  readCaller?: CallerReader, readAliases?: AliasesReader) {
   // The installed RPC context has no cancellation signal. Keep the existing local bound.
   const signal = AbortSignal.timeout(4000);
   let evidence: DirectoryEvidence;
@@ -40,6 +41,8 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
       const agent = await fresh(existing[0]!, "mirror");
       if (!(await matchesCanonicalMirror(agent, world, target.akuId, true))) evidence.changed(`mirror ${agent.id} changed identity`);
       evidence.assertCurrent();
+      await syncMirrorTitle(paseo, agent, world, target.akuId, readAliases,
+        AbortSignal.any([signal, evidence.signal, AbortSignal.timeout(1000)]));
       return agent;
     }
 
@@ -82,8 +85,8 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
   }
   async function create(world: string, akuId: string, parent: PaseoAgent) {
     evidence.assertCurrent();
-    // Aliases never change this creation fingerprint, including after a rename.
-    const handle = await paseo.agents.create({ parent: parent.id, cwd: parent.cwd, title: akuId,
+    // The post-admission hook supplies the title without changing the request fingerprint.
+    const handle = await paseo.agents.create({ parent: parent.id, cwd: parent.cwd,
       config: { provider: "keiyaku/mirror", options: { world, akuId } },
       idempotencyKey: `keiyaku:${world}:${akuId}`,
     });

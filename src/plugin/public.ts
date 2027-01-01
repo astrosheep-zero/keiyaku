@@ -29,6 +29,11 @@ export type PluginSignalMap = Readonly<{
     initiator?: string;
     contractId?: string;
   }>;
+  "akuma.alias-moved": Readonly<{
+    alias: string;
+    akumaId: string;
+    previousAkumaId?: string;
+  }>;
   "akuma.retired": Readonly<{
     akumaId: string;
   }>;

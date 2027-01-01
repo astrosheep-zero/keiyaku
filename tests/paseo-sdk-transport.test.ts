@@ -19,13 +19,14 @@ import type { projectKanshiBoardData as bundledProjector } from "../plugins/pase
 import type { projectKanshiBoardData as sourceProjector } from "../src/cli/render/kanshi-board-data.js";
 import { kanshiBoardOutputSchema, type CountsEvent, type KanshiBoardData } from "../plugins/paseo/plugin/shared/kanshi-rpc.js";
 import { tellSchema, type History } from "../plugins/paseo/plugin/server/keiyaku.js";
-import { Keis, Repo, type AkumaTellResult, type KanshiCountsReport, type KanshiReport } from "../src/index.js";
+import { Keis, Repo, type Akumas, type AkumaTellResult, type KanshiCountsReport, type KanshiReport } from "../src/index.js";
 import { createMirror } from "../plugins/paseo/plugin/server/mirror.js";
 import { createSdkTransport } from "../plugins/paseo/plugin/server/sdk.js";
 import type {
   KanshiCountsReport as PaseoCountsReport,
   KanshiReport as PaseoBoardReport,
   KeiyakuRepo,
+  KeiyakuSdk,
 } from "../plugins/paseo/plugin/server/sdk.js";
 import { ProviderEventSchema, type ProviderEvent, type ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import type { PluginServerContext, PluginServerContribution } from "@getpaseo/plugin/server";
@@ -475,6 +476,7 @@ function assertSdkTypes<
   _Counts extends PaseoCountsReport,
   _Board extends PaseoBoardReport,
   _Repo extends KeiyakuRepo,
+  _Akumas extends { of(world: string): { aliases: NonNullable<ReturnType<KeiyakuSdk["Akumas"]["of"]>["aliases"]> } },
   _Tell extends zod.output<typeof tellSchema>,
   _Projector extends (report: _Board, mirrorIds?: Parameters<typeof bundledProjector>[1]) => ReturnType<typeof bundledProjector>,
 >(): void {}
@@ -524,7 +526,7 @@ async function checkClientRegistration(contribute: PluginClientContribution) {
 }
 
 test("Paseo compiles and registers both entries; the real public SDK feeds the registered mirror", { timeout: 90_000 }, async (t) => {
-  assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, AkumaTellResult, typeof sourceProjector>();
+  assertSdkTypes<KanshiCountsReport, KanshiReport, Repo, typeof Akumas, AkumaTellResult, typeof sourceProjector>();
   const bundle = await compilePaseo();
   await t.test("client registers a renderable timeline card and Kanshi surfaces", () => checkClientRegistration(bundle.client));
   let provider!: ProviderRegistration;

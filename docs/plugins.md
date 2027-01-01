@@ -149,13 +149,14 @@ no persistent index, repair store, or background retry daemon:
   briefly observe mirrors retiring from the previous activation for closure.
   It never creates mirrors or searches other Worlds. Closing the activation
   cancels unfinished recovery.
-- **Aliases stay presentation.** Observers never use aliases for identity,
-  routing, or execution authority; they read from narrow World-bound Alias
-  observations rather than bounded rosters or composite reports. Mirror titles
-  converge to current bindings on ordinary refresh or explicit sync without
-  watchers or retry queues; Square cards retain one event-time name snapshot;
-  unavailable Alias reads preserve existing titles or fall back to complete
-  identity without blocking delivery or refresh.
+- **Aliases stay presentation.** Observers use narrow World-bound Alias reads,
+  never rosters or composite reports, and never route, identify, or execute by
+  alias. Titles use current bindings at attachment, refresh, and explicit sync.
+  Alias moves can rename new and displaced mirrors, even closed or archived,
+  without reopening them. Routine sync uses the shared directory, not host
+  roster scans, new watchers, or retries. Square cards keep one event-time
+  name snapshot. Unavailable reads preserve titles or fall back to complete
+  identity without blocking delivery or runtime refresh.
 
 The Square observer posts finished notification cards directly to the
 host delivery ledger. It owns no Square participant, notification artifact,
@@ -187,7 +188,7 @@ Reports, terminal Turn outcomes and applicable abnormal Body endings all address
 one captured [Heart](akuma-heart.md) audience. Square uses its existing directed
 delivery, including its existing Paseo route; the separate optional Paseo
 observer only mirrors execution and never substitutes a push if Square is absent.
-An unavailable audience contributes no guessed recipient. Birth remains silent.
+An unavailable audience contributes no guessed recipient. Birth sends no directed notice.
 Full readable notice content remains model-facing text, with generic presentation
 facts for receivers. Each recipient owns an independent card under the stable
 Akuma/event identity; repeat posting is idempotent. Reports, Turn outcomes, and
@@ -275,6 +276,9 @@ Signals expose no provider, lifecycle, Settlement, or continuation custody.
   attribution (unknown when absent), recorded Body identity, and known
   initiator/Contract association. Best-effort only; never proves provider
   startup or rolls back birth.
+- **`akuma.alias-moved`:** emitted best-effort after a durable Alias move on
+  birth, carrying the Alias, its new target and any displaced Akuma. Delivery
+  cannot undo the move or change the birth result.
 - **`akuma.reported`:** emitted once after durable Heart admission of an
   explicit progress report, carrying its identity, content, time, Akuma/Body/Turn
   correlation, and captured Heart audience. Report custody stays with Akuma;

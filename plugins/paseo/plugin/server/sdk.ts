@@ -5,11 +5,12 @@ import { z } from "zod";
 import type { KanshiBoardInput } from "./kanshi-board.js";
 import { historySchema, tellSchema, type History } from "./keiyaku.js";
 import { stopAttempt } from "./stop.js";
-import { raceAbort, type AkumaTransport, type CallerReader } from "./transport.js";
+import { raceAbort, type AkumaTransport, type AliasBinding, type AliasesReader, type CallerReader } from "./transport.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const PACKAGE_NAME = "@astrosheep/keiyaku";
 const stopEvidence = z.string();
+const aliasBindings = z.array(z.object({ alias: z.string(), akumaId: z.string() }));
 const callerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("akuma"), world: z.string(), akumaId: z.string() }),
   z.object({ kind: z.literal("external"), integration: z.string(), id: z.string() }),
@@ -48,7 +49,10 @@ export type KeiyakuSdk = {
   Akuma: {
     prototype: { stream: unknown };
   };
-  Akumas: { of(world: string): { akuma(akuId: string): PublicAkuma } };
+  Akumas: { of(world: string): {
+    akuma(akuId: string): PublicAkuma;
+    aliases?(input: Readonly<{ akumaIds: readonly string[] }>): Promise<readonly AliasBinding[]>;
+  } };
   Attribution: { of(world: string): {
     origin(akuId: string): Origin | PromiseLike<Origin>;
   } };
@@ -180,7 +184,7 @@ export const loadInstalledKeiyakuSdk = retainedSdk();
  * Adapt the installed public SDK in this plugin process. Each request owns its
  * cancellation and timeout; a stream owns one signal across its idle frames.
  */
-export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport & Readonly<{ caller: CallerReader }> {
+export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport & Readonly<{ caller: CallerReader; aliases: AliasesReader }> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let closed = false;
   const load = retainedSdk(options.entry);
@@ -253,6 +257,11 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
   const caller: CallerReader = async (world, akuId, signal) => {
     const value = await request(signal, async (sdk) => (await sdk.Attribution.of(world).origin(akuId))?.caller);
     return callerSchema.safeParse(value).data;
+  };
+
+  const aliases: AliasesReader = async (world, akumaIds, signal) => {
+    const rows = await request(signal, (sdk) => sdk.Akumas.of(world).aliases?.({ akumaIds }) ?? []);
+    return aliasBindings.parse(rows);
   };
 
   const stream: AkumaTransport["stream"] = (world, akuId, signal) => ({
@@ -331,5 +340,5 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
     for (const scope of [...active]) scope.abort(new Error(scope.closeMessage));
   }
 
-  return Object.freeze({ stream, tell, stop, status, caller, close });
+  return Object.freeze({ stream, tell, stop, status, caller, aliases, close });
 }

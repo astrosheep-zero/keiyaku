@@ -90,49 +90,36 @@ test("caller cancellation and attachment failure still release connections and k
     fetchAgents: emptyDirectory, async updateAgent() {}, async close() { closes++; },
   })).activate(ctx)).signals;
   await assert.rejects(async () => failed?.["akuma.turn-started"]?.(started), /attachment unavailable/u);
-  assert.deepEqual([calls, closes], [["attach", "refresh"], 2], "failed attachment and title clients close independently");
+  assert.deepEqual([calls, closes], [["attach", "refresh"], 1], "only the failed Body connection closes");
 });
 
-test("execution events share ensure-and-refresh with isolated title convergence and Body end retirement", async t => {
-  const { world, ctx, bind } = await fixture(t, "paseo-titles-");
-  const own = mirror("own", world, akuId, akuId), next = mirror("next", world, other, other);
-  const calls: unknown[][] = [], retired: string[] = [];
-  let renameError = true, opens = 0;
-  const warnings = t.mock.method(console, "warn", () => { });
-  const runtime: Client = {
-    async invokePluginRpc(...args) { calls.push(args); return args[1] === "attach" ? { attached: true } : { woken: 1 }; },
-    async fetchAgents() { throw new Error("runtime connection must not scan titles"); },
-    async updateAgent() { throw new Error("runtime connection must not rename"); },
-    async close() { retired.push("runtime"); },
-  };
-  const title: Client = { ...runtime,
-    async fetchAgents() { return titlePage([own, next]); },
-    async updateAgent(id, update) {
-      if (renameError)
-        throw new Error("rename unavailable");
-      assert.equal(id, own.id);
-      own.title = update.name!;
-    },
-    async close() { retired.push("title"); },
-  };
-  const { signals } = await createForwarder(async () => (++opens === 1 ? runtime : title)).activate(ctx);
-  assert.deepEqual([opens, signals?.["akuma.born"]], [0, undefined]);
+test("Body signals reuse one socket; an alias move refreshes both titles independently without a scan", async t => {
+  const { world, ctx } = await fixture(t);
+  const calls: unknown[][] = [], retired: number[] = [];
+  let opened = 0, scanned = 0;
+  const { signals } = await createForwarder(async () => {
+    const connection = ++opened;
+    return {
+      async invokePluginRpc(...args) {
+        calls.push(args);
+        if (args[1] === "attach") return { attached: true };
+        if ((args[2] as { akuId: string }).akuId === other) throw new Error("new target unavailable");
+        return { woken: 1 };
+      },
+      async fetchAgents() { scanned++; return emptyDirectory(); },
+      async updateAgent() { throw new Error("forwarder must not rename directly"); },
+      async close() { retired.push(connection); },
+    };
+  }).activate(ctx);
   const call = (name: string, extra = {}) => ["keiyaku-paseo", name, { world, akuId, ...extra }];
-  await bind("reviewer");
-  await signals?.["akuma.turn-started"]?.({ kind: "akuma.turn-started", akumaId: akuId, turnSequence: 1 });
-  assert.deepEqual([calls, retired, own.title], [[call("attach"), call("refresh", { unarchive: true })], ["title"], akuId]);
-  assert.match(String(warnings.mock.calls[0]?.arguments[0]), /rename unavailable/u);
-  renameError = false;
-  await bind("audit");
-  await signals?.["akuma.turn-outcome"]?.({ kind: "akuma.turn-outcome", akumaId: akuId, turnSequence: 1, bodySequence: 1,
-    outcome: { kind: "answered", text: "done" } });
-  assert.equal(own.title, `@audit, @reviewer (${akuId})`);
-  await bind("reviewer", other);
-  await bind("audit", other);
-  await signals?.["akuma.body-ended"]?.({ kind: "akuma.body-ended", akumaId: akuId, bodySequence: 1, end: "exited" });
-  assert.deepEqual([calls, own.title, next.title, retired, opens],
-    [[call("attach"), call("refresh", { unarchive: true }), call("attach"), call("refresh"), call("attach"), call("refresh")],
-      akuId, other, ["title", "title", "title", "runtime"], 4]);
+  await signals!["akuma.turn-started"]!({ ...started, akumaId: akuId });
+  await assert.rejects(async () => signals!["akuma.alias-moved"]!({ kind: "akuma.alias-moved", alias: "@reviewer",
+    akumaId: other, previousAkumaId: akuId }), /new target unavailable/u);
+  assert.deepEqual(calls.slice(2), [call("refresh", { akuId: other, titleOnly: true }), call("refresh", { titleOnly: true })]);
+  assert.deepEqual(retired, [2]);
+  await signals!["akuma.body-ended"]!({ kind: "akuma.body-ended", akumaId: akuId, bodySequence: 1, end: "exited" });
+  assert.deepEqual([calls.slice(0, 2), calls.slice(4), retired.at(-1), opened, scanned],
+    [[call("attach"), call("refresh", { unarchive: true })], [call("attach"), call("refresh")], 1, 2, 0]);
 });
 test("title backfill reads the exact-World directory before renaming and cancelled attempts drain their rename", async t => {
   const { world, alias, bind } = await fixture(t, "paseo-titles-");

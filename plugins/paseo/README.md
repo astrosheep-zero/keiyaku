@@ -82,8 +82,10 @@ reads never attach, reopen or repair mirrors.
 - **Forwarding**. Turn start, explicit reports (`akuma.reported`), Turn
   outcome and Body end each attempt attachment and refresh (1.5 seconds
   per RPC, four seconds per host operation, ancestry depth 32). Reports
-  skip title backfill and close their own connection. Body signals share
-  a connection until Body end. Attaching a child never reopens its parent.
+  close their own connection. Body signals share a connection until Body end.
+  Attaching a child never reopens its parent. Alias movement
+  (`akuma.alias-moved`) uses short-lived rename-only RPCs for the new and, if
+  present, displaced Akuma; it does not attach or wake mirrors.
 
 - **Akuma parents** match persisted canonical World and AkuId; missing Akuma
   parents are repaired recursively from frozen birth callers.
@@ -96,9 +98,9 @@ reads never attach, reopen or repair mirrors.
   opens, a one-shot directory subscription awaits host registration and
   reannounces only a still-open Turn. On refresh without a local session,
   `akuma.turn-started` may unarchive and `agent.reload()` a unique archived
-  mirror to resume live observation. All other signals skip known archived
-  mirrors. Paseo's `reload()` unarchives unconditionally. A manual archive
-  racing the start of reload can still be undone by Paseo.
+  mirror to resume live observation. All other signals skip runtime refresh
+  of known archived mirrors. Paseo's `reload()` unarchives unconditionally.
+  A manual archive racing the start of reload can still be undone by Paseo.
   Refresh skips running and initializing sessions. A session that opens
   during reload refuses interrupts until the host confirms success or
   rejection, even after a refresh timeout. Without a definitive host reply,
@@ -110,11 +112,16 @@ reads never attach, reopen or repair mirrors.
 
 ## Mirror Titles & Backfill
 
-Creation uses daemon idempotency on canonical World/AkuId with a bare AkuId
-title; attachment and ordinary refresh attempt bounded title updates using
-`Akumas.of(world).aliases({ akumaIds })` (`@reviewer (aku/elite/1234abcd)` or
-bare full ID when unaliased). An explicit one-shot backfill script updates
-existing mirrors over the daemon's local owner socket (30s bound, rename-only):
+Creation keeps the request independent of the title for daemon idempotency on
+canonical World/AkuId. After admission, the server resolves the initial title
+from `Akumas.of(world).aliases({ akumaIds })` (`@reviewer (aku/elite/1234abcd)`
+or the bare full ID on an empty or unavailable read), unless the caller gave a
+title. Attachment, ordinary refresh, and Alias moves use the shared server
+index to find a unique mirror by identity without scanning the daemon roster
+again. Existing titles are updated on Paseo 0.23.2+; Paseo 0.22.x skips live
+renames. Title-only sync can rename archived mirrors without unarchiving them.
+An explicit one-shot backfill script updates existing mirrors over the daemon's
+local owner socket (30s bound, rename-only):
 
 ```sh
 node plugins/paseo/forwarder/backfill-titles.mjs /Users/astrosheep/Developer/keiyaku-v4 [aku/elite/abcd]

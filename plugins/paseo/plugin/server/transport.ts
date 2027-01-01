@@ -30,6 +30,8 @@ export function raceAbort<T>(
 export type StatusObservation = Readonly<{ provider?: string; model?: string; cwd?: string; activeTurnSequence?: number }>;
 /** Read one Akuma's public status projection for display; failure rejects. */
 export type StatusReader = (world: string, akuId: string, signal: AbortSignal) => Promise<StatusObservation>;
+export type AliasBinding = Readonly<{ alias: string; akumaId: string }>;
+export type AliasesReader = (world: string, akumaIds: readonly string[], signal: AbortSignal) => Promise<readonly AliasBinding[]>;
 export type CallerReader = (world: string, akuId: string, signal: AbortSignal) => Promise<
   | Readonly<{ kind: "akuma"; world: string; akumaId: string }>
   | Readonly<{ kind: "external"; integration: string; id: string }>
