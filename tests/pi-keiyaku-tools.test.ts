@@ -138,7 +138,7 @@ test("shipped Pi registers deferred codemode tools and keeps admitted work detac
     assert.equal(tool.namespace?.name, "keiyaku");
 
     await host.run(`
-      const ns = typeof api === "function" ? await api("keiyaku") : await describeNamespace("keiyaku");
+      const ns = await describeNamespace("keiyaku");
       text(ns.instructions);
       text(await tools.keiyaku_spawn({ akumaName: "acp-worker", prompt: "first", bare: true }));
     `);
