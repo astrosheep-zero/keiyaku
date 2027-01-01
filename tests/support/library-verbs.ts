@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Keis, Repo, type Kei as KeiyakuHandle } from "../../src/index.js";
-import type { KeiyakuRefusal } from "../../src/library/refusal.js";
+import type { KeiyakuRefusal } from "../../src/library/contract-outcomes.js";
 import { decodeContractDocument } from "../../src/document/decode.js";
 import { withGitDecodeChannel } from "../../src/git/read-observation.js";
 import { contractTerms, documentDerivation } from "../../src/library/input.js";

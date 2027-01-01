@@ -1,3 +1,5 @@
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, normalize } from "node:path";
 import { KeiyakuError, errorCategory } from "../errors.js";
 import { readAliases } from "../alias/index.js";
 import { readAkumaCompleteRoster } from "../akuma/akuma.js";
@@ -10,8 +12,14 @@ import {
   type AkumaAlias,
   type AkumaGlob,
 } from "../identity/selector.js";
+import { contractId } from "../core/facts/types.js";
+import { withGitDecodeChannel } from "../git/read-observation.js";
+import type { RepositoryScope } from "../protocol/operations.js";
+import { readContractMembershipAt } from "../protocol/read/status.js";
 import { World, type WorldRoot } from "../world.js";
-import { nonblank } from "./input.js";
+import type { ContractResolution, ContractResolveInput } from "./contract-types.js";
+import { nonblank, requireInput } from "./input.js";
+import { readContractValue } from "./outcome.js";
 import type { Repo } from "./repo.js";
 
 export type AkumaAddressInput = Readonly<{
@@ -135,4 +143,55 @@ export async function addressAkumaSet(path: WorldRoot, selectors: readonly strin
   const resolved = await readAkumaSet(path, selectors);
   for (const id of resolved.explicit) await requireBornAkuma(path, id);
   return resolved;
+}
+
+export async function resolveContract(
+  scope: RepositoryScope,
+  input: ContractResolveInput,
+): Promise<ContractResolution> {
+  const values = requireInput(input, "Keis.resolve input", ["selector", "cwd"]);
+  const selector = values.selector;
+  if (selector !== undefined && typeof selector !== "string")
+    throw new KeiyakuError("invalid-input", "selector must be a string");
+  const suppliedCwd = values.cwd;
+  if (suppliedCwd !== undefined && (typeof suppliedCwd !== "string" || !isAbsolute(suppliedCwd)))
+    throw new KeiyakuError("invalid-input", "cwd must be an absolute directory coordinate");
+  let cwd = scope.invocationWorktree;
+  if (typeof suppliedCwd === "string") {
+    try {
+      cwd = await realpath(suppliedCwd);
+      if (!(await stat(cwd)).isDirectory()) throw new TypeError("cwd must be a directory");
+    } catch (cause) {
+      throw new KeiyakuError("invalid-input", "cwd must be an absolute directory coordinate", { cause });
+    }
+  }
+  if (selector !== undefined) {
+    try {
+      return { kind: "resolved", id: contractId(selector) };
+    } catch (error) {
+      return {
+        kind: "refused",
+        refusal: {
+          kind: "invalid-selector",
+          selector,
+          diagnostic: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+  }
+  return resolveContractWorktree(scope, cwd);
+}
+
+export async function resolveContractWorktree(scope: RepositoryScope, cwd: string): Promise<ContractResolution> {
+  const rows = await readContractValue(() =>
+    withGitDecodeChannel(scope, (channel) => readContractMembershipAt(scope, channel)),
+  );
+  const candidates = rows.filter(
+    ({ phase, workspace }) => phase === "bound" && workspace.kind === "present" && normalize(workspace.path) === cwd,
+  );
+  if (candidates.length === 1) return { kind: "resolved", id: candidates[0]!.id };
+  return {
+    kind: "refused",
+    refusal: candidates.length === 0 ? { kind: "no-contextual-match", cwd } : { kind: "ambiguous-selector", cwd },
+  };
 }

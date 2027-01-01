@@ -1,6 +1,6 @@
 import { isKeiyakuError } from "../../errors.js";
 import type { ContractId, Guidance } from "../../index.js";
-import { deliveryOwner } from "../../library/keiyaku-attribution.js";
+import { deliveryOwner } from "../../library/keiyaku-identity.js";
 import type { KeiyakuFor } from "../../library/keiyaku.js";
 import {
   classifyVerb,

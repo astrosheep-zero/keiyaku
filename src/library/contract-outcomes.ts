@@ -9,7 +9,7 @@ import type {
   WorktreeMissingReason,
 } from "../protocol/result-reasons.js";
 import type { DeliveryPreviewReport } from "../protocol/delivery-preview.js";
-import type { PlacementReceipt } from "../protocol/completion.js";
+import type { PlacementReason, PlacementReceipt } from "../protocol/completion.js";
 import type { DeliveryIdentity } from "../protocol/result-leaves.js";
 import type { VerifyValue } from "../protocol/verify.js";
 import type { ReviewAdmissionValue } from "../protocol/review.js";
@@ -117,6 +117,21 @@ export type AbandonOutcome = AcceptedOutcome | RefusedOutcome<ActiveReason> | Re
 export type DeliveryPreviewOutcome =
   | (DeliveryPreviewReport & Diagnostics)
   | Readonly<{ kind: "refused"; contractId: ContractId; reason: PreviewRefusal }>;
+
+export type KeiyakuRefusal =
+  | Extract<
+      | BindOutcome
+      | AmendOutcome
+      | DeliverOutcome
+      | VerifyOutcome
+      | ReviewOutcome
+      | DeliveryPreviewOutcome
+      | AbandonOutcome,
+      { kind: "refused" }
+    >["reason"]
+  | Readonly<{ kind: "nuke-confirmation-mismatch"; world: string; confirmation: string }>
+  | Readonly<{ kind: "nuke-confirmation-required"; world: string }>
+  | PlacementReason;
 
 export type MutationObservation = Readonly<{ observe?: ExecutionObserver }>;
 export type DeliveryPreviewInput = Readonly<{ includeDirty?: boolean; showDiff?: boolean; signal?: AbortSignal }>;

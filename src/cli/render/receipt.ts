@@ -1,5 +1,5 @@
 import type { Diagnostics, MovementEffect, PartialOutcomeEnvelope, RecoverySnapshot } from "../../library/outcome.js";
-import type { KeiyakuRefusal } from "../../library/refusal.js";
+import type { KeiyakuRefusal } from "../../library/contract-outcomes.js";
 import type { PlacementReceipt } from "../../protocol/completion.js";
 import type { RequirementProblem } from "../../protocol/result-leaves.js";
 import type { VerificationCheck } from "../../protocol/verify.js";

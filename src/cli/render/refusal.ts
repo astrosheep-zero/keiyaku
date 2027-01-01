@@ -1,5 +1,5 @@
 import type { ContractId } from "../../index.js";
-import type { KeiyakuRefusal } from "../../library/refusal.js";
+import type { KeiyakuRefusal } from "../../library/contract-outcomes.js";
 import type { BindDraftReceipt } from "../draft.js";
 import { reasonLines } from "./receipt.js";
 import { contractOperationName } from "./contract-observation.js";

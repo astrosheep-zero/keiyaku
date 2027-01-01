@@ -1,19 +1,41 @@
 import { randomBytes } from "node:crypto";
+import { lifecycleSelection } from "../bounded-list.js";
 import { decodeContractDocument } from "../document/decode.js";
 import type { DecodedContractDocument } from "../document/types.js";
 import { contractIdFromSegment, targetName, type ContractId, type ContractState } from "../core/facts/types.js";
 import type { DebtId } from "../debt/identity.js";
 import { KeiyakuError, isKeiyakuError } from "../errors.js";
 import { gitObjectIdForSnapshot } from "../git/identity.js";
+import { withGitDecodeChannel } from "../git/read-observation.js";
 import { mintIdentitySegment } from "../identity/mint.js";
 import { fitIdentityStemWords, normalizeIdentityStem } from "../identity/normalize.js";
 import { bindOperation, type BindTargetSelection } from "../protocol/bind.js";
-import { stateOperation, type RepositoryScope } from "../protocol/operations.js";
+import { contractCatalogueOperation, stateOperation, type RepositoryScope } from "../protocol/operations.js";
 import { compactRetry } from "../protocol/result-reasons.js";
 import { admitWithDebtHolderFence, claimDebtHolder } from "../settlement/holder.js";
+import { resolveContract } from "./address.js";
 import type { BindOutcome } from "./contract-outcomes.js";
-import { derivedGates, derivedHooks, gateNames, type LocalContractCompositionCapture } from "./contract-settings.js";
-import type { BindInput } from "./contract-types.js";
+import {
+  captureLocalContractComposition,
+  derivedGates,
+  derivedHooks,
+  gateNames,
+  type LocalContractCompositionCapture,
+} from "./contract-settings.js";
+import type {
+  BindInput,
+  ContractList,
+  ContractListInput,
+  ContractResolveInput,
+  ContractResolution,
+  KeisOptions,
+} from "./contract-types.js";
+import {
+  validateContractWait,
+  waitContractLocal,
+  type ContractWaitInput,
+  type ContractWaitResult,
+} from "./contract-wait.js";
 import {
   callerContractId,
   contractTerms,
@@ -24,10 +46,97 @@ import {
   debtOption,
 } from "./input.js";
 import { invokeContract, type ContractInvocation } from "./invocation.js";
-import { createKeiHandle } from "./kei.js";
-import { refused, validated } from "./outcome.js";
-import { reconcileAffectedContracts } from "./reconcile.js";
+import { createKeiHandle, type Kei } from "./kei.js";
+import { readContractValue, refused, validated } from "./outcome.js";
+import {
+  reconcileAffectedContracts,
+  reconcileLocal,
+  type ReconcileCompletion,
+  type RepoReconcileReport,
+} from "./reconcile.js";
 import { observeRegion, warnBroadRegion } from "./region.js";
+import { scopeForRepo, type Repo } from "./repo.js";
+
+export type ReconcileInput = Readonly<{ contract?: string; retryHooks?: boolean }>;
+export interface KeisReconcile {
+  (input: ReconcileInput & Readonly<{ contract: string }>): Promise<ReconcileCompletion>;
+  (input: ReconcileInput & Readonly<{ contract?: undefined }>): Promise<RepoReconcileReport>;
+  (input: ReconcileInput): Promise<ReconcileCompletion | RepoReconcileReport>;
+}
+
+export type Keis = Readonly<{
+  bind(input: BindInput): Promise<BindOutcome>;
+  kei(id: ContractId): Kei;
+  resolve(input: ContractResolveInput): Promise<ContractResolution>;
+  list(input?: ContractListInput): Promise<ContractList>;
+  wait(input: ContractWaitInput): Promise<ContractWaitResult>;
+  reconcile: KeisReconcile;
+}>;
+
+/** Captures one Repo and immutable Contract settings. */
+export const Keis = Object.freeze({
+  of(repo: Repo, input?: KeisOptions): Keis {
+    const composition = captureLocalContractComposition(input);
+    const scope = scopeForRepo(repo);
+    // Explicit repair shares the captured hooks without giving Kei a separate repair entry.
+    function run(input: ReconcileInput & Readonly<{ contract: string }>): Promise<ReconcileCompletion>;
+    function run(input: ReconcileInput & Readonly<{ contract?: undefined }>): Promise<RepoReconcileReport>;
+    function run(input: ReconcileInput): Promise<ReconcileCompletion | RepoReconcileReport>;
+    async function run(input: ReconcileInput): Promise<ReconcileCompletion | RepoReconcileReport> {
+      const values = requireInput(input, "Keis.reconcile input", ["contract", "retryHooks"]);
+      const contract = values.contract;
+      if (contract !== undefined && typeof contract !== "string")
+        throw new KeiyakuError("invalid-input", "contract must be a string");
+      if (values.retryHooks !== undefined && typeof values.retryHooks !== "boolean")
+        throw new KeiyakuError("invalid-input", "retryHooks must be a boolean");
+      const hooks = derivedHooks(composition);
+      return await reconcileLocal(
+        scope,
+        hooks,
+        values.retryHooks ?? false,
+        contract === undefined ? undefined : callerContractId(contract),
+      );
+    }
+
+    return Object.freeze({
+      bind: (operation: BindInput) => bindKei(scope, operation, composition),
+      kei: (id: ContractId) => {
+        if (typeof id !== "string") throw new KeiyakuError("invalid-input", "contract ID must be a string");
+        return createKeiHandle(callerContractId(id), scope, composition);
+      },
+      resolve: (operation: ContractResolveInput) => resolveContract(scope, operation),
+      list: async (operation: ContractListInput = {}) => {
+        const values = requireInput(operation, "Keis.list input", ["selection", "limit"]);
+        const selection = lifecycleSelection(values.selection);
+        const limit = values.limit;
+        if (limit !== undefined && typeof limit !== "number")
+          throw new KeiyakuError("invalid-input", "Contract list limit must be a number");
+        return listKeis(scope, { selection, ...(limit === undefined ? {} : { limit }) });
+      },
+      wait: async (operation: ContractWaitInput) => await waitContractLocal(validateContractWait(scope, operation)),
+      reconcile: run,
+    });
+  },
+});
+
+export async function listKeis(
+  scope: RepositoryScope,
+  input: ContractListInput,
+  ids?: ReadonlySet<ContractId>,
+): Promise<ContractList> {
+  const { selection = "active", limit } = input;
+  return readContractValue(() =>
+    withGitDecodeChannel(scope, (channel) =>
+      contractCatalogueOperation({
+        scope,
+        channel,
+        selection,
+        ...(ids === undefined ? {} : { ids }),
+        ...(limit === undefined ? {} : { limit }),
+      }),
+    ),
+  );
+}
 
 type BindSource = Readonly<{ document: DecodedContractDocument }> | Readonly<{ forkOf: ContractId }>;
 type PreparedBind = BindSource &
@@ -43,7 +152,7 @@ export function prepareContractTerms(markdown: string): DecodedContractDocument 
   return decodeContractDocument(markdown, { requireTimeout: true });
 }
 
-export async function bindKei(
+async function bindKei(
   scope: RepositoryScope,
   input: BindInput,
   composition: LocalContractCompositionCapture,

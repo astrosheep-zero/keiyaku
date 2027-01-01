@@ -10,7 +10,7 @@ import { contractAkumaLinkSchema } from "../kanshi/report.js";
 import { contractAfterEdgeSchema } from "../protocol/read/status.js";
 import { gateReportSchema, unmetRequirementsSchema, verdictSchema } from "../protocol/result-leaves.js";
 import { normalVerificationCheckSchema } from "../protocol/verify.js";
-import { isRepoCoordinate } from "./repo-policy.js";
+import { isRepoCoordinate } from "./keiyaku-coordinates.js";
 import {
   verbDispositionIsError,
   verbs,

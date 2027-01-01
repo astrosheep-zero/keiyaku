@@ -1,12 +1,11 @@
 import { matchesKey, ScrollView, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import type { KanshiReport } from "../kanshi/report.js";
-import { deliveryOwner } from "../library/keiyaku-attribution.js";
 import { isKeiyakuError } from "../errors.js";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Kanshi } from "../kanshi/index.js";
 import { Repo } from "../library/repo.js";
 import { World } from "../world.js";
-import { akumaCallerFromEnvironment } from "../library/keiyaku-identity.js";
+import { akumaCallerFromEnvironment, deliveryOwner } from "../library/keiyaku-identity.js";
 import { Keiyaku, type KeiyakuFor } from "../library/keiyaku.js";
 import { renderKanshiBoard } from "./presentation.js";
 

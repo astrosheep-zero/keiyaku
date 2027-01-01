@@ -1,5 +1,4 @@
 import type { VerbInput, VerbName } from "../library/keiyaku-verbs.js";
-import { isRepoCoordinate, repoUse } from "../library/repo-policy.js";
 import { DEBT_COMMAND_SPECS, isDebtAction, parseDebtCommand, type DebtAction } from "./commands/debt-grammar.js";
 import {
   AKUMA_COMMAND_SPECS,
@@ -105,10 +104,6 @@ export function usageGuideForCommand(command: ParsedCommand) {
   return commandGuide(path, name === "install" ? INSTALL_USAGE : leaf(commandCoordinate(name, subcommand))!.usage);
 }
 
-export function commandRepoUse(command: ParsedCommand) {
-  return "name" in command ? repoUse(command.name, command.input) : "none";
-}
-
 type InvocationPaths = { cwd?: string; repo?: string };
 
 const HELP_FLAGS: readonly string[] = ["--help", "-h"];
@@ -120,11 +115,7 @@ function pathRefusal(
   value: string | undefined,
 ): string | undefined {
   if (paths[name] !== undefined) return `${name === "cwd" ? "-C/--cwd" : "--repo"} may appear only once`;
-  if (
-    value === undefined ||
-    value.startsWith("-") ||
-    (name === "repo" ? !isRepoCoordinate(value) : isBlankInput(value))
-  )
+  if (value === undefined || value.startsWith("-") || isBlankInput(value) || (name === "repo" && value.includes("\0")))
     return `${flag} requires a path`;
   paths[name] = value;
   return undefined;

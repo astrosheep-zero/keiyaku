@@ -1,12 +1,12 @@
 import {
   invocationCoordinates,
+  isRepoCoordinate,
   repoUse,
   usageError,
   type InvocationCoordinates,
   type RepoUse,
 } from "./keiyaku-coordinates.js";
 import { isKeiyakuError, formatZodError } from "../errors.js";
-import { isRepoCoordinate } from "./repo-policy.js";
 import { isAbsolute, resolve } from "node:path";
 import { requireOwner, type Owner } from "@astrosheep/square";
 import { parseDuration } from "../duration.js";
@@ -23,15 +23,15 @@ import { canonicalBirthCwd } from "../akuma/call-input.js";
 import { observeKanshi, readKanshiRegion } from "../kanshi/read.js";
 import type { KanshiRegionSelection } from "../kanshi/report.js";
 import { Akumas, akumaBirths, aliasesAt, listAkumas, reconcileAkumas, type AkumaTellResult } from "./akumas.js";
-import { resolveAkumaAlias } from "./address.js";
+import { resolveAkumaAlias, resolveContractWorktree } from "./address.js";
 import { waitInvocation } from "./keiyaku-wait.js";
-import { deliveryOwner } from "./keiyaku-attribution.js";
 import { historyAkuma, killAkuma, statusAkuma, surveilAkuma, tellAkuma } from "./selection.js";
 import { captureAkumaHost } from "../body-host.js";
 import { canonicalDebtId } from "../debt/identity.js";
 import {
   akumaCallerFromEnvironment,
   bestEffortProvenance,
+  deliveryOwner,
   executionAttributionFromEnvironment,
   validateInvocationExecution,
   whoami,
@@ -42,13 +42,10 @@ import { contractIdSchema } from "../git/identity.js";
 import { Settings } from "../settings.js";
 import { World, type WorldRoot } from "../world.js";
 import { errorCategory, withOutcomeReceipt, type ContractVerb } from "./outcome.js";
-import { listKeis } from "./contract-composition.js";
-import { resolveContractWorktree } from "./contract-address.js";
 import { reconcileLocal } from "./reconcile.js";
 import { optionalNonblank, optionalSignal } from "./input.js";
 import type { RepositoryScope } from "../protocol/operations.js";
-export type { InvocationExecution } from "./keiyaku-identity.js";
-import { bindPrepared, prepareContractTerms } from "./contract-creation.js";
+import { bindPrepared, listKeis, prepareContractTerms } from "./contract-creation.js";
 import { derivedHooks } from "./contract-settings.js";
 import {
   abandonContract,

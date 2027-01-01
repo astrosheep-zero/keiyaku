@@ -9,7 +9,8 @@ export type { Guidance } from "./library/kei.js";
 export type { Delivery } from "./library/contract-outcomes.js";
 export type { LifecycleSelection } from "./bounded-list.js";
 export { Keiyaku } from "./library/keiyaku.js";
-export type { KeiyakuFor, InvocationExecution } from "./library/keiyaku.js";
+export type { KeiyakuFor } from "./library/keiyaku.js";
+export type { InvocationExecution } from "./library/keiyaku-identity.js";
 export { Attribution } from "./attribution/index.js";
 export type {
   AttributionActionKind,
@@ -27,8 +28,8 @@ export type {
   VerbProgress,
   VerbRunFor,
 } from "./library/keiyaku-verbs.js";
-export { Keis } from "./library/contract-composition.js";
-export type { KeisReconcile, ReconcileInput } from "./library/contract-composition.js";
+export { Keis } from "./library/contract-creation.js";
+export type { KeisReconcile, ReconcileInput } from "./library/contract-creation.js";
 export { KeiyakuError, isKeiyakuError } from "./errors.js";
 export type { KeiyakuErrorCode, KeiyakuErrorCategory, KeiyakuErrorOptions } from "./errors.js";
 export type { FailureReceipt, RecoverySnapshot, MovementEffect } from "./library/outcome.js";
