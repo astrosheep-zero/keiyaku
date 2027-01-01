@@ -7,8 +7,11 @@ import {
   type ToolResult,
 } from "../../provider.js";
 import {
+  fetchToolCall,
+  fileChangeToolCall,
   nonblank,
   object,
+  observedChange,
   observedTextBlocks,
   readToolCall,
   searchToolCall,
@@ -66,14 +69,50 @@ export function acpToolOutput(update: AcpToolUpdate): string | undefined {
   return observedTextBlocks(blocks, "") ?? stringValue(update.rawOutput);
 }
 
-function standardCall(update: AcpToolUpdate): ToolCall | undefined {
-  if (update.kind === "read") return locationCall(update.locations);
+function fileChange(update: AcpToolUpdate, op: "update" | "delete"): ToolCall | undefined {
   const input = object(update.rawInput);
-  if (update.kind === "search") {
-    return searchToolCall(input?.query, input?.scope, { path: input?.path, glob: input?.glob });
+  const path =
+    nonblank(update.locations?.[0]?.path) ??
+    nonblank(input?.filePath) ??
+    nonblank(input?.path) ??
+    nonblank(input?.file);
+  const oldText = stringValue(input?.oldString) ?? stringValue(input?.oldText);
+  const newText = stringValue(input?.newString) ?? stringValue(input?.newText);
+  const diffs = update.content?.filter((entry) => entry.type === "diff") ?? [];
+  const changes = diffs.flatMap((diff) => {
+    const single = diffs.length === 1;
+    const file = nonblank(diff.path) ?? (single ? path : undefined);
+    return file === undefined
+      ? []
+      : [
+          observedChange(op, file, undefined, undefined, {
+            oldText: stringValue(diff.oldText) ?? (single ? oldText : undefined),
+            newText: stringValue(diff.newText) ?? (single ? newText : undefined),
+          }),
+        ];
+  });
+  return changes.length === 0 ? fileChangeToolCall(op, path, { oldText, newText }) : { kind: "fileChange", changes };
+}
+
+function standardCall(update: AcpToolUpdate, kind: AcpToolUpdate["kind"]): ToolCall | undefined {
+  const input = object(update.rawInput);
+  switch (kind) {
+    case "read":
+      return locationCall(update.locations);
+    case "edit":
+      return fileChange(update, "update");
+    case "delete":
+      return fileChange(update, "delete");
+    case "fetch":
+      return fetchToolCall(input?.url, input?.prompt);
+    case "search":
+      return searchToolCall(input?.query, input?.scope, { path: input?.path, glob: input?.glob });
+    case "execute": {
+      const command = nonblank(input?.command);
+      return command === undefined ? undefined : { kind: "run", command };
+    }
   }
-  const command = update.kind === "execute" ? nonblank(input?.command) : undefined;
-  return command === undefined ? undefined : { kind: "run", command };
+  return undefined;
 }
 
 export type AcpToolRefinement = (
@@ -82,9 +121,18 @@ export type AcpToolRefinement = (
   finished: boolean,
 ) => { name: string; call: ToolCall | undefined; mcp?: McpToolIdentity; result?: ToolResult } | undefined;
 
-function standardObservation(update: AcpToolUpdate, previous?: string): NonNullable<ReturnType<AcpToolRefinement>> {
-  const name = nonblank(update.name) ?? nonblank(update.title) ?? previous ?? "ACP tool";
-  return { name, call: standardCall(update) ?? otherToolCall(name, update.rawInput) };
+function standardObservation(
+  update: AcpToolUpdate,
+  previous: ReturnType<ToolObservations["get"]>,
+): NonNullable<ReturnType<AcpToolRefinement>> {
+  const name = nonblank(update.name) ?? nonblank(update.title) ?? previous?.name ?? "ACP tool";
+  const call = previous?.call;
+  const op = call?.kind === "fileChange" ? call.changes[0]?.op : undefined;
+  // ACP updates may supply diff content without repeating the invocation kind.
+  const kind =
+    update.kind ??
+    (op === "delete" ? "delete" : op === "update" ? "edit" : call?.kind === "fetch" ? "fetch" : undefined);
+  return { name, call: standardCall(update, kind) ?? otherToolCall(update.rawInput) };
 }
 
 function emitAcpTool(update: AcpToolUpdate, state: AcpEventState, emit: Emit, refine?: AcpToolRefinement): void {
@@ -93,8 +141,7 @@ function emitAcpTool(update: AcpToolUpdate, state: AcpEventState, emit: Emit, re
   const finished = update.status === "completed" || update.status === "failed";
   if (previous?.phase === "completed" || (!finished && !previous && update.sessionUpdate === "tool_call_update"))
     return;
-  const { name, call, mcp, result } =
-    refine?.(update, previous, finished) ?? standardObservation(update, previous?.name);
+  const { name, call, mcp, result } = refine?.(update, previous, finished) ?? standardObservation(update, previous);
   const observed = call === undefined ? undefined : { name, call, ...(mcp === undefined ? {} : { mcp }) };
   if (finished || previous?.phase !== "started") flushAcpEvents(state, emit);
   if (finished) {

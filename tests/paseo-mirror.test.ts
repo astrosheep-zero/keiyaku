@@ -29,6 +29,11 @@ function collect(cwd?: string) {
 }
 const items = (events: ProviderEvent[]) => events.flatMap((event) => event.type === "timeline.item" ? [event.item] : []);
 const callsOf = (events: ProviderEvent[]) => items(events).filter((item) => item.type === "tool_call");
+function retainedTool(sequence: number, event: unknown) {
+  const row = projectFact(decodeActivityRow({ sequence, turn_sequence: 1, at, event_json: JSON.stringify(event) }));
+  assert.ok(row.kind === "tool");
+  return row;
+}
 const turnStates = (events: ProviderEvent[]) => events.flatMap((event) => event.type === "session.turn" ? [event.state] : []);
 const notice = (id: string, message: string, level: "info" | "warning" = "info") => ({ type: "notification", id: `keiyaku:${id}`, level, message });
 
@@ -131,17 +136,27 @@ test("actual producer ids keep identical overlapping tool calls distinct across 
 
 test("generic invocation previews, truncation, exact results and thought output survive the decoder", () => {
   const { events, mirror } = collect();
-  const invocation = { kind: "other", input: { json: '{"url":"https://example.com"}', truncated: true } } as const;
+  const input = { url: "https://example.com" };
+  const result = { ...ok, output: "bounded response" };
+  const legacy = { type: "tool", id: "lookup", name: "lookup", phase: "completed", result,
+    call: { kind: "other", display: "lookup", input: { json: JSON.stringify(input), truncated: true } } };
+  const row = retainedTool(3, legacy);
+  const invocation = { kind: "other", input };
+  assert.deepEqual(row.call, invocation);
+  assert.equal(row.truncated, true);
+  const prefix = '{"url":"https://exam';
+  assert.deepEqual(retainedTool(3, { ...legacy, call: { ...legacy.call, input: { json: prefix, truncated: true } } }).call,
+    { kind: "other", input: prefix });
   mirror.publish(window([turn(1),
     { kind: "thought", sequence: 2, turnSequence: 1, at, text: "checking source", truncated: true },
-    tool(3, "fetch", invocation, { result: { ...ok, message: "bounded response" }, truncated: true }),
-    { kind: "note", sequence: 4, turnSequence: 1, at, text: "compacted context" }]));
+    row, { kind: "note", sequence: 4, turnSequence: 1, at, text: "compacted context" }]));
   const [thought, call, note] = items(events);
   assert.deepEqual(thought, { type: "reasoning", id: "keiyaku:thought/2", text: "checking source" });
   assert.ok(call?.type === "tool_call");
-  assert.deepEqual(call.detail, { type: "unknown", input: invocation, output: { status: "ok", message: "bounded response" } });
+  assert.deepEqual(call.detail, { type: "unknown", input, output: "bounded response" });
   assert.equal(call.metadata?.truncated, true);
   assert.deepEqual(call.metadata?.call, invocation);
+  assert.deepEqual(call.metadata?.result, result);
   assert.deepEqual(note, notice("note/4", "compacted context"));
 });
 
@@ -149,17 +164,13 @@ test("Heart and the mirror preserve witnessed MCP identity alongside an unchange
   const { events, mirror } = collect();
   const name = "docs/lookup";
   const mcp = { server: "docs", tool: "lookup" };
-  const call = { kind: "other", display: name } as const;
-  const legacy = { type: "tool", phase: "completed", id: "older", name, call, result: ok } satisfies AgentEvent;
-  const retained = (sequence: number, event_json: string) => {
-    const row = projectFact(decodeActivityRow({ sequence, turn_sequence: 1, at, event_json }));
-    assert.ok(row.kind === "tool");
-    return row;
-  };
+  const call = { kind: "other" } as const;
+  const event = { type: "tool", phase: "completed", id: "older", name, call, result: ok } satisfies AgentEvent;
+  const legacy = { ...event, call: { ...call, display: name } };
   const started = encodeAgentEvent({ type: "tool", phase: "started", id: "mcp", name, call, mcp });
-  const completed = encodeAgentEvent({ ...legacy, id: "mcp", mcp });
-  const rows = [retained(2, JSON.stringify(legacy)), retained(3, JSON.stringify(started)),
-    retained(4, JSON.stringify(completed))];
+  const completed = encodeAgentEvent({ ...event, id: "mcp", mcp });
+  const rows = [retainedTool(2, legacy), retainedTool(3, started), retainedTool(4, completed)];
+  assert.deepEqual(rows[0]?.call, call);
   assert.deepEqual(rows.map((row) => row.mcp), [undefined, mcp, mcp]);
   mirror.publish(window([turn(1), ...rows]));
   const calls = callsOf(events);
@@ -184,7 +195,8 @@ test("tool details keep observed output, empty values, and single patches", () =
     tool(4, "read", { kind: "read", path: "src/a.ts" }, { result: { ...ok, message: "stale diagnostic", output: "" } }),
     edit(8, "src/b.ts", ""),
     tool(11, "bash", run, { toolId: "clipped", result: { ...ok, output: marked }, truncated: true }),
-    edit(12, "src/a.ts", patch + clipped, true)]));
+    edit(12, "src/a.ts", patch + clipped, true),
+    tool(13, "WebFetch", { kind: "fetch", url: "https://example.com", prompt: "Extract links" }, { result: { ...ok, output: "" } })]));
   const calls = callsOf(events);
   assert.deepEqual(calls.map((call) => call.detail), [
     { type: "shell", command: "npm test", output: "3 passing\n", exitCode: 0 },
@@ -193,8 +205,9 @@ test("tool details keep observed output, empty values, and single patches", () =
     { type: "edit", filePath: "src/b.ts", unifiedDiff: "" },
     { type: "shell", command: "npm test", output: marked },
     { type: "edit", filePath: "src/a.ts", unifiedDiff: patch + clipped },
+    { type: "fetch", url: "https://example.com", prompt: "Extract links", result: "" },
   ]);
-  assert.deepEqual(calls.slice(-2).map((call) => call.metadata?.truncated), [true, true]);
+  assert.deepEqual(calls.slice(-3, -1).map((call) => call.metadata?.truncated), [true, true]);
 });
 
 test("a whole image read adds an encoded preview immediately after its tool, without republishing", () => {
@@ -244,7 +257,7 @@ test("image paths keep their Windows drive or UNC share, including relative Wind
     cases.map(([, uri]) => `${uri})\n\n`));
 });
 
-test("native file details require observed content, or a patch for every completed edit in a group", () => {
+test("single-file changes keep their native cards while multi-file diffs require all patches", () => {
   const { events, mirror } = collect();
   const add = { op: "add", path: "a.txt" } as const;
   const edit = { op: "update", path: "b.txt" } as const;
@@ -261,7 +274,9 @@ test("native file details require observed content, or a patch for every complet
     tool(5, "apply_patch", change({ ...add, patch: "@@ -0,0 +1 @@\n+new\r\n" }, { ...edit, patch: patch + "\n" },
       { op: "delete", path: "c.txt", patch: gitPatch + "\n" }), { result: ok }),
     tool(6, "edit", patchless, { result: error }),
-    tool(7, "apply_patch", partial, { toolId: "partial", result: ok }),
+    tool(7, "apply_patch", partial, { toolId: "partial", result: { ...ok, output: "partial" } }),
+    tool(8, "edit", change({ ...edit, oldText: "old", newText: "" }), { result: ok }),
+    tool(9, "write", change(add), { result: ok }),
   ]));
   assert.deepEqual(callsOf(events).map(({ status, detail }) => [status, detail]), [
     ["running", { type: "edit", filePath: "b.txt" }],
@@ -271,8 +286,10 @@ test("native file details require observed content, or a patch for every complet
       "diff --git a/a.txt b/a.txt\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+new",
       `diff --git a/b.txt b/b.txt\n${patch}`, gitPatch,
     ].join("\n\n") }],
-    ["failed", { type: "unknown", input: patchless, output: error }],
-    ["completed", { type: "unknown", input: partial, output: ok }],
+    ["failed", { type: "edit", filePath: "b.txt" }],
+    ["completed", { type: "unknown", input: partial, output: "partial" }],
+    ["completed", { type: "edit", filePath: "b.txt", oldString: "old", newString: "" }],
+    ["completed", { type: "write", filePath: "a.txt" }],
   ]);
 });
 

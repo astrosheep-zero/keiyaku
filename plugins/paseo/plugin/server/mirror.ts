@@ -1,6 +1,5 @@
 import { posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
-import { z } from "zod";
 import type { ProviderEvent, ProviderTimelineItem } from "@getpaseo/plugin/server/provider";
 import type { History, Row } from "./keiyaku.js";
 import type { AdmittedMessage } from "./message.js";
@@ -12,15 +11,19 @@ type ToolDetail = Extract<ProviderTimelineItem, { type: "tool_call" }>["detail"]
 type FileChanges = Extract<ToolRow["call"], { kind: "fileChange" }>["changes"];
 type SaidRow = Extract<Row, { kind: "said" }>;
 
-function fileChangeDetail(changes: FileChanges, phase: ToolRow["phase"]): ToolDetail | undefined {
+function fileChangeDetail(changes: FileChanges): ToolDetail | undefined {
   const [first] = changes;
   if (!first) return undefined;
   const filePath = first.path;
   if (changes.length === 1) {
     if (first.patch !== undefined) return { type: "edit", filePath, unifiedDiff: first.patch };
-    if (first.content !== undefined) return { type: "write", filePath, content: first.content };
-    if (phase === "started") return { type: first.op === "add" ? "write" : "edit", filePath };
-    return undefined;
+    const { oldText, newText, content } = first;
+    if (oldText !== undefined || newText !== undefined) return { type: "edit", filePath,
+      ...(oldText === undefined ? {} : { oldString: oldText }),
+      ...(newText === undefined ? {} : { newString: newText }),
+    };
+    if (content !== undefined) return { type: "write", filePath, content };
+    return { type: first.op === "add" ? "write" : "edit", filePath };
   }
   const sections: string[] = [];
   for (const { path, op, patch } of changes) {
@@ -74,29 +77,32 @@ function imagePreview(row: ToolRow, cwd?: string): string | undefined {
   return `\n\n![${alt}](${destination})\n\n`;
 }
 
-type Json = z.output<ReturnType<typeof z.json>>;
-function toolDetail(row: ToolRow, callJson: Json, resultJson: Json | undefined): ToolDetail {
+function toolDetail(row: ToolRow): ToolDetail {
   const result = row.result;
   // The result's own output is the observed text; its diagnostic message is
   // only the stand-in an older producer wrote instead, so an honestly empty
   // output is never replaced by its diagnostic.
   const output = result?.output ?? result?.message;
-  return (row.call.kind === "run"
-    ? { type: "shell", command: row.call.command,
+  const { call } = row;
+  switch (call.kind) {
+    case "run": return { type: "shell", command: call.command,
       ...(output === undefined ? {} : { output }),
-      ...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }) }
-    : row.call.kind === "read"
-      ? { type: "read", filePath: row.call.path,
-        ...(row.call.offset === undefined ? {} : { offset: row.call.offset }),
-        ...(row.call.limit === undefined ? {} : { limit: row.call.limit }),
-        ...(output === undefined ? {} : { content: output }) }
-      : row.call.kind === "search"
-        ? { type: "search", query: row.call.query,
-          ...(row.call.scope === undefined ? {} : { toolName: searchToolNames[row.call.scope] }),
-          ...(output === undefined ? {} : { content: output }),
-          ...(row.truncated === undefined ? {} : { truncated: row.truncated }) }
-        : row.call.kind === "fileChange" ? fileChangeDetail(row.call.changes, row.phase) : undefined)
-    ?? { type: "unknown", input: callJson, output: resultJson ?? null };
+      ...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }) };
+    case "read": return { type: "read", filePath: call.path,
+      ...(call.offset === undefined ? {} : { offset: call.offset }),
+      ...(call.limit === undefined ? {} : { limit: call.limit }),
+      ...(output === undefined ? {} : { content: output }) };
+    case "search": return { type: "search", query: call.query,
+      ...(call.scope === undefined ? {} : { toolName: searchToolNames[call.scope] }),
+      ...(output === undefined ? {} : { content: output }),
+      ...(row.truncated === undefined ? {} : { truncated: row.truncated }) };
+    case "fetch": return { type: "fetch", url: call.url,
+      ...(call.prompt === undefined ? {} : { prompt: call.prompt }),
+      ...(output === undefined ? {} : { result: output }) };
+    case "other": return { type: "unknown", input: call.input ?? null, output: output ?? null };
+    case "fileChange": return fileChangeDetail(call.changes)
+      ?? { type: "unknown", input: call, output: output ?? null };
+  }
 }
 
 function orderedFrame(history: History, high = 0) {
@@ -327,12 +333,11 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
           advance(input, row.sequence, settled?.has(row.sequence));
         } else if (row.kind === "tool") {
           const toolIdentity = `${row.turnSequence}/${row.toolId}`;
-          const call = z.json().parse(row.call);
-          const result = row.result && z.json().parse(row.result);
-          const failed = row.result?.status === "error";
+          const { call, result } = row;
+          const failed = result?.status === "error";
           item({ type: "tool_call", id: `keiyaku:tool/${toolIdentity}`, callId: `tool/${toolIdentity}`, name: row.name,
             ...(row.mcp === undefined ? {} : { mcp: row.mcp }),
-            detail: toolDetail(row, call, result), metadata: { turnSequence: row.turnSequence, sequence: row.sequence,
+            detail: toolDetail(row), metadata: { turnSequence: row.turnSequence, sequence: row.sequence,
               ...(row.truncated === undefined ? {} : { truncated: row.truncated }), call, phase: row.phase,
               ...(result === undefined ? {} : { result }) },
             ...(failed ? { status: "failed", error: result ?? null }

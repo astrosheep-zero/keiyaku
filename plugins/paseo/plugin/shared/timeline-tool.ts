@@ -67,6 +67,7 @@ export interface TimelineToolCallLike {
   readonly status: "running" | "completed" | "failed" | "canceled";
   readonly error: unknown;
   readonly metadata?: unknown;
+  readonly mcp?: { readonly server: string; readonly tool: string };
   readonly detail: {
     readonly type: string;
     readonly input?: unknown;
@@ -163,23 +164,6 @@ function extractDetails(rec: Fields | undefined) {
     disposition: asString(rec?.disposition), target: asString(rec?.target), summary: asString(rec?.summary),
     badges, preview: asStrings(rec?.preview),
   };
-}
-
-// A mirror holds the provider's bounded invocation, not the original argument object.
-function invocation(raw: unknown) {
-  const record = asRecord(raw);
-  if (record?.kind !== "other") return { args: record };
-  const input = asRecord(record.input);
-  if (input?.truncated === true) return { notice: "input truncated" };
-  if (typeof input?.json === "string") {
-    try {
-      const args = asRecord(JSON.parse(input.json));
-      if (args) return { args };
-    } catch {
-      // Neither malformed nor partial input can establish intent.
-    }
-  }
-  return { notice: "input unavailable" };
 }
 
 const dispatchKinds = { spawn: "spawned", tell: "told", fork: "forked" } as const;
@@ -490,18 +474,20 @@ function normalizeCapture(item: TimelineToolCallLike) {
   const { detail: call } = item;
   const shell = call.type === "shell" ? shellInvocation(call.command) : undefined;
   if (shell === null) return null;
-  // Antigravity reports the MCP dispatcher as the tool, with the target inside its arguments.
-  const { args: params, notice } = invocation(call.type === "unknown" ? call.input : undefined);
-  const dispatched = !shell && item.name === "call_mcp_tool";
-  if (dispatched && params?.ServerName !== "keiyaku_tools" && params?.ServerName !== "keiyaku") return null;
-  const verb = shell?.verb ?? (dispatched ? keiyakuVerb(asString(params?.ToolName) ?? null) : normalizeKeiyakuToolName(item.name));
+  const params = call.type === "unknown" ? asRecord(call.input) : undefined;
+  // Direct Antigravity items may still carry the dispatcher envelope, whereas
+  // mirrored items name the observed MCP server and tool independently of input.
+  const dispatched = !shell && item.mcp === undefined && item.name === "call_mcp_tool";
+  const mcp = item.mcp ?? (dispatched ? { server: params?.ServerName, tool: asString(params?.ToolName) } : undefined);
+  if (!shell && mcp && mcp.server !== "keiyaku" && mcp.server !== "keiyaku_tools") return null;
+  const verb = shell?.verb ?? (mcp ? keiyakuVerb(mcp.tool ?? null) : normalizeKeiyakuToolName(item.name));
   if (verb === null) return null;
 
   const input = shell?.input ?? (dispatched ? asRecord(params?.Arguments) : params);
   const output = shell || call.type === "unknown" ? call.output : undefined;
   const envelope = extractToolEnvelope(output, item.error);
   const direct = asRecord(output);
-  return { verb, input, notice, shell, envelope,
+  return { verb, input, shell, envelope,
     rawText: envelope.text ?? asString(direct?.message),
     result: shell && !shell.json ? undefined : envelope.structured ?? (typeof direct?.kind === "string" ? direct : undefined) };
 }
@@ -513,7 +499,7 @@ export function buildKeiyakuToolCard(
 ): KeiyakuToolCardData | null {
   const capture = normalizeCapture(item);
   if (!capture) return null;
-  const { verb, input, notice, shell, envelope, rawText, result } = capture;
+  const { verb, input, shell, envelope, rawText, result } = capture;
   const details = extractDetails(envelope.details);
   const structured = extractStructuredFields(verb, result, input);
   const inputFields = extractInputFields(verb, input);
@@ -534,7 +520,6 @@ export function buildKeiyakuToolCard(
   const badges = [
     badge(status === "running" || status === "canceled" ? status : undefined, "warning"),
     badge(status === "failed" ? errorDisposition ?? "failed" : undefined, "danger"),
-    badge(notice, "warning"),
     asRecord(item.metadata)?.truncated === true ? badge("partial capture", "warning") : undefined,
     ...(projectedBadges?.length ? projectedBadges : details.badges),
     warning ? badge("warning", "warning") : undefined,

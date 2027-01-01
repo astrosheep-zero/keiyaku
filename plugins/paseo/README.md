@@ -157,10 +157,12 @@ reading a World. Successful loads are reused; failed checks retry on demand.
   successful whole-image read adds an inline preview, resolving relative paths
   against the Akuma's execution directory when known (SVG only for `imageView`).
   Observed file patches become single- or multi-file edit diffs; observed text
-  writes become write previews. In-flight single-file changes show a header;
-  unsupported or incomplete change details keep their original evidence.
-  Search scope selects grep, glob, or web search. Unwitnessed results end only
-  the associated tool item as canceled.
+  writes become write previews. Single-file edits forward witnessed before
+  and after text; patchless single-file changes remain edit or write cards,
+  including on completion. Generic tool items expose structured input and
+  observed output directly, with the full call and result in metadata. Web
+  fetches appear as fetch cards. Search scope selects grep, glob, or web
+  search. Unwitnessed results end only the associated tool item as canceled.
 - **Steer & prompt**: message text, text attachments, review comments,
   forge/GitHub references, and uploaded-file metadata are passed in order as
   one nonblank plain-text Tell. Attachment-only messages are allowed; uploaded

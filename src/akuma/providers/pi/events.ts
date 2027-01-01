@@ -31,6 +31,14 @@ export function piSessionModel(selected: unknown): string | undefined {
   return piModel(value?.provider, value?.id);
 }
 
+function singleEdit(value: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
+  const { edits, oldText, newText } = value;
+  if (edits === undefined) return value;
+  // Pi accepts a legacy pair alongside edits as another replacement.
+  if (typeof oldText === "string" && typeof newText === "string") return undefined;
+  return Array.isArray(edits) && edits.length === 1 ? record(edits[0]) : undefined;
+}
+
 function structuralCall(name: string, args: unknown): ToolCall | undefined {
   const value = record(args) ?? {};
   switch (name) {
@@ -44,11 +52,16 @@ function structuralCall(name: string, args: unknown): ToolCall | undefined {
         path: value.path,
         glob: name === "grep" ? value.glob : undefined,
       });
-    case "edit":
-      return fileChangeToolCall("update", stringValue(value.path));
+    case "edit": {
+      const edit = singleEdit(value);
+      return fileChangeToolCall("update", stringValue(value.path), {
+        oldText: stringValue(edit?.oldText),
+        newText: stringValue(edit?.newText),
+      });
+    }
     case "write":
       // Native write does not prove creation versus overwrite.
-      return fileChangeToolCall("update", stringValue(value.path), stringValue(value.content));
+      return fileChangeToolCall("update", stringValue(value.path), { content: stringValue(value.content) });
     default:
       return undefined;
   }
@@ -101,14 +114,14 @@ export function translatePiEvent(
       return;
     case "tool_execution_start": {
       const { toolName: name, args } = event;
-      const call = structuralCall(name, args) ?? otherToolCall(name, args);
+      const call = structuralCall(name, args) ?? otherToolCall(args);
       state.tools.start(event.toolCallId, { name, call });
       return;
     }
     case "tool_execution_end": {
       const started = state.tools.get(event.toolCallId);
       const name = started?.name ?? event.toolName;
-      const call = started?.call ?? otherToolCall(name);
+      const call = started?.call ?? otherToolCall();
       const result = record(event.result);
       const patch =
         call.kind === "fileChange" && !event.isError ? stringValue(record(result?.details)?.patch) : undefined;

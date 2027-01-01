@@ -39,10 +39,15 @@ function nativeCall(name: string, input: Readonly<Record<string, unknown>> | und
       return fileChangeToolCall(
         input.Append === true ? "update" : input.Overwrite === true ? "unspecified" : "add",
         nonblank(input.Path),
-        input.Append === true ? undefined : stringValue(input.Content),
+        { content: input.Append === true ? undefined : stringValue(input.Content) },
       );
-    case "edit_file":
-      return fileChangeToolCall("update", nonblank(input.Path));
+    case "edit_file": {
+      const edit = Array.isArray(input.Edits) && input.Edits.length === 1 ? object(input.Edits[0]) : undefined;
+      return fileChangeToolCall("update", nonblank(input.Path), {
+        oldText: stringValue(input.Target) ?? stringValue(edit?.Target),
+        newText: stringValue(input.Replacement) ?? stringValue(edit?.Replacement),
+      });
+    }
     case "search_web":
       return searchToolCall(input.query, "web");
   }
@@ -55,7 +60,7 @@ function nativeInvocation(name: string, rawInput: unknown) {
     const server = nonblank(input.ServerName);
     const tool = nonblank(input.ToolName);
     if (server !== undefined && tool !== undefined) {
-      return { call: otherToolCall(`${server}/${tool}`, input.Arguments), mcp: { server, tool } };
+      return { call: otherToolCall(input.Arguments), mcp: { server, tool } };
     }
   }
   return { call: nativeCall(name, input) };

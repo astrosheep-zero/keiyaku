@@ -76,13 +76,14 @@ export function readToolCall(path: unknown, offset?: unknown, limit?: unknown): 
 }
 
 type FileChange = Extract<ToolCall, { kind: "fileChange" }>["changes"][number];
+type ChangeText = Pick<FileChange, "content" | "oldText" | "newText">;
 
 export function observedChange(
   op: FileChange["op"],
   path: string,
   patch?: string,
   diffstat?: FileChange["diffstat"],
-  content?: string,
+  { content, oldText, newText }: ChangeText = {},
 ): FileChange {
   return {
     op,
@@ -90,17 +91,19 @@ export function observedChange(
     ...(patch === undefined ? {} : { patch }),
     ...(diffstat === undefined ? {} : { diffstat }),
     ...(content === undefined ? {} : { content }),
+    ...(oldText === undefined ? {} : { oldText }),
+    ...(newText === undefined ? {} : { newText }),
   };
 }
 
 export function fileChangeToolCall(
   op: FileChange["op"],
   path: string | undefined,
-  content?: string,
+  text?: ChangeText,
 ): ToolCall | undefined {
   return path === undefined
     ? undefined
-    : { kind: "fileChange", changes: [observedChange(op, path, undefined, undefined, content)] };
+    : { kind: "fileChange", changes: [observedChange(op, path, undefined, undefined, text)] };
 }
 
 export function attachObservedPatch(
@@ -134,6 +137,12 @@ export function toolResult(
     ...(message === undefined ? {} : { message }),
     ...(exitCode === undefined ? {} : { exitCode }),
   };
+}
+
+export function fetchToolCall(url: unknown, prompt?: unknown): Extract<ToolCall, { kind: "fetch" }> | undefined {
+  const supplied = nonblank(url);
+  if (supplied === undefined) return undefined;
+  return { kind: "fetch", url: supplied, ...(typeof prompt === "string" ? { prompt } : {}) };
 }
 
 /** One neutral search call carrying only the bounds the native input supplied. */

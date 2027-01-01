@@ -136,6 +136,42 @@ test("written file content alone marks truncation and preserves empty versus abs
   assert.deepEqual(encodeAgentEvent(bounded), bounded);
 });
 
+test("generic tool arguments stay valid JSON within the byte bound and keep short siblings", () => {
+  const start = { type: "tool", phase: "started", id: "bind", name: "bind" } as const;
+  const input = { nested: [{ body: (ASTRAL + '"\\\n').repeat(9_000), mode: "ready" }], target: "main", gates: [true, null] };
+  for (const call of [otherToolCall(input), { kind: "other", input } as const]) {
+    const encoded = encodeAgentEvent({ ...start, call });
+    assert.ok(encoded.type === "tool" && encoded.call.kind === "other" && encoded.truncated);
+    const json = JSON.stringify(encoded.call.input);
+    assert.ok(Buffer.byteLength(json) <= 16_384);
+    const { nested, ...siblings } = JSON.parse(json) as typeof input;
+    assert.ok(nested[0]);
+    const { body, mode } = nested[0];
+    assert.ok(body.length > 0 && body.length < input.nested[0]!.body.length);
+    assert.doesNotThrow(() => encodeURIComponent(body));
+    assert.equal(mode, "ready");
+    assert.deepEqual(siblings, { target: "main", gates: [true, null] });
+    assert.deepEqual(decodeAgentEvent(encoded), encoded);
+  }
+  const canonical = { ...start, call: { kind: "other", input: { json: "42", truncated: true } } } as const;
+  assert.deepEqual(decodeAgentEvent(encodeAgentEvent(canonical)), canonical);
+  const cyclic: { self?: unknown } = {};
+  cyclic.self = cyclic;
+  assert.deepEqual(otherToolCall(cyclic), { kind: "other" });
+});
+
+test("bounded generic arguments keep an exact prefix of numeric IDs", () => {
+  const ids = Array.from({ length: 3_000 }, (_, index) => 100_000 + index);
+  const event = encodeAgentEvent({ type: "tool", phase: "started", id: "lookup", name: "lookup",
+    call: otherToolCall({ ids, mode: "exact" }) });
+  assert.ok(event.type === "tool" && event.call.kind === "other" && event.truncated);
+  const input = event.call.input;
+  assert.ok(input && typeof input === "object" && !Array.isArray(input) && Array.isArray(input.ids));
+  assert.ok(input.ids.length > 0 && input.ids.length < ids.length);
+  assert.deepEqual(input, { ids: ids.slice(0, input.ids.length), mode: "exact" });
+  assert.ok(Buffer.byteLength(JSON.stringify(input)) <= 16_384);
+});
+
 test("event overflow preserves current state, FIFO narration, and a resettable loss count", async () => {
   const channel = new AgentEventChannel();
   channel.emit({ type: "session", coordinate: { sessionId: "old" } });
@@ -332,7 +368,26 @@ test("ACP preserves invocation input across completion replay and refuses confli
   update(done);
   update(done);
   assert.deepEqual(events.map((event) => event.type === "tool" && [event.phase, event.id, event.call]), [
-    ["started", "call", otherToolCall("future", null)], ["completed", "call", otherToolCall("future", null)],
+    ["started", "call", { kind: "other", input: null }], ["completed", "call", { kind: "other", input: null }],
+  ]);
+});
+
+test("ACP keeps witnessed edit and delete text alongside fetch targets", () => {
+  const events: AgentEvent[] = [];
+  const emit = (event: AgentEvent) => void events.push(event);
+  const state = createAcpEventState(emit);
+  const update = (value: acp.SessionUpdate) => emitAcpUpdate(value, state, emit);
+  update({ sessionUpdate: "tool_call", toolCallId: "edit", title: "edit", kind: "edit", locations: [{ path: "a.ts" }] });
+  update({ sessionUpdate: "tool_call_update", toolCallId: "edit", status: "completed",
+    content: [{ type: "diff", path: "a.ts", oldText: "before", newText: "" }] });
+  update({ sessionUpdate: "tool_call", toolCallId: "delete", title: "delete", kind: "delete", status: "completed",
+    rawInput: { filePath: "b.ts", oldString: "gone" } });
+  update({ sessionUpdate: "tool_call", toolCallId: "fetch", title: "fetch", kind: "fetch", status: "completed",
+    rawInput: { url: "https://example.com", prompt: "Extract links" } });
+  assert.deepEqual(events.filter((event) => event.type === "tool" && event.phase === "completed").map(({ call }) => call), [
+    { kind: "fileChange", changes: [{ op: "update", path: "a.ts", oldText: "before", newText: "" }] },
+    { kind: "fileChange", changes: [{ op: "delete", path: "b.ts", oldText: "gone" }] },
+    { kind: "fetch", url: "https://example.com", prompt: "Extract links" },
   ]);
 });
 
@@ -399,13 +454,16 @@ test("OpenCode retains its native answer boundary and file changes", async (t) =
   const native = opencodeFixture(t);
   native.controls.onPrompt = (id) => {
     native.started(id);
-    for (const [path, input, metadata] of [
-      ["bare.ts", { filePath: "bare.ts", content: "bare body" }, {}],
-      ["new.ts", { path: "new.ts", content: "" }, { files: [{ file: "new.ts", status: "added", additions: 0, deletions: 0 }] }],
-      ["old.ts", { filePath: "old.ts", content: "updated body" }, { files: [{ file: "old.ts", status: "modified", patch: PATCH }] }],
+    for (const [id, name, input, metadata] of [
+      ["bare.ts", "write", { filePath: "bare.ts", content: "bare body" }, {}],
+      ["new.ts", "write", { path: "new.ts", content: "" }, { files: [{ file: "new.ts", status: "added", additions: 0, deletions: 0 }] }],
+      ["old.ts", "write", { filePath: "old.ts", content: "updated body" }, { files: [{ file: "old.ts", status: "modified", patch: PATCH }] }],
+      ["edit", "edit", { filePath: "edit.ts", oldString: "before", newString: "after" },
+        { files: [{ file: "edit.ts", status: "modified" }] }],
+      ["fetch", "webfetch", { url: "https://example.com" }, {}],
     ] as const) {
-      const item = { assistantMessageID: "msg_assistant", id: path };
-      native.push("session.tool.input.started", { ...item, name: "write" });
+      const item = { assistantMessageID: "msg_assistant", id };
+      native.push("session.tool.input.started", { ...item, name });
       native.push("session.tool.called", { ...item, input, executed: false });
       native.push("session.tool.success", { ...item, metadata, content: [], executed: false });
     }
@@ -418,11 +476,13 @@ test("OpenCode retains its native answer boundary and file changes", async (t) =
   assert.equal(native.prompts[0]?.body.text, "build\n\ncheck");
   assert.deepEqual(outcome, { kind: "answered", answer: "answer", historyId: "msg_terminal" });
   assert.deepEqual(events.filter((event) => event.type === "model"), [{ type: "model", model: "vendor/model" }]);
-  const writes = events.filter((event) => event.type === "tool" && event.phase === "completed");
-  assert.deepEqual(writes.map(({ call }) => call), [
+  const completed = events.filter((event) => event.type === "tool" && event.phase === "completed");
+  assert.deepEqual(completed.map(({ call }) => call), [
     { kind: "fileChange", changes: [{ op: "unspecified", path: "bare.ts", content: "bare body" }] },
     { kind: "fileChange", changes: [{ op: "add", path: "new.ts", diffstat: { added: 0, removed: 0 }, content: "" }] },
     { kind: "fileChange", changes: [{ op: "update", path: "old.ts", patch: PATCH }] },
+    { kind: "fileChange", changes: [{ op: "update", path: "edit.ts", oldText: "before", newText: "after" }] },
+    { kind: "fetch", url: "https://example.com" },
   ]);
 });
 
@@ -647,26 +707,35 @@ test("Pi emits correlated edit evidence once and never treats writes as patches"
   const emit = (event: AgentEvent) => void events.push(event);
   const state: PiEventState = { answer: "", assistantSeen: false, tools: new ToolObservations(emit) };
   const observe = (event: NativePiEvent) => translatePiEvent(event as PiEvent, state, emit);
-  for (const name of ["edit", "write"]) {
-    const call = { toolCallId: name, toolName: name };
-    observe({ type: "tool_execution_start", ...call, args: { path: "a.ts", content: "not a patch" } });
+  const replacement = { oldText: "old", newText: "" };
+  for (const [id, name, args, isError, patch] of [
+    ["patched", "edit", { edits: [replacement] }, false, PATCH],
+    ["failed", "edit", { edits: [replacement] }, true, undefined],
+    ["multiple", "edit", { edits: [replacement, { oldText: "also old", newText: "different" }] }, false, undefined],
+    ["written", "write", { content: "not a patch" }, false, undefined],
+  ] as const) {
+    const call = { toolCallId: id, toolName: name };
+    observe({ type: "tool_execution_start", ...call, args: { path: "a.ts", ...args } });
     const end = {
-      type: "tool_execution_end", ...call, isError: false,
-      result: { content: [{ type: "text", text: "done" }], ...(name === "edit" ? { details: { patch: PATCH } } : {}) },
+      type: "tool_execution_end", ...call, isError,
+      result: { content: [{ type: "text", text: "done" }], ...(patch === undefined ? {} : { details: { patch } }) },
     };
     observe(end);
     observe(end);
   }
+  const change = { op: "update", path: "a.ts" };
+  const edit = { kind: "fileChange", changes: [{ ...change, ...replacement }] };
+  const multiple = { kind: "fileChange", changes: [change] };
+  const write = { kind: "fileChange", changes: [{ ...change, content: "not a patch" }] };
   const starts = events.filter((event) => event.type === "tool" && event.phase === "started");
-  assert.deepEqual(starts.map(({ call }) => call), [
-    { kind: "fileChange", changes: [{ op: "update", path: "a.ts" }] },
-    { kind: "fileChange", changes: [{ op: "update", path: "a.ts", content: "not a patch" }] },
-  ]);
+  assert.deepEqual(starts.map(({ call }) => call), [edit, edit, multiple, write]);
   const completions = events.filter((event) => event.type === "tool" && event.phase === "completed");
   assert.deepEqual(completions.map(({ call, result }) => [call, result]), [
     [{ kind: "fileChange", changes: [{ op: "update", path: "a.ts", diffstat: { added: 1, removed: 1 }, patch: PATCH }] },
       { status: "ok", output: "done" }],
-    [{ kind: "fileChange", changes: [{ op: "update", path: "a.ts", content: "not a patch" }] }, { status: "ok", output: "done" }],
+    [edit, { status: "error", output: "done" }],
+    [multiple, { status: "ok", output: "done" }],
+    [write, { status: "ok", output: "done" }],
   ]);
 });
 
@@ -807,19 +876,29 @@ test("Claude reports named native model evidence, not local retries or guessed r
   }
 });
 
-test("Claude edit narration preserves the native file and patch exactly once", async () => {
+test("Claude edits retain observed text unless a native patch supersedes it, and fetch keeps its target", async () => {
   const { channel, tools, drain } = eventSink();
-  const invocation = { type: "tool_use", id: "edit", name: "Edit", input: { file_path: "a.ts", new_string: "new" } };
+  const invocation = { type: "tool_use", id: "edit", name: "Edit", input: { file_path: "a.ts", old_string: "old", new_string: "new" } };
+  const fetch = { type: "tool_use", id: "fetch", name: "WebFetch", input: { url: "https://example.com", prompt: "Extract links" } };
   const result = { type: "tool_result", tool_use_id: "edit", content: "edited" };
-  emitClaudeMessage({ type: "assistant", message: { content: [invocation, invocation] } } as SDKMessage, channel, tools);
+  emitClaudeMessage({ type: "assistant", message: { content: [invocation, invocation,
+    { ...invocation, id: "patchless" }, fetch] } } as SDKMessage, channel, tools);
   emitClaudeMessage({
     type: "user",
     message: { content: [result, result] },
     tool_use_result: { filePath: "a.ts", gitDiff: { status: "modified", additions: 1, deletions: 1, patch: PATCH } },
   } as SDKMessage, channel, tools);
-  const events = await drain();
-  assert.deepEqual(events.map((event) => event.type === "tool" && event.phase), ["started", "completed"]);
-  assert.deepEqual(events[1], {
+  emitClaudeMessage({ type: "user", message: { content: [{ ...result, tool_use_id: "patchless" }] },
+    tool_use_result: { filePath: "a.ts" } } as SDKMessage, channel, tools);
+  const events = (await drain()).filter((event) => event.type === "tool");
+  assert.deepEqual(events.map(({ id, phase }) => [id, phase]), [
+    ["edit", "started"], ["patchless", "started"], ["fetch", "started"], ["edit", "completed"], ["patchless", "completed"],
+  ]);
+  const observedEdit = { kind: "fileChange", changes: [{ op: "update", path: "a.ts", oldText: "old", newText: "new" }] };
+  assert.deepEqual(events[0]?.call, observedEdit);
+  assert.deepEqual(events[2]?.call, { kind: "fetch", url: "https://example.com", prompt: "Extract links" });
+  assert.deepEqual(events[4]?.call, observedEdit);
+  assert.deepEqual(events[3], {
     type: "tool", phase: "completed", id: "edit", name: "Edit",
     call: { kind: "fileChange", changes: [{ op: "update", path: "a.ts", diffstat: { added: 1, removed: 1 }, patch: PATCH }] },
     result: { status: "ok", output: "edited" },

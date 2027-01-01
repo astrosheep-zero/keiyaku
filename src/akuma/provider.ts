@@ -17,9 +17,13 @@ export type {
   PermissionRequest,
   SearchScope,
   ToolCall,
+  ToolInput,
   ToolResult,
 } from "./heart/facts.js";
-import type { AgentEvent, ToolCall, ToolResult, ToolInput } from "./heart/facts.js";
+import type { AgentEvent, ToolCall, ToolInput, ToolResult } from "./heart/facts.js";
+
+// An already bounded adapter preview carries its loss into the event, not its JSON.
+const clippedToolCalls = new WeakSet<ToolCall>();
 
 function boundedToolCall(call: ToolCall): Readonly<{ value: ToolCall; truncated: boolean }> {
   switch (call.kind) {
@@ -52,42 +56,36 @@ function boundedToolCall(call: ToolCall): Readonly<{ value: ToolCall; truncated:
           (call.path !== undefined && call.path.length > AGENT_EVENT_TEXT_LIMIT) ||
           (call.glob !== undefined && call.glob.length > AGENT_EVENT_TEXT_LIMIT),
       };
-    case "fileChange": {
-      const bounded = call.changes.map((change) => {
-        const patch = change.patch === undefined ? undefined : boundedObservedText(change.patch);
-        const content = change.content === undefined ? undefined : boundedObservedText(change.content);
-        return {
-          value: {
-            ...change,
-            path: boundedEventText(change.path),
-            ...(patch === undefined ? {} : { patch: patch.value }),
-            ...(content === undefined ? {} : { content: content.value }),
-          },
-          truncated: patch?.truncated === true || content?.truncated === true,
-        };
-      });
+    case "fetch": {
+      const url = boundedObservedText(call.url);
+      const prompt = call.prompt === undefined ? undefined : boundedObservedText(call.prompt);
       return {
-        value: { kind: call.kind, changes: bounded.map((change) => change.value) },
-        truncated:
-          bounded.some((change) => change.truncated) ||
-          call.changes.some((change) => change.path.length > AGENT_EVENT_TEXT_LIMIT),
+        value: { kind: "fetch", url: url.value, ...(prompt === undefined ? {} : { prompt: prompt.value }) },
+        truncated: url.truncated || prompt?.truncated === true,
       };
     }
+    case "fileChange": {
+      let truncated = false;
+      const changes = call.changes.map((change) => {
+        const path = boundedEventText(change.path);
+        truncated ||= path !== change.path;
+        const value = { ...change, path };
+        for (const field of ["patch", "content", "oldText", "newText"] as const) {
+          const text = change[field];
+          if (text === undefined) continue;
+          const bounded = boundedObservedText(text);
+          value[field] = bounded.value;
+          truncated ||= bounded.truncated;
+        }
+        return value;
+      });
+      return { value: { kind: "fileChange", changes }, truncated };
+    }
     case "other": {
-      const input = call.input;
-      const display = boundedEventText(call.display);
-      const bounded = input === undefined ? undefined : boundedToolInputJson(input.json);
+      const input = boundedToolInput(call.input);
       return {
-        value: {
-          kind: call.kind,
-          display,
-          ...(bounded === undefined || input === undefined
-            ? {}
-            : { input: { json: bounded.value, truncated: input.truncated || bounded.truncated } }),
-        },
-        truncated:
-          call.display.length > AGENT_EVENT_TEXT_LIMIT ||
-          (input !== undefined && (input.truncated || bounded?.truncated === true)),
+        value: { kind: "other", ...(input === undefined ? {} : { input: input.value }) },
+        truncated: clippedToolCalls.has(call) || input?.truncated === true,
       };
     }
     default:
@@ -189,42 +187,74 @@ export function encodeAgentEvent(event: AgentEvent): AgentEvent {
   }
 }
 
-/**
- * Admit only a compact JSON view of structured tool invocation input.  This
- * deliberately receives adapter start evidence, never result or delta bodies.
- */
-export function boundedToolInput(input: unknown): ToolInput | undefined {
-  if (input === undefined) return undefined;
-  let json: string;
+/** Build one generic call from the provider's invocation evidence, never its result. */
+export function otherToolCall(input?: unknown): Extract<ToolCall, { kind: "other" }> {
+  const bounded = boundedToolInput(input);
+  const call = { kind: "other", ...(bounded === undefined ? {} : { input: bounded.value }) } as const;
+  if (bounded?.truncated) clippedToolCalls.add(call);
+  return call;
+}
+
+function jsonSize(value: ToolInput): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function fitJsonString(value: string, budget: number): string {
+  let length = 0;
+  let remaining = budget - 2; // quotes
+  for (const point of value) {
+    remaining -= jsonSize(point) - 2;
+    if (remaining < 0) break;
+    length += point.length;
+  }
+  return value.slice(0, length);
+}
+
+function fitToolInput(value: ToolInput, size: number, budget: number, depth: number): ToolInput {
+  if (typeof value === "string") return size <= budget ? value : fitJsonString(value, budget);
+  if (value === null || typeof value !== "object") return value;
+  const array = Array.isArray(value);
+  if (depth === 0) return array ? [] : {};
+  let remaining = budget - 2; // brackets or braces
+  const entries = [];
+  for (const [key, child] of Object.entries<ToolInput>(value)) {
+    const size = jsonSize(child);
+    // Strings and containers can shrink; other scalars need their full budget.
+    const minimum = child !== null && (typeof child === "string" || typeof child === "object") ? 2 : size;
+    const overhead = (array ? 0 : jsonSize(key) + 1) + Number(entries.length > 0);
+    if (overhead + minimum > remaining) {
+      if (array) break;
+      continue;
+    }
+    remaining -= overhead + minimum;
+    entries.push({ key, child, size, minimum, value: child });
+  }
+  // Reserve each selected sibling's slot, then fund small values first without
+  // changing the original ordering or letting a single large value use every slot.
+  const bySize = [...entries].sort((a, b) => a.size - b.size);
+  for (const [index, entry] of bySize.entries()) {
+    const allowance = entry.minimum + Math.floor(remaining / (bySize.length - index));
+    entry.value = fitToolInput(entry.child, entry.size, allowance, depth - 1);
+    remaining -= jsonSize(entry.value) - entry.minimum;
+  }
+  return array
+    ? entries.map((entry) => entry.value)
+    : Object.fromEntries(entries.map(({ key, value }) => [key, value]));
+}
+
+/** Admit a bounded JSON snapshot of native invocation arguments. */
+export function boundedToolInput(input: unknown): Readonly<{ value: ToolInput; truncated: boolean }> | undefined {
+  let json: string | undefined;
   try {
-    const encoded = JSON.stringify(input);
-    if (encoded === undefined) return undefined;
-    json = encoded;
+    json = JSON.stringify(input);
   } catch {
     return undefined;
   }
-  const bounded = boundedToolInputJson(json);
-  return { json: bounded.value, truncated: bounded.truncated };
-}
-
-/** Build one generic call from the provider's structured invocation evidence. */
-export function otherToolCall(display: string, input?: unknown): Extract<ToolCall, { kind: "other" }> {
-  const preview = boundedToolInput(input);
-  return { kind: "other", display, ...(preview === undefined ? {} : { input: preview }) };
-}
-
-function boundedToolInputJson(value: string): Readonly<{ value: string; truncated: boolean }> {
-  if (new TextEncoder().encode(value).length <= AGENT_EVENT_TEXT_LIMIT) return { value, truncated: false };
-  let bytes = 0;
-  let prefix = "";
-  const encoder = new TextEncoder();
-  for (const codePoint of value) {
-    const length = encoder.encode(codePoint).length;
-    if (bytes + length > AGENT_EVENT_TEXT_LIMIT) break;
-    prefix += codePoint;
-    bytes += length;
-  }
-  return { value: prefix, truncated: true };
+  if (json === undefined) return undefined;
+  const value = JSON.parse(json) as ToolInput;
+  const size = Buffer.byteLength(json);
+  if (size <= AGENT_EVENT_TEXT_LIMIT) return { value, truncated: false };
+  return { value: fitToolInput(value, size, AGENT_EVENT_TEXT_LIMIT, 8), truncated: true };
 }
 
 function boundedEventText(value: string): string {

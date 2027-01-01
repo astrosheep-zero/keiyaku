@@ -65,19 +65,19 @@ supply a current initiator or receive a progress report.
 The Akuma's standing audience is observed in the same admission. Missing
 or unavailable audience never refuses a report. Reports share ordinary timeline
 ordering, retention, and loss semantics, with no second inbox or cursor.
-Where a native adapter admitted a bounded preview of a
-generic tool's structured invocation arguments, Heart retains and projects that
-narration with the same bound, and older name-only activity decoding and
-presentation remain unchanged. A tool narration's native invocation identity is
+Heart retains and projects a bounded structured JSON preview of a generic
+tool's supplied invocation arguments. The activity marks truncation without
+cutting the JSON representation. A tool narration's native invocation identity is
 retained and projected alongside it, scoped to its Turn, so the same work stays
 correlatable across its start and its later witnessed completion under the one
 durable order. Heart also retains and projects directly witnessed MCP server and
 tool identities without inferring them from names or changing older records.
-Heart retains and projects observed result text, per-file patches,
-and whole-file write content under the same narration bound and truncation
-semantics. It does not reconstruct missing evidence. An observed empty value
-stays distinct from absence, and older records without those observations keep
-their meaning without migration or rewriting. Compaction retains open work,
+Heart retains and projects witnessed web-fetch targets, observed result text,
+per-file patches, before/after edit text, and whole-file write content under
+the same narration bound and truncation semantics. It does not reconstruct
+missing evidence. An observed empty value stays distinct from absence. Older
+activity, including previously recorded generic previews, remains readable
+without migration or rewriting. Compaction retains open work,
 pending Tells, their required binding and delivery structure, and the interrupt frontier, while
 old closed groups can become permanently unavailable. Obsolete automatic pending-input decisions are inert
 historical evidence: execution and eligibility never interpret, resolve, or

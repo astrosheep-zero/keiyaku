@@ -128,6 +128,14 @@ test("provider inputs preserve structure and never turn unrelated tools into Kei
   assert.equal(antigravity("keiyaku_tools")?.copyId, akumaId);
   assert.equal(antigravity("keiyaku_tools")?.body, "literal Antigravity result");
   assert.equal(antigravity("square_tools"), null);
+  const mirrored = { ...tool("call_mcp_tool", { selector: akumaId }, "observed result"), metadata: { truncated: true } };
+  for (const server of ["keiyaku", "keiyaku_tools"]) {
+    const card = buildKeiyakuToolCard({ ...mirrored, mcp: { server, tool: "status" } }, "complete");
+    assert.equal(card?.copyId, akumaId);
+    assert.equal(card.body, "observed result");
+    assert.ok(card.badges.some(({ label }) => label === "partial capture"));
+  }
+  assert.equal(buildKeiyakuToolCard({ ...mirrored, mcp: { server: "square_tools", tool: "status" } }, "complete"), null);
   assert.equal(card("keiyaku_unknown_verb", {}, null), null);
 
   const text = "review usage\n  reason  a full contract selector is required";

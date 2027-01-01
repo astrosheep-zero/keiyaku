@@ -5,6 +5,7 @@ import {
   type McpToolIdentity,
   type SearchScope,
   type ToolCall,
+  type ToolInput,
   type ToolResult,
   type ReportFactWire,
   type SurveillanceFact,
@@ -25,15 +26,18 @@ type PublicFileChange = Readonly<{
   diffstat?: Readonly<{ added: number; removed: number }>;
   patch?: string;
   content?: string;
+  oldText?: string;
+  newText?: string;
 }>;
 
-// Public call observations admit zero-based read positions and omit private display text.
+// Public call observations admit zero-based read positions.
 type PublicToolCall =
   | Readonly<{ kind: "run"; command: string }>
   | Readonly<{ kind: "read"; path: string; offset?: number; limit?: number }>
   | Readonly<{ kind: "search"; query: string; scope?: SearchScope; path?: string; glob?: string }>
+  | Readonly<{ kind: "fetch"; url: string; prompt?: string }>
   | Readonly<{ kind: "fileChange"; changes: readonly PublicFileChange[] }>
-  | Readonly<{ kind: "other"; input?: Readonly<{ json: string; truncated?: true }> }>;
+  | Readonly<{ kind: "other"; input?: ToolInput }>;
 type PublicToolResult = Readonly<{
   status: "ok" | "error";
   message?: string;
@@ -202,6 +206,8 @@ function publicCall(call: ToolCall): ToolRow["call"] {
         ...(call.path === undefined ? {} : { path: call.path }),
         ...(call.glob === undefined ? {} : { glob: call.glob }),
       };
+    case "fetch":
+      return { kind: "fetch", url: call.url, ...(call.prompt === undefined ? {} : { prompt: call.prompt }) };
     case "fileChange":
       return {
         kind: "fileChange",
@@ -211,17 +217,12 @@ function publicCall(call: ToolCall): ToolRow["call"] {
           ...(change.diffstat === undefined ? {} : { diffstat: change.diffstat }),
           ...(change.patch === undefined ? {} : { patch: change.patch }),
           ...(change.content === undefined ? {} : { content: change.content }),
+          ...(change.oldText === undefined ? {} : { oldText: change.oldText }),
+          ...(change.newText === undefined ? {} : { newText: change.newText }),
         })),
       };
     case "other":
-      return {
-        kind: "other",
-        ...(call.input === undefined
-          ? {}
-          : {
-              input: { json: call.input.json, ...(call.input.truncated ? { truncated: true } : {}) },
-            }),
-      };
+      return { kind: "other", ...(call.input === undefined ? {} : { input: call.input }) };
     case "run":
       return { kind: "run", command: call.command };
   }

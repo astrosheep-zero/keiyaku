@@ -3,6 +3,7 @@ import { opaqueCoordinate, previewLines, safeText } from "../text-preview.js";
 import type { ActivityRow, ExactActivityRow, PermissionRow, TimelineItem, ToolRow } from "./projection.js";
 
 type CompactRow = Exclude<ActivityRow, { kind: "turn" }>;
+type ToolInput = Exclude<Extract<ToolRow["call"], { kind: "other" }>["input"], undefined>;
 
 /** Filter in durable order, before applying any page cursor or tail limit. */
 export function collapseCompactTimeline(rows: readonly ActivityRow[]): readonly CompactRow[] {
@@ -54,34 +55,25 @@ export function clipActionText(
 
 const TEXT_KEYS = new Set(["code", "prompt", "body", "text", "command", "query"]);
 
-function compactValue(value: unknown): string {
+function compactValue(value: ToolInput): string {
   if (Array.isArray(value)) return `[${value.map(compactValue).join(",")}]`;
   return typeof value === "string" && value.trim() ? value : JSON.stringify(value);
 }
 
-function extractToolInputPreview(json: string, truncated: boolean | undefined, mode: ToolSummaryMode): string {
-  // Finish only a cut string value, discarding an incomplete escape. Parse the
-  // enclosing object too: another business argument must not silently disappear.
-  const source = truncated
-    ? json.replace(/(:\s*"(?:[^"\\]|\\(?:u[\da-fA-F]{4}|[^u]))*)(?:\\(?:u[\da-fA-F]{0,3})?|"?)$/u, '$1"}')
-    : json;
-  try {
-    const input: unknown = JSON.parse(source);
-    if (input === null || typeof input !== "object" || Array.isArray(input)) return json;
-    const entries = Object.entries(input).filter(([key]) => key !== "__meantime__");
-    if (!entries[0]) return mode === "compact" ? "{}" : json;
-    const [key, value] = entries[0];
-    const unwrap = mode === "exact" ? /^\{\s*"code"\s*:/u.test(json) : entries.length === 1 && TEXT_KEYS.has(key);
-    if (unwrap && typeof value === "string" && value.trim()) return safeText(oneLine(value));
-    if (mode !== "compact") return json;
-    const primary = ([key, value]: [string, unknown]) => Number(TEXT_KEYS.has(key) && typeof value === "string");
-    return entries
-      .sort((a, b) => primary(b) - primary(a))
-      .map(([k, v]) => `${k}=${compactValue(v)}`)
-      .join(" ");
-  } catch {
-    return json;
-  }
+function extractToolInputPreview(input: ToolInput, mode: ToolSummaryMode): string {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return JSON.stringify(input);
+  const entries = Object.entries(input).filter(([key]) => key !== "__meantime__");
+  const first = entries[0];
+  if (first === undefined) return "{}";
+  const [key, value] = first;
+  if (entries.length === 1 && TEXT_KEYS.has(key) && typeof value === "string" && value.trim())
+    return safeText(oneLine(value));
+  if (mode !== "compact") return JSON.stringify(Object.fromEntries(entries));
+  const primary = ([key, value]: [string, ToolInput]) => Number(TEXT_KEYS.has(key) && typeof value === "string");
+  return entries
+    .sort((a, b) => primary(b) - primary(a))
+    .map(([k, v]) => `${k}=${compactValue(v)}`)
+    .join(" ");
 }
 
 function readRange({ offset, limit }: Extract<ToolRow["call"], { kind: "read" }>): string {
@@ -148,12 +140,13 @@ export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): str
       return fileChange(call, exact, row.phase);
     case "search":
       return searchText(call, exact, preview);
+    case "fetch":
+      return `fetch ${exact ? oneLine(call.url) : preview(safeText(call.url))}`;
     case "other": {
       const { input } = call;
       const name = exact ? row.name : safeText(row.name);
-      const value = input === undefined ? "" : extractToolInputPreview(input.json, input.truncated, mode);
-      const arg = preview(value, row.truncated || input?.truncated);
-      return `${name}${arg || exact ? ` ${arg}` : ""}${exact && input?.truncated && !arg.endsWith("…") ? "…" : ""}`;
+      const arg = preview(input === undefined ? "" : extractToolInputPreview(input, mode));
+      return `${name}${arg || exact ? ` ${arg}` : ""}${exact && row.truncated && !arg.endsWith("…") ? "…" : ""}`;
     }
   }
 }

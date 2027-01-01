@@ -537,7 +537,10 @@ const truncated = z.literal(true).optional();
 
 const searchScopeSchema = z.enum(["content", "files", "web"]);
 
-const toolInputSchema = z.object({ json: text, truncated: z.boolean() });
+const legacyToolCallSchema = z.object({
+  display: text,
+  input: z.object({ json: text, truncated: z.boolean() }).optional(),
+});
 const diffstatSchema = z.object({ added: nonnegativeInteger, removed: nonnegativeInteger });
 const fileChangeSchema = z.object({
   op: z.enum(["add", "update", "delete", "unspecified"]),
@@ -545,6 +548,8 @@ const fileChangeSchema = z.object({
   diffstat: diffstatSchema.optional(),
   patch: text.optional(),
   content: text.optional(),
+  oldText: text.optional(),
+  newText: text.optional(),
 });
 const toolCallSchema = z.union([
   z.object({ kind: z.literal("run"), command: text }),
@@ -561,8 +566,9 @@ const toolCallSchema = z.union([
     path: text.optional(),
     glob: text.optional(),
   }),
+  z.object({ kind: z.literal("fetch"), url: text, prompt: text.optional() }),
   z.object({ kind: z.literal("fileChange"), changes: z.array(fileChangeSchema).readonly() }),
-  z.object({ kind: z.literal("other"), display: text, input: toolInputSchema.optional() }),
+  z.strictObject({ kind: z.literal("other"), input: z.json().optional() }),
 ]);
 
 const toolResultSchema = z.object({
@@ -610,12 +616,30 @@ const agentEventSchema = z.union([
 
 export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
 export type SearchScope = z.infer<typeof searchScopeSchema>;
-export type ToolInput = z.infer<typeof toolInputSchema>;
+export type ToolInput = z.output<ReturnType<typeof z.json>>;
 export type ToolCall = z.infer<typeof toolCallSchema>;
 export type McpToolIdentity = z.infer<typeof mcpToolIdentitySchema>;
 export type ToolResult = z.infer<typeof toolResultSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 
+function legacyInput(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return json;
+  }
+}
+
 export function decodeAgentEvent(value: unknown): AgentEvent {
+  const event = record(value);
+  const call = record(event?.call);
+  if (event?.type === "tool" && call?.kind === "other" && "display" in call) {
+    const { input } = legacyToolCallSchema.parse(call);
+    return agentEventSchema.parse({
+      ...event,
+      call: { kind: "other", ...(input === undefined ? {} : { input: legacyInput(input.json) }) },
+      ...(input?.truncated === true ? { truncated: true } : {}),
+    });
+  }
   return agentEventSchema.parse(value);
 }

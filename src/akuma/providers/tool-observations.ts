@@ -12,12 +12,39 @@ function strongest(previous: ToolCall | undefined, next: ToolCall): ToolCall {
   if (previous === undefined) return next;
   if (next.kind === "other") {
     if (previous.kind !== "other") return previous;
-    return previous.input === undefined ? next : { ...next, input: previous.input };
+    return previous.input === undefined ? next : previous;
   }
   if (previous.kind === "read" && next.kind === "read" && previous.path === next.path) return { ...previous, ...next };
   if (previous.kind === "search" && next.kind === "search" && previous.query === next.query)
     return { ...previous, ...next };
-  return next;
+  if (previous.kind === "fetch" && next.kind === "fetch" && previous.url === next.url) return { ...previous, ...next };
+  return previous.kind === "fileChange" && next.kind === "fileChange" ? preserveEditText(previous, next) : next;
+}
+
+type FileChangeCall = Extract<ToolCall, { kind: "fileChange" }>;
+
+function preserveEditText(previous: FileChangeCall, next: FileChangeCall): FileChangeCall {
+  const [before] = previous.changes;
+  const [after] = next.changes;
+  if (
+    !before ||
+    !after ||
+    previous.changes.length !== 1 ||
+    next.changes.length !== 1 ||
+    before.path !== after.path ||
+    after.patch !== undefined ||
+    after.content !== undefined ||
+    after.oldText !== undefined ||
+    after.newText !== undefined
+  )
+    return next;
+  const { oldText, newText } = before;
+  return {
+    kind: "fileChange",
+    changes: [
+      { ...after, ...(oldText === undefined ? {} : { oldText }), ...(newText === undefined ? {} : { newText }) },
+    ],
+  };
 }
 
 /** One native attempt's observed tools; no execution or terminal authority. */

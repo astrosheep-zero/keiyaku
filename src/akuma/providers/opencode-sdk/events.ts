@@ -9,6 +9,7 @@ import {
 } from "../../provider.js";
 import {
   diffCounts,
+  fetchToolCall,
   fileChangeToolCall,
   nonblank,
   object,
@@ -45,14 +46,19 @@ function structuralCall(name: string, input: unknown): ToolCall | undefined {
     case "grep":
     case "glob":
       return searchToolCall(value?.pattern, name === "glob" ? "files" : "content", { path: value?.path });
+    case "webfetch":
+      return fetchToolCall(value?.url, value?.prompt);
     case "edit":
-      return fileChangeToolCall("update", text(value?.path));
-    case "write":
-      return fileChangeToolCall(
-        "unspecified",
-        nonblank(value?.filePath) ?? nonblank(value?.path),
-        stringValue(value?.content),
-      );
+    case "write": {
+      if (value === undefined) return undefined;
+      const path = nonblank(value.filePath) ?? nonblank(value.path);
+      return name === "write"
+        ? fileChangeToolCall("unspecified", path, { content: stringValue(value.content) })
+        : fileChangeToolCall("update", path, {
+            oldText: stringValue(value.oldString) ?? stringValue(value.oldText),
+            newText: stringValue(value.newString) ?? stringValue(value.newText),
+          });
+    }
     default:
       return undefined;
   }
@@ -88,7 +94,7 @@ function toolEvent(type: string, data: NativeData, tools: ToolObservations): voi
   if (observed === undefined || observed.phase === "completed") return;
   const { name } = observed;
   if (type === "session.tool.called") {
-    const call = structuralCall(name, data.input) ?? otherToolCall(name, data.input);
+    const call = structuralCall(name, data.input) ?? otherToolCall(data.input);
     tools.start(id, { name, call });
     return;
   }
@@ -98,7 +104,7 @@ function toolEvent(type: string, data: NativeData, tools: ToolObservations): voi
   const call: ToolCall =
     started?.content !== undefined && change?.path === started.path && change.patch === undefined
       ? { kind: "fileChange", changes: [{ ...change, content: started.content }] }
-      : (refined ?? otherToolCall(name));
+      : (refined ?? otherToolCall());
   tools.finish(id, { name, call }, result(type, data));
 }
 function stepStarted(data: NativeData, events: Emitter): void {

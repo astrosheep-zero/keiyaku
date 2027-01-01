@@ -570,7 +570,7 @@ test("Antigravity tool evidence retains structural inputs, command results and A
   tool("read_file", { Path: "a", StartLine: 3, EndLine: 5 }, "contents", {},
     { kind: "read", locations: [{ path: "a", line: 4 }] });
   tool("write_file", { Path: "b", Content: "written body" });
-  tool("edit_file", { Path: "c" });
+  tool("edit_file", { Path: "c", Edits: [{ Target: "old", Replacement: "" }] });
   tool("search_web", { query: "request" });
   tool("call_mcp_tool", { ServerName: "docs", ToolName: "lookup", Arguments: { page: 1 } });
   tool("unknown", { flag: true }, "output");
@@ -588,10 +588,10 @@ test("Antigravity tool evidence retains structural inputs, command results and A
       { kind: "run", command: "npm test" },
       { kind: "read", path: "a", offset: 3, limit: 3 },
       { kind: "fileChange", changes: [{ op: "add", path: "b", content: "written body" }] },
-      { kind: "fileChange", changes: [{ op: "update", path: "c" }] },
+      { kind: "fileChange", changes: [{ op: "update", path: "c", oldText: "old", newText: "" }] },
       { kind: "search", query: "request", scope: "web" },
-      { kind: "other", display: "docs/lookup", input: { json: '{"page":1}', truncated: false } },
-      { kind: "other", display: "unknown", input: { json: '{"flag":true}', truncated: false } },
+      { kind: "other", input: { page: 1 } },
+      { kind: "other", input: { flag: true } },
       { kind: "run", command: "date" },
       { kind: "fileChange", changes: [{ op: "update", path: "log" }] },
       { kind: "fileChange", changes: [{ op: "unspecified", path: "config", content: "" }] },

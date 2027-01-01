@@ -88,24 +88,24 @@ function commandExecutionCall(item: Readonly<Record<string, unknown>>): ToolCall
   return commands.length === 0 ? fallback : { kind: "run", command: commands.join(" && ") };
 }
 
-function itemToolCall(item: Readonly<Record<string, unknown>>, kind: string, name: string): ToolCall | undefined {
+function itemToolCall(item: Readonly<Record<string, unknown>>, kind: string): ToolCall | undefined {
   switch (kind) {
     case "commandExecution":
       return commandExecutionCall(item);
     case "imageView":
-      return readToolCall(item.path) ?? { kind: "other", display: "image view" };
+      return readToolCall(item.path) ?? otherToolCall();
     case "webSearch":
-      return searchToolCall(item.query, "web") ?? { kind: "other", display: "web search" };
+      return searchToolCall(item.query, "web") ?? otherToolCall();
     case "fileChange": {
       const changes = itemChanges(item);
-      return changes.length === 0 ? { kind: "other", display: "fileChange" } : { kind: "fileChange", changes };
+      return changes.length === 0 ? otherToolCall() : { kind: "fileChange", changes };
     }
     case "collabAgentToolCall":
     case "imageGeneration":
-      return otherToolCall(name);
+      return otherToolCall();
     case "dynamicToolCall":
     case "mcpToolCall":
-      return otherToolCall(name, item.arguments);
+      return otherToolCall(item.arguments);
     default:
       return undefined;
   }
@@ -153,7 +153,7 @@ function emitItem(
   const id = nonblank(item.id);
   if (id === undefined || kind === undefined) return;
   const name = itemToolName(item, kind);
-  const call = itemToolCall(item, kind, name);
+  const call = itemToolCall(item, kind);
   if (call === undefined) return;
   const server = kind === "mcpToolCall" ? nonblank(item.server) : undefined;
   const tool = nonblank(item.tool);

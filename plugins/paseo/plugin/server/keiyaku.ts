@@ -18,14 +18,16 @@ const diffstat = z.strictObject({ added: count.safe(), removed: count.safe() });
 const change = z.strictObject({
   op: z.enum(["add", "update", "delete", "unspecified"]), path: text,
   diffstat: diffstat.exactOptional(), patch: text.exactOptional(), content: text.exactOptional(),
+  oldText: text.exactOptional(), newText: text.exactOptional(),
 });
 const call = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), command: text }),
   z.strictObject({ kind: z.literal("read"), path: text, offset: count.exactOptional(), limit: count.exactOptional() }),
   z.strictObject({ kind: z.literal("search"), query: text, scope: z.enum(["content", "files", "web"]).exactOptional(),
     path: text.exactOptional(), glob: text.exactOptional() }),
+  z.strictObject({ kind: z.literal("fetch"), url: text, prompt: text.exactOptional() }),
   z.strictObject({ kind: z.literal("fileChange"), changes: z.array(change) }),
-  z.strictObject({ kind: z.literal("other"), input: z.strictObject({ json: text, truncated }).exactOptional() }),
+  z.strictObject({ kind: z.literal("other"), input: z.json().exactOptional() }),
 ]);
 const result = z.strictObject({ status: z.enum(["ok", "error"]), message: text.exactOptional(),
   output: text.exactOptional(), exitCode: z.number().int().safe().exactOptional() });

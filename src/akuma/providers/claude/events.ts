@@ -2,6 +2,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { AgentEventChannel, modelEvent, noteEvent, otherToolCall, type ToolCall } from "../../provider.js";
 import {
   diffCounts,
+  fetchToolCall,
   fileChangeToolCall,
   finiteNumber,
   nonblank,
@@ -35,10 +36,15 @@ function structuredToolCall(name: string, input: unknown): ToolCall | undefined 
       return searchToolCall(value.pattern, "files", { path: value.path });
     case "WebSearch":
       return searchToolCall(value.query, "web");
+    case "WebFetch":
+      return fetchToolCall(value.url, value.prompt);
     case "Write":
-      return fileChangeToolCall("add", trimmed(value.file_path), stringValue(value.content));
+      return fileChangeToolCall("add", trimmed(value.file_path), { content: stringValue(value.content) });
     case "Edit":
-      return fileChangeToolCall("update", trimmed(value.file_path));
+      return fileChangeToolCall("update", trimmed(value.file_path), {
+        oldText: stringValue(value.old_string),
+        newText: stringValue(value.new_string),
+      });
     case "NotebookEdit":
       return fileChangeToolCall("update", trimmed(value.notebook_path));
     default:
@@ -91,7 +97,7 @@ function structuredFileChange(name: string, result: unknown): ToolCall | undefin
     diffCounts(diff?.additions, diff?.deletions) ?? (patch === undefined ? undefined : diffstatFromUnifiedPatch(patch));
   const content =
     name === "Write" && patch === undefined && value.staged !== true ? stringValue(value.content) : undefined;
-  return { kind: "fileChange", changes: [observedChange(op, path, patch, diffstat, content)] };
+  return { kind: "fileChange", changes: [observedChange(op, path, patch, diffstat, { content })] };
 }
 
 function assistantEvents(
@@ -120,7 +126,7 @@ function assistantEvents(
       continue;
     }
     if (block.type !== "tool_use") continue;
-    const call = structuredToolCall(block.name, block.input) ?? otherToolCall(block.name, block.input);
+    const call = structuredToolCall(block.name, block.input) ?? otherToolCall(block.input);
     tools.start(block.id, { name: block.name, call });
   }
 }

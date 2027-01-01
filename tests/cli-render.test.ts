@@ -7,7 +7,7 @@ import { appendActivity, beginTurn } from "../src/akuma/heart/index.js";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { projectFact } from "../src/akuma/projection.js";
-import { AgentEventChannel } from "../src/akuma/provider.js";
+import { AgentEventChannel, type ToolInput } from "../src/akuma/provider.js";
 import { createAcpEventState } from "../src/akuma/providers/acp/events.js";
 import { emitAntigravityUpdate } from "../src/akuma/providers/antigravity/events.js";
 import { emitClaudeMessage } from "../src/akuma/providers/claude/events.js";
@@ -276,16 +276,25 @@ test("a truncated shell headline remains visibly partial", () => {
 });
 
 test("generic tool previews keep primary payloads and compact structured evidence", () => {
-  const code = JSON.stringify({ code: 'const value = "quoted";\ntext(value);' });
-  const cases = [
+  const code = { code: 'const value = "quoted";\ntext(value);', __meantime__: "auto" };
+  const cases: [ToolInput, boolean, string][] = [
     [code, false, 'tool const value = "quoted"; text(value);'],
-    [code.slice(0, -2) + "\\", true, 'tool const value = "quoted"; text(value);\u2026'],
-    [JSON.stringify({ alpha: 1, beta: "x", gamma: [true, null] }), false, "tool alpha=1 beta=x gamma=[true,null]"],
-  ] as const;
-  for (const [json, truncated, expected] of cases) {
-    const row = completedTool(2, "tool", { kind: "other", input: truncated ? { json, truncated } : { json } });
+    [code, true, 'tool const value = "quoted"; text(value);\u2026'],
+    [{ alpha: 1, beta: "x", gamma: [true, null] }, false, "tool alpha=1 beta=x gamma=[true,null]"],
+    ["legacy prefix", true, 'tool "legacy prefix"\u2026'],
+  ];
+  for (const [input, truncated, expected] of cases) {
+    const row = { ...completedTool(2, "tool", { kind: "other", input }), ...(truncated ? { truncated: true as const } : {}) };
     assert.equal(compactTimelineItem(row).text, expected);
   }
+});
+
+test("fetch summaries show the URL, not the prompt or result", () => {
+  const row = completedTool(2, "WebFetch", { kind: "fetch", url: "https://example.com", prompt: "Extract links" });
+  const expected = "fetch https://example.com";
+  assert.equal(compactTimelineItem(row).text, expected);
+  assert.equal(summarizeFrontier([turnStarted(), { ...row, phase: "started" }], 1).activity, expected);
+  assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), expected);
 });
 
 test("compact budgets count whole graphemes and leave file coordinates intact", () => {

@@ -14,7 +14,7 @@ import {
   type AgentSnapshotPayload, type AgentStreamEventPayload, type SessionInboundMessage, type SessionOutboundMessage,
 } from "@getpaseo/protocol/messages";
 import { createPaseoProvider, type PaseoDependencies } from "../src/akuma/providers/paseo/index.js";
-import { encodeAgentEvent, type DriveInput, type AgentEvent } from "../src/akuma/provider.js";
+import { decodeAgentEvent, encodeAgentEvent, type DriveInput, type AgentEvent } from "../src/akuma/provider.js";
 import { deferred, settlementProbe, temporaryDirectory, expectBodySettles, waitForCondition } from "./support/process.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -186,21 +186,43 @@ test("Paseo reports only a confirmed runtime model and refuses busy or unconfirm
   await rejectedEffort.closed;
   assert.equal(unconfirmed.requests.some((request) => request.type === "send_agent_message_request"), false);
 });
-test("Paseo retains structured MCP identity through its native timeline", { timeout: 10_000 }, async () => {
+test("Paseo retains settled Claude MCP arguments and output, not running placeholders or partial input", { timeout: 10_000 }, async () => {
+  const server = dirname(createRequire(import.meta.url).resolve("@getpaseo/server"));
+  const { mapClaudeRunningToolCall, mapClaudeCompletedToolCall, mapClaudeCanceledToolCall } =
+    await import(pathToFileURL(join(server, "agent/providers/claude/tool-call-mapper.js")).href);
   const wire = new PinnedProtocolFixture();
   const { attempt, session } = await openPinned(wire);
-  const mcp = { server: "docs", tool: "lookup" };
-  const item = { type: "tool_call", callId: "lookup", name: "docs/lookup",
-    detail: { type: "unknown", input: { page: 1 }, output: null }, error: null } as const;
-  wireTimeline(wire, "wire-own-turn", { ...item, status: "running", mcp });
-  wireTimeline(wire, "wire-own-turn", { ...item, status: "completed" });
-  wireTimeline(wire, "wire-own-turn", { ...item, callId: "flat", status: "completed" });
+  const mcp = { server: "keiyaku", tool: "show" };
+  const params = { name: "mcp__keiyaku__show", callId: "lookup", mcpServerNames: [mcp.server], output: null };
+  const input = { selector: "kei/example-1234" };
+  const partial = { selector: "kei/ex" };
+  const output = "Observed contract text";
+  for (const item of [
+    mapClaudeRunningToolCall({ ...params, input: {} }),
+    mapClaudeRunningToolCall({ ...params, input: partial }),
+    mapClaudeRunningToolCall({ ...params, input }),
+    mapClaudeCompletedToolCall({ ...params, input, output }),
+    mapClaudeRunningToolCall({ ...params, callId: "empty", input: {} }),
+    mapClaudeCompletedToolCall({ ...params, callId: "empty", input: {} }),
+    mapClaudeRunningToolCall({ ...params, callId: "canceled", input: partial }),
+    mapClaudeCanceledToolCall({ ...params, callId: "canceled", input: partial }),
+    mapClaudeCompletedToolCall({ ...params, callId: "flat", input, output: {
+      content: [{ type: "text", text: "" }], structuredContent: { ignored: true },
+    } }),
+  ]) wireTimeline(wire, "wire-own-turn", item);
   wire.event({ type: "turn_completed", provider: "claude", turnId: "wire-own-turn" });
   await session.completion;
   await attempt.closed;
-  const tools = (await narration(session.events)).filter((event) => event.type === "tool");
-  assert.deepEqual(tools.map((event) => [event.id, event.phase, event.mcp]), [
-    ["lookup", "started", mcp], ["lookup", "completed", mcp], ["flat", "completed", undefined],
+  const tools = (await narration(session.events)).map(decodeAgentEvent).filter((event) => event.type === "tool");
+  const generic = { kind: "other" };
+  assert.deepEqual(tools.map(({ id, phase, mcp, call, result }) => [id, phase, mcp, call, result]), [
+    ["lookup", "started", mcp, generic, undefined],
+    ["lookup", "completed", mcp, { ...generic, input }, { status: "ok", output }],
+    ["empty", "started", mcp, generic, undefined],
+    ["empty", "completed", mcp, { ...generic, input: {} }, { status: "ok" }],
+    ["canceled", "started", mcp, generic, undefined],
+    ["canceled", "completed", mcp, generic, { status: "error" }],
+    ["flat", "completed", mcp, generic, { status: "ok", output: "" }],
   ]);
 });
 
@@ -236,8 +258,8 @@ test("Paseo projection keeps ambiguous installed ACP edits generic and correlate
   const patch = "@@ -1 +1 @@\n-before\n+after";
   const filePath = " src/edited.ts ";
   const edit = { type: "tool_call", callId: "edit-1", name: "edit", error: null } as const;
-  const start = { ...edit, status: "running", detail: { type: "edit", filePath } } as const;
-  const done = { ...edit, status: "completed", detail: { ...start.detail, unifiedDiff: patch } } as const;
+  const start = { ...edit, status: "running", detail: { type: "edit", filePath, oldString: "before", newString: "after" } } as const;
+  const done = { ...edit, status: "completed", detail: { type: "edit", filePath, unifiedDiff: patch } } as const;
   timeline(fake, { ...start, callId: "foreign" }, 14, "other-turn");
   timeline(fake, start, 15);
   timeline(fake, done, 16);
@@ -252,10 +274,10 @@ test("Paseo projection keeps ambiguous installed ACP edits generic and correlate
   complete(fake);
   assert.deepEqual(await session.completion, { kind: "answered", answer: "done", historyId: "own-turn" });
   await attempt.closed;
-  const generic = { kind: "other", display: title, input: { json: "{}", truncated: false } };
-  const ambiguous = { kind: "other", display: "edit" };
+  const generic = { kind: "other", input: {} };
+  const ambiguous = { kind: "other" };
   const editCall = (unifiedDiff?: string) => ({ kind: "fileChange", changes: [
-    { op: "unspecified", path: filePath, ...(unifiedDiff === undefined ? {} : { patch: unifiedDiff }) },
+    { op: "unspecified", path: filePath, ...(unifiedDiff === undefined ? { oldText: "before", newText: "after" } : { patch: unifiedDiff }) },
   ] });
   const writeCall = { kind: "fileChange", changes: [{ op: "unspecified", path: written.filePath, content: written.content }] };
   const tools = (await narration(session.events)).filter((event) => event.type === "tool");
@@ -271,6 +293,30 @@ test("Paseo projection keeps ambiguous installed ACP edits generic and correlate
     ["write-2", "write", "started", writeCall, undefined], ["write-2", "write", "completed", writeCall, ok],
   ]);
 });
+test("Paseo narrates fetch results, glob scope, and a witnessed shell exit", async () => {
+  const wire = new PinnedProtocolFixture();
+  const { attempt, session } = await openPinned(wire);
+  const details = [
+    { type: "fetch", url: "https://example.com", prompt: "Extract links", result: "page" },
+    { type: "search", toolName: "glob", query: "src/**/*.ts" },
+    { type: "shell", command: "npm test", exitCode: 2, output: "failed" },
+  ] as const;
+  for (const detail of details) {
+    const item = { type: "tool_call", callId: detail.type, name: detail.type, detail, error: null } as const;
+    wireTimeline(wire, "wire-own-turn", { ...item, status: "running" });
+    wireTimeline(wire, "wire-own-turn", { ...item, status: "completed" });
+  }
+  wire.event({ type: "turn_completed", provider: "claude", turnId: "wire-own-turn" });
+  await session.completion;
+  await attempt.closed;
+  const tools = (await narration(session.events)).filter((event) => event.type === "tool" && event.phase === "completed");
+  assert.deepEqual(tools.map(({ call, result }) => [call, result]), [
+    [{ kind: "fetch", url: "https://example.com", prompt: "Extract links" }, { status: "ok", output: "page" }],
+    [{ kind: "search", query: "src/**/*.ts", scope: "files" }, { status: "ok" }],
+    [{ kind: "run", command: "npm test" }, { status: "error", exitCode: 2, output: "failed" }],
+  ]);
+});
+
 test("Paseo fails only for its own outcome or loss of its observation", { timeout: 10_000 }, async () => {
   for (const replaced of [false, true]) {
     const wire = new PinnedProtocolFixture();

@@ -2,9 +2,12 @@ import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentRuntimeInfo, AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { otherToolCall, type AgentEvent, type ToolCall } from "../../provider.js";
 import {
+  fetchToolCall,
   fileChangeToolCall,
   nonblank,
+  object,
   observedChange,
+  observedTextContent,
   readToolCall,
   searchToolCall,
   stringValue,
@@ -35,52 +38,76 @@ function detailOutput(detail: ToolCallDetail): string | undefined {
   if (detail.type === "shell") return stringValue(detail.output);
   if (detail.type === "read" || detail.type === "search") return stringValue(detail.content);
   if (detail.type === "fetch") return stringValue(detail.result);
+  if (detail.type === "unknown")
+    return observedTextContent(detail.output) ?? observedTextContent(object(detail.output)?.content);
   return undefined;
 }
 
-function toolCall(item: ToolCallItem): ToolCall {
-  const { detail } = item;
-  if (detail.type === "shell") return { kind: "run", command: detail.command };
-  if (detail.type === "read")
-    return readToolCall(detail.filePath, detail.offset, detail.limit) ?? otherToolCall(item.name);
-  if (detail.type === "edit") return fileChangeToolCall("unspecified", detail.filePath) ?? otherToolCall(item.name);
-  if (detail.type === "write")
-    return (
-      fileChangeToolCall("unspecified", nonblank(detail.filePath), stringValue(detail.content)) ??
-      otherToolCall(item.name)
-    );
-  if (detail.type === "search")
-    return (
-      searchToolCall(detail.query, detail.toolName === "web_search" ? "web" : "content") ?? otherToolCall(item.name)
-    );
-  return detail.type === "unknown" ? otherToolCall(item.name, detail.input) : otherToolCall(item.name);
+function structuralCall(detail: ToolCallDetail): ToolCall | undefined {
+  switch (detail.type) {
+    case "shell":
+      return { kind: "run", command: detail.command };
+    case "read":
+      return readToolCall(detail.filePath, detail.offset, detail.limit);
+    case "fetch":
+      return fetchToolCall(detail.url, detail.prompt);
+    case "edit":
+      return fileChangeToolCall("unspecified", nonblank(detail.filePath), {
+        oldText: detail.oldString,
+        newText: detail.newString,
+      });
+    case "write":
+      return fileChangeToolCall("unspecified", nonblank(detail.filePath), { content: detail.content });
+    case "search":
+      return searchToolCall(
+        detail.query,
+        detail.toolName === "web_search" ? "web" : detail.toolName === "glob" ? "files" : "content",
+      );
+    default:
+      return undefined;
+  }
+}
+
+function unknownCall(item: ToolCallItem, provider: string, canAdmit: boolean): ToolCall | undefined {
+  if (item.detail.type !== "unknown") return undefined;
+  const { input } = item.detail;
+  // Claude's running cards have no completeness marker; cancellation can
+  // replay the same partial cache, and the mapper uses null for absence.
+  const provisional =
+    provider === "claude" && (item.status === "running" || item.status === "canceled" || input === null);
+  return otherToolCall(canAdmit && !provisional ? input : undefined);
 }
 
 function completedToolCall(
-  item: ToolCallItem,
   detail: ToolCallDetail,
   observed: ReturnType<ToolObservations["get"]>,
   ambiguousEdit: boolean,
 ): ToolCall {
   const previous = observed?.call;
-  const fallback = previous ?? otherToolCall(item.name);
+  const fallback = previous ?? otherToolCall();
   const change = previous?.kind === "fileChange" ? previous.changes[0] : undefined;
-  if (observed !== undefined && detail.type === "unknown") return otherToolCall(item.name, detail.input);
-  if (
-    detail.type === "write" &&
-    (previous === undefined || previous.kind === "other" || change?.path === detail.filePath)
-  ) {
-    const content = stringValue(detail.content) ?? change?.content;
-    return fileChangeToolCall("unspecified", nonblank(detail.filePath), content) ?? fallback;
+  switch (detail.type) {
+    case "fetch":
+      return fetchToolCall(detail.url, detail.prompt) ?? fallback;
+    case "write": {
+      if (previous !== undefined && previous.kind !== "other" && change?.path !== detail.filePath) return fallback;
+      const content = detail.content ?? change?.content;
+      return fileChangeToolCall("unspecified", nonblank(detail.filePath), { content }) ?? fallback;
+    }
+    case "edit": {
+      if (ambiguousEdit || change?.path !== detail.filePath) return fallback;
+      return detail.unifiedDiff === undefined
+        ? (structuralCall(detail) ?? fallback)
+        : { kind: "fileChange", changes: [observedChange(change.op, change.path, detail.unifiedDiff)] };
+    }
+    default:
+      return fallback;
   }
-  if (ambiguousEdit || detail.type !== "edit" || change?.path !== detail.filePath) return fallback;
-  const patch = stringValue(detail.unifiedDiff);
-  return patch === undefined
-    ? fallback
-    : { kind: "fileChange", changes: [observedChange(change.op, change.path, patch)] };
 }
 
-function narrateToolCall(item: ToolCallItem, tools: ToolObservations): void {
+function narrateToolCall(item: ToolCallItem, provider: string, tools: ToolObservations): void {
+  const observed = tools.get(item.callId);
+  if (observed?.phase === "completed") return;
   const { detail } = item;
   const server = nonblank(item.mcp?.server);
   const tool = nonblank(item.mcp?.tool);
@@ -88,21 +115,30 @@ function narrateToolCall(item: ToolCallItem, tools: ToolObservations): void {
   // The ACP mapper's edit/delete projection substitutes its display title
   // for a missing path and puts ordinary result text in the patch field.
   const ambiguousEdit = detail.type === "edit" && (item.metadata?.kind === "edit" || item.metadata?.kind === "delete");
+  const generic = unknownCall(item, provider, item.status === "running" || observed !== undefined);
   if (item.status === "running") {
-    tools.start(item.callId, { ...fields, call: ambiguousEdit ? otherToolCall(item.name) : toolCall(item) });
+    const call = generic ?? (ambiguousEdit ? undefined : structuralCall(detail));
+    tools.start(item.callId, { ...fields, call: call ?? otherToolCall() });
     return;
   }
-  const observed = tools.get(item.callId);
-  if (observed?.phase === "completed") return;
   tools.finish(
     item.callId,
-    { ...fields, call: completedToolCall(item, detail, observed, ambiguousEdit) },
-    toolResult(item.status === "completed" ? "ok" : "error", detailOutput(detail)),
+    { ...fields, call: generic ?? completedToolCall(detail, observed, ambiguousEdit) },
+    toolResult(
+      item.status === "completed" ? "ok" : "error",
+      detailOutput(detail),
+      undefined,
+      detail.type === "shell" ? detail.exitCode : undefined,
+    ),
   );
 }
 
-function timelineNarration(item: AgentTimelineItem, tools: ToolObservations, emit: Emit): void {
-  if (item.type === "tool_call") return narrateToolCall(item, tools);
+function timelineNarration(
+  { item, provider }: Extract<AgentStreamEventPayload, { type: "timeline" }>,
+  tools: ToolObservations,
+  emit: Emit,
+): void {
+  if (item.type === "tool_call") return narrateToolCall(item, provider, tools);
   if (item.type === "error") return emit({ type: "note", text: item.message });
   if (item.type === "compaction" && item.status === "completed") emit({ type: "note", text: "Context compacted" });
 }
@@ -149,7 +185,7 @@ export class PaseoTurn {
       if (event.item.type === "assistant_message") this.appendAssistant(event.item);
       else {
         this.assistantContiguous = false;
-        timelineNarration(event.item, this.tools, (narration) => this.outcome.events.emit(narration));
+        timelineNarration(event, this.tools, (narration) => this.outcome.events.emit(narration));
       }
     } else if (event.type === "turn_completed" || event.type === "turn_failed" || event.type === "turn_canceled") {
       for (const message of this.messages) this.outcome.events.emit({ type: "assistant", text: message.text });
