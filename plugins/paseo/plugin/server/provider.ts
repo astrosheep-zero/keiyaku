@@ -1,15 +1,14 @@
 import { realpath } from "node:fs/promises";
+import { stripVTControlCharacters } from "node:util";
 import { negotiateProviderCapabilities, type ProviderConnection, type ProviderEvent, type ProviderPrompt, type ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import type { AkumaTransport } from "./transport.js";
 import { messageText, tellPresentation } from "./message.js";
 import { createMirror } from "./mirror.js";
 import { modelConfig, mirrorTarget } from "./model.js";
 import type { StopAttempt } from "./stop.js";
+import type { createRegistrationHandoff } from "./handoff.js";
 
-type RegistrationHandoff = Readonly<{
-  providerReady(agentId: string | undefined, session: Readonly<{ observe(reannounce?: boolean): Promise<void> }>): void;
-  providerClosed(agentId: string | undefined, session: Readonly<{ observe(reannounce?: boolean): Promise<void> }>): Promise<void> | void;
-}>;
+type RegistrationHandoff = Pick<ReturnType<typeof createRegistrationHandoff>, "bind" | "providerClosed">;
 
 export function createProvider(transport: AkumaTransport, handoff?: RegistrationHandoff,
   isReopening?: (agentId: string | undefined, world: string, akuId: string) => boolean) {
@@ -46,8 +45,9 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             const mirror = createMirror(input.sessionId, emit, input.config.cwd);
             const cancellation = new AbortController();
             const agentId = input.config.env.PASEO_AGENT_ID;
-            // The opening window seeds retained state instead of announcing it.
             const skipRetained = input.history === "skip";
+            const fresh = skipRetained && input.persistence === undefined;
+            let publishOpening: (() => void) | undefined;
             let opening = true;
             let initialTurnSequence: number | undefined;
             let pending = false;
@@ -64,14 +64,20 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
                 try {
                   for await (const frame of transport.stream(world, target.akuId, signal)) {
                     if (signal.aborted) return;
-                    if (opening && skipRetained) mirror.seed(frame, initialTurnSequence);
+                    if (opening && skipRetained && !publishOpening)
+                      mirror.seed(frame, initialTurnSequence);
                     else mirror.publish(frame, announce, opening ? initialTurnSequence : undefined);
                     opening = false;
                     announce = false;
                     ready();
                   }
-                } catch { /* A failed pull supplies no execution evidence. */ }
-                finally {
+                } catch (error) {
+                  if (!signal.aborted) {
+                    const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "Unknown stream failure";
+                    const line = stripVTControlCharacters(`Keiyaku mirror stream unavailable for ${target.akuId}: ${detail}`);
+                    console.warn(line.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 400));
+                  }
+                } finally {
                   opening = false;
                   ready();
                   if (!signal.aborted) mirror.unreadable();
@@ -84,12 +90,13 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             // Every explicit refresh, Tell and Stop synchronization reopens the
             // one observation instead of reading beside it, so a late result can
             // never overwrite a newer snapshot, and hints coalesce into one.
+            const mayObserve = () => !cancellation.signal.aborted && !(publishOpening && registration?.signal.aborted);
             function observe(reannounce = false): Promise<void> {
-              if (cancellation.signal.aborted) return Promise.resolve();
+              if (!mayObserve()) return Promise.resolve();
               pending = true;
               pendingReannounce ||= reannounce;
               running ??= (async () => {
-                while (pending && !cancellation.signal.aborted) {
+                while (pending && mayObserve()) {
                   pending = false;
                   const announce = pendingReannounce;
                   pendingReannounce = false;
@@ -101,6 +108,13 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             const session = {
               agentId, world, akuId: target.akuId,
               observe,
+              ...(fresh ? { async registered(signal: AbortSignal) {
+                await observe();
+                if (!signal.aborted && !cancellation.signal.aborted) {
+                  publishOpening?.();
+                  publishOpening = undefined;
+                }
+              } } : {}),
               async prompt(prompt: ProviderPrompt) {
                 const respond = (result: Extract<ProviderEvent, { type: "session.prompt_result" }>["result"]) => emit({
                   type: "session.prompt_result", sessionId: input.sessionId, clientMessageId: prompt.clientMessageId, result,
@@ -187,6 +201,13 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
               if (attempt.kind === "stopped" || attempt.kind === "closed-locally") emit({ type: "request.completed", requestId });
               else emit({ type: "request.failed", requestId, error: { message: attempt.message } });
             }
+            const registration = handoff?.bind(agentId, session);
+            if (fresh && registration) {
+              publishOpening = mirror.holdOpening(registration.signal);
+              registration.signal.addEventListener("abort", () => {
+                if (publishOpening) observed?.cancel();
+              }, { once: true });
+            }
             sessions.add(session);
             local.set(input.sessionId, session);
             emit({ type: "session.opened", requestId: input.requestId, sessionId: input.sessionId,
@@ -209,7 +230,7 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
             // none could be read. It never waits for the observation to end.
             await session.observe();
             if (!cancellation.signal.aborted) {
-              handoff?.providerReady(agentId, session);
+              registration?.ready();
               emit({ type: "session.ready", requestId: input.requestId, sessionId: input.sessionId });
             }
           } else if (input.type === "session.can_stop_runtime") {

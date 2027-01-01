@@ -94,8 +94,10 @@ reads never attach, reopen or repair mirrors.
   Codex/Pi/Claude; `persistence.metadata.pluginProviderPersistence.data`
   `sessionId`/`conversationId` for Antigravity, never opaque resume handles or
   generic `paseo` attribution).
-- **Registration handoff & recovery**: before a `keiyaku` provider session
-  opens, a one-shot directory subscription awaits host registration and
+- **Registration handoff & recovery**: a fresh mirror holds its opening
+  prompt and early activity until Paseo registers the session, then publishes
+  them once in retained order without restarting settled Turns. Persisted
+  sessions keep their existing history; the one-shot registration handoff
   reannounces only a still-open Turn. On refresh without a local session,
   `akuma.turn-started` may unarchive and `agent.reload()` a unique archived
   mirror to resume live observation. All other signals skip runtime refresh

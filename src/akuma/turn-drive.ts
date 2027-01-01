@@ -140,6 +140,7 @@ async function writeProviderEvent(
       options: recipe.options,
       admittedAt: at,
     });
+    return event.coordinate;
   }
   if (event.type === "model") {
     // Native model evidence is authoritative current state, not narration: it
@@ -152,7 +153,7 @@ async function writeProviderEvent(
   }
   if (!input.supervisor.signal.aborted)
     await appendActivity(input.paths, { turnSequence, event: encodeAgentEvent(event), at });
-  return event.type === "session" ? event.coordinate : undefined;
+  return undefined;
 }
 
 async function retireProviderCustody(

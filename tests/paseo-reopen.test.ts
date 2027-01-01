@@ -261,7 +261,7 @@ export const Akumas = { of: () => ({ akuma: () => new Akuma() }) }, Attribution 
     paseo: { agents: h.paseo.agents, providers: { subscribe: () => () => {}, snapshot: async () => ({ entries: [] }) } },
     registerProvider: (value: ProviderRegistration) => { provider = value; },
     handle: (rpc: unknown, handler: typeof refresh) => void (rpc === refreshRpc && (refresh = handler)),
-    on: () => () => {}, before: () => () => {},
+    on: () => () => {}, before: () => () => {}, addHook: () => () => {},
   } as unknown as PluginServerContext);
   t.after(cleanup);
   t.mock.method(console, "warn", () => {});

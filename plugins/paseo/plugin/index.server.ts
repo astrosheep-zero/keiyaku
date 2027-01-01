@@ -80,8 +80,7 @@ export default function contribute(server: PluginServerContext & { readonly pase
     counts.close();
     removeHooks();
     removeModelCorrection();
-    await Promise.all([directory.close(), recovery]);
-    await handoff.close();
+    await Promise.all([directory.close(), handoff.close(), recovery]);
     try { await mirror.close(); } finally { await transport.close(); }
   };
 }

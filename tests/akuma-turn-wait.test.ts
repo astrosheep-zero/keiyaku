@@ -89,7 +89,7 @@ test("a committed ordered outcome is observable before retirement, but the drive
     const end = trace.find(row => row.kind === "turn-end");
     assert.deepEqual(end?.outcome, { kind: "answered", answer: "done", session: lastSession });
     const narration = trace.flatMap(row => row.kind === "activity" && row.sequence < end!.sequence ? [row.event] : []);
-    assert.deepEqual(narration, events);
+    assert.deepEqual(narration, [{ type: "assistant", text: "work" }]);
     closure.resolve();
     assert.equal((await settling).kind, "continue");
   } finally {

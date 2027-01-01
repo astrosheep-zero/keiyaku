@@ -122,6 +122,15 @@ function latestTurn(history: History, hint = 0): number {
   return (history.lostTurns ?? []).reduce((sequence, lost) => Math.max(sequence, lost.turnSequence), latest);
 }
 
+type Opening = {
+  rows: Map<number, Row>;
+  lost: Map<number, NonNullable<History["lostTurns"]>[number]>;
+  latest?: History;
+  active?: number;
+  registered: boolean;
+  unreadable: boolean;
+};
+
 export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
   let covered: ReturnType<typeof orderedFrame>["coverage"] | undefined;
   let turn: Turn | undefined;
@@ -129,6 +138,7 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
   let unhealthy = false;
   let coverageNotice = "";
   let submissions = 0;
+  let opening: Opening | undefined;
   let deferred: { history: History; reannounce: boolean; active?: number | undefined } | undefined;
   const displayedTells = new Map<string, number | undefined>();
   const trailingSaid = new Map<number, Readonly<{ row: SaidRow; seeded: boolean }>>();
@@ -185,8 +195,23 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
     item({ type: "user_message", id: `keiyaku:tell/${row.tellId}`, text: row.text,
       ...(clientMessageId === undefined ? {} : { clientMessageId }) }, row.at);
   };
+  function flushOpening() {
+    if (!opening?.registered || submissions > 0) return;
+    const { latest, rows, lost, active, unreadable } = opening;
+    opening = undefined;
+    if (latest) mirror.publish({ ...latest, rows: [...rows.values()], lostTurns: [...lost.values()] }, false, active, true);
+    if (unreadable) mirror.unreadable();
+  }
   const mirror = {
     setCwd(path: string) { cwd = path; },
+    holdOpening(signal: AbortSignal) {
+      const held: Opening = { rows: new Map(), lost: new Map(), registered: false, unreadable: false };
+      opening = held;
+      signal.addEventListener("abort", () => {
+        if (opening === held && !held.registered) opening = undefined;
+      }, { once: true });
+      return () => { if (opening === held) { held.registered = true; flushOpening(); } };
+    },
     seed(history: History, activeTurnSequence?: number) {
       const { rows, coverage } = orderedFrame(history);
       covered = coverage;
@@ -206,17 +231,20 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
         if (submissions === 0) {
           const frame = deferred;
           deferred = undefined;
+          if (publish) flushOpening();
+          else opening = undefined;
           if (frame && publish) mirror.publish(frame.history, frame.reannounce, frame.active);
         }
       };
     },
     currentTurnId: () => turn && !turn.closed ? turnId(turn.sequence) : undefined,
     refreshedTurnId(tellId: string) {
-      const rows = deferred?.history.rows;
+      const history = deferred?.history ?? opening?.latest;
+      const rows = history?.rows;
       const tell = rows?.find((row) => row.kind === "tell" && row.tellId === tellId);
       const delivered = tell?.kind === "tell" ? tell.deliveries.at(-1)?.turnSequence : undefined;
       if (delivered === undefined || !rows?.some((row) => row.kind === "turn" && row.sequence === delivered)) return undefined;
-      if (deferred && ended(deferred.history, delivered)) return undefined;
+      if (history && ended(history, delivered)) return undefined;
       if (turn?.sequence === delivered && turn.closed) return undefined;
       return turnId(delivered);
     },
@@ -224,6 +252,7 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
       userMessage(row, clientMessageId);
     },
     cancel(reason: string) {
+      opening = undefined;
       for (const target of openTurns.values()) finish(target, "canceled", reason);
     },
     observedTurn(): Readonly<{ cancel(reason: string): void }> | undefined {
@@ -235,19 +264,35 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
       } };
     },
     unreadable() {
+      if (opening) { opening.unreadable = true; return; }
       if (deferred) deferred = { history: deferred.history, reannounce: false };
       if (!unhealthy) item({ type: "notification", level: "warning",
         id: `keiyaku:unreadable/${covered ? Math.min(...covered.signatures.keys()) : 0}`,
         message: "Keiyaku read surface unavailable; retaining the previous mirror." });
       unhealthy = true;
     },
-    publish(input: History, reannounce = false, activeTurnSequence?: number) {
+    publish(input: History, reannounce = false, activeTurnSequence?: number, openingReplay = false) {
+      if (opening) {
+        // A bounded producer window can move before the host subscribes.
+        // Keep the opening rows and the newest version of each observed fact.
+        for (const row of input.rows) opening.rows.set(row.sequence, row);
+        for (const lost of input.lostTurns ?? []) opening.lost.set(lost.turnSequence, lost);
+        opening.latest = input;
+        if (activeTurnSequence !== undefined) opening.active = activeTurnSequence;
+        opening.unreadable = false;
+        flushOpening();
+        return;
+      }
       // Hold racing reads until native Tell identity can replace the optimistic item.
       if (submissions > 0) {
         deferred = { history: input, reannounce: reannounce || deferred?.reannounce === true,
           active: activeTurnSequence ?? deferred?.active };
         return;
       }
+      const settled = openingReplay ? new Set([
+        ...input.rows.flatMap(row => row.kind === "outcome" ? [row.turnSequence] : []),
+        ...(input.lostTurns ?? []).map(lost => lost.turnSequence),
+      ]) : undefined;
       const { rows, coverage } = orderedFrame(input, covered?.high);
       const previous = turn;
       const latest = latestTurn(input, activeTurnSequence);
@@ -277,9 +322,9 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
         if (row.kind === "tell") {
           userMessage(row);
         } else if (row.kind === "turn") {
-          // Publish retained starts even when their outcomes arrive in this read.
-          // Older starts must not reopen a sealed or superseded Turn.
-          advance(input, row.sequence);
+          // Fresh registration replays presentation, not the liveness of
+          // Turns already known to have settled during the handoff.
+          advance(input, row.sequence, settled?.has(row.sequence));
         } else if (row.kind === "tool") {
           const toolIdentity = `${row.turnSequence}/${row.toolId}`;
           const call = z.json().parse(row.call);

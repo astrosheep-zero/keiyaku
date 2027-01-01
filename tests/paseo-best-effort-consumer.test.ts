@@ -54,6 +54,7 @@ type BridgeCall = Readonly<Record<"op" | "world" | "akuId" | "text", string>>;
 type MockTransport = Readonly<{
   tell?: Tell;
   stop?: Stop;
+  duringRegistration?: Row[];
 }>;
 type DirectoryListOptions = { filter?: unknown; signal?: AbortSignal };
 async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Row[] = []) {
@@ -126,11 +127,32 @@ async function harness(t: TestContext, mock: MockTransport = {}, initialRows: Ro
   };
   const storage = new AgentStorage(join(root, "agents"), logger);
   await storage.initialize();
+  if (mock.duringRegistration) {
+    const next = mock.duringRegistration;
+    const applySnapshot = storage.applySnapshot.bind(storage);
+    let delivered = false;
+    t.mock.method(storage, "applySnapshot", async (...args: Parameters<typeof storage.applySnapshot>) => {
+      if (!delivered) {
+        delivered = true;
+        assert.ok(providerEvents.some(event => event.type === "session.ready"));
+        rows = next;
+        assert.ok(feed);
+        feed.enqueue(page(next));
+        await tick();
+        assert.deepEqual(providerEvents.filter(event => event.type === "timeline.item"), [],
+          "opening and intervening rows stay held while the host installs its subscriber");
+      }
+      return applySnapshot(...args);
+    });
+  }
   const manager = new AgentManager({ logger, clients: registry.clients(), providerDefinitions: { keiyaku: { enabled: true } },
     registry: storage, pluginLifecycle, pluginSessions }) as AgentManager;
   manager.subscribe(event => {
     if (event.type !== "agent_state") return;
     const { id, provider, lifecycle } = event.agent;
+    // The creation-race case must exercise create.after without the directory
+    // readiness hint. Resume still uses the ordinary directory handoff.
+    if (mock.duringRegistration && providerEvents.filter(event => event.type === "session.opened").length === 1) return;
     directory.update({ kind: "upsert", agent: { id, provider, status: lifecycle, archivedAt: null } as PaseoAgent });
   }, { replayState: false });
   const agent = await manager.createAgent({ provider: "keiyaku", cwd: root, providerOptions: { world: root, akuId: AKUMA_ID } }, undefined, { workspaceId: undefined });
@@ -210,7 +232,7 @@ test("installed AgentManager recovers missed registration, survives idle GC, and
   await h.drain();
   assert.equal(h.manager.getAgent(h.agent.id)!.activeTurnId, sessionTurn(h, 13));
   const starts = h.providerEvents.filter(event => event.type === "session.turn" && event.turnId === sessionTurn(h, 13) && event.state === "started");
-  assert.equal(starts.length, 2, "open history and the one post-registration handoff name the same active Turn");
+  assert.equal(starts.length, 1, "fresh registration announces the still-open Turn once to the subscribed host");
   const timelineItems = h.providerEvents.filter(event => event.type === "timeline.item");
   assert.equal(new Set(timelineItems.map(event => event.type === "timeline.item" ? event.item.id : "")).size, timelineItems.length,
     "a fresh post-registration observation never duplicates a timeline identity");
@@ -271,13 +293,30 @@ test("installed AgentManager recovers missed registration, survives idle GC, and
   assert.equal(h.getDirectoryListeners(), 0, "the owned manager subscription is released on shutdown");
 });
 
-test("installed AgentManager registration does not resurrect a completed retained Turn", async t => {
-  const h = await harness(t, {}, [turn(11), answer(11, 12)]);
+test("installed AgentManager records opening rows once when the Turn completes during registration", async t => {
+  const speech: Row = { kind: "said", sequence: 12, turnSequence: 11, at, text: "working" };
+  const tool: Row = { kind: "tool", sequence: 13, turnSequence: 11, at, name: "bash", toolId: "first",
+    call: { kind: "run", command: "inspect" }, phase: "completed", result: { status: "ok" } };
+  const initial = [deliveredTell(10, 11, "birth", "birth prompt"), turn(11), speech, tool];
+  // The latest window no longer contains the opening rows.
+  const h = await harness(t, { duringRegistration: [answer(11, 14)] }, initial);
   await waitForCondition("registration handoff released", () => h.getDirectoryListeners() === 0, { budgetMs: 3_000 });
   await h.drain();
+  const timeline = await h.manager.getTimeline(h.agent.id);
+  assert.deepEqual(timeline.map(item => item.type === "tool_call" ? [item.type, item.callId, item.status]
+    : "text" in item ? [item.type, item.text] : [item.type]), [
+    ["user_message", "birth prompt"], ["assistant_message", "working"],
+    ["tool_call", "tool/11/first", "completed"], ["assistant_message", "done"],
+  ]);
   assert.equal(h.providerEvents.filter(event => event.type === "session.turn" && event.state === "started").length, 0);
   assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
   assert.deepEqual(h.calls, []);
+  h.setRows([...initial, answer(11, 14)]);
+  await h.manager.reloadAgentSession(h.agent.id);
+  await waitForCondition("reload handoff released", () => h.getDirectoryListeners() === 0, { budgetMs: 3_000 });
+  await h.drain();
+  assert.deepEqual(await h.manager.getTimeline(h.agent.id), timeline, "reload preserves the host timeline without duplicate rows");
+  assert.equal(h.manager.getAgent(h.agent.id)!.lifecycle, "idle");
 });
 
 test("failed wake does not retry a recorded Steer; explicit Stop and later Tell keep the same Akuma", async (t) => {

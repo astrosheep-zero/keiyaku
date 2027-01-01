@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { akumaId } from "../src/akuma/identity.js";
 import test, { type TestContext } from "node:test";
 import type { ProviderEvent, ProviderInput, ProviderSessionConfig } from "@getpaseo/plugin/server/provider";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHookContext, PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { createPaseoApi, type PaseoAgent } from "@getpaseo/client";
 import { directorySubscriptions } from "./support/paseo-directory.js";
 import { deferred, temporaryDirectory, waitForCondition } from "./support/process.js";
@@ -14,6 +14,7 @@ import { kanshiCountsSubscription, type CountsEvent } from "../plugins/paseo/plu
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import contribute from "../plugins/paseo/plugin/index.server.js";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
+import { createRegistrationHandoff } from "../plugins/paseo/plugin/server/handoff.js";
 import { registerModelCorrection } from "../plugins/paseo/plugin/server/model.js";
 import type { Tell, TellAdmission } from "../plugins/paseo/plugin/server/message.js";
 import { stopAttempt, type Stop } from "../plugins/paseo/plugin/server/stop.js";
@@ -36,7 +37,8 @@ type MockTransport = Readonly<{
   status?: StatusReader;
 }>;
 
-async function harness(t: TestContext, mock: MockTransport = {}, automatic = true) {
+async function harness(t: TestContext, mock: MockTransport = {}, automatic = true,
+  handoff?: ReturnType<typeof createRegistrationHandoff>) {
   const root = await mkdtemp(join(tmpdir(), "paseo-provider-"));
   const calls: Record<string, string>[] = [], queued: (History | Error)[] = [];
   let waiting: ((outcome: History | Error) => void) | undefined;
@@ -71,7 +73,7 @@ async function harness(t: TestContext, mock: MockTransport = {}, automatic = tru
     status: mock.status ?? (async () => ({})),
     close: async () => {},
   };
-  const bridge = createProvider(transport);
+  const bridge = createProvider(transport, handoff);
   const connection = await bridge.provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime", "session.archive"] });
   const events: ProviderEvent[] = [];
   connection.onEvent((event) => events.push(event));
@@ -555,7 +557,43 @@ test("close retires an owned Tell without kill, automatic retry, or late history
   assert.deepEqual(h.events.slice(-2).map((event) => event.type), ["session.closed", "request.completed"]);
 });
 
+test("a fresh opening keeps only the registered session's replay, even without directory observation", async t => {
+  const warning = t.mock.method(console, "warn", () => {});
+  const handoff = createRegistrationHandoff();
+  t.after(() => handoff.close());
+  const context = { signal: new AbortController().signal, paseo: {
+    agents: { list: async () => { throw new Error("directory unavailable"); } },
+  } as unknown as PluginHookContext["paseo"] };
+  const arm = () => handoff.beforeOpen({ agentId: "agent", provider: "keiyaku", reason: "create" } as PluginSessionOpenRequest, context);
+  let rows: Row[] = [tell(1), turn(2)];
+  let gate: Promise<void> | undefined;
+  const h = await harness(t, { window: async () => { await gate; return rows; } }, false, handoff);
+  const open = (sessionId: string) => h.open({ sessionId, history: "skip", config: { ...h.config, env: { PASEO_AGENT_ID: "agent" } } });
+  await arm();
+  await open("old");
+  assert.ok(h.events.some(event => event.type === "session.ready"));
+  assert.deepEqual(items(h.events), []);
+  const unblocked = deferred();
+  gate = unblocked.promise;
+  const retiring = handoff.created("agent");
+  await handoff.closed("agent");
+  unblocked.resolve();
+  await retiring;
+  await h.connection.send({ type: "session.close", requestId: "close", sessionId: "old" });
+  await handoff.created("agent");
+  assert.deepEqual(items(h.events), [], "closing disarms the in-flight pull and any late creation hook");
+  await arm();
+  await open("current");
+  rows = [answer(3, 2)];
+  await Promise.all([handoff.created("agent"), handoff.created("agent")]);
+  assert.deepEqual(items(h.events).map(event => [event.sessionId, event.item.type]),
+    [["current", "user_message"], ["current", "assistant_message"]]);
+  assert.deepEqual(turns(h.events), [], "opening replay does not announce a settled Turn as running");
+  assert.equal(warning.mock.callCount(), 2, "both unavailable directory observations were diagnosed");
+});
+
 test("the live observation publishes intermediate activity, keeps its display through a failure, and reopens only explicitly", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let rows: Row[] = [turn(2)];
   let reads = 0;
@@ -569,8 +607,10 @@ test("the live observation publishes intermediate activity, keeps its display th
   assert.deepEqual(items(h.events).map((event) => event.item.type), ["tool_call", "assistant_message"], "intermediate output arrives before any outcome signal");
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started"], "mid-turn changes never restart the Turn");
   const before = reads;
-  h.fail(new Error("temporarily unreadable"));
+  h.fail(new Error("temporarily\r\nunreadable\u001b[31m"));
   await tick();
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments),
+    [["Keiyaku mirror stream unavailable for aku/test/1: temporarily unreadable"]]);
   assert.match(notices(h.events).at(-1) ?? "", /read surface unavailable/u);
   assert.deepEqual(turns(h.events).map((event) => event.state), ["started"], "a failed frame preserves observed execution");
   await advance(31 * 60_000);
@@ -585,6 +625,8 @@ test("the live observation publishes intermediate activity, keeps its display th
   await settle(h);
   assert.equal(reads, before + 2, "a real new Turn is observed by the same explicit refresh");
   assert.equal(turns(h.events).filter((event) => event.state === "started").length, 2, "only real Turn identities start");
+  await h.connection.send({ type: "session.close", requestId: "close", sessionId: "session" });
+  assert.equal(warnings.mock.callCount(), 1, "cancelling an owned pull does not log a failure");
 });
 
 test("scrolled-out active Turns seed from status, reannounce on sync, reopen fresh and steer the latest", async (t) => {
