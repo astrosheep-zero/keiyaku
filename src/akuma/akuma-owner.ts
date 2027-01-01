@@ -15,7 +15,14 @@ import {
 import { executeWaitAkuma, isWaitAbort, startWaitClock } from "./akuma-wait.js";
 import { createAkumaStream, type AkumaStreamSnapshot } from "./akuma-stream.js";
 import { observeLaunchPath } from "./body-launch.js";
-import { evidencedTellWake, tellWakeFailed, wakeRecordedTell, type TellWake, type TellWakeMode, type TellWakeRuntime } from "./body.js";
+import {
+  evidencedTellWake,
+  tellWakeFailed,
+  wakeRecordedTell,
+  type TellWake,
+  type TellWakeMode,
+  type TellWakeRuntime,
+} from "./body.js";
 import { acquireLeash, confirmAction, confirmationTimedOut } from "./control.js";
 import {
   HeldAkumaLeash,
@@ -409,8 +416,12 @@ export class AkumaOwner {
       await announce();
       if (live !== undefined) await observe?.(await live());
       signal?.throwIfAborted();
-      return refusal !== undefined || witnessed !== undefined ||
-        (tell.state === "told" && tell.binding === undefined) || progress === "stopped";
+      return (
+        refusal !== undefined ||
+        witnessed !== undefined ||
+        (tell.state === "told" && tell.binding === undefined) ||
+        progress === "stopped"
+      );
     };
     try {
       for (;;) {

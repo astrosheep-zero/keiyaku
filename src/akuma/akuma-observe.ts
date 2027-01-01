@@ -17,6 +17,7 @@ import {
   readStatusSnapshot,
   readSeal,
   type HeartSnapshot,
+  type RosterWorkMode,
   type Soul,
   type TurnEndFact,
   type WaitFactDetail,
@@ -39,7 +40,7 @@ import type { AkumaBoardRow, AkumaStatus } from "./akuma.js";
 async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestBody" | "latestKill">>(
   paths: AkumaPaths,
   expected: AkumaId,
-  read: (paths: AkumaPaths) => Promise<T>,
+  read: (paths: AkumaPaths, leash: LeashProbe) => Promise<T>,
 ) {
   const unborn = (seal: Awaited<ReturnType<typeof readSeal>> = null) =>
     ({
@@ -52,7 +53,7 @@ async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestB
   try {
     const claim = await HeldAkumaLeash.try(paths, "observe");
     try {
-      snapshot = await read(paths).catch((error: unknown) => {
+      snapshot = await read(paths, claim ? "free" : "held").catch((error: unknown) => {
         if (isHeartAbsent(error)) return null;
         throw error;
       });
@@ -73,7 +74,7 @@ async function observeCoordinate<T extends Pick<HeartSnapshot, "soul" | "latestB
   }
   // A Body may have finished during the read. Once Soul was witnessed,
   // loss of custody during the protected recheck must fail the observation.
-  return bornObservation(paths, expected, () => read(paths), snapshot);
+  return bornObservation(paths, expected, (leash) => read(paths, leash), snapshot);
 }
 
 export async function isCoordinateRunning(paths: AkumaPaths, expected: AkumaId): Promise<boolean> {
@@ -98,12 +99,18 @@ export async function isCoordinateRunning(paths: AkumaPaths, expected: AkumaId):
 }
 
 export async function readCoordinateLife(paths: AkumaPaths, expected: AkumaId) {
-  const observed = await observeCoordinate(paths, expected, readLifeSnapshot);
+  const observed = await observeCoordinate(paths, expected, (target) => readLifeSnapshot(target));
   return "currentLife" in observed ? observed.currentLife : observed.life;
 }
 
-export async function rosterListRow(paths: AkumaPaths, expected: AkumaId, includeWork = false): Promise<AkumaBoardRow> {
-  const observed = await observeCoordinate(paths, expected, (paths) => readRosterSnapshot(paths, includeWork));
+export async function rosterListRow(
+  paths: AkumaPaths,
+  expected: AkumaId,
+  workMode: RosterWorkMode = "never",
+): Promise<AkumaBoardRow> {
+  const observed = await observeCoordinate(paths, expected, (paths, leash) =>
+    readRosterSnapshot(paths, workMode === "running" && leash === "free" ? "never" : workMode),
+  );
   if ("currentLife" in observed) {
     const lifeAtValue = lifeAt(
       observed.currentLife,

@@ -52,7 +52,14 @@ function missingRefStorage(error: unknown): false {
 }
 
 async function legacyPrivateRefAbsent(repository: GitRepository): Promise<boolean> {
-  const backend = await executeGit(repository, ["config", "--local", "--default", "files", "--get", "extensions.refstorage"]);
+  const backend = await executeGit(repository, [
+    "config",
+    "--local",
+    "--default",
+    "files",
+    "--get",
+    "extensions.refstorage",
+  ]);
   if (backend.toString("utf8").trim() !== "files") return false;
   const loose = join(repository.commonDirectory, GIT_REF);
   if (await lstat(loose).then(() => true, missingRefStorage)) {

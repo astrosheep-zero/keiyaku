@@ -6,7 +6,11 @@ import { isKeiyakuError } from "../errors.js";
 import { contractJournalPaths } from "../git/identity.js";
 import { observeReadableContractJournals } from "../git/observe.js";
 import { GitPlumbingError, type GitRepository } from "../git/process.js";
-import { withGitDecodeChannel, withGitTargetedReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
+import {
+  withGitDecodeChannel,
+  withGitTargetedReadObservation,
+  type GitDecodeChannel,
+} from "../git/read-observation.js";
 import type { GitSnapshot } from "../git/repository.js";
 import { World, type WorldRoot } from "../world.js";
 
@@ -25,18 +29,25 @@ export async function observeContractNeedStates(
 ): Promise<ExternalNeedStates> {
   if (ids.length === 0) return new Map();
   try {
-    return await withGitTargetedReadObservation(repository, channel, { paths: ids.flatMap(contractJournalPaths) }, async (read) => {
-      const { journals } = await observeReadableContractJournals(read, undefined, new Set(ids));
-      return new Map(ids.map((id): [ContractId, ExternalNeedState] => {
-        const journal = journals.get(id);
-        if (journal !== undefined) {
-          const terminal = journal.state.terminal;
-          return [id, terminal === null ? "active" : terminal.kind === "claimed" ? "accepted" : "abandoned"];
-        }
-        const occupied = contractJournalPaths(id).some((path) => occupiesJournalPath(read.snapshot.paths, path));
-        return [id, occupied ? "unknown" : "missing"];
-      }));
-    });
+    return await withGitTargetedReadObservation(
+      repository,
+      channel,
+      { paths: ids.flatMap(contractJournalPaths) },
+      async (read) => {
+        const { journals } = await observeReadableContractJournals(read, undefined, new Set(ids));
+        return new Map(
+          ids.map((id): [ContractId, ExternalNeedState] => {
+            const journal = journals.get(id);
+            if (journal !== undefined) {
+              const terminal = journal.state.terminal;
+              return [id, terminal === null ? "active" : terminal.kind === "claimed" ? "accepted" : "abandoned"];
+            }
+            const occupied = contractJournalPaths(id).some((path) => occupiesJournalPath(read.snapshot.paths, path));
+            return [id, occupied ? "unknown" : "missing"];
+          }),
+        );
+      },
+    );
   } catch (error) {
     repository.signal?.throwIfAborted();
     if (!(error instanceof GitPlumbingError || isKeiyakuError(error, "authority-corruption"))) throw error;
@@ -67,7 +78,8 @@ export function contractNeedResolver(
   world: WorldRoot | null,
 ): ExternalNeedResolver | undefined {
   if (repository === undefined || repository.primaryWorktree !== world) return undefined;
-  return (ids) => ids.length === 0
-    ? Promise.resolve(new Map())
-    : withGitDecodeChannel(repository, (channel) => observeContractNeedStates(repository, channel, ids));
+  return (ids) =>
+    ids.length === 0
+      ? Promise.resolve(new Map())
+      : withGitDecodeChannel(repository, (channel) => observeContractNeedStates(repository, channel, ids));
 }

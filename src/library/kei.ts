@@ -941,12 +941,15 @@ async function observePlacementDebtUnlocks(
   { scope, channel, contractId, progress }: AddressedInvocation,
   claimed: readonly ContractId[],
 ): Promise<readonly UnlockedDebt[]> {
-  const settled = progress.snapshot().effects.flatMap((record) =>
-    record.kind === "movement" && record.effect.kind === "debt-settled" ? [record.effect.debtId] : [],
-  );
+  const settled = progress
+    .snapshot()
+    .effects.flatMap((record) =>
+      record.kind === "movement" && record.effect.kind === "debt-settled" ? [record.effect.debtId] : [],
+    );
   const satisfied = new Set([contractId, ...claimed, ...settled]);
   // Terminal cleanup may have retired the invoking worktree.
-  const primary = scope.effectiveCwd === scope.primaryWorktree ? scope : { ...scope, effectiveCwd: scope.primaryWorktree };
+  const primary =
+    scope.effectiveCwd === scope.primaryWorktree ? scope : { ...scope, effectiveCwd: scope.primaryWorktree };
   const observe = (read: GitDecodeChannel) => observeUnlockedDebts(primary, read, satisfied);
   try {
     return await (primary === scope ? observe(channel) : withGitDecodeChannel(primary, observe));

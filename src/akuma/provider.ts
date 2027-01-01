@@ -421,7 +421,10 @@ export type LaunchTell = Readonly<{ id: string; text: string; images?: readonly 
 
 // This is pre-submission evidence, never a generic native prompt error.
 export class ImageTellRefusal extends Error {
-  constructor(readonly tellIds: readonly string[], diagnostic: string) {
+  constructor(
+    readonly tellIds: readonly string[],
+    diagnostic: string,
+  ) {
     super(diagnostic);
   }
 }

@@ -69,10 +69,13 @@ export function createDirectoryWake(files: readonly string[], signal?: AbortSign
         return;
       }
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          backoff = backoff === 100 ? 250 : Math.min(backoff * 2, maxDelay);
-          finish();
-        }, Math.min(backoff, maxDelay, remaining));
+        const timer = setTimeout(
+          () => {
+            backoff = backoff === 100 ? 250 : Math.min(backoff * 2, maxDelay);
+            finish();
+          },
+          Math.min(backoff, maxDelay, remaining),
+        );
         const finish = () => {
           clearTimeout(timer);
           waiting = undefined;

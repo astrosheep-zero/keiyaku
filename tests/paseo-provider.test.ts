@@ -405,6 +405,7 @@ test("registered plugin seam creates one canonical mirror and reuses its snapsho
   const stream = directorySubscriptions(async () => ({ requestId: "subscription", entries: [], pageInfo: { hasMore: true, nextCursor: "partial", prevCursor: null } }));
   const paseo = createPaseoApi({
     observeAgents: stream.observeAgents,
+    getProvidersSnapshot: stream.getProvidersSnapshot,
     async fetchAgents() { return { requestId: "list", entries: [{ agent: parent, project: null }], pageInfo: { hasMore: false, nextCursor: null, prevCursor: null } }; },
     async fetchAgent(request: Record<"agentId", string>) { const agent = request.agentId === "parent" ? parent : created?.id === request.agentId ? created : undefined; return agent ? { agent, project: null } : null; },
     getLastServerInfoMessage() { return { serverId: "test-server" }; },

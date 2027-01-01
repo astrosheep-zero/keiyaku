@@ -46,7 +46,9 @@ const normalStop = z.union([
     .readonly(),
 ]);
 const dependentIds = z.array(contractIdSchema).min(1).readonly().exactOptional();
-const unlockedDebtSchema = z.strictObject({ id: debtIdSchema, priority: debtPrioritySchema, title: z.string() }).readonly();
+const unlockedDebtSchema = z
+  .strictObject({ id: debtIdSchema, priority: debtPrioritySchema, title: z.string() })
+  .readonly();
 export const continuationNormalReportSchema = z
   .strictObject({
     claimed: dependentIds,

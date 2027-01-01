@@ -132,6 +132,18 @@ function collectWaitMembers(
   });
 }
 
+function waitWatchFiles(
+  timeoutMs: number | undefined,
+  scope: ReturnType<typeof scopeForRepo> | undefined,
+  addressed: Awaited<ReturnType<typeof readAkumaSet>> | undefined,
+): string[] {
+  if (timeoutMs === 0) return [];
+  return [
+    ...(scope === undefined ? [] : [join(scope.commonDirectory, GIT_REF), join(scope.commonDirectory, "packed-refs")]),
+    ...(addressed?.orderedIds.flatMap((id) => heartWatchFiles(pathsForAkumaId(addressed.path, id).heart)) ?? []),
+  ];
+}
+
 async function observeSubjects(
   input: WaitInput,
   { subjects, aliases }: ReturnType<typeof freezeSubjects>,
@@ -155,11 +167,7 @@ async function observeSubjects(
     [...(akumas?.items.values() ?? [])].some((member) => member.state === "missing");
   const clock = startWaitClock(input.timeoutMs, input.signal);
   const { signal, stop } = clock;
-  const files = input.timeoutMs === 0 ? [] : [
-    ...(scope === undefined ? [] : [join(scope.commonDirectory, GIT_REF), join(scope.commonDirectory, "packed-refs")]),
-    ...(addressed?.orderedIds.flatMap((id) => heartWatchFiles(pathsForAkumaId(addressed.path, id).heart)) ?? []),
-  ];
-  const wake = createDirectoryWake(files, signal);
+  const wake = createDirectoryWake(waitWatchFiles(input.timeoutMs, scope, addressed), signal);
   const observe = async (): Promise<InvocationWaitResult> => {
     do {
       const round = async (read: () => Promise<unknown>): Promise<void> => {

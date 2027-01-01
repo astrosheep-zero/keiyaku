@@ -157,7 +157,7 @@ test("the roster stays compact while status, wait and exact history agree on the
   assert.equal(await handle.kill(), "already-stopped");
 });
 
-test("the board reads current work only for its visible born rows", async (t) => {
+test("the board skips work reads for hidden non-running rows while keeping running rows single-transaction", async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-akuma-board-"));
   const settled = await bornLineageAkuma({
     root: world, akumaName: "claude", draw: "b0a2d001", createdAt: "2026-08-08T00:00:03.000Z",
@@ -181,7 +181,8 @@ test("the board reads current work only for its visible born rows", async (t) =>
     return prepare.call(this, sql);
   });
   const page = await observeAkumaBoard(world, 1);
-  assert.deepEqual([...workReads], [paths.heart]);
+  assert.deepEqual([...workReads].sort(), [hidden.allocated.paths.heart, paths.heart].sort());
+  assert.equal(workReads.has(pathsForAkumaId(world, settled.id).heart), false);
   assert.deepEqual(page.rows?.map(({ id }) => id), [visible.allocated.id]);
   const work = page.rows?.[0]?.work;
   assert.ok(work?.kind === "open");

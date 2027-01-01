@@ -7,6 +7,7 @@ import { projectBoundedList, lifecycleSelection, type LifecycleSelection } from 
 import { akumaLifecycle } from "./heart/facts.js";
 import type { WorldRoot } from "../world.js";
 import { isCoordinateRunning, readCoordinateLife, rosterListRow } from "./akuma-observe.js";
+import type { RosterWorkMode } from "./heart/index.js";
 import { HeartAbsentError, reconcileHeartStorage } from "./heart/storage.js";
 import {
   akumaIdFromDirectoryName,
@@ -196,10 +197,11 @@ export async function reconcileAkumaHearts(world: WorldRoot, signal?: AbortSigna
 async function observeRows(
   rows: readonly KnownAkuma[],
   selection: LifecycleSelection | undefined,
+  workMode: RosterWorkMode = "never",
 ): Promise<Readonly<{ rows: readonly AkumaBoardRow[]; skipped: number }>> {
   const loaded = await boundedMap(rows, async ({ id, paths }) => {
     try {
-      return await rosterListRow(paths, id);
+      return await rosterListRow(paths, id, workMode);
     } catch {
       return undefined;
     }
@@ -337,12 +339,12 @@ export async function observeAkumaRoster(
 export async function observeAkumaBoard(path: WorldRoot, limit: number): Promise<AkumaBoardPage> {
   const observedAt = new Date().toISOString();
   const known = await knownAkuma(path);
-  const observed = await observeRows(known.rows, "all");
+  const observed = await observeRows(known.rows, "all", "running");
   const bounded = projectBoundedList(observed.rows, limit);
   const visible = await boundedMap(bounded.rows, async (row): Promise<AkumaBoardRow> => {
-    if (row.kind !== "born") return row;
+    if (row.kind !== "born" || row.work !== undefined) return row;
     try {
-      const detailed = await rosterListRow(pathsForAkumaId(path, row.id), row.id, true);
+      const detailed = await rosterListRow(pathsForAkumaId(path, row.id), row.id, "always");
       return detailed.kind === "born" ? detailed : row;
     } catch (cause) {
       return { ...row, work: { kind: "unavailable", cause } };

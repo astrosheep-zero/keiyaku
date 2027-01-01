@@ -248,8 +248,10 @@ function piImages(native: PiNativeSession, tells: readonly LaunchTell[]) {
   if (!tells.some((tell) => tell.images?.length)) return [];
   const { model, settingsManager } = native;
   if (settingsManager.getBlockImages()) refuseTellImages(tells, "Pi settings block image attachments");
-  if (model?.api === "pi-virtual") refuseTellImages(tells, "Pi cannot verify image support before virtual model routing");
-  if (model?.input.includes("image") !== true) refuseTellImages(tells, "Pi session model does not support image attachments");
+  if (model?.api === "pi-virtual")
+    refuseTellImages(tells, "Pi cannot verify image support before virtual model routing");
+  if (model?.input.includes("image") !== true)
+    refuseTellImages(tells, "Pi session model does not support image attachments");
   return tells.flatMap((tell) =>
     (tell.images ?? []).map(({ bytes, mimeType }) => ({
       type: "image" as const,

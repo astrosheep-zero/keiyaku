@@ -45,7 +45,14 @@ export async function spawnAkumaBody(launch: BodyLaunch): Promise<LiveBodyLaunch
       const tail = failed ? await readRunLogTail(exit.log) : undefined;
       const status = exit.code === null ? `signal ${exit.signal ?? "unknown"}` : `exit ${exit.code}`;
       return {
-        diagnostic: `pre-admission ${status}${tail ? `\n${tail.split("\n").map((line) => `  ${line}`).join("\n")}` : ""}`,
+        diagnostic: `pre-admission ${status}${
+          tail
+            ? `\n${tail
+                .split("\n")
+                .map((line) => `  ${line}`)
+                .join("\n")}`
+            : ""
+        }`,
         failed,
         held: exit.code === LEASH_HELD_EXIT,
         child: { log: { path: exit.log.path } },

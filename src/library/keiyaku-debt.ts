@@ -83,9 +83,10 @@ export async function debtAdd(at: KeiyakuFor, input: AddDebtInput | AddDebtDocum
   const coord = await coordinates(at);
   const world = coord.world ?? (await coord.establishWorld());
   const resolveExternal = externalNeeds(at, coord, world, input.signal);
-  const result = "input" in fields
-    ? await addDebt(world, fields.input, resolveExternal)
-    : await create(world, fields.document, input.signal, resolveExternal);
+  const result =
+    "input" in fields
+      ? await addDebt(world, fields.input, resolveExternal)
+      : await create(world, fields.document, input.signal, resolveExternal);
   if (result.kind === "accepted") await recordDebtAction(at, world, result.id, "debt.add");
   return result;
 }

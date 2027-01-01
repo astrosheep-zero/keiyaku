@@ -21,9 +21,13 @@ export async function readRunLogTail(reference: RunLogReference): Promise<string
       if (newline < 0) return undefined;
       text = text.slice(newline + 1);
     }
-    text = text.replace(/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])/gu, "")
+    text = text
+      .replace(/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])/gu, "")
       .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, "");
-    const lines = text.split("\n").filter((line) => line.trim().length > 0).slice(-10);
+    const lines = text
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .slice(-10);
     return lines.length ? lines.join("\n") : undefined;
   } catch {
     return undefined;
@@ -76,7 +80,8 @@ async function retainDetachedExitEvidence(
     written += write.bytesWritten;
   }
   const evidence = await log.stat();
-  if (evidence.size < before.size + marker.byteLength) throw new Error("run log shrank before exit evidence was retained");
+  if (evidence.size < before.size + marker.byteLength)
+    throw new Error("run log shrank before exit evidence was retained");
   const referenced = await open(path, "r");
   try {
     const current = await referenced.stat();

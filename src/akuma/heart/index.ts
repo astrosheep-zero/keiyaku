@@ -752,8 +752,11 @@ function admitImageRefusals(heart: DatabaseSync, { turnSequence, tellIds, diagno
     WHERE b.tell_id = ? AND b.turn_sequence = ? LIMIT 1`);
   for (const id of tellIds) {
     const tell = tellFact(heart, id);
-    if (tell?.state !== "pending" || !attached.get(id, turnSequence) ||
-      tell.deliveries.some((delivery) => delivery.turnSequence === turnSequence))
+    if (
+      tell?.state !== "pending" ||
+      !attached.get(id, turnSequence) ||
+      tell.deliveries.some((delivery) => delivery.turnSequence === turnSequence)
+    )
       throw new Error(`Akuma Tell ${id} has no unsubmitted image binding to Turn ${turnSequence}`);
     if (isTellProtectedByPause(heart, id, body.sequence)) throw new BodyControlledError();
     tellTerminalWriter(heart, "undelivered", at, tell.deliveries.length === 0, diagnostic)(id);
@@ -767,11 +770,19 @@ export async function refuseLiveImageTell(paths: AkumaPaths, input: ImageRefusal
   });
 }
 
-export async function endTurn(paths: AkumaPaths, input: TurnEndInput, refusedImages?: readonly string[]): Promise<ObservedTurnEnd> {
+export async function endTurn(
+  paths: AkumaPaths,
+  input: TurnEndInput,
+  refusedImages?: readonly string[],
+): Promise<ObservedTurnEnd> {
   return await withHeartTransaction(paths, (heart) => {
     if (refusedImages !== undefined) {
       if (input.outcome.kind !== "failed") throw new Error("An unsubmitted launch cannot produce an answer");
-      const { turnSequence, completedAt: at, outcome: { diagnostic } } = input;
+      const {
+        turnSequence,
+        completedAt: at,
+        outcome: { diagnostic },
+      } = input;
       admitImageRefusals(heart, { turnSequence, tellIds: refusedImages, diagnostic, at });
       heart.prepare("UPDATE turns SET launch_refused = 1 WHERE sequence = ?").run(turnSequence);
     }
@@ -823,13 +834,19 @@ export function createBodyHeartReader(paths: AkumaPaths) {
   };
 }
 
-export function readRosterSnapshot(paths: AkumaPaths, includeWork = false) {
+export type RosterWorkMode = "never" | "running" | "always";
+
+export function readRosterSnapshot(paths: AkumaPaths, workMode: RosterWorkMode = "never") {
   return withReadOnlyHeart(paths, (heart) => {
     const roster = {
       ...statusLifeFacts(heart),
       pending: pendingTellCount(heart),
       surveillants: observeSurveillance(heart),
     };
+    const includeWork =
+      workMode === "always" ||
+      (workMode === "running" &&
+        life({ leash: "held", body: roster.latestBody, kill: roster.latestKill }) === "running");
     if (!includeWork || roster.soul === null) return { ...roster, work: undefined };
     try {
       return { ...roster, work: { kind: "read" as const, ...statusFacts(heart) } };
@@ -1358,9 +1375,9 @@ function requireTell(database: DatabaseSync, id: string): void {
 }
 
 function undeliveredReceipt(database: DatabaseSync, id: string) {
-  return database.prepare(
-    "SELECT undelivered, image_refusal FROM tell_terminal_receipts WHERE tell_id = ? AND kind = 'undelivered'",
-  ).get(id) as { undelivered: number; image_refusal: string | null } | undefined;
+  return database
+    .prepare("SELECT undelivered, image_refusal FROM tell_terminal_receipts WHERE tell_id = ? AND kind = 'undelivered'")
+    .get(id) as { undelivered: number; image_refusal: string | null } | undefined;
 }
 
 function imageRefusal(receipt: ReturnType<typeof undeliveredReceipt>) {
@@ -1370,7 +1387,7 @@ function imageRefusal(receipt: ReturnType<typeof undeliveredReceipt>) {
 
 function tellNegativeEvidence(database: DatabaseSync, id: string) {
   const receipt = undeliveredReceipt(database, id);
-  return imageRefusal(receipt) ?? (receipt?.undelivered === 1 ? { kind: "undelivered" } as const : undefined);
+  return imageRefusal(receipt) ?? (receipt?.undelivered === 1 ? ({ kind: "undelivered" } as const) : undefined);
 }
 
 function insertTellDeliveryFact(database: DatabaseSync, input: TellDeliveryInput): boolean {
@@ -1391,12 +1408,14 @@ function insertTellDeliveryFact(database: DatabaseSync, input: TellDeliveryInput
 }
 
 function tellTerminalWriter(database: DatabaseSync, kind: string, at: string, exact = false, refusal?: string) {
-  const insert = database.prepare(`INSERT INTO tell_terminal_receipts(tell_id, kind, received_at, undelivered, image_refusal)
+  const insert =
+    database.prepare(`INSERT INTO tell_terminal_receipts(tell_id, kind, received_at, undelivered, image_refusal)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(tell_id, kind) DO UPDATE SET undelivered = MAX(undelivered, excluded.undelivered),
       image_refusal = COALESCE(image_refusal, excluded.image_refusal)
     WHERE excluded.undelivered > undelivered OR (image_refusal IS NULL AND excluded.image_refusal IS NOT NULL)`);
-  return (id: string) => insert.run(id, kind, at, Number(exact && kind === "undelivered"), refusal ?? null).changes !== 0;
+  return (id: string) =>
+    insert.run(id, kind, at, Number(exact && kind === "undelivered"), refusal ?? null).changes !== 0;
 }
 
 function tellIdsForFence(database: DatabaseSync, turnSequence: number, fence: string): readonly string[] {
@@ -1422,7 +1441,8 @@ export async function readLaunchTells(
   const active = await withReadOnlyHeart(paths, (heart) => openTurnsForBody(heart, bodySequence, true));
   let available = pending;
   if (pause?.bodySequence === bodySequence) {
-    const frontier = pause.frontierTellId === undefined ? undefined : pending.find((tell) => tell.id === pause.frontierTellId);
+    const frontier =
+      pause.frontierTellId === undefined ? undefined : pending.find((tell) => tell.id === pause.frontierTellId);
     available = frontier === undefined ? [] : pending.filter((tell) => tell.sequence < frontier.sequence);
   }
   return available.filter((tell) => tell.binding === undefined || !active.includes(tell.binding.turnSequence));

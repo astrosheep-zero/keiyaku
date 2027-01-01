@@ -103,10 +103,14 @@ export function relationProblem(board: DebtBoard, id: DebtId, added: readonly De
 
 function cycleComponents(board: DebtBoard): readonly (readonly DebtId[])[] {
   const ids = sorted([...board.debts.keys()].map((id) => ({ id }))).map(({ id }) => id as DebtId);
-  const edges = new Map(ids.map((id) => [
-    id,
-    board.debts.get(id)!.needs.filter((target): target is DebtId => !isContractNeedId(target) && board.debts.has(target)),
-  ]));
+  const edges = new Map(
+    ids.map((id) => [
+      id,
+      board.debts
+        .get(id)!
+        .needs.filter((target): target is DebtId => !isContractNeedId(target) && board.debts.has(target)),
+    ]),
+  );
   const reverse = new Map(ids.map((id) => [id, [] as DebtId[]]));
   for (const [id, targets] of edges) for (const target of targets) reverse.get(target)!.push(id);
 
@@ -158,7 +162,8 @@ export function diagnoseBoard(board: DebtBoard): readonly DebtDoctorIssue[] {
   for (const debt of sorted(board.debts.values()))
     for (const target of debt.needs) {
       if (target === debt.id) issues.push({ kind: "self-relation", debtId: debt.id });
-      else if (debtRef(board, target).state === "missing") issues.push({ kind: "missing-target", debtId: debt.id, target });
+      else if (debtRef(board, target).state === "missing")
+        issues.push({ kind: "missing-target", debtId: debt.id, target });
     }
   for (const debts of cycleComponents(board)) issues.push({ kind: "cycle", debts });
   return issues;

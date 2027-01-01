@@ -219,7 +219,10 @@ async function submitPendingLiveTells(
       if (submission instanceof ImageTellRefusal) {
         if (submission.tellIds.length !== 1 || submission.tellIds[0] !== tell.id) throw submission;
         await refuseLiveImageTell(input.paths, {
-          turnSequence, tellIds: [tell.id], diagnostic: submission.message, at: input.now(),
+          turnSequence,
+          tellIds: [tell.id],
+          diagnostic: submission.message,
+          at: input.now(),
         });
         return "processed" as const;
       }
@@ -479,12 +482,15 @@ export async function driveTurn(input: DriveTurnInput): Promise<TurnDriveResult>
           : { ...result, session };
     admissionAttempted = true;
     const terminal = await endTurn(
-      input.paths, { turnSequence: startingTurn!, outcome, completedAt: input.now() }, refusal?.tellIds,
+      input.paths,
+      { turnSequence: startingTurn!, outcome, completedAt: input.now() },
+      refusal?.tellIds,
     );
     await input.turnOutcome(terminal, supervisor.signal);
-    ending = outcome.kind === "answered" || refusal !== undefined
-      ? { kind: "continue" }
-      : { kind: "failed", diagnostic: outcome.diagnostic };
+    ending =
+      outcome.kind === "answered" || refusal !== undefined
+        ? { kind: "continue" }
+        : { kind: "failed", diagnostic: outcome.diagnostic };
   };
   try {
     const recipe = await readTurnRecipe(input.paths, input.soul);

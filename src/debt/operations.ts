@@ -257,9 +257,14 @@ async function debtRows(
   selected: readonly DebtDocument[],
   resolveExternal?: ExternalNeedResolver,
 ): Promise<readonly DebtSummary[]> {
-  const observed = resolveExternal === undefined
-    ? board
-    : await withExternalNeeds(board, selected.flatMap((debt) => debt.state === "open" ? debt.needs : []), resolveExternal);
+  const observed =
+    resolveExternal === undefined
+      ? board
+      : await withExternalNeeds(
+          board,
+          selected.flatMap((debt) => (debt.state === "open" ? debt.needs : [])),
+          resolveExternal,
+        );
   return selected.map((debt) => projectDebtSummary(observed, debt));
 }
 
@@ -304,5 +309,9 @@ export async function observeActiveDebtBoard(world: WorldRoot, limit: number, re
 export async function readDebtBoard(world: WorldRoot, resolveExternal?: ExternalNeedResolver): Promise<DebtBoard> {
   const board = (await readBoard(world)).board;
   if (resolveExternal === undefined) return board;
-  return withExternalNeeds(board, [...board.debts.values()].flatMap(({ needs }) => needs), resolveExternal);
+  return withExternalNeeds(
+    board,
+    [...board.debts.values()].flatMap(({ needs }) => needs),
+    resolveExternal,
+  );
 }

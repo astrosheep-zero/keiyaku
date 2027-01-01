@@ -160,7 +160,9 @@ export function tellAnswerResult(
         ...facts,
         errors: Object.freeze([first, ...rest] as const),
         ...((wake.kind === "failed" && wake.reason === "undelivered") ||
-          (wake.kind === "image-refused" && wake.undelivered) ? { undelivered: true } : {}),
+        (wake.kind === "image-refused" && wake.undelivered)
+          ? { undelivered: true }
+          : {}),
       };
 }
 

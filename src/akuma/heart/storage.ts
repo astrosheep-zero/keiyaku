@@ -464,7 +464,11 @@ async function upgradeHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<bo
   return upgraded;
 }
 
-async function preserveHeartTimes<T>(path: string, beforeProbe: Stats | undefined, maintain: () => Promise<T>): Promise<T> {
+async function preserveHeartTimes<T>(
+  path: string,
+  beforeProbe: Stats | undefined,
+  maintain: () => Promise<T>,
+): Promise<T> {
   const before = await lstat(path).catch(() => undefined);
   try {
     return await maintain();

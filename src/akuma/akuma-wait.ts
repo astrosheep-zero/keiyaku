@@ -253,9 +253,8 @@ export async function executeWaitAkuma(
   const ids = [...new Set(input.ids)];
   const observer = createAkumaWaitObserver(input.path, ids, input.timeoutMs);
   const clock = startWaitClock(input.timeoutMs, input.signal);
-  const files = input.timeoutMs === 0
-    ? []
-    : ids.flatMap((id) => heartWatchFiles(pathsForAkumaId(input.path, id).heart));
+  const files =
+    input.timeoutMs === 0 ? [] : ids.flatMap((id) => heartWatchFiles(pathsForAkumaId(input.path, id).heart));
   const wake = createDirectoryWake(files, clock.signal);
   const complete = () =>
     ids.length > 0 && (input.completion === "any" ? ids.some(observer.satisfied) : ids.every(observer.satisfied));

@@ -159,7 +159,10 @@ export async function catalogueDebts(
 ): Promise<DebtList> {
   return { ...(await listDebts(world, selection, limit, ids, resolveExternal)), kind: "debt-catalogue" };
 }
-export async function diagnoseDebts(world: WorldRoot, resolveExternal?: ExternalNeedResolver): Promise<DebtDoctorReport> {
+export async function diagnoseDebts(
+  world: WorldRoot,
+  resolveExternal?: ExternalNeedResolver,
+): Promise<DebtDoctorReport> {
   const issues = nonEmptyDebtValues(diagnoseBoard(await readDebtBoard(world, resolveExternal)));
   return { kind: "present", ...(issues === undefined ? {} : { issues }) };
 }
