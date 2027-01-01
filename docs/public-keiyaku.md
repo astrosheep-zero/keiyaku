@@ -92,6 +92,11 @@ existing work belongs to Wait. Kill confirms selected stops.
 Standalone Akuma and Akumas SDK observation and hosting remain independent
 capabilities, not invocation conveniences.
 
+Invocation Contract history enriches both pages and exact reads with read-only
+provenance from the selected Contract Repo's World-local Attribution. Missing
+provenance is omitted; unavailable or corrupt Attribution is diagnostic and
+never prevents reading the journal. Native Contract history remains identity-blind.
+
 The invocation World is distinct from an explicitly selected Contract Repo:
 selecting a Repo never retargets the World. Contract operations still read
 project Settings from the selected Contract Repo's canonical primary worktree

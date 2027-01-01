@@ -41,7 +41,7 @@ import { contractId, type ContractId, type JournalEntry } from "../core/facts/ty
 import { contractIdSchema } from "../git/identity.js";
 import { Settings } from "../settings.js";
 import { World, type WorldRoot } from "../world.js";
-import { withOutcomeReceipt, type ContractVerb } from "./outcome.js";
+import { errorCategory, withOutcomeReceipt, type ContractVerb } from "./outcome.js";
 import { listKeis } from "./contract-composition.js";
 import { resolveContractWorktree } from "./contract-address.js";
 import { reconcileLocal } from "./reconcile.js";
@@ -56,7 +56,7 @@ import {
   createKeiHandle,
   deliverContract,
   previewContract,
-  readContractHistory,
+  readContractHistoryWithEntries,
   readGuidance,
   reviewContract,
   verifyContract,
@@ -66,7 +66,14 @@ import type { BindOutcome } from "./contract-outcomes.js";
 import { nukeWithGit } from "./nuke.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import * as debt from "./keiyaku-debt.js";
-import { attemptAttributionWrite, recordActions, fleetEntities, type RecordActionInput } from "../attribution/index.js";
+import {
+  attemptAttributionWrite,
+  recordActions,
+  fleetEntities,
+  listActions,
+  type RecordActionInput,
+} from "../attribution/index.js";
+import type { ContractHistory, ContractHistoryAttribution, ContractJournalRow } from "./contract-types.js";
 
 export type KeiyakuFor = Readonly<{
   cwd: string;
@@ -82,6 +89,71 @@ type EmptyVerb = { [K in VerbName]: {} extends VerbInput<K> ? K : never }[VerbNa
 type Executions = {
   [K in VerbName]: (input: ParsedInput<K>, controls: VerbRunFor<K>) => Promise<VerbOutput<K>>;
 };
+
+async function historyAliases(history: Extract<ContractHistory, { kind: "contract" }>, world: WorldRoot | null) {
+  if (world === null || !history.events.some((event) => event.kind === "dispatch")) return history;
+  const aliases = await aliasesAt(world);
+  if (aliases.kind !== "present" || aliases.value.length === 0) return history;
+  const byAkuma = new Map<string, string[]>();
+  for (const binding of aliases.value) {
+    const names = byAkuma.get(binding.akumaId) ?? [];
+    names.push(binding.alias);
+    byAkuma.set(binding.akumaId, names);
+  }
+  return {
+    ...history,
+    events: history.events.map((event) => {
+      if (event.kind !== "dispatch") return event;
+      const names = byAkuma.get(event.akumaId);
+      return names === undefined ? event : { ...event, aliases: names };
+    }),
+  };
+}
+
+async function enrichContractHistory(
+  history: Extract<ContractHistory, { kind: "contract" | "contract-exact" }>,
+  entryIds: ReadonlyMap<string, string> | undefined,
+  repoRoot: string,
+  id: ContractId,
+): Promise<ContractHistory> {
+  if (entryIds === undefined || entryIds.size === 0) return history;
+  try {
+    const actions = await listActions(await World.prove(repoRoot), { entityId: id });
+    const byRef = new Map<string, ContractHistoryAttribution | undefined>();
+    for (const { refId, caller, provider, model, effort } of actions) {
+      if (refId === undefined || byRef.has(refId)) continue;
+      if (caller === undefined && provider === undefined && model === undefined && effort === undefined) {
+        byRef.set(refId, undefined);
+        continue;
+      }
+      byRef.set(refId, {
+        ...(caller === undefined ? {} : { caller }),
+        ...(provider === undefined ? {} : { provider }),
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+      });
+    }
+    const enrich = (event: ContractJournalRow): ContractJournalRow => {
+      const ref = entryIds.get(event.id);
+      const attribution = ref === undefined ? undefined : byRef.get(ref);
+      return attribution === undefined ? event : { ...event, attribution };
+    };
+    return history.kind === "contract-exact"
+      ? { ...history, event: enrich(history.event) }
+      : { ...history, events: history.events.map((event) => (event.kind === "dispatch" ? event : enrich(event))) };
+  } catch (error) {
+    const category = errorCategory(error);
+    if (category === "aborted") throw error;
+    return {
+      ...history,
+      attribution: {
+        kind: "unavailable",
+        category: category === "authority-corruption" ? category : "internal",
+        diagnostic: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+}
 
 function executionSignal(controls: KeiyakuRunOptions) {
   return controls.signal === undefined ? {} : { signal: controls.signal };
@@ -317,26 +389,14 @@ export class Keiyaku {
         if (at.repo === undefined) throw usageError("this command requires a resolved Repo");
         const scope = scopeForRepo(at.repo);
         const id = await this.#contractId(scope, at.cwd, selector === undefined ? undefined : contractId(selector));
-        const result = await readContractHistory(scope, id, item === undefined ? page : { item });
-        if (result.kind !== "contract" || at.world === null || !result.events.some((ev) => ev.kind === "dispatch")) {
-          return result;
-        }
-        const aliases = await aliasesAt(at.world);
-        if (aliases.kind !== "present" || aliases.value.length === 0) return result;
-        const byAkuma = new Map<string, string[]>();
-        for (const binding of aliases.value) {
-          const list = byAkuma.get(binding.akumaId);
-          if (list === undefined) byAkuma.set(binding.akumaId, [binding.alias]);
-          else list.push(binding.alias);
-        }
-        return {
-          ...result,
-          events: result.events.map((event) => {
-            if (event.kind !== "dispatch") return event;
-            const names = byAkuma.get(event.akumaId);
-            return names === undefined ? event : { ...event, aliases: names };
-          }),
-        };
+        const { history, entryIds } = await readContractHistoryWithEntries(
+          scope,
+          id,
+          item === undefined ? page : { item },
+        );
+        if (history.kind !== "contract" && history.kind !== "contract-exact") return history;
+        const aliased = history.kind === "contract" ? await historyAliases(history, at.world) : history;
+        return enrichContractHistory(aliased, entryIds, at.repo.root, id);
       }
       const { world } = await this.#akumaCoordinates("none");
       return historyAkuma(world, selector, item === undefined ? page : { id: item });

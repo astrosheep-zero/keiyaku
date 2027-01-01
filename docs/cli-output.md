@@ -210,8 +210,11 @@ timestamps, optional Dispatch rows with resolved aliases (collapsing same-minute
 bursts), compact amendment summaries (changed sections, line counts, metadata),
 and inline previews of amendment and abandonment reasons, delivery notes, and
 review summaries without raw SHA-256 hashes.
-Partial or unavailable Dispatch coverage stays distinct beside readable rows.
-Exact reads return the full retained historical record without substituting
+Timeline attribution identifies the immutable Akuma or a shortened external caller,
+omitting absent provenance and execution runtime. Unavailable Attribution remains
+explicit beside readable rows, as does partial or unavailable Dispatch coverage.
+Exact reads retain the full caller identity and available execution runtime, and
+return the full retained historical record without substituting
 current guidance; an exact amendment retains its full reason and defaults to
 changed metadata and a unified diff against the preceding terms snapshot. The
 full historical document is available on request.

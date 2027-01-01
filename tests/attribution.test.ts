@@ -19,7 +19,9 @@ import {
   recordActions,
 } from "../src/attribution/index.js";
 import { KeiyakuError } from "../src/errors.js";
-import { Attribution, Keiyaku } from "../src/index.js";
+import { Attribution, Keiyaku, Keis, Repo } from "../src/index.js";
+import { cliJson, runCli } from "./support/cli-fixtures.js";
+import type { ContractHistory } from "../src/library/contract-types.js";
 import { observeContractAt } from "../src/git/observe.js";
 import { withGitDecodeChannel } from "../src/git/read-observation.js";
 import { repositoryAt } from "../src/git/repository.js";
@@ -160,7 +162,12 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   const selector = bound.contractId;
   commitCandidate(repository, bound.worktreePath!);
   accepted(await facet.amend({ selector, reason: "Exercise invocation attribution.", edits: [{ oldText: "Call only the package-root API.", newText: "Invoke through the facet." }] }));
-  accepted(await facet.review({ selector, verdict: "unsatisfied", summary: "Additional work remains" }));
+  const actorExecution = { provider: "test-provider", model: "review-model", effort: "low" };
+  const actorEnvironment = { KEIYAKU_ACTOR_ID: FIRST, KEIYAKU_ACTOR_WORLD: world,
+    KEIYAKU_ACTOR_PROVIDER: actorExecution.provider, KEIYAKU_ACTOR_MODEL: actorExecution.model,
+    KEIYAKU_ACTOR_EFFORT: actorExecution.effort };
+  const actorFacet = Keiyaku.for({ cwd: world, repo: repository.path, home: world, environment: actorEnvironment });
+  accepted(await actorFacet.review({ selector, verdict: "unsatisfied", summary: "Additional work remains" }));
   assert.equal(await checkAdmission(facet.verify({ selector })), "admitted");
   assert.equal(await checkAdmission(facet.verify({ selector })), "reused");
   await facet.deliver({ selector, dryRun: true });
@@ -172,10 +179,48 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   const { entries } = await withGitDecodeChannel(git, (channel) => observeContractAt(git, channel, selector));
   assert.deepEqual(entries.map(({ kind }) => kind), ["bind", "amend", "attestation", "attestation", "deliver", "abandoned"]);
   const actions = ["bind", "amend", "review", "verify", "deliver", "abandon"];
+  const provenance = entries.map((_entry, i) => i === 2
+    ? { caller: akumaCaller(world), ...actorExecution }
+    : { caller: ROOT, ...execution });
   assert.deepEqual((await listActions(repoWorld)).map(({ sequence: _sequence, ...row }) => row), entries.map((fact, i) => ({
-    entityId: selector, action: actions[i], refId: fact.entry, at: fact.at, caller: ROOT, ...execution,
+    entityId: selector, action: actions[i], refId: fact.entry, at: fact.at, ...provenance[i],
   })));
   assert.deepEqual(await listActions(world), []);
+
+  const page = await facet.history({ selector });
+  assert.equal(page.kind, "contract");
+  if (page.kind !== "contract") throw new Error("expected page");
+  const journalRows = page.events.filter((event) => event.kind !== "dispatch");
+  assert.deepEqual(journalRows.map((row) => row.attribution), provenance);
+  const pure = await Keis.of(await Repo.at(repository.path)).kei(selector).history();
+  assert.equal(pure.kind, "contract");
+  if (pure.kind !== "contract") throw new Error("expected pure page");
+  assert.ok(pure.events.every((row) => row.kind === "dispatch" || row.attribution === undefined));
+  const runtime = { cwd: world, environment };
+  const repoOption = ["--repo", repository.path];
+  const text = await runCli(["history", selector, ...repoOption], runtime);
+  assert.equal(text.exit, 0, text.stderr);
+  assert.match(text.stdout, /· by pi:owner:session:o…/u);
+  assert.ok(text.stdout.includes(`· by ${FIRST} — Additional work remains`));
+  const json = await cliJson<ContractHistory>(["history", selector, ...repoOption], runtime);
+  assert.deepEqual(json.value, page);
+  for (const [index, row] of journalRows.entries()) {
+    const exact = await facet.history({ selector, item: row.id });
+    assert.equal(exact.kind, "contract-exact");
+    if (exact.kind !== "contract-exact") throw new Error("expected exact history");
+    assert.deepEqual(exact.event.attribution, provenance[index]);
+    const cli = await runCli(["history", selector, row.id, ...repoOption], runtime);
+    assert.equal(cli.exit, 0, cli.stderr);
+    if (index === 2) {
+      assert.ok(cli.stdout.includes(`  by  ${FIRST} · world ${world}`));
+      assert.match(cli.stdout, /  runtime  test-provider · review-model · low/u);
+    } else {
+      assert.match(cli.stdout, /  by  pi:owner:session:one/u);
+      assert.match(cli.stdout, /  runtime  pi · fixture-caller · high/u);
+    }
+    const exactJson = await cliJson<ContractHistory>(["history", selector, row.id, ...repoOption], runtime);
+    assert.deepEqual(exactJson.value, exact);
+  }
 
   const unrecorded = accepted(await facet.bind({ terms: document("true"), target: null, gates: ["reviewed"] }));
   commitCandidate(repository, unrecorded.worktreePath!);
@@ -185,6 +230,21 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   await writeFile(attributionDbPath(repoWorld), "not SQLite");
   accepted(await facet.abandon({ selector: unrecorded.contractId }));
   assert.equal(await readFile(attributionDbPath(repoWorld), "utf8"), "not SQLite");
+  for (const item of [undefined, "1"]) {
+    const history = await facet.history({ selector, ...(item === undefined ? {} : { item }) });
+    assert.ok(history.kind === "contract" || history.kind === "contract-exact");
+    assert.equal(history.attribution?.kind, "unavailable");
+    assert.equal(history.attribution?.category, "authority-corruption");
+    if (history.kind === "contract") {
+      assert.ok(history.events.length > 0);
+      assert.deepEqual(history.events.map((event) => event.kind), page.events.map((event) => event.kind));
+    } else {
+      assert.equal(history.event.kind, "bind");
+    }
+    const output = await runCli(["history", selector, ...(item === undefined ? [] : [item]), ...repoOption], runtime);
+    assert.equal(output.exit, 0, output.stderr);
+    assert.match(output.stdout, /! Attribution unavailable/u);
+  }
   const journal = await withGitDecodeChannel(git, (channel) => observeContractAt(git, channel, unrecorded.contractId));
   assert.equal(journal.entries.at(-1)?.kind, "abandoned");
 
@@ -203,6 +263,25 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   assert.equal((await debts.debtUpdate({ debt: documented.id, title: "Third title" })).kind, "accepted");
   assert.equal((await debts.debtAdd({ title: "Created after corruption" })).kind, "accepted");
   assert.equal(await readFile(attributionDbPath(world), "utf8"), "not SQLite");
+});
+
+test("Contract history leaves missing Attribution absent", async (t) => {
+  const repository = repositoryWithMain();
+  const bound = accepted(await Keis.of(await Repo.at(repository.path)).bind({ terms: document(), target: null }));
+  const elsewhere = await scratch(t);
+  const world = await World.prove(repository.path);
+  const path = attributionDbPath(world);
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+  const facet = Keiyaku.for({ cwd: elsewhere, repo: repository.path, environment: {} });
+  for (const item of [undefined, "1"]) {
+    const history = await facet.history({ selector: bound.contractId, ...(item === undefined ? {} : { item }) });
+    assert.ok(history.kind === "contract" || history.kind === "contract-exact");
+    assert.equal(history.attribution, undefined);
+    const rows = history.kind === "contract" ? history.events : [history.event];
+    assert.ok(rows.every((row) => row.kind === "dispatch" || row.attribution === undefined));
+  }
+  await assert.rejects(lstat(path), { code: "ENOENT" });
+  await assert.rejects(lstat(join(elsewhere, ".keiyaku")), { code: "ENOENT" });
 });
 
 test("caller codec preserves canonical coordinates containing separators", () => {

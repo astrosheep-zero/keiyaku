@@ -1,6 +1,11 @@
 import type { ContractHistory } from "../../index.js";
 import { unifiedLineDiff } from "../../history.js";
-import type { AmendHistoryChanges, ContractDispatchRow, ContractHistoryEvent } from "../../library/contract-types.js";
+import type {
+  AmendHistoryChanges,
+  ContractDispatchRow,
+  ContractHistoryEvent,
+  ContractHistoryAttribution,
+} from "../../library/contract-types.js";
 import { clipPreviewToColumns } from "../../text-preview.js";
 import { gateDisplayName, lifecycleWord, requirementText, shortGitId } from "./contract-observation.js";
 import { receiptPayload } from "./receipt.js";
@@ -116,7 +121,34 @@ function amendSummaryParts(
   return parts;
 }
 
-function attestationLine(event: Extract<ContractHistoryEvent, { kind: "attestation" }>): string {
+function compactActor(attribution: ContractHistoryAttribution | undefined): string | undefined {
+  const caller = attribution?.caller;
+  if (caller?.kind === "akuma") return safeText(caller.akumaId);
+  if (caller?.kind === "external") {
+    const id = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,})$/iu.test(caller.id)
+      ? caller.id.slice(0, 8)
+      : clipPreviewToColumns(caller.id, 16);
+    return `${safeText(caller.integration)}:${safeText(id)}`;
+  }
+  return attribution?.model === undefined ? undefined : safeText(attribution.model);
+}
+
+function attributionLines(attribution: ContractHistoryAttribution | undefined): string[] {
+  if (attribution === undefined) return [];
+  const { caller, provider, model, effort } = attribution;
+  const by =
+    caller === undefined
+      ? []
+      : [
+          caller.kind === "akuma"
+            ? `  by  ${safeText(caller.akumaId)} · world ${safeText(caller.world)}`
+            : `  by  ${safeText(`${caller.integration}:${caller.id}`)}`,
+        ];
+  const runtime = [provider, model, effort].filter((part): part is string => part !== undefined);
+  return [...by, ...(runtime.length === 0 ? [] : [`  runtime  ${runtime.map(safeText).join(" · ")}`])];
+}
+
+function attestationLine(event: Extract<ContractHistoryEvent, { kind: "attestation" }>, by: string): string {
   const mark = event.verdict === "satisfied" ? "✓" : "×";
   const gate = compactGateName(event.gate);
   const qualifier =
@@ -130,37 +162,39 @@ function attestationLine(event: Extract<ContractHistoryEvent, { kind: "attestati
         ? ` ${requirementText(event.requirement)}`
         : "";
   const preview = inlineSummary(event.summary);
-  if (preview !== undefined) return `${mark} ${gate}${qualifier} — ${preview}`;
+  if (preview !== undefined) return `${mark} ${gate}${qualifier}${by} — ${preview}`;
   const subject = parseSubject(event.subject);
-  if (subject.compactRef !== undefined) return `${mark} ${gate}${qualifier} (${subject.compactRef})`;
-  return `${mark} ${gate}${qualifier} · subject ${subject.formatted}`;
+  if (subject.compactRef !== undefined) return `${mark} ${gate}${qualifier} (${subject.compactRef})${by}`;
+  return `${mark} ${gate}${qualifier} · subject ${subject.formatted}${by}`;
 }
 
 function eventLine(event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>): string {
+  const actor = compactActor(event.attribution);
+  const by = actor === undefined ? "" : ` · by ${actor}`;
   switch (event.kind) {
     case "bind": {
       const gates = event.gates?.map(compactGateName) ?? [];
       const gateFact = gates.length === 0 ? "" : ` · gates ${gates.join(", ")}`;
-      return `bound to ${targetName(event.target)} @ ${shortGitId(event.start)}${gateFact}`;
+      return `bound to ${targetName(event.target)} @ ${shortGitId(event.start)}${gateFact}${by}`;
     }
     case "amend": {
       const parts = amendSummaryParts(event.changes, event.target);
       const preview = inlineSummary(event.note);
-      return `amended${parts.length === 0 ? "" : ` ${parts.join(" · ")}`}${preview === undefined ? "" : ` — ${preview}`}`;
+      return `amended${parts.length === 0 ? "" : ` ${parts.join(" · ")}`}${by}${preview === undefined ? "" : ` — ${preview}`}`;
     }
     case "deliver": {
       const preview = inlineSummary(event.note);
-      return `delivered ${shortGitId(event.candidate)}${preview === undefined ? "" : ` — ${preview}`}`;
+      return `delivered ${shortGitId(event.candidate)}${by}${preview === undefined ? "" : ` — ${preview}`}`;
     }
     case "reintegrated":
-      return `integrated ${shortGitId(event.predecessor)}..${shortGitId(event.integration)}`;
+      return `integrated ${shortGitId(event.predecessor)}..${shortGitId(event.integration)}${by}`;
     case "attestation":
-      return attestationLine(event);
+      return attestationLine(event, by);
     case "claimed":
-      return lifecycleWord("claimed");
+      return `${lifecycleWord("claimed")}${by}`;
     case "abandoned": {
       const preview = inlineSummary(event.note);
-      return `abandoned${preview === undefined ? "" : ` — ${preview}`}`;
+      return `abandoned${by}${preview === undefined ? "" : ` — ${preview}`}`;
     }
   }
 }
@@ -244,6 +278,7 @@ function exactEventLines(
   const diff = showAmendDiff ? unifiedLineDiff(previousDocument, event.document) : [];
   return [
     `${localTimestamp(event.at)}  #${event.id}  ${event.kind}`,
+    ...attributionLines(event.attribution),
     ...semanticBody(event, showAmendDiff),
     ...(showAmendDiff
       ? diff.length === 0
@@ -270,7 +305,13 @@ export function renderContractHistory(
   options: ContractHistoryRenderOptions = {},
 ): string {
   const header = `history  ${history.contractId}`;
-  if (history.kind === "contract-exact") return [header, "", ...exactEventLines(history, options)].join("\n");
+  if (history.kind === "contract-exact")
+    return [
+      header,
+      "",
+      ...exactEventLines(history, options),
+      ...(history.attribution === undefined ? [] : ["", attributionDiagnostic(history.attribution)]),
+    ].join("\n");
   const lines = [header, ""];
   if (history.omitted !== undefined) lines.push(omissionText(history.omitted), "");
 
@@ -312,5 +353,15 @@ export function renderContractHistory(
     const omitted = kind === "partial" ? ` · ${history.dispatches.count} skipped` : "";
     lines.push("", `! Dispatch history ${kind}${omitted} · ${category} · ${safeText(diagnostic)}`);
   }
+  if (history.attribution !== undefined) {
+    if (history.dispatches === undefined) lines.push("");
+    lines.push(attributionDiagnostic(history.attribution));
+  }
   return lines.join("\n");
+}
+
+function attributionDiagnostic(
+  value: NonNullable<Extract<ContractHistory, { kind: "contract" }>["attribution"]>,
+): string {
+  return `! Attribution unavailable · ${value.category} · ${safeText(value.diagnostic)}`;
 }

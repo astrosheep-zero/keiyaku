@@ -437,27 +437,46 @@ export function readContractHistory(
   id: ContractId,
   request: ReturnType<typeof historyRequest>,
 ): Promise<ContractHistory> {
+  return readContractHistoryWithEntries(scope, id, request).then(({ history }) => history);
+}
+
+export function readContractHistoryWithEntries(
+  scope: RepositoryScope,
+  id: ContractId,
+  request: ReturnType<typeof historyRequest>,
+): Promise<Readonly<{ history: ContractHistory; entryIds?: ReadonlyMap<string, JournalEntry["entry"]> }>> {
   return readContractValue(() =>
     withGitDecodeChannel(scope, (channel) =>
       withGitReadObservation(scope, channel, async (observation) => {
         const record = contractJournal(await observeContractJournals(observation, [id]), id);
-        if (record.state === null) return { kind: "contract-missing", contractId: id };
+        if (record.state === null) return { history: { kind: "contract-missing", contractId: id } };
         const journal: ObservedJournal = {
           entries: record.entries,
           addresses: new Map(record.entries.map((entry, index) => [entry.entry, String(index + 1)])),
         };
         if ("item" in request) {
           const position = Number(request.item);
-          if (position > journal.entries.length) return { kind: "contract-unknown-history", contractId: id };
+          if (position > journal.entries.length)
+            return { history: { kind: "contract-unknown-history", contractId: id } };
           const { event, previousDocument } = projectJournalRows(journal, [position])[0]!;
           return {
-            kind: "contract-exact",
-            contractId: id,
-            event,
-            ...(previousDocument === undefined ? {} : { previousDocument }),
+            history: {
+              kind: "contract-exact",
+              contractId: id,
+              event,
+              ...(previousDocument === undefined ? {} : { previousDocument }),
+            },
+            entryIds: new Map([[event.id, journal.entries[position - 1]!.entry]]),
           };
         }
-        return await journalPage(observation, scope, id, journal, request);
+        const history = await journalPage(observation, scope, id, journal, request);
+        const entryIds = new Map<string, JournalEntry["entry"]>();
+        if (history.kind === "contract") {
+          for (const event of history.events) {
+            if (event.kind !== "dispatch") entryIds.set(event.id, journal.entries[Number(event.id) - 1]!.entry);
+          }
+        }
+        return { history, entryIds };
       }),
     ),
   );

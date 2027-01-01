@@ -60,6 +60,37 @@ test("Akuma status leads with the selected alias and current work, above copyabl
   assert.ok(!other.includes("watching"));
 });
 
+test("Contract history renders action attribution compactly and retains exact provenance", () => {
+  const event = { kind: "abandoned", id: "1", at: "2026-09-28T15:18:00Z", note: "Done" } as const;
+  const external = { kind: "external", integration: "pi", id: "12345678-aaaa-bbbb-cccc-123456789abc" } as const;
+  const attribution = { caller: external, provider: "pi", model: "model", effort: "high" };
+  const unavailable = { kind: "unavailable", category: "internal", diagnostic: "cannot read" } as const;
+  const page = renderContractHistory({ kind: "contract", contractId: contract, attribution: unavailable, events: [
+    { ...event, attribution },
+    { ...event, id: "2", attribution: { caller: { kind: "external", integration: "api", id: "abcdef0123456789" } } },
+    { ...event, id: "3", attribution: { caller: { kind: "akuma", akumaId: akuma, world: "/world" as never } } },
+    { ...event, id: "4" },
+    { ...event, id: "5", attribution: { caller: { kind: "external", integration: "api", id: "abcdefghijklmnopqrst" } } },
+    { ...event, id: "6", attribution: { model: "fallback-model" } },
+  ] });
+  assert.match(page, /abandoned · by pi:12345678 — Done/u);
+  assert.match(page, /abandoned · by api:abcdef01 — Done/u);
+  assert.match(page, /abandoned · by aku\/worker\/abcd1234 — Done/u);
+  assert.match(page, /#4\s+abandoned — Done/u);
+  assert.match(page, /abandoned · by api:abcdefghijklmno… — Done/u);
+  assert.match(page, /abandoned · by fallback-model — Done/u);
+  assert.doesNotMatch(page, /runtime| · high/u);
+  assert.match(page, /! Attribution unavailable · internal · cannot read/u);
+  const exact = renderContractHistory({ kind: "contract-exact", contractId: contract, event: { ...event, attribution }, attribution: unavailable });
+  assert.match(exact, /#1  abandoned\n  by  pi:12345678-aaaa-bbbb-cccc-123456789abc\n  runtime  pi · model · high/u);
+  assert.match(exact, /  runtime  pi · model · high/u);
+  assert.match(exact, /! Attribution unavailable · internal · cannot read/u);
+  const exactAkuma = renderContractHistory({ kind: "contract-exact", contractId: contract, event: {
+    ...event, attribution: { caller: { kind: "akuma", akumaId: akuma, world: "/world" as never } },
+  } });
+  assert.match(exactAkuma, /  by  aku\/worker\/abcd1234 · world \/world/u);
+});
+
 test("Contract history summarizes journal events while exact reads retain the historical terms", () => {
   const previous = "# Historical terms\n\n## Intent\nOriginal intent.\n\n## Region\n~~~\nsrc/a.ts\n~~~\n";
   const document = previous.replace("src/a.ts", "src/a.ts\nsrc/b.ts");

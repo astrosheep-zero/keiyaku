@@ -8,6 +8,8 @@ import type { Settings } from "../settings.js";
 import type { DebtId } from "../debt/identity.js";
 import type { AkumaId } from "../akuma/identity.js";
 import type { DispatchPartial } from "../dispatch/index.js";
+import type { AkumaCaller } from "../akuma/caller.js";
+import type { ExecutionAttribution } from "../attribution/index.js";
 
 /** Public gate words remain ordinary strings; private policy interprets them. */
 export type { Gate } from "../core/facts/types.js";
@@ -20,7 +22,13 @@ type HistoryTerms = Readonly<{
   after: readonly ContractId[];
   document: string;
 }>;
-type HistoryCommon = Readonly<{ id: string; at: string }>;
+export type ContractHistoryAttribution = ExecutionAttribution & Readonly<{ caller?: AkumaCaller }>;
+type HistoryUnavailable = Readonly<{
+  kind: "unavailable";
+  category: "authority-corruption" | "internal";
+  diagnostic: string;
+}>;
+type HistoryCommon = Readonly<{ id: string; at: string; attribution?: ContractHistoryAttribution }>;
 
 export type AmendHistoryChanges = Readonly<{
   sections?: readonly string[];
@@ -89,21 +97,17 @@ export type ContractHistory =
       kind: "contract";
       contractId: ContractId;
       events: readonly ContractHistoryEvent[];
+      attribution?: HistoryUnavailable;
       omitted?: number;
       lowestRetainedSequence?: number;
       highestSequence?: number;
-      dispatches?:
-        | DispatchPartial
-        | Readonly<{
-            kind: "unavailable";
-            category: "authority-corruption" | "internal";
-            diagnostic: string;
-          }>;
+      dispatches?: DispatchPartial | HistoryUnavailable;
     }>
   | Readonly<{
       kind: "contract-exact";
       contractId: ContractId;
       event: ContractJournalRow;
+      attribution?: HistoryUnavailable;
       previousDocument?: string;
     }>
   | Readonly<{ kind: "contract-unknown-history"; contractId: ContractId }>
