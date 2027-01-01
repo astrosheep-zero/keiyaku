@@ -267,3 +267,65 @@ test("Pi board uses the current session for surveillance and skips non-UI calls"
     else process.env.KEIYAKU_GIT_PATH = gitPath;
   }
 });
+
+test("Pi provider config forwards extensionFlags to extensions and rejects invalid or unknown flags", { timeout: 20_000 }, async (t) => {
+  assert.throws(
+    () => createPiProvider({ name: "pi-bad", kind: "pi", config: { unknown: true } }),
+    /Pi provider config/u,
+  );
+  assert.throws(
+    () => createPiProvider({ name: "pi-bad", kind: "pi", config: { extensionFlags: { "default-service-tier": false } } }),
+    /Pi provider config/u,
+  );
+  assert.throws(
+    () => createPiProvider({ name: "pi-bad", kind: "pi", config: { extensionFlags: { " ": "fast" } } }),
+    /Pi provider config/u,
+  );
+
+  const root = temporaryDirectory(t, "keiyaku-pi-extension-flags-");
+  let observedTier: unknown;
+  let observedBool: unknown;
+  const nativeSdk = await extensionSdk(root, (pi) => {
+    pi.registerFlag("default-service-tier", { description: "tier", type: "string" });
+    pi.registerFlag("fast-bool", { description: "bool", type: "boolean" });
+    pi.on("input", () => {
+      observedTier = pi.getFlag("default-service-tier");
+      observedBool = pi.getFlag("fast-bool");
+      return { action: "handled" };
+    });
+  });
+
+  const provider = createPiProvider(
+    { name: "pi-fast", kind: "pi", config: { extensionFlags: { "default-service-tier": "fast", "fast-bool": true } } },
+    async () => nativeSdk,
+  );
+  const attempt = provider.start({
+    launchTells: [{ id: "launch", text: "work" }],
+    cwd: root,
+    options: {},
+    signal: t.signal,
+    session: { kind: "fresh" },
+  });
+  try {
+    await (await attempt.result).completion;
+    await attempt.closed;
+    assert.equal(observedTier, "fast");
+    assert.equal(observedBool, true);
+  } finally {
+    await attempt.forceDispose();
+  }
+
+  const unknownProvider = createPiProvider(
+    { name: "pi-typo", kind: "pi", config: { extensionFlags: { "missing-flag": "fast" } } },
+    async () => nativeSdk,
+  );
+  const badAttempt = unknownProvider.start({
+    launchTells: [{ id: "launch", text: "work" }],
+    cwd: root,
+    options: {},
+    signal: t.signal,
+    session: { kind: "fresh" },
+  });
+  await assert.rejects(badAttempt.result, /Pi provider config extensionFlags failed: Unknown option: --missing-flag/u);
+  await badAttempt.closed;
+});

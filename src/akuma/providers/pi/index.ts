@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { KeiyakuError } from "../../../errors.js";
 import type {
   createAgentSessionFromServices,
@@ -125,6 +126,31 @@ function piCreateOptions(
   };
 }
 
+const nonblank = z.string().refine((value) => value.trim() !== "", "must be a nonblank string");
+const piConfigSchema = z
+  .strictObject({
+    extensionFlags: z
+      .record(nonblank, z.union([z.string(), z.literal(true)], { error: "must be a string or true" }))
+      .readonly()
+      .optional(),
+  })
+  .readonly();
+
+type PiConfig = z.output<typeof piConfigSchema>;
+
+function decodePiConfig(value: unknown = {}): PiConfig {
+  const parsed = piConfigSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0]!;
+  const detail = [issue.path.join("."), issue.message].filter(Boolean).join(" ");
+  throw new KeiyakuError("invalid-input", `Pi provider config ${detail}`, { cause: parsed.error });
+}
+
+function piExtensionFlagValues(config: PiConfig): Map<string, boolean | string> | undefined {
+  const entries = config.extensionFlags === undefined ? [] : Object.entries(config.extensionFlags);
+  return entries.length === 0 ? undefined : new Map(entries);
+}
+
 type PiCreatedSession = Awaited<ReturnType<PiSdk["createAgentSessionFromServices"]>>;
 type PiSessionSetup = Readonly<{
   created: PiCreatedSession;
@@ -133,17 +159,8 @@ type PiSessionSetup = Readonly<{
 }>;
 type PiNativeSession = PiCreatedSession["session"];
 type PiNativeMessage = Parameters<PiNativeSession["agent"]["steer"]>[0];
-async function createPiSession(
-  sdk: PiSdk,
-  execution: ProviderExecution,
-  input: DriveSessionInput,
-): Promise<PiSessionSetup> {
-  if (execution.config !== undefined) {
-    throw new KeiyakuError(
-      "invalid-input",
-      "Pi provider config cannot be consumed by native CreateAgentSessionOptions",
-    );
-  }
+async function createPiSession(sdk: PiSdk, config: PiConfig, input: DriveSessionInput): Promise<PiSessionSetup> {
+  const extensionFlagValues = piExtensionFlagValues(config);
   const personality = input.options.systemPrompt;
   const append = [
     ...(input.options.systemPromptMode === "append" && personality !== undefined ? [personality] : []),
@@ -168,6 +185,7 @@ async function createPiSession(
       cwd: input.cwd,
       agentDir: sdk.getAgentDir(),
       modelRuntimeSignal: input.signal,
+      ...(extensionFlagValues === undefined ? {} : { extensionFlagValues }),
       resourceLoaderOptions: {
         eventBus,
         ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
@@ -177,6 +195,14 @@ async function createPiSession(
         appendSystemPromptOverride: (base: string[]) => [...base, ...append],
       },
     });
+    if (extensionFlagValues !== undefined) {
+      const flagError = (services.diagnostics ?? []).find(
+        (entry) => entry.type === "error" && /^(?:Unknown options?:|Extension flag )/u.test(entry.message),
+      );
+      if (flagError !== undefined) {
+        throw new KeiyakuError("invalid-input", `Pi provider config extensionFlags failed: ${flagError.message}`);
+      }
+    }
     const extensionErrors = services.resourceLoader.getExtensions().errors ?? [];
     for (const failure of extensionErrors) console.error(`Pi extension load failed: ${failure.path}\n${failure.error}`);
     input.signal?.throwIfAborted();
@@ -219,12 +245,12 @@ async function retirePiSession(native: PiNativeSession): Promise<void> {
 
 async function drivePi(
   sdk: PiSdk,
-  execution: ProviderExecution,
+  config: PiConfig,
   input: DriveSessionInput,
   custody: AttemptCustody,
 ): Promise<Session> {
   const { signal } = custody;
-  const { created, extensionErrors, stopActorRequests } = await createPiSession(sdk, execution, input);
+  const { created, extensionErrors, stopActorRequests } = await createPiSession(sdk, config, input);
   const { session: native } = created;
   const { agent } = native;
   const tells = tellRegistry<PiNativeMessage>((id) => `${native.sessionId}:${id}`);
@@ -394,6 +420,7 @@ export function createPiProvider(
   if (execution.env !== undefined && Object.keys(execution.env).length > 0) {
     throw new KeiyakuError("invalid-input", "env injection not supported for provider pi");
   }
+  const config = decodePiConfig(execution.config);
   return {
     admitOptions: admitPiOptions,
     ...providerLifecycle(async (input, custody) => {
@@ -401,7 +428,7 @@ export function createPiProvider(
       custody.signal.throwIfAborted();
       const sdk = await abortable(load(), custody.signal);
       custody.signal.throwIfAborted();
-      return await drivePi(sdk, execution, input, custody);
+      return await drivePi(sdk, config, input, custody);
     }),
     fork: (input) =>
       createProviderAttempt(input.signal, async ({ signal }) => {
