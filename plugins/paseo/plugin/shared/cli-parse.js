@@ -24,7 +24,7 @@ subject}`),n.stdinValue===l&&u.value==="-"?(s(n.stdinValue),r[l]=""):re(u,p,r,n,
 {}:{stdin:o}}}function w(e,n){let t=e[n];return typeof t=="string"?[t]:t===void 0||t===!0?[]:t}function j(e,n,t){let r=w(
 e,"old"),i=w(e,"new");return n&&(r.length>0||i.length>0)&&t("stdin '-' cannot be combined with --old or --new"),r.length!==
 i.length&&t("--old and --new must be paired"),r.some(o=>o.length===0)&&t("--old requires a nonempty value"),r.length===0?
-void 0:r.map((o,s)=>({old:o,new:i[s]}))}var O={add:{stdin:"document",flags:{json:"boolean",priority:"value",needs:"raw-value",body:"raw-value"},usage:`debt add \
+void 0:r.map((o,s)=>({oldText:o,newText:i[s]}))}var O={add:{stdin:"document",flags:{json:"boolean",priority:"value",needs:"raw-value",body:"raw-value"},usage:`debt add \
 <TITLE> [--priority 0..3] [--needs <debt/...,debt/...>] [--body <text>|-]
 debt add -`},doctor:{stdin:void 0,flags:{json:"boolean"},usage:"debt doctor"},update:{stdin:"edits",flags:{json:"boolean",
 title:"value",body:"raw-value",old:"raw-repeat",new:"raw-repeat",note:"raw-value",state:"value",priority:"value",needs:"\

@@ -39,13 +39,15 @@ test("Debt CLI shares the worktree World and reads stdin once per document, patc
   assert.equal(reads - before, 1);
   const debt = accepted(await call<DebtMutationResult>(["debt", "add", "-"], "# Follow-up\n\nAlpha\nBeta\n")).id;
   accepted(await call<DebtUpdateResult>(["debt", "update", debt, "--needs", prerequisite, "--old", "Alpha", "--new", "First"]));
-  accepted(await call<DebtUpdateResult>(["debt", "update", debt, "-"], JSON.stringify([{ old: "Beta", new: "Second" }])));
+  accepted(await call<DebtUpdateResult>(["debt", "update", debt, "-"], JSON.stringify([{ oldText: "Beta", newText: "Second" }])));
   cwd = repository.path;
   accepted(await call<DebtUpdateResult>(["debt", "update", prerequisite, "--state", "done"]));
   const parent = await call<DebtShowResult>(["show", prerequisite]);
   assert.ok(parent.kind === "present");
   assert.equal(parent.body, "piped body\n");
   cwd = join(worktreePath, "src");
+  const legacy = await run(["debt", "update", debt, "-"], '[{"old":"Second","new":"legacy"}]');
+  assert.equal(legacy.exit, 64);
   const shown = await call<DebtShowResult>(["show", debt]);
   assert.ok(shown.kind === "present");
   assert.deepEqual(shown.needs, [{ id: prerequisite, state: "done" }]);

@@ -60,11 +60,11 @@ test("Region refuses foreign blocks and requires closed fences with no info or e
 
 test("contract binding and amendment use the same Region refusal", () => {
   const source = authoredContract();
-  const edit = { old: "src/**", new: "src/**file" };
+  const edit = { oldText: "src/**", newText: "src/**file" };
   const expected = {
     name: "KeiyakuError", category: "invalid-input",
     message: "Region pattern 'src/**file' may use ** only as a complete segment",
   };
-  assert.throws(() => decodeContractDocument(source.replace(edit.old, edit.new)), expected);
+  assert.throws(() => decodeContractDocument(source.replace(edit.oldText, edit.newText)), expected);
   assert.throws(() => prepareAmendDocument([edit])(decodeContractDocument(source)), expected);
 });

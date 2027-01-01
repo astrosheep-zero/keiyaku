@@ -48,8 +48,8 @@ export type AddDebtDocumentInput = Readonly<{
   signal?: AbortSignal;
 }>;
 export type DebtBodyEdit = Readonly<{
-  old: string;
-  new: string;
+  oldText: string;
+  newText: string;
 }>;
 export type UpdateDebtInput = Readonly<{
   title?: string;

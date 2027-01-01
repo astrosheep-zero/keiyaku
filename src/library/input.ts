@@ -9,8 +9,8 @@ import { gateRequirements, prepareVerificationDeclaration } from "../verificatio
 
 export const amendEditSchema = z
   .strictObject({
-    old: z.string().min(1, "edit old string must be nonempty"),
-    new: z.string(),
+    oldText: z.string().min(1, "edit oldText must be nonempty"),
+    newText: z.string(),
   })
   .readonly();
 

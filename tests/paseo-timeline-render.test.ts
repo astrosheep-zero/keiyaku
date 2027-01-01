@@ -65,10 +65,27 @@ EOF`, "");
   assert.equal(debt?.verb, "debt.add");
   assert.equal(debt.target, "New work");
   assert.equal(shell("kei debt add - <<'EOF'\n---\ntitle: New work\n---\nDetails\nEOF", "")?.target, null);
-  const edits = shell(`kei amend - <<'EOF'\n[{"old":"A","new":"B"}]\nEOF`, "");
-  assert.equal(edits?.prompt, "- A\n+ B");
   assert.equal(shell("kei report 'One check left'", "")?.prompt, "One check left");
   assert.equal(shell("kei --repo=/other kill @worker", "")?.target, "@worker");
+});
+
+test("amend and Debt edits preserve exact text separately from prompts and receipts", () => {
+  const edits = [{ oldText: "  A\n  B\n", newText: "" }];
+  const debt = "debt/demo";
+  const heredoc = "- <<'EOF'\n" + JSON.stringify(edits) + "\nEOF";
+  for (const projected of [
+    card("keiyaku_amend", { selector: contractId, edits }, "receipt"),
+    card("mcp__keiyaku__debt_update", { debt, edits }, "receipt"),
+    shell(`kei amend ${contractId} ${heredoc}`, "receipt"),
+    shell(`kei debt update ${debt} ${heredoc}`, "receipt"),
+  ]) {
+    assert.ok(projected);
+    assert.deepEqual(projected.edits, edits);
+    assert.equal(projected.subtitle, "1 edit");
+    assert.equal(projected.prompt, null);
+    assert.equal(projected.body, "receipt");
+  }
+  assert.deepEqual(shell("kei amend --old A --new B", "")?.edits, [{ oldText: "A", newText: "B" }]);
 });
 
 test("unresolved or unsupported shell calls keep the native shell block", () => {
@@ -100,6 +117,7 @@ test("provider inputs preserve structure and never turn unrelated tools into Kei
   const spawn = keiyakuToolCardSchema.parse(item.data);
   assert.equal(spawn.status, "running");
   assert.equal(spawn.prompt, "Check it");
+  assert.deepEqual(spawn.edits, []);
 
   const antigravity = (ServerName: string) => card("call_mcp_tool", {
     ServerName, ToolName: "status", Arguments: { selector: akumaId },

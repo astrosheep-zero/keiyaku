@@ -121,20 +121,21 @@ function applyBodyEdits(current: string, edits: readonly DebtBodyEdit[]): string
   let body = current;
   for (const [index, edit] of edits.entries()) {
     const label = edits.length === 1 ? "debt edit" : `debt edit #${index + 1}`;
-    if (edit.old.length === 0) throw new KeiyakuError("invalid-input", `${label} old string must be nonempty`);
-    if (edit.old === edit.new) throw new KeiyakuError("invalid-input", `${label} old and new strings are identical`);
-    const match = body.indexOf(edit.old);
+    if (edit.oldText.length === 0) throw new KeiyakuError("invalid-input", `${label} oldText must be nonempty`);
+    if (edit.oldText === edit.newText)
+      throw new KeiyakuError("invalid-input", `${label} oldText and newText are identical`);
+    const match = body.indexOf(edit.oldText);
     if (match === -1)
       throw new KeiyakuError(
         "invalid-input",
-        `${label} old string did not match the current Debt body (use show to inspect current text)`,
+        `${label} oldText did not match the current Debt body (use show to inspect current text)`,
       );
-    if (body.indexOf(edit.old, match + 1) !== -1)
+    if (body.indexOf(edit.oldText, match + 1) !== -1)
       throw new KeiyakuError(
         "invalid-input",
-        `${label} old string matched multiple times; include more surrounding context`,
+        `${label} oldText matched multiple times; include more surrounding context`,
       );
-    body = `${body.slice(0, match)}${edit.new}${body.slice(match + edit.old.length)}`;
+    body = `${body.slice(0, match)}${edit.newText}${body.slice(match + edit.oldText.length)}`;
   }
   if (body === current) throw new KeiyakuError("invalid-input", "debt edits produced no change");
   return body;

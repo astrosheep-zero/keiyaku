@@ -5,8 +5,8 @@ import type { DecodedContractDocument } from "./types.js";
 import { requireVerificationTimeout } from "./verification.js";
 
 export type DocumentEdit = Readonly<{
-  old: string;
-  new: string;
+  oldText: string;
+  newText: string;
 }>;
 
 function refusal(message: string): never {
@@ -53,19 +53,19 @@ export function prepareAmendDocument(edits: readonly DocumentEdit[]): (current: 
   if (edits.length === 0) refusal("amend requires at least one edit");
   for (const [index, edit] of edits.entries()) {
     const label = edits.length === 1 ? "amend edit" : `amend edit #${index + 1}`;
-    if (edit.old.length === 0) refusal(`${label} old string must be nonempty`);
-    if (edit.old === edit.new) refusal(`${label} old and new strings are identical`);
+    if (edit.oldText.length === 0) refusal(`${label} oldText must be nonempty`);
+    if (edit.oldText === edit.newText) refusal(`${label} oldText and newText are identical`);
   }
   return (current) => {
     let bytes = current.document.bytes;
     for (const [index, edit] of edits.entries()) {
       const label = edits.length === 1 ? "amend edit" : `amend edit #${index + 1}`;
-      const match = bytes.indexOf(edit.old);
+      const match = bytes.indexOf(edit.oldText);
       if (match === -1)
-        refusal(`${label} old string did not match the current Contract document (use show to inspect current text)`);
-      if (bytes.indexOf(edit.old, match + 1) !== -1)
-        refusal(`${label} old string matched multiple times; include more surrounding context`);
-      bytes = `${bytes.slice(0, match)}${edit.new}${bytes.slice(match + edit.old.length)}`;
+        refusal(`${label} oldText did not match the current Contract document (use show to inspect current text)`);
+      if (bytes.indexOf(edit.oldText, match + 1) !== -1)
+        refusal(`${label} oldText matched multiple times; include more surrounding context`);
+      bytes = `${bytes.slice(0, match)}${edit.newText}${bytes.slice(match + edit.oldText.length)}`;
     }
     if (bytes === current.document.bytes) refusal("amend edits produced no change");
     const amended = decodeContractDocument(bytes);

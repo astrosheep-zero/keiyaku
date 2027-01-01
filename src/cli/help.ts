@@ -66,11 +66,11 @@ const CONTRACT_HELP = {
     details: [
       "Document edits replace exact substrings in the persisted Contract document bytes,",
       "then revalidate the full document (including # Title, Intent, Design, Region, and Verification).",
-      "Each old string must be nonempty, match uniquely, and differ from new.",
+      "The text to replace must be nonempty, match uniquely, and differ from its replacement.",
       "Inspect current persisted text with `keiyaku show <kei/...>` when needed.",
       "",
       "Pass repeatable --old <text> --new <text> pairs, or pass - to read a JSON array",
-      'of {"old":"...","new":"..."} objects from stdin (mutually exclusive with --old/--new).',
+      'of {"oldText":"...","newText":"..."} objects from stdin (mutually exclusive with --old/--new).',
       "",
       "Gates are checked at integration: reviewed needs a satisfied review;",
       "verified needs satisfied evidence for every declaration. --gates <name,...> replaces them with",
@@ -322,7 +322,7 @@ const DEBT_HELP = {
       "Omitted fields are preserved. --needs replaces prerequisites with one comma-separated value.",
       '--body "", --note "", and --needs "" clear their fields; --body - reads replacement text from stdin.',
       "For targeted body edits (mutually exclusive with --body), pass repeatable --old <text> --new <text> pairs,",
-      'or pass - to read a JSON array of {"old":"...","new":"..."} objects from stdin.',
+      'or pass - to read a JSON array of {"oldText":"...","newText":"..."} objects from stdin.',
     ].join("\n"),
   },
 } satisfies Record<DebtAction, HelpText>;

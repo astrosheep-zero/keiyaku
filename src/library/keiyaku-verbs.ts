@@ -199,11 +199,11 @@ export const verbs = Object.freeze({
   },
   amend: {
     description:
-      "Edit Contract terms via exact old/new string replacements, or change target, prerequisites, or gates; retargeting stales verify while unchanged diff keeps review.",
+      "Edit Contract terms via exact oldText/newText string replacements, or change target, prerequisites, or gates; retargeting stales verify while unchanged diff keeps review.",
     input: amendInputSchema
       .extend({
         edits: amendInputSchema.shape.edits.describe(
-          "Exact substring replacements [{ old, new }] against persisted Contract document bytes (inspect current text with show).",
+          "Exact substring replacements [{ oldText, newText }] against persisted Contract document bytes (inspect current text with show).",
         ),
         after: contractIds
           .exactOptional()
@@ -517,7 +517,7 @@ export const verbs = Object.freeze({
   },
   "debt.update": {
     description:
-      "Update a Debt's fields, apply exact old/new body edits, or change state; omitted fields stay unchanged, empty string clears.",
+      "Update a Debt's fields, apply exact oldText/newText body edits, or change state; omitted fields stay unchanged, empty string clears.",
     input: updateDebtInputSchema.safeExtend({ debt: debtIdSchema }).readonly(),
     effect: "write",
   },

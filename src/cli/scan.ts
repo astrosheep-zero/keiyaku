@@ -112,5 +112,5 @@ export function editPairs(flags: Readonly<Flags>, stdin: boolean, fail: Refuse) 
   if (stdin && (olds.length > 0 || news.length > 0)) fail("stdin '-' cannot be combined with --old or --new");
   if (olds.length !== news.length) fail("--old and --new must be paired");
   if (olds.some((old) => old.length === 0)) fail("--old requires a nonempty value");
-  return olds.length === 0 ? undefined : olds.map((old, index) => ({ old, new: news[index]! }));
+  return olds.length === 0 ? undefined : olds.map((old, index) => ({ oldText: old, newText: news[index]! }));
 }

@@ -50,12 +50,17 @@ test("Debt add, update, terminal, and reopen publish atomically and retain nativ
   assert.equal((await fresh.debt(id).read()).kind, "present");
 
   assert.deepEqual(await handle.update({ note: "old" }), { kind: "accepted", changes: ["note"] });
-  assert.deepEqual(await handle.update({ edits: [{ old: "line two", new: "line two updated" }] }), {
+  assert.deepEqual(await handle.update({ edits: [{ oldText: "line two", newText: "line two updated" }] }), {
     kind: "accepted",
     changes: ["body"],
   });
-  await assert.rejects(() => handle.update({ edits: [{ old: "missing", new: "x" }] }), /did not match/u);
-  assert.throws(() => handle.update({ body: "whole", edits: [{ old: "one", new: "1" }] }), /mutually exclusive/u);
+  await assert.rejects(() => handle.update({ edits: [{ oldText: "missing", newText: "x" }] }), /did not match/u);
+  assert.throws(() => handle.update({ body: "whole", edits: [{ oldText: "one", newText: "1" }] }), /mutually exclusive/u);
+
+  assert.throws(
+    () => handle.update({ edits: [{ old: "line one", new: "legacy" }] } as never),
+    { name: "KeiyakuError", category: "invalid-input", message: /Unrecognized keys: "old", "new"/u },
+  );
 
   const path = debtAuthorityFile(root, id);
   const before = await readDetail(debts, id);

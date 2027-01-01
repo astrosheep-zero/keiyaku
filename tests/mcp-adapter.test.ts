@@ -100,6 +100,14 @@ test("MCP uses authored flat fields while native admission decides coordinate ap
   assert.equal(tool.inputSchema.type, "object");
   assert.equal(tool.inputSchema.anyOf, undefined);
   const bind = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(tool.inputSchema)));
+  for (const name of ["amend", "debt_update"]) {
+    const tool = tools.find((tool) => tool.name === name);
+    assert.ok(tool);
+    const validate = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(tool.inputSchema)));
+    const input = name === "amend" ? {} : { debt: "debt/demo" };
+    assert.equal(validate({ ...input, edits: [{ oldText: "before", newText: "" }] }).valid, true);
+    assert.equal(validate({ ...input, edits: [{ old: "before", new: "after" }] }).valid, false);
+  }
   const missing = join(cwd, "missing");
   assert.equal(bind({ cwd: missing, repo: cwd, terms: "terms" }).valid, true);
   assert.equal(bind({ terms: 7 }).valid, false);
@@ -299,7 +307,7 @@ test("MCP separates a terminal-negative check from a retryable publication stop"
   t.after(() => rmSync(lock, { force: true }));
   const retry = await client.callTool({
     name: "amend",
-    arguments: { selector: contractId, edits: [{ old: "exit 7", new: "exit 0" }] },
+    arguments: { selector: contractId, edits: [{ oldText: "exit 7", newText: "exit 0" }] },
   });
   assert.equal(retry.isError, true);
   assert.equal(retry._meta?.["keiyaku/disposition"], "retryable");

@@ -23,6 +23,7 @@ test("command family and leaf help expose executable usage and flags", () => {
   const updateHelp = renderDebtHelp("update");
   assert.match(updateHelp, /^usage  keiyaku debt update .*\n {6}\[--note .*\n {6}\[--priority .*\n {6}common options:/mu);
   assert.equal(updateHelp.match(/common options:/gu)?.length, 1);
+  assert.ok(updateHelp.includes('{"oldText":"...","newText":"..."}'));
   const tellHelp = renderAkumaHelp("tell");
   assert.match(tellHelp, /usage  keiyaku tell/u);
   assert.match(tellHelp, /--wait <duration>/u);
@@ -32,7 +33,7 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(renderAkumaHelp("unsurveil"), /usage  keiyaku unsurveil <aku\/\.\.\.\|@name>/u);
   const amendHelp = renderContractHelp("amend");
   assert.ok(amendHelp.includes("--old <text> --new <text>"));
-  assert.ok(amendHelp.includes('{"old":"...","new":"..."}'));
+  assert.ok(amendHelp.includes('{"oldText":"...","newText":"..."}'));
   const verifyHelp = renderContractHelp("verify");
   assert.match(verifyHelp, /usage  keiyaku verify/u);
   assert.match(verifyHelp, /--index <n>/u);

@@ -55,10 +55,10 @@ structured fields or Markdown (YAML front matter or an H1 title with body). An
 addressed update owns ordinary facts and explicit disposition as one indivisible
 Debt mutation. Every explicit transition among open, done, and dropped is legal,
 including reopening and changing between terminal dispositions. Omission
-preserves a fact; replacement supplies its complete current value (or exact
-unique `old`/`new` substring edits to the body, mutually exclusive with whole-body
-replacement), and an empty body, explanation, or prerequisite selection clears
-it. Repeating current facts leaves authority and its timestamp unchanged. Invalid
+preserves a fact; replacement supplies its complete current value. The body
+also supports exact, unique substring edits from `oldText` to `newText` instead
+of whole-body replacement. An empty body, explanation, or prerequisite selection
+clears it. Repeating current facts leaves authority and its timestamp unchanged. Invalid
 requested facts leave the entire mutation unwritten. Explanations describe the
 current situation rather than a history.
 Settlement retains its internal idempotent completion judgment; there is no

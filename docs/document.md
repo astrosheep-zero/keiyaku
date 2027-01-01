@@ -65,11 +65,11 @@ neither parses declarations nor knows their positions.
 ## Amendments
 
 An amendment edits the current Contract document by applying one or more exact
-substring replacements (`old` to `new`) to the persisted document bytes, then
-revalidating the resulting complete document through the same structural and
-section-owner rules as binding. Each `old` string must be nonempty and match
-uniquely; missing, ambiguous, empty, or no-op replacements are refused. The H1
-title, core sections, optional Verification, and author extensions may all be
+substring replacements (from `oldText` to `newText`) to the persisted document
+bytes, then revalidating the resulting complete document through the same
+structural and section-owner rules as binding. Each `oldText` must be nonempty
+and match uniquely; missing, ambiguous, empty, or no-op replacements are refused.
+The H1 title, core sections, optional Verification, and author extensions may all be
 amended through this single mechanism, while reserved headings and broken
 structure remain refused. Untouched sections retain their exact bytes and
 segment identities. An amendment never silently retargets its supplied terms to

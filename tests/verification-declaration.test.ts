@@ -59,7 +59,7 @@ test("an unrelated amendment preserves exact Verification bytes, segment and obl
   const bytes = originalBytes.replace("## Verification\n", "## Verification\r\n\r\n\r\n");
   const current = decodeContractDocument(bytes);
   const { document: amended } = prepareAmendDocument([
-    { old: "Exercise the public domain objects.", new: "Retain earlier evidence." },
+    { oldText: "Exercise the public domain objects.", newText: "Retain earlier evidence." },
   ])(current);
   const verification = (markdown: string) => markdown.slice(markdown.indexOf("## Verification"));
   assert.equal(verification(amended.document.bytes), verification(bytes));

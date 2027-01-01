@@ -36,6 +36,9 @@ export type KeiyakuRow = z.infer<typeof keiyakuRowSchema>;
 export const keiyakuBodyKindSchema = z.enum(["receipt", "document", "answer", "output"]);
 export type KeiyakuBodyKind = z.infer<typeof keiyakuBodyKindSchema>;
 
+const keiyakuEditSchema = z.object({ oldText: z.string(), newText: z.string() });
+const capturedEditSchema = z.strictObject({ ...keiyakuEditSchema.shape, oldText: z.string().min(1) });
+
 export const keiyakuToolCardSchema = z.object({
   verb: z.string(),
   toolName: z.string(),
@@ -48,6 +51,7 @@ export const keiyakuToolCardSchema = z.object({
   subtitle: z.string().nullable(),
   summary: z.string().nullable(),
   prompt: z.string().nullable(),
+  edits: z.array(keiyakuEditSchema),
   body: z.string().nullable(),
   bodyKind: keiyakuBodyKindSchema,
   error: z.string().nullable(),
@@ -193,15 +197,17 @@ const includeDirty = (i: Fields) => flag(i, "includeDirty", "include dirty");
 const numberedItem = (item: string) => /^[1-9][0-9]*$/u.test(item);
 
 function editFields(i: Fields) {
-  const edits = Array.isArray(i.edits) ? i.edits : [];
+  const edits = records(i.edits).map((edit) => capturedEditSchema.safeParse(edit).data).filter(present);
   const count = countLabel(edits.length, edits.length === 1 ? "edit" : "edits");
-  const prompt = records(edits).flatMap(({ old, new: replacement }) =>
-    typeof old === "string" && typeof replacement === "string" ? [`- ${old}\n+ ${replacement}`] : [],
-  ).join("\n\n") || undefined;
-  return { count, prompt };
+  return { count, edits };
 }
 
-type InputFields = { target?: string | undefined; subtitle?: string | undefined; prompt?: string | undefined };
+type InputFields = {
+  target?: string | undefined;
+  subtitle?: string | undefined;
+  prompt?: string | undefined;
+  edits?: KeiyakuToolCardData["edits"];
+};
 const inputProjectors: Partial<Record<Verb, (i: Fields) => InputFields>> = {
   spawn: (i) => ({
     target: aliasAndName(shortAlias(text(i, "alias")), text(i, "akumaName")),
@@ -214,9 +220,9 @@ const inputProjectors: Partial<Record<Verb, (i: Fields) => InputFields>> = {
     subtitle: facts(placement(i), gates(i)),
   }),
   amend: (i) => {
-    const { count, prompt } = editFields(i);
+    const { count, edits } = editFields(i);
     const after = showList(i.after, (items) => items.length ? `after ${listPreview(items)}` : "after: none");
-    return { prompt, subtitle: facts(count, placement(i), gates(i), after) };
+    return { edits, subtitle: facts(count, placement(i), gates(i), after) };
   },
   history: (i) => {
     const item = text(i, "item");
@@ -242,8 +248,8 @@ const inputProjectors: Partial<Record<Verb, (i: Fields) => InputFields>> = {
   },
   "debt.add": (i) => ({ target: text(i, "title") }),
   "debt.update": (i) => {
-    const { count, prompt } = editFields(i);
-    return { prompt, subtitle: facts(text(i, "state"), numberLabel("P", i.priority), count) };
+    const { count, edits } = editFields(i);
+    return { edits, subtitle: facts(text(i, "state"), numberLabel("P", i.priority), count) };
   },
   ls: (i) => ({ subtitle: facts(text(i, "lifecycle"), flag(i, "mine")) }),
 };
@@ -253,7 +259,7 @@ function extractInputFields(verb: Verb, input: Fields = {}): InputFields {
   return { target: selector(input), prompt: field ? text(input, field) : undefined, ...inputProjectors[verb]?.(input) };
 }
 
-type StructuredFields = Omit<InputFields, "prompt"> & {
+type StructuredFields = Pick<InputFields, "target" | "subtitle"> & {
   copyId?: string | undefined;
   summary?: string | undefined;
   badges?: (KeiyakuBadge | undefined)[];
@@ -432,7 +438,7 @@ function bounded(value: string, limit: number): string {
 
 const READ_ONLY_VERBS = new Set<Verb>(["show", "history", "ls", "region", "kanshi", "whoami", "status", "wait"]);
 
-const capturedEditsSchema = z.array(z.strictObject({ old: z.string().min(1), new: z.string() })).nonempty();
+const capturedEditsSchema = z.array(capturedEditSchema).nonempty();
 
 function capturedEdits(text: string) {
   let value: unknown;
@@ -574,6 +580,7 @@ export function buildKeiyakuToolCard(
     subtitle: subtitle ?? null,
     summary: summary ? clip(singleLine(summary), 280) : null,
     prompt: prompt ? bounded(prompt, 4_000) : null,
+    edits: inputFields.edits ?? [],
     body: body ? bounded(body, 12_000) : null,
     bodyKind,
     error: errorText ? clip(singleLine(errorText), 240) : null,

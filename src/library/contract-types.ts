@@ -138,8 +138,8 @@ export type KeisOptions = Readonly<{
 }>;
 
 export type AmendEdit = Readonly<{
-  old: string;
-  new: string;
+  oldText: string;
+  newText: string;
 }>;
 
 export type AmendInput = Readonly<{

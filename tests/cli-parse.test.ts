@@ -80,8 +80,8 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
       ["--old", "--repo", "--new", "", "--old", "-h", "--new", "-"],
       {
         edits: [
-          { old: "--repo", new: "" },
-          { old: "-h", new: "-" },
+          { oldText: "--repo", newText: "" },
+          { oldText: "-h", newText: "-" },
         ],
       },
     ],

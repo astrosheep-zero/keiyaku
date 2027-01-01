@@ -52,12 +52,12 @@ test("call previews separate requested mode from the subject", () => {
   assert.match(callPreview("wait", { selectors: ["aku/coder/aaaa", "aku/coder/bbbb", "kei/feat/1234"], completion: "all", duration: "60s" }),
     /aku\/coder\/aaaa, \+2.*all \u00b7 60s/u);
   assert.match(callPreview("debt.add", { title: "Fix flaky cleanup" }), /keiyaku debt\.add.*Fix flaky cleanup/u);
-  assert.match(callPreview("amend", { selector: "kei/feat/1234", edits: [{ old: "a", new: "b" }, { old: "c", new: "d" }], target: "main" }),
+  assert.match(callPreview("amend", { selector: "kei/feat/1234", edits: [{ oldText: "a", newText: "b" }, { oldText: "c", newText: "d" }], target: "main" }),
     /2 edits \u00b7 -> main/u);
   assert.match(callPreview("amend", { selector: "kei/feat/1234", target: null }), /-> targetless/u);
   assert.match(callPreview("fork", { selector: "@parent", at: "turn/2", alias: "@branch", prompt: "Try option B" }),
     /@turn\/2 \u00b7 @branch \u00b7 "Try option B"/u);
-  assert.match(callPreview("debt.update", { debt: "debt/fix-1", edits: [{ old: "a", new: "b" }] }), /1 edit/u);
+  assert.match(callPreview("debt.update", { debt: "debt/fix-1", edits: [{ oldText: "a", newText: "b" }] }), /1 edit/u);
   assert.match(callPreview("region", { selector: "kei/feat/1234" }), /kei\/feat\/1234/u);
   assert.match(callPreview("history", { selector: "@worker", item: "answer" }), /@worker \u00b7 answer/u);
   assert.match(callPreview("bind", { terms: "# My contract\n## Intent\nok", target: "main", gates: ["reviewed", "verified"] }),

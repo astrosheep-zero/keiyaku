@@ -19,12 +19,12 @@ function editDocument(edits: readonly DocumentEdit[], bytes = source) {
 
 test("exact replacements run in order across title, core sections, Verification and extensions", () => {
   const result = editDocument([
-    { old: "# Current", new: "# Renamed Contract" },
-    { old: "### Detail\nBefore.", new: "### Updated\nDraft." },
-    { old: "### Updated\nDraft.", new: "### Updated\n- After.\n- Appended." },
-    { old: "src/**", new: "lib/**" },
-    { old: check, new: "```zsh timeout=5m\nprint ok\n```" },
-    { old: notes, new: "\n\n## Notes\nfirst\n\nsecond\n\n## Extra\nextra" },
+    { oldText: "# Current", newText: "# Renamed Contract" },
+    { oldText: "### Detail\nBefore.", newText: "### Updated\nDraft." },
+    { oldText: "### Updated\nDraft.", newText: "### Updated\n- After.\n- Appended." },
+    { oldText: "src/**", newText: "lib/**" },
+    { oldText: check, newText: "```zsh timeout=5m\nprint ok\n```" },
+    { oldText: notes, newText: "\n\n## Notes\nfirst\n\nsecond\n\n## Extra\nextra" },
   ]);
   const amended = result.document;
   assert.equal(amended.title, "Renamed Contract");
@@ -38,12 +38,12 @@ test("exact replacements run in order across title, core sections, Verification 
 
 test("amending optional sections adds or removes them without weakening document validation", () => {
   const verification = `\n\n## Verification\n${check}`;
-  const { document: removed, changedSections } = editDocument([{ old: verification, new: "" }, { old: notes, new: "" }]);
+  const { document: removed, changedSections } = editDocument([{ oldText: verification, newText: "" }, { oldText: notes, newText: "" }]);
   assert.deepEqual(removed.verification, []);
   assert.equal(removed.verificationBody, undefined);
   assert.deepEqual(removed.extensions, []);
   assert.deepEqual([...changedSections], ["verification", "notes"]);
-  const recovered = prepareAmendDocument([{ old: "~~~\nsrc/**\n~~~", new: `~~~\nsrc/**\n~~~\n\n## Verification\nNotes beside checks.\n\n${check}\n\nClosing note.` }])(removed).document;
+  const recovered = prepareAmendDocument([{ oldText: "~~~\nsrc/**\n~~~", newText: `~~~\nsrc/**\n~~~\n\n## Verification\nNotes beside checks.\n\n${check}\n\nClosing note.` }])(removed).document;
   assert.deepEqual(recovered.verification, [{ executor: "bash", script: "true", timeoutMs: 300_000 }]);
   assert.match(recovered.verificationBody ?? "", /Notes beside checks\./u);
 
@@ -58,21 +58,21 @@ test("amending optional sections adds or removes them without weakening document
     [check, "  \n", "contract section 'Verification' is empty"],
     [notes, "\n\n## Gates\nforbidden", "gates is not a contract Markdown section"],
   ] as const) {
-    assert.throws(() => editDocument([{ old, new: replacement }]), { name: "KeiyakuError", category: "invalid-input", message }, replacement);
+    assert.throws(() => editDocument([{ oldText: old, newText: replacement }]), { name: "KeiyakuError", category: "invalid-input", message }, replacement);
   }
 });
 
 test("amend tolerates untouched legacy checks but requires deadlines on added or edited checks", () => {
   const noDeadline = "```bash\ntrue\n```";
   const legacy = authoredContract({ Verification: noDeadline });
-  assert.equal(editDocument([{ old: "design", new: "updated design" }], legacy).document.design.trim(), "updated design");
-  assert.throws(() => editDocument([{ old: noDeadline, new: "~~~bash\necho ok\n~~~" }], legacy), /must specify timeout=<duration>/u);
-  assert.throws(() => editDocument([{ old: notes, new: `${notes}\n\n## Verification\n${noDeadline}` }], authoredContract()), /must specify timeout=<duration>/u);
+  assert.equal(editDocument([{ oldText: "design", newText: "updated design" }], legacy).document.design.trim(), "updated design");
+  assert.throws(() => editDocument([{ oldText: noDeadline, newText: "~~~bash\necho ok\n~~~" }], legacy), /must specify timeout=<duration>/u);
+  assert.throws(() => editDocument([{ oldText: notes, newText: `${notes}\n\n## Verification\n${noDeadline}` }], authoredContract()), /must specify timeout=<duration>/u);
 });
 
 test("amending Intent into Context, Objective and Criteria is refused", () => {
   const current = contractMarkdown("Current", { Intent: "ship", Design: "design", Region: "src/**" });
-  const edits = [{ old: "## Intent\nship", new: "## Context\nbefore\n\n## Objective\nship\n\n## Criteria\ndone" }];
+  const edits = [{ oldText: "## Intent\nship", newText: "## Context\nbefore\n\n## Objective\nship\n\n## Criteria\ndone" }];
   assert.throws(() => editDocument(edits, current), {
     name: "KeiyakuError",
     category: "invalid-input",
@@ -82,7 +82,7 @@ test("amending Intent into Context, Objective and Criteria is refused", () => {
 
 test("edits refuse missing, ambiguous, empty, identical or cancelling replacements and preserve untouched bytes", () => {
   const current = decodeContractDocument(source);
-  const amended = editDocument([{ old: "## Design\ndesign", new: "## Design\nupdated design" }]);
+  const amended = editDocument([{ oldText: "## Design\ndesign", newText: "## Design\nupdated design" }]);
   assert.deepEqual([...amended.changedSections], ["design"]);
   assert.equal(amended.document.document.bytes, source.replace("## Design\ndesign", "## Design\nupdated design"));
   const [intent, , ...unchanged] = current.segments;
@@ -90,14 +90,14 @@ test("edits refuse missing, ambiguous, empty, identical or cancelling replacemen
 
   assert.throws(() => prepareAmendDocument([]), /at least one edit/u);
   for (const [old, replacement, diagnostic] of [
-    ["", "x", /old string must be nonempty/u],
+    ["", "x", /oldText must be nonempty/u],
     ["design", "design", /identical/u],
     ["not present", "x", /did not match/u],
     ["\n", " ", /matched multiple times/u],
   ] as const) {
-    assert.throws(() => editDocument([{ old, new: replacement }]), diagnostic);
+    assert.throws(() => editDocument([{ oldText: old, newText: replacement }]), diagnostic);
   }
-  assert.throws(() => editDocument([{ old: "design", new: "temp" }, { old: "temp", new: "design" }]), /produced no change/u);
+  assert.throws(() => editDocument([{ oldText: "design", newText: "temp" }, { oldText: "temp", newText: "design" }]), /produced no change/u);
 });
 
 test("malformed amend edits declare invalid input before Git observation", async () => {
@@ -110,8 +110,12 @@ test("malformed amend edits declare invalid input before Git observation", async
     const before = readFileSync(log, "utf8");
     assert.match(before, /worktree list/u, "repository discovery proves Git tracing is active");
     await assert.rejects(
-      () => contracts.kei("kei/missing" as never).amend({ edits: [{ old: "same", new: "same" }] }),
+      () => contracts.kei("kei/missing" as never).amend({ edits: [{ oldText: "same", newText: "same" }] }),
       { name: "KeiyakuError", category: "invalid-input", message: /identical/u },
+    );
+    await assert.rejects(
+      () => contracts.kei("kei/missing" as never).amend({ edits: [{ old: "design", new: "different" }] } as never),
+      { name: "KeiyakuError", category: "invalid-input", message: /Unrecognized keys: "old", "new"/u },
     );
     assert.equal(readFileSync(log, "utf8"), before, "invalid edits perform no Git observation");
   } finally {
@@ -144,7 +148,7 @@ test("an empty amendment is inert, CLI document edits preserve omitted terms, an
   const flagged = await cli(["--old", "# Current", "--new", "# Flagged Title", "--old", "src/**", "--new", "app/**"]);
   assert.equal(flagged.exit, 0, flagged.stderr);
   assert.match(flagged.stdout, /changed title, region/u);
-  const piped = await cli(["-"], JSON.stringify([{ old: "## Design\ndesign", new: "## Design\npiped design" }, { old: notes, new: "" }]));
+  const piped = await cli(["-"], JSON.stringify([{ oldText: "## Design\ndesign", newText: "## Design\npiped design" }, { oldText: notes, newText: "" }]));
   assert.equal(piped.exit, 0, piped.stderr);
   assert.match(piped.stdout, /changed design, notes/u);
   const { terms } = await state();
@@ -153,7 +157,11 @@ test("an empty amendment is inert, CLI document edits preserve omitted terms, an
   assert.doesNotMatch(terms.document.bytes, /## Notes/u);
   assert.deepEqual(terms.after, [prerequisite.contractId]);
   assert.deepEqual(terms.gates, ["reviewed"]);
-  for (const invalid of ["not json", "[]"]) assert.equal((await cli(["-"], invalid)).exit, 64);
+  for (const invalid of ["not json", "[]", '[{"old":"piped design","new":"legacy"}]']) {
+    const refusal = await cli(["-"], invalid);
+    assert.equal(refusal.exit, 64);
+    assert.match(refusal.stderr, /\{"oldText":"\.\.\.","newText":"\.\.\."\}/u);
+  }
   const reformat = await cli(["--old", "~~~\napp/**\n~~~", "--new", "- app/**"]);
   assert.equal(reformat.exit, 0, reformat.stderr);
   assert.match(reformat.stdout, /changed document/u);

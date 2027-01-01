@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { DiffBlock, diffEdits, type DiffTokens } from "@astrosheep/paseo-ui/diff";
 import { MarkdownBlock, type MarkdownTokens } from "@astrosheep/paseo-ui/markdown";
 import { fontWeights, rowSpacing, typography, withAlpha, type Typography } from "@astrosheep/paseo-ui/theme";
 import { CopyButton, DisclosureRow } from "@astrosheep/paseo-ui/primitives";
@@ -47,7 +48,6 @@ function formatBadgeText(badge: KeiyakuBadge): string {
 
 function promptLabelForVerb(verb: string): string {
   if (verb === "bind") return "Terms";
-  if (verb === "amend" || verb === "debt.update") return "Edits";
   if (verb === "review") return "Review";
   if (verb === "report" || verb === "deliver" || verb === "abandon") return "Note";
   return "Prompt";
@@ -69,6 +69,18 @@ function keiyakuMarkdownTokens(p: Palette): MarkdownTokens {
     codeBg: p.insetBg,
     border: p.divider,
     quoteBorder: p.edge,
+  };
+}
+
+function keiyakuDiffTokens(p: Palette): DiffTokens {
+  return {
+    text: p.ink,
+    muted: p.muted,
+    add: p.success,
+    remove: p.vermilion,
+    surface: p.insetBg,
+    headerBg: p.subtleSurface,
+    border: p.divider,
   };
 }
 
@@ -144,6 +156,9 @@ export function KeiyakuToolCard({
   const p = useMemo(() => buildPalette(theme, layout.platform), [theme, layout.platform]);
   const type = useMemo(() => typography(theme, layout.platform), [theme, layout.platform]);
   const mdTokens = useMemo(() => keiyakuMarkdownTokens(p), [p]);
+  const diffTokens = useMemo(() => keiyakuDiffTokens(p), [p]);
+  const hasEdits = data.edits.length > 0;
+  const diffSummary = useMemo(() => data.edits.length > 0 ? diffEdits(data.edits) : null, [data.edits]);
   const compact = layout.compact;
   const badges = pickHeaderBadges(data, compact);
   const danger = hasDanger(data);
@@ -151,12 +166,11 @@ export function KeiyakuToolCard({
   const warning = data.status === "running" || data.badges.some((b) => b.tone === "warning");
   const sealColor = danger ? p.vermilion : warning ? p.warning : landed ? p.success : p.muted;
   const hasBody = Boolean(data.body?.trim());
-  const hasDrawerContent = Boolean(hasBody || data.prompt || data.summary || data.rows.length > 0 || data.error);
+  const hasDrawerContent = Boolean(hasBody || data.prompt || hasEdits || data.summary || data.rows.length > 0 || data.error);
   const canExpand = Boolean(hasDrawerContent || data.subtitle || data.copyId);
   const useMarkdown =
     data.status === "completed" &&
     (data.bodyKind === "document" || data.bodyKind === "answer");
-  const promptUsesMarkdown = data.verb !== "amend" && data.verb !== "debt.update";
   const isDispatch = data.verb === "tell" || data.verb === "spawn" || data.verb === "fork";
   const promptFirst = Boolean(data.prompt) && isDispatch;
   const bodyLines = data.body ? data.body.split(/\r?\n/u).filter((line) => line.trim().length > 0) : [];
@@ -166,7 +180,7 @@ export function KeiyakuToolCard({
   const secondary = otherBadges.find((b) => b.tone === "success" || b.tone === "danger" || b.tone === "warning");
   const preview = [secondary?.label, data.error ?? data.summary ?? data.subtitle].filter(Boolean).join(" · ");
   const metaLabel = data.subtitle ?? (data.copyId !== data.target ? data.copyId : null);
-  const canFloatCopyOnSection = !metaLabel && Boolean(data.copyId) && (Boolean(data.prompt) || (hasBody && !compactReceiptFooter));
+  const canFloatCopyOnSection = !metaLabel && Boolean(data.copyId) && (hasEdits || Boolean(data.prompt) || (hasBody && !compactReceiptFooter));
   const showMetaHeader = Boolean(metaLabel || (data.copyId && !canFloatCopyOnSection));
 
   const copyIdButton = data.copyId ? (
@@ -184,15 +198,15 @@ export function KeiyakuToolCard({
   const bodySection = hasBody && data.body ? {
     label: bodyLabel, value: data.body, markdown: useMarkdown,
     height: useMarkdown ? (compact ? 320 : 420) : (compact ? 240 : 320),
-    copy: canFloatCopyOnSection && !promptFirst, footer: compactReceiptFooter,
+    copy: canFloatCopyOnSection && !hasEdits && !promptFirst, footer: compactReceiptFooter,
   } : null;
   const promptSection = data.prompt ? {
-    label: promptLabelForVerb(data.verb), value: data.prompt, markdown: promptUsesMarkdown,
-    height: compact ? 260 : 340, copy: canFloatCopyOnSection && (promptFirst || !hasBody), footer: false,
+    label: promptLabelForVerb(data.verb), value: data.prompt, markdown: true,
+    height: compact ? 260 : 340, copy: canFloatCopyOnSection && !hasEdits && (promptFirst || !hasBody), footer: false,
   } : null;
   const sections = (promptFirst ? [promptSection, bodySection] : [bodySection, promptSection]).filter((section) => section !== null);
   const renderSection = ({ label, value, markdown, height, copy, footer }: typeof sections[number], i: number) => {
-    const ruled = i > 0 || data.rows.length > 0;
+    const ruled = i > 0 || hasEdits || data.rows.length > 0;
     const rule = ruled ? { ...topRule(p, true, 0.5), paddingTop: footer ? 6 : 7 } : undefined;
     if (footer) return (
       <View key={label} style={rule}>
@@ -224,6 +238,12 @@ export function KeiyakuToolCard({
             </Text>
           ) : null}
         </View>
+        {diffSummary && (diffSummary.added > 0 || diffSummary.removed > 0) ? (
+          <Text style={p.monoSmall}>
+            <Text style={{ color: p.success }}>{`+${diffSummary.added}`}</Text>{" "}
+            <Text style={{ color: p.vermilion }}>{`-${diffSummary.removed}`}</Text>
+          </Text>
+        ) : null}
         {badges.length > 0 ? (
           <Text numberOfLines={1} style={{ ...p.monoSmall, flexShrink: data.target ? 1 : 0, ...(data.target ? { maxWidth: compact ? "42%" : "38%" } : {}) }}>
             {badges.map((b, i) => (
@@ -276,7 +296,7 @@ export function KeiyakuToolCard({
             </View>
           ) : null}
           {data.error && !data.body?.includes(data.error) ? <Text selectable style={{ ...p.uiSmall, color: p.vermilion }}>{data.error}</Text> : null}
-          {!hasBody && !data.prompt && data.rows.length === 0 && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
+          {!hasBody && !hasEdits && !data.prompt && data.rows.length === 0 && data.summary && data.summary !== data.error && data.summary !== metaLabel ? <Text selectable style={{ ...p.ui, color: p.ink }}>{data.summary}</Text> : null}
           {data.rows.length > 0 ? (
             <View style={{ gap: 4 }}>
               {data.rows.map((row, index) => (
@@ -290,6 +310,16 @@ export function KeiyakuToolCard({
                   ruled={index > 0}
                 />
               ))}
+            </View>
+          ) : null}
+          {hasEdits ? (
+            <View style={{ gap: 4, ...(data.rows.length > 0 ? { ...topRule(p, true, 0.5), paddingTop: 7 } : {}) }}>
+              <SectionHeader p={p} trailing={canFloatCopyOnSection ? copyIdButton : null}>
+                <Text style={{ ...p.monoSmall, color: p.faint }}>Edits</Text>
+              </SectionHeader>
+              <ScrollView style={{ maxHeight: compact ? 260 : 340 }} nestedScrollEnabled>
+                <DiffBlock edits={data.edits} tokens={diffTokens} type={type} maxLines={120} />
+              </ScrollView>
             </View>
           ) : null}
           {sections.map(renderSection)}

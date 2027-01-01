@@ -30,7 +30,7 @@ const childScript = String.raw`
     probe.close();
     throw new Error('shared seat was not held');
   }
-  const { document } = prepareAmendDocument([{ old, new: replacement }])(decodeContractDocument(source.document.bytes));
+  const { document } = prepareAmendDocument([{ oldText: old, newText: replacement }])(decodeContractDocument(source.document.bytes));
   const terms = contractTerms(document, source.gates, source.after);
   console.log('ready:' + source.document.key);
   const outcome = await withGitDecodeChannel(scope, (channel) => amendOperation({

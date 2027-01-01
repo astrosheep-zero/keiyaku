@@ -47,7 +47,7 @@ async function fixture(t: TestContext) {
   const amend = async () =>
     accepted(
       await bound.kei.amend({
-        edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Witness this journal change." }],
+        edits: [{ oldText: "Keep the CLI from owning a second lifecycle.", newText: "Witness this journal change." }],
       }),
     );
   return { repository, world, bound, worker, facet, finish, amend };

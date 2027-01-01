@@ -16,8 +16,8 @@ test("bind and amend preserve exact authored bytes and report changed sections",
   const { kei } = accepted(await Keis.of(await cachedRepoAt(repository.path)).bind({ terms }));
   assert.equal(present(await kei.state()).terms.document.bytes, terms);
   const renamed = accepted(await kei.amend({ edits: [
-    { old: "# Library verbs", new: "# Renamed library verbs" },
-    { old: "Keep the CLI from owning a second lifecycle.", new: "A sharpened intent." },
+    { oldText: "# Library verbs", newText: "# Renamed library verbs" },
+    { oldText: "Keep the CLI from owning a second lifecycle.", newText: "A sharpened intent." },
   ] }));
   assert.deepEqual(renamed.changes, ["title", "intent"]);
   const detail = await kei.observe();
@@ -26,7 +26,7 @@ test("bind and amend preserve exact authored bytes and report changed sections",
   const bytes = present(await kei.state()).terms.document.bytes;
   assert.equal(bytes, terms.replace("# Library verbs", "# Renamed library verbs")
     .replace("Keep the CLI from owning a second lifecycle.", "A sharpened intent."));
-  const amended = accepted(await kei.amend({ edits: [{ old: "Reference notes only.", new: "Changed reference notes." }] }));
+  const amended = accepted(await kei.amend({ edits: [{ oldText: "Reference notes only.", newText: "Changed reference notes." }] }));
   assert.deepEqual(amended.changes, ["verification"]);
   assert.equal(present(await kei.state()).terms.document.bytes, bytes.replace("Reference notes only.", "Changed reference notes."));
 });

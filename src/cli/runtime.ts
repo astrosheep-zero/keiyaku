@@ -134,13 +134,15 @@ function parseEditsJson(bytes: string, subject: "amend" | "debt update") {
     raw = JSON.parse(bytes);
   } catch (cause) {
     throw new CliUsageError(
-      `${subject} stdin must be a JSON array of {"old":"...","new":"..."} edits: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `${subject} stdin must be a JSON array of {"oldText":"...","newText":"..."} edits: ${cause instanceof Error ? cause.message : String(cause)}`,
     );
   }
   const schema = subject === "amend" ? amendEditsSchema : debtBodyEditsSchema;
   const parsed = schema.safeParse(raw);
   if (!parsed.success)
-    throw new CliUsageError(`${subject} stdin must be a nonempty JSON array of {"old":"...","new":"..."} edits`);
+    throw new CliUsageError(
+      `${subject} stdin must be a nonempty JSON array of {"oldText":"...","newText":"..."} edits`,
+    );
   return parsed.data;
 }
 

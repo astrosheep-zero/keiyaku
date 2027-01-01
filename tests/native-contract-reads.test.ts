@@ -42,7 +42,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   const original = present(await bound.kei.state()).terms.document.bytes;
   accepted(
     await bound.kei.amend({
-      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "The amended objective." }],
+      edits: [{ oldText: "Keep the CLI from owning a second lifecycle.", newText: "The amended objective." }],
       after: [parent.contractId],
       target: parent.contractId,
     }),
@@ -137,7 +137,7 @@ test("Contract history numbers Verification testimony in its historical declarat
   assert.ok(before.kind === "contract");
   assert.equal(before.gateDetails?.find(({ requirement }) => requirement === check.requirement)?.index, 3);
 
-  accepted(await kei.amend({ edits: [{ old: declarations, new: [b, a, a].join("\n\n") }] }));
+  accepted(await kei.amend({ edits: [{ oldText: declarations, newText: [b, a, a].join("\n\n") }] }));
   const history = await kei.history({ since: 1 });
   assert.ok(history.kind === "contract");
   const row = history.events.find((event) => event.kind === "attestation" && event.requirement === check.requirement);
@@ -169,7 +169,7 @@ test("retired journal lines are ignored without rewriting them or blocking live 
   assert.doesNotMatch(renderContractGuidance(observed), /^## Arc$/mu);
   assert.deepEqual(rowLabels(await kei.history()), ["bind 1"]);
 
-  const edit = { edits: [{ old: "Call only the package-root API.", new: "Live amended terms." }] };
+  const edit = { edits: [{ oldText: "Call only the package-root API.", newText: "Live amended terms." }] };
   if (process.platform === "win32") {
     accepted(await kei.amend(edit));
   } else {
@@ -195,7 +195,7 @@ test("Contract history retains journal anchors and proved Dispatch links under p
   const bound = accepted(await contracts.bind({ terms: document(), target: null }));
   accepted(
     await bound.kei.amend({
-      edits: [{ old: "Keep the CLI from owning a second lifecycle.", new: "Retained amended objective." }],
+      edits: [{ oldText: "Keep the CLI from owning a second lifecycle.", newText: "Retained amended objective." }],
     }),
   );
   const git = await repositoryAt(raw.path);

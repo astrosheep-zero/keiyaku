@@ -42,8 +42,8 @@ export const addDebtInputSchema = z.strictObject({
 });
 export const debtBodyEditSchema = z
   .strictObject({
-    old: z.string().min(1, "edit old string must be nonempty"),
-    new: z.string(),
+    oldText: z.string().min(1, "edit oldText must be nonempty"),
+    newText: z.string(),
   })
   .readonly();
 export const debtBodyEditsSchema = z
@@ -58,7 +58,7 @@ export const updateDebtInputSchema = z
     body: optionalText,
     edits: debtBodyEditsSchema
       .exactOptional()
-      .describe("Exact substring replacements [{ old, new }] on body; exclusive with body."),
+      .describe("Exact substring replacements [{ oldText, newText }] on body; exclusive with body."),
     note: optionalText,
     state: debtStateSchema.exactOptional(),
     priority: debtPrioritySchema.exactOptional().describe("0 highest."),
@@ -70,8 +70,8 @@ export const updateDebtInputSchema = z
   .refine((value) => value.body === undefined || value.edits === undefined, {
     message: "body and edits are mutually exclusive",
   })
-  .refine((value) => value.edits === undefined || value.edits.every((edit) => edit.old !== edit.new), {
-    message: "debt edit old and new strings must differ",
+  .refine((value) => value.edits === undefined || value.edits.every((edit) => edit.oldText !== edit.newText), {
+    message: "debt edit oldText and newText must differ",
   });
 const signalSchema = z.instanceof(AbortSignal).exactOptional();
 
