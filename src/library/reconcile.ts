@@ -3,7 +3,13 @@ import type { ContractId, ContractState } from "../core/facts/types.js";
 import type { WorktreeHooks } from "../git/hooks.js";
 import { observeContractJournals } from "../git/observe.js";
 import { withGitDecodeChannel, withGitReadObservation, type GitDecodeChannel } from "../git/read-observation.js";
-import { cleanupTerminalContract, withContractEffectLock, type ReconcileResult } from "../git/reconcile.js";
+import {
+  cleanupTerminalContract,
+  reconcileOrphanWorktrees,
+  withContractEffectLock,
+  type OrphanWorktreeObservations,
+  type ReconcileResult,
+} from "../git/reconcile.js";
 import { worktreePath } from "../git/workspace.js";
 import { stateOperation, type RepositoryScope } from "../protocol/operations.js";
 import { isOperationalFailure, isOperationalStop, executionStop } from "../protocol/progress.js";
@@ -37,7 +43,12 @@ export type ReconcileCompletion =
   | (RepoContractReconcileReport & Readonly<{ kind: "contract" }>)
   | Readonly<{ kind: "missing"; contractId: ContractId }>;
 export type RepoReconcileReport =
-  | Readonly<{ kind: "world"; contracts?: readonly RepoContractReconcileReport[] }>
+  | Readonly<{
+      kind: "world";
+      contracts?: readonly RepoContractReconcileReport[];
+      orphanWorktreesRemoved?: readonly string[];
+      warnings?: readonly string[];
+    }>
   | Readonly<{ kind: "world-observation-failed"; diagnostic: string }>;
 
 type ReconcileOptions = ContractInvocation & Readonly<{ hooks: WorktreeHooks; retryHooks: boolean }>;
@@ -174,9 +185,17 @@ function observedReconcileContracts(accumulator: InvocationAccumulator) {
   return new Map([...grouped].map(([id, records]) => [id, compactReconcile(id, records)]));
 }
 
-function worldReport(progress: InvocationAccumulator): Extract<RepoReconcileReport, { kind: "world" }> {
+function worldReport(
+  progress: InvocationAccumulator,
+  { removed, warnings }: OrphanWorktreeObservations = { removed: [], warnings: [] },
+): Extract<RepoReconcileReport, { kind: "world" }> {
   const contracts = [...observedReconcileContracts(progress).values()];
-  return { kind: "world", ...(contracts.length === 0 ? {} : { contracts }) };
+  return {
+    kind: "world",
+    ...(contracts.length === 0 ? {} : { contracts }),
+    ...(removed.length === 0 ? {} : { orphanWorktreesRemoved: removed }),
+    ...(warnings.length === 0 ? {} : { warnings }),
+  };
 }
 
 export function reconcileLocal(
@@ -205,24 +224,33 @@ export async function reconcileLocal(
   // Reconciliation can retire the worktree that supplied the Repo coordinate.
   const primary = { ...scope, effectiveCwd: scope.primaryWorktree };
   const progress = new InvocationAccumulator();
+  const orphans: OrphanWorktreeObservations = { removed: [], warnings: [] };
   try {
     return await withGitDecodeChannel<ReconcileCompletion | RepoReconcileReport>(primary, async (channel) => {
       const options = { scope: primary, hooks, retryHooks, progress, channel };
-      if (contractId === undefined) return await completeRepoReconcile(options);
+      if (contractId === undefined) return await completeRepoReconcile(options, orphans);
       if ((await reconcileContractWork({ ...options, contractId })) === null) return { kind: "missing", contractId };
       return { kind: "contract", ...(observedReconcileContracts(progress).get(contractId) ?? { contractId }) };
     });
   } catch (error) {
-    return reconcileException(error, progress, contractId);
+    return reconcileException(error, progress, contractId, orphans);
   }
 }
 
-export function reconcileException(error: unknown, progress: InvocationAccumulator, contractId?: ContractId): never {
-  if (contractId === undefined) throw withOutcomeReceipt(error, worldReport(progress));
+export function reconcileException(
+  error: unknown,
+  progress: InvocationAccumulator,
+  contractId?: ContractId,
+  orphans?: OrphanWorktreeObservations,
+): never {
+  if (contractId === undefined) throw withOutcomeReceipt(error, worldReport(progress, orphans));
   return finishInvocation<never>(progress.snapshot(), { contract: contractId, error });
 }
 
-async function completeRepoReconcile(input: ReconcileOptions): Promise<RepoReconcileReport> {
+async function completeRepoReconcile(
+  input: ReconcileOptions,
+  orphans: OrphanWorktreeObservations,
+): Promise<RepoReconcileReport> {
   let ids: readonly ContractId[];
   try {
     const journals = await withGitReadObservation(input.scope, input.channel, observeContractJournals);
@@ -232,5 +260,12 @@ async function completeRepoReconcile(input: ReconcileOptions): Promise<RepoRecon
     return { kind: "world-observation-failed", diagnostic: diagnostic(error) };
   }
   for (const contractId of ids) await reconcileContractWork({ ...input, contractId });
-  return worldReport(input.progress);
+  try {
+    await reconcileOrphanWorktrees(input.scope, orphans);
+  } catch (error) {
+    const { signal } = input.scope;
+    if (!isOperationalFailure(error) || (signal?.aborted && error === signal.reason)) throw error;
+    orphans.warnings.push(`orphan worktree scan failed: ${diagnostic(error)}`);
+  }
+  return worldReport(input.progress, orphans);
 }

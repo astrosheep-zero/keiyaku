@@ -217,10 +217,7 @@ type PartialContractEnvelope = Readonly<{
   checks?: readonly VerificationCheck[];
 }> &
   Diagnostics;
-type WorldFailureReceipt = Readonly<{
-  kind: "world";
-  contracts?: readonly import("./reconcile.js").RepoContractReconcileReport[];
-}>;
+type WorldFailureReceipt = Extract<import("./reconcile.js").RepoReconcileReport, { kind: "world" }>;
 export type PartialOutcomeEnvelope = PartialContractEnvelope | WorldFailureReceipt;
 
 type ContractReceiptInput = Omit<PartialContractEnvelope, "admitted"> &

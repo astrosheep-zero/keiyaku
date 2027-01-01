@@ -1,8 +1,12 @@
+import { lstat, realpath, rmdir } from "node:fs/promises";
+import { dirname } from "node:path";
+import { readPlaceRegister, withPlaceAuthorityFence } from "../workspace-place.js";
 import {
   CANDIDATE_PIN_REF_NAMESPACE,
   isKeiyakuOwnedRef,
   pathExists,
   readRef,
+  registeredWorktreePaths,
   updateSnapshotRef,
   writeCommit,
 } from "./repository.js";
@@ -20,7 +24,7 @@ import {
   type TerminalSealExpectations,
 } from "./terminal-seal.js";
 import { GitPlumbingError, executeGit, type GitRepository } from "./process.js";
-import type { WorkspaceTree } from "./workspace.js";
+import { worktreePath, type WorkspaceTree } from "./workspace.js";
 import type { ReconcileAccumulation } from "./reconcile.js";
 
 type Custodian = Readonly<{ ref: string; oid: SnapshotId }>;
@@ -34,6 +38,67 @@ type TerminalWorktreeCleanup = Readonly<{
   hooks: WorktreeHooks;
   acc: ReconcileAccumulation;
 }>;
+
+async function directoryKind(path: string): Promise<"directory" | "absent" | "other"> {
+  try {
+    return (await lstat(path)).isDirectory() ? "directory" : "other";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
+    throw error;
+  }
+}
+
+export async function managedWorktreeDirectoryKind(directory: string) {
+  const parent = await directoryKind(dirname(directory));
+  return parent === "directory" ? await directoryKind(directory) : parent;
+}
+
+/** Preserve Git's path identity even if the filesystem spelling differs. */
+export async function canonicalWorktreeDirectory(path: string): Promise<string> {
+  if ((await directoryKind(path)) !== "directory") return path;
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return path;
+    throw error;
+  }
+}
+
+/** The caller holds Place custody. Only rmdir decides whether the entry is empty. */
+export async function removeEmptyWorktreeDirectory(path: string): Promise<"absent" | "removed" | "retained"> {
+  const parent = await managedWorktreeDirectoryKind(dirname(path));
+  if (parent !== "directory") return parent === "absent" ? "absent" : "retained";
+  const entry = await directoryKind(path);
+  if (entry !== "directory") return entry === "absent" ? "absent" : "retained";
+  try {
+    await rmdir(path);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return (await pathExists(path)) ? "retained" : "absent";
+    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOTDIR") return "retained";
+    throw error;
+  }
+  return (await pathExists(path)) ? "retained" : "removed";
+}
+
+async function removeUnregisteredTerminalDirectory({
+  repository,
+  state,
+  path,
+  acc,
+}: Pick<TerminalWorktreeCleanup, "repository" | "state" | "path" | "acc">): Promise<boolean> {
+  return await withPlaceAuthorityFence(repository, async () => {
+    const place = (await readPlaceRegister(repository)).get(state.id);
+    if (place === undefined || worktreePath(repository, place) !== path) return false;
+    const parent = await managedWorktreeDirectoryKind(dirname(path));
+    if (parent !== "directory") return parent === "absent";
+    const paths = await registeredWorktreePaths(repository);
+    if (paths.includes(path) || paths.includes(await canonicalWorktreeDirectory(path))) return false;
+    const removal = await removeEmptyWorktreeDirectory(path);
+    if (removal === "removed") acc.recordEffect({ kind: "worktree", path, action: "removed" });
+    return removal !== "retained";
+  });
+}
 
 /** Attempt removal once, and report it only after observing absence. */
 export async function removeSealedTerminalWorktree({
@@ -51,7 +116,8 @@ export async function removeSealedTerminalWorktree({
     acc.recordLag({ kind: "worktree-retained", path, ...(diagnostic === undefined ? {} : { diagnostic }) });
     return false;
   };
-  if (!registered) return !present || retain();
+  if (!registered)
+    return !present || (await removeUnregisteredTerminalDirectory({ repository, state, path, acc })) || retain();
   if (present && !(await sealThroughDestroyHook({ repository, channel, path, state, hooks, acc }))) return false;
   try {
     await executeGit(repository, ["worktree", "remove", ...(present ? ["--force"] : []), path]);

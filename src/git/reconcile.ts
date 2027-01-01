@@ -1,6 +1,6 @@
 import { isKeiyakuError } from "../errors.js";
-import { lstat, mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir, readdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   acquireSqliteTransactionLock,
   SqliteTransactionLockError,
@@ -13,7 +13,7 @@ import {
   type ContractState,
   type SnapshotId,
 } from "../core/facts/types.js";
-import { readPlaceRegister, type PlaceRegister } from "../workspace-place.js";
+import { readPlaceRegister, withPlaceAuthorityFence, type PlaceRegister } from "../workspace-place.js";
 import { runCreateHooks, type WorktreeHookLag, type WorktreeHooks } from "./hooks.js";
 import { contractLocator, contractPhysicalName, gitObjectIdForSnapshot } from "./identity.js";
 import { observeContractAt } from "./observe.js";
@@ -36,6 +36,9 @@ import {
   type TargetWorkspaceLag,
 } from "./target-placement.js";
 import {
+  canonicalWorktreeDirectory,
+  managedWorktreeDirectoryKind,
+  removeEmptyWorktreeDirectory,
   removeSealedTerminalWorktree,
   releaseTerminalCustody,
   repairDetachedTerminalCustody,
@@ -444,6 +447,58 @@ export async function cleanupTerminalContract(
     },
   );
   return { appointedPathAbsent, report: acc.report };
+}
+
+export type OrphanWorktreeObservations = Readonly<{ removed: string[]; warnings: string[] }>;
+
+async function readWorktreeDirectory(directory: string): Promise<string[]> {
+  try {
+    return await readdir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+async function reconcileOrphanEntry(repository: GitRepository, path: string, report: OrphanWorktreeObservations) {
+  try {
+    const result = await removeEmptyWorktreeDirectory(path);
+    if (result === "removed") report.removed.push(path);
+    if (result === "retained") report.warnings.push(`orphan worktree retained: ${path}`);
+  } catch (error) {
+    if (!operational(error) || (repository.signal?.aborted && error === repository.signal.reason)) throw error;
+    report.warnings.push(`orphan worktree retained: ${path}: ${error.message}`);
+  }
+}
+
+/** Record each observation before the next entry or fence release can fail. */
+export async function reconcileOrphanWorktrees(repository: GitRepository, report: OrphanWorktreeObservations) {
+  await withPlaceAuthorityFence(repository, async () => {
+    const directory = worktreePath(repository, "");
+    const kind = await managedWorktreeDirectoryKind(directory);
+    if (kind === "other") {
+      report.warnings.push(`orphan worktree scan skipped: not a real managed directory: ${directory}`);
+      return;
+    }
+    const canonical = await canonicalWorktreeDirectory(directory);
+    const registered = new Set(
+      (await registeredWorktreePaths(repository))
+        .filter((path) => dirname(path) === canonical)
+        .map((path) => basename(path)),
+    );
+    const appointed = new Set<string>();
+    for (const place of (await readPlaceRegister(repository)).values()) {
+      appointed.add(place);
+      appointed.add(basename(await canonicalWorktreeDirectory(worktreePath(repository, place))));
+    }
+    const entries = kind === "absent" ? [] : await readWorktreeDirectory(directory);
+    for (const name of [...new Set([...entries, ...registered])].sort()) {
+      if (appointed.has(name)) continue;
+      const path = join(directory, name);
+      if (registered.has(name)) report.warnings.push(`orphan worktree retained: ${path}`);
+      else await reconcileOrphanEntry(repository, path, report);
+    }
+  });
 }
 
 export function reconcileEffectFailure(error: unknown): ReconcileResult {

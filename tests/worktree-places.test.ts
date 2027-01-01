@@ -2,7 +2,7 @@ import { accepted, repositoryWithMain } from "./support/library-verbs.js";
 import { contractMarkdown } from "./support/markdown.js";
 import { projectSettings } from "../src/settings.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import {
@@ -113,4 +113,39 @@ test("terminal cleanup releases the Place only after hooks and removal succeed",
   assert.equal(released.errors, undefined);
   assert.equal(existsSync(appointment.path), false);
   assert.deepEqual(await readManagedWorktreeAppointment(git, id), { kind: "unappointed" });
+});
+
+test("terminal cleanup keeps unregistered residual bytes and releases the Place after removing the empty shell", async () => {
+  const { path, run } = repositoryWithMain();
+  settingsHooks(path, { destroy: [{ name: "stop", argv: [process.execPath, "-e", "process.exit(1)"], timeoutMs: 5_000 }] });
+  const contracts = Keis.of(await Repo.at(path), { settings: await projectSettings(path) });
+  const { kei, contractId: id, worktreePath: working } = accepted(
+    await contracts.bind({ terms: contractBody("Unregistered terminal residue") }),
+  );
+  assert.ok(working);
+  assert.match(accepted(await kei.abandon({})).errors?.[0] ?? "", /worktree-hook-failed/u);
+  run(["worktree", "remove", "--force", working]);
+  mkdirSync(working);
+  const userFile = join(working, "residue");
+  writeFileSync(userFile, "foreign bytes\n");
+
+  const git = await repositoryAt(path);
+  const retained = await contracts.reconcile({});
+  assert.equal(retained.kind, "world");
+  assert.equal(retained.warnings, undefined);
+  assert.deepEqual(retained.contracts?.find(({ contractId }) => contractId === id)?.warnings, [
+    `worktree-retained: ${working}`,
+  ]);
+  assert.equal(readFileSync(userFile, "utf8"), "foreign bytes\n");
+  assert.equal((await readManagedWorktreeAppointment(git, id)).kind, "appointed");
+
+  unlinkSync(userFile);
+  const removed = await contracts.reconcile({ contract: id });
+  assert.equal(removed.kind, "contract");
+  assert.deepEqual(removed.effects?.filter(({ kind }) => kind === "worktree-removed"), [
+    { kind: "worktree-removed", path: working },
+  ]);
+  assert.equal(existsSync(working), false);
+  assert.deepEqual(await readManagedWorktreeAppointment(git, id), { kind: "unappointed" });
+  assert.deepEqual(await contracts.reconcile({}), { kind: "world" });
 });

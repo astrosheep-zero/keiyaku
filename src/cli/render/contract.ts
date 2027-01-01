@@ -308,8 +308,8 @@ function worldLines(value: Extract<ContractEvidence, { kind: "world" }>, ids: Gi
     for (const effect of contract.effects ?? []) lines.push(...effectLines(effect, ids));
     lines.push(...diagnosticReceipts(contract), ...recoveryLines(contract.recoverySnapshots));
   }
-  lines.push(...heartReconcileLines(value));
-  if ("errors" in value) lines.push(...diagnosticReceipts(value));
+  for (const path of value.orphanWorktreesRemoved ?? []) fact(lines, "worktree removed", path);
+  lines.push(...heartReconcileLines(value), ...diagnosticReceipts(value));
   return lines;
 }
 

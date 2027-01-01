@@ -129,6 +129,11 @@ test("spawn keeps partial birth, and fork, reconcile and Debt retain their owner
   const repair = { contractId, warnings: ["checkout unavailable"] };
   for (const result of [
     { kind: "world", contracts: [repair], upgradedHearts: 1 },
+    {
+      kind: "world",
+      orphanWorktreesRemoved: ["/repo/.keiyaku/wt/empty"],
+      warnings: ["orphan worktree retained: /repo/.keiyaku/wt/local"],
+    },
     { kind: "contract", ...repair }, { kind: "akuma", akumaId: id, upgradedHearts: 1 },
   ]) assert.deepEqual(roundTrip("reconcile", result), result);
   const debt = { kind: "accepted", id: "debt/example-12345678", warnings: ["settlement deferred"] };

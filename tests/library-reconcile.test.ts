@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Debts, Keis, Keiyaku, Repo, Settings, World, isKeiyakuError } from "../src/index.js";
+import { akumaRunRoot } from "../src/akuma/identity.js";
+import { renderVerb } from "../src/cli/render/verbs.js";
+import { classifyVerb } from "../src/library/keiyaku-verbs.js";
 import { modelOutputSchemas, modelToolOutput } from "../src/library/model-tools.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { appointedWorktreePath, cachedRepositoryAt } from "./support/git.js";
@@ -25,6 +28,82 @@ test("invocation reconciliation requires authority without creating a missing Wo
     modelOutputSchemas.reconcile.parse(modelToolOutput("reconcile", { kind: "returned", value }, "accepted").structuredContent),
     value,
   );
+});
+
+test("world reconcile removes only empty unregistered orphans and reports retained entries without failing", async () => {
+  const { path, run } = repositoryWithMain({ files: { "tracked.txt": "checkout\n" } });
+  const active = accepted(await Keis.of(await Repo.at(path)).bind({ terms: document() }));
+  assert.ok(active.worktreePath);
+  const managed = dirname(active.worktreePath);
+  const empty = join(managed, "empty");
+  const linked = join(managed, "linked");
+  const occupied = join(managed, "occupied");
+  const registered = join(managed, "registered");
+  const outside = join(path, "outside");
+  mkdirSync(empty);
+  mkdirSync(outside);
+  mkdirSync(occupied);
+  writeFileSync(join(occupied, ".keep"), "foreign bytes\n");
+  symlinkSync(outside, linked, "junction");
+  run(["worktree", "add", "--quiet", "--detach", registered]);
+  unlinkSync(join(registered, ".git"));
+  unlinkSync(join(registered, "tracked.txt"));
+
+  const invocation = Keiyaku.for({ cwd: path, environment: {} });
+  const value = await invocation.reconcile();
+  const warnings = [linked, occupied, registered].map((entry) => `orphan worktree retained: ${entry}`);
+  assert.deepEqual(value, { kind: "world", orphanWorktreesRemoved: [empty], warnings });
+  const completion = { kind: "returned", value } as const;
+  assert.equal(classifyVerb("reconcile", completion), "accepted");
+  const text = renderVerb("reconcile", {}, completion, { columns: 120, color: false });
+  assert.ok(text.includes(`  worktree removed  ${empty}`), text);
+  assert.ok(text.includes(warnings[1]!), text);
+  assert.equal(existsSync(empty), false);
+  assert.equal(lstatSync(linked).isSymbolicLink(), true);
+  assert.equal(existsSync(outside), true);
+  assert.equal(readFileSync(join(occupied, ".keep"), "utf8"), "foreign bytes\n");
+  assert.equal(existsSync(registered), true);
+  assert.equal(readFileSync(join(active.worktreePath, "tracked.txt"), "utf8"), "checkout\n");
+  assert.deepEqual(await invocation.reconcile(), { kind: "world", warnings });
+});
+
+test("world reconciliation does not remove empty directories through a linked managed root", async () => {
+  const { path } = repositoryWithMain();
+  const outside = join(path, "outside");
+  const empty = join(outside, "empty");
+  const managed = join(path, ".keiyaku", "wt");
+  mkdirSync(empty, { recursive: true });
+  mkdirSync(dirname(managed));
+  symlinkSync(outside, managed, "junction");
+  const result = await Keis.of(await Repo.at(path)).reconcile({});
+  assert.equal(result.kind, "world");
+  assert.match(result.warnings?.[0] ?? "", /orphan worktree scan skipped/u);
+  assert.equal(existsSync(empty), true);
+});
+
+test("a later Heart discovery failure preserves an orphan-only world receipt", async () => {
+  const { path } = repositoryWithMain();
+  const cwd = await World.at(path);
+  const heartRoot = akumaRunRoot(cwd);
+  mkdirSync(dirname(heartRoot), { recursive: true });
+  writeFileSync(heartRoot, "not a run directory");
+  const empty = join(cwd, ".keiyaku", "wt", "empty");
+  const file = join(dirname(empty), "file");
+  mkdirSync(empty, { recursive: true });
+  writeFileSync(file, "foreign bytes\n");
+
+  await assert.rejects(Keiyaku.for({ cwd, environment: {} }).reconcile(), (error) => {
+    assert.ok(isKeiyakuError(error));
+    assert.match(error.message, /ENOTDIR/u);
+    assert.deepEqual(error.outcome, {
+      kind: "world",
+      orphanWorktreesRemoved: [empty],
+      warnings: [`orphan worktree retained: ${file}`],
+    });
+    return true;
+  });
+  assert.equal(existsSync(empty), false);
+  assert.equal(readFileSync(file, "utf8"), "foreign bytes\n");
 });
 
 test("Akuma reconcile ignores an unused Repo, but still refuses globs and hook retry", async (t) => {

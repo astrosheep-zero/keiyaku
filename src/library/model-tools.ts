@@ -135,6 +135,16 @@ const akumaStatus = z
   })
   .readonly();
 
+const reconcileWorld = z
+  .strictObject({
+    kind: z.literal("world"),
+    contracts: z.array(reconcileContract).exactOptional(),
+    upgradedHearts: z.number().int().positive().exactOptional(),
+    orphanWorktreesRemoved: strings,
+    warnings: strings,
+  })
+  .readonly();
+
 /** Model routing answers retain native judgments in compact form. */
 export const modelOutputSchemas = {
   bind: bindSchema,
@@ -148,13 +158,7 @@ export const modelOutputSchemas = {
       .unwrap()
       .extend({ kind: z.literal("contract") })
       .readonly(),
-    z
-      .strictObject({
-        kind: z.literal("world"),
-        contracts: z.array(reconcileContract).exactOptional(),
-        upgradedHearts: z.number().int().positive().exactOptional(),
-      })
-      .readonly(),
+    reconcileWorld,
     z
       .strictObject({
         kind: z.literal("akuma"),
@@ -421,11 +425,7 @@ function formatReconcile(value: VerbOutput<"reconcile">) {
   const { kind } = value;
   if (kind === "contract") return { kind, ...contract(value) };
   if (kind !== "world") return value;
-  return {
-    kind,
-    ...(value.contracts === undefined ? {} : { contracts: value.contracts.map(contract) }),
-    ...(value.upgradedHearts === undefined ? {} : { upgradedHearts: value.upgradedHearts }),
-  };
+  return wireFields(reconcileWorld, { ...value, contracts: value.contracts?.map(contract) });
 }
 
 export function projectModelOutput(name: keyof typeof modelOutputSchemas, value: unknown, owner?: string): unknown {

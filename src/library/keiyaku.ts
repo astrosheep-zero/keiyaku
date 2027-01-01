@@ -315,7 +315,10 @@ export class Keiyaku {
         const { kind: _kind, ...hearts } = await reconcileAkumas(world, undefined, controls.signal);
         return { ...contracts, ...hearts };
       } catch (error) {
-        if (contracts.kind === "world" && "contracts" in contracts)
+        if (
+          contracts.kind === "world" &&
+          ("contracts" in contracts || "orphanWorktreesRemoved" in contracts || "warnings" in contracts)
+        )
           throw withOutcomeReceipt(error, contracts, controls.signal);
         throw error;
       }

@@ -117,12 +117,14 @@ custody and leaves any live attempt's own custody intact.
 
 Successful Git removal alone does not prove that the filesystem path is gone.
 Cleanup confirms physical absence before reporting removal and releasing
-custody. Observation failure or a leftover or recreated path retains custody
-and reports lag; an unregistered residual path is not adopted merely to delete
-it. A removal failure becomes that lag's diagnostic, and an attempted removal
-never reports an unchanged worktree. Reconciliation re-observes such lag on
-retry, without a background deletion queue or repeated destructive attempts in
-one invocation. Cleanup is not a cross-process writer barrier, and runtime files
+custody. Under Place custody, it may remove an unregistered residual directory
+only when it is a real directory and the removal itself proves it was empty.
+It never adopts an unregistered path or deletes residual bytes. Observation
+failure or a leftover or recreated path retains custody and reports lag. A
+removal failure becomes that lag's diagnostic, and an attempted removal never
+reports an unchanged worktree. Reconciliation re-observes such lag on retry,
+without a background deletion queue or repeated destructive attempts in one
+invocation. Cleanup is not a cross-process writer barrier, and runtime files
 or lock-file presence alone do not establish whether another process is writing.
 
 ## Hooks And Scratch
@@ -173,6 +175,13 @@ discovery order, the world pass finishes one Contract's repair, projection,
 Settlement, and eligible cleanup before starting the next. One Contract's lag
 neither discards another's report nor becomes a world-wide exception.
 Known-empty reports remain distinct from failed world observation.
+
+After Contract repair, the world pass examines direct entries of the managed
+workspace directory under Place custody. It removes only real, empty
+directories that are neither appointed nor registered, and reports their
+confirmed removal. Unappointed registrations and other unappointed residue
+remain intact and visible as nonblocking diagnostics. The pass does not
+follow links out of the managed directory or prune Git's worktree registry.
 
 Only an owner-recognized operational failure becomes reconciliation lag.
 Programming failures and corrupt authority remain exceptional; an invocation
