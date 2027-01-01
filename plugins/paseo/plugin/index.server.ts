@@ -23,7 +23,7 @@ export default function contribute(server: PluginServerContext & { readonly pase
   const { refreshOrReopen, recover, isReopening } = createReopener(directory, service, transport.aliases);
   const counts = createCountsHub();
   const handoff = createRegistrationHandoff();
-  const mirror = createProvider(transport, handoff, isReopening);
+  const mirror = createProvider(transport, handoff, isReopening, transport.probeStatus);
   server.registerProvider(mirror.provider);
 
   const lifetime = new AbortController();

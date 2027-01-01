@@ -45,6 +45,6 @@ export function modelConfig(status: { provider?: string; model?: string }): Prov
       label: status.provider ? `${status.provider} / ${status.model}` : status.model,
       isSelectable: false,
     }],
-    modes: [], thinkingOptions: [], settings: [],
+    modes: [], thinkingOptions: [],
   };
 }

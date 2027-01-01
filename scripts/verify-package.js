@@ -23,8 +23,9 @@ function assertWindowsArtifact(path) {
 /** @param {string} path */
 function assertArchive(path) {
   const listing = execFileSync("tar", ["-tzf", path], { cwd: root, encoding: "utf8" });
-  if (!listing.split(/\r?\n/u).includes("package/build/src/runtime/proc/windows-launch.exe")) {
-    throw new Error(`npm tarball omits package/build/src/runtime/proc/windows-launch.exe: ${path}`);
+  const files = new Set(listing.split(/\r?\n/u));
+  for (const required of ["package/build/src/runtime/proc/windows-launch.exe", "package/plugins/paseo/plugin/icon.svg"]) {
+    if (!files.has(required)) throw new Error(`npm tarball omits ${required}: ${path}`);
   }
 }
 
@@ -41,7 +42,7 @@ if (process.env.npm_lifecycle_event === "postpack" && process.env.npm_config_dry
         : execFileSync(process.execPath, [npm, ...pack], { cwd: root, encoding: "utf8" });
     const archive = JSON.parse(output)[0]?.filename;
     if (typeof archive !== "string")
-      throw new Error("npm pack did not return its tarball path for Windows launcher inspection");
+      throw new Error("npm pack did not return its tarball path for inspection");
     assertArchive(resolve(destination, archive));
   } finally {
     rmSync(destination, { recursive: true, force: true });

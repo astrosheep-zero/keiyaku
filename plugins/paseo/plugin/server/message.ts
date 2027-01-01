@@ -1,4 +1,5 @@
 import type { ProviderEvent, ProviderPrompt } from "@getpaseo/plugin/server/provider";
+import { renderPromptAttachmentAsText } from "@getpaseo/protocol/prompt-attachment-text";
 import type { TellAdmission } from "./keiyaku.js";
 export type { TellAdmission };
 export type AdmittedMessage = Readonly<{ tellId: string; text: string; sequence?: number; at?: string }>;
@@ -13,16 +14,16 @@ export function messageText(prompt: ProviderPrompt): string {
     throw new Error("Keiyaku messages do not support output schemas");
   }
   if (prompt.input.type !== "message") {
-    throw new Error("Keiyaku messages support plain text only, not commands");
+    throw new Error("Keiyaku messages do not support commands");
   }
   const parts: string[] = [];
   for (const part of prompt.input.content) {
-    if (part.type !== "text" || "mimeType" in part) throw new Error("Keiyaku messages support plain text only, not attachments");
-    parts.push(part.text);
+    if (part.type === "image") throw new Error("Keiyaku messages do not support image attachments");
+    const block = part.type === "text" && !("mimeType" in part) ? part.text : renderPromptAttachmentAsText(part);
+    if (block.trim()) parts.push(block);
   }
-  const text = parts.join("\n");
-  if (!text.trim()) throw new Error("Keiyaku messages require nonblank text");
-  return text;
+  if (parts.length === 0) throw new Error("Keiyaku messages require nonblank text");
+  return parts.join("\n\n");
 }
 
 /**

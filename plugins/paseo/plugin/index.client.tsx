@@ -42,6 +42,15 @@ export default function contribute(client: PluginClientContext) {
         workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
       },
     }),
+    client.addSlashCommand({
+      name: "kanshi",
+      description: "Open Keiyaku Kanshi board",
+      argumentHint: "",
+      context: "workspace",
+      onSubmit({ workspaceLayout }) {
+        workspaceLayout.open({ panelId: KANSHI_PANEL_ID });
+      },
+    }),
   ];
   return () => {
     for (const remove of removals.reverse()) remove();

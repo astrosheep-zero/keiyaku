@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { stripVTControlCharacters } from "node:util";
-import { negotiateProviderCapabilities, type ProviderConnection, type ProviderEvent, type ProviderPrompt, type ProviderRegistration } from "@getpaseo/plugin/server/provider";
+import { negotiateProviderCapabilities, type ProviderConnection, type ProviderEvent, type ProviderPrompt, type ProviderRegistration, type ProviderStatus } from "@getpaseo/plugin/server/provider";
 import type { AkumaTransport } from "./transport.js";
 import { messageText, tellPresentation } from "./message.js";
 import { createMirror } from "./mirror.js";
@@ -11,7 +11,8 @@ import type { createRegistrationHandoff } from "./handoff.js";
 type RegistrationHandoff = Pick<ReturnType<typeof createRegistrationHandoff>, "bind" | "providerClosed">;
 
 export function createProvider(transport: AkumaTransport, handoff?: RegistrationHandoff,
-  isReopening?: (agentId: string | undefined, world: string, akuId: string) => boolean) {
+  isReopening?: (agentId: string | undefined, world: string, akuId: string) => boolean,
+  probe?: () => Promise<ProviderStatus>) {
   const sessions = new Set<{ agentId: string | undefined; world: string; akuId: string; observe(reannounce?: boolean): Promise<void>; stop(): Promise<void> }>();
   const matches = (session: { world: string; akuId: string }, { world, akuId }: { world: string; akuId: string }) =>
     session.world === world && session.akuId === akuId;
@@ -20,7 +21,8 @@ export function createProvider(transport: AkumaTransport, handoff?: Registration
     return [...sessions].filter((session) => matches(session, target));
   }
   const provider: ProviderRegistration = {
-    id: "keiyaku", label: "Keiyaku", description: "Akuma runtime mirror",
+    id: "keiyaku", label: "Keiyaku", description: "Akuma runtime mirror", icon: "icon.svg",
+    ...(probe === undefined ? {} : { status: probe }),
     async connect(request): Promise<ProviderConnection> {
       if (!request.versions.includes(1)) throw new Error("Provider protocol version 1 is required");
       const capabilities = negotiateProviderCapabilities(request.capabilities, ["session.persistence", "prompt.message", "prompt.steer", "session.can_stop_runtime"]);

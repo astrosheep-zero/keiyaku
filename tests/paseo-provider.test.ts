@@ -516,23 +516,46 @@ test("auto prompt acknowledgments follow exact Tell delivery without inventing l
   assert.deepEqual(turns(h.events).slice(-2).map((event) => [event.turnId, event.state]), [["session:turn/443", "started"], ["session:turn/443", "completed"]]);
 });
 
+test("textual attachments enter Tell in order without reading uploaded files", async (t) => {
+  const h = await harness(t, { tell: async () => tellReceipt() });
+  const uploaded = { type: "uploaded_file", id: "upload", fileName: "notes.txt", mimeType: "text/plain",
+    size: 42, path: join(h.root, "not-on-disk.txt") } as const;
+  const mixed = promptInput("mixed", "", "auto");
+  mixed.prompt.input = { type: "message", content: [
+    { type: "text", text: "Look at these" },
+    { type: "text", mimeType: "text/plain", text: "Quoted context" },
+    { type: "review", mimeType: "application/paseo-review", mode: "base", cwd: h.root, baseRef: "main", comments: [] },
+    { type: "github_issue", mimeType: "application/github-issue", number: 7, title: "Follow-up", url: "https://example.test/issues/7" },
+  ] };
+  const fileOnly = promptInput("file-only", "", "auto");
+  fileOnly.prompt.input = { type: "message", content: [{ type: "text", text: " " }, uploaded] };
+  await h.connection.send(mixed);
+  await h.connection.send(fileOnly);
+  assert.deepEqual(h.calls.map(({ text }) => text), [
+    ["Look at these", "Quoted context", `Paseo review attachment (base)\nCWD: ${h.root}\nBase: main`,
+      "GitHub Issue #7: Follow-up\nhttps://example.test/issues/7"].join("\n\n"),
+    `Uploaded file: notes.txt\nPath: ${uploaded.path}\nMIME: text/plain\nSize: 42 bytes`,
+  ]);
+  assert.deepEqual(promptResults(h.events).map(({ result }) => result.type), ["completed", "completed"]);
+});
+
 test("unsupported input refuses before Tell admission and ambiguous failure never retries", async (t) => {
   let calls = 0;
   const h = await harness(t, { window: async () => [], tell: async () => { calls++; throw new Error("connection lost after write"); } });
-  for (const input of [
-    { type: "command" as const, name: "foo", arguments: "" },
-    { type: "message" as const, content: [{ type: "image" as const, data: "", mimeType: "image/png" }] },
-    { type: "message" as const, content: [{ type: "text" as const, text: " " }] },
-  ]) {
-    const request = promptInput();
-    request.prompt.input = input;
-    await assert.rejects(h.connection.send(request));
+  const base = promptInput();
+  for (const [override, diagnostic] of [
+    [{ outputSchema: { type: "object" } }, /output schemas/u],
+    [{ input: { type: "command", name: "foo", arguments: "" } }, /commands/u],
+    [{ input: { type: "message", content: [{ type: "image", data: "", mimeType: "image/png" }] } }, /images?/u],
+    [{ input: { type: "message", content: [{ type: "text", text: " " }] } }, /nonblank/u],
+  ] satisfies [Partial<typeof base.prompt>, RegExp][]) {
+    await assert.rejects(h.connection.send({ ...base, prompt: { ...base.prompt, ...override } }), diagnostic);
   }
   assert.equal(calls, 0);
-  assert.equal(promptResults(h.events).length, 3);
+  assert.equal(promptResults(h.events).length, 4);
   await assert.rejects(h.connection.send(promptInput("client-1", "change direction", "auto")), /may already be recorded/u);
   assert.equal(calls, 1);
-  assert.equal(promptResults(h.events).length, 4, "exactly one receipt per request");
+  assert.equal(promptResults(h.events).length, 5, "exactly one receipt per request");
   const failed = promptResults(h.events).at(-1)?.result;
   assert.equal(failed?.type, "failed");
   if (failed?.type === "failed") assert.match(failed.error.message, /connection lost after write.*may already be recorded.*not retried/u);

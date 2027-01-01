@@ -10,7 +10,7 @@ import pino from "pino";
 import type { PaseoDaemon } from "@getpaseo/server";
 import type { ProviderEvent } from "@getpaseo/plugin/server/provider";
 import { createProvider } from "../plugins/paseo/plugin/server/provider.js";
-import { registerModelCorrection } from "../plugins/paseo/plugin/server/model.js";
+import { modelConfig, registerModelCorrection } from "../plugins/paseo/plugin/server/model.js";
 import type { AkumaTransport, StatusObservation } from "../plugins/paseo/plugin/server/transport.js";
 
 const serverDirectory = dirname(createRequire(import.meta.url).resolve("@getpaseo/server"));
@@ -119,6 +119,9 @@ test("installed Paseo activation persists only observed mirror models, even with
   assert.equal(stored?.config?.model, actual);
   assert.equal(stored.config.systemPrompt, "retained");
   assert.equal((await known.session!.getRuntimeInfo()).model, actual);
+  assert.deepEqual(modelConfig({ provider: "pi", model: actual }), {
+    model: actual, models: [{ id: actual, label: `pi / ${actual}`, isSelectable: false }], modes: [], thinkingOptions: [],
+  });
   const connection = await h.mirror.provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message"] });
   t.after(() => connection.close());
   const events: ProviderEvent[] = [];

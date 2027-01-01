@@ -35,26 +35,21 @@ observation reachable even on a small terminal.
 
 ## Host And Graphical UI Presentation
 
-Host integrations (Pi status/overlay, Paseo composer capsule, live Kanshi
-workspace panel/popover, and Keiyaku timeline tool cards) are read-only
-presentations over the same product authorities as the CLI, never a second
+Pi status and overlays, and Paseo boards, capsules, and tool cards are
+read-only views over the same product authorities as the CLI, never a second
 decision layer.
 
-- **Structured source only.** Graphical boards and tool cards consume structured
-  native results or structured plugin RPCs directly. They never regex-scrape
-  rendered CLI text to recover counts, gate states, or summaries.
-- **Hierarchy and restraint.** Compact views foreground subject, live state or
-  settled verdict, and warnings/failures over repeating request inputs. Read-only
-  observation tool calls stay compact single-row entries; write and dispatch
-  cards separate structured receipts from authored Markdown inputs and keep
-  identities copyable without cluttering body text.
-- **Honesty across viewports.** Graphical boards honor the same zero-noise
-  honesty as [cli-output.md](cli-output.md): omit zero-change diffs and empty
-  defaults, keep live/faulted associations and blockers explicit, adapt cleanly
-  between desktop panels and narrow/mobile popovers, and never infer missing
-  arguments, identity, or success from partial or unreadable capture. Neither
-  host completion nor successful placement cancels a warning or proves another
-  outcome.
+- **Structured source only.** Boards and cards consume structured results or
+  plugin RPCs, never scrape CLI text for facts.
+- **Hierarchy and restraint.** Foreground subject, state or verdict, and
+  warnings over request inputs. Read-only calls stay single-row; write and
+  dispatch cards separate receipts from authored Markdown and keep IDs copyable.
+- **Honesty across viewports.** Omit zero-change diffs and empty defaults,
+  keep live or faulted associations and blockers explicit, and adapt between
+  desktop panels and narrow popovers. As in [cli-output.md](cli-output.md),
+  partial evidence cannot establish arguments, identity, or success. Host
+  completion or successful placement neither cancels warnings nor proves
+  another outcome.
 - **Shared demand.** Paseo views of the same canonical workspace share live
   observations while subscribed, delivering an active producer's latest
   observation to concurrent joiners. Polling ends once observers leave (after
@@ -62,6 +57,12 @@ decision layer.
   last observed snapshot as a reconnecting placeholder, but a failed
   observation never stands for a witnessed zero or preserves a previous success
   as current.
+
+Paseo provider availability witnesses only whether the installed Keiyaku SDK
+is compatible; it neither reads a World nor starts execution. The mirror
+submits message text and text-renderable attachments in their original order
+as one Tell. Uploaded files contribute metadata, never implicitly read file
+contents. Commands, images, and requested output schemas remain unsupported.
 
 ## Contract And Selection
 

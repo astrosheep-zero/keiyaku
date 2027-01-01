@@ -45,7 +45,8 @@ SDK and structured plugin RPCs (never regex-scraping rendered CLI text):
   workspace board store and `readKanshiBoard` RPC as the popover, keeping full
   titles, delivery and gate checklists, non-zero diff stats, live/faulted
   attached Akumas, direct prerequisites, copyable identities, and explicit
-  section diagnostics.
+  section diagnostics. Open it with `/kanshi` from a workspace composer or
+  from the Command Center.
 - **Keiyaku timeline tool cards**: recognize both CLI invocations and native
   `keiyaku_tools.*` / `keiyaku_*` calls. Read-only observation verbs stay
   compact single-row entries; write and dispatch verbs present structured
@@ -134,8 +135,10 @@ node plugins/paseo/forwarder/backfill-titles.mjs /Users/astrosheep/Developer/kei
 Manual agent creation uses `config.provider: "keiyaku/mirror"` with
 `config.options: { world, akuId }`. At creation, the plugin persists a known
 model into `config.model` (removing the `mirror` placeholder when unavailable
-without blocking creation) and locates the installed Keiyaku SDK once via
-`keiyaku` on `PATH` (or `KEIYAKU_PUBLIC_PACKAGE` in tests).
+without blocking creation). Paseo shows the Keiyaku provider with its
+theme-adaptive seal icon. Its availability probe locates the installed SDK
+via `keiyaku` on `PATH` and checks compatibility without launching the CLI or
+reading a World. Successful loads are reused; failed checks retry on demand.
 
 - **Pull-backed stream**: each open session holds one serial pull-backed
   `Akuma.stream` observation for its full lifetime (no polling timers). Signals,
@@ -157,10 +160,14 @@ without blocking creation) and locates the installed Keiyaku SDK once via
   unsupported or incomplete change details keep their original evidence.
   Search scope selects grep, glob, or web search. Unwitnessed results end only
   the associated tool item as canceled.
-- **Steer & prompt**: nonblank plain text only; ordinary Steer calls SDK `tell`
-  without interrupting (holding racing history publication until correlated via
-  `clientMessageId` and admitted `tellId`). Auto prompts correlate only their
-  own Tell's latest delivery and open Turn; pending or ended Tells still
+- **Steer & prompt**: message text, text attachments, review comments,
+  forge/GitHub references, and uploaded-file metadata are passed in order as
+  one nonblank plain-text Tell. Attachment-only messages are allowed; uploaded
+  file contents are never read. Commands, images, and output schemas are
+  refused. Ordinary Steer calls SDK `tell` without interrupting (holding racing
+  history publication until correlated via `clientMessageId` and admitted
+  `tellId`). Auto prompts correlate only their own Tell's latest delivery and
+  open Turn; pending or ended Tells still
   acknowledge admission without claiming a live Turn. Ordinary SDK requests
   time out at 30s; idle stream frames stay unbounded.
 - **Stop**: calls SDK `kill` through the same bounded transport, coalescing

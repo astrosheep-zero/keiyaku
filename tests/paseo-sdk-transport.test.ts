@@ -30,7 +30,7 @@ import type {
 } from "../plugins/paseo/plugin/server/sdk.js";
 import { ProviderEventSchema, type ProviderEvent, type ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import type { PluginServerContext, PluginServerContribution } from "@getpaseo/plugin/server";
-import type { PluginClientContribution, PluginTimelineRendererContribution } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginClientContribution, PluginTimelineRendererContribution } from "@getpaseo/plugin/client";
 import type { keiyakuToolTimelineTransformer } from "../plugins/paseo/plugin/client/transform.js";
 import * as pluginRuntime from "@getpaseo/plugin";
 import * as zod from "zod";
@@ -294,18 +294,22 @@ test("PATH discovery retries failed loads, names incompatible versions, and cach
     }
     process.env.PATH = bin;
   };
-  await assert.rejects(transport.status("/world", "aku/test/1", t.signal), /executable is not on PATH/u);
+  const missing = await transport.probeStatus();
+  assert.equal(missing.available, false);
+  assert.match(missing.diagnostic, /executable is not on PATH/u);
   await install("0.0.1", "export class Akuma { stream() {} }");
-  await assert.rejects(transport.status("/world", "aku/test/1", t.signal), /version 0\.0\.1.*Akumas\.of/u);
+  const incompatible = await transport.probeStatus();
+  assert.equal(incompatible.available, false);
+  assert.match(incompatible.diagnostic, /version 0\.0\.1.*Akumas\.of/u);
   await install("0.0.2", "export const Akumas = { of() {} }; export class Akuma {}");
   await assert.rejects(transport.status("/world", "aku/test/1", t.signal), /version 0\.0\.2.*Akuma\.prototype\.stream/u);
   await install("1.0.0", fakeSdk);
   const impostor = join(directory, "not-a-bin");
   await mkdir(join(impostor, windows ? "keiyaku.cmd" : "keiyaku"), { recursive: true });
   process.env.PATH = `${impostor}${delimiter}${process.env.PATH}`;
-  assert.deepEqual(await transport.status("/world", "aku/test/1", t.signal), {});
+  assert.deepEqual(await transport.probeStatus(), { available: true });
   process.env.PATH = "";
-  assert.deepEqual(await transport.status("/world", "aku/test/1", t.signal), {}, "a successful load is retained for this plugin");
+  assert.deepEqual(await transport.status("/world", "aku/test/1", t.signal), {}, "the request reuses the probe's successful load");
 });
 
 test("caller lookup uses only Attribution, with no status fallback on absence, failure, or incompatibility", async (t) => {
@@ -486,15 +490,25 @@ async function checkClientRegistration(contribute: PluginClientContribution) {
   const track = (name: string) => { added.push(name); return () => { removed.push(name); }; };
   let transform!: typeof keiyakuToolTimelineTransformer;
   let renderer!: PluginTimelineRendererContribution;
+  let slash!: Parameters<PluginClientContext["addSlashCommand"]>[0];
+  let panelId: string | undefined;
   const cleanup = await contribute({
     addTimelineTransformer(value: typeof transform) { transform = value; return track("transformer"); },
     addTimelineRenderer(value: typeof renderer) { renderer = value; return track("renderer"); },
     addComposerPillItem: () => track("pill"),
-    addWorkspacePanel: () => track("panel"),
+    addWorkspacePanel({ id }: { id: string }) { panelId = id; return track("panel"); },
     addCommandCenterItem: () => track("command"),
-  } as unknown as Parameters<PluginClientContribution>[0]);
+    addSlashCommand(value: typeof slash) { slash = value; return track("slash"); },
+  } as unknown as PluginClientContext);
   try {
-    assert.deepEqual(added, ["transformer", "renderer", "pill", "panel", "command"]);
+    assert.deepEqual(added, ["transformer", "renderer", "pill", "panel", "command", "slash"]);
+    assert.equal(slash.name, "kanshi");
+    assert.equal(slash.context, "workspace");
+    const opened: unknown[] = [];
+    await slash.onSubmit({ context: "workspace", args: "", workspaceLayout: {
+      open(target: unknown) { opened.push(target); },
+    } } as Parameters<typeof slash.onSubmit>[0]);
+    assert.deepEqual(opened, [{ panelId }]);
     const item = transform.transform({ phase: "complete", item: { type: "tool_call", callId: "tell",
       name: "keiyaku_tools.tell", status: "completed", error: null, detail: { type: "unknown",
         input: { selector: "@scout", prompt: "Summarize", wait: "2m" }, output: { structuredContent: {
@@ -542,6 +556,10 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   } as unknown as PluginServerContext);
   t.after(cleanup);
   assert.equal(provider.id, "keiyaku");
+  assert.equal(provider.icon, "icon.svg");
+  const { readPluginProviderIcon } = await import(pathToFileURL(join(serverDirectory, "plugins/provider-icon.js")).href);
+  const svg = await readPluginProviderIcon(resolve("plugins/paseo/plugin"), provider.icon);
+  assert.equal(pluginRuntime.findSvgIconProblem(svg), null);
   assert.deepEqual(registered, ["refresh", "attach", "keiyaku.kanshi.counts", "keiyaku.kanshi.board", "keiyaku.kanshi.counts.watch"]);
 
   const value = await soulFixture("paseo-sdk-bundle-");
@@ -552,6 +570,8 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
   const bin = temporaryDirectory(t, "paseo-sdk-bin-");
   await symlink(join(publicPackage, "build/src/cli/index.js"), join(bin, "keiyaku"));
   usePath(t, bin, true);
+  assert.ok(provider.status);
+  assert.deepEqual(await provider.status({}), { available: true });
   const transport = createSdkTransport({ entry: publicEntry });
   t.after(() => transport.close());
   const connection = await provider.connect({ versions: [1], capabilities: ["session.persistence", "prompt.message"] });
@@ -630,18 +650,25 @@ test("Paseo compiles and registers both entries; the real public SDK feeds the r
     "write: edit files (src/one.ts, src/two.ts)", "read secret (config.env)", "bash: run tests (clipped)",
   ]);
 
-  await t.test("installed Tell admission is independent of later delivery evidence", async () => {
-    const admitted = await transport.tell(root, akuId, t.signal, "change direction");
+  await t.test("the compiled provider submits a textual attachment independently of later delivery evidence", async () => {
+    await connection.send({ type: "session.prompt", sessionId: "session", prompt: {
+      clientMessageId: "forge-context", delivery: "auto", input: { type: "message", content: [{
+        type: "forge_issue", mimeType: "application/paseo-forge-issue", forge: "github", number: 12,
+        title: "Change direction", url: "https://example.test/issues/12",
+      }] },
+    } });
+    assert.ok(events.some((event) => event.type === "session.prompt_result" &&
+      event.clientMessageId === "forge-context" && event.result.type === "completed"));
     const pending = (await readHeart(paths)).pending;
     assert.equal(pending.length, 1);
     const { id: tellId } = pending[0]!;
-    assert.deepEqual(tellSchema.parse(admitted), { kind: "told", akumaId: akuId, tellId });
     const stream = transport.stream(root, akuId, t.signal)[Symbol.asyncIterator]();
     try {
       const first = await stream.next();
       assert.ok(!first.done);
       const recorded = first.value.rows.find((row) => row.kind === "tell");
       assert.equal(recorded?.tellId, tellId);
+      assert.equal(recorded.text, "GitHub Issue #12: Change direction\nhttps://example.test/issues/12");
       assert.equal(recorded.state, "pending");
       assert.deepEqual(recorded.deliveries, []);
       await bindTellsToTurn(paths, { turnSequence: later, tellIds: [tellId], boundAt: at });

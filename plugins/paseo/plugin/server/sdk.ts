@@ -2,6 +2,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
+import type { ProviderStatus } from "@getpaseo/plugin/server/provider";
 import type { KanshiBoardInput } from "./kanshi-board.js";
 import { historySchema, tellSchema, type History } from "./keiyaku.js";
 import { stopAttempt } from "./stop.js";
@@ -184,11 +185,22 @@ export const loadInstalledKeiyakuSdk = retainedSdk();
  * Adapt the installed public SDK in this plugin process. Each request owns its
  * cancellation and timeout; a stream owns one signal across its idle frames.
  */
-export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport & Readonly<{ caller: CallerReader; aliases: AliasesReader }> {
+export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTransport & Readonly<{
+  caller: CallerReader; aliases: AliasesReader; probeStatus(): Promise<ProviderStatus>;
+}> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let closed = false;
   const load = retainedSdk(options.entry);
   const active = new Set<ActiveScope>();
+
+  async function probeStatus(): Promise<ProviderStatus> {
+    try {
+      await load();
+      return { available: true };
+    } catch (error) {
+      return { available: false, diagnostic: error instanceof Error ? error.message : String(error) };
+    }
+  }
 
   function createScope(signal: AbortSignal, closeMessage: string): ActiveScope {
     signal.throwIfAborted();
@@ -340,5 +352,5 @@ export function createSdkTransport(options: SdkTransportOptions = {}): AkumaTran
     for (const scope of [...active]) scope.abort(new Error(scope.closeMessage));
   }
 
-  return Object.freeze({ stream, tell, stop, status, caller, aliases, close });
+  return Object.freeze({ stream, tell, stop, status, caller, aliases, probeStatus, close });
 }
