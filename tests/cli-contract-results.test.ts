@@ -18,7 +18,8 @@ import { renderVerb } from "../src/cli/render/verbs.js";
 import type { RegionOverlap } from "../src/library/region.js";
 import type { WorldRoot } from "../src/world.js";
 import { acceptedReceipt, runCli } from "./support/cli-fixtures.js";
-import { document, repositoryWithMain } from "./support/library-verbs.js";
+import { commitCandidateFiles } from "./support/git.js";
+import { accepted, document, managedCandidate, repositoryWithMain } from "./support/library-verbs.js";
 import { temporaryDirectory } from "./support/process.js";
 
 const id = contractId("kei/compact-cli");
@@ -168,6 +169,26 @@ test("continuation separates claimed and unblocked dependents from a child's con
   );
   assert.match(text, /\u25cb kei\/untendered-child \u00b7 undelivered/u);
   assert.doesNotMatch(text, /^ +available +/mu, "child evidence does not offer a fresh parent tender");
+});
+
+test("review exits successfully when its placed candidate conflicts with a dependent", async () => {
+  const repository = repositoryWithMain({ files: { "delivered.txt": "base\n" } });
+  const upstream = await managedCandidate(repository, ["reviewed"]);
+  accepted(await upstream.contract.deliver());
+  const contracts = Keis.of(await Repo.at(repository.path));
+  const dependent = accepted(await contracts.bind({
+    terms: document(), target: "main", after: [upstream.id], gates: [],
+  }));
+  commitCandidateFiles(repository, dependent.worktreePath!, { "delivered.txt": "dependent\n" });
+  accepted(await dependent.kei.deliver());
+
+  const receipt = await runCli([
+    "-C", repository.path, "review", upstream.id, "--satisfied", "--summary", "Upstream ready",
+  ]);
+  assert.equal(receipt.exit, 0, receipt.stdout);
+  assert.match(receipt.stdout, /\u2713 reviewed/u);
+  assert.match(receipt.stdout, /placed -> main/u);
+  assert.ok(receipt.stdout.includes(`  dependent  ${dependent.contractId}\n  not placed \u00b7 integration conflict\n  diagnostic\n  delivered.txt`));
 });
 
 test("a satisfied review retains its admission and diagnostic when placement fails", () => {

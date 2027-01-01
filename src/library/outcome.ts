@@ -104,10 +104,9 @@ type ContractConclusion = Diagnostics &
 /** The same dependent failure evidence feeds aggregate SDK diagnostics and receipt text. */
 export function continuationErrors(continuation: ContinuationReport | undefined) {
   return (continuation?.stopped ?? []).flatMap(({ contractId, reason, diagnostic }) => {
+    if (reason !== "failed" && reason !== "execution-stopped" && reason !== "retry") return [];
     const outcome = placementOutcome(reason);
-    return outcome === "benign"
-      ? []
-      : [{ outcome, diagnostic: [contractId, reason, diagnostic].filter(Boolean).join(": ") }];
+    return [{ outcome, diagnostic: [contractId, reason, diagnostic].filter(Boolean).join(": ") }];
   });
 }
 

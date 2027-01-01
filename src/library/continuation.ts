@@ -24,7 +24,22 @@ const normalStop = z.union([
   z
     .strictObject({
       ...dependent,
-      reason: z.enum(["delivery-missing", "physical-lag", "target-content-identical"]),
+      reason: z.enum([
+        "contract-missing",
+        "delivery-missing",
+        "integration-conflict",
+        "integration-unsupported",
+        "not-based-on-target",
+        "physical-lag",
+        "target-content-identical",
+        "target-contract-missing",
+        "target-contract-terminal",
+        "target-missing",
+        "target-moved",
+        "target-workspace-unavailable",
+        "terminal",
+        "unrelated-histories",
+      ]),
     })
     .readonly(),
 ]);

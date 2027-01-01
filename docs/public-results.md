@@ -235,9 +235,11 @@ exclusive causation or when implementation may start.
 Ordinary continuation does not repeat each child's complete movement receipt;
 that detail remains available from the addressed child. Exceptional invocation
 evidence preserves consequential movements and native stops already confirmed
-before failure. A dependent operational or retry stop also contributes to the
-invocation's aggregate diagnostics without turning its leading admission into
-a refusal. A discovery or traversal stop outside a dependent attempt is an
+before failure. A semantic stop on a dependent remains visible in the
+continuation without changing the addressed invocation's disposition. A
+dependent operational or retry stop also contributes to the invocation's
+aggregate diagnostics without turning its leading admission into a refusal.
+A discovery or traversal stop outside a dependent attempt is an
 invocation issue, not a dependent result; an interrupted walk supplies no
 conclusion for unvisited dependents. Dependent ownership is explicit and never
 substitutes a dependent's identity for the addressed Contract.

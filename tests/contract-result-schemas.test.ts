@@ -73,6 +73,7 @@ test("bind and verify keep optional diagnostics and decided continuation without
       { contractId: "kei/gated", reason: "gates-unsatisfied", unmet: [{ gate: "verified", requirement: "check-three", index: 3, state: "unsatisfied" }] },
       { contractId: "kei/blocked", reason: "prerequisites-unsatisfied", blockedBy: [{ contractId: "kei/previous", state: "abandoned" }] },
       { contractId: "kei/lagging", reason: "physical-lag", diagnostic: "offline" },
+      { contractId: "kei/conflicted", reason: "integration-conflict", diagnostic: "src/file.ts" },
     ],
   };
   const native = { kind: "accepted", contractId, snapshot, verdict: "unsatisfied", checks: [check], continuation };
@@ -99,7 +100,7 @@ test("bind and verify keep optional diagnostics and decided continuation without
     { ...verify, verdict: "incomplete" }, { ...verify, checks: [] }, { ...verify, extra: true },
     { ...verify, checks: [{ ...verify.checks[0], status: "stopped" }] },
   ]) assert.equal(modelOutputSchemas.verify.safeParse(malformed).success, false);
-  for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "execution-stopped"]) {
+  for (const reason of ["gates-unsatisfied", "prerequisites-unsatisfied", "failed", "execution-stopped", "retry"]) {
     const malformed = { ...native, continuation: { stopped: [{ contractId: "kei/child", reason }] } };
     assert.equal(modelOutputSchemas.verify.safeParse(projectModelOutput("verify", malformed)).success, false);
   }

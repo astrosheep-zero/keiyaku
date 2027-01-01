@@ -4,6 +4,8 @@ import { join } from "node:path";
 import test, { describe } from "node:test";
 import type { ContractId } from "../src/core/facts/types.js";
 import { Keis, Settings } from "../src/index.js";
+import { classifyVerb } from "../src/library/keiyaku-verbs.js";
+import { modelToolOutput } from "../src/library/model-tools.js";
 import { cachedRepoAt, commitCandidateFiles, waitForFile, withGitShim } from "./support/git.js";
 import { document, managedCandidate, repositoryWithMain, present, accepted } from "./support/library-verbs.js";
 
@@ -34,11 +36,24 @@ describe("contract-completion isolated repositories", { concurrency: 4 }, () => 
     accepted(await last.kei.deliver());
     writeFileSync(file, "later edit\n");
 
+    const conflict = accepted(await contracts.bind({ terms: document(), target: "main", after: [upstream.id], gates: [] }));
+    commitCandidateFiles(repository, conflict.worktreePath!, { "delivered.txt": "conflicting\n" });
+    accepted(await conflict.kei.deliver());
+
     const result = accepted(await upstream.contract.deliver());
+    const completion = { kind: "returned", value: result } as const;
+    const disposition = classifyVerb("deliver", completion);
+    assert.equal(disposition, "accepted");
+    assert.equal(modelToolOutput("deliver", completion, disposition).isError, false);
+    assert.equal(result.errors, undefined);
     assert.ok(result.placement?.placed);
     assert.equal(result.placement.target, "refs/heads/main");
     assert.match(result.placement.diff ?? "", /delivered\.txt/u);
-    assert.deepEqual(result.continuation, { claimed: [dependent.contractId, last.contractId] });
+    assert.deepEqual(result.continuation, {
+      claimed: [dependent.contractId, last.contractId],
+      stopped: [{ contractId: conflict.contractId, reason: "integration-conflict", diagnostic: "delivered.txt" }],
+    });
+    assert.equal(present(await conflict.kei.state()).terminal, null);
     const final = present(await contracts.kei(dependent.contractId).state());
     assert.equal(final.terminal?.kind, "claimed");
     assert.equal(final.currentIntegration?.predecessor, result.placement.after);
