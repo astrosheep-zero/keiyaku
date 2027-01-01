@@ -12,7 +12,7 @@ import { receiptPayload } from "./receipt.js";
 import { localClock, localDay, omissionText, safeText } from "./terminal.js";
 
 const DOCUMENT_DIGEST = /^document:sha256:([0-9a-f]{64})$/u;
-const INLINE_PREVIEW_COLUMNS = 110;
+const PREVIEW_COLUMNS = 88;
 const MAX_GROUPED_DISPATCH_LABELS = 5;
 
 function shortHistoryDigest(value: string): string {
@@ -34,7 +34,7 @@ function inlineSummary(text: string | undefined): string | undefined {
     .map((line) => line.trim())
     .find((line) => line.length > 0);
   if (first === undefined) return undefined;
-  return safeText(clipPreviewToColumns(first, INLINE_PREVIEW_COLUMNS));
+  return safeText(clipPreviewToColumns(first, PREVIEW_COLUMNS));
 }
 
 type ParsedSubject = Readonly<{
@@ -133,7 +133,10 @@ function compactActor(attribution: ContractHistoryAttribution | undefined): stri
   return attribution?.model === undefined ? undefined : safeText(attribution.model);
 }
 
-function attributionLines(attribution: ContractHistoryAttribution | undefined): string[] {
+function attributionLines(
+  attribution: ContractHistoryAttribution | undefined,
+  contractWorld: Extract<ContractHistory, { kind: "contract-exact" }>["world"],
+): string[] {
   if (attribution === undefined) return [];
   const { caller, provider, model, effort } = attribution;
   const by =
@@ -141,14 +144,17 @@ function attributionLines(attribution: ContractHistoryAttribution | undefined): 
       ? []
       : [
           caller.kind === "akuma"
-            ? `  by  ${safeText(caller.akumaId)} · world ${safeText(caller.world)}`
+            ? `  by  ${safeText(caller.akumaId)}${contractWorld !== undefined && caller.world === contractWorld ? "" : ` · world ${safeText(caller.world)}`}`
             : `  by  ${safeText(`${caller.integration}:${caller.id}`)}`,
         ];
   const runtime = [provider, model, effort].filter((part): part is string => part !== undefined);
   return [...by, ...(runtime.length === 0 ? [] : [`  runtime  ${runtime.map(safeText).join(" · ")}`])];
 }
 
-function attestationLine(event: Extract<ContractHistoryEvent, { kind: "attestation" }>, by: string): string {
+function attestationDisplay(
+  event: Extract<ContractHistoryEvent, { kind: "attestation" }>,
+  by: string,
+): Readonly<{ headline: string; preview?: string }> {
   const mark = event.verdict === "satisfied" ? "✓" : "×";
   const gate = compactGateName(event.gate);
   const qualifier =
@@ -162,39 +168,48 @@ function attestationLine(event: Extract<ContractHistoryEvent, { kind: "attestati
         ? ` ${requirementText(event.requirement)}`
         : "";
   const preview = inlineSummary(event.summary);
-  if (preview !== undefined) return `${mark} ${gate}${qualifier}${by} — ${preview}`;
+  if (preview !== undefined)
+    return { headline: `${mark} ${gate}${qualifier}${by}`, ...(preview === undefined ? {} : { preview }) };
   const subject = parseSubject(event.subject);
-  if (subject.compactRef !== undefined) return `${mark} ${gate}${qualifier} (${subject.compactRef})${by}`;
-  return `${mark} ${gate}${qualifier} · subject ${subject.formatted}${by}`;
+  if (subject.compactRef !== undefined) return { headline: `${mark} ${gate}${qualifier} (${subject.compactRef})${by}` };
+  return { headline: `${mark} ${gate}${qualifier} · subject ${subject.formatted}${by}` };
 }
 
-function eventLine(event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>): string {
+function eventDisplay(
+  event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>,
+): Readonly<{ headline: string; preview?: string }> {
   const actor = compactActor(event.attribution);
   const by = actor === undefined ? "" : ` · by ${actor}`;
   switch (event.kind) {
     case "bind": {
       const gates = event.gates?.map(compactGateName) ?? [];
       const gateFact = gates.length === 0 ? "" : ` · gates ${gates.join(", ")}`;
-      return `bound to ${targetName(event.target)} @ ${shortGitId(event.start)}${gateFact}${by}`;
+      return { headline: `bound to ${targetName(event.target)} @ ${shortGitId(event.start)}${gateFact}${by}` };
     }
     case "amend": {
       const parts = amendSummaryParts(event.changes, event.target);
       const preview = inlineSummary(event.note);
-      return `amended${parts.length === 0 ? "" : ` ${parts.join(" · ")}`}${by}${preview === undefined ? "" : ` — ${preview}`}`;
+      return {
+        headline: `amended${parts.length === 0 ? "" : ` ${parts.join(" · ")}`}${by}`,
+        ...(preview === undefined ? {} : { preview }),
+      };
     }
     case "deliver": {
       const preview = inlineSummary(event.note);
-      return `delivered ${shortGitId(event.candidate)}${by}${preview === undefined ? "" : ` — ${preview}`}`;
+      return {
+        headline: `delivered ${shortGitId(event.candidate)}${by}`,
+        ...(preview === undefined ? {} : { preview }),
+      };
     }
     case "reintegrated":
-      return `integrated ${shortGitId(event.predecessor)}..${shortGitId(event.integration)}${by}`;
+      return { headline: `integrated ${shortGitId(event.predecessor)}..${shortGitId(event.integration)}${by}` };
     case "attestation":
-      return attestationLine(event, by);
+      return attestationDisplay(event, by);
     case "claimed":
-      return `${lifecycleWord("claimed")}${by}`;
+      return { headline: `${lifecycleWord("claimed")}${by}` };
     case "abandoned": {
       const preview = inlineSummary(event.note);
-      return `abandoned${by}${preview === undefined ? "" : ` — ${preview}`}`;
+      return { headline: `abandoned${by}`, ...(preview === undefined ? {} : { preview }) };
     }
   }
 }
@@ -224,45 +239,52 @@ function termFacts(event: Extract<ContractHistoryEvent, { kind: "bind" | "amend"
   ];
 }
 
-function semanticBody(
+function semanticParts(
   event: Exclude<ContractHistoryEvent, { kind: "dispatch" }>,
   showAmendDiff: boolean,
-): readonly string[] {
+): Readonly<{ facts: readonly string[]; payload: readonly string[] }> {
   switch (event.kind) {
     case "bind":
-      return [`  start commit  ${shortGitId(event.start)}`, ...termFacts(event)];
+      return { facts: [`  start commit  ${shortGitId(event.start)}`, ...termFacts(event)], payload: [] };
     case "amend": {
       const parts = amendSummaryParts(event.changes, event.target);
-      return [
-        ...(showAmendDiff ? (parts.length === 0 ? [] : [`  changed  ${parts.join(" \u00b7 ")}`]) : termFacts(event)),
-        ...receiptPayload("note", event.note),
-      ];
+      return {
+        facts: showAmendDiff ? (parts.length === 0 ? [] : [`  changed  ${parts.join(" · ")}`]) : termFacts(event),
+        payload: receiptPayload("note", event.note),
+      };
     }
     case "deliver":
-      return [
-        `  candidate  ${shortGitId(event.candidate)}`,
-        `  predecessor commit  ${shortGitId(event.predecessor)}`,
-        `  integration result  ${shortGitId(event.integration)}`,
-        `  content identity  ${shortHistoryDigest(event.contentId)}`,
-        ...receiptPayload("note", event.note),
-      ];
+      return {
+        facts: [
+          `  candidate  ${shortGitId(event.candidate)}`,
+          `  predecessor commit  ${shortGitId(event.predecessor)}`,
+          `  integration result  ${shortGitId(event.integration)}`,
+          `  content identity  ${shortHistoryDigest(event.contentId)}`,
+        ],
+        payload: receiptPayload("note", event.note),
+      };
     case "reintegrated":
-      return [
-        `  predecessor commit  ${shortGitId(event.predecessor)}`,
-        `  integration result  ${shortGitId(event.integration)}`,
-      ];
+      return {
+        facts: [
+          `  predecessor commit  ${shortGitId(event.predecessor)}`,
+          `  integration result  ${shortGitId(event.integration)}`,
+        ],
+        payload: [],
+      };
     case "attestation":
-      return [
-        `  gate  ${event.gate}`,
-        `  requirement  ${requirementText(event.requirement)}`,
-        `  verdict  ${event.verdict}`,
-        `  subject  ${parseSubject(event.subject).formatted}`,
-        ...receiptPayload("summary", event.summary),
-      ];
+      return {
+        facts: [
+          `  gate  ${event.gate}`,
+          `  requirement  ${requirementText(event.requirement)}`,
+          `  verdict  ${event.verdict}`,
+          `  subject  ${parseSubject(event.subject).formatted}`,
+        ],
+        payload: receiptPayload("summary", event.summary),
+      };
     case "claimed":
-      return [`  delivery  #${event.deliveryId}`];
+      return { facts: [`  delivery  #${event.deliveryId}`], payload: [] };
     case "abandoned":
-      return receiptPayload("note", event.note);
+      return { facts: [], payload: receiptPayload("note", event.note) };
   }
 }
 
@@ -276,10 +298,12 @@ function exactEventLines(
   const { event, previousDocument } = history;
   const showAmendDiff = event.kind === "amend" && previousDocument !== undefined && options.full !== true;
   const diff = showAmendDiff ? unifiedLineDiff(previousDocument, event.document) : [];
+  const { facts, payload } = semanticParts(event, showAmendDiff);
   return [
     `${localTimestamp(event.at)}  #${event.id}  ${event.kind}`,
-    ...attributionLines(event.attribution),
-    ...semanticBody(event, showAmendDiff),
+    ...facts,
+    ...attributionLines(event.attribution, history.world),
+    ...payload,
     ...(showAmendDiff
       ? diff.length === 0
         ? []
@@ -343,7 +367,10 @@ export function renderContractHistory(
       lines.push(`  ${minute}  ${blankId}  ${dispatchGroupLine(batch)}`);
     } else {
       const label = `#${event.id}`.padEnd(idWidth);
-      lines.push(`  ${localClock(event.at)}  ${label}  ${eventLine(event)}`);
+      const prefix = `  ${localClock(event.at)}  ${label}  `;
+      const { headline, preview } = eventDisplay(event);
+      lines.push(`${prefix}${headline}`);
+      if (preview !== undefined) lines.push(`${" ".repeat(prefix.length)}${preview}`);
     }
     index += 1;
   }

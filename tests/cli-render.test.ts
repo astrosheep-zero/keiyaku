@@ -73,14 +73,19 @@ test("Contract history renders action attribution compactly and retains exact pr
     { ...event, id: "5", attribution: { caller: { kind: "external", integration: "api", id: "abcdefghijklmnopqrst" } } },
     { ...event, id: "6", attribution: { model: "fallback-model" } },
   ] });
-  assert.match(page, /abandoned · by pi:12345678 — Done/u);
-  assert.match(page, /abandoned · by api:abcdef01 — Done/u);
-  assert.match(page, /abandoned · by aku\/worker\/abcd1234 — Done/u);
-  assert.match(page, /#4\s+abandoned — Done/u);
-  assert.match(page, /abandoned · by api:abcdefghijklmno… — Done/u);
-  assert.match(page, /abandoned · by fallback-model — Done/u);
+  assert.match(page, /abandoned · by pi:12345678\n\s+Done/u);
+  assert.match(page, /abandoned · by api:abcdef01\n\s+Done/u);
+  assert.match(page, /abandoned · by aku\/worker\/abcd1234\n\s+Done/u);
+  assert.match(page, /#4\s+abandoned\n\s+Done/u);
+  assert.match(page, /abandoned · by api:abcdefghijklmno…\n\s+Done/u);
+  assert.match(page, /abandoned · by fallback-model\n\s+Done/u);
   assert.doesNotMatch(page, /runtime| · high/u);
   assert.match(page, /! Attribution unavailable · internal · cannot read/u);
+  const longPreview = renderContractHistory({ kind: "contract", contractId: contract, events: [{ ...event, note: "x".repeat(100) }] });
+  const [headline, preview] = longPreview.split("\n").slice(-2);
+  assert.equal(preview?.indexOf("x"), headline?.indexOf("abandoned"));
+  assert.equal(preview?.trim().length, 88);
+  assert.ok(preview?.endsWith("…"));
   const exact = renderContractHistory({ kind: "contract-exact", contractId: contract, event: { ...event, attribution }, attribution: unavailable });
   assert.match(exact, /#1  abandoned\n  by  pi:12345678-aaaa-bbbb-cccc-123456789abc\n  runtime  pi · model · high/u);
   assert.match(exact, /  runtime  pi · model · high/u);
@@ -89,6 +94,11 @@ test("Contract history renders action attribution compactly and retains exact pr
     ...event, attribution: { caller: { kind: "akuma", akumaId: akuma, world: "/world" as never } },
   } });
   assert.match(exactAkuma, /  by  aku\/worker\/abcd1234 · world \/world/u);
+  const sameWorld = renderContractHistory({ kind: "contract-exact", contractId: contract, world: "/world" as never, event: {
+    ...event, attribution: { caller: { kind: "akuma", akumaId: akuma, world: "/world" as never } },
+  } });
+  assert.match(sameWorld, /  by  aku\/worker\/abcd1234\n  note/u);
+  assert.doesNotMatch(sameWorld, /· world/u);
 });
 
 test("Contract history summarizes journal events while exact reads retain the historical terms", () => {
@@ -153,10 +163,13 @@ test("Contract history summarizes journal events while exact reads retain the hi
   let previousPosition = -1;
   for (const fact of [
     "bound to main @ 1111111",
-    "amended Region (+1 -0) \u00b7 gates -verify \u2014 Include the new source.",
+    "amended Region (+1 -0) \u00b7 gates -verify",
+    "Include the new source.",
     "dispatched @alpha, @beta",
-    "\u00d7 review \u2014 Missing cleanup.",
-    "delivered aaaaaaa \u2014 Fixed parser cleanup.",
+    "\u00d7 review",
+    "Missing cleanup.",
+    "delivered aaaaaaa",
+    "Fixed parser cleanup.",
     "Dispatch history unavailable \u00b7 authority-corruption \u00b7 Dispatch has invalid fields",
   ]) {
     const position = timeline.indexOf(fact);
@@ -164,12 +177,20 @@ test("Contract history summarizes journal events while exact reads retain the hi
     previousPosition = position;
   }
   assert.doesNotMatch(timeline, /Explain the changed scope|Second line omitted|Original intent|a{64}/u);
-  const exact = { kind: "contract-exact", contractId: contract, event: amend, previousDocument: previous } as const;
+  const review = renderContractHistory({ kind: "contract-exact", contractId: contract, event: {
+    kind: "attestation", id: "3", at: amend.at, gate: gate("reviewed"), requirement: requirementId("gate:reviewed"),
+    verdict: "unsatisfied", subject: "subject", summary: "Missing cleanup.",
+    attribution: { caller: { kind: "external", integration: "pi", id: "actor" }, model: "model" },
+  } });
+  assert.match(review, /  gate  reviewed[\s\S]*  verdict  unsatisfied[\s\S]*  by  pi:actor\n  runtime  model\n  summary/u);
+  const exact = { kind: "contract-exact", contractId: contract, event: { ...amend, attribution: { caller: { kind: "external", integration: "pi", id: "actor" }, model: "model" } }, previousDocument: previous } as const;
   const diff = renderContractHistory(exact);
   assert.match(diff, /changed  Region \(\+1 -0\) \u00b7 gates -verify[\s\S]*\+src\/b\.ts/u);
+  assert.match(diff, /changed  [^\n]+\n  by  pi:actor\n  runtime  model\n  note[\s\S]*  diff/u);
   assert.doesNotMatch(diff, /Original intent/u);
   const longTerms = document + "historical line\n".repeat(150) + "end of historical terms\n";
-  const full = renderContractHistory({ ...exact, event: { ...amend, document: longTerms } }, { full: true });
+  const full = renderContractHistory({ ...exact, event: { ...exact.event, document: longTerms } }, { full: true });
+  assert.match(full, /  gates  reviewed[\s\S]*  by  pi:actor\n  runtime  model\n  note[\s\S]*  document/u);
   assert.match(full, /note\n  Include the new source\.\n  Explain the changed scope\./u);
   assert.ok(
     full.includes(

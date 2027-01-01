@@ -208,12 +208,14 @@ activity, answers and reports retain full recovery without preview clipping.
 **Contract history.** Immutable journal pages in append order with local
 timestamps, optional Dispatch rows with resolved aliases (collapsing same-minute
 bursts), compact amendment summaries (changed sections, line counts, metadata),
-and inline previews of amendment and abandonment reasons, delivery notes, and
-review summaries without raw SHA-256 hashes.
+and subordinate single-line previews of amendment and abandonment reasons,
+delivery notes, and review summaries beneath structured headlines, without raw
+SHA-256 hashes.
 Timeline attribution identifies the immutable Akuma or a shortened external caller,
 omitting absent provenance and execution runtime. Unavailable Attribution remains
 explicit beside readable rows, as does partial or unavailable Dispatch coverage.
-Exact reads retain the full caller identity and available execution runtime, and
+Exact reads present available caller identity and execution runtime beneath core
+event facts and before payloads, omitting a redundant same-World path. They
 return the full retained historical record without substituting
 current guidance; an exact amendment retains its full reason and defaults to
 changed metadata and a unified diff against the preceding terms snapshot. The

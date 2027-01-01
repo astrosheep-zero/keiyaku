@@ -201,7 +201,7 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   const text = await runCli(["history", selector, ...repoOption], runtime);
   assert.equal(text.exit, 0, text.stderr);
   assert.match(text.stdout, /· by pi:owner:session:o…/u);
-  assert.ok(text.stdout.includes(`· by ${FIRST} — Additional work remains`));
+  assert.ok(text.stdout.includes(`× review · by ${FIRST}\n             Additional work remains`));
   const json = await cliJson<ContractHistory>(["history", selector, ...repoOption], runtime);
   assert.deepEqual(json.value, page);
   for (const [index, row] of journalRows.entries()) {
@@ -221,6 +221,24 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
     const exactJson = await cliJson<ContractHistory>(["history", selector, row.id, ...repoOption], runtime);
     assert.deepEqual(exactJson.value, exact);
   }
+
+  const sameWorldFacet = Keiyaku.for({ cwd: world, repo: repository.path, home: world,
+    environment: { ...actorEnvironment, KEIYAKU_ACTOR_WORLD: repoWorld } });
+  const same = accepted(await sameWorldFacet.bind({ terms: document("true"), target: null, gates: ["reviewed"] }));
+  const sameText = await runCli(["history", same.contractId, "1", ...repoOption], runtime);
+  assert.equal(sameText.exit, 0, sameText.stderr);
+  assert.ok(sameText.stdout.includes(`  by  ${FIRST}\n`));
+  assert.doesNotMatch(sameText.stdout, /· world/u);
+  const sameJson = await cliJson<ContractHistory>(["history", same.contractId, "1", ...repoOption], runtime);
+  assert.equal(sameJson.value.kind, "contract-exact");
+  if (sameJson.value.kind !== "contract-exact") throw new Error("expected exact history");
+  assert.deepEqual(sameJson.value.event.attribution?.caller, akumaCaller(repoWorld));
+  assert.equal(sameJson.value.world, repoWorld);
+  const pureExact = await Keis.of(await Repo.at(repository.path)).kei(same.contractId).history({ item: "1" });
+  assert.equal(pureExact.kind, "contract-exact");
+  if (pureExact.kind !== "contract-exact") throw new Error("expected pure exact history");
+  assert.equal(pureExact.world, undefined);
+  assert.equal(pureExact.event.attribution, undefined);
 
   const unrecorded = accepted(await facet.bind({ terms: document("true"), target: null, gates: ["reviewed"] }));
   commitCandidate(repository, unrecorded.worktreePath!);

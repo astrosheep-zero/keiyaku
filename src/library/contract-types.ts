@@ -10,6 +10,7 @@ import type { AkumaId } from "../akuma/identity.js";
 import type { DispatchPartial } from "../dispatch/index.js";
 import type { AkumaCaller } from "../akuma/caller.js";
 import type { ExecutionAttribution } from "../attribution/index.js";
+import type { WorldRoot } from "../world.js";
 
 /** Public gate words remain ordinary strings; private policy interprets them. */
 export type { Gate } from "../core/facts/types.js";
@@ -105,6 +106,7 @@ export type ContractHistory =
     }>
   | Readonly<{
       kind: "contract-exact";
+      world?: WorldRoot;
       contractId: ContractId;
       event: ContractJournalRow;
       attribution?: HistoryUnavailable;

@@ -116,36 +116,28 @@ async function enrichContractHistory(
   repoRoot: string,
   id: ContractId,
 ): Promise<ContractHistory> {
-  if (entryIds === undefined || entryIds.size === 0) return history;
+  if ((entryIds === undefined || entryIds.size === 0) && history.kind !== "contract-exact") return history;
+  let repoWorld: Awaited<ReturnType<typeof World.prove>> | undefined;
   try {
-    const actions = await listActions(await World.prove(repoRoot), { entityId: id });
-    const byRef = new Map<string, ContractHistoryAttribution | undefined>();
-    for (const { refId, caller, provider, model, effort } of actions) {
-      if (refId === undefined || byRef.has(refId)) continue;
-      if (caller === undefined && provider === undefined && model === undefined && effort === undefined) {
-        byRef.set(refId, undefined);
-        continue;
-      }
-      byRef.set(refId, {
-        ...(caller === undefined ? {} : { caller }),
-        ...(provider === undefined ? {} : { provider }),
-        ...(model === undefined ? {} : { model }),
-        ...(effort === undefined ? {} : { effort }),
-      });
-    }
+    repoWorld = await World.prove(repoRoot);
+    if (entryIds === undefined || entryIds.size === 0)
+      return history.kind === "contract-exact" ? { ...history, world: repoWorld } : history;
+    const actions = await listActions(repoWorld, { entityId: id });
+    const byRef = historyAttributionByRef(actions);
     const enrich = (event: ContractJournalRow): ContractJournalRow => {
       const ref = entryIds.get(event.id);
       const attribution = ref === undefined ? undefined : byRef.get(ref);
       return attribution === undefined ? event : { ...event, attribution };
     };
     return history.kind === "contract-exact"
-      ? { ...history, event: enrich(history.event) }
+      ? { ...history, world: repoWorld, event: enrich(history.event) }
       : { ...history, events: history.events.map((event) => (event.kind === "dispatch" ? event : enrich(event))) };
   } catch (error) {
     const category = errorCategory(error);
     if (category === "aborted") throw error;
     return {
       ...history,
+      ...(history.kind === "contract-exact" && repoWorld !== undefined ? { world: repoWorld } : {}),
       attribution: {
         kind: "unavailable",
         category: category === "authority-corruption" ? category : "internal",
@@ -153,6 +145,24 @@ async function enrichContractHistory(
       },
     };
   }
+}
+
+function historyAttributionByRef(actions: Awaited<ReturnType<typeof listActions>>) {
+  const byRef = new Map<string, ContractHistoryAttribution | undefined>();
+  for (const { refId, caller, provider, model, effort } of actions) {
+    if (refId === undefined || byRef.has(refId)) continue;
+    if (caller === undefined && provider === undefined && model === undefined && effort === undefined) {
+      byRef.set(refId, undefined);
+      continue;
+    }
+    byRef.set(refId, {
+      ...(caller === undefined ? {} : { caller }),
+      ...(provider === undefined ? {} : { provider }),
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+    });
+  }
+  return byRef;
 }
 
 function executionSignal(controls: KeiyakuRunOptions) {

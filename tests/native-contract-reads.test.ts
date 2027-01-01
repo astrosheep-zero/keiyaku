@@ -125,7 +125,7 @@ test("Contract history pages journal addresses, and an exact address recovers it
   const options = { cwd: repository.path, environment: process.env };
   const list = await runCli(["history", bound.contractId], options);
   assert.equal(list.exit, 0, list.stderr);
-  assert.match(list.stdout, /amended [^\n]* \u2014 Land into the parent first\./u);
+  assert.match(list.stdout, /amended [^\n]*\n\s+Land into the parent first\./u);
   assert.doesNotMatch(list.stdout, /Keep placement ordered/u);
   const exact = await runCli(["history", bound.contractId, "2"], options);
   assert.equal(exact.exit, 0, exact.stderr);
