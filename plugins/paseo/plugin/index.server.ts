@@ -36,17 +36,16 @@ export default function contribute(server: PluginServerContext & { readonly pase
     if (recovery || lifetime.signal.aborted) return;
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]);
     recovery = recover(paseo, transport.status, mirror.refresh, signal, mirror.hasSession).catch(warn);
-    unsubscribe?.();
   }
   if (service) {
     const published = ({ entries }: { entries: readonly { provider: string }[] }) => {
+      directory.setProviders(entries as readonly { provider: string; extends?: string }[]);
       if (entries.some(entry => entry.provider === mirror.provider.id)) start(service);
     };
     // Publication can depend on contribute returning. Subscribe before the
     // snapshot so publication in between cannot be missed.
     unsubscribe = service.providers.subscribe(published);
-    if (recovery) unsubscribe();
-    else void service.providers.snapshot().then(published).catch(warn);
+    void service.providers.snapshot().then(published).catch(warn);
   } else {
     const removeOpen = server.addHook("agent.open.before", async ({ request }, context) => {
       if (request.provider === mirror.provider.id) start(context.paseo);
@@ -78,7 +77,7 @@ export default function contribute(server: PluginServerContext & { readonly pase
   const removeHooks = registerRegistrationHooks(server, handoff);
   return async () => {
     lifetime.abort();
-    if (!recovery) unsubscribe?.();
+    unsubscribe?.();
     counts.close();
     removeHooks();
     removeModelCorrection();

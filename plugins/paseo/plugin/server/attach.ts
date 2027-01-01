@@ -4,7 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
 import type { attachRpc } from "../shared/attach-rpc.js";
 import { raceAbort, type AliasesReader, type CallerReader } from "./transport.js";
-import { matchesCanonicalMirror, persistedNativeIdentity, syncMirrorTitle } from "./mirror-identity.js";
+import { matchesCanonicalMirror, syncMirrorTitle } from "./mirror-identity.js";
 import { StaleDirectory, type DirectoryEvidence, type DirectoryIndex } from "./directory.js";
 
 type Input = z.output<typeof attachRpc.input>;
@@ -78,7 +78,7 @@ export async function attach(input: Input, { paseo }: PluginHandlerContext, dire
     if (!candidate) return skip(`no parent for ${caller.integration} session ${caller.id}`);
     const parent = await fresh(candidate, "parent");
     if (parent.archivedAt) return skip(`parent ${parent.id} is archived`);
-    const native = persistedNativeIdentity(parent);
+    const native = evidence.nativeIdentity(parent);
     if (native?.provider !== caller.integration || native.sessionId !== caller.id)
       evidence.changed(`parent ${parent.id} changed native identity`);
     return create(world, target.akuId, parent);

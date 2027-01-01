@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import { createPaseoApi, type PaseoAgent, type PaseoAgentListOptions, type PaseoAgentListResult } from "@getpaseo/client";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { attach } from "../plugins/paseo/plugin/server/attach.js";
-import { createDirectoryIndex } from "../plugins/paseo/plugin/server/directory.js";
+import { createDirectoryIndex, StaleDirectory } from "../plugins/paseo/plugin/server/directory.js";
 import { createReopener } from "../plugins/paseo/plugin/server/reopen.js";
 import { directorySubscriptions, page } from "./support/paseo-directory.js";
 import { deferred } from "./support/process.js";
@@ -35,6 +35,7 @@ function harness(t: TestContext, initial: PaseoAgent[] = [agent("parent", "nativ
     pageInfo: { hasMore: true, nextCursor: "not-complete", prevCursor: null } }));
   const client = {
     observeAgents: stream.observeAgents,
+    getProvidersSnapshot: stream.getProvidersSnapshot,
     getLastServerInfoMessage: () => ({ serverId: "test" }),
     async fetchAgents(options: PaseoAgentListOptions): Promise<PaseoAgentListResult> {
       lists.push(options);
@@ -86,6 +87,49 @@ test("one complete status-partitioned seed serves concurrent and warm attachment
   assert.equal(h.lists.length, seeded, "warm attachment needs no list calls");
   assert.deepEqual(await h.refresh(), { woken: 1 });
   assert.deepEqual([h.lists.length, h.fetched.includes("created-aku/test/1"), h.reloaded], [seeded, true, ["created-aku/test/1"]]);
+});
+
+test("provider updates re-index native identities without disturbing mirror evidence", async t => {
+  const custom = { ...agent("parent", "native"), persistence: { provider: "custom", sessionId: "native" } } as PaseoAgent;
+  const h = harness(t, [custom, mirror("existing", "aku/other/1")]);
+  h.directory.setProviders([{ provider: "custom", extends: "cycle" }, { provider: "cycle", extends: "custom" }]);
+  const native = await h.directory.read(h.paseo, t.signal);
+  const mirrors = await h.directory.read(h.paseo, t.signal);
+  const identityEvidence = await h.directory.read(h.paseo, t.signal);
+  assert.equal(identityEvidence.nativeIdentity(custom), undefined);
+  let mirrorUpdates = 0;
+  mirrors.onMirrorChange(() => { mirrorUpdates++; });
+  assert.deepEqual(native.native("pi", "native"), []);
+  assert.equal((await mirrors.mirrors(world, "aku/other/1")).length, 1);
+  const seeded = h.lists.length;
+  h.directory.setProviders([{ provider: "custom", extends: "cycle" }, { provider: "cycle", extends: "custom" }]);
+  native.assertCurrent();
+  h.directory.setProviders([{ provider: "custom", extends: "pi" }]);
+  assert.throws(native.assertCurrent, StaleDirectory);
+  assert.throws(identityEvidence.assertCurrent, StaleDirectory);
+  assert.equal(mirrors.signal.aborted, false);
+  assert.equal(mirrorUpdates, 0);
+  mirrors.assertCurrent();
+  assert.equal((await mirrors.mirrors(world, "aku/other/1")).length, 1);
+  assert.deepEqual(await h.attach(), { attached: true });
+  const fresh = await h.directory.read(h.paseo, t.signal);
+  assert.equal(fresh.native("pi", "native").length, 1);
+  h.directory.setProviders([{ provider: "custom", extends: "pi" }, { provider: "unrelated" }]);
+  fresh.assertCurrent();
+  assert.equal(h.lists.length, seeded);
+});
+
+test("provider changes during bootstrap index staged agents with the latest bases", async t => {
+  const custom = { ...agent("parent", "native"), persistence: { provider: "custom", sessionId: "native" } } as PaseoAgent;
+  const h = harness(t, [custom]);
+  const reached = deferred<void>(), proceed = deferred<void>();
+  h.page(async () => { reached.resolve(); await proceed.promise; });
+  const pending = h.attach();
+  await reached.promise;
+  h.directory.setProviders([{ provider: "custom", extends: "pi" }]);
+  proceed.resolve();
+  assert.deepEqual(await pending, { attached: true });
+  assert.equal(h.lists.length, 2);
 });
 
 test("activation directory survives caller disposal and peeks only complete unambiguous identities", async t => {

@@ -1,11 +1,19 @@
 import { realpath } from "node:fs/promises";
 import type { OwnedSubscription, PaseoAgent, PaseoAgentListResult, PaseoApi } from "@getpaseo/client";
-import { persistedMirrorIdentity, persistedNativeIdentity } from "./mirror-identity.js";
+import { persistedMirrorIdentity, persistedNativeIdentity, type ProviderBases } from "./mirror-identity.js";
 import { raceAbort } from "./transport.js";
 
 const FILTER = { includeArchived: true, includeBackground: true };
 const STATUS_GROUPS: PaseoAgent["status"][][] = [["running", "initializing"], ["idle", "error", "closed"]];
 const MAX_BUFFERED_AGENTS = 4096;
+type ProviderEntry = Readonly<{ provider: string; extends?: string }>;
+const providerBases = (entries: readonly ProviderEntry[]): ProviderBases =>
+  new Map(entries.flatMap(({ provider, extends: base }) => typeof base === "string" && base.length ? [[provider, base]] : []));
+const sameBases = (left: ProviderBases, right: ProviderBases): boolean =>
+  left.size === right.size && [...left].every(([provider, base]) => right.get(provider) === base);
+type StoredAgent = Pick<PaseoAgent, "id" | "archivedAt" | "status" | "updatedAt" | "title" | "provider" | "persistence">;
+const storedAgent = ({ id, archivedAt, status, updatedAt, title, provider, persistence }: PaseoAgent): StoredAgent =>
+  ({ id, archivedAt, status, updatedAt, title, provider, persistence });
 type Candidate = Readonly<Pick<PaseoAgent, "id" | "archivedAt" | "status">>;
 type Fact = Candidate & Readonly<{
   updatedAt: string;
@@ -20,10 +28,13 @@ type Generation = {
   unsubscribe?: () => void;
   subscriptionId?: string;
   complete: boolean;
+  bases: ProviderBases;
+  providerRevision: number;
+  agents: Map<string, StoredAgent>;
   facts: Map<string, Fact>;
   members: Map<string, Set<string>>;
   revisions: Map<string, number>;
-  buffered: Map<string, Fact | undefined>;
+  buffered: Map<string, StoredAgent | undefined>;
   listeners: Set<MirrorListener>;
   seed: Promise<void>;
 };
@@ -32,8 +43,8 @@ export class StaleDirectory extends Error {
   constructor(message = "Paseo directory evidence changed") { super(message); }
 }
 
-function fact(agent: PaseoAgent): Fact {
-  const native = persistedNativeIdentity(agent);
+function fact(agent: StoredAgent, bases: ProviderBases): Fact {
+  const native = persistedNativeIdentity(agent, bases);
   const mirror = persistedMirrorIdentity(agent);
   return { id: agent.id, archivedAt: agent.archivedAt, status: agent.status, updatedAt: agent.updatedAt,
     title: agent.title ?? null,
@@ -67,6 +78,7 @@ async function matchingMirrors(values: Fact[], world: string, akuId: string): Pr
 /** One activation owns this directory, independently of registration handoff. */
 export function createDirectoryIndex(activation?: PaseoApi) {
   let current: Generation | undefined;
+  let externalBases: ProviderBases | undefined;
   let closed = false;
   const jobs = new Set<Promise<unknown>>();
   const track = <T>(job: Promise<T>): Promise<T> => {
@@ -98,8 +110,28 @@ export function createDirectoryIndex(activation?: PaseoApi) {
       throw new StaleDirectory("Paseo directory connection changed");
     }
   }
-  function replace(generation: Generation, id: string, value?: Fact): void {
+  function replace(generation: Generation, id: string, value?: Fact, nativeOnly = false): void {
     const prior = generation.facts.get(id);
+    if (nativeOnly) {
+      const oldKey = prior?.native && nativeKey(prior.native.provider, prior.native.sessionId);
+      const newKey = value?.native && nativeKey(value.native.provider, value.native.sessionId);
+      if (oldKey === newKey) return;
+      if (oldKey) {
+        const members = generation.members.get(oldKey)!;
+        members.delete(id);
+        if (!members.size) generation.members.delete(oldKey);
+        generation.revisions.set(oldKey, (generation.revisions.get(oldKey) ?? 0) + 1);
+      }
+      if (newKey) {
+        let members = generation.members.get(newKey);
+        if (!members) generation.members.set(newKey, members = new Set());
+        members.add(id);
+        generation.revisions.set(newKey, (generation.revisions.get(newKey) ?? 0) + 1);
+      }
+      if (value && keys(value).length) generation.facts.set(id, value);
+      else generation.facts.delete(id);
+      return;
+    }
     if (prior && value && identity(prior) === identity(value)) {
       generation.facts.set(id, value);
       return;
@@ -124,6 +156,12 @@ export function createDirectoryIndex(activation?: PaseoApi) {
   async function bootstrap(generation: Generation, paseo: PaseoApi): Promise<void> {
     const signal = AbortSignal.any([generation.controller.signal, AbortSignal.timeout(4000)]);
     try {
+      if (externalBases !== undefined) generation.bases = externalBases;
+      else {
+        const snapshot = await raceAbort(signal, () => paseo.providers.snapshot());
+        generation.controller.signal.throwIfAborted();
+        generation.bases = externalBases ?? providerBases((snapshot.entries ?? []) as readonly ProviderEntry[]);
+      }
       // The owned stream covers the filter, regardless of this bounded page.
       const result = await raceAbort(signal, () => track(paseo.agents.list({ filter: FILTER,
         page: { limit: 1 }, subscribe: {}, signal: generation.controller.signal }).then((result) => {
@@ -146,12 +184,15 @@ export function createDirectoryIndex(activation?: PaseoApi) {
             check(generation);
             const update = message.payload;
             const id = update.kind === "upsert" ? update.agent.id : update.agentId;
-            const value = update.kind === "upsert" ? fact(update.agent) : undefined;
+            const stored = update.kind === "upsert" ? storedAgent(update.agent) : undefined;
             if (generation.complete) {
+              if (stored?.persistence) generation.agents.set(id, stored);
+              else generation.agents.delete(id);
+              const value = stored && fact(stored, generation.bases);
               replace(generation, id, value);
               for (const listener of generation.listeners) listener(id, value);
             } else {
-              generation.buffered.set(id, value);
+              generation.buffered.set(id, stored);
               if (generation.buffered.size > MAX_BUFFERED_AGENTS) retire(generation, new StaleDirectory("Paseo directory bootstrap update overflow"));
             }
           } catch (error) { retire(generation, error); }
@@ -161,7 +202,7 @@ export function createDirectoryIndex(activation?: PaseoApi) {
       generation.unsubscribe = unsubscribe;
       if (generation.controller.signal.aborted) { unsubscribe(); delete generation.unsubscribe; }
       check(generation);
-      const staged = new Map<string, Fact>();
+      const staged = new Map<string, StoredAgent>();
       for (const statuses of STATUS_GROUPS) {
         const seen = new Set<string>();
         let cursor: string | undefined;
@@ -170,7 +211,7 @@ export function createDirectoryIndex(activation?: PaseoApi) {
             page: { limit: 200, ...(cursor ? { cursor } : {}) } }));
           check(generation);
           for (const { agent } of page.entries) {
-            const value = fact(agent);
+            const value = storedAgent(agent);
             const prior = staged.get(value.id);
             if (!prior || Date.parse(value.updatedAt) >= Date.parse(prior.updatedAt)) staged.set(value.id, value);
           }
@@ -191,14 +232,17 @@ export function createDirectoryIndex(activation?: PaseoApi) {
           if (prior) {
             const order = Date.parse(value.updatedAt) - Date.parse(prior.updatedAt);
             if (order < 0) continue;
-            if (!(order > 0) && identity(prior) !== identity(value))
+            if (!(order > 0) && identity(fact(prior, generation.bases)) !== identity(fact(value, generation.bases)))
               throw new StaleDirectory("conflicting Paseo directory bootstrap facts");
           }
           staged.set(id, value);
         }
       }
       check(generation);
-      for (const value of staged.values()) replace(generation, value.id, value);
+      for (const value of staged.values()) {
+        if (value.persistence) generation.agents.set(value.id, value);
+        replace(generation, value.id, fact(value, generation.bases));
+      }
       generation.buffered.clear();
       generation.complete = true;
     } catch (error) {
@@ -207,6 +251,15 @@ export function createDirectoryIndex(activation?: PaseoApi) {
     }
   }
   return {
+    setProviders(entries: readonly ProviderEntry[]): void {
+      externalBases = providerBases(entries);
+      if (current && !sameBases(current.bases, externalBases)) {
+        current.bases = externalBases;
+        current.providerRevision++;
+        if (current.complete) for (const [id, agent] of current.agents)
+          replace(current, id, fact(agent, current.bases), true);
+      }
+    },
     async read(paseo: PaseoApi, signal: AbortSignal) {
       signal.throwIfAborted();
       if (closed) throw new Error("Keiyaku directory index is closed");
@@ -214,7 +267,8 @@ export function createDirectoryIndex(activation?: PaseoApi) {
         try { check(current); } catch { /* Ordinary demand rebuilds disconnected evidence. */ }
       }
       if (!current) {
-        const generation: Generation = { controller: new AbortController(), complete: false, facts: new Map(),
+        const generation: Generation = { controller: new AbortController(), complete: false, bases: new Map(),
+          providerRevision: 0, agents: new Map(), facts: new Map(),
           members: new Map(), revisions: new Map(), buffered: new Map(), listeners: new Set(), seed: Promise.resolve() };
         current = generation;
         generation.seed = track(bootstrap(generation, activation ?? paseo));
@@ -223,9 +277,11 @@ export function createDirectoryIndex(activation?: PaseoApi) {
       await raceAbort(signal, () => generation.seed);
       check(generation);
       const watched = new Map<string, { revision: number; count: number }>();
+      let watchedProviderRevision: number | undefined;
       function assertCurrent(): void {
         signal.throwIfAborted();
         check(generation);
+        if (watchedProviderRevision !== undefined && watchedProviderRevision !== generation.providerRevision) throw new StaleDirectory();
         for (const [key, { revision }] of watched) if ((generation.revisions.get(key) ?? 0) !== revision) throw new StaleDirectory();
       }
       function candidates(key: string): Fact[] {
@@ -242,6 +298,11 @@ export function createDirectoryIndex(activation?: PaseoApi) {
       return {
         signal: generation.controller.signal,
         assertCurrent,
+        nativeIdentity(agent: PaseoAgent) {
+          watchedProviderRevision ??= generation.providerRevision;
+          assertCurrent();
+          return persistedNativeIdentity(agent, generation.bases);
+        },
         recoveryMirrors() {
           assertCurrent();
           return [...generation.facts.values()].flatMap(({ id, mirror, status, archivedAt }) =>
@@ -256,7 +317,10 @@ export function createDirectoryIndex(activation?: PaseoApi) {
           assertCurrent();
           return generation.facts.get(id);
         },
-        native(provider: string, sessionId: string): readonly Candidate[] { return candidates(nativeKey(provider, sessionId)); },
+        native(provider: string, sessionId: string): readonly Candidate[] {
+          watchedProviderRevision ??= generation.providerRevision;
+          return candidates(nativeKey(provider, sessionId));
+        },
         async mirrors(world: string, akuId: string): Promise<readonly Candidate[]> {
           const matching = await matchingMirrors(candidates(mirrorKey(akuId)), world, akuId);
           assertCurrent();
@@ -273,7 +337,7 @@ export function createDirectoryIndex(activation?: PaseoApi) {
         created(agent: PaseoAgent): void {
           signal.throwIfAborted();
           check(generation);
-          const value = fact(agent);
+          const value = fact(agent, generation.bases);
           const ownKey = mirrorKey(value.mirror!.akuId);
           for (const [key, { revision, count }] of watched) {
             const latest = generation.revisions.get(key) ?? 0;
@@ -285,6 +349,8 @@ export function createDirectoryIndex(activation?: PaseoApi) {
             if (key !== ownKey || latest !== revision + 1 || !published || identity(published) !== identity(value) ||
               members?.size !== count + 1) throw new StaleDirectory();
           }
+          if (agent.persistence) generation.agents.set(agent.id, storedAgent(agent));
+          else generation.agents.delete(agent.id);
           replace(generation, agent.id, value);
           watched.set(ownKey, { revision: generation.revisions.get(ownKey) ?? 0, count: generation.members.get(ownKey)!.size });
           assertCurrent();

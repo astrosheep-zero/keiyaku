@@ -182,6 +182,7 @@ test("execution refresh repairs missing mirrors and parents using retained calle
   let directoryPages = 0, traversals = 0;
   const client = {
     observeAgents: stream.observeAgents,
+    getProvidersSnapshot: stream.getProvidersSnapshot,
     getLastServerInfoMessage() { return { serverId: "isolated-test" }; },
     async fetchAgents(options: PaseoAgentListOptions) {
       const offset = Number(options.page?.cursor ?? 0);
@@ -247,8 +248,9 @@ test("execution refresh repairs missing mirrors and parents using retained calle
   await bornLineageAkuma({ root: world, akumaName: "second", draw: "5678abcd", createdAt: at,
     caller: { kind: "akuma", world, akumaId: firstId } });
   let reads = 0;
+  const priorWarnings = warnings.mock.callCount();
   const readCaller: typeof transport.caller = async (...args) => (reads++, transport.caller(...args));
   assert.deepEqual(await attach({ world, akuId: firstId }, { paseo }, directory, readCaller), { attached: false });
   assert.deepEqual([reads, creations.size], [2, 3]);
-  assert.match(String(warnings.mock.calls[0]?.arguments[0]), /cyclic or excessively deep/u);
+  assert.match(String(warnings.mock.calls[priorWarnings]?.arguments[0]), /cyclic or excessively deep/u);
 });

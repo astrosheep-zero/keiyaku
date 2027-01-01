@@ -11,11 +11,25 @@ const antigravityPersistence = z.object({
   }),
 });
 
-export function persistedNativeIdentity(agent: PaseoAgent) {
+export type ProviderBases = ReadonlyMap<string, string>;
+
+export function resolveProvider(provider: string, bases?: ProviderBases): string | undefined {
+  const seen = new Set<string>();
+  while (bases?.has(provider)) {
+    if (seen.has(provider)) return undefined;
+    seen.add(provider);
+    provider = bases.get(provider)!;
+  }
+  return provider;
+}
+
+export function persistedNativeIdentity(agent: Pick<PaseoAgent, "persistence">, bases?: ProviderBases) {
   const persistence = agent.persistence;
   if (!persistence) return undefined;
-  const provider = persistence.metadata?.provider ?? persistence.provider;
-  if (typeof provider !== "string") return undefined;
+  const raw = persistence.metadata?.provider ?? persistence.provider;
+  if (typeof raw !== "string") return undefined;
+  const provider = resolveProvider(raw, bases);
+  if (provider === undefined) return undefined;
   if (provider === "antigravity") {
     // Paseo's sessionId is an opaque plugin resume handle for this provider.
     const parsed = antigravityPersistence.safeParse(persistence.metadata?.pluginProviderPersistence);
@@ -32,7 +46,7 @@ export function persistedNativeIdentity(agent: PaseoAgent) {
 const mirrorPersistence = z.object({ version: z.literal(1),
   data: z.object({ world: z.string(), akuId: z.string() }) });
 
-export function persistedMirrorIdentity(agent: PaseoAgent): { world: string; akuId: string } | undefined {
+export function persistedMirrorIdentity(agent: Pick<PaseoAgent, "provider" | "persistence">): { world: string; akuId: string } | undefined {
   if (agent.provider !== "keiyaku" || agent.persistence?.provider !== "keiyaku") return undefined;
   const parsed = mirrorPersistence.safeParse(agent.persistence.metadata?.pluginProviderPersistence);
   return parsed.success && parsed.data.data.world.length > 0 && parsed.data.data.akuId.length > 0

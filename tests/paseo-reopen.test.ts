@@ -30,7 +30,7 @@ type Target = Parameters<Reopener["refreshOrReopen"]>[1];
 type RefreshResult = Awaited<ReturnType<Reopener["refreshOrReopen"]>>;
 type RefreshHandler = (input: Target, context: unknown) => Promise<RefreshResult>;
 type BoardHandler = (input: Record<"cwd", string>, context: unknown) => Promise<KanshiBoardData>;
-type Publication = Record<"entries", Record<"provider", string>[]>;
+type Publication = { entries: { provider: string; extends?: string }[] };
 type HarnessOptions = {
   agents?: PaseoAgent[] | ((world: string) => PaseoAgent[]);
   refreshed?: (id: string, world: string) => PaseoAgent | null;
@@ -63,6 +63,7 @@ async function harness(t: TestContext, options: HarnessOptions = {}, worldPath?:
   t.after(() => directory.close());
   const client = {
     observeAgents: stream.observeAgents,
+    getProvidersSnapshot: stream.getProvidersSnapshot,
     getLastServerInfoMessage: () => ({ serverId: "test-server" }),
     async fetchAgents(input: Record<"filter", Record<"statuses", string[]>>) {
       listed.push(input);
@@ -364,7 +365,7 @@ async function checkNavigation(board: BoardHandler, world: string, akuId: string
 }
 
 test("activation observes an open SDK Turn once after provider publication or a legacy mirror hook", async t => {
-  for (const source of ["update", "snapshot", "retiring", "legacy", "cancel"] as const) await t.test(source, async t => {
+  for (const source of ["update", "snapshot", "retiring", "provider-change", "legacy", "cancel"] as const) await t.test(source, async t => {
     const world = await World.at(await realpath(await mkdtemp(join(tmpdir(), "paseo-activation-"))));
     const child = await bornDirectAkuma({ root: world, akumaName: "test", draw: "1234abcd", createdAt: updatedAt });
     const closed = snapshot("child", world, child.id);
@@ -375,6 +376,16 @@ test("activation observes an open SDK Turn once after provider publication or a 
       session = await connect(provider, world, child.id);
       await session.open(id);
     } }, world);
+    const fetchStarted = deferred<void>(), fetchContinue = deferred<void>();
+    if (source === "provider-change") {
+      const fetch = h.client.fetchAgent.bind(h.client);
+      t.mock.method(h.client, "fetchAgent", async (...args: Parameters<typeof fetch>) => {
+        fetchStarted.resolve();
+        await fetchContinue.promise;
+        return fetch(...args);
+      });
+      t.after(() => fetchContinue.resolve());
+    }
     const previous = process.env.PATH;
     t.after(() => { child.leash.release(); restoreEnvironment("PATH", previous); });
     await writeFile(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: {} }));
@@ -417,6 +428,11 @@ test("activation observes an open SDK Turn once after provider publication or a 
         assert.equal(h.listed.length, 0);
         if (source === "update") publish(ready);
         initial.resolve(ready);
+        if (source === "provider-change") {
+          await fetchStarted.promise;
+          publish({ entries: [{ provider: "keiyaku" }, { provider: "custom", extends: "pi" }] });
+          fetchContinue.resolve();
+        }
         if (source === "retiring") {
           await waitForCondition("active and settled partitions loaded", () => h.listed.length === 2);
           assert.deepEqual(h.reloaded, []);
@@ -437,7 +453,10 @@ test("activation observes an open SDK Turn once after provider publication or a 
       await waitForCondition("live Turn settled", () => turns().includes("completed"));
       assert.deepEqual(turns(), ["started", "completed"]);
       if (source === "legacy") await open({ request: { provider: "keiyaku" } }, { paseo: h.paseo });
-      else publish(ready);
+      else {
+        publish(ready);
+        assert.equal(unsubscribed, 0, "provider updates stay subscribed until cleanup");
+      }
     } finally {
       await session?.connection.close();
       await cleanup();

@@ -57,6 +57,7 @@ export function directorySubscriptions(fetch: (options: Options) => Promise<Pase
   }
   return {
     observeAgents,
+    async getProvidersSnapshot() { return { entries: [] }; },
     update(payload: Extract<SessionOutboundMessage, { type: "agent_update" }>["payload"]) {
       for (const { snapshot, observers } of active) {
         if (!snapshot) continue;

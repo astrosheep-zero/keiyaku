@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createPaseoApi, type PaseoAgent, type PaseoAgentListOptions } from "@getpaseo/client";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { GetProvidersSnapshotResponseMessageSchema } from "@getpaseo/protocol/messages";
 import { attach } from "../plugins/paseo/plugin/server/attach.js";
 import { createDirectoryIndex } from "../plugins/paseo/plugin/server/directory.js";
 import { directorySubscriptions, page } from "./support/paseo-directory.js";
@@ -18,7 +19,8 @@ type AttachmentAgent = Parent | PaseoAgent;
 type RefreshParent = (id: string) => AttachmentAgent | null | Promise<AttachmentAgent | null>;
 type Caller = NonNullable<Parameters<typeof attach>[0]["caller"]>;
 
-async function lookup(t: TestContext, pages: readonly (readonly AttachmentAgent[])[], refresh: RefreshParent, world?: string) {
+async function lookup(t: TestContext, pages: readonly (readonly AttachmentAgent[])[], refresh: RefreshParent, world?: string,
+  providers: readonly { provider: string; extends?: string }[] = []) {
   const root = world ?? await mkdtemp(join(tmpdir(), "native-parent-"));
   world === undefined && t.after(() => rm(root, { recursive: true, force: true }));
   const listed: unknown[] = [], fetched: string[] = [];
@@ -28,6 +30,7 @@ async function lookup(t: TestContext, pages: readonly (readonly AttachmentAgent[
   t.after(() => directory.close());
   const paseo = createPaseoApi({
     observeAgents: stream.observeAgents,
+    async getProvidersSnapshot() { return { entries: providers }; },
     async fetchAgents(options: PaseoAgentListOptions) {
       listed.push(options);
       assert.deepEqual([options.filter, options.scope, options.page!.limit > 0],
@@ -77,6 +80,66 @@ test("Antigravity attaches by persisted conversation, ignoring opaque handles an
     assert.deepEqual(h.fetched, ["parent"]);
     assert.equal(h.create.mock.calls[0]?.arguments[0]?.parent, "parent");
   });
+});
+
+test("custom provider inheritance resolves native identities and rejects cycles and ambiguity", async t => {
+  const providers = [{ provider: "custom", extends: "antigravity" }, { provider: "nested", extends: "custom" },
+    { provider: "custom-pi", extends: "pi" }, { provider: "cycle-a", extends: "cycle-b" },
+    { provider: "cycle-b", extends: "cycle-a" }];
+  const caller = { kind: "external" as const, integration: "antigravity", id: conversation };
+  for (const field of ["sessionId", "conversationId"]) await t.test(field, async t => {
+    const base = antigravityParent("parent", conversation, field);
+    const selected = { ...base, persistence: { ...base.persistence, provider: "nested" } };
+    const h = await lookup(t, [[selected]], () => selected, undefined, providers);
+    assert.deepEqual(await h.run(caller), { attached: true });
+    assert.deepEqual(h.fetched, ["parent"]);
+  });
+  await t.test("pi", async t => {
+    const selected = parent("parent", "custom-pi", "native");
+    const h = await lookup(t, [[selected]], () => selected, undefined, providers);
+    assert.deepEqual(await h.run({ kind: "external", integration: "pi", id: "native" }), { attached: true });
+  });
+  for (const scenario of ["ambiguous", "cycle", "unrelated", "changed"]) await t.test(scenario, async t => {
+    const base = antigravityParent("parent");
+    const selected = { ...base, persistence: { ...base.persistence, provider: scenario === "cycle" ? "cycle-a" :
+      scenario === "unrelated" ? "unrelated" : "custom" } };
+    const h = await lookup(t, [scenario === "ambiguous" ? [selected, antigravityParent("duplicate")] : [selected]],
+      () => scenario === "changed" ? antigravityParent("parent", "changed") : selected, undefined, providers);
+    t.mock.method(console, "warn", () => {});
+    assert.deepEqual(await h.run(caller), { attached: false });
+    assert.equal(h.create.mock.callCount(), 0);
+  });
+});
+
+test("cycles containing a native integration cannot match from either starting provider", async t => {
+  const providers = [{ provider: "custom", extends: "antigravity" }, { provider: "antigravity", extends: "custom" }];
+  for (const provider of ["antigravity", "custom"]) await t.test(provider, async t => {
+    const base = antigravityParent("parent");
+    const selected = { ...base, persistence: { ...base.persistence, provider } };
+    const h = await lookup(t, [[selected]], () => selected, undefined, providers);
+    t.mock.method(console, "warn", () => {});
+    assert.deepEqual(await h.run({ kind: "external", integration: "antigravity", id: conversation }), { attached: false });
+    assert.equal(h.create.mock.callCount(), 0);
+  });
+});
+
+test("0.22 provider snapshot codec strips inheritance but preserves native matching", async t => {
+  const response = GetProvidersSnapshotResponseMessageSchema.parse({ type: "get_providers_snapshot_response", payload: {
+    requestId: "test", generatedAt: "2026-01-01T00:00:00.000Z",
+    entries: [{ provider: "custom", status: "ready", extends: "antigravity" }],
+  } });
+  assert.equal("extends" in response.payload.entries[0]!, false);
+  for (const [provider, metadata, integration] of [["custom", { provider: "claude" }, "claude"],
+    ["pi", undefined, "pi"]] as const) await t.test(integration, async t => {
+    const selected = parent("parent", provider, "native", metadata);
+    const h = await lookup(t, [[selected]], () => selected, undefined, response.payload.entries);
+    assert.deepEqual(await h.run({ kind: "external", integration, id: "native" }), { attached: true });
+  });
+  const base = antigravityParent("parent");
+  const custom = { ...base, persistence: { ...base.persistence, provider: "custom" } };
+  const h = await lookup(t, [[custom]], () => custom, undefined, response.payload.entries);
+  t.mock.method(console, "warn", () => {});
+  assert.deepEqual(await h.run({ kind: "external", integration: "antigravity", id: conversation }), { attached: false });
 });
 
 test("Antigravity requires one freshly confirmed, unarchived conversation", async t => {

@@ -91,7 +91,8 @@ reads never attach, reopen or repair mirrors.
 - **Akuma parents** match persisted canonical World and AkuId; missing Akuma
   parents are repaired recursively from frozen birth callers.
 - **External parents** match `persistence.metadata.provider` (or
-  `persistence.provider`) plus native session ID (`persistence.sessionId` for
+  `persistence.provider`), resolving custom providers through Paseo's `extends`
+  hierarchy, plus native session ID (`persistence.sessionId` for
   Codex/Pi/Claude; `persistence.metadata.pluginProviderPersistence.data`
   `sessionId`/`conversationId` for Antigravity, never opaque resume handles or
   generic `paseo` attribution).
