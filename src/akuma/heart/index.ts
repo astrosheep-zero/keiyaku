@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { KeiyakuError } from "../../errors.js";
 import { z } from "zod";
 import { akumaIdFromDirectoryName, parsePublicHistoryId, type AkumaPaths } from "../identity.js";
-import { decodeRuntimeModel } from "../provider-recipe.js";
+import { decodeRuntimeModel, withoutModel } from "../provider-recipe.js";
 import {
   BodyControlledError,
   HeartUnbornError,
@@ -133,20 +133,30 @@ export function readSoul(
 }
 
 export function readLatestBody(paths: AkumaPaths, signal?: AbortSignal): Promise<BodyFact | null> {
-  return withReadOnlyHeart(paths, latestBodyFact, signal);
+  return withReadOnlyHeart(paths, bodyFact, signal);
 }
 
-export function readHasPendingTell(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
-  return withReadOnlyHeart(paths, hasPendingTell, signal);
+export function readPause(paths: AkumaPaths): Promise<PauseFact | null> {
+  return withReadOnlyHeart(paths, pauseFact);
 }
 
-export function readPause(paths: AkumaPaths, signal?: AbortSignal): Promise<PauseFact | null> {
-  return withReadOnlyHeart(paths, pauseFact, signal);
+function currentRecipeOptions(options: Soul["options"], current: Soul | null): Soul["options"] {
+  const model = current?.options.model;
+  return { ...withoutModel(options), ...(model === undefined ? {} : { model }) };
 }
 
-/** Read the current model and resume promise from the same snapshot. */
-export function readResumeSnapshot(paths: AkumaPaths, signal?: AbortSignal) {
-  return withReadOnlyHeart(paths, (heart) => ({ soul: soulFact(heart), latestSession: selectSession(heart) }), signal);
+/** Read the resume promise and current model together; a session never owns a model. */
+export function readTurnRecipe(paths: AkumaPaths, soul: Soul) {
+  return withReadOnlyHeart(paths, (heart) => {
+    const current = soulFact(heart);
+    const latest = selectSession(heart);
+    const admitted = latest?.provider === soul.provider.name ? latest : undefined;
+    return {
+      cwd: soul.cwd,
+      options: currentRecipeOptions(admitted?.options ?? soul.options, current),
+      ...(admitted === undefined ? {} : { session: admitted.coordinate }),
+    };
+  });
 }
 
 export function heartExists(paths: AkumaPaths): Promise<boolean> {
@@ -189,7 +199,7 @@ export async function recordCurrentModel(
 ): Promise<CurrentModelUpdate> {
   const model = decodeRuntimeModel(input.model);
   return await withHeartTransaction(paths, (heart) => {
-    const body = latestBodyFact(heart);
+    const body = bodyFact(heart);
     if (body === null || body.sequence !== input.bodySequence || body.end !== undefined || body.hung !== undefined) {
       return "not-current-body";
     }
@@ -269,10 +279,13 @@ export function createStatusFactReader(paths: AkumaPaths) {
   };
 }
 
+function statusLifeFacts(heart: DatabaseSync) {
+  return { ...lifecycle(heart), lastActivityAt: lastActivityAt(heart) };
+}
+
 export function readStatusSnapshot(paths: AkumaPaths) {
   return withReadOnlyHeart(paths, (heart) => ({
-    ...lifecycle(heart),
-    lastActivityAt: lastActivityAt(heart),
+    ...statusLifeFacts(heart),
     surveillants: observeSurveillance(heart),
     ...statusFacts(heart),
   }));
@@ -297,8 +310,8 @@ export type WaitFacts = WaitLifeFacts &
 function lifecycle(heart: DatabaseSync, id?: Soul["id"]) {
   return {
     soul: id === undefined ? soulFact(heart) : soulAt(heart, id),
-    latestBody: latestBodyFact(heart),
-    latestKill: latestKillFact(heart),
+    latestBody: bodyFact(heart),
+    latestKill: killFact(heart),
   };
 }
 
@@ -381,7 +394,7 @@ export async function recordTell(
       if (soulAt(heart, akumaIdFromDirectoryName(basename(paths.directory)).id) === null) return { kind: "not-born" };
       const existing = tellFactWithImages(heart, tell.id);
       if (existing === null && options.newTellStop !== undefined) throw options.newTellStop.cause;
-      const body = interrupt ? latestBodyFact(heart) : null;
+      const body = interrupt ? bodyFact(heart) : null;
       const pause = interrupt ? pauseFact(heart) : null;
       if (existing !== null) {
         assertSameTell(tell, existing, interrupt);
@@ -463,8 +476,8 @@ function latestOpenTurn(heart: DatabaseSync, bodySequence: number | undefined): 
 }
 
 function currentTurn(heart: DatabaseSync, leash: LeashProbe) {
-  const body = latestBodyFact(heart);
-  return latestOpenTurn(heart, drivingBody(body, life({ leash, body, kill: latestKillFact(heart) })));
+  const body = bodyFact(heart);
+  return latestOpenTurn(heart, drivingBody(body, life({ leash, body, kill: killFact(heart) })));
 }
 
 export function recordReport(
@@ -516,7 +529,7 @@ export async function readTellAction(paths: AkumaPaths, id: string, signal?: Abo
           throw heartCorruptionError(`Akuma Tell ${id} delivery has no owning Turn and Body`);
         return { kind: delivery.route, turnSequence: turn.sequence } as const;
       }
-      const body = latestBodyFact(heart);
+      const body = bodyFact(heart);
       if (body?.hung !== undefined) return { kind: "hung", diagnostic: body.hung.diagnostic } as const;
       const pause = pauseFact(heart);
       if (pause !== null && pause.bodySequence !== body?.sequence) return { kind: "untidy" } as const;
@@ -567,9 +580,9 @@ export async function readStopEvidence(paths: AkumaPaths, sequence: number, sign
   return await withReadOnlyHeart(
     paths,
     (heart) => {
-      const latest = latestBodyFact(heart);
+      const latest = bodyFact(heart);
       const body = latest?.sequence === sequence ? latest : null;
-      if (killFactForBody(heart, sequence) !== null) {
+      if (killFact(heart, sequence) !== null) {
         const stopped = body ?? bodyFact(heart, sequence);
         return { body, outcome: localClosure(stopped) ?? "killed" } as const;
       }
@@ -597,9 +610,9 @@ export async function requestStop(
       (heart) => {
         const id = akumaIdFromDirectoryName(basename(paths.directory)).id;
         if (soulAt(heart, id) === null) throw new HeartUnbornError(id);
-        const body = latestBodyFact(heart);
+        const body = bodyFact(heart);
         if (body === null) return { kind: seat === null ? "unavailable" : "already-stopped", body };
-        if (latestKillFact(heart)?.bodySequence === body.sequence) return { kind: "already-killed", body };
+        if (killFact(heart)?.bodySequence === body.sequence) return { kind: "already-killed", body };
         if (body.end === "exited" && !body.hung) return { kind: "already-stopped", body };
         if (seat !== null) {
           insertKillFact(heart, body.sequence, at);
@@ -632,7 +645,7 @@ export async function cancelBodyTurns(
   input: Readonly<{ bodySequence: number; at: string }>,
 ): Promise<readonly ObservedTurnEnd[]> {
   return await withHeartTransaction(paths, (heart) => {
-    const body = latestBodyFact(heart);
+    const body = bodyFact(heart);
     if (
       body?.sequence !== input.bodySequence ||
       body.hung !== undefined ||
@@ -683,27 +696,28 @@ export async function bindTellsToTurn(
     for (const tellId of input.tellIds) {
       requireTell(heart, tellId);
       if (isTellProtectedByPause(heart, tellId, turn.bodySequence)) throw new BodyControlledError();
-      insertTellBindingFact(heart, { tellId, turnSequence: input.turnSequence, boundAt: input.boundAt });
+      heart
+        .prepare(
+          `INSERT INTO tell_bindings(tell_id, turn_sequence, bound_at) VALUES (?, ?, ?)
+          ON CONFLICT(tell_id, turn_sequence) DO NOTHING`,
+        )
+        .run(tellId, input.turnSequence, input.boundAt);
     }
     return selectTellImages(heart, input.tellIds);
   });
 }
 
-export function readOpenBoundTurns(paths: AkumaPaths, bodySequence: number): Promise<readonly number[]> {
-  return withReadOnlyHeart(paths, (heart) => openTurnsForBody(heart, bodySequence, true));
-}
-
 export async function failOpenBoundTurns(
   paths: AkumaPaths,
-  input: Readonly<{ bodySequence: number; diagnostic: string; completedAt: string }>,
+  bodySequence: number,
+  diagnostic: string,
+  now: () => string,
 ): Promise<readonly ObservedTurnEnd[]> {
+  if (!(await heartExists(paths))) return [];
+  const completedAt = now();
   return await withHeartTransaction(paths, (heart) => {
-    const failed = openTurnsForBody(heart, input.bodySequence, true).map((turnSequence) =>
-      admitTurnEnd(heart, {
-        turnSequence,
-        outcome: { kind: "failed", diagnostic: input.diagnostic },
-        completedAt: input.completedAt,
-      }),
+    const failed = openTurnsForBody(heart, bodySequence, true).map((turnSequence) =>
+      admitTurnEnd(heart, { turnSequence, outcome: { kind: "failed", diagnostic }, completedAt }),
     );
     pruneAfterTurnEnds(heart, failed);
     return failed;
@@ -731,7 +745,7 @@ type ImageRefusalInput = Readonly<{ turnSequence: number; tellIds: readonly stri
 
 function admitImageRefusals(heart: DatabaseSync, { turnSequence, tellIds, diagnostic, at }: ImageRefusalInput): void {
   const turn = turnFact(heart, turnSequence);
-  const body = latestBodyFact(heart);
+  const body = bodyFact(heart);
   if (!turn || turn.end || !body || body.sequence !== turn.bodySequence || body.end || body.hung || !tellIds.length)
     throw new Error(`Akuma Turn ${turnSequence} cannot settle image refusal`);
   const attached = heart.prepare(`SELECT 1 FROM tell_bindings b JOIN tell_images i ON i.tell_id = b.tell_id
@@ -812,8 +826,7 @@ export function createBodyHeartReader(paths: AkumaPaths) {
 export function readRosterSnapshot(paths: AkumaPaths, includeWork = false) {
   return withReadOnlyHeart(paths, (heart) => {
     const roster = {
-      ...lifecycle(heart),
-      lastActivityAt: lastActivityAt(heart),
+      ...statusLifeFacts(heart),
       pending: pendingTellCount(heart),
       surveillants: observeSurveillance(heart),
     };
@@ -878,15 +891,12 @@ export async function readForkPoint(paths: AkumaPaths, historyId: string): Promi
       if (outcome?.kind !== "answered" || outcome.historyId === undefined) return null;
       const recipe = selectSession(heart, "WHERE coordinate_json = ?", encodeSessionCoordinate(outcome.session));
       if (recipe === null) throw new Error(`Akuma fork point ${historyId} has no session recipe`);
-      // The source's current model is the admitted child selection. The session
-      // row's obsolete copy is dropped, and an absent current model stays absent.
-      const current = soulFact(heart)?.options.model;
       return {
         historyId: outcome.historyId,
         session: outcome.session,
         provider: recipe.provider,
         cwd: recipe.cwd,
-        options: { ...recipe.options, ...(current === undefined ? {} : { model: current }) },
+        options: currentRecipeOptions(recipe.options, soulFact(heart)),
       };
     }),
     () => null,
@@ -945,17 +955,22 @@ export class HeldAkumaLeash {
     return await withHeartTransaction(paths, (heart) => judgeInterruptBarrier(heart, expected), signal);
   }
 
+  async prepareBodyStart(paths: AkumaPaths, seeded: boolean): Promise<boolean> {
+    if ((await this.completeInterruptBarrier(paths)).kind === "unavailable") return false;
+    return seeded || (await withReadOnlyHeart(paths, hasPendingTell));
+  }
+
   /** An idle wake holder may settle only the exact still-unsubmitted input. */
   async settleUndeliveredTell(paths: AkumaPaths, tellId: string, signal: AbortSignal): Promise<boolean> {
     if (this.closed || this.bodySequence !== undefined) throw new Error("Tell settlement requires an idle held leash");
     return await withHeartTransaction(
       paths,
       (heart) => {
-        const body = latestBodyFact(heart);
+        const body = bodyFact(heart);
         if (body !== null && (body.end === undefined || body.hung !== undefined)) return false;
         const tell = tellFact(heart, tellId);
         if (tell === null || tell.deliveries.length !== 0) return false;
-        if (tell.state === "told") return tellWasUndelivered(heart, tellId);
+        if (tell.state === "told") return undeliveredReceipt(heart, tellId)?.undelivered === 1;
         return tellTerminalWriter(heart, "undelivered", new Date().toISOString(), true)(tellId);
       },
       signal,
@@ -967,7 +982,7 @@ export class HeldAkumaLeash {
     const sequence = await withHeartTransaction(paths, (heart) => {
       const completion = judgeInterruptBarrier(heart);
       if (completion.kind === "unavailable") throw new BodyControlledError();
-      const predecessor = latestBodyFact(heart);
+      const predecessor = bodyFact(heart);
       if (predecessor?.hung !== undefined) throw new Error("Akuma successor is permanently gated by hung custody");
       const stop = stopFact(heart);
       if (stop !== null) {
@@ -995,14 +1010,14 @@ export class HeldAkumaLeash {
       paths,
       (heart) => {
         const target = stopFact(heart);
-        if (target === null) return killFactForBody(heart, expectedBodySequence) !== null;
+        if (target === null) return killFact(heart, expectedBodySequence) !== null;
         if (target.bodySequence !== expectedBodySequence) {
           throw new Error("Akuma stop target changed while kill was in progress");
         }
-        const latest = latestBodyFact(heart);
+        const latest = bodyFact(heart);
         if (latest?.sequence !== target.bodySequence) throw new Error("Akuma stop target is not the latest Body");
         if (latest.hung || latest.end === "exited") return false;
-        if (latestKillFact(heart)?.bodySequence !== target.bodySequence)
+        if (killFact(heart)?.bodySequence !== target.bodySequence)
           insertKillFact(heart, target.bodySequence, target.requestedAt);
         deleteControl(heart, "stop");
         return true;
@@ -1086,31 +1101,24 @@ function selectFact<Row, Fact>(
   return row === undefined ? null : decode(row);
 }
 
-const bodyColumns = "sequence, leash_taken_at, hung_diagnostic, hung_at, end, ended_at";
-
-function bodyFact(database: DatabaseSync, sequence: number): BodyFact | null {
-  return selectFact(database, decodeBodyRow, `SELECT ${bodyColumns} FROM bodies WHERE sequence = ?`, sequence);
+function bodyFact(database: DatabaseSync, ...sequence: [] | [number]): BodyFact | null {
+  const tail = sequence.length === 0 ? "ORDER BY sequence DESC LIMIT 1" : "WHERE sequence = ?";
+  return selectFact(
+    database,
+    decodeBodyRow,
+    `SELECT sequence, leash_taken_at, hung_diagnostic, hung_at, end, ended_at FROM bodies ${tail}`,
+    ...sequence,
+  );
 }
 
-function latestBodyFact(database: DatabaseSync): BodyFact | null {
-  return selectFact(database, decodeBodyRow, `SELECT ${bodyColumns} FROM bodies ORDER BY sequence DESC LIMIT 1`);
-}
-
-function selectKill(database: DatabaseSync, tail: string, ...args: SQLInputValue[]): KillFact | null {
+function killFact(database: DatabaseSync, ...bodySequence: [] | [number]): KillFact | null {
+  const tail = bodySequence.length === 0 ? "ORDER BY sequence DESC LIMIT 1" : "WHERE body_sequence = ?";
   return selectFact(
     database,
     (row: KillFact) => ({ ...row }),
     `SELECT sequence, body_sequence AS bodySequence, evidence, at FROM kills ${tail}`,
-    ...args,
+    ...bodySequence,
   );
-}
-
-function latestKillFact(database: DatabaseSync): KillFact | null {
-  return selectKill(database, "ORDER BY sequence DESC LIMIT 1");
-}
-
-function killFactForBody(database: DatabaseSync, bodySequence: number): KillFact | null {
-  return selectKill(database, "WHERE body_sequence = ?", bodySequence);
 }
 
 function selectSession(database: DatabaseSync, condition = "", ...args: SQLInputValue[]): SessionFact | null {
@@ -1141,27 +1149,19 @@ function insertInterruptBarrier(database: DatabaseSync, bodySequence: number, te
 
 function judgeInterruptBarrier(database: DatabaseSync, expected?: PauseFact, consume = true): InterruptCompletion {
   const barrier = pauseFact(database);
-  if (
+  const isPrevious =
     expected !== undefined &&
     (barrier === null ||
       barrier.bodySequence !== expected.bodySequence ||
-      barrier.frontierTellId !== expected.frontierTellId)
-  )
-    return settledPreviousBarrier(database, expected);
-  if (barrier === null) return { kind: "clear" };
-  const latest = latestBodyFact(database);
-  if (latest?.sequence !== barrier.bodySequence) return { kind: "unavailable", evidence: "untidy" };
-  if (latest.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
-  if (latest.end === undefined || !consume) return { kind: "unavailable", evidence: "untidy" };
-  deleteControl(database, "pause");
+      barrier.frontierTellId !== expected.frontierTellId);
+  if (!isPrevious && barrier === null) return { kind: "clear" };
+  const body = isPrevious ? bodyFact(database, expected.bodySequence) : bodyFact(database);
+  if (body === null || (!isPrevious && body.sequence !== barrier?.bodySequence))
+    return { kind: "unavailable", evidence: "untidy" };
+  if (body.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
+  if (body.end === undefined || (!isPrevious && !consume)) return { kind: "unavailable", evidence: "untidy" };
+  if (!isPrevious) deleteControl(database, "pause");
   return { kind: "completed" };
-}
-
-function settledPreviousBarrier(database: DatabaseSync, expected: PauseFact): InterruptCompletion {
-  const previous = bodyFact(database, expected.bodySequence);
-  if (previous?.hung !== undefined) return { kind: "unavailable", evidence: "hung" };
-  if (previous?.end !== undefined) return { kind: "completed" };
-  return { kind: "unavailable", evidence: "untidy" };
 }
 
 type ControlRow = Readonly<{ value_json: string; at: string }>;
@@ -1373,10 +1373,6 @@ function tellNegativeEvidence(database: DatabaseSync, id: string) {
   return imageRefusal(receipt) ?? (receipt?.undelivered === 1 ? { kind: "undelivered" } as const : undefined);
 }
 
-function tellWasUndelivered(database: DatabaseSync, id: string): boolean {
-  return undeliveredReceipt(database, id)?.undelivered === 1;
-}
-
 function insertTellDeliveryFact(database: DatabaseSync, input: TellDeliveryInput): boolean {
   const { tellId, turnSequence, fence, route, deliveredAt } = input;
   const receipt = input.route === "live" ? input.receipt : null;
@@ -1417,33 +1413,19 @@ function pendingTellCount(database: DatabaseSync): number {
   return Number(database.prepare(`SELECT COUNT(*) AS n FROM tells WHERE ${pendingTellSql}`).get()!.n);
 }
 
-function insertTellBindingFact(
-  database: DatabaseSync,
-  input: Readonly<{ tellId: string; turnSequence: number; boundAt: string }>,
-): void {
-  const insert = database.prepare(`INSERT INTO tell_bindings(tell_id, turn_sequence, bound_at) VALUES (?, ?, ?)
-    ON CONFLICT(tell_id, turn_sequence) DO NOTHING`);
-  insert.run(input.tellId, input.turnSequence, input.boundAt);
-}
-
-export function drainPendingTells(
-  pending: readonly TellFact[],
-  activeTurnSequences: readonly number[] = [],
-  pause?: PauseFact | null,
-  bodySequence?: number,
-): readonly TellFact[] {
+export async function readLaunchTells(
+  paths: AkumaPaths,
+  bodySequence: number,
+  { pending, pause }: Pick<BodyControlSnapshot, "pending" | "pause">,
+): Promise<readonly TellFact[]> {
+  // Keep the supervisor's sampled input and frontier; only open bindings are read afresh.
+  const active = await withReadOnlyHeart(paths, (heart) => openTurnsForBody(heart, bodySequence, true));
   let available = pending;
-  if (pause !== undefined && pause !== null && pause.bodySequence === bodySequence) {
-    if (pause.frontierTellId === undefined) {
-      available = [];
-    } else {
-      const frontier = pending.find((tell) => tell.id === pause.frontierTellId);
-      available = frontier === undefined ? [] : pending.filter((tell) => tell.sequence < frontier.sequence);
-    }
+  if (pause?.bodySequence === bodySequence) {
+    const frontier = pause.frontierTellId === undefined ? undefined : pending.find((tell) => tell.id === pause.frontierTellId);
+    available = frontier === undefined ? [] : pending.filter((tell) => tell.sequence < frontier.sequence);
   }
-  return available.filter(
-    (tell) => tell.binding === undefined || !activeTurnSequences.includes(tell.binding.turnSequence),
-  );
+  return available.filter((tell) => tell.binding === undefined || !active.includes(tell.binding.turnSequence));
 }
 
 function insertReportFact(database: DatabaseSync, input: Omit<ReportFact, "kind" | "sequence">): ReportFact {

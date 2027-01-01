@@ -9,7 +9,7 @@ import { driveAkumaBody } from "../src/akuma/body.js";
 import { spawnAkumaBody } from "../src/akuma/detached-body.js";
 import {
   activitySlice, appendActivity, beginTurn, bindTellsToTurn, BodyControlledError, breakBody, cancelBodyTurns,
-  drainPendingTells, endTurn, finishBodyIfIdle, HeartAbsentError, HeldAkumaLeash, insertActivityFact, probeLeash, readForkPoint,
+  endTurn, finishBodyIfIdle, HeartAbsentError, HeldAkumaLeash, insertActivityFact, probeLeash, readForkPoint, readLaunchTells,
   readHeart, readLatestTurnForBody, readSoul, readSurveillants, readTell, readTellAction, readTurn, recordCurrentModel,
   recordSession, recordSurveillance, recordTell, recordTellDeliveries, recordTellReceipt, requestStop,
 } from "../src/akuma/heart/index.js";
@@ -333,9 +333,9 @@ test("ordinary Tell recovers binding-before-delivery loss without fabricating pr
   await bindTellsToTurn(paths, { turnSequence: first.sequence, tellIds: ["recover"], boundAt: at });
   leash.release();
 
-  const { pending } = await readHeart(paths);
-  assert.deepEqual(drainPendingTells(pending).map(({ id }) => id), ["recover"]);
-  assert.deepEqual(drainPendingTells(pending, [first.sequence]), []);
+  const control = await readHeart(paths);
+  assert.deepEqual(control.pending.map(({ id }) => id), ["recover"]);
+  assert.deepEqual(await readLaunchTells(paths, body.sequence, control), []);
   assert.equal((await owner.status()).life, "untidy");
   let driving: ReturnType<typeof driveAkumaBody> | undefined;
   try {
@@ -381,9 +381,9 @@ test("interrupts share one stable frontier and free custody alone cannot consume
   assert.deepEqual(second.barrier, barrier);
   assert.deepEqual(await interrupt(first.tell.id), first);
   await submit("later");
-  const { pending, pause } = await readHeart(paths);
-  assert.deepEqual(pause, barrier);
-  assert.deepEqual(drainPendingTells(pending, [], pause, body.sequence).map(({ id }) => id), ["earlier"]);
+  const control = await readHeart(paths);
+  assert.deepEqual(control.pause, barrier);
+  assert.deepEqual((await readLaunchTells(paths, body.sequence, control)).map(({ id }) => id), ["earlier"]);
   await assert.rejects(bindTellsToTurn(paths, {
     turnSequence: turn.sequence, tellIds: [barrier.frontierTellId!], boundAt: at,
   }), BodyControlledError);
@@ -398,7 +398,7 @@ test("interrupts share one stable frontier and free custody alone cannot consume
   const successor = await next.recordBody(paths, { leashTakenAt: at });
   const newer = await interrupt("successor-interrupt");
   assert.ok(newer.kind === "recorded" && newer.barrier?.bodySequence === successor.sequence);
-  await next.completeInterruptBarrier(paths, barrier);
+  assert.deepEqual(await next.completeInterruptBarrier(paths, barrier), { kind: "completed" });
   assert.deepEqual((await readHeart(paths)).pause, newer.barrier);
 });
 

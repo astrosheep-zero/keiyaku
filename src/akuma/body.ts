@@ -9,16 +9,14 @@ import {
   BodyControlledError,
   cancelBodyTurns,
   checkpointHeartBestEffort,
-  drainPendingTells,
   failOpenBoundTurns,
   finishBodyIfIdle,
   heartExists,
   isHeartAbsent,
-  readHasPendingTell,
   readLatestBody,
+  readLaunchTells,
   readPause,
   readSoul,
-  readOpenBoundTurns,
   readTellAction,
   readTurn,
   type AbnormalBodyEnd,
@@ -174,8 +172,7 @@ async function prepareBodyExecution(
   runtime.signal?.throwIfAborted();
   if (birth === null) return null;
   const { soul } = birth;
-  if ((await leash.completeInterruptBarrier(launch.paths)).kind === "unavailable") return null;
-  if (launch.seed === undefined && !(await readHasPendingTell(launch.paths))) return null;
+  if (!(await leash.prepareBodyStart(launch.paths, launch.seed !== undefined))) return null;
   runtime.signal?.throwIfAborted();
   const selected = adapter ?? (await resolveProviderExecution(soul.provider));
   runtime.signal?.throwIfAborted();
@@ -280,27 +277,10 @@ function bodyEndEmitter(launch: BodyLaunch, soul: Soul, world: WorldRoot) {
   };
 }
 
-async function failRemainingTurns(
-  paths: AkumaPaths,
-  bodySequence: number,
-  diagnostic: string,
-  now: () => string,
-  failedTurns: ObservedTurnEnd[],
-): Promise<void> {
-  if (!(await heartExists(paths))) return;
-  failedTurns.push(...(await failOpenBoundTurns(paths, { bodySequence, diagnostic, completedAt: now() })));
-}
-
 async function runBodyTurns(input: BodyExecution): Promise<void> {
   const { launch, soul, adapter, bodySequence, supervisor, runtime, turnStarted, turnOutcome, failedTurns } = input;
   for (;;) {
-    const control = supervisor.current();
-    const launchTells = drainPendingTells(
-      control.pending,
-      await readOpenBoundTurns(launch.paths, bodySequence),
-      control.pause,
-      bodySequence,
-    );
+    const launchTells = await readLaunchTells(launch.paths, bodySequence, supervisor.current());
     if (supervisor.signal.aborted) {
       await putDownIfControlled(launch.paths, supervisor, bodySequence, runtime.now, turnOutcome);
       return;
@@ -337,7 +317,7 @@ async function runBodyTurns(input: BodyExecution): Promise<void> {
       await putDownIfControlled(launch.paths, supervisor, bodySequence, runtime.now, turnOutcome);
     } else if (result.kind !== "hung") {
       const diagnostic = result.kind === "failed" ? result.diagnostic : "resume-unsupported with open bound Turns";
-      await failRemainingTurns(launch.paths, bodySequence, diagnostic, runtime.now, failedTurns);
+      failedTurns.push(...(await failOpenBoundTurns(launch.paths, bodySequence, diagnostic, runtime.now)));
       await supervisor.breakOff(runtime.now());
     }
     return;
@@ -355,7 +335,9 @@ async function finishBody(
   const abnormal = await supervisor?.close();
   if (abnormal !== undefined) {
     if (abnormal.cleanupDiagnostic !== undefined)
-      await failRemainingTurns(paths, abnormal.end.bodySequence, abnormal.cleanupDiagnostic, now, failedTurns);
+      failedTurns.push(
+        ...(await failOpenBoundTurns(paths, abnormal.end.bodySequence, abnormal.cleanupDiagnostic, now)),
+      );
     if (abnormal.end.end !== "hung") await checkpointHeartBestEffort(paths);
     return abnormal.end;
   }

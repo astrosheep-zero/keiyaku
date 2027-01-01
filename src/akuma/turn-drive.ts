@@ -4,10 +4,9 @@ import {
   beginTurn,
   bindTellsToTurn,
   BodyControlledError,
-  drainPendingTells,
   endTurn,
   heartExists,
-  readResumeSnapshot,
+  readTurnRecipe,
   recordCurrentModel,
   recordSession,
   recordTellDeliveries,
@@ -22,7 +21,6 @@ import {
 } from "./heart/index.js";
 import type { AkumaPaths } from "./identity.js";
 import { keiyakuExecutionInstructions, type ExecutionAssociationReader } from "./execution-instructions.js";
-import { withoutModel } from "./provider-recipe.js";
 import {
   encodeAgentEvent,
   ImageTellRefusal,
@@ -67,27 +65,6 @@ function serializeEffects(): EffectSerializer {
     }
   };
   return serialize;
-}
-
-async function turnRecipe(
-  paths: AkumaPaths,
-  soul: Soul,
-): Promise<Readonly<{ cwd: string; options: Soul["options"]; session?: ResumeCoordinate }>> {
-  const { latestSession: latest, soul: currentSoul } = await readResumeSnapshot(paths);
-  const admitted = latest?.provider === soul.provider.name ? latest : undefined;
-  const session = admitted?.coordinate;
-  // The current model is the one mutable member of the recipe and lives only
-  // in the Soul, so every Turn reads it freshly and no session copy, cached
-  // birth Soul, or stale option can re-admit a model that already moved.
-  const current = currentSoul?.options.model;
-  return {
-    cwd: soul.cwd,
-    options: {
-      ...withoutModel(admitted?.options ?? soul.options),
-      ...(current === undefined ? {} : { model: current }),
-    },
-    ...(session === undefined ? {} : { session }),
-  };
 }
 
 export type DriveTurnInput = Readonly<{
@@ -344,7 +321,7 @@ function createTurnWakeups(signal: AbortSignal) {
   };
 }
 
-async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typeof turnRecipe>>) {
+async function prepareTurn(input: DriveTurnInput, recipe: Awaited<ReturnType<typeof readTurnRecipe>>) {
   const [opening] = input.launchTells;
   if (opening === undefined) throw new Error("Cannot start a Turn without an admitted Tell");
   const { initiator } = opening;
@@ -426,7 +403,7 @@ async function consumeTurn(
   let committed = false;
   const submitIfReady = () => {
     if (writers === undefined || tellLive === undefined || submitting) return;
-    const pending = drainPendingTells(heart.pending);
+    const { pending } = heart;
     if (!pending.some((tell) => !attempted.has(tell.id))) return;
     submitting = true;
     wakeups.arm("tell", submitPendingLiveTells(writers, pending, attempted, tellLive));
@@ -510,7 +487,7 @@ export async function driveTurn(input: DriveTurnInput): Promise<TurnDriveResult>
       : { kind: "failed", diagnostic: outcome.diagnostic };
   };
   try {
-    const recipe = await turnRecipe(input.paths, input.soul);
+    const recipe = await readTurnRecipe(input.paths, input.soul);
     const { session } = recipe;
     if (session !== undefined && input.adapter.resume === undefined) return { kind: "resume-unsupported" };
     const prepared = await prepareTurn(input, recipe);
