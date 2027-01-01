@@ -113,7 +113,7 @@ async function retireCandidate(
  */
 export async function sweepInactiveAkumas(
   world: WorldRoot,
-  options: Readonly<{ now?: number }> = {},
+  options: Readonly<{ now?: number; bypassMetadataBound?: boolean }> = {},
 ): Promise<readonly AkumaId[]> {
   const now = options.now ?? retentionNow();
   const known = await knownAkuma(world);
@@ -121,7 +121,7 @@ export async function sweepInactiveAkumas(
   const candidates = (
     await boundedMap(known.rows, async (entry): Promise<KnownAkuma | null> => {
       try {
-        if (!(await retentionCandidateBound(entry.paths, now))) return null;
+        if (!options.bypassMetadataBound && !(await retentionCandidateBound(entry.paths, now))) return null;
         return await readRetentionCandidate(entry, now);
       } catch {
         return null;

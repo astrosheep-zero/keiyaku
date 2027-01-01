@@ -5,13 +5,16 @@ import fs, {
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { beginTurn, endTurn, finishBodyIfIdle, HeldAkumaLeash, readHeart, recordTellDeliveries } from "../src/akuma/heart/index.js";
+import { reconcileHeartStorage } from "../src/akuma/heart/storage.js";
 import { akumaRunRoot, type AllocatedAkuma } from "../src/akuma/identity.js";
 import { readRetentionCandidate, retireInactiveAkuma } from "../src/akuma/retention.js";
 import { moveAlias, readAliases, tryAcquireAliasCustody } from "../src/alias/index.js";
@@ -101,6 +104,65 @@ test("birth can trigger retirement, with its signal emitted after custody remova
     assert.deepEqual(await sweepInactiveAkumas(world), []);
   } finally {
     await host.close();
+  }
+});
+
+test("reconcile preserves Heart timestamps through both a WAL checkpoint and a schema upgrade", async (t) => {
+  const world = await worldAt(t, "keiyaku-retention-maintenance-");
+  const { paths } = await oldAkuma(world, "a0000003");
+  using db = new DatabaseSync(paths.heart);
+  db.exec("PRAGMA wal_autocheckpoint=0; CREATE TABLE pending_checkpoint (value INTEGER) STRICT;");
+  const wal = `${paths.heart}-wal`;
+  const atime = new Date("2020-01-02T00:00:00.000Z");
+  const mtime = new Date(OLD);
+  const checkMaintenance = async (upgrade: boolean) => {
+    assert.ok(statSync(wal).size > 0, "fixture must have pending WAL frames");
+    utimesSync(paths.heart, atime, mtime);
+    assert.equal(await reconcileHeartStorage(paths), upgrade);
+    const after = statSync(paths.heart);
+    assert.equal(after.atimeMs, atime.getTime());
+    assert.equal(after.mtimeMs, mtime.getTime());
+    assert.equal(statSync(wal).size, 0);
+  };
+  await checkMaintenance(false);
+  db.exec(`BEGIN;
+    DROP TABLE tell_images;
+    ALTER TABLE turns DROP COLUMN launch_refused;
+    ALTER TABLE tell_terminal_receipts DROP COLUMN image_refusal;
+    DROP TABLE akuma_schema;
+    CREATE TABLE akuma_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      version INTEGER NOT NULL CHECK (version = 33)) STRICT;
+    INSERT INTO akuma_schema VALUES (1, 33);
+    COMMIT;`);
+  await checkMaintenance(true);
+  assert.equal(db.prepare("SELECT version FROM akuma_schema").get()?.version, 34);
+});
+
+test("World reconciliation retires durably old Hearts even with fresh filesystem timestamps", async (t) => {
+  const world = await worldAt(t, "keiyaku-retention-reconcile-");
+  const old = await oldAkuma(world, "a0000004");
+  const recent = await oldAkuma(world, "a0000005", new Date().toISOString());
+  const pending = await oldAkuma(world, "a0000006");
+  await recordTell(pending.paths, { id: "pending-tell", body: "keep input", recordedAt: OLD });
+  const busy = await oldAkuma(world, "a0000007");
+  const busySeat = await HeldAkumaLeash.try(busy.paths);
+  assert.ok(busySeat);
+  try {
+    const { allocated: running, holder } = await runningAkuma(world, "a0000008");
+    try {
+      ageAkuma(old, new Date().toISOString());
+      assert.deepEqual(await sweepInactiveAkumas(world), [], "ordinary retention skips fresh metadata");
+      const api = Akumas.of(world);
+      assert.equal((await api.reconcile({ akuma: old.id })).upgraded, false);
+      assert.ok(existsSync(old.paths.heart), "addressed reconciliation does not sweep");
+      assert.deepEqual(await api.reconcile(), { kind: "world" });
+      assert.equal(existsSync(old.paths.directory), false);
+      for (const kept of [recent, pending, running, busy]) assert.ok(existsSync(kept.paths.heart), kept.id);
+    } finally {
+      holder.release();
+    }
+  } finally {
+    busySeat.release();
   }
 });
 

@@ -77,6 +77,7 @@ test("sibling landings compose into their parent, preserving evidence, local byt
   assert.match(landed.placement.diff ?? "", /parent\.txt/u);
   assert.equal(present(await parent.state()).terminal?.kind, "claimed");
   assert.equal(existsSync(parentPath), false);
+  assert.deepEqual(await contracts.reconcile({}), { kind: "world" });
   for (const name of ["first", "second", "parent"]) {
     assert.equal(raw.run(["show", "main:" + name + ".txt"]), name + "\n");
   }

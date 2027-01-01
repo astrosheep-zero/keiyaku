@@ -144,7 +144,7 @@ class AkumasHandle {
     const values = requireInput(input, "Akumas.reconcile input", ["akuma", "signal"]);
     const selector = optionalNonblank(values.akuma, "akuma");
     const signal = optionalSignal(values.signal);
-    return reconcileAkumas(this.#world, selector, signal);
+    return reconcileAkumas(this.#world, selector, signal, this.#reportDiagnostic);
   }
 
   spawn(input: SpawnInput): Promise<SpawnResult> {
@@ -199,15 +199,21 @@ export async function reconcileAkumas(
   world: WorldRoot,
   selector: string | undefined,
   signal?: AbortSignal,
+  reportDiagnostic?: AkumaHostOptions["reportDiagnostic"],
 ): Promise<AkumaReconcileResult>;
 export async function reconcileAkumas(
   world: WorldRoot,
   selector: string | undefined,
   signal?: AbortSignal,
+  reportDiagnostic?: AkumaHostOptions["reportDiagnostic"],
 ): Promise<AkumaReconcileResult> {
   signal?.throwIfAborted();
   const path = await World.prove(world);
-  if (selector === undefined) return { kind: "world", ...(await reconcileAkumaHearts(path, signal)) };
+  if (selector === undefined) {
+    const hearts = await reconcileAkumaHearts(path, signal);
+    await sweepRetention(path, reportDiagnostic, { bypassMetadataBound: true });
+    return { kind: "world", ...hearts };
+  }
   const akumaId = selector.startsWith("@") ? await resolveAkumaAlias(path, selector) : parseAkumaId(selector).id;
   return { kind: "akuma", akumaId, upgraded: await reconcileAkumaHeart(path, akumaId, signal) };
 }
@@ -231,10 +237,14 @@ export async function listAkumas(
   );
 }
 
-/** One best-effort retention sweep; only a durable birth or fork may request it. */
-async function sweepRetention(world: WorldRoot, reportDiagnostic?: (message: string) => void): Promise<void> {
+/** Retention and its notifications do not change the triggering operation's result. */
+async function sweepRetention(
+  world: WorldRoot,
+  reportDiagnostic?: AkumaHostOptions["reportDiagnostic"],
+  options?: Parameters<typeof sweepInactiveAkumas>[1],
+): Promise<void> {
   try {
-    const retired = await sweepInactiveAkumas(world);
+    const retired = await sweepInactiveAkumas(world, options);
     const emission = { world, reportDiagnostic: reportDiagnostic ?? stderrPluginDiagnostic };
     await Promise.all(retired.map((akumaId) => emitPluginSignal(emission, { kind: "akuma.retired", akumaId })));
   } catch (error) {

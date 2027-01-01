@@ -85,8 +85,10 @@ confirm a physical update remains an operational problem. Each checkout that
 actually follows reports one physical movement. For a Contract destination,
 recovery proves the same appointed incarnation and exact already-published
 movement even if the destination has since become terminal; it never creates an
-appointment or adopts a replacement. Workspace replacement and terminal cleanup
-share the incoming destination fence with placement and follow.
+appointment or adopts a replacement. An already-terminal Contract destination
+with no remaining appointment needs no follow and reports no target-workspace
+lag. Workspace replacement and terminal cleanup share the incoming destination
+fence with placement and follow.
 Outgoing recovery finishes before incoming workspace repair begins. Git closes
 that custody before the Library gives Settlement its opportunity. Terminal
 cleanup reacquires custody and requires the same terminal authority that had

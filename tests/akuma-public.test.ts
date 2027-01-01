@@ -4,8 +4,9 @@ import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { observeAkumaBoard } from "../src/akuma/akuma.js";
 import type { AkumaCaller } from "../src/akuma/caller.js";
-import { HeldAkumaLeash, readSoul, readTell, recordTell } from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, HeldAkumaLeash, readSoul, readTell, recordTell } from "../src/akuma/heart/index.js";
 import { withHeartTransaction } from "../src/akuma/heart/storage.js";
 import { parseAkumaId, pathsForAkumaId } from "../src/akuma/identity.js";
 import { createProviderAttempt } from "../src/akuma/provider.js";
@@ -15,7 +16,7 @@ import { moveAlias } from "../src/alias/index.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { Akumas, Keiyaku, KeiyakuError, World, type TellImageInput, type TellImageMimeType, type WorldRoot } from "../src/index.js";
 import { akumasWithLauncher } from "../src/library/akumas.js";
-import { allocatedHeart, bornDirectAkuma, bornLineageAkuma, claudeBodyLaunch, driveWithTell, seedLegacySchema } from "./support/akuma-fixtures.js";
+import { allocatedHeart, bornBody, bornDirectAkuma, bornLineageAkuma, claudeBodyLaunch, driveWithTell, seedLegacySchema } from "./support/akuma-fixtures.js";
 import { answering, bornWorld, fixtureHost } from "./support/akuma-tell.js";
 import { cleanupSpawnCapableFixtureForTest, installAkumaBodyPidReceipt, temporaryDirectory } from "./support/process.js";
 import { isolateUserHome } from "./support/user-home.js";
@@ -154,6 +155,43 @@ test("the roster stays compact while status, wait and exact history agree on the
     leash.release();
   }
   assert.equal(await handle.kill(), "already-stopped");
+});
+
+test("the board reads current work only for its visible born rows", async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-akuma-board-"));
+  const settled = await bornLineageAkuma({
+    root: world, akumaName: "claude", draw: "b0a2d001", createdAt: "2026-08-08T00:00:03.000Z",
+  });
+  const hidden = await bornBody(world, "b0a2d002", AT);
+  t.after(() => hidden.holder.release());
+  const visible = await bornBody(world, "b0a2d003", "2026-08-08T00:00:01.000Z");
+  t.after(() => visible.holder.release());
+  const broken = await allocatedHeart(world, "claude", "b0a2d004");
+  rmSync(broken.paths.heart, { force: true });
+  seedLegacySchema(broken.paths.heart, "akuma_schema", 13);
+  const { paths } = visible.allocated;
+  const turn = await beginTurn(paths, { bodySequence: visible.body.sequence, startedAt: visible.body.leashTakenAt });
+  const at = "2026-08-08T00:00:02.000Z";
+  await appendActivity(paths, { turnSequence: turn.sequence, event: { type: "note", text: "working" }, at });
+
+  const workReads = new Set<string | null>();
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql === "SELECT sequence FROM turns ORDER BY sequence DESC LIMIT 1") workReads.add(this.location());
+    return prepare.call(this, sql);
+  });
+  const page = await observeAkumaBoard(world, 1);
+  assert.deepEqual([...workReads], [paths.heart]);
+  assert.deepEqual(page.rows?.map(({ id }) => id), [visible.allocated.id]);
+  const work = page.rows?.[0]?.work;
+  assert.ok(work?.kind === "open");
+  assert.deepEqual(work.turnTiming, { startedAt: visible.body.leashTakenAt, lastActivityAt: at });
+  assert.deepEqual({ total: page.total, skipped: page.skipped, more: page.more }, { total: 3, skipped: 1, more: true });
+  assert.deepEqual([...page.active], [
+    [visible.allocated.id, { life: "running", activityAt: at }],
+    [hidden.allocated.id, { life: "running", activityAt: AT }],
+  ]);
+  assert.ok(!page.active.has(settled.id));
 });
 
 function imageInput(mimeType: TellImageMimeType, bytes: Uint8Array): TellImageInput {

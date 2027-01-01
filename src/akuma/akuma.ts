@@ -196,11 +196,10 @@ export async function reconcileAkumaHearts(world: WorldRoot, signal?: AbortSigna
 async function observeRows(
   rows: readonly KnownAkuma[],
   selection: LifecycleSelection | undefined,
-  includeWork = false,
 ): Promise<Readonly<{ rows: readonly AkumaBoardRow[]; skipped: number }>> {
   const loaded = await boundedMap(rows, async ({ id, paths }) => {
     try {
-      return await rosterListRow(paths, id, includeWork);
+      return await rosterListRow(paths, id);
     } catch {
       return undefined;
     }
@@ -338,20 +337,30 @@ export async function observeAkumaRoster(
 export async function observeAkumaBoard(path: WorldRoot, limit: number): Promise<AkumaBoardPage> {
   const observedAt = new Date().toISOString();
   const known = await knownAkuma(path);
-  const observed = await observeRows(known.rows, "all", true);
+  const observed = await observeRows(known.rows, "all");
   const bounded = projectBoundedList(observed.rows, limit);
+  const visible = await boundedMap(bounded.rows, async (row): Promise<AkumaBoardRow> => {
+    if (row.kind !== "born") return row;
+    try {
+      const detailed = await rosterListRow(pathsForAkumaId(path, row.id), row.id, true);
+      return detailed.kind === "born" ? detailed : row;
+    } catch (cause) {
+      return { ...row, work: { kind: "unavailable", cause } };
+    }
+  });
   const active = new Map<AkumaId, AkumaBoardActivity>();
-  for (const [index, row] of observed.rows.entries()) {
+  for (const [index, thin] of observed.rows.entries()) {
+    const row = visible[index] ?? thin;
     if (akumaLifecycle(row.life) === "settled") continue;
     let at = activityAt(row) ?? undefined;
-    if (index < bounded.rows.length && row.life === "running" && row.work?.kind === "open") {
+    if (row.life === "running" && row.work?.kind === "open") {
       const current = row.work.turnTiming?.lastActivityAt;
       if (current && (at === undefined || Date.parse(current) > Date.parse(at))) at = current;
     }
     active.set(row.id, { life: row.life, ...(at === undefined ? {} : { activityAt: at }) });
   }
   return {
-    ...rosterResult(observedAt, bounded.rows, bounded.hasMore),
+    ...rosterResult(observedAt, visible, bounded.hasMore),
     ...(observed.rows.length === 0 ? {} : { total: observed.rows.length }),
     ...(observed.skipped === 0 ? {} : { skipped: observed.skipped }),
     active,

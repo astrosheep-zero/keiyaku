@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { lstat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { lstat, utimes } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
 import type { AkumaPaths } from "../identity.js";
@@ -441,8 +442,6 @@ export async function checkpointHeartBestEffort(paths: AkumaPaths): Promise<void
 
 async function upgradeHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
   signal?.throwIfAborted();
-  using seat = await tryLeash(paths);
-  if (seat === null) throw new Error(`Cannot upgrade Akuma Heart while execution custody is busy: ${paths.heart}`);
   using database = await openExistingDatabase(paths.heart);
   const upgraded = await transact(
     database,
@@ -465,14 +464,41 @@ async function upgradeHeart(paths: AkumaPaths, signal?: AbortSignal): Promise<bo
   return upgraded;
 }
 
+async function preserveHeartTimes<T>(path: string, beforeProbe: Stats | undefined, maintain: () => Promise<T>): Promise<T> {
+  const before = await lstat(path).catch(() => undefined);
+  try {
+    return await maintain();
+  } finally {
+    if (before !== undefined) {
+      // A schema read can update access time. Use the pre-read value only if
+      // the file and its write metadata stayed unchanged while taking custody.
+      const atime =
+        beforeProbe?.dev === before.dev &&
+        beforeProbe.ino === before.ino &&
+        beforeProbe.ctimeMs === before.ctimeMs &&
+        beforeProbe.mtimeMs === before.mtimeMs
+          ? beforeProbe.atimeMs
+          : before.atimeMs;
+      await utimes(path, atime / 1000, before.mtimeMs / 1000).catch(() => undefined);
+    }
+  }
+}
+
 export async function reconcileHeartStorage(paths: AkumaPaths, signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted();
+  const beforeProbe = await lstat(paths.heart).catch(() => undefined);
   const version = await observeHeartSchemaVersion(paths, signal);
-  if (version === UPGRADABLE_HEART_SCHEMA_VERSION) return await upgradeHeart(paths, signal);
+  if (version === UPGRADABLE_HEART_SCHEMA_VERSION) {
+    signal?.throwIfAborted();
+    using seat = await tryLeash(paths);
+    if (seat === null) throw new Error(`Cannot upgrade Akuma Heart while execution custody is busy: ${paths.heart}`);
+    return await preserveHeartTimes(paths.heart, beforeProbe, () => upgradeHeart(paths, signal));
+  }
   checkHeartSchemaVersion(version, paths.heart);
   if (await hasHeartWal(paths)) {
     signal?.throwIfAborted();
     using seat = await tryLeash(paths, "observe");
-    if (seat !== null) await checkpoint(paths);
+    if (seat !== null) await preserveHeartTimes(paths.heart, beforeProbe, () => checkpoint(paths));
   }
   return false;
 }

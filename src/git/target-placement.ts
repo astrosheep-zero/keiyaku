@@ -12,6 +12,8 @@ import {
   type SnapshotId,
 } from "../core/facts/types.js";
 import { gitObjectId, gitRefLocator, mintSnapshotId } from "./identity.js";
+import { observeContractAt } from "./observe.js";
+import { withGitDecodeChannel } from "./read-observation.js";
 import { executeGit, GitPlumbingError, type GitRepository } from "./process.js";
 import { commonGitDirectory, decodeGitNameOnly, readRef, registeredWorktrees } from "./repository.js";
 import { resolveContractTarget, targetRef, targetRepository, type TargetWorkspaceRefusal } from "./target.js";
@@ -402,6 +404,15 @@ async function followCheckout(
   });
 }
 
+async function isTerminalDestination(repository: GitRepository, id: ContractId): Promise<boolean> {
+  try {
+    const observed = await withGitDecodeChannel(repository, (channel) => observeContractAt(repository, channel, id));
+    return observed.state?.terminal != null;
+  } catch {
+    return false;
+  }
+}
+
 /** Follow only the exact durable movement, under the caller's target fence. */
 export async function recoverTargetPlacement(
   repository: GitRepository,
@@ -422,11 +433,9 @@ export async function recoverTargetPlacement(
   if (typeof target === "string" && current !== candidate) return { effects, lag };
   const resolved = await observeCheckoutMovement(repository, { target, predecessor, candidate });
   if (resolved.kind === "refused") {
-    const issue = {
-      kind: "target-workspace-retained" as const,
-      targetContractId: resolved.refusal.contractId,
-      reason: resolved.refusal.reason,
-    };
+    const { contractId, reason } = resolved.refusal;
+    if (reason === "unappointed" && (await isTerminalDestination(repository, contractId))) return { effects, lag };
+    const issue = { kind: "target-workspace-retained" as const, targetContractId: contractId, reason };
     onPhysical?.({ effects: [], lag: [issue] });
     return { effects, lag: [issue] };
   }

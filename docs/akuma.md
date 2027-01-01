@@ -99,16 +99,18 @@ rather than an atomic guarantee. A busy authority also
 retains the candidate. Dispatch and Contract observation uses the World's Git
 repository; a World without one has no Dispatch authority.
 
-Retention is a best-effort maintenance pass triggered only after a successful
-spawn or fork has made its new Akuma durable. It runs outside the birth
-transaction and never changes, rolls back, or replaces that birth result. List,
-status, history, wait, tell, and every other observation path never retire
-bytes. One sweep removes only recognized per-entry custody, never signals or
-kills an execution process, and a candidate failure never affects another
-candidate or the operation that triggered the pass. Without a later successful
-spawn or fork, eligible entries simply remain. Only positively confirmed inactive
-retirement supplies an optional retirement observation. It is not inferred from
-Body settlement, kill, a missing World, or failed input, and failure to notify
+Retention is best-effort maintenance after a successful spawn or fork has made
+its new Akuma durable, or after explicit World Heart reconciliation. A birth
+sweep may skip recently written Hearts using filesystem metadata; World
+reconciliation judges durable Heart age without that shortcut. Reconciliation
+preserves Heart access and modification times on a best-effort basis when
+upgrading or checkpointing an idle Heart. List, status, history, wait, tell,
+and every other observation path never retire bytes. One sweep removes only
+recognized per-entry custody, never signals or kills an execution process, and
+a candidate failure never affects another candidate or changes the result of
+the triggering operation. Only positively confirmed inactive retirement
+supplies an optional retirement observation. It is not inferred from Body
+settlement, kill, a missing World, or failed input, and failure to notify
 neither restores nor changes Akuma custody.
 
 ## akumaName And Placement
