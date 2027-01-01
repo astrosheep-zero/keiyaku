@@ -118,7 +118,10 @@ launch evidence can authorize exact undelivered settlement. The existing leash
 must exclude a consuming Body, and Heart must still find no delivery proof for
 that input. An inconclusive settlement retains uncertainty, the launch
 diagnosis, and any separate settlement failure. Generic launch failure and
-ordinary confirmation deadlines do not terminalize pending input.
+ordinary confirmation deadlines do not terminalize pending input. A Body exiting
+before admission reports a bounded, sanitized run-log tail within its launch
+window; concurrent launches of the same Akuma may interleave. This is for diagnosis
+only, not delivery, settlement, or custody evidence.
 
 Ordinary pending input never retires an active provider attempt. After a
 successful Turn and proof of provider closure, the same Body takes the next

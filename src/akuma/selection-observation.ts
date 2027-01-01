@@ -111,10 +111,11 @@ export type AkumaWaitItem =
 
 function tellCaveats(receipt: TellReceipt) {
   const { wake, interruption } = receipt;
+  const newline = wake.kind === "failed" ? wake.diagnostic.indexOf("\n") : -1;
   const errors =
     wake.kind === "failed"
       ? [
-          `wake failed${wake.reason === undefined ? "" : ` (${wake.reason})`}: ${wake.diagnostic}${wake.logPath === undefined ? "" : `; log ${wake.logPath}`}`,
+          `wake failed${wake.reason === undefined ? "" : ` (${wake.reason})`}: ${newline < 0 ? wake.diagnostic : wake.diagnostic.slice(0, newline)}${wake.logPath === undefined ? "" : `; log ${wake.logPath}`}${newline < 0 ? "" : wake.diagnostic.slice(newline)}`,
         ]
       : wake.kind === "confirmation-stopped"
         ? [`confirmation stopped (${wake.reason}): ${wake.diagnostic}`]

@@ -252,7 +252,7 @@ test("detached exit publishes its log marker and ends termination custody", asyn
   const exit = await owned.exited;
   const content = readFileSync(log, "utf8");
   assert.match(content, /\[child exit 0\]\n$/u);
-  assert.equal(exit.log.to, content.length);
+  assert.equal(exit.log.to, Buffer.byteLength(content) - Buffer.byteLength("[child exit 0]\n"));
   const kill = process.kill;
   t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
     assert.ok(pid !== owned.pid && pid !== -owned.pid, "retired process identity must not be signaled");

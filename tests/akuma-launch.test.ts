@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,7 @@ import { akumaExecutionEnvironment } from "../src/akuma/providers/execution-envi
 import { readHeart, readTell, readTurn } from "../src/akuma/heart/index.js";
 import { Akumas } from "../src/index.js";
 import { runProcess } from "../src/runtime/proc/run.js";
+import { detachedExitEvidence, readRunLogTail } from "../src/runtime/proc/process-exit.js";
 import { allocatedHeart, claudeBodyLaunch, noBodyLaunch, recordTell } from "./support/akuma-fixtures.js";
 import { agentEvents, bornWorld, controlledAttempt } from "./support/akuma-tell.js";
 import { appendNodeOptionsImport, deferred, settlementProbe, temporaryDirectory, waitForCondition } from "./support/process.js";
@@ -194,6 +196,64 @@ test("detached wake retains native exit and signal diagnostics without inventing
       assert.equal(readFileSync(paths.log, "utf8"), `prior log\n[child ${status}]\n`);
     });
   }
+});
+
+test("failed detached wake includes a bounded, sanitized launch-window tail", async (t) => {
+  for (const prior of ["earlier launch secret\n", "earlier launch secret\n" + "x".repeat(5000) + "\n"]) {
+    await t.test(`prior bytes ${prior.length}`, async (t) => {
+      const { root, world, id, paths } = await wakeFixture(t);
+      writeFileSync(paths.log, prior);
+      const output = (prior.length > 4096 ? "discarded partial ".repeat(300) + "\n" : "")
+        + Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n")
+        + "\n[child exit 2]\n\u001b7\u001b8\u001bc\u001b(B\u001b[31mcause\u001b[0m\r!\n";
+      interceptBody(t, root, `
+        process.stderr.write(${JSON.stringify(output)});
+        process.exit(1);
+      `);
+      const result = await Akumas.of(world).akuma(id).tell("stay pending");
+      assert.equal(result.kind, "failed");
+      if (result.kind !== "failed") return;
+      const diagnostic = result.errors.join("\n");
+      assert.ok(diagnostic.includes(`pre-admission exit 1; log ${paths.log}\n`));
+      assert.match(diagnostic, /  line 4\n/u);
+      assert.match(diagnostic, /  \[child exit 2\]\n/u);
+      assert.match(diagnostic, /  cause!/u);
+      assert.ok(!diagnostic.includes("line 3\n"));
+      assert.ok(!diagnostic.includes("earlier launch secret"));
+      assert.ok(!diagnostic.includes("discarded partial"));
+      assert.ok(!diagnostic.includes("[child exit 1]"));
+      assert.ok(!diagnostic.includes("\u001b"));
+      assert.match(diagnostic, /  cause!$/u);
+    });
+  }
+});
+
+test("exit evidence preserves output appended after its window snapshot", async (t) => {
+  const log = join(temporaryDirectory(t, "keiyaku-log-window-"), "stdio.log");
+  writeFileSync(log, "prior\nlaunch output\n");
+  const probe = await open(log, "r");
+  const prototype = Object.getPrototypeOf(probe) as FileHandle;
+  await probe.close();
+  const stat = prototype.stat;
+  let injected = false;
+  const interception = t.mock.method(prototype, "stat", async function (this: FileHandle) {
+    const snapshot = await stat.call(this);
+    if (!injected) {
+      injected = true;
+      appendFileSync(log, "later launch output\n[child exit 2]\n");
+    }
+    return snapshot;
+  });
+  let exit;
+  try {
+    exit = await detachedExitEvidence(log, Buffer.byteLength("prior\n"), 1, null);
+  } finally {
+    interception.mock.restore();
+  }
+  assert.ok(injected);
+  assert.equal(exit.log.to, Buffer.byteLength("prior\nlaunch output\n"));
+  assert.equal(readFileSync(log, "utf8"), "prior\nlaunch output\nlater launch output\n[child exit 2]\n[child exit 1]\n");
+  assert.equal(await readRunLogTail(exit.log), "launch output");
 });
 
 test("released detached birth still exposes a failed exit-evidence read without an unhandled rejection", {

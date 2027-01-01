@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { spawnDetachedProcess } from "../runtime/proc/run.js";
+import { readRunLogTail } from "../runtime/proc/process-exit.js";
 import {
   BODY_LAUNCH_PROTOCOL_VERSION,
   diagnoseLaunchFailure,
@@ -39,13 +40,17 @@ export async function spawnAkumaBody(launch: BodyLaunch): Promise<LiveBodyLaunch
   const input = await bodyProcessInput(launch);
   try {
     const owned = await spawnDetachedProcess(input);
-    const completed = owned.exited.then((exit) => ({
-      diagnostic:
-        exit.code === null ? `pre-admission signal ${exit.signal ?? "unknown"}` : `pre-admission exit ${exit.code}`,
-      failed: exit.code !== 0 && exit.code !== LEASH_HELD_EXIT,
-      held: exit.code === LEASH_HELD_EXIT,
-      child: { log: { path: exit.log.path } },
-    }));
+    const completed = owned.exited.then(async (exit) => {
+      const failed = exit.code !== 0 && exit.code !== LEASH_HELD_EXIT;
+      const tail = failed ? await readRunLogTail(exit.log) : undefined;
+      const status = exit.code === null ? `signal ${exit.signal ?? "unknown"}` : `exit ${exit.code}`;
+      return {
+        diagnostic: `pre-admission ${status}${tail ? `\n${tail.split("\n").map((line) => `  ${line}`).join("\n")}` : ""}`,
+        failed,
+        held: exit.code === LEASH_HELD_EXIT,
+        child: { log: { path: exit.log.path } },
+      };
+    });
     void completed.catch(() => undefined);
     return {
       completed,
