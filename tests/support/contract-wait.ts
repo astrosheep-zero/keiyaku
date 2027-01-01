@@ -3,9 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter, once } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import type { TestContext } from "node:test";
-import timers from "node:timers/promises";
-
-const WAIT_POLL_MS = 100;
+import timers from "node:timers";
+import promiseTimers from "node:timers/promises";
 
 /** A test-owned wait clock and a barrier at the end of each JS observation round. */
 export async function withWaitDriver<T>(
@@ -24,7 +23,8 @@ export async function withWaitDriver<T>(
   let now = Math.floor(realNow());
   const deadline = now + timeoutMs;
   const realTimeout = setTimeout;
-  const realDelay = timers.setTimeout;
+  const realDelay = promiseTimers.setTimeout;
+  const realFallback = timers.setTimeout;
   let alarm: (() => void) | undefined;
   const clock = t.mock.method(performance, "now", () => (wait.getStore() ? now : realNow()));
   const timer = t.mock.method(globalThis, "setTimeout", (
@@ -35,13 +35,20 @@ export async function withWaitDriver<T>(
     if (wait.getStore() && ms === timeoutMs) alarm = () => callback(...args);
     return realTimeout(callback, ms, ...args);
   });
-  const delay = t.mock.method(timers, "setTimeout", (...args: Parameters<typeof realDelay>) => {
+  const sawRound = () => {
+    if (!wait.getStore()) return;
+    rounds++;
+    completed.emit("round");
+  };
+  // Observe each owner's real retry scheduling, after it has committed the round.
+  const delay = t.mock.method(promiseTimers, "setTimeout", (...args: Parameters<typeof realDelay>) => {
     const sleeping = realDelay(...args);
-    // Both native and mixed waits sleep only after committing this round's observations.
-    if (wait.getStore() && args[0] === WAIT_POLL_MS && args[2]?.signal) {
-      rounds++;
-      completed.emit("round");
-    }
+    if (args[2]?.signal) sawRound();
+    return sleeping;
+  });
+  const fallback = t.mock.method(timers, "setTimeout", (...args: Parameters<typeof realFallback>) => {
+    const sleeping = realFallback(...args);
+    sawRound();
     return sleeping;
   });
   syncBuiltinESMExports();
@@ -60,6 +67,7 @@ export async function withWaitDriver<T>(
       }),
     });
   } finally {
+    fallback.mock.restore();
     delay.mock.restore();
     syncBuiltinESMExports();
     timer.mock.restore();

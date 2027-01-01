@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { syncBuiltinESMExports } from "node:module";
 import test, { type TestContext } from "node:test";
+import timers from "node:timers";
 import type { BodyLaunchEnd, LiveBodyLaunch } from "../src/akuma/body-launch.js";
 import { driveAkumaBody } from "../src/akuma/body.js";
 import { HeldAkumaLeash, readSeal, readSoul, type Soul } from "../src/akuma/heart/index.js";
@@ -43,7 +45,7 @@ async function bornPublication(t: TestContext, name: string, launch: (
   t.after(() => completion.resolve({ diagnostic: "fixture Body retired" }));
   let canceled = 0, released = 0;
   const { child, failureStage } = await publishAkuma({
-    worldPath, akumaName: "worker", signal: controller.signal,
+    worldPath, akumaName: "worker", signal: AbortSignal.any([controller.signal, t.signal]),
     launch: async allocated => {
       const owned = await launch(allocated, controller, completion, worldPath);
       return { ...owned, cancel: async () => { canceled += 1; await owned.cancel(); }, release: () => { released += 1; owned.release(); } };
@@ -67,6 +69,35 @@ async function rejectedUnborn(t: TestContext, name: string, launch: (
   assert.ok(error instanceof Error, "publication should reject");
   return { error, child, worldPath };
 }
+
+test("publication observes a delayed Soul without a timer tick or launch exit", { timeout: 5_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fallback = deferred<void>();
+  const setTimeout = timers.setTimeout;
+  const probe = t.mock.method(timers, "setTimeout", (...args: Parameters<typeof setTimeout>) => {
+    const timer = setTimeout(...args);
+    fallback.resolve();
+    return timer;
+  });
+  syncBuiltinESMExports();
+  try {
+    const born = await bornPublication(t, "watch-soul", async (child, _controller, completion, worldPath) => {
+      const leash = await HeldAkumaLeash.try(child.paths);
+      assert.ok(leash);
+      t.after(() => leash.release());
+      void fallback.promise.then(async () => {
+        assert.equal(await leash.birth(child.paths, soul(child, worldPath)), "born");
+      }).catch(completion.reject);
+      return live(completion.promise);
+    });
+    assert.equal(born.canceled, 0);
+    assert.equal(born.released, 1);
+  } finally {
+    probe.mock.restore();
+    t.mock.timers.reset();
+    syncBuiltinESMExports();
+  }
+});
 
 test("observation cancellation releases a born launch and confirms a Soul committed during cancellation", { timeout: 5_000 }, async (t) => {
   const immediate = await bornPublication(t, "born", async (allocated, controller, completion, worldPath) => {

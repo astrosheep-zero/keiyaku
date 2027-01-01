@@ -31,6 +31,10 @@ history. Explicit reconciliation may checkpoint a non-empty transaction log
 while execution custody is free, leaving logical facts unchanged. Settling a
 Body may also checkpoint before releasing execution custody.
 
+Filesystem change notifications only prompt fresh observations; they establish
+no facts. A bounded fallback observes custody changes that leave no file write.
+Ending observation releases its watch resources and timers.
+
 Contended mutation admission waits without blocking unrelated observations or
 control handling, within a bounded acquisition interval. Cancellation may stop
 that wait before admission; it never replays or retracts an entered transaction.

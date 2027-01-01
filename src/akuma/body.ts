@@ -556,7 +556,7 @@ async function launchForTell(
           return { wake: { kind: "pending" } } as const;
         return evidencedTellWake(current);
       },
-      runtime.schedule ?? abortableDelay,
+      paths,
       signal,
       (end) => runtime.witness(failedLaunch(end)),
     );

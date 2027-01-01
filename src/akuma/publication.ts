@@ -23,6 +23,7 @@ import {
   type AkumaPaths,
 } from "./identity.js";
 import { abortableDelay } from "./abort.js";
+import { createDirectoryWake, heartWatchFiles } from "./watch-poll.js";
 import { AkumaOwner, pendingTellReceipt, type TellReceipt } from "./akuma-owner.js";
 import { CONTROL_RESPONSE_MS, tellWakeRuntime } from "./body.js";
 import type { BodyLauncher, ChildBodyLaunch, LiveBodyLaunch } from "./body-launch.js";
@@ -33,7 +34,6 @@ import { Settings } from "../settings.js";
 import type { WorldRoot } from "../world.js";
 
 const BIRTH_TIMEOUT_MS = 30_000;
-const POLL_MS = 100;
 const CUSTODY_HANDOFF_MS = 1_000;
 
 function diagnostic(error: unknown): string {
@@ -108,22 +108,34 @@ async function publishAllocated(
       throw new KeiyakuError("authority-corruption", `Akuma birth found a different Soul: ${soul.id}`);
     return (confirmed = soul !== null);
   };
-  const watchBirth = async () => {
+  const watchBirth = async (launch: LiveBodyLaunch) => {
     const deadline = performance.now() + BIRTH_TIMEOUT_MS;
-    for (;;) {
-      signal?.throwIfAborted();
-      if (await observeSoul()) return;
-      const leash = await HeldAkumaLeash.try(paths);
-      try {
-        const seal = leash?.readSeal();
-        if (seal != null) throw new Error(seal.evidence);
-      } finally {
-        leash?.release();
+    const wake = createDirectoryWake([...heartWatchFiles(paths.heart), paths.leash], signal);
+    const noteExit = (cause: unknown) => {
+      completion.exit = { cause };
+      wake.close();
+    };
+    void launch.completed.then((end) => noteExit(new Error(end.diagnostic)), noteExit);
+    try {
+      for (;;) {
+        signal?.throwIfAborted();
+        const exited = completion.exit;
+        if (await observeSoul()) return;
+        const leash = await HeldAkumaLeash.try(paths);
+        try {
+          const seal = leash?.readSeal();
+          if (seal != null) throw new Error(seal.evidence);
+        } finally {
+          leash?.release();
+        }
+        if (exited !== undefined) throw exited.cause;
+        if (completion.exit !== undefined) continue;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw new Error("Akuma birth timed out before Soul admission");
+        await wake.wait(500, remaining);
       }
-      if (completion.exit !== undefined) throw completion.exit.cause;
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) throw new Error("Akuma birth timed out before Soul admission");
-      await abortableDelay(Math.min(POLL_MS, remaining), signal);
+    } finally {
+      wake.close();
     }
   };
   const settleUnborn = async (cause: unknown) => {
@@ -145,11 +157,7 @@ async function publishAllocated(
     await initializeHeart(paths);
     signal?.throwIfAborted();
     owned = await launch(child);
-    const noteExit = (cause: unknown) => {
-      completion.exit = { cause };
-    };
-    void owned.completed.then((end) => noteExit(new Error(end.diagnostic)), noteExit);
-    await watchBirth();
+    await watchBirth(owned);
     if (awaitAsleep) await awaitAsleepBirth(paths, signal);
   } catch (error) {
     const cause = signal?.aborted === true ? signal.reason : error;

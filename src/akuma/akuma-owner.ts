@@ -9,11 +9,9 @@ import {
   observeOutcomeRows,
   observeStatusOutcome,
   type OutcomeObserver,
-  OBSERVATION_POLL_MS,
   type LiveStatusObservation,
   type WaitReason,
 } from "./akuma-observe.js";
-import { abortableDelay } from "./abort.js";
 import { executeWaitAkuma, isWaitAbort, startWaitClock } from "./akuma-wait.js";
 import { createAkumaStream, type AkumaStreamSnapshot } from "./akuma-stream.js";
 import { observeLaunchPath } from "./body-launch.js";
@@ -46,6 +44,7 @@ import type { ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "./p
 import { projectFact, projectSettledTurn, selectHistory } from "./projection.js";
 import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
+import { createDirectoryWake, heartWatchFiles } from "./watch-poll.js";
 import { z } from "zod";
 
 import { historyPageSchemas } from "../history.js";
@@ -120,21 +119,6 @@ async function awaitInterruptCompletion(
     return { kind: "unavailable", evidence: "untidy" };
   } finally {
     leash.release();
-  }
-}
-
-async function pollTell(
-  settled: () => Promise<boolean>,
-  remaining: () => number,
-  signal?: AbortSignal,
-): Promise<WaitReason> {
-  for (;;) {
-    signal?.throwIfAborted();
-    const confirmed = await settled();
-    signal?.throwIfAborted();
-    if (confirmed) return "completed";
-    if (remaining() <= 0) return "deadline";
-    await abortableDelay(Math.min(OBSERVATION_POLL_MS, Math.max(0, remaining())), signal);
   }
 }
 
@@ -384,6 +368,7 @@ export class AkumaOwner {
     const clock =
       boundStartedAt === undefined ? undefined : startWaitClock(options.timeoutMs, options.signal, boundStartedAt);
     const signal = clock?.signal ?? options.signal;
+    const wake = createDirectoryWake(options.timeoutMs === 0 ? [] : heartWatchFiles(this.paths.heart), signal);
     let witnessed: TurnEndFact | undefined;
     let announced = false;
     const witness = (end: TurnEndFact) => {
@@ -398,30 +383,36 @@ export class AkumaOwner {
     };
     const deadline = options.timeoutMs === undefined ? Infinity : performance.now() + options.timeoutMs;
     const remaining = clock?.remaining ?? (() => deadline - performance.now());
-    const observeStep = async () => {
-      const { tell, life, live } = await reader.tellOutcome(
-        tellId,
-        observe !== undefined,
-        signal,
-        clock?.beforeRead,
-        witness,
-      );
-      if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
-      const delivery = tell.deliveries[0];
-      if (delivery !== undefined) options.witnessTurn?.(`turn/${delivery.turnSequence}`);
-      const progress = executionProgress(life, true, options.wake?.());
-      await announce();
-      if (live !== undefined) await observe?.(await live());
-      return witnessed !== undefined || (tell.state === "told" && tell.binding === undefined) || progress === "stopped";
-    };
     try {
-      return { reason: await pollTell(observeStep, remaining, signal), end: witnessed };
+      for (;;) {
+        signal?.throwIfAborted();
+        const { tell, life, live } = await reader.tellOutcome(
+          tellId,
+          observe !== undefined,
+          signal,
+          clock?.beforeRead,
+          witness,
+        );
+        if (tell === null) throw akumaProviderError(`recorded Tell ${tellId} is missing from Heart`);
+        const delivery = tell.deliveries[0];
+        if (delivery !== undefined) options.witnessTurn?.(`turn/${delivery.turnSequence}`);
+        const progress = executionProgress(life, true, options.wake?.());
+        await announce();
+        if (live !== undefined) await observe?.(await live());
+        signal?.throwIfAborted();
+        if (witnessed !== undefined || (tell.state === "told" && tell.binding === undefined) || progress === "stopped")
+          return { reason: "completed", end: witnessed };
+        const left = remaining();
+        if (left <= 0) return { reason: "deadline", end: witnessed };
+        await wake.wait(500, left);
+      }
     } catch (error) {
       if (options.signal !== undefined && isWaitAbort(error, options.signal)) options.signal.throwIfAborted();
       if (clock?.expired() !== true || !isWaitAbort(error, clock.stop.signal)) throw error;
       await announce();
       return { reason: witnessed === undefined ? "deadline" : "completed", end: witnessed };
     } finally {
+      wake.close();
       clock?.close();
       reader.clear();
     }

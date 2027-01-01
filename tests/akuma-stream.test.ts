@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, renameSync, unlinkSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import fs, { existsSync, renameSync, unlinkSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
+import timers from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import {
@@ -14,7 +17,7 @@ import { compactTimelineItem } from "../src/akuma/timeline-text.js";
 import { Akumas, type AkumaStreamSnapshot } from "../src/index.js";
 import { runProcess } from "../src/runtime/proc/run.js";
 import { World } from "../src/world.js";
-import { bornBody, recordTell } from "./support/akuma-fixtures.js";
+import { bornBody, bornLineageAkuma, recordTell } from "./support/akuma-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
 
 const AT = "2026-10-15T00:00:00.000Z";
@@ -190,6 +193,51 @@ test("stream reads only on pull, follows commits and lost custody, and keeps exa
   });
 });
 
+test("a settled stream backs off but observes a Heart write without advancing the fallback clock", BOUNDED, async (t) => {
+  const world = await World.at(temporaryDirectory(t, "keiyaku-akuma-stream-idle-"));
+  const { paths, id } = await bornLineageAkuma({ root: world, akumaName: "claude", draw: "c0000012", createdAt: AT });
+  const handle = Akumas.of(world).akuma(id);
+  assert.equal((await handle.status()).life, "asleep");
+  const stream = handle.stream({ signal: t.signal })[Symbol.asyncIterator]();
+  try {
+    await pull(stream, "the initial settled window");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const scheduled = new EventEmitter();
+    const setTimeout = timers.setTimeout;
+    const probe = t.mock.method(timers, "setTimeout", (...args: Parameters<typeof setTimeout>) => {
+      const timer = setTimeout(...args);
+      scheduled.emit("fallback", args[1]);
+      return timer;
+    });
+    syncBuiltinESMExports();
+    try {
+      const fallback = () => once(scheduled, "fallback", { signal: t.signal });
+      let next = fallback();
+      const following = pull(stream, "the first Tell while asleep");
+      void following.catch(() => undefined);
+      let [milliseconds] = await next;
+      for (let tick = 0; milliseconds <= 500 && tick < 8; tick++) {
+        next = fallback();
+        t.mock.timers.tick(milliseconds);
+        [milliseconds] = await next;
+      }
+      assert.ok(milliseconds > 500, "an unchanged settled stream should reach an idle fallback");
+
+      // A real WAL write must wake the pull with no time elapsed on its fallback clock.
+      await recordTell(paths, { id: "idle-write", body: "wake the observer", recordedAt: AT });
+      const latest = (await following).rows.at(-1);
+      assert.ok(latest?.kind === "tell");
+      assert.equal(latest.tellId, "idle-write");
+    } finally {
+      probe.mock.restore();
+      t.mock.timers.reset();
+      syncBuiltinESMExports();
+    }
+  } finally {
+    await stream.return?.();
+  }
+});
+
 test("retained readers fence commits inside snapshots and replaced Hearts", async (t) => {
   const { paths, holder } = await streamFixture(t);
   t.after(() => holder.release());
@@ -225,29 +273,45 @@ test("retained readers fence commits inside snapshots and replaced Hearts", asyn
   }
 });
 
-test("abort and return finish an idle pull and release its Heart reader once", BOUNDED, async (t) => {
+test("abort and return synchronously close the watcher and release the Heart reader", BOUNDED, async (t) => {
   for (const stop of ["abort", "return"] as const) {
     await t.test(stop, async (t) => {
-      await follow(t, async (_fixture, stream, abort) => {
-        await pull(stream, "the initial window");
-        const close = DatabaseSync.prototype.close;
-        let closes = 0;
-        t.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
-          if (this.location()?.endsWith("heart.db")) closes++;
-          close.call(this);
+      const watch = t.mock.method(fs, "watch");
+      syncBuiltinESMExports();
+      try {
+        await follow(t, async (_fixture, stream, abort) => {
+          await pull(stream, "the initial window");
+          assert.equal(watch.mock.callCount(), 1);
+          const watched = watch.mock.calls[0]!;
+          assert.deepEqual(watched.arguments[1], { persistent: false });
+          assert.ok(watched.result);
+          const closeWatch = t.mock.method(watched.result, "close");
+          const close = DatabaseSync.prototype.close;
+          let closes = 0;
+          t.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
+            if (this.location()?.endsWith("heart.db")) closes++;
+            close.call(this);
+          });
+          const pending = stream.next();
+          const reason = new Error("caller stopped waiting");
+          const interrupted = stop === "abort" ? assert.rejects(pending, (error) => error === reason) : undefined;
+          await delay(30);
+          if (stop === "abort") {
+            abort(reason);
+            assert.equal(closeWatch.mock.callCount(), 1);
+          }
+          const returning = stream.return?.();
+          assert.equal(closeWatch.mock.callCount(), 1);
+          assert.equal((await returning)?.done, true);
+          if (interrupted !== undefined) await interrupted;
+          else assert.equal((await pending).done, true);
+          assert.equal((await stream.next()).done, true);
+          assert.equal(closes, 1);
         });
-        const pending = stream.next();
-        const reason = new Error("caller stopped waiting");
-        const interrupted = stop === "abort" ? assert.rejects(pending, (error) => error === reason) : undefined;
-        await delay(30);
-        if (stop === "abort") abort(reason);
-        const returned = await stream.return?.();
-        assert.equal(returned?.done, true);
-        if (interrupted !== undefined) await interrupted;
-        else assert.equal((await pending).done, true);
-        assert.equal((await stream.next()).done, true);
-        assert.equal(closes, 1);
-      });
+      } finally {
+        watch.mock.restore();
+        syncBuiltinESMExports();
+      }
     });
   }
 });

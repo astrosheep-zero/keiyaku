@@ -1,10 +1,10 @@
 import { stat } from "node:fs/promises";
 import { z } from "zod";
 import { akumaCallerSchema, type AkumaCaller } from "./caller.js";
-import { abortableDelay } from "./abort.js";
 import { akumaWorkdirMissingError } from "./akuma-errors.js";
 import { decodeSoulSeed, sessionAdmissionSchema, type Soul } from "./heart/facts.js";
 import { akumaPathsSchema, type AkumaId, type AkumaPaths } from "./identity.js";
+import { createDirectoryWake, heartWatchFiles } from "./watch-poll.js";
 
 export const BODY_LAUNCH_PROTOCOL_VERSION = 2;
 const LAUNCH_SEED_KEYS = new Set(["id", "akumaName", "description", "provider", "options", "cwd", "origin", "bare"]);
@@ -112,15 +112,15 @@ export async function diagnoseLaunchFailure(
 export async function observeBodyLaunch<T>(
   child: LiveBodyLaunch,
   observe: () => Promise<T | null>,
-  schedule: (milliseconds: number, signal: AbortSignal) => Promise<void> = abortableDelay,
+  paths: AkumaPaths,
   signal?: AbortSignal,
   witnessFailure?: (end: BodyLaunchEnd) => void,
 ): Promise<Readonly<{ value: T; end?: BodyLaunchEnd }> | Readonly<{ value: null; end: BodyLaunchEnd }>> {
   let end: BodyLaunchEnd | undefined;
-  let polling: AbortController | undefined;
+  const wake = createDirectoryWake(heartWatchFiles(paths.heart), signal);
   const complete = (value: BodyLaunchEnd): void => {
     end = value;
-    polling?.abort();
+    wake.close();
   };
   void child.completed.then(complete, (error: unknown) => {
     complete({ failed: true, diagnostic: error instanceof Error ? error.message : String(error) });
@@ -133,17 +133,12 @@ export async function observeBodyLaunch<T>(
       if (value !== null) return { value, ...(end === undefined ? {} : { end }) };
       if (completed !== undefined) return { value: null, end: completed };
       if (end !== undefined) continue;
-      const poll = (polling = new AbortController());
-      try {
-        await schedule(100, signal === undefined ? poll.signal : AbortSignal.any([poll.signal, signal]));
-      } catch (error) {
-        if (!poll.signal.aborted || error !== poll.signal.reason) throw error;
-      } finally {
-        polling = undefined;
-      }
+      await wake.wait();
     }
   } catch (error) {
     if (end?.failed) witnessFailure?.(end);
     throw error;
+  } finally {
+    wake.close();
   }
 }

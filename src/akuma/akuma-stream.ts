@@ -1,10 +1,11 @@
 import { akumaNotBornError } from "./akuma-errors.js";
 import { isDeepStrictEqual } from "node:util";
-import { abortableDelay } from "./abort.js";
-import { OBSERVATION_POLL_MS, type OutcomeObserver } from "./akuma-observe.js";
+import { abortable } from "./abort.js";
+import type { OutcomeObserver } from "./akuma-observe.js";
 import { createTimelineReader, STREAM_WINDOW } from "./heart/index.js";
 import type { AkumaId, AkumaPaths } from "./identity.js";
 import { projectFact, selectHistory, type ActivityStreamSnapshot, type ActivityRow } from "./projection.js";
+import { createDirectoryWake, heartWatchFiles } from "./watch-poll.js";
 
 /** The complete bounded latest timeline window one stream emission carries; never a delta. */
 export type AkumaStreamSnapshot = ActivityStreamSnapshot;
@@ -47,10 +48,13 @@ async function* observeTimeline(
   observe?: OutcomeObserver,
 ): AsyncGenerator<AkumaStreamSnapshot> {
   const reader = createTimelineReader(paths);
+  const wake = createDirectoryWake(heartWatchFiles(paths.heart), signal);
+  let watching = false;
   let released = false;
   const release = (): void => {
     if (released) return;
     released = true;
+    wake.close();
     reader.clear();
   };
   let observedOutcomes: ReadonlySet<string> = new Set();
@@ -63,18 +67,21 @@ async function* observeTimeline(
       signal.throwIfAborted();
       if (read.changed) {
         if (!read.born) throw akumaNotBornError(id);
+        watching = read.watching;
+        wake.reset();
         const { rows, lowestRetained, highest } = read.slice;
         const snapshot = {
           ...selectHistory({ rows: rows.map(projectFact), lowestRetained, highest }, { limit: STREAM_WINDOW }),
           ...(read.lostTurns.length === 0 ? {} : { lostTurns: read.lostTurns }),
         };
         if (previous === undefined || !isDeepStrictEqual(snapshot, previous)) {
-          observedOutcomes = await announceOutcomes(id, snapshot.rows, observedOutcomes, observe);
+          observedOutcomes = await abortable(announceOutcomes(id, snapshot.rows, observedOutcomes, observe), signal);
+          signal.throwIfAborted();
           previous = snapshot;
           yield snapshot;
         }
       }
-      await abortableDelay(OBSERVATION_POLL_MS, signal);
+      await wake.wait(watching ? 500 : 30_000);
     }
   } finally {
     signal.removeEventListener("abort", release);

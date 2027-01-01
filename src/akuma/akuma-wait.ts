@@ -5,7 +5,6 @@ import type { WorldRoot } from "../world.js";
 import {
   createLiveStatusReader,
   waitComplete,
-  OBSERVATION_POLL_MS,
   type WaitStatusObservation,
   type WaitReason,
   type OutcomeObserver,
@@ -17,8 +16,8 @@ import { UnsupportedHeartSchemaError } from "./heart/storage.js";
 import type { AkumaStatus } from "./akuma.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { projectFact, projectSettledTurn } from "./projection.js";
-import { abortableDelay } from "./abort.js";
 import { projectSignalWindow } from "./status-projection.js";
+import { createDirectoryWake, heartWatchFiles } from "./watch-poll.js";
 
 export type NativeWaitResult = Readonly<{ reason: WaitReason; results: readonly AkumaWaitItem[] }>;
 
@@ -74,8 +73,15 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
     expired();
     signal.throwIfAborted();
   }
+  function close(): void {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", close);
+  }
   // A requested zero still grants the one initial observation.
-  if (timeoutMs !== undefined && timeoutMs > 0) schedule();
+  if (timeoutMs !== undefined && timeoutMs > 0 && !signal.aborted) {
+    signal.addEventListener("abort", close, { once: true });
+    schedule();
+  }
   return {
     signal,
     stop,
@@ -83,7 +89,7 @@ export function startWaitClock(timeoutMs: number | undefined, caller?: AbortSign
     beforeRead,
     startedAt,
     expired,
-    close: () => clearTimeout(timeout),
+    close,
   };
 }
 
@@ -247,6 +253,10 @@ export async function executeWaitAkuma(
   const ids = [...new Set(input.ids)];
   const observer = createAkumaWaitObserver(input.path, ids, input.timeoutMs);
   const clock = startWaitClock(input.timeoutMs, input.signal);
+  const files = input.timeoutMs === 0
+    ? []
+    : ids.flatMap((id) => heartWatchFiles(pathsForAkumaId(input.path, id).heart));
+  const wake = createDirectoryWake(files, clock.signal);
   const complete = () =>
     ids.length > 0 && (input.completion === "any" ? ids.some(observer.satisfied) : ids.every(observer.satisfied));
   try {
@@ -260,13 +270,14 @@ export async function executeWaitAkuma(
           clock.expired()
         )
           break;
-        await abortableDelay(Math.min(OBSERVATION_POLL_MS, clock.remaining()), clock.signal);
+        await wake.wait(500, clock.remaining());
       } while (true);
     } catch (error) {
       if (!clock.expired() || !isWaitAbort(error, clock.stop.signal)) throw error;
     }
     input.signal?.throwIfAborted();
   } finally {
+    wake.close();
     clock.close();
     observer.clear();
   }

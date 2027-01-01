@@ -162,7 +162,7 @@ test("Heart read admission executes once, never replays a missed snapshot, and t
   }
 });
 
-test("live Tell observation shares its exact witness and retires the retained Heart reader", async (context) => {
+test("live Tell wakes on its exact outcome without a timer tick and retires its reader", { timeout: 5_000 }, async (context) => {
   const { root, id, paths, leash } = await bornIn(context, "kei-tell-reader-");
   const { sequence: bodySequence } = await leash.recordBody(paths, { leashTakenAt: AT });
   const { sequence: turnSequence } = await beginTurn(paths, { bodySequence, startedAt: AT });
@@ -185,8 +185,10 @@ test("live Tell observation shares its exact witness and retires the retained He
   });
   try {
     const outcome = { kind: "failed", diagnostic: "test settlement" } as const;
+    context.mock.timers.enable({ apis: ["setTimeout"] });
     const result = await owner.tellOutcome("asked", {
       timeoutMs: 3000,
+      signal: context.signal,
       observe: async ({ status }) => {
         assert.equal(status.turn ?? status.outcome?.turn, exact, "notification may run after the snapshot, not split it");
         if (status.turn !== undefined) await endTurn(paths, { turnSequence, outcome, completedAt: AT });
@@ -204,6 +206,7 @@ test("live Tell observation shares its exact witness and retires the retained He
     await assert.rejects(owner.tellOutcome("asked", { observe: () => assert.fail() }), detailFailure);
     assert.deepEqual(notified, [exact, exact, exact]);
   } finally {
+    context.mock.timers.reset();
     leash.release();
   }
 });

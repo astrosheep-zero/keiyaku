@@ -1,11 +1,12 @@
-import { setTimeout as delay } from "node:timers/promises";
+import { join } from "node:path";
 import type { z } from "zod";
 import { createAkumaWaitObserver, isWaitAbort, startWaitClock, type waitReportSchema } from "../akuma/akuma-wait.js";
-import { OBSERVATION_POLL_MS } from "../akuma/akuma-observe.js";
-import type { AkumaId } from "../akuma/identity.js";
+import { pathsForAkumaId, type AkumaId } from "../akuma/identity.js";
 import type { AkumaWaitItem } from "../akuma/selection-observation.js";
+import { createDirectoryWake, heartWatchFiles } from "../akuma/watch-poll.js";
 import type { ContractId } from "../core/facts/types.js";
 import { errorCategory, KeiyakuError } from "../errors.js";
+import { GIT_REF } from "../git/repository.js";
 import type { AkumaAlias } from "../identity/selector.js";
 import { outcomePluginObserver, stderrPluginDiagnostic, withAkumaWaitDeferrals } from "../plugin/akuma-signals.js";
 import type { ContractJournalSummary } from "../protocol/read/status.js";
@@ -118,7 +119,8 @@ async function observeSubjects(
   addressed: Awaited<ReturnType<typeof readAkumaSet>> | undefined,
 ): Promise<InvocationWaitResult> {
   const ids = subjects.flatMap((subject) => (subject.kind === "contract" ? [subject.id] : []));
-  const journals = ids.length === 0 ? undefined : createContractWaitObserver(scopeForRepo(input.repo!), ids);
+  const scope = ids.length === 0 ? undefined : scopeForRepo(input.repo!);
+  const journals = scope === undefined ? undefined : createContractWaitObserver(scope, ids);
   const akumas =
     addressed === undefined
       ? undefined
@@ -134,6 +136,11 @@ async function observeSubjects(
     [...(akumas?.items.values() ?? [])].some((member) => member.state === "missing");
   const clock = startWaitClock(input.timeoutMs, input.signal);
   const { signal, stop } = clock;
+  const files = input.timeoutMs === 0 ? [] : [
+    ...(scope === undefined ? [] : [join(scope.commonDirectory, GIT_REF), join(scope.commonDirectory, "packed-refs")]),
+    ...(addressed?.orderedIds.flatMap((id) => heartWatchFiles(pathsForAkumaId(addressed.path, id).heart)) ?? []),
+  ];
+  const wake = createDirectoryWake(files, signal);
   const observe = async (): Promise<InvocationWaitResult> => {
     do {
       const round = async (read: () => Promise<unknown>): Promise<void> => {
@@ -154,7 +161,7 @@ async function observeSubjects(
       rejectWaitFailures(reads, input.signal, akumas?.unavailableCauses());
       if (input.timeoutMs === 0 || signal.aborted || clock.expired()) break;
       try {
-        await delay(Math.min(OBSERVATION_POLL_MS, clock.remaining()), undefined, { signal });
+        await wake.wait(500, clock.remaining());
       } catch (error) {
         if (!isWaitAbort(error, signal)) throw error;
         break;
@@ -188,6 +195,7 @@ async function observeSubjects(
     await akumas!.notify(outcomePluginObserver(host));
     return answer;
   } finally {
+    wake.close();
     clock.close();
     akumas?.clear();
   }

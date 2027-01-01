@@ -139,14 +139,14 @@ test("the roster stays compact while status, wait and exact history agree on the
   const status = await handle.status();
   assert.deepEqual({ cwd: status.cwd, outcome: status.outcome }, { cwd: world, outcome });
   assert.deepEqual(await handle.history({ id: turn }), { kind: "akuma-exact", akumaId: id, outcome });
-  assert.deepEqual((await handle.wait()).status, { akuma: id, lastActivityAt: status.lastActivityAt, ...outcome });
+  assert.deepEqual((await handle.wait()).status, { akuma: id, ...outcome });
 
   const leash = await HeldAkumaLeash.try(paths);
   assert.ok(leash);
   try {
     const running = await handle.wait({ timeoutMs: 0 });
     assert.equal(running.reason, "deadline");
-    assert.deepEqual(running.status, { akuma: id, state: "running", lastActivityAt: status.lastActivityAt, last: outcome });
+    assert.deepEqual(running.status, { akuma: id, state: "running", last: outcome });
   } finally {
     leash.release();
   }

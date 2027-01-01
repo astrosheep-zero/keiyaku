@@ -363,4 +363,3 @@ export function waitComplete(life: AkumaStatus["life"], pending: boolean): boole
 }
 
 export type WaitReason = "completed" | "deadline";
-export const OBSERVATION_POLL_MS = 100;

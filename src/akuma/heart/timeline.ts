@@ -373,7 +373,13 @@ export const STREAM_WINDOW = 500;
 /** One live observation's current retained timeline, or a no-change witness. */
 export type TimelineRead =
   | Readonly<{ changed: false }>
-  | Readonly<{ changed: true; born: boolean; slice: ActivityFactSlice; lostTurns: readonly LostTurn[] }>;
+  | Readonly<{
+      changed: true;
+      born: boolean;
+      slice: ActivityFactSlice;
+      lostTurns: readonly LostTurn[];
+      watching: boolean;
+    }>;
 
 /**
  * One operation-owned reader of the retained timeline. It keeps its read
@@ -403,6 +409,7 @@ export function createTimelineReader(paths: AkumaPaths): Readonly<{
         born: soulFact(heart) !== null,
         slice: activityFactSlice(heart),
         lostTurns: losses.lostTurns,
+        watching,
       };
     }, signal);
   return {
