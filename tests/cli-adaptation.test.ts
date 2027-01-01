@@ -173,7 +173,7 @@ test("status resolves @alias only as Akuma and listings read no incidental Debt 
   await moveAlias({ world: listWorld, alias: parseAkumaAlias("@recent"), akumaId: owner.rows![0]!.id });
   mkdirSync(join(listWorld, ".keiyaku", "debts"), { recursive: true });
   writeFileSync(join(listWorld, ".keiyaku", "debts", "bad.md"), "not Debt authority\n");
-  const listed = await cliJson<AkumaList>(["-C", listWorld, "ls", "aku/*/*", "--all", "--limit", "2"], { environment: {} });
+  const listed = await cliJson<AkumaList>(["-C", listWorld, "ls", "aku", "--limit", "2"], { environment: {} });
   assert.equal(listed.exit, 0, listed.stderr);
   assert.deepEqual(listed.value.rows?.map((row) => row.id), owner.rows!.map((row) => row.id));
   assert.equal(listed.value.more, true);

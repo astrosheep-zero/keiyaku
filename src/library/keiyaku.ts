@@ -421,7 +421,7 @@ export class Keiyaku {
       return result;
     },
     ls: async (input) => {
-      const selector = input.selector ?? "aku/*/*";
+      const { selector } = input;
       const bound = input.limit === undefined ? {} : { limit: input.limit };
       const lifecycle = input.lifecycle === undefined ? {} : { selection: input.lifecycle };
       if (selector === "kei/") {
@@ -441,7 +441,7 @@ export class Keiyaku {
         const caller = await this.#resolveLsCaller(input.mine, "Debts");
         return debt.debtLs(this.#input, { ...bound, ...lifecycle }, caller);
       }
-      if (selector === "aku/") {
+      if (selector === "names") {
         const at = await this.#coordinates("none");
         return Akumas.akumaNames({
           ...bound,
@@ -449,8 +449,7 @@ export class Keiyaku {
           ...(this.#input.home === undefined ? {} : { home: this.#input.home }),
         });
       }
-      const name = selector.split("/")[1]!;
-      const akumaName = name === "*" ? undefined : name;
+      const akumaName = selector === "aku/" ? undefined : selector.slice(4);
       const at = await this.#akumaCoordinates();
       const caller = await this.#resolveLsCaller(input.mine, "Akumas");
       return listAkumas(at.world, {
@@ -485,7 +484,7 @@ export class Keiyaku {
   wait = this.#verb("wait");
   history = this.#verb("history", {});
   report = this.#verb("report");
-  ls = this.#verb("ls", {});
+  ls = this.#verb("ls");
   debtAdd = this.#verb("debt.add");
   debtAddDocument = this.#verb("debt.addDocument");
   debtUpdate = this.#verb("debt.update");

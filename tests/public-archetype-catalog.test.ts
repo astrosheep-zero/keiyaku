@@ -89,7 +89,7 @@ test("a root-only caller lists the same callable definitions the CLI shows", asy
 
   const bounded = await akumas.akumaNames({ home, limit: 1 });
   assert.deepEqual(bounded, { kind: "akuma-name-catalogue", rows: [{ name: "child" }], more: true });
-  const cli = await cliJson<AkumaNameCatalog>(["-C", root, "ls", "aku/"], { environment: { KEIYAKU_HOME: home } });
+  const cli = await cliJson<AkumaNameCatalog>(["-C", root, "ls", "names"], { environment: { KEIYAKU_HOME: home } });
   assert.deepEqual(cli.value, catalog);
 });
 

@@ -30,8 +30,8 @@ export type TypedVerbParity = Assert<
 export type RequiredBusinessInputsStayRequired = Assert<
   Exact<
     {
-      [K in "spawn" | "fork" | "tell" | "kill" | "debt.update"]: {} extends VerbInput<K> ? K : never;
-    }["spawn" | "fork" | "tell" | "kill" | "debt.update"],
+      [K in "spawn" | "fork" | "tell" | "kill" | "ls" | "debt.update"]: {} extends VerbInput<K> ? K : never;
+    }["spawn" | "fork" | "tell" | "kill" | "ls" | "debt.update"],
     never
   >
 >;
@@ -47,15 +47,16 @@ export type DebtCancellationIsExecution = Assert<
 
 test("discovery admits canonical selections and pure owner input", async () => {
   for (const [selector, canonical] of [
-    ["kei/*", "kei/"], ["debt", "debt/"], ["aku/*", "aku/*/*"],
-    ["aku/worker", "aku/worker/*"], ["aku/\u732b/*", "aku/\u732b/*"],
+    ["kei", "kei/"], ["debt", "debt/"], ["aku", "aku/"],
+    ["aku/worker/", "aku/worker"], ["aku/\u732b", "aku/\u732b"], ["names/", "names"],
   ]) {
     assert.deepEqual(Keiyaku.verbs.ls.input.parse({ selector }), { selector: canonical });
   }
   const verbs = Keiyaku.verbs;
   for (const [name, input, valid] of [
-    ["ls", { mine: true }, true],
-    ["ls", { selector: "aku/", mine: true }, false],
+    ["ls", { selector: "aku/", mine: true, lifecycle: "active" }, true],
+    ["ls", { selector: "names", mine: true }, false],
+    ["ls", { selector: "names/", lifecycle: "all" }, false],
     ["tell", { selector: "@worker", prompt: "hello", wait: true }, false],
     ["tell", { selector: "@worker", prompt: "hello", wait: "30s" }, true],
     ["kill", { selector: "aku/worker/*" }, true],
@@ -77,7 +78,9 @@ test("discovery admits canonical selections and pure owner input", async () => {
     ["history", { selector: "bad" }],
     ["reconcile", { selector: "bad" }],
     ["show", { selector: "not-a-selector" }, "selector: show requires one Contract ID or one Debt ID"],
-    ["ls", { selector: "bad/x" }, "selector: invalid catalogue selector"],
+    ["ls", { mine: true }, "selector: ls requires a selector (kei, debt, aku, aku/<name>, or names)"],
+    ...["kei/*", "debt/*", "aku/*", "aku/*/*", "aku/worker/*"].map((selector) =>
+      ["ls", { selector }, "selector: invalid catalogue selector"] as const),
     ["region", { paths: [] }, /^paths: /u],
   ] as const) {
     await assert.rejects(facet.run(name, input as never), (error: unknown) => {

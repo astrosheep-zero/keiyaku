@@ -65,11 +65,10 @@ ordinary wake may succeed an untidy Body without a pending interrupt barrier.
 Stopping preserves Soul, sessions, history, and pending tells.
 
 Active execution and unresolved birth are distinct from both faulted
-departure and quiet settlement. The default roster includes active and
-faulted entries so unresolved faults remain visible without counting as
-running. Explicit active selection excludes faults; settled selection covers
-sleep, a witnessed stop and sealed birth failure. An observer protecting a
-free seat is not execution. Membership does not authorize recovery or deletion.
+departure and quiet settlement. Active membership covers running execution and
+unresolved birth; it excludes faults. Settled membership covers sleep, a
+witnessed stop and sealed birth failure. An observer protecting a free seat is
+not execution. Membership does not authorize recovery or deletion.
 
 ## Inactive Retention
 

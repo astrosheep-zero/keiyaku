@@ -253,13 +253,14 @@ running evidence with a Body's later leash release. A free-seat judgment uses
 fresh Heart evidence protected against succession for that bounded observation;
 it neither mutates lifecycle facts nor retains execution custody afterward.
 
-The native roster is an internal bounded recent-activity observation. Its order
-is the later of each readable Heart's life and
-activity evidence, with complete identity breaking equal activity and
-untimestamped rows following timestamped rows. A lifecycle-selected roster uses
-the Akuma owner's execution, fault and settlement classification before bounding, together with
-any caller selection. The observation says whether another readable matching member
-lies beyond its bounded result without claiming a total or a frozen continuation.
+The native roster is an internal bounded recent-activity observation. Running
+entries precede all others. Within each group, the later of each readable
+Heart's life and activity evidence comes first, with complete identity breaking
+equal activity and untimestamped rows following timestamped rows. Lifecycle and
+caller selection apply before the bound, using the Akuma owner's execution,
+fault and settlement classification. The observation says whether another
+readable matching member lies beyond the bound without claiming a total or a
+frozen continuation.
 It observes native life and activity without loading history. World composition owns Alias and association enrichment; composite current-work observation is separate from the roster. Ordinary roster observation omits the
 birth recipe. Recognized
 unborn or stillborn allocation state remains visible; a hard direct-read failure

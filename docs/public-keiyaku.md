@@ -186,13 +186,13 @@ retarget that read. Contracts have no aliases or short selectors. Exact
 selection consults no Alias authority; native exact-owner operations remain
 exact. Selection establishes no World and returns the owner's canonical
 identity. A missing Contract is refused; a failed exact Contract read
-is an operational failure. Catalogues identify their Contract, Akuma-instance, akumaName, or Debt family even
-when empty or unavailable. Contract, Debt, and Akuma-instance catalogues share
-active, settled, or complete selection, defaulting to active: still in play versus
-at rest. Each product owns its lifecycle classification and retains its own row
-vocabulary; invocation never reclassifies it. Lifecycle selection is refused for
-akumaName definitions. Caller-scoped listing covers Akuma instances, Contracts,
-and Debts through the effective caller's World-local
+is an operational failure. Catalogues require an explicit family selection, even
+when scoped to the caller, and identify their family even when empty or unavailable.
+Instance catalogues accept active, settled, or complete selection using each
+product's own lifecycle classification. Contract and Debt catalogues default to
+active work; the Akuma roster keeps its native default. Lifecycle and caller
+selection are refused for akumaName definitions. Caller-scoped listing covers
+Akuma instances, Contracts, and Debts through the effective caller's World-local
 [Attribution fleet](attribution.md). It intersects native lifecycle selection
 before bounding; absent or ambiguous caller identity is usage. The native
 Akumas composition independently retains explicit caller selection. There is no

@@ -114,9 +114,9 @@ test("the roster stays compact while status, wait and exact history agree on the
   const { turn, at, answer } = await answerChild(world, allocated);
   const handle = api.akuma(id);
   const outcome = { turn, at, answer, state: "done" };
-  assert.equal((await api.list()).rows, undefined, "sleeping Akumas leave the active roster");
-  const row = (await api.list({ selection: "settled" })).rows?.[0];
+  const row = (await api.list()).rows?.[0];
   assert.equal(row?.life, "asleep");
+  assert.equal((await api.list({ selection: "active" })).rows, undefined);
   for (const key of ["cwd", "description", "outcome", "pending", "recent"]) {
     assert.ok(!(key in row!), `compact roster must not include ${key}`);
   }

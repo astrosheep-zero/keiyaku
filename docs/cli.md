@@ -153,12 +153,9 @@ lookup. Parsing remains synchronous and free of authority reads. Kill accepts on
 whose glob expansion may select several Akumas, retaining each member's
 native stop evidence. Wait retains caller-selected batching.
 
-`ls` routes Contract rows through the Repo-bound Contract collection, Akuma instances
-through `Akumas.of(world).list`, akumaNames through their definition owner, and
-Debts through the native World-wide Debt list. Contract, Debt, and Akuma-instance
-catalogues use their owners' default membership, including unresolved Akuma
-faults, and permit settled or complete selection before bounding; akumaName catalogues
-refuse lifecycle selection.
+`ls` requires one explicit catalogue selection, including for caller-scoped
+requests, and does not accept globs. The edge forwards selection and filters to
+the shared invocation owner without deciding catalogue membership.
 Contract-only selection, including region lookup, delegates to the public
 Contract resolver owned by [public-api.md](public-api.md). The edge renders its
 typed refusal evidence as invocation diagnostics without owning candidate

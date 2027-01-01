@@ -154,12 +154,17 @@ snapshot but create no log store or replay authority.
 ## The board
 
 `keiyaku kanshi` is the World overview. `keiyaku status <kei/...|aku/...|@name>`
-observes one identity. List active Contracts with `keiyaku ls kei/`, recent
-Akuma instances with `keiyaku ls "aku/*/*"`, and spawnable definitions with
-`keiyaku ls aku/`. Instance lists retain life and associations; addressed status
-and the World overview add current work with retained history coordinates.
-List open Debt work with `keiyaku ls debt/`; `keiyaku show <debt/...>` includes
-its detail and child decomposition. Two Contracts and two Debts in flight:
+observes one identity. List active Contracts with `keiyaku ls kei` and open
+Debts with `keiyaku ls debt`. `keiyaku ls aku` lists recent Akuma instances
+across lifecycles, running first; `keiyaku ls aku/<name>` narrows to one name.
+For instance lists, use `--active`, `--settled`, or `--all` to select a
+lifecycle, and `--mine` to narrow the explicit selector to your fleet.
+Find spawnable names with `keiyaku ls names`.
+
+Instance lists retain life and associations; addressed status and the World
+overview add current work with retained history coordinates.
+`keiyaku show <debt/...>` includes Debt detail and child decomposition.
+Two Contracts and two Debts in flight:
 
 ```text
 CONTRACTS // recent

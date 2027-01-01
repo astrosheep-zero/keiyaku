@@ -53,7 +53,7 @@ export function akumaNameError(
     searched: [...searched],
     reason,
     absent,
-    ...(absent ? { next: { verb: "ls", input: { selector: "aku/" } } as const } : {}),
+    ...(absent ? { next: { verb: "ls", input: { selector: "names" } } as const } : {}),
     ...(cause === undefined ? {} : { cause }),
   });
 }

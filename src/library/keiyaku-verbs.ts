@@ -123,45 +123,44 @@ const historySelectorDescription = "kei/..., aku/..., or @alias; omit inside an 
 const historyItemDescription = 'Seq, turn/<n>, report/<n>, or "answer" (Akuma); excludes paging.';
 const catalogueSelection = lifecycleSelectionSchema
   .exactOptional()
-  .describe('Default active plus unresolved Akuma faults; not for "aku/".');
-const catalogueSelector =
-  '"kei/", "debt/", "aku/" (available names), "aku/*/*", or "aku/<name>/*"; omit with mine: true.';
+  .describe('Defaults to active Contracts and Debts, or recent Akumas across all lifecycles; not for "names".');
 
 const lsInputSchema = z
   .strictObject({
-    selector: text
+    selector: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined ? "ls requires a selector (kei, debt, aku, aku/<name>, or names)" : undefined,
+      })
       .transform(normalizeCatalogueSelector)
-      .refine((value) => /^(?:kei\/|debt\/|aku\/|aku\/[^/]+\/\*)$/u.test(value), "invalid catalogue selector")
       .refine(
-        (value) => !value.endsWith("/*") || value === "aku/*/*" || valid(validateAkumaName)(value.slice(4, -2)),
-        "invalid akumaName",
+        (value) =>
+          value === "kei/" ||
+          value === "debt/" ||
+          value === "aku/" ||
+          value === "names" ||
+          (/^aku\/[^/*]+$/u.test(value) && valid(validateAkumaName)(value.slice(4))),
+        "invalid catalogue selector",
       )
-      .exactOptional()
-      .describe(catalogueSelector),
+      .describe(
+        '"kei", "debt", "aku" (instances), "aku/<name>" (instances by name), or "names" (spawnable names); optional trailing slash, no globs.',
+      ),
     limit: boundedListLimitSchema.exactOptional(),
     lifecycle: catalogueSelection,
-    mine: optBool.describe("Your Akumas, Contracts, and Debts including descendants (defaults selector to aku/*/*)."),
+    mine: optBool.describe(
+      'Narrow the selected instance catalogue to your direct and transitive fleet; not for "names".',
+    ),
   })
   .superRefine(({ selector, lifecycle, mine }, context) => {
-    const resolved = selector ?? (mine === true ? "aku/*/*" : undefined);
-    if (resolved === undefined) {
-      context.addIssue({ code: "custom", message: "ls requires a selector (or mine: true)" });
-      return;
-    }
-    if (lifecycle !== undefined && resolved === "aku/")
-      context.addIssue({
-        code: "custom",
-        message: "lifecycle is valid only with a Contract, Debt, or Akuma-instance catalogue",
-      });
-    if (mine !== undefined && resolved === "aku/")
-      context.addIssue({
-        code: "custom",
-        message: "mine is valid only with a Contract, Debt, or Akuma-instance catalogue",
-      });
+    if (selector !== "names") return;
+    if (lifecycle !== undefined)
+      context.addIssue({ code: "custom", message: "lifecycle is not valid with the Akuma-name catalogue" });
+    if (mine !== undefined)
+      context.addIssue({ code: "custom", message: "mine is not valid with the Akuma-name catalogue" });
   })
   .readonly();
 const spawnFields = {
-  akumaName: text.refine(valid(validateAkumaName), "invalid akumaName").describe("From ls aku/."),
+  akumaName: text.refine(valid(validateAkumaName), "invalid akumaName").describe("From ls names."),
   contract: completeContract.exactOptional().describe("kei/... to associate (defaults workdir to its worktree)."),
   workdir: nonblank.exactOptional().describe("Working dir (default: contract worktree if contract is set, else cwd)."),
   alias: text

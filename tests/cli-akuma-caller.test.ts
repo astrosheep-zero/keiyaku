@@ -23,7 +23,8 @@ import { akumaCallerFromEnvironment } from "../src/library/keiyaku-identity.js";
 import { deliveryOwner } from "../src/library/keiyaku-attribution.js";
 import { World } from "../src/world.js";
 import { bornLineageAkuma } from "./support/akuma-fixtures.js";
-import { cliJson, runCli } from "./support/cli-fixtures.js";
+import { main } from "../src/cli/main.js";
+import { captureOutput, cliJson, runCli } from "./support/cli-fixtures.js";
 import { temporaryDirectory } from "./support/process.js";
 
 test("CLI caller canonicalizes the actor World, prioritizes the complete pair and splits external identity once", async (t) => {
@@ -116,7 +117,7 @@ test("ls --mine selects this process caller's World-local descendants", async (t
   });
   const environment = { KEIYAKU_EXTERNAL_CALLER: "test:root" };
   const facet = Keiyaku.for({ cwd: root, environment });
-  const selectedFacet = await facet.ls({ selector: "aku/*/*", mine: true, lifecycle: "settled" });
+  const selectedFacet = await facet.ls({ selector: "aku/", mine: true, lifecycle: "settled" });
   assert.equal(selectedFacet.kind, "akuma-catalogue");
   if (selectedFacet.kind !== "akuma-catalogue") assert.fail("wrong catalogue");
   const { observedAt: _facetTime, ...facetList } = selectedFacet;
@@ -127,7 +128,7 @@ test("ls --mine selects this process caller's World-local descendants", async (t
   assert.deepEqual(facetList, nativeList);
   const childEnvironment = { KEIYAKU_ACTOR_ID: direct.id, KEIYAKU_ACTOR_WORLD: root };
   const selectedChild = await Keiyaku.for({ cwd: root, environment: childEnvironment }).ls({
-    selector: "aku/*/*",
+    selector: "aku/",
     mine: true,
     lifecycle: "settled",
   });
@@ -139,24 +140,18 @@ test("ls --mine selects this process caller's World-local descendants", async (t
   });
   assert.deepEqual(childList, nativeChildList);
 
-  const shorthand = await cliJson<AkumaList>(["-C", root, "ls", "--mine", "--settled"], { environment });
-  const globbed = await cliJson<AkumaList>(["-C", root, "ls", "aku/*/*", "--mine", "--settled"], { environment });
-  assert.equal(shorthand.exit, 0, shorthand.stderr);
-  assert.deepEqual(shorthand.value.rows, globbed.value.rows, "the shorthand and the complete Akuma catalogue agree");
+  const listed = await cliJson<AkumaList>(["-C", root, "ls", "aku", "--mine", "--settled"], { environment });
+  assert.equal(listed.exit, 0, listed.stderr);
+  assert.deepEqual(listed.value.rows?.map((row) => row.id), [grandchild.id, sibling.id, direct.id]);
   assert.deepEqual(
-    (shorthand.value.rows ?? []).map((row) => row.id),
-    [grandchild.id, sibling.id, direct.id],
-  );
-  assert.deepEqual(
-    (shorthand.value.rows ?? []).map((row) => ("parentAkumaId" in row ? row.parentAkumaId : undefined)),
+    listed.value.rows?.map((row) => ("parentAkumaId" in row ? row.parentAkumaId : undefined)),
     [direct.id, undefined, undefined],
     "each row names its immediate Akuma parent, never the original caller",
   );
-  assert.equal(
-    (shorthand.value.rows ?? []).some((row) => row.id === unrelated.id),
-    false,
-  );
-  const text = await runCli(["-C", root, "ls", "aku/*/*", "--mine", "--settled"], { environment });
+  const workers = await cliJson<AkumaList>(["-C", root, "ls", "aku/worker/", "--mine", "--settled"], { environment });
+  assert.equal(workers.exit, 0, workers.stderr);
+  assert.deepEqual(workers.value.rows?.map((row) => row.id), [sibling.id, direct.id]);
+  const text = await runCli(["-C", root, "ls", "aku", "--mine", "--settled"], { environment });
   assert.equal(text.exit, 0, text.stderr);
   const blocks = text.stdout.split("\n\n");
   const descendantBlock = blocks.find((block) => block.includes(`${grandchild.id}  `));
@@ -166,14 +161,14 @@ test("ls --mine selects this process caller's World-local descendants", async (t
   assert.ok(directBlock, "the direct child remains in the filtered catalogue");
   assert.doesNotMatch(directBlock, /\bby aku\//u, "a direct child names no calling Akuma");
   assert.doesNotMatch(text.stdout, /dddd0004/u);
-  const childListCli = await cliJson<AkumaList>(["-C", root, "ls", "aku/*/*", "--mine", "--settled"], {
+  const childListCli = await cliJson<AkumaList>(["-C", root, "ls", "aku/", "--mine", "--settled"], {
     environment: childEnvironment,
   });
   assert.deepEqual(
     (childListCli.value.rows ?? []).map((row) => row.id),
     [grandchild.id],
   );
-  const childText = await runCli(["-C", root, "ls", "aku/*/*", "--mine", "--settled"], {
+  const childText = await runCli(["-C", root, "ls", "aku/", "--mine", "--settled"], {
     environment: childEnvironment,
   });
   assert.equal(childText.exit, 0, childText.stderr);
@@ -194,7 +189,7 @@ test("ls --mine selects this process caller's World-local descendants", async (t
       await client.listTools();
       const response = await client.callTool({
         name: "ls",
-        arguments: { selector: "aku/*/*", mine: true, lifecycle: "settled" },
+        arguments: { selector: "aku/", mine: true, lifecycle: "settled" },
       });
       assert.equal(response.isError, false);
       const responseText = (response.content as { text: string }[])[0]!.text;
@@ -294,13 +289,14 @@ test("ls --mine usage failures retain single-line native diagnostics", async (t)
   const root = await World.at(temporaryDirectory(t, "keiyaku-cli-caller-refusal-"));
   const facet = Keiyaku.for({ cwd: root, environment: {} });
   let diagnostic = "";
-  await assert.rejects(facet.ls({ selector: "aku/*/*", mine: true }), (error: unknown) => {
+  await assert.rejects(facet.ls({ selector: "aku/", mine: true }), (error: unknown) => {
     assert.ok(isKeiyakuError(error, "usage"));
     diagnostic = error.message;
+    assert.match(diagnostic, /listing the caller's own Akumas requires a caller identity/u);
     return true;
   });
   const json = await cliJson<{ disposition: string; category: string; diagnostic: string }>(
-    ["-C", root, "ls", "--mine"],
+    ["-C", root, "ls", "aku", "--mine"],
     { environment: {} },
   );
   assert.equal(json.exit, 64);
@@ -332,15 +328,9 @@ test("ls --mine usage failures retain single-line native diagnostics", async (t)
     Keiyaku.for({ cwd: absent, environment: {} }).ls({ selector: "debt/", mine: true }),
     (error: unknown) => isKeiyakuError(error, "usage"),
   );
-  await assert.rejects(
-    facet.ls({ selector: "aku/*/*", mine: true }),
-    (error: unknown) =>
-      isKeiyakuError(error, "usage") &&
-      /listing the caller's own Akumas requires a caller identity/u.test(error.message),
-  );
-  const missing = await runCli(["-C", root, "ls", "--mine"], { environment: {} });
+  const missing = await captureOutput(() => main(["-C", root, "ls", "--mine"]));
   assert.equal(missing.exit, 64);
-  assert.match(missing.stderr, /listing the caller's own Akumas requires a caller identity/u);
+  assert.match(missing.stderr, /ls requires a selector \(kei, debt, aku, aku\/<name>, or names\)/u);
   for (const [environment, message] of [
     [
       { CODEX_THREAD_ID: "codex", PI_SESSION_ID: "pi" },
@@ -348,7 +338,7 @@ test("ls --mine usage failures retain single-line native diagnostics", async (t)
     ],
     [{ KEIYAKU_ACTOR_ID: "aku/parent/1234abcd" }, /requires both KEIYAKU_ACTOR_ID and KEIYAKU_ACTOR_WORLD/u],
   ] as const) {
-    const ambiguous = await runCli(["-C", root, "ls", "--mine"], { environment });
+    const ambiguous = await runCli(["-C", root, "ls", "aku", "--mine"], { environment });
     assert.equal(ambiguous.exit, 64);
     assert.match(ambiguous.stderr, message);
   }

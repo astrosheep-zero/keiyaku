@@ -72,11 +72,10 @@ Skipped journals make membership and its counts explicitly partial, never a
 known zero or a claim of complete totals.
 
 The selector-free World report identifies its composite family. The World
-Akuma section ranks all readable Akumas by the owner's activity order before
-applying its bound. Running, settled, and faulted Akumas compete on recency
-alone: recent completions remain visible, and old faults can age out. Every
-selected Akuma stays in its own section with its supplied complete Contract
-association, including links to terminal or missing Contracts. Failed Contract
+Akuma section preserves the Akuma owner's native order across all readable
+lifecycles before applying its bound. Every selected Akuma stays in its own
+section with its supplied complete Contract association, including links to
+terminal or missing Contracts. Failed Contract
 or association observation never hides readable peers or establishes an absent
 link. Dispatch association does not assert liveness. No priority, responsibility,
 or need for intervention is inferred from age or lack of motion.

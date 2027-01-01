@@ -57,7 +57,7 @@ test("facet delegates reads and mutations using selected Repo but invocation Wor
   const selectedDebts = await facet.ls({ selector: "debt/" });
   assert.ok(selectedDebts.kind === "debt-catalogue" && "rows" in selectedDebts);
   assert.deepEqual(selectedDebts.rows.map(({ id }) => id), [debtA]);
-  const selectedWorkers = await facet.ls({ selector: "aku/worker/*", lifecycle: "all" });
+  const selectedWorkers = await facet.ls({ selector: "aku/worker", lifecycle: "all" });
   assert.ok(selectedWorkers.kind === "akuma-catalogue");
   assert.deepEqual(selectedWorkers.rows?.map(({ id }) => id), [worker.id]);
 

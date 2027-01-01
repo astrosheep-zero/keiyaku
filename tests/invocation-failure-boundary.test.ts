@@ -117,7 +117,7 @@ test("failure receipts identify a plain Error cancellation by its invocation sig
 test("exceptional evidence attachment preserves classification, owner evidence and its original cause", () => {
   const original = Object.freeze(new KeiyakuError("invalid-input", "unknown Akuma", {
     code: "akuma-name", akumaName: "missing", searched: ["/tmp/names"], reason: "not found", absent: true,
-    next: { verb: "ls", input: { selector: "aku/" } }, cause: new Error("native cause"),
+    next: { verb: "ls", input: { selector: "names" } }, cause: new Error("native cause"),
   }));
   const wrapped = withOutcomeReceipt(original, { kind: "contract", contractId: contractId("kei/example"), warnings: ["retired"] });
   assert.equal(wrapped.cause, original);

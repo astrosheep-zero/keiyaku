@@ -56,9 +56,11 @@ An investigator can continue into implementation via `tell`, branch into competi
   or one `turn/N`/`report/N`, and `--answer` returns the latest retained answered Turn.
 - **Notifications:** `spawn`, `fork`, `tell` and `surveil` subscribe you across turns. Check `status` or `kanshi`;
   `unsurveil` stops notifications until you `tell` or `surveil` again.
-- **`ls`, `fork`, `kill`:** `ls` lists akumaNames (`aku/`), instances with life and associations (`aku/*/*` or
-  `aku/<name>/*`, with `--mine` for your call tree) or `kei/`; `fork [--at turn/N] [--alias @name] [<prompt> | -]`
-  branches a new `Akuma` from an answered turn (default: latest retained answered turn; requires a provider fork point);
-  `kill` stops work or closes lost local execution while keeping history.
+- **`ls`:** use `ls names` to find spawnable names. `ls aku` or `ls aku/<name>` lists instances with life and
+  associations, running first and then by recency. Use `--active`, `--settled`, or `--all` to select lifecycles;
+  add `--mine` to an explicit instance selector to narrow to your call tree.
+- **`fork`, `kill`:** `fork [--at turn/N] [--alias @name] [<prompt> | -]` branches a new `Akuma` from an answered
+  turn (default: latest retained answered turn; requires a provider fork point). `kill` stops work or closes lost
+  local execution while keeping history.
 - **JavaScript orchestration:** read [Automation With The `Akuma` API](references/automation.md) for tournaments,
   adversarial checks, or custom concurrency.

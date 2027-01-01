@@ -20,7 +20,7 @@ export type KeiyakuErrorCode =
   | "akuma-observation"
   | "akuma-provider";
 
-export type NextCall = Readonly<{ verb: "ls"; input: Readonly<{ selector: "aku/" }> }>;
+export type NextCall = Readonly<{ verb: "ls"; input: Readonly<{ selector: "names" }> }>;
 
 /** Receipt types are augmented by the composition owner without an upward dependency. */
 export interface KeiyakuErrorOptions extends ErrorOptions {

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Akumas, Keis, Keiyaku, Repo, World } from "../src/index.js";
+import { Akumas, Keis, Keiyaku, Repo, World, type AkumaList } from "../src/index.js";
 import { HeldAkumaLeash } from "../src/akuma/heart/index.js";
 import { allocatedHeart, bornDirectAkuma, bornLineageAkuma } from "./support/akuma-fixtures.js";
+import { cliJson } from "./support/cli-fixtures.js";
 import { withGitShim } from "./support/git.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { temporaryDirectory } from "./support/process.js";
@@ -69,24 +70,40 @@ test("Akuma lifecycle selection filters before the bound and intersects caller d
     seal.release();
   }
 
-  assert.deepEqual((await world.list()).rows?.map(row => row.id), [untidy.id, unborn.id]);
+  const running = await bornDirectAkuma({ ...lineage, draw: "00000006", createdAt: at });
+  t.after(() => running.leash.release());
+  await running.leash.recordBody(running.paths, { leashTakenAt: at });
+
+  const recent = await world.list();
+  assert.deepEqual(recent.rows?.slice(0, 3).map(row => [row.id, row.life]), [
+    [running.id, "running"], [newerAsleep.id, "asleep"], [asleep.id, "asleep"],
+  ]);
+  assert.equal(recent.rows?.length, 6);
   const active = await world.list({ selection: "active", limit: 1 });
-  assert.deepEqual(active.rows?.map(row => [row.id, row.life]), [[unborn.id, "unborn"]]);
-  assert.equal(active.more, undefined);
+  assert.deepEqual(active.rows?.map(row => [row.id, row.life]), [[running.id, "running"]]);
+  assert.equal(active.more, true, "unborn allocations are also active");
   const mine = await world.list({ caller, selection: "active", limit: 1 });
-  assert.equal(mine.rows, undefined, "faulted execution is not active");
-  assert.equal(mine.more, undefined, "settled caller descendants do not count as more active work");
+  assert.deepEqual(mine.rows?.map(row => row.id), [running.id]);
+  assert.equal(mine.more, undefined, "settled and faulted descendants are not active");
   const settled = await world.list({ selection: "settled", limit: 2 });
   assert.deepEqual(settled.rows?.map(row => row.id), [newerAsleep.id, asleep.id]);
   assert.equal(settled.more, true, "stillborn is also settled");
   const settledMine = await world.list({ caller, selection: "settled" });
   assert.deepEqual(settledMine.rows?.map(row => row.id), [newerAsleep.id, asleep.id]);
-  assert.equal((await world.list({ caller })).rows?.[0]?.life, "untidy");
+  assert.deepEqual((await world.list({ caller })).rows?.map(row => row.id), [running.id, newerAsleep.id, asleep.id, untidy.id]);
   assert.equal(settledMine.more, undefined);
-  assert.equal((await world.list({ selection: "all" })).rows?.length, 5);
+  assert.deepEqual((await world.list({ selection: "all" })).rows, recent.rows);
+
+  const listed = await cliJson<AkumaList>(["-C", root, "ls", "aku", "--limit", "3"], { environment: {} });
+  assert.equal(listed.exit, 0, listed.stderr);
+  assert.deepEqual(listed.value.rows, recent.rows?.slice(0, 3));
+  assert.equal(listed.value.more, true);
+  const activeCli = await cliJson<AkumaList>(["-C", root, "ls", "aku", "--active"], { environment: {} });
+  assert.equal(activeCli.exit, 0, activeCli.stderr);
+  assert.deepEqual(activeCli.value.rows?.map(row => row.id), [running.id, unborn.id]);
 
   const facet = Keiyaku.for({ cwd: root, environment: { KEIYAKU_EXTERNAL_CALLER: `${caller.integration}:${caller.id}` } });
-  const selected = await facet.ls({ selector: "aku/*/*", mine: true, lifecycle: "settled", limit: 1 });
+  const selected = await facet.ls({ selector: "aku/", mine: true, lifecycle: "settled", limit: 1 });
   assert.ok(selected.kind === "akuma-catalogue");
   assert.deepEqual(selected.rows, settledMine.rows?.slice(0, 1));
   assert.equal(selected.more, true);

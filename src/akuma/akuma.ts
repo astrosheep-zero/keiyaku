@@ -119,6 +119,7 @@ function compareActivity(left: string | null, right: string | null): number {
 }
 
 function compareRows(left: AkumaRosterRow, right: AkumaRosterRow): number {
+  if ((left.life === "running") !== (right.life === "running")) return left.life === "running" ? -1 : 1;
   const activity = compareActivity(activityAt(left), activityAt(right));
   if (activity !== 0) return activity;
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
@@ -209,8 +210,7 @@ async function observeRows(
       skipped += 1;
       continue;
     }
-    const state = akumaLifecycle(row.life);
-    if (selection === undefined ? state !== "settled" : selection === "all" || state === selection) selected.push(row);
+    if (selection === undefined || selection === "all" || akumaLifecycle(row.life) === selection) selected.push(row);
   }
   selected.sort(compareRows);
   return { rows: selected, skipped };

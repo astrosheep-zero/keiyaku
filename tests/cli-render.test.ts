@@ -422,7 +422,7 @@ test("standalone Akuma catalogue keeps settled metadata and row separators", () 
   const peer = parseAkumaId("aku/worker/abcd1235").id;
   const text = renderVerb(
     "ls",
-    { selector: "aku/*/*" },
+    { selector: "aku/" },
     {
       kind: "returned",
       value: {

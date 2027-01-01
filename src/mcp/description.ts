@@ -6,7 +6,8 @@ export function serverDescription(version: string): string {
 export function serverInstructions(): string {
   return `Coordinates: cwd is the working directory; repo overrides the Contract Git repo when used.
 Common calls (? = optional). In Pi codemode, prefix tool names with keiyaku_.
-Observe: kanshi({}); ls({selector: "kei/" | "debt/" | "aku/" | "aku/*/*" | "aku/<name>/*"}).
+Observe: kanshi({}); ls({selector: "kei" | "debt" | "aku" | "aku/<name>" | "names", mine?, lifecycle?: "active" | "settled" | "all", limit?}).
+  ls requires a selector, even with mine; names lists spawnable Akuma names without instance filters.
   status({selector?}); show({selector?}); history({selector?, item?, limit?}); region({selector? | paths? | shared?}).
 Contracts: bind({terms | forkOf, target?, gates?, after?, debt?}); terms is Markdown, gates: [] disables gates.
   amend({selector?, edits?: [{oldText, newText}], target?, gates?, after?}).

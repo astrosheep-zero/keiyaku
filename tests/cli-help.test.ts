@@ -42,9 +42,9 @@ test("command family and leaf help expose executable usage and flags", () => {
   assert.match(showHelp, /--json/u);
   assert.match(renderContractHelp("status"), /status \[<kei\/\.\.\.\|aku\/\.\.\.\|@alias>\]/u);
   const lsHelp = renderContractHelp("ls");
-  assert.match(lsHelp, /--mine \[--settled \| --all\] \[--limit <count>\]/u);
-  assert.match(lsHelp, /ls debt\[\/\] \[--mine\] \[--settled \| --all\] \[--limit <count>\]/u);
-  assert.match(lsHelp, /ls kei\[\/\] \[--mine\]/u);
+  assert.match(lsHelp, /ls aku\[\/\] \[--mine\] \[--active \| --settled \| --all\] \[--limit <count>\]/u);
+  assert.match(lsHelp, /ls aku\/<name>\[\/\]/u);
+  assert.match(lsHelp, /ls names\[\/\] \[--limit <count>\]/u);
   assert.match(renderContractHelp("settings"), /verification\.mode[\s\S]*\bplugins\b/u);
   assert.match(renderContractHelp("deliver"), /clean target movement reintegrates automatically/u);
   assert.match(renderContractHelp("review"), /keeps its review across rebase or clean target movement/u);

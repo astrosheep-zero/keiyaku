@@ -16,7 +16,7 @@ function contractSpec(
 const BIND_OPTIONS =
   "[--debt <debt/...>] [--target <branch|kei/...> | --no-target] [--after <kei/...>]... [--gates <name,...>] [--repo <path>]";
 const LIST_LIMIT = "[--limit <count>]";
-const LIST_FILTERS = `[--settled | --all] ${LIST_LIMIT}`;
+const LIST_FILTERS = `[--mine] [--active | --settled | --all] ${LIST_LIMIT}`;
 
 export const CONTRACT_COMMAND_SPECS = {
   bind: contractSpec(
@@ -68,14 +68,12 @@ export const CONTRACT_COMMAND_SPECS = {
   kanshi: contractSpec("kanshi [--repo <path>]", {}, { positional: "none" }),
   status: contractSpec("status [<kei/...|aku/...|@alias>] [--repo <path>]"),
   ls: contractSpec(
-    `ls debt[/] [--mine] ${LIST_FILTERS}
-ls kei[/] [--mine] ${LIST_FILTERS}
-ls aku[/] ${LIST_LIMIT}
+    `ls debt[/] ${LIST_FILTERS}
+ls kei[/] ${LIST_FILTERS}
+ls aku[/] ${LIST_FILTERS}
 ls aku/<name>[/] ${LIST_FILTERS}
-ls "aku/<name>/*" ${LIST_FILTERS}
-ls "aku/*/*" ${LIST_FILTERS}
-ls [aku/<name>[/] | "aku/<name>/*" | "aku/*/*"] --mine ${LIST_FILTERS}`,
-    { limit: "value", mine: "boolean", settled: "boolean", all: "boolean" },
+ls names[/] ${LIST_LIMIT}`,
+    { limit: "value", mine: "boolean", active: "boolean", settled: "boolean", all: "boolean" },
   ),
   reconcile: contractSpec("reconcile [<kei/...|aku/...|@alias>] [--retry-hooks] [--repo <path>]", {
     "retry-hooks": "boolean",
@@ -244,25 +242,25 @@ function listLimit(parts: ContractTokens): number | undefined {
 }
 
 function parseLs(parts: ContractTokens): VerbRequest<"ls"> {
-  const selector = parts.selected.selector ?? (parts.flags.mine === true ? "aku/*/*" : undefined);
-  if (selector === undefined) refuse("ls", "ls requires a selector");
+  const raw = parts.selected.selector;
+  if (raw === undefined) refuse("ls", "ls requires a selector (kei, debt, aku, aku/<name>, or names)");
+  const selector = normalizeCatalogueSelector(raw);
   const limit = listLimit(parts);
-  const bound = limit === undefined ? {} : { limit };
   const mine = parts.flags.mine === true;
-  const all = parts.flags.all === true,
-    settled = parts.flags.settled === true;
-  if (all && settled) refuse("ls", "--all and --settled are mutually exclusive");
-  if ((all || settled) && (selector === "aku" || selector === "aku/"))
-    refuse("ls", "--all and --settled select Contract, Debt, or Akuma-instance lifecycles only");
-  if (mine && (selector === "aku" || selector === "aku/"))
-    refuse("ls", "--mine selects Contract, Debt, or Akuma-instance catalogues only");
+  const lifecycles = (["active", "settled", "all"] as const).filter((flag) => parts.flags[flag] === true);
+  if (lifecycles.length > 1) refuse("ls", "--active, --settled, and --all are mutually exclusive");
+  const [lifecycle] = lifecycles;
+  if (selector === "names") {
+    if (lifecycle !== undefined) refuse("ls", `--${lifecycle} is not valid with the Akuma-name catalogue`);
+    if (mine) refuse("ls", "--mine is not valid with the Akuma-name catalogue");
+  }
   return {
     name: "ls",
     input: {
-      selector: normalizeCatalogueSelector(selector),
-      ...bound,
+      selector,
+      ...(limit === undefined ? {} : { limit }),
       ...(mine ? { mine: true } : {}),
-      ...(all ? { lifecycle: "all" } : settled ? { lifecycle: "settled" } : {}),
+      ...(lifecycle === undefined ? {} : { lifecycle }),
     },
     output: parts.output,
   };
@@ -287,7 +285,7 @@ export function parseContractCommand(command: ContractCommand, args: readonly Le
   const stdin = reader !== undefined;
   if (spec.positional === "none" && positionals.length > 0) refuse(command, `${command} accepts no contract`);
   if (spec.positional === "optional" && positionals.length > 1 && command !== "status" && command !== "show")
-    refuse(command, `${command} accepts at most one contract`);
+    refuse(command, `${command} accepts at most one ${command === "ls" ? "selector" : "contract"}`);
   const output = flags.json === true ? "json" : "text";
   const selector = positionals[0];
   const selected = selector === undefined ? {} : { selector };

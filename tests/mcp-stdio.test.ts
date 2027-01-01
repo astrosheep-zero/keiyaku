@@ -99,7 +99,7 @@ test("Antigravity plugin scopes each stdio request to its own native conversatio
     const reply = await client.callTool({ name: "whoami", arguments: {}, _meta: meta(id) });
     assert.ok((reply.content as { text: string }[])[0]!.text.startsWith(`antigravity:${id} `));
     const mine = await client.callTool({
-      name: "ls", arguments: { cwd: ".", selector: "aku/*/*", mine: true, lifecycle: "all" }, _meta: meta(id),
+      name: "ls", arguments: { cwd: ".", selector: "aku/", mine: true, lifecycle: "all" }, _meta: meta(id),
     });
     assert.equal(mine.isError, false);
     assert.equal(JSON.stringify(mine.content).includes(child.id), id === ids[0]);

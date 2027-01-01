@@ -28,7 +28,7 @@ const repoPolicies: Record<VerbName, RepoPolicy> = {
   status: ({ selector }) => (selector === undefined || selector.startsWith("kei/") ? "required" : "optional"),
   show: ({ selector }) => (selector?.startsWith("debt/") ? "none" : "required"),
   ls: ({ selector }) =>
-    selector === "kei/" ? "required" : selector === "debt/" || selector === "aku/" ? "none" : "optional",
+    selector === "kei/" ? "required" : selector === "debt/" || selector === "names" ? "none" : "optional",
   history: ({ selector }) => (selector === undefined || selector.startsWith("kei/") ? "required" : "none"),
   kill: "none",
   wait: ({ selectors }) => (selectors?.some((selector) => selector.startsWith("kei/")) ? "required" : "none"),

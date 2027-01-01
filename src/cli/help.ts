@@ -192,19 +192,18 @@ const CONTRACT_HELP = {
     ].join("\n"),
   },
   ls: {
-    purpose: "List debts (ls debt), contracts (ls kei), or akumas (ls aku).",
+    purpose: "List Contracts, Debts, Akuma instances, or spawnable Akuma names.",
     details: [
-      "Lists default to active work plus unresolved Akuma faults; --settled selects work at rest and --all selects everything.",
-      'ls "kei/*" lists Contracts and ls "debt/*" lists Debts, with the same filters as ls kei and ls debt.',
+      "A selector is required; globs are not accepted.",
+      "ls kei lists Contracts; ls debt lists Debts. Both default to active work.",
+      "ls aku lists Akuma instances; ls aku/<name> narrows to one name. Both default to recent activity across all lifecycles, with running Akumas first.",
+      "--active selects only active instances, --settled selects work at rest, and --all selects all lifecycles.",
       "Contracts are active while bound; accepted and abandoned Contracts are settled. Open Debts are active; done and dropped Debts are settled.",
       "Running and unborn Akumas are active; stranded, hung, and untidy are faults; asleep, killed, and stillborn are settled.",
-      "ls aku/ lists the spawnable Akuma-name catalog; ls aku/<name> lists recent retained Akuma instances under one name.",
-      'ls "aku/<name>/*" is the same roster in glob form; ls "aku/*/*" lists recent retained Akuma instances across names.',
       "--limit bounds the rows returned and accepts an integer from 1 to 500.",
-      "--mine selects the caller's direct and transitive fleet; without a selector it lists aku/*/*.",
-      "Caller scoping is World-local, composes with lifecycle selection, and refuses only for Akuma-name catalogues. Lifecycle selection also refuses for Akuma-name catalogues.",
-      "Descendant rows name their immediate calling Akuma beside the row.",
-      "--repo selects a repository for Contract lists and optional Akuma instance enrichment; it is not accepted for Debts or Akuma names.",
+      "--mine narrows the selected instance catalogue to the caller's World-local direct and transitive fleet. Descendant rows name their immediate calling Akuma.",
+      "ls names lists spawnable Akuma names and does not accept --mine or lifecycle filters.",
+      "--repo selects a repository for Contract lists and optional Akuma instance enrichment; Debts and Akuma names ignore it.",
     ].join("\n"),
   },
   reconcile: {
@@ -243,7 +242,7 @@ const AKUMA_HELP = {
   spawn: {
     purpose: "Spawn a new Akuma and subscribe to its notifications.",
     details: [
-      "Use keiyaku ls aku/ to list available Akuma names.",
+      "Use keiyaku ls names to list available Akuma names.",
       "Omit the prompt to birth without a Tell; otherwise give <prompt> as one argument, or use - to read stdin.",
       "--bare omits Keiyaku's runtime instruction section for this birth and its later execution; personality, tools, permissions, and report remain unchanged.",
       "Generic ACP needs --bare: it has no verified native runtime-instruction channel. Existing sessions without the section are not retrofitted; ordinary resume retains existing native instructions.",

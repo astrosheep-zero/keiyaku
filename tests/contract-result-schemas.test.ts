@@ -48,6 +48,7 @@ test("discovery advertises exactly the routing outputs and owner admission stays
   );
   assert.equal((advertised("bind").inputSchema.properties?.terms as { description: string }).description,
     "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Verification). Exclusive with forkOf.");
+  assert.deepEqual(advertised("ls").inputSchema.required, ["selector"]);
   for (const [verb, input] of [
     ["deliver", { dryRun: true, showDiff: true }], ["deliver", { extra: true }],
     ["ls", { selector: "kei/example" }], ["ls", {}],

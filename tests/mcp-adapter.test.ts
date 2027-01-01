@@ -88,7 +88,7 @@ test("MCP publishes the facet without observing a World and preserves shared res
   assert.equal(refused.isError, true);
   assert.equal(refused._meta?.["keiyaku/disposition"], "refused");
   assert.equal(refused.structuredContent, undefined);
-  assert.match(JSON.stringify(refused.content), /available  ls aku\//u);
+  assert.match(JSON.stringify(refused.content), /available  ls names/u);
 });
 
 test("MCP uses authored flat fields while native admission decides coordinate applicability", async (t) => {
@@ -129,7 +129,7 @@ test("MCP uses authored flat fields while native admission decides coordinate ap
     assert.equal(result.structuredContent, undefined);
     assert.match(JSON.stringify(result.content), expected);
   }
-  const valid = await client.callTool({ name: "ls", arguments: { cwd: missing, selector: "aku/*/*" } });
+  const valid = await client.callTool({ name: "ls", arguments: { cwd: missing, selector: "aku/" } });
   assert.match(JSON.stringify(valid.content), /invocation cwd is not an existing directory/u);
   assert.equal(existsSync(join(cwd, ".keiyaku")), false);
 });

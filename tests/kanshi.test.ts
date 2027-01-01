@@ -181,7 +181,7 @@ test("the ranked World retains readable peers through independent association an
   assert.equal((await Akumas.of(world).status({ akuma: id })).activityId, active.work.summary?.id);
   assert.equal(board.akumas.rows?.find((row) => row.id === peerId)?.contract, missing);
   assert.deepEqual(board.akumas.rows?.map(({ id, life }) => [id, life]), [
-    [settledId, "asleep"], [id, "running"], [peerId, "running"], [faultedId, "stranded"],
+    [id, "running"], [peerId, "running"], [settledId, "asleep"], [faultedId, "stranded"],
   ]);
   assert.equal(board.akumas.rows?.[0]?.contract, bound.contractId);
   assert.equal(board.contracts.rows?.[0]?.debt, held.id);
@@ -204,7 +204,7 @@ test("the ranked World retains readable peers through independent association an
 
   const limited = await view.board({ akumaLimit: 3 });
   assert.ok(!("kind" in limited.akumas) && !("kind" in limited.contracts));
-  assert.deepEqual(limited.akumas.rows?.map((row) => row.id), [settledId, id, peerId]);
+  assert.deepEqual(limited.akumas.rows?.map((row) => row.id), [id, peerId, settledId]);
   assert.equal(limited.akumas.total, 4);
   assert.equal(limited.akumas.more, true);
   assert.deepEqual(limited.contracts.rows?.[0]?.akumas, [
@@ -215,7 +215,7 @@ test("the ranked World retains readable peers through independent association an
   writeFileSync(unreadable.paths.heart, "not a Heart database");
   const paged = await view.board({ akumaLimit: 1 });
   assert.ok(!("kind" in paged.akumas) && !("kind" in paged.contracts));
-  assert.deepEqual(paged.akumas.rows?.map((row) => row.id), [settledId]);
+  assert.deepEqual(paged.akumas.rows?.map((row) => row.id), [id]);
   assert.equal(paged.akumas.skipped, 1);
   assert.deepEqual(paged.contracts.rows?.[0]?.akumas, limited.contracts.rows?.[0]?.akumas);
   assert.match(renderKanshiText(paged), /^  \u25cf  Assigned$/mu);

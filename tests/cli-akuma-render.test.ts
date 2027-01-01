@@ -35,7 +35,7 @@ test("standalone Akuma catalogue foregrounds aliases and shows only caller watch
   const observedAt = "2026-01-02T00:10:00.000Z";
   const text = renderVerb(
     "ls",
-    { selector: "aku/*/*" },
+    { selector: "aku/" },
     {
       kind: "returned",
       value: {

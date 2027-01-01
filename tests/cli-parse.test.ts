@@ -38,28 +38,29 @@ test("valid repository overrides parse for Repo and World selections", () => {
   ]);
 });
 
-test("option matrices preserve supplied, cleared, nested, and alias forms", () => {
+test("ls takes one explicit catalogue and instance filters", () => {
   for (const [raw, selector] of [
-    ["kei/*", "kei/"],
-    ["debt", "debt/"],
-    ["aku", "aku/"],
-    ["aku/*", "aku/*/*"],
-    ["aku/worker/", "aku/worker/*"],
-  ] as const)
-    assert.deepEqual(command(["ls", raw]), { name: "ls", input: { selector }, output: "text" });
-  assert.deepEqual(command(["ls", "--mine"]), {
-    name: "ls",
-    input: { selector: "aku/*/*", mine: true },
-    output: "text",
-  });
-  for (const [raw, selector] of [
-    ["kei", "kei/"],
-    ["kei/*", "kei/"],
-    ["debt", "debt/"],
-    ["debt/*", "debt/"],
-  ] as const)
-    assert.deepEqual(command(["ls", raw, "--mine"]), { name: "ls", input: { selector, mine: true }, output: "text" });
+    ["kei", "kei/"], ["debt", "debt/"], ["aku", "aku/"],
+    ["aku/worker/", "aku/worker"], ["names/", "names"],
+  ] as const) assert.deepEqual(command(["ls", raw]), { name: "ls", input: { selector }, output: "text" });
+  for (const lifecycle of ["active", "settled", "all"]) {
+    assert.deepEqual(command(["ls", "aku", "--mine", `--${lifecycle}`]), {
+      name: "ls", input: { selector: "aku/", mine: true, lifecycle }, output: "text",
+    });
+    refuses([[["ls", "names/", `--${lifecycle}`], /not valid with the Akuma-name catalogue/u]]);
+  }
+  refuses([
+    [["ls"], /ls requires a selector \(kei, debt, aku, aku\/<name>, or names\)/u],
+    [["ls", "--mine"], /ls requires a selector/u],
+    [["ls", "a", "b"], /^ls accepts at most one selector$/u],
+    [["ls", "aku", "--active", "--settled"], /mutually exclusive/u],
+    [["ls", "aku", "--active", "--all"], /mutually exclusive/u],
+    [["ls", "aku", "--settled", "--all"], /mutually exclusive/u],
+    [["ls", "names", "--mine"], /not valid with the Akuma-name catalogue/u],
+  ]);
+});
 
+test("option matrices preserve supplied, cleared, nested, and alias forms", () => {
   assert.deepEqual(command(["bind", "--after", "kei/one", "--after", "kei/two", "--gates=reviewed, strict", "-"]), {
     name: "bind",
     output: "text",
@@ -200,13 +201,11 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
 
 test("malformed option matrix refuses before operation", () => {
   for (const verb of ["bind", "amend"]) refuses([[[verb, "--target", "main", "--no-target", verb === "bind" ? "-" : "kei/example"], /mutually exclusive/u]]);
-  assert.throws(() => command(["ls", "aku/", "--mine"]), CliUsageError);
   for (const value of ["0", "-1", "01", "1e2", "9007199254740992"]) assert.throws(() => command(["verify", "--index", value]), CliUsageError, value);
   for (const options of [["--overwrite"], ["--materialize-conflict"], ["--message", "unused"]])
     refuses([[["deliver", "--dry-run", ...options], /not valid with --dry-run/u]]);
-  for (const argv of [["ls", "aku/*/*", "--caller", "test:root"], ["ls", "aku/", "--mine"]])
-    assert.throws(() => parseArgv(argv), CliUsageError, argv.join(" "));
   refuses([
+    [["ls", "aku", "--caller", "test:root"], /not valid for ls/u],
     [["status", "--repo"], /--repo requires a path/u],
     [["--repo", "/one", "status", "--repo", "/two"], /--repo may appear only once/u],
     [["spawn", "worker", "--workdir", "one", "--workdir", "two"], /duplicate option: --workdir/u],
