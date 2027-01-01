@@ -100,6 +100,9 @@ override `--gates`, `--after`, `--target`/`--no-target`, or associate `--debt`).
 ~~~~markdown
 # <Delivery title>
 
+## Context
+<Optional read-only background; omit for self-contained edits.>
+
 ## Intent
 <Supreme authority: the problem and baseline, the observable outcome that defines
 success (including key refusal/failure behavior), and explicit boundaries/non-goals —
@@ -145,13 +148,11 @@ details serve Intent and are amended if code reality exposes a better path.>
   new test filenames) or narrow module directories. Leave out files you only
   read and avoid top-level globs such as `src/**` or `tests/**` that can trigger
   noisy overlap warnings. One pattern per line; a trailing `/` means `/**`.
-- **Optional read-only extensions (`## References` / `## Context`):** when a
-  Contract depends on read-only docs, prior commits, design notes, or
-  reproduction evidence that do not belong in write `Region`, add an optional
-  `## References` or `## Context` section instead of burying them in a transient
-  `spawn` prompt or cluttering `## Design`. Non-reserved `##` sections are
-  retained in `.keiyaku/KEIYAKU.md` for both Deliverer and Reviewer and remain
-  amendable, while `## Intent` stays supreme authority.
+- **Optional `## Context`:** put durable read-only docs, reference paths, prior
+  commits, design specs, and reproduction evidence here rather than in transient
+  `spawn` prompts, so Deliverer and Reviewer share the same ground truth. Omit it
+  for self-contained edits. Non-reserved `##` sections are retained in
+  `.keiyaku/KEIYAKU.md` and remain amendable, while `## Intent` stays supreme authority.
 - **Gates and `verified`:** omitting gates uses `gates.default` if configured,
   otherwise `reviewed`. Explicit `verify` runs valid `## Verification`
   declarations regardless of gate selection. With `verified`, it records evidence

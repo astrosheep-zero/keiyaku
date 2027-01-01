@@ -26,6 +26,8 @@ Use `Akumas` to delegate implementation, review, verification, or parallel resea
 
 ## 2. Commissioning Context
 
+Put durable read-only background (docs, reference files, commits, repros, specs) in the Contract's `## Context`, not only in a `spawn` prompt, so both Deliverer and Reviewer read it.
+
 - **A `kei/...` association defaults `workdir` to that Contract's appointed worktree** (pass `--workdir`
   explicitly to override, e.g. repo root for a shared reviewer). It does not paste the Contract into your
   prompt, so still state the `Contract` ID, objective, and expected return in the prompt.

@@ -175,7 +175,7 @@ export const verbs = Object.freeze({
     input: z
       .strictObject({
         terms: optText.describe(
-          "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Verification). Exclusive with forkOf.",
+          "Contract Markdown (# Title, ## Intent, ## Design, ## Region; optional ## Context, ## Verification). Exclusive with forkOf.",
         ),
         forkOf: completeContract
           .exactOptional()
