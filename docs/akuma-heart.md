@@ -67,7 +67,9 @@ narration with the same bound, and older name-only activity decoding and
 presentation remain unchanged. A tool narration's native invocation identity is
 retained and projected alongside it, scoped to its Turn, so the same work stays
 correlatable across its start and its later witnessed completion under the one
-durable order. Heart retains and projects observed result text, per-file patches,
+durable order. Heart also retains and projects directly witnessed MCP server and
+tool identities without inferring them from names or changing older records.
+Heart retains and projects observed result text, per-file patches,
 and whole-file write content under the same narration bound and truncation
 semantics. It does not reconstruct missing evidence. An observed empty value
 stays distinct from absence, and older records without those observations keep

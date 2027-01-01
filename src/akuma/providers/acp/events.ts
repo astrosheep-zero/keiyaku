@@ -1,5 +1,11 @@
 import type { SessionUpdate, ToolCallLocation } from "@agentclientprotocol/sdk";
-import { otherToolCall, type AgentEvent, type ToolCall, type ToolResult } from "../../provider.js";
+import {
+  otherToolCall,
+  type AgentEvent,
+  type McpToolIdentity,
+  type ToolCall,
+  type ToolResult,
+} from "../../provider.js";
 import {
   nonblank,
   object,
@@ -74,7 +80,7 @@ export type AcpToolRefinement = (
   update: AcpToolUpdate,
   previous: ReturnType<ToolObservations["get"]>,
   finished: boolean,
-) => { name: string; call: ToolCall | undefined; result?: ToolResult } | undefined;
+) => { name: string; call: ToolCall | undefined; mcp?: McpToolIdentity; result?: ToolResult } | undefined;
 
 function standardObservation(update: AcpToolUpdate, previous?: string): NonNullable<ReturnType<AcpToolRefinement>> {
   const name = nonblank(update.name) ?? nonblank(update.title) ?? previous ?? "ACP tool";
@@ -87,8 +93,9 @@ function emitAcpTool(update: AcpToolUpdate, state: AcpEventState, emit: Emit, re
   const finished = update.status === "completed" || update.status === "failed";
   if (previous?.phase === "completed" || (!finished && !previous && update.sessionUpdate === "tool_call_update"))
     return;
-  const { name, call, result } = refine?.(update, previous, finished) ?? standardObservation(update, previous?.name);
-  const observed = call === undefined ? undefined : { name, call };
+  const { name, call, mcp, result } =
+    refine?.(update, previous, finished) ?? standardObservation(update, previous?.name);
+  const observed = call === undefined ? undefined : { name, call, ...(mcp === undefined ? {} : { mcp }) };
   if (finished || previous?.phase !== "started") flushAcpEvents(state, emit);
   if (finished) {
     state.tools.finish(

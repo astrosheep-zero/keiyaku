@@ -46,6 +46,7 @@ const supportedRow = z.discriminatedUnion("kind", [
       deliveredAt: timestamp, route: z.enum(["launch", "live"]), turnSequence: count,
     })) }),
   z.strictObject({ kind: z.literal("tool"), ...turn, name: nonblank, toolId: text, call,
+    mcp: z.strictObject({ server: nonblank, tool: nonblank }).exactOptional(),
     phase: z.enum(["started", "completed"]), result: result.exactOptional(), truncated }),
   z.strictObject({ kind: z.literal("permission"), ...turn, requests: z.array(z.strictObject({
     id: text, action: text, resources: z.array(text), tool: text.exactOptional(),

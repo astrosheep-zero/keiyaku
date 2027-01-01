@@ -186,6 +186,24 @@ test("Paseo reports only a confirmed runtime model and refuses busy or unconfirm
   await rejectedEffort.closed;
   assert.equal(unconfirmed.requests.some((request) => request.type === "send_agent_message_request"), false);
 });
+test("Paseo retains structured MCP identity through its native timeline", { timeout: 10_000 }, async () => {
+  const wire = new PinnedProtocolFixture();
+  const { attempt, session } = await openPinned(wire);
+  const mcp = { server: "docs", tool: "lookup" };
+  const item = { type: "tool_call", callId: "lookup", name: "docs/lookup",
+    detail: { type: "unknown", input: { page: 1 }, output: null }, error: null } as const;
+  wireTimeline(wire, "wire-own-turn", { ...item, status: "running", mcp });
+  wireTimeline(wire, "wire-own-turn", { ...item, status: "completed" });
+  wireTimeline(wire, "wire-own-turn", { ...item, callId: "flat", status: "completed" });
+  wire.event({ type: "turn_completed", provider: "claude", turnId: "wire-own-turn" });
+  await session.completion;
+  await attempt.closed;
+  const tools = (await narration(session.events)).filter((event) => event.type === "tool");
+  assert.deepEqual(tools.map((event) => [event.id, event.phase, event.mcp]), [
+    ["lookup", "started", mcp], ["lookup", "completed", mcp], ["flat", "completed", undefined],
+  ]);
+});
+
 test("Paseo projection keeps ambiguous installed ACP edits generic and correlates edit/write calls", async () => {
   const server = dirname(createRequire(import.meta.url).resolve("@getpaseo/server"));
   const { ACPAgentSession } = await import(pathToFileURL(join(server, "agent/providers/acp-agent.js")).href);

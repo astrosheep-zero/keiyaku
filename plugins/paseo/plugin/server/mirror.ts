@@ -331,6 +331,7 @@ export function createMirror(sessionId: string, emit: Emit, cwd?: string) {
           const result = row.result && z.json().parse(row.result);
           const failed = row.result?.status === "error";
           item({ type: "tool_call", id: `keiyaku:tool/${toolIdentity}`, callId: `tool/${toolIdentity}`, name: row.name,
+            ...(row.mcp === undefined ? {} : { mcp: row.mcp }),
             detail: toolDetail(row, call, result), metadata: { turnSequence: row.turnSequence, sequence: row.sequence,
               ...(row.truncated === undefined ? {} : { truncated: row.truncated }), call, phase: row.phase,
               ...(result === undefined ? {} : { result }) },

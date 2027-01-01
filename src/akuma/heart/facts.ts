@@ -572,7 +572,16 @@ const toolResultSchema = z.object({
   exitCode: z.number().int().safe().optional(),
 });
 
-const toolFields = { type: z.literal("tool"), id: text, name: text, call: toolCallSchema, truncated };
+const nonblankText = text.refine((value) => value.trim() !== "");
+const mcpToolIdentitySchema = z.strictObject({ server: nonblankText, tool: nonblankText });
+const toolFields = {
+  type: z.literal("tool"),
+  id: text,
+  name: text,
+  call: toolCallSchema,
+  mcp: mcpToolIdentitySchema.optional(),
+  truncated,
+};
 const toolEventSchema = z.union([
   z.object({ ...toolFields, phase: z.literal("started"), result: z.never().optional() }),
   z.object({ ...toolFields, phase: z.literal("completed"), result: toolResultSchema }),
@@ -603,6 +612,7 @@ export type PermissionRequest = z.infer<typeof permissionRequestSchema>;
 export type SearchScope = z.infer<typeof searchScopeSchema>;
 export type ToolInput = z.infer<typeof toolInputSchema>;
 export type ToolCall = z.infer<typeof toolCallSchema>;
+export type McpToolIdentity = z.infer<typeof mcpToolIdentitySchema>;
 export type ToolResult = z.infer<typeof toolResultSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 

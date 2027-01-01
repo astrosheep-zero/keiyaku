@@ -2,6 +2,7 @@ import { selectHistoryPage } from "../history.js";
 import { z } from "zod";
 import {
   permissionRequestSchema,
+  type McpToolIdentity,
   type SearchScope,
   type ToolCall,
   type ToolResult,
@@ -81,6 +82,7 @@ export type ToolRow = Readonly<{
   at: string;
   name: string;
   call: PublicToolCall;
+  mcp?: Readonly<McpToolIdentity>;
   phase: "started" | "completed";
   result?: PublicToolResult;
   toolId: string;
@@ -273,6 +275,7 @@ export function projectFact(fact: TimelineFact): ActivityRow {
           name: event.name,
           toolId: event.id,
           call: publicCall(event.call),
+          ...(event.mcp === undefined ? {} : { mcp: { server: event.mcp.server, tool: event.mcp.tool } }),
           phase: event.phase,
           ...(event.phase === "completed" ? { result: publicResult(event.result) } : {}),
           ...truncated,

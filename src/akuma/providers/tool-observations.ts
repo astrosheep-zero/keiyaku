@@ -1,7 +1,12 @@
-import type { AgentEvent, ToolCall, ToolResult } from "../provider.js";
+import type { AgentEvent, McpToolIdentity, ToolCall, ToolResult } from "../provider.js";
 
-type Observation = Readonly<{ name: string; call: ToolCall }>;
-type ObservationRecord = Readonly<{ name: string; call?: ToolCall; phase: "pending" | "started" | "completed" }>;
+type Observation = Readonly<{ name: string; call: ToolCall; mcp?: McpToolIdentity }>;
+type ObservationRecord = Readonly<{
+  name: string;
+  call?: ToolCall;
+  mcp?: McpToolIdentity;
+  phase: "pending" | "started" | "completed";
+}>;
 
 function strongest(previous: ToolCall | undefined, next: ToolCall): ToolCall {
   if (previous === undefined) return next;
@@ -44,8 +49,10 @@ export class ToolObservations {
     const name = previous?.name ?? observation?.name;
     if (call === undefined || name === undefined) return;
     const phase = result === undefined ? "started" : "completed";
-    this.records.set(id, { name, call, phase });
-    if (result !== undefined) this.emit({ type: "tool", phase: "completed", id, name, call, result });
-    else if (previous?.phase !== "started") this.emit({ type: "tool", phase: "started", id, name, call });
+    const mcp = observation?.mcp ?? previous?.mcp;
+    const fields = { name, call, ...(mcp === undefined ? {} : { mcp }) };
+    this.records.set(id, { ...fields, phase });
+    if (result !== undefined) this.emit({ type: "tool", phase: "completed", id, ...fields, result });
+    else if (previous?.phase !== "started") this.emit({ type: "tool", phase: "started", id, ...fields });
   }
 }

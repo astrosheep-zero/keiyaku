@@ -152,7 +152,8 @@ reading a World. Successful loads are reused; failed checks retry on demand.
   matching clipped answer's continuation under the speech's existing identity.
   Distinct answers and the underlying SDK history stay intact. Canceled outcomes
   close the Turn without an error item.
-- **Tool details**: native tool items use Turn-scoped tool identities. A
+- **Tool details**: native tool items use Turn-scoped tool identities. The
+  mirror passes through witnessed MCP server and tool identities to Paseo. A
   successful whole-image read adds an inline preview, resolving relative paths
   against the Akuma's execution directory when known (SVG only for `imageView`).
   Observed file patches become single- or multi-file edit diffs; observed text

@@ -155,7 +155,9 @@ function emitItem(
   const name = itemToolName(item, kind);
   const call = itemToolCall(item, kind, name);
   if (call === undefined) return;
-  const observation = { name, call };
+  const server = kind === "mcpToolCall" ? nonblank(item.server) : undefined;
+  const tool = nonblank(item.tool);
+  const observation = { name, call, ...(server === undefined || tool === undefined ? {} : { mcp: { server, tool } }) };
   if (completed) state.tools.finish(id, observation, itemToolResult(item));
   else state.tools.start(id, observation);
 }

@@ -11,7 +11,14 @@ const OBSERVED_TEXT_TRUNCATION_MARKER = "\n…[truncated]";
 export const AGENT_EVENT_QUEUE_LIMIT = 256;
 
 export { decodeAgentEvent } from "./heart/facts.js";
-export type { AgentEvent, PermissionRequest, SearchScope, ToolCall, ToolResult } from "./heart/facts.js";
+export type {
+  AgentEvent,
+  McpToolIdentity,
+  PermissionRequest,
+  SearchScope,
+  ToolCall,
+  ToolResult,
+} from "./heart/facts.js";
 import type { AgentEvent, ToolCall, ToolResult, ToolInput } from "./heart/facts.js";
 
 function boundedToolCall(call: ToolCall): Readonly<{ value: ToolCall; truncated: boolean }> {
@@ -163,23 +170,17 @@ export function encodeAgentEvent(event: AgentEvent): AgentEvent {
       const call = boundedToolCall(event.call);
       const name = boundedEventText(event.name);
       const result = event.phase === "completed" ? boundedToolResult(event.result) : undefined;
+      const fields = {
+        type: event.type,
+        id: event.id,
+        name,
+        call: call.value,
+        ...(event.mcp === undefined ? {} : { mcp: { server: event.mcp.server, tool: event.mcp.tool } }),
+      };
       return marked(
-        event.phase === "started"
-          ? {
-              type: event.type,
-              id: event.id,
-              phase: event.phase,
-              name,
-              call: call.value,
-            }
-          : {
-              type: event.type,
-              id: event.id,
-              phase: event.phase,
-              name,
-              call: call.value,
-              result: result!.value,
-            },
+        result === undefined
+          ? { ...fields, phase: "started" }
+          : { ...fields, phase: "completed", result: result.value },
         name !== event.name || call.truncated || result?.truncated === true,
       );
     }

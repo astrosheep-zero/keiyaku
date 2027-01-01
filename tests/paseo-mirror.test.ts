@@ -3,11 +3,15 @@ import test from "node:test";
 import { ProviderEventSchema, type ProviderEvent } from "@getpaseo/plugin/server/provider";
 import { historySchema, type History, type Row } from "../plugins/paseo/plugin/server/keiyaku.js";
 import { createMirror } from "../plugins/paseo/plugin/server/mirror.js";
+import { decodeActivityRow } from "../src/akuma/heart/facts.js";
+import { projectFact } from "../src/akuma/projection.js";
+import { encodeAgentEvent, type AgentEvent } from "../src/akuma/provider.js";
 
 const at = "2026-10-15T00:00:00.000Z";
 type ToolRow = Extract<Row, { kind: "tool" }>;
-const window = (rows: Row[]): History => historySchema.parse({ rows, omitted: 0, hasEarlier: false, hasLater: false,
-  historyLost: false, lowestRetained: rows[0]?.sequence ?? null, highest: Math.max(0, ...rows.map((row) => row.sequence)) });
+const window = <T extends { sequence: number }>(rows: readonly T[]): History =>
+  historySchema.parse({ rows, omitted: 0, hasEarlier: false, hasLater: false, historyLost: false,
+    lowestRetained: rows[0]?.sequence ?? null, highest: Math.max(0, ...rows.map((row) => row.sequence)) });
 const turn = (sequence: number): Row => ({ kind: "turn", sequence, bodySequence: sequence, at });
 const failed = (sequence: number, turnSequence: number): Row => ({ kind: "outcome", sequence, turnSequence, at,
   outcome: { kind: "failed", diagnostic: "turn failed" } });
@@ -139,6 +143,30 @@ test("generic invocation previews, truncation, exact results and thought output 
   assert.equal(call.metadata?.truncated, true);
   assert.deepEqual(call.metadata?.call, invocation);
   assert.deepEqual(note, notice("note/4", "compacted context"));
+});
+
+test("Heart and the mirror preserve witnessed MCP identity alongside an unchanged older tool", () => {
+  const { events, mirror } = collect();
+  const name = "docs/lookup";
+  const mcp = { server: "docs", tool: "lookup" };
+  const call = { kind: "other", display: name } as const;
+  const legacy = { type: "tool", phase: "completed", id: "older", name, call, result: ok } satisfies AgentEvent;
+  const retained = (sequence: number, event_json: string) => {
+    const row = projectFact(decodeActivityRow({ sequence, turn_sequence: 1, at, event_json }));
+    assert.ok(row.kind === "tool");
+    return row;
+  };
+  const started = encodeAgentEvent({ type: "tool", phase: "started", id: "mcp", name, call, mcp });
+  const completed = encodeAgentEvent({ ...legacy, id: "mcp", mcp });
+  const rows = [retained(2, JSON.stringify(legacy)), retained(3, JSON.stringify(started)),
+    retained(4, JSON.stringify(completed))];
+  assert.deepEqual(rows.map((row) => row.mcp), [undefined, mcp, mcp]);
+  mirror.publish(window([turn(1), ...rows]));
+  const calls = callsOf(events);
+  assert.deepEqual(calls.map((item) => [item.callId, item.status, item.mcp]), [
+    ["tool/1/older", "completed", undefined], ["tool/1/mcp", "running", mcp], ["tool/1/mcp", "completed", mcp],
+  ]);
+  assert.ok(!Object.hasOwn(calls[0]!, "mcp"));
 });
 
 test("tool details keep observed output, empty values, and single patches", () => {

@@ -45,26 +45,32 @@ function nativeCall(name: string, input: Readonly<Record<string, unknown>> | und
       return fileChangeToolCall("update", nonblank(input.Path));
     case "search_web":
       return searchToolCall(input.query, "web");
-    case "call_mcp_tool": {
-      const server = nonblank(input.ServerName);
-      const tool = nonblank(input.ToolName);
-      if (server && tool) return otherToolCall(server + "/" + tool, input.Arguments);
-    }
   }
   return undefined;
+}
+
+function nativeInvocation(name: string, rawInput: unknown) {
+  const input = object(rawInput);
+  if (name === "call_mcp_tool" && input !== undefined) {
+    const server = nonblank(input.ServerName);
+    const tool = nonblank(input.ToolName);
+    if (server !== undefined && tool !== undefined) {
+      return { call: otherToolCall(`${server}/${tool}`, input.Arguments), mcp: { server, tool } };
+    }
+  }
+  return { call: nativeCall(name, input) };
 }
 
 const relayed = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:.+$/iu;
 
 const refineTool: AcpToolRefinement = (update, previous, finished) => {
   const name = nonblank(update.name) ?? previous?.name ?? nonblank(update.title) ?? "ACP tool";
-  const call = nativeCall(name, object(update.rawInput));
-  if (!call && !(finished && previous?.call)) return undefined;
-  if (!finished) return { name, call };
+  const observed = { name, ...nativeInvocation(name, update.rawInput) };
+  if (!observed.call && !(finished && previous?.call)) return undefined;
+  if (!finished) return observed;
   const command = name === "run_command" ? object(update.rawOutput) : undefined;
   return {
-    name,
-    call,
+    ...observed,
     result: toolResult(
       update.status === "completed" ? "ok" : "error",
       stringValue(command?.output) ?? acpToolOutput(update),

@@ -82,18 +82,21 @@ function completedToolCall(
 
 function narrateToolCall(item: ToolCallItem, tools: ToolObservations): void {
   const { detail } = item;
+  const server = nonblank(item.mcp?.server);
+  const tool = nonblank(item.mcp?.tool);
+  const fields = { name: item.name, ...(server === undefined || tool === undefined ? {} : { mcp: { server, tool } }) };
   // The ACP mapper's edit/delete projection substitutes its display title
   // for a missing path and puts ordinary result text in the patch field.
   const ambiguousEdit = detail.type === "edit" && (item.metadata?.kind === "edit" || item.metadata?.kind === "delete");
   if (item.status === "running") {
-    tools.start(item.callId, { name: item.name, call: ambiguousEdit ? otherToolCall(item.name) : toolCall(item) });
+    tools.start(item.callId, { ...fields, call: ambiguousEdit ? otherToolCall(item.name) : toolCall(item) });
     return;
   }
   const observed = tools.get(item.callId);
   if (observed?.phase === "completed") return;
   tools.finish(
     item.callId,
-    { name: item.name, call: completedToolCall(item, detail, observed, ambiguousEdit) },
+    { ...fields, call: completedToolCall(item, detail, observed, ambiguousEdit) },
     toolResult(item.status === "completed" ? "ok" : "error", detailOutput(detail)),
   );
 }

@@ -1059,6 +1059,23 @@ function codexSink() {
   };
 }
 
+test("Codex keeps witnessed MCP identity across sparse completion but not on dynamic tools", async () => {
+  const { observe, drain } = codexSink();
+  const mcp = { server: "docs", tool: "lookup" };
+  const native = { id: "mcp", type: "mcpToolCall" };
+  observe("item/started", { item: { ...native, ...mcp } });
+  observe("item/completed", { item: native });
+  observe("item/completed", { item: { ...mcp, id: "dynamic", type: "dynamicToolCall", namespace: mcp.server } });
+  observe("item/completed", { item: { ...native, id: "blank", ...mcp, server: " " } });
+  const tools = (await drain()).filter((event) => event.type === "tool");
+  assert.deepEqual(tools.map((event) => [event.id, event.phase, event.name, event.mcp]), [
+    ["mcp", "started", "docs/lookup", mcp],
+    ["mcp", "completed", "docs/lookup", mcp],
+    ["dynamic", "completed", "docs/lookup", undefined],
+    ["blank", "completed", "unknown/lookup", undefined],
+  ]);
+});
+
 test("Codex uses completed output and all reported patches without retaining stale diff counts", async () => {
   const { observe, drain } = codexSink();
   const file = { id: "edit", type: "fileChange" };

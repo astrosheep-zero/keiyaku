@@ -600,6 +600,11 @@ test("Antigravity tool evidence retains structural inputs, command results and A
   assert.deepEqual(completed[0]?.result, { status: "error", exitCode: 2, output: "failed" });
   assert.deepEqual(completed[1]?.result, { status: "ok", output: "contents" });
   assert.deepEqual(completed[6]?.result, { status: "ok", output: "output" });
+  const mcp = { server: "docs", tool: "lookup" };
+  assert.deepEqual(events.flatMap((event) => event.type === "tool" && event.mcp !== undefined
+    ? [[event.id, event.phase, event.mcp]] : []), [
+    ["call_mcp_tool", "started", mcp], ["call_mcp_tool", "completed", mcp],
+  ]);
 });
 
 test("only native error clauses at the start or in a final warning line mask end_turn", timeout, async () => {
