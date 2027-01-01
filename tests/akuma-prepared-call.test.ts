@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -41,46 +41,6 @@ const cleanBirth: BodyLauncher = async (launch) => {
 
 const prepareCall = async (world: WorldRoot, load: () => Promise<Settings>, signal: AbortSignal, host: BodyLauncher) =>
   prepareAkumaCall(world, { settings: await load(), akumaName: "worker", cwd: world, initialTell, signal }, host);
-
-test("bounded spawn owns observation from allocation through its fast first answer", async (t) => {
-  const { world, load } = await preparedFixture(t);
-  const output = join(world, "trace.jsonl");
-  writeFileSync(join(world, "trace.mjs"), `
-    import { appendFileSync } from "node:fs";
-    export default {
-      manifest: { id: "trace", apiVersion: 1 },
-      activate() {
-        const record = row => appendFileSync(${JSON.stringify(output)}, JSON.stringify(row) + "\\n");
-        return {
-          waitDeferral({ akumaIds }) { record(["acquire", akumaIds]); return { close() { record(["close"]); } }; },
-          signals: {
-            "akuma.turn-outcome": s => record(["produced", s.akumaId, s.turnSequence]),
-            "akuma.outcome-observed": s => record(["observe", s.akumaId, s.historyId]),
-          },
-        };
-      },
-    };
-  `);
-  writeFileSync(join(world, ".keiyaku", "settings.json"), JSON.stringify({ plugins: { square: { enabled: false }, trace: { package: "./trace.mjs" } } }));
-  const settings = await load();
-  const trace = () => readFileSync(output, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-  const api = akumasWithLauncher(world, async launch => {
-    if (launch.seed) {
-      assert.deepEqual(trace(), [["acquire", [launch.seed.id]]]);
-      assert.equal(await readSoul(launch.paths), null);
-    }
-    await driveAkumaBody(launch, adapter, { now: () => AT });
-    return { completed: Promise.resolve({ diagnostic: "fixture finished" }), async cancel() {}, release() {} };
-  });
-  const result = await api.spawn({ akumaName: "worker", prompt: "work", mode: "wait", settings, signal: t.signal });
-  assert.equal(result.answerState, "answered");
-  assert.equal(result.answer, "first answer");
-  const { akumaId, tellId } = result;
-  const tell = await readTell(pathsForAkumaId(world, akumaId), tellId!);
-  assert.ok(tell?.binding);
-  const turn = tell.binding.turnSequence;
-  assert.deepEqual(trace(), [["acquire", [akumaId]], ["produced", akumaId, turn], ["observe", akumaId, `turn/${turn}`], ["close"]]);
-});
 
 test("targeted spawn freezes the scoped personality and admits options once per birth", async (t) => {
   const { world, definitions, worker, home } = await preparedFixture(t);

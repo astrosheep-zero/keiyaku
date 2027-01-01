@@ -139,6 +139,23 @@ test("plain fallback keeps the authored request and literal receipt but proves n
   assert.deepEqual(tell.badges, []);
 });
 
+test("structured dispatch cards distinguish a birth receipt from a Tell answer", () => {
+  const receipt = `spawned ${akumaId}`;
+  const spawn = card("keiyaku_spawn", { akumaName: "worker", prompt: "Check it" }, {
+    content: [{ type: "text", text: receipt }],
+    structuredContent: modelOutputSchemas.spawn.parse({ kind: "spawned", akumaId, cwd: "/repo", turn: "turn/1" }),
+  });
+  assert.equal(spawn?.copyId, akumaId);
+  assert.equal(spawn.bodyKind, "receipt");
+  assert.equal(spawn.body, receipt);
+
+  const tell = card("keiyaku_tell", { selector: akumaId, prompt: "Explain", wait: "2m" }, {
+    kind: "told", akumaId, tellId: "follow-up", outcome: { state: "done", turn: "turn/2", answer: "The answer" },
+  });
+  assert.equal(tell?.bodyKind, "answer");
+  assert.equal(tell.body, "The answer");
+});
+
 test("structured receipts leave failed checks and explicit target lag visible", () => {
   const receipt = "verify finished";
   const verify = card("mcp__keiyaku__verify", { selector: contractId }, {

@@ -215,11 +215,9 @@ A library host may capture diagnostics through an immutable Akuma composition
 capability. It observes only diagnostics produced in that host process, never
 remote Body logs, and cannot change public results.
 Independent handles may select independent destinations. Local public
-observations default to line-oriented stderr; spawn observations keep their
-existing Akuma log and additionally notify an explicitly selected host.
-CLI output remains owned by its process edge, and Body observations retain
-their own log custody. Body execution and spawn composition share one Akuma-owned
-best-effort diagnostic log writer; failure to write never changes product results.
+observations default to line-oriented stderr. CLI output remains owned by its
+process edge, and Body observations retain their own Akuma-owned best-effort
+diagnostic log custody. Failure to write never changes product results.
 
 Activation remains process-local and is selected once per World. Activation
 diagnostics belong to the producer that initiated activation; delivery
@@ -237,15 +235,9 @@ and reports lost custody diagnostically, never recreating an expired scope.
 Completion, timeout, cancellation, decode failure, and partial or late acquisition
 all release only that invocation's suppressions after stopping renewal.
 
-A bounded spawn validates its complete native recipe before allocating one child
-coordinate. Observation acquires suppression for that coordinate before the same
-allocation is initialized, published, and given its first ordinary Tell. No
-input-correlation substitute or public allocation hook exists. Suppression does
-not prove birth, and cancellation around acquisition leaves judgment of that
-same allocation to the ordinary birth owner. Detached and prompt-free spawns
-acquire no answer resource. Wait and idle establish only final
-snapshot outcomes; Tell observation and bounded spawn establish only the exact
-admitted input's outcome.
+Wait and idle establish only final snapshot outcomes; Tell observation
+establishes only the exact admitted input's outcome. Spawn does not acquire a
+Turn observation resource.
 
 Established exact Turn observation records permanent exact suppression for its
 explicit observer Owner, or the observing execution's selected local Owner.
@@ -298,8 +290,8 @@ Signals expose no provider, lifecycle, Settlement, or continuation custody.
   blocking provider retirement. Terminal-cleanup outcomes emit in commit order
   before Body-end delivery without holding failure settlement or leash release.
 - **`akuma.outcome-observed`:** emitted in the observing process when public
-  Akuma reads (status, wait/idle, history, stream, Tell observation, bounded
-  spawn; never roster, board, incidental reads, or lifecycle production)
+  Akuma reads (status, wait/idle, history, stream, Tell observation; never
+  roster, board, incidental reads, or lifecycle production)
   establish an exact retained answered, failed, or canceled outcome. Knowing it
   exists neither consumes its body nor judges idle; each operation deduplicates
   within itself and delivers concurrent bounded attempts over only its observed

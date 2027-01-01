@@ -5,7 +5,7 @@ import test, { type TestContext } from "node:test";
 import { AkumaOwner } from "../src/akuma/akuma-owner.js";
 import { loadPreparedArchetype } from "../src/akuma/archetype.js";
 import { HeldAkumaLeash, readSoul, readTell } from "../src/akuma/heart/index.js";
-import { createProviderAttempt, type DriveInput, type ProviderAdapter } from "../src/akuma/provider.js";
+import { createProviderAttempt, type ProviderAdapter } from "../src/akuma/provider.js";
 import { claudeProvider } from "../src/akuma/providers/claude/index.js";
 import { pathsForAkumaId } from "../src/akuma/identity.js";
 import { AkumaHost, Akumas, Keis, KeiyakuError, Repo, Settings, World, isKeiyakuError } from "../src/index.js";
@@ -18,7 +18,7 @@ import { repositoryAt } from "../src/git/repository.js";
 import { parseAkumaAlias } from "../src/identity/selector.js";
 import { installHostAcpFixture } from "./support/acp-host-fixture.js";
 import { noBodyLaunch } from "./support/akuma-fixtures.js";
-import { agentEvents, answering, bornWorld, fixtureAdapter, fixtureHost } from "./support/akuma-tell.js";
+import { agentEvents, answering, bornWorld, controlledAttempt, fixtureHost } from "./support/akuma-tell.js";
 import { accepted, document, repositoryWithMain } from "./support/library-verbs.js";
 import { deferred, expectBodySettles, temporaryDirectory } from "./support/process.js";
 import { assertWireRoundTrip } from "./support/schema-parity.js";
@@ -29,9 +29,11 @@ isolateUserHome();
 const AT = "2026-11-11T00:00:00.000Z";
 const display = { columns: 100, color: false };
 
-test("malformed explicit callers refuse before public spawn or fork allocates", async (t) => {
+test("Invalid creation inputs refuse before spawn or fork allocates", async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-caller-refusal-"));
   const api = Akumas.of(world);
+  const formerInput = { akumaName: "worker", mode: undefined };
+  await assert.rejects(api.spawn(formerInput), { category: "invalid-input", message: /unknown field: mode/u });
   const caller = { kind: "unknown" } as never;
   await assert.rejects(api.spawn({ akumaName: "worker", caller }), /Invalid Akuma caller/u);
   await assert.rejects(api.fork({ akuma: "aku/worker/1234abcd", at: "turn/1", caller }), /Invalid Akuma caller/u);
@@ -62,22 +64,16 @@ test("prompt-free spawn settles without a Turn and an immediate Tell uses its fr
   }
 });
 
-test("Spawn retains birth on failed first admission and observes only its own first Turn", { timeout: 20_000 }, async (t) => {
+test("Spawn retains birth on failed first admission and returns before the submitted Turn ends", { timeout: 20_000 }, async (t) => {
   const world = await World.at(temporaryDirectory(t, "keiyaku-initial-tell-"));
   const home = join(world, "home");
   mkdirSync(join(home, "akumas"), { recursive: true });
   writeFileSync(join(home, "akumas", "worker.md"), "---\nprovider: claude\n---\n");
-  const echo = ({ signal, launchTells }: DriveInput) => createProviderAttempt(signal, async custody => {
-    custody.own({ closed: Promise.resolve(), forceDispose: async () => {} });
-    const opening = launchTells[0]!;
-    return {
-      admission: { fence: opening.id },
-      events: agentEvents({ type: "session", coordinate: { sessionId: "echo-session" } }),
-      completion: Promise.resolve({ kind: "answered" as const, answer: opening.text, historyId: opening.id }),
-    };
+  const { adapter, completion } = controlledAttempt({
+    events: agentEvents({ type: "session", coordinate: { sessionId: "opening" } }),
+    closure: Promise.resolve(),
   });
-  const adapter = { ...fixtureAdapter(echo), resume: echo };
-  const { spawn, bodies } = fixtureHost(t, adapter, AT);
+  const { spawn } = fixtureHost(t, adapter, AT);
   const api = akumasWithLauncher(world, spawn);
   const cwd = temporaryDirectory(t, "keiyaku-vanishing-workdir-");
   const parked = `${cwd}.parked`;
@@ -90,7 +86,7 @@ test("Spawn retains birth on failed first admission and observes only its own fi
       renameSync(parked, cwd);
     }
   });
-  const failed = await api.spawn({ akumaName: "worker", home, cwd, prompt: "not admitted", mode: "detach" });
+  const failed = await api.spawn({ akumaName: "worker", home, cwd, prompt: "not admitted" });
   admission.mock.restore();
   assert.ok(failed.kind === "failed");
   assert.match(failed.errors[0], /tell failed.*frozen execution directory .* no longer exists/u);
@@ -99,28 +95,17 @@ test("Spawn retains birth on failed first admission and observes only its own fi
   assert.equal((await child.status()).life, "asleep");
   assert.deepEqual((await child.history()).events, []);
 
-  let openingId: string | undefined;
-  let laterTurn: string | undefined;
-  const result = await api.spawn({
-    akumaName: "worker", home, cwd: world, prompt: "opening answer", mode: "wait", signal: t.signal,
-    observe: {
-      admitted: async (tell, id) => {
-        openingId = tell.tellId;
-        await Promise.all(bodies);
-        const later = await api.tell({ akuma: id, prompt: "later answer", wait: true, signal: t.signal });
-        assert.ok(later.kind === "told" && later.outcome?.state === "done", JSON.stringify(later));
-        assert.equal(later.outcome.answer, "later answer");
-        laterTurn = later.outcome.turn;
-      },
-    },
+  const prompt = "opening input";
+  const result = await api.spawn({ akumaName: "worker", home, cwd: world, prompt, signal: t.signal }).finally(() => {
+    completion.resolve({ kind: "answered", answer: "opening answer" });
   });
-  assert.equal(result.answerState, "answered", JSON.stringify(result));
-  assert.equal(result.answer, "opening answer");
-  assert.ok(openingId && laterTurn);
-  assert.equal(result.tellId, openingId);
-  const tell = await readTell(pathsForAkumaId(world, result.akumaId), openingId);
-  assert.ok(tell?.binding);
-  assert.notEqual(`turn/${tell.binding.turnSequence}`, laterTurn);
+  assert.ok(result.kind === "spawned" && result.tellId, JSON.stringify(result));
+  const tell = await readTell(pathsForAkumaId(world, result.akumaId), result.tellId);
+  assert.equal(tell?.body, prompt);
+  assert.ok(tell.binding);
+  const settled = await api.akuma(result.akumaId).wait({ timeoutMs: 5_000, signal: t.signal });
+  assert.equal(settled.reason, "completed");
+  assert.equal(settled.status.state, "done", JSON.stringify(settled));
 });
 
 async function forkSource(t: TestContext) {
@@ -216,7 +201,7 @@ test("archetype chains refuse missing bases, malformed names, cycles, and no pro
   }
 });
 
-test("creation preserves birth and first input across ordered association and observation failures", { timeout: 90_000 }, async (t) => {
+test("creation preserves birth and first input across ordered association failures", { timeout: 90_000 }, async (t) => {
   const repository = repositoryWithMain();
   const world = await World.at(repository.path);
   const repo = await Repo.at(world);
@@ -228,7 +213,7 @@ test("creation preserves birth and first input across ordered association and ob
   mkdirSync(join(home, "akumas"));
   writeFileSync(join(home, "akumas", "worker.md"), "---\nprovider: claude\n---\n");
   const api = akumasWithLauncher(world, fixtureHost(t, answering("exact text answer"), AT).spawn);
-  const input = { akumaName: "worker", prompt: "opening", home, mode: "wait" as const };
+  const input = { akumaName: "worker", prompt: "opening", home };
   await assert.rejects(api.spawn({ ...input, contract: keis.kei("kei/missing" as never) }), /no appointed worktree/u);
   const alias = parseAkumaAlias("@unchanged");
   const parent = await api.spawn({ ...input, contract: bound.kei, alias });
@@ -236,6 +221,7 @@ test("creation preserves birth and first input across ordered association and ob
   assert.equal(parent.cwd, bound.worktreePath);
   assert.equal(parent.contract, bound.contractId);
   assertWireRoundTrip(spawnNormalResultSchema, parent);
+  assert.equal((await api.akuma(parent.akumaId).wait({ timeoutMs: 5_000, signal: t.signal })).status.state, "done");
 
   t.mock.method(claudeProvider as Required<typeof claudeProvider>, "fork", () =>
     createProviderAttempt(undefined, async () => ({ session: { sessionId: "forked-session" } })),
@@ -250,8 +236,6 @@ test("creation preserves birth and first input across ordered association and ob
   const result = await api.spawn({ ...input, contract: bound.kei, alias });
   assert.ok(result.kind === "failed" && result.tellId);
   assert.match(result.errors[0], /dispatch failed \(publication-failed\)/u);
-  assert.equal(result.answerState, "answered");
-  assert.equal(result.answer, "exact text answer");
   const paths = pathsForAkumaId(world, result.akumaId);
   assert.equal((await readSoul(paths))?.id, result.akumaId);
   assert.equal((await readTell(paths, result.tellId))?.body, input.prompt);
@@ -259,16 +243,8 @@ test("creation preserves birth and first input across ordered association and ob
   assertWireRoundTrip(spawnNormalResultSchema, result);
   const completed = { kind: "returned" as const, value: result };
   assert.equal(classifyVerb("spawn", completed), "failed");
-  assert.match(renderVerb("spawn", input, completed, display), /born \(spawn failed\).*\n[\s\S]*exact text answer/u);
+  assert.match(renderVerb("spawn", input, completed, display), /born \(spawn failed\).*\n[\s\S]*dispatch failed/u);
 
-  const stopped = await api.spawn({
-    ...input, contract: bound.kei, observe: { observe() { throw new Error("observation unavailable"); } },
-  });
-  assert.ok(stopped.kind === "failed");
-  const [dispatchError, observationError] = stopped.errors;
-  assert.equal(stopped.errors.length, 2);
-  assert.match(dispatchError, /dispatch failed/u);
-  assert.match(observationError!, /observation failed/u);
   const child = await api.fork({ akuma: parent.akumaId, repo });
   assert.ok(child.kind === "failed" && child.childAkumaId);
   assert.match(child.errors[0], /dispatch failed \(publication-failed\)/u);

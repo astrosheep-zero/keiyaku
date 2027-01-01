@@ -58,7 +58,6 @@ export type {
 } from "./akuma/index.js";
 export type { TellObserver } from "./akuma/akuma-selection-execution.js";
 export type { LiveStatusObservation } from "./akuma/akuma-observe.js";
-export type { SpawnWaitObserver } from "./library/akuma-creation.js";
 export type { ContractId, ContractState } from "./core/facts/types.js";
 export { Kanshi } from "./kanshi/index.js";
 export type {
@@ -95,7 +94,6 @@ export type {
   ForkResult,
   SpawnInput,
   SpawnResult,
-  SpawnWaitHead,
 } from "./library/akumas.js";
 export type { ContractWaitInput, ContractWaitOptions, ContractWaitResult } from "./library/contract-wait.js";
 export type {

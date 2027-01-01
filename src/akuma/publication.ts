@@ -92,7 +92,7 @@ type ConfirmedBirth = Readonly<{ child: AllocatedAkuma; tell?: never; failure?: 
 
 async function publishAllocated(
   child: AllocatedAkuma,
-  launch: Launch | Readonly<{ stopped: unknown }>,
+  launch: Launch,
   signal?: AbortSignal,
   awaitAsleep = false,
 ): Promise<ConfirmedBirth> {
@@ -144,7 +144,6 @@ async function publishAllocated(
   try {
     await initializeHeart(paths);
     signal?.throwIfAborted();
-    if (typeof launch !== "function") throw launch.stopped;
     owned = await launch(child);
     const noteExit = (cause: unknown) => {
       completion.exit = { cause };
@@ -153,7 +152,7 @@ async function publishAllocated(
     await watchBirth();
     if (awaitAsleep) await awaitAsleepBirth(paths, signal);
   } catch (error) {
-    const cause = signal?.aborted === true ? signal.reason : typeof launch === "function" ? error : launch.stopped;
+    const cause = signal?.aborted === true ? signal.reason : error;
     failure = { cause };
     if (!confirmed)
       await settleUnborn(cause).catch(() => {
@@ -205,7 +204,6 @@ type SpawnBirthInput = BirthContext &
     home?: string;
     settings?: Settings;
     initialTell?: InitialTell;
-    observeAnswer?: boolean;
     contractId?: string;
   }>;
 
@@ -220,7 +218,7 @@ async function admitSpawnOptions(archetype: Awaited<ReturnType<typeof loadPrepar
   return admitted.options;
 }
 
-/** Validate the recipe, then reserve exactly one coordinate before observer acquisition. */
+/** Validate the recipe before reserving a child coordinate. */
 export async function prepareAkumaCall(
   world: WorldRoot,
   { akumaName, cwd, bare = false, home, settings, contractId, ...context }: SpawnBirthInput,
@@ -249,11 +247,6 @@ export async function prepareAkumaCall(
 }
 
 type PreparedAkumaCall = Awaited<ReturnType<typeof prepareAkumaCall>>;
-
-/** A canceled observer still owes its allocated coordinate the ordinary birth judgment. */
-export async function discardPreparedCall({ allocated, context }: PreparedAkumaCall, reason: unknown): Promise<void> {
-  await publishAllocated(allocated, { stopped: reason }, context.signal);
-}
 
 async function recordBirth(world: WorldRoot, child: AkumaId, action: "spawn" | "fork", context: BirthContext) {
   await attemptAttributionWrite(
@@ -312,7 +305,7 @@ export async function publishAkumaCall({
       child,
       tell: await owner.settleTell(admitted, tellWakeRuntime(spawn), {
         ...control,
-        mode: context.observeAnswer ? "observe" : "submission",
+        mode: "submission",
       }),
     };
   } catch (failure) {

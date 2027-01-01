@@ -26,8 +26,6 @@ export function renderCallText(result: SpawnResult, input: SpawnPresentation = {
     ...(result.previousAkumaId === undefined ? [] : [`alias moved · previous ${result.previousAkumaId}`]),
     ...(result.undelivered === true ? ["input undelivered"] : []),
     ...(result.turn === undefined ? [] : [result.turn]),
-    ...(result.answerState === undefined ? [] : [result.answerState]),
-    ...(result.answer === undefined ? [] : exactIndentedLines(result.answer, "")),
     ...warningLines(result.warnings),
     ...(result.kind === "failed" ? warningLines(result.errors) : []),
     ...(diagnostic === undefined ? [] : exactIndentedLines(`reason ${diagnostic}`, "")),

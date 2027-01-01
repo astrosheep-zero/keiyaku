@@ -32,8 +32,8 @@ producer ownership, and failure isolation belong to [plugins.md](plugins.md).
 
 Akuma creation is owned by Akuma itself. Package composition may add a requested
 Contract Dispatch and then a requested Alias move. Birth or fork is the leading,
-irreversible result: a later Dispatch, Alias, or observation failure is reported
-as its own integration stage and never rolls back the Akuma. A Dispatch failure
+irreversible result: a later Dispatch or Alias failure is reported as its own
+integration stage and never rolls back the Akuma. A Dispatch failure
 prevents the requested Alias move; an Alias failure preserves Dispatch. Spawn's
 post-birth association waits share the existing acquisition rule: only the
 caller's stop bounds either wait, and stopping a wait cannot claim the effect.
@@ -44,21 +44,13 @@ turn; it may carry an existing Dispatch relation to its child, optionally bind a
 new Alias, and optionally submit an initial prompt after birth and association,
 while never inheriting the source's Alias or inventing a provider fork capability. A fork
 confirms its child at durable birth without waiting for the Body to sleep. A later launch stop preserves that confirmed
-identity and cause instead of reporting an unborn fork. The submitting process
-writes spawn wiring after the birth and first-Tell attempt, before optional
-answer observation. Dispatch and Alias remain independent cross-product
-authority, not child identity. Creation completes only when its requested
-association work completes. Later stops retain all independently observed stage
-failures in their operation order, including an observation failure after
-failed association; none can replace earlier evidence. A first Tell precedes
-Dispatch, requested Alias follows successful Dispatch, and requested answer
-observation follows association.
-Bounded-spawn observation starts only after native validation and child
-allocation, with notification suppression for that exact coordinate before
-publication and first input. If observation stops there, the ordinary birth
-owner still judges that allocation; an unborn diagnostic does not authorize
-Dispatch or Alias publication for it. There is no public caller-selected
-identity or alternate admission path.
+identity and cause instead of reporting an unborn fork. Spawn attempts the
+first Tell after birth, then publishes any requested Dispatch and moves any
+requested Alias. Dispatch and Alias remain independent cross-product authority,
+not child identity. Creation completes only when its requested association
+work completes. Later stops retain independently observed stage failures in
+operation order; none can replace earlier evidence. There is no public
+caller-selected identity or alternate admission path.
 
 Caller-selected World, Contract, and execution directory are validated before
 birth. World proof happens once at the outer boundary. An explicit execution
@@ -96,10 +88,11 @@ or facade integration stage. Their absence or failure neither alters birth nor
 creates an additional public result arm; [plugins.md](plugins.md) owns their
 process-local lifetime and diagnostics. Public selection observations explicitly
 participate in identified-outcome observation, while association reads and
-roster expansion do not. Wait uses its compact final native evidence; Tell and
-bounded spawn use exact input-bound evidence in the observing process. Composition never
-rereads later state to infer the identity of an earlier observed answer. Ordinary creation answers omit routine stage inventories and repeated input.
-A later integration or observation failure retains the born child, exact admitted
+roster expansion do not. Wait uses its compact final native evidence; Tell
+observation uses exact input-bound evidence. Composition never rereads later
+state to infer the identity of an earlier observed answer. Ordinary creation
+answers omit routine stage inventories and repeated input.
+A later integration failure retains the born child, exact admitted
 input, confirmed association evidence, and ordered diagnostics. Required stops
 are distinct from optional warnings; neither conceals independently confirmed facts.
 Lack of an input receipt does not prove non-admission; an already admitted Tell
@@ -111,13 +104,12 @@ causes and gives independent invocations separate receipts. Public consumers
 need no adapter projection or execution capability to inspect that evidence;
 an arbitrary foreign error property does not establish confirmed admission.
 
-Ordinary spawn confirms clean birth and, when an instruction is supplied, exact
+Spawn confirms clean birth and, when an instruction is supplied, exact
 first-Tell submission through the Akuma owner, without a second birth-readiness
-judgment. A prompt-free spawn invents no input or Turn. A child made durable before birth settlement fails
-is retained as partial creation, not clean birth. Explicit SDK answer observation
-instead watches the first Tell's text answer without withdrawing its admission
-at the deadline. Akuma execution owns admission and submission; Library composes
-Dispatch and Alias facts.
+judgment or waiting for a Turn outcome. A prompt-free spawn invents no input or
+Turn. A child made durable before birth settlement fails is retained as partial
+creation, not clean birth. Akuma execution owns admission and submission;
+Library composes Dispatch and Alias facts.
 
 After a successful spawn or fork has made its new Akuma durable, and outside that
 birth transaction, one best-effort inactive-retention sweep may follow. It can

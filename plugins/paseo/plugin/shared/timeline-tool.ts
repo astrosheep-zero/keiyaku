@@ -432,12 +432,6 @@ function bounded(value: string, limit: number): string {
 
 const READ_ONLY_VERBS = new Set<Verb>(["show", "history", "ls", "region", "kanshi", "whoami", "status", "wait"]);
 
-function extractDispatchAnswer(verb: Verb, structured: Record<string, unknown> | undefined) {
-  if (verb === "tell") return asString(asRecord(structured?.outcome)?.answer);
-  if (verb === "spawn") return asString(structured?.answer);
-  return undefined;
-}
-
 const capturedEditsSchema = z.array(z.strictObject({ old: z.string().min(1), new: z.string() })).nonempty();
 
 function capturedEdits(text: string) {
@@ -547,15 +541,15 @@ export function buildKeiyakuToolCard(
   if (allRows.length > rows.length) rows.push(row(`… ${allRows.length - rows.length} more rows`));
   const prompt = inputFields.prompt;
   const subtitle = structured.subtitle ?? inputFields.subtitle;
-  const dispatchAnswer = status === "completed" ? extractDispatchAnswer(verb, result) : undefined;
+  const tellAnswer = status === "completed" && verb === "tell" ? asString(asRecord(result?.outcome)?.answer) : undefined;
   const suppressWaitBody = !shell && verb === "wait" && status !== "failed" && projectedRows.length > 0;
-  const body = suppressWaitBody ? undefined : (shell ? rawText : dispatchAnswer ?? rawText) ?? envelope.errorFull
+  const body = suppressWaitBody ? undefined : (shell ? rawText : tellAnswer ?? rawText) ?? envelope.errorFull
     ?? (result ? JSON.stringify(result, null, 2) : undefined);
-  const bodyKind: KeiyakuBodyKind = (!shell && dispatchAnswer) || (verb === "history" && input?.item === "answer") ? "answer"
+  const bodyKind: KeiyakuBodyKind = (!shell && tellAnswer) || (verb === "history" && input?.item === "answer") ? "answer"
     : verb === "show" ? "document" : verb === "wait" ? "output" : "receipt";
   const preview = !READ_ONLY_VERBS.has(verb) && status === "completed"
     ? (isDispatch(verb) ? prompt : undefined) ?? (shell || result ? undefined : firstLine(rawText)) : undefined;
-  const summary = warning ?? structured.summary ?? dispatchAnswer ?? details.summary
+  const summary = warning ?? structured.summary ?? tellAnswer ?? details.summary
     ?? (preview ? clip(singleLine(preview), 160) : undefined) ?? subtitle
     ?? (shell && status === "running" && !target ? extractCommandHeadline(shell.command) : undefined);
 

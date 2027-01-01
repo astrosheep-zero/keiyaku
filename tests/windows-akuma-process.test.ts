@@ -180,7 +180,6 @@ test("a released Akuma Body completes through Pi and an OpenAI chat completion e
       prompt: "Return the fixture answer.",
       cwd: process.cwd(),
       home,
-      mode: "detach",
     });
     assert.equal(spawned.kind, "spawned");
     const handle = Akumas.of(worldRoot).akuma(spawned.akumaId);
