@@ -19,10 +19,12 @@ convention into durable state.
   empty success, and never emit coaching prose or next-step orders.
 - **Copyable coordinates, natural wrap.** Keep complete copyable identities and
   paths wherever they are the answer (and out of board/catalogue rows where they
-  are not). Use one collision-aware short Git display and branch-name form in
-  text while preserving full values in JSON. Bound previews in source lines and
-  whole graphemes independent of terminal width, and let the terminal wrap
-  naturally without cross-row column padding or decorative banners.
+  are not). Print history and activity sequence coordinates without shell comment
+  prefixes so they can be pasted into commands as written. Use one collision-aware
+  short Git display and branch-name form in text while preserving full values
+  in JSON. Bound previews in source lines and whole graphemes independent of
+  terminal width, and let the terminal wrap naturally without cross-row column
+  padding or decorative banners.
 - **Single semantic source.** Text and JSON project the same owner answer.
   Graphical and host observers consume structured product results or RPCs
   directly rather than scraping CLI text with regexes.
@@ -191,20 +193,25 @@ warnings remain visible.
 paged history. A common rail distinguishes event roles beside copyable activity,
 report and Turn addresses. Consecutive entries share their local wall-clock
 minute until a gap or day change. History groups by local day with boundary
-omissions. Equal text at different identities stays distinct; clocks imply no
-duration. Reports and longer narration or reasoning wrap predictably along the
-rail, never breaking indivisible tokens. Diagnostics hang beneath their event.
+omissions. A Turn answer takes precedence over an immediately preceding
+narration preview that repeats it; the structured facts remain distinct. Clocks
+imply no duration. Reports and longer narration, reasoning, or answers wrap
+predictably along the rail without breaking indivisible tokens. Diagnostics
+hang beneath their event.
 
-Addressed status and running wait render the projected signal sequence and
-omission counts directly. The current action is a fallback for an empty status
-tail. A running Turn never ends its panel with an earlier success or cancellation;
+Addressed status, running wait, and history by default render the projected
+signal sequence and omission counts directly. History can show every logical
+event on request. The current action is a fallback for an empty status tail.
+A running Turn never ends its panel with an earlier success or cancellation;
 failures remain explicit.
 Compact tool previews look through shell launchers and leading setup to the
 command, favor readable arguments over JSON, preserve copyable file coordinates
 and keep success quiet. Bounded prose preserves punctuation and relative
 indentation. A waking report is shown once with its authored text up to the
 safety cap, in place of its bounded timeline preview when present. Exact
-activity, answers and reports retain full recovery without preview clipping.
+activity recovers retained evidence without preview clipping, including multiline
+tool calls and results. Exact answers and reports emit their raw text without
+added bytes.
 
 **Contract history.** Immutable journal pages in append order with local
 timestamps, optional Dispatch rows with resolved aliases (collapsing same-minute

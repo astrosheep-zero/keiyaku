@@ -1,4 +1,5 @@
 import { extractCommandHeadline } from "@astrosheep/paseo-ui/shell-command";
+import { unifiedLineDiff } from "../history.js";
 import { opaqueCoordinate, previewLines, safeText } from "../text-preview.js";
 import type { ActivityRow, ExactActivityRow, PermissionRow, TimelineItem, ToolRow } from "./projection.js";
 
@@ -91,7 +92,7 @@ function fileChange(
   if (first === undefined) return "edit files";
   const multiple = changes.length > 1;
   const verb = first.op === "add" ? "write" : first.op === "delete" ? "delete" : "edit";
-  const path = exact ? oneLine(first.path) : safeText(first.path);
+  const path = exact ? first.path : safeText(first.path);
   const summary = multiple ? `edit ${changes.length} files · ${path} ...` : `${verb} ${path}`;
   let added = 0;
   let removed = 0;
@@ -103,50 +104,40 @@ function fileChange(
   return `${summary}${exact ? " — " : " · "}+${added} -${removed}`;
 }
 
-function searchText(
-  call: Extract<ToolRow["call"], { kind: "search" }>,
-  exact: boolean,
-  preview: (text: string) => string,
-): string {
+function searchText(call: Extract<ToolRow["call"], { kind: "search" }>, preview?: (text: string) => string): string {
   const { scope, query, path, glob } = call;
   const label = scope === "files" ? "find" : scope === "web" ? "web" : "search";
-  if (exact)
-    return `${label} ${[query, path, glob].flatMap((value) => (value === undefined ? [] : [oneLine(value)])).join(" · ")}`;
+  if (preview === undefined) return `${label} ${[query, path, glob].filter((term) => term !== undefined).join(" · ")}`;
   const terms = preview([query, glob].filter(Boolean).join(" · "));
   return `${label} ${path === undefined ? terms : `${terms} · ${safeText(path)}`}`;
 }
 
 const COMPACT_TOOL_PREVIEW_GRAPHEMES = 80;
-type ToolSummaryMode = "compact" | "action" | "exact";
-
-function runText(command: string, mode: ToolSummaryMode, preview: (text: string) => string): string {
-  if (mode === "exact") return `run $ ${oneLine(command)}`;
-  const headline = safeText(extractCommandHeadline(command));
-  return mode === "compact" ? `$ ${preview(headline)}` : `run $ ${headline}`;
-}
+type ToolSummaryMode = "compact" | "action";
 
 export function toolSummary(row: ToolRow, mode: ToolSummaryMode = "action"): string {
   const { call } = row;
-  const exact = mode === "exact";
   const compact = mode === "compact";
   const preview = (text: string, partial = row.truncated) =>
     compact ? previewLines(text, "", 1, partial, COMPACT_TOOL_PREVIEW_GRAPHEMES)[0]! : text;
   switch (call.kind) {
-    case "run":
-      return runText(call.command, mode, preview);
+    case "run": {
+      const headline = safeText(extractCommandHeadline(call.command));
+      return compact ? `$ ${preview(headline)}` : `run $ ${headline}`;
+    }
     case "read":
-      return `read ${exact ? oneLine(call.path) : safeText(call.path)}${readRange(call)}`;
+      return `read ${safeText(call.path)}${readRange(call)}`;
     case "fileChange":
-      return fileChange(call, exact, row.phase);
+      return fileChange(call, false, row.phase);
     case "search":
-      return searchText(call, exact, preview);
+      return searchText(call, preview);
     case "fetch":
-      return `fetch ${exact ? oneLine(call.url) : preview(safeText(call.url))}`;
+      return `fetch ${preview(safeText(call.url))}`;
     case "other": {
       const { input } = call;
-      const name = exact ? row.name : safeText(row.name);
+      const name = safeText(row.name);
       const arg = preview(input === undefined ? "" : extractToolInputPreview(input, mode));
-      return `${name}${arg || exact ? ` ${arg}` : ""}${exact && row.truncated && !arg.endsWith("…") ? "…" : ""}`;
+      return arg ? `${name} ${arg}` : name;
     }
   }
 }
@@ -193,7 +184,7 @@ export function compactTimelineItem(row: CompactRow): TimelineItem {
       const { outcome } = row;
       if (outcome.kind === "canceled") return { ...item, address, kind: "canceled", text: "canceled" };
       const answered = outcome.kind === "answered";
-      const text = previewLines(answered ? outcome.answer : outcome.diagnostic, "").join("\n");
+      const text = answered ? prosePreview(outcome.answer) : previewLines(outcome.diagnostic, "").join("\n");
       return { ...item, address, kind: answered ? "done" : "failed", text };
     }
     case "surveillance":
@@ -217,14 +208,63 @@ export function compactTimelineItem(row: CompactRow): TimelineItem {
   }
 }
 
+function exactChanges({ changes }: Extract<ToolRow["call"], { kind: "fileChange" }>): string[] {
+  const payloads = changes.flatMap(({ path, patch, oldText, newText, content }) => {
+    const payload =
+      patch ??
+      (oldText !== undefined || newText !== undefined
+        ? unifiedLineDiff(oldText ?? "", newText ?? "").join("\n")
+        : content);
+    return payload === undefined ? [] : [{ path, payload }];
+  });
+  return payloads.map(({ path, payload }) => (changes.length > 1 ? `${path}\n${payload}` : payload));
+}
+
+function exactOther(name: string, input: ToolInput | undefined): [string, ...string[]] {
+  if (input === undefined) return [name];
+  if (input !== null && typeof input === "object" && !Array.isArray(input)) {
+    const [entry, second] = Object.entries(input);
+    if (entry !== undefined && second === undefined) {
+      const [key, value] = entry;
+      if (TEXT_KEYS.has(key) && typeof value === "string" && value.includes("\n")) return [name, value];
+    }
+  }
+  return [`${name} ${JSON.stringify(input)}`];
+}
+
+function exactToolCall(row: ToolRow): [string, ...string[]] {
+  const { call } = row;
+  switch (call.kind) {
+    case "run":
+      return call.command.includes("\n") ? ["run $", call.command] : [`run $ ${call.command}`];
+    case "read":
+      return [`read ${call.path}${readRange(call)}`];
+    case "fileChange":
+      return [fileChange(call, true, row.phase), ...exactChanges(call)];
+    case "search":
+      return [searchText(call)];
+    case "fetch":
+      return [`fetch ${call.url}`, ...(call.prompt === undefined ? [] : [call.prompt])];
+    case "other":
+      return exactOther(row.name, call.input);
+  }
+}
+
+function exactToolText(row: ToolRow): string {
+  const [call, ...details] = exactToolCall(row);
+  const { status, exitCode, message, output } = row.result ?? {};
+  const disposition = exitCode === undefined ? status : exitCode === 0 ? "ok" : `exit ${exitCode}`;
+  const suffix = disposition === undefined || disposition === "ok" ? "" : ` — ${disposition}`;
+  const head = `${status === "error" ? "error: " : ""}${call}${suffix}`;
+  if (message && message !== output) details.push(message);
+  const text = [head, ...details].join("\n");
+  return output ? `${text}\n\n${output}` : text;
+}
+
 export function exactActivityText(row: ExactActivityRow): string {
   switch (row.kind) {
-    case "tool": {
-      const { status, exitCode, message } = row.result ?? {};
-      const disposition = exitCode === undefined ? status : exitCode === 0 ? "ok" : `exit ${exitCode}`;
-      const suffix = disposition === undefined || disposition === "ok" ? "" : ` — ${disposition}`;
-      return `${status === "error" ? "error: " : ""}${toolSummary(row, "exact")}${suffix}${message ? ` · ${message}` : ""}`;
-    }
+    case "tool":
+      return exactToolText(row);
     case "permission":
       return `permission: ${permissionText(row)}`;
     case "surveillance":

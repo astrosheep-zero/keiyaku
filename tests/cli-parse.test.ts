@@ -202,7 +202,7 @@ test("option matrices preserve supplied, cleared, nested, and alias forms", () =
   for (const argv of [
     ["history", "2", "--full"],
     ["history", "kei/example", "--before", "4", "--limit", "2"],
-    ["history", "@worker", "--since", "2"],
+    ["history", "@worker", "--since", "2", "--full"],
     ["history", "@worker", "--id", "turn/3"],
     ["history", "@worker", "--answer"],
   ])
@@ -266,5 +266,7 @@ test("malformed option matrix refuses before operation", () => {
     [["history", "@worker", "--answer", "--limit", "4"], /cannot be combined/u],
     [["history", "kei/example", "--answer"], /requires an Akuma/u],
     [["history", "kei/example", "--full"], /requires an exact historyId/u],
+    [["history", "@worker", "--id", "3", "--full"], /exact Akuma historyId/u],
+    [["history", "@worker", "--answer", "--full"], /cannot be combined with --answer/u],
   ]);
 });

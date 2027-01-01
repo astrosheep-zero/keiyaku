@@ -229,9 +229,7 @@ export async function runCliRequest(command: CliRequest, runtime: CliRuntime): P
   const kind = "kind" in value ? value.kind : undefined;
   const draft =
     markdown !== undefined && kind === "refused" ? await bindDraftReceipt(runtime.draftWorld, markdown) : undefined;
-  const exact =
-    name === "history" &&
-    (kind === "akuma-activity" || kind === "akuma-report" || kind === "akuma-exact" || kind === "akuma-answer");
+  const exact = name === "history" && (kind === "akuma-report" || kind === "akuma-exact" || kind === "akuma-answer");
   return emit(
     output,
     value,

@@ -41,19 +41,21 @@ completion's identity and time. Matching uses the native invocation identity
 within one Turn; an unmatched start stays visible as unresolved, never proof
 of liveness. Narration remains distinct even when it equals a later answer.
 
-Page limits and omissions count these logical events. A cursor cannot split
-a known pair or turn a hidden start into evidence of retention loss. Exact
-reads and typed stream windows preserve the independent retained facts.
-Status and running wait share a compact signal view of the current open Turn.
-It retains narration, reasoning, progress reports, approval changes, input and
-other semantic events, failed tools, and unresolved starts. Ordinary completed
-tools are omitted. Each omitted interval carries its exact retained logical
-event count, including at the edges and when the view clips older signals.
-Narration, reasoning, and reports in ordinary timeline snapshots share one
-bounded prose preview regardless of provider. Previews keep semantic role, time,
-and copyable address separate from content, signal clipping, and imply no
-duration. A report that wakes invocation wait instead carries its authored text
-up to a generous safety cap; exact retained evidence is unchanged.
+Page boundaries count logical events. A cursor cannot split a known pair or
+turn a hidden start into evidence of retention loss. Exact reads and typed
+stream windows preserve the independent retained facts.
+Status, running wait, and paged history share a compact signal view. For status
+and running wait it applies to the current open Turn. It retains narration,
+reasoning, reports, approvals, input and other semantic events, failed tools,
+and unresolved starts. Ordinary completed tools are summarized in counted
+intervals. History bounds the page by signals by default and distinguishes
+those intervals from logical events beyond the page boundary. On request it
+pages all logical events without summarizing ordinary completed tools.
+Narration, reasoning, reports, and answers share one bounded prose preview
+regardless of provider. Previews keep semantic role, time, and copyable address
+separate from content and clipping. They imply no duration. A report that wakes
+invocation wait instead carries its authored text up to a generous safety cap;
+exact retained evidence is unchanged.
 Current work derives from retained evidence without interpreting preview text.
 A born status reports its frozen execution directory and provider, and the
 Akuma's one current model. The model is the selection its birth admitted until
@@ -108,7 +110,8 @@ History pages the same projected ledger and is the sole public execution-history
 read. Page boundaries distinguish retained extent, omission and retention loss;
 known completeness is never inferred from an unavailable observation. Requested
 historical delivery evidence remains exact rather than reconstructed by later reads.
-An exact activity read recovers the independently retained fact at that identity.
+An exact activity read recovers the independently retained fact at that identity,
+including the full retained tool call and result when present.
 It creates no outcome, fork point, or durable fact, and never substitutes a nearby
 row or another result. Provider capture and retention still bound recovery;
 unretained and non-activity coordinates remain unknown.

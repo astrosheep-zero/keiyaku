@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { appendActivity, beginTurn } from "../src/akuma/heart/index.js";
+import { appendActivity, beginTurn, endTurn } from "../src/akuma/heart/index.js";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { parseAkumaId } from "../src/akuma/identity.js";
 import { projectFact } from "../src/akuma/projection.js";
@@ -76,7 +76,7 @@ test("Contract history renders action attribution compactly and retains exact pr
   assert.match(page, /abandoned · by pi:12345678\n\s+Done/u);
   assert.match(page, /abandoned · by api:abcdef01\n\s+Done/u);
   assert.match(page, /abandoned · by aku\/worker\/abcd1234\n\s+Done/u);
-  assert.match(page, /#4\s+abandoned\n\s+Done/u);
+  assert.match(page, / 4\s+abandoned\n\s+Done/u);
   assert.match(page, /abandoned · by api:abcdefghijklmno…\n\s+Done/u);
   assert.match(page, /abandoned · by fallback-model\n\s+Done/u);
   assert.doesNotMatch(page, /runtime| · high/u);
@@ -87,7 +87,7 @@ test("Contract history renders action attribution compactly and retains exact pr
   assert.equal(preview?.trim().length, 88);
   assert.ok(preview?.endsWith("…"));
   const exact = renderContractHistory({ kind: "contract-exact", contractId: contract, event: { ...event, attribution }, attribution: unavailable });
-  assert.match(exact, /#1  abandoned\n  by  pi:12345678-aaaa-bbbb-cccc-123456789abc\n  runtime  pi · model · high/u);
+  assert.match(exact, / 1  abandoned\n  by  pi:12345678-aaaa-bbbb-cccc-123456789abc\n  runtime  pi · model · high/u);
   assert.match(exact, /  runtime  pi · model · high/u);
   assert.match(exact, /! Attribution unavailable · internal · cannot read/u);
   const exactAkuma = renderContractHistory({ kind: "contract-exact", contractId: contract, event: {
@@ -99,6 +99,10 @@ test("Contract history renders action attribution compactly and retains exact pr
   } });
   assert.match(sameWorld, /  by  aku\/worker\/abcd1234\n  note/u);
   assert.doesNotMatch(sameWorld, /· world/u);
+  const claimed = renderContractHistory({
+    kind: "contract-exact", contractId: contract, event: { kind: "claimed", id: "12", at: event.at, deliveryId: "10" },
+  });
+  assert.match(claimed, / 12  claimed\n  delivery  10$/u);
 });
 
 test("Contract history summarizes journal events while exact reads retain the historical terms", () => {
@@ -265,7 +269,7 @@ test("shell headlines unwrap launchers and leading setup without shortening exac
   const row = startedTool(2, "bash", { kind: "run", command: multi });
   assert.equal(
     historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}),
-    'run $ # setup set -eu cd /tmp A=one export B="two words" cd src && npm test echo after',
+    `run $\n${multi}`,
   );
 });
 
@@ -341,12 +345,34 @@ test("generic tool previews keep primary payloads and compact structured evidenc
   }
 });
 
-test("fetch summaries show the URL, not the prompt or result", () => {
+test("fetch summaries defer the prompt to exact history", () => {
   const row = completedTool(2, "WebFetch", { kind: "fetch", url: "https://example.com", prompt: "Extract links" });
   const expected = "fetch https://example.com";
   assert.equal(compactTimelineItem(row).text, expected);
   assert.equal(summarizeFrontier([turnStarted(), { ...row, phase: "started" }], 1).activity, expected);
-  assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), expected);
+  assert.equal(historyText({ kind: "akuma-activity", akumaId: akuma, row }, {}), `${expected}\nExtract links`);
+});
+
+test("exact tool history recovers file payloads and complete generic input", () => {
+  const exact = (row: ReturnType<typeof completedTool>) =>
+    historyText({ kind: "akuma-activity", akumaId: akuma, row }, {});
+  const patch = "@@ retained @@\n-old\n+new\n";
+  const edit = completedTool(2, "edit", { kind: "fileChange", changes: [
+    { op: "update", path: "a.ts", patch, oldText: "ignored" },
+    { op: "update", path: "b.ts", oldText: "before\n", newText: "after\n" },
+    { op: "add", path: "c.ts", content: "// created\n  indented\n" },
+  ] });
+  const payload = [`edit 3 files \u00b7 a.ts ... \u2014 ~\na.ts\n${patch}`, "b.ts\n@@ -1,1 +1,1 @@\n-before\n+after",
+    "c.ts\n// created\n  indented\n"].join("\n");
+  assert.equal(exact(edit), payload);
+
+  const code = `first\n  ${"x".repeat(400)}`;
+  const output = "line one\n  line two";
+  const result = { status: "ok", message: output, output } as const;
+  const generic = completedTool(3, "tool", { kind: "other", input: { code } }, result);
+  assert.equal(exact(generic), `tool\n${code}\n\n${output}`);
+  const input = { code, __meantime__: "auto", options: [true, null] };
+  assert.equal(exact(completedTool(4, "tool", { kind: "other", input })), `tool ${JSON.stringify(input)}`);
 });
 
 test("compact budgets count whole graphemes and leave file coordinates intact", () => {
@@ -394,16 +420,36 @@ test("paged CLI history distinguishes authored ellipsis from display omission", 
     assert.equal(history.exit, 0, history.stderr);
     assert.ok(
       history.stdout.endsWith(
-        `\u25cf #${ids[0]}\n       \u2502 ${prefix}\n       \u25cf #${ids[1]}\n       \u2502 ${prefix}\u2026\n`,
+        `\u25cf ${ids[0]}\n       \u2502 ${prefix}\n       \u25cf ${ids[1]}\n       \u2502 ${prefix}\u2026\n`,
       ),
     );
     const exact = await runCli(["history", allocated.id, "--id", String(ids[1])], runtime);
     assert.equal(exact.exit, 0, exact.stderr);
-    assert.equal(exact.stdout, `said: ${stored[1]}`);
+    assert.equal(exact.stdout, `said: ${stored[1]}\n`);
     const native = await Keiyaku.for(runtime).history({ selector: allocated.id, item: String(ids[1]) });
     const json = await runCli(["history", allocated.id, "--id", String(ids[1]), "--json"], runtime);
     assert.equal(json.exit, 0, json.stderr);
     assert.equal(json.stdout, `${JSON.stringify(native)}\n`);
+
+    const command = "set -e\nprintf '%s' 'two  spaces'";
+    const output = "first line\n  next line";
+    const tool = await appendActivity(allocated.paths, {
+      turnSequence: turn.sequence, at: AKUMA_ACTIVITY_AT,
+      event: { type: "tool", id: "tool", name: "bash", phase: "completed", call: { kind: "run", command },
+        result: { status: "error", exitCode: 2, message: "failed", output } },
+    });
+    const activity = await runCli(["history", allocated.id, String(tool)], runtime);
+    assert.equal(activity.exit, 0, activity.stderr);
+    assert.equal(activity.stdout, `error: run $ \u2014 exit 2\n${command}\nfailed\n\n${output}\n`);
+    const answer = "  exact\nanswer bytes";
+    await endTurn(allocated.paths, { turnSequence: turn.sequence, completedAt: AKUMA_ACTIVITY_AT,
+      outcome: { kind: "answered", answer, session: { sessionId: "fixture" } },
+    });
+    for (const item of ["--answer", `turn/${turn.sequence}`]) {
+      const result = await runCli(["history", allocated.id, item], runtime);
+      assert.equal(result.exit, 0, result.stderr);
+      assert.equal(result.stdout, answer);
+    }
   } finally {
     holder.release();
   }

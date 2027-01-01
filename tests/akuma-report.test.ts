@@ -107,7 +107,8 @@ test("one live CLI report reaches history and waiting observers before normal re
     assert.equal(row.turnSequence, turn.sequence);
     assert.equal(changed.value.rows.some((item) => item.kind === "outcome"), false);
     const preview = (await handle.history()).events.at(-1);
-    assert.equal(preview?.address, reportId);
+    assert.ok(preview?.kind === "report");
+    assert.equal(preview.address, reportId);
     assert.deepEqual(woke.events, [preview]);
     assert.ok(preview?.text.endsWith("\u2026") && preview.text.length < text.length);
     const { kind: _kind, ...reportFields } = row;
@@ -154,8 +155,10 @@ test("one live CLI report reaches history and waiting observers before normal re
   assert.deepEqual(await handle.history({ id: reportId }), { kind: "akuma-unknown-history", akumaId: id });
   const history = await handle.history({ since: cursor, limit: 2 });
   assert.equal(history.retentionLost, true);
-  assert.equal(history.events.at(-1)?.address, retained.reportId);
-  assert.ok(history.events.every((item) => item.id > cursor));
+  const latest = history.events.at(-1);
+  assert.ok(latest && latest.kind !== "gap");
+  assert.equal(latest.address, retained.reportId);
+  assert.ok(history.events.every((item) => item.kind !== "gap" && item.id > cursor));
 });
 
 test("current Turn timing follows worker order and later reports or failures cannot replace the exact answer", async (t) => {

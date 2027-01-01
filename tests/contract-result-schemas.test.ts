@@ -160,7 +160,10 @@ test("incomplete Wait preserves distinct states, activity and availability", () 
   assert.deepEqual(wait.members, [
     { kind: "contract", id: contractId, state: "waiting", phase: "accepted", gates: { reviewed: "missing" } },
     { kind: "contract", id: "kei/missing", state: "missing" },
-    { kind: "akuma", id, state: "running", turn: "turn/2", report, recent: ["\u22ee 2 omitted", "#3: \u258e working"], detail: "last turn/1 (done) at then" },
+    {
+      kind: "akuma", id, state: "running", turn: "turn/2", report,
+      recent: ["\u22ee 2 omitted", "3: \u258e working"], detail: "last turn/1 (done) at then",
+    },
     { kind: "akuma", id: peer, state: "running", quiet: true },
     { kind: "akuma", id: "aku/worker/dead0021", state: "running", detail: "unavailable: offline" },
   ]);
@@ -216,8 +219,8 @@ test("status keeps reverse links, unknown availability and operational evidence 
   assert.ok(akuma.kind === "akuma");
   assert.equal(akuma.answer, "done");
   assert.equal(akuma.pending, 1);
-  assert.deepEqual(akuma.awaiting, ["permission #4 [req-1] bash: exec (src/a.ts) - clipped"]);
-  assert.deepEqual(akuma.recent, ["#3: \u258e building", "\u22ee 4 omitted"]);
+  assert.deepEqual(akuma.awaiting, ["permission 4 [req-1] bash: exec (src/a.ts) - clipped"]);
+  assert.deepEqual(akuma.recent, ["3: \u258e building", "\u22ee 4 omitted"]);
   assert.match(akuma.detail ?? "", /surveillance: watching[\s\S]*Contract association unavailable: offline/u);
   assert.doesNotMatch(akuma.detail ?? "", /activity:|activity id:/u);
   assert.doesNotMatch(JSON.stringify(akuma), /private-owner/u);
@@ -229,6 +232,19 @@ test("structured admission excludes refusals and other non-wire owner values", (
     ["fork", { kind: "failed", errors: ["x"] }],
     ["wait", { kind: "wait", members: [{ kind: "akuma", id, state: "running", last: {} }] }],
   ] as const) assert.equal(modelOutputSchemas[name].safeParse(value).success, false, name);
+});
+
+test("history full is advertised for Akuma pages and exact Contract records", () => {
+  const input = Keiyaku.verbs.history.input;
+  const validate = validator.getValidator(JSON.parse(JSON.stringify(advertised("history").inputSchema)));
+  for (const selection of [{ selector: "@worker", since: 1 }, { selector: "kei/example", item: "2" }, { item: "2" }]) {
+    const request = { ...selection, full: true };
+    assert.equal(validate(request).valid, true);
+    assert.deepEqual(input.parse(request), request);
+  }
+  for (const selection of [
+    {}, { selector: "kei/example" }, { selector: "@worker", item: "2" }, { selector: "@worker", item: "answer" },
+  ]) assert.equal(input.safeParse({ ...selection, full: true }).success, false, JSON.stringify(selection));
 });
 
 test("schema cleanup preserves authored literals and custom limits", () => {

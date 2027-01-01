@@ -36,7 +36,12 @@ export const AKUMA_COMMAND_SPECS = {
     true,
   ),
   history: akumaSpec(
-    "history [<kei/...|aku/...|@name>] [--before <index> | --since <index>] [--limit <count>]\nhistory [<kei/...|aku/...|@name>] (<historyId> | --id <historyId>) [--full]\nhistory <aku/...|@name> --answer",
+    [
+      "history [<kei/...>] [--before <index> | --since <index>] [--limit <count>]",
+      "history <aku/...|@name> [--before <index> | --since <index>] [--limit <count>] [--full]",
+      "history [<kei/...>] (<historyId> | --id <historyId>) [--full]",
+      "history <aku/...|@name> (<historyId> | --id <historyId> | --answer)",
+    ].join("\n"),
     {
       id: "value",
       full: "boolean",
@@ -126,6 +131,12 @@ function parseHistoryTarget(
   return { ...(selector === undefined ? {} : { selector }), ...(id === undefined ? {} : { id }) };
 }
 
+function validateFullHistory(contract: boolean, item: string | undefined, fail: (message: string) => never): void {
+  if (item === "answer") fail("history --full cannot be combined with --answer");
+  if (contract && item === undefined) fail("history --full requires an exact historyId for Contract history");
+  if (!contract && item !== undefined) fail("history --full cannot be combined with an exact Akuma historyId");
+}
+
 function parseHistory(
   positionals: readonly string[],
   flags: Readonly<Record<string, FlagValue>>,
@@ -138,11 +149,11 @@ function parseHistory(
   if (id !== undefined && (answer || bounded))
     fail("history --id cannot be combined with --answer, --before, --since, or --limit");
   if (answer && bounded) fail("history --answer cannot be combined with --before, --since, or --limit");
-  if (flags.full === true && (id === undefined || answer || bounded))
-    fail("history --full requires an exact historyId");
-  if ((selector === undefined || selector.startsWith("kei/")) && answer) fail("history --answer requires an Akuma");
-  const page = parseHistoryPage(flags, fail);
+  const contract = selector === undefined || selector.startsWith("kei/");
+  if (contract && answer) fail("history --answer requires an Akuma");
   const item = id ?? (answer ? "answer" : undefined);
+  if (flags.full === true) validateFullHistory(contract, item, fail);
+  const page = parseHistoryPage(flags, fail);
   return {
     name: "history",
     input: {

@@ -44,8 +44,8 @@ test("standalone handle selection and operations do not depend on Alias or Debt 
   assert.equal(asked.outcome.answer, "standalone answer");
   assert.equal(asked.outcome.at, AT);
   assert.deepEqual(await selected.history({ id: "answer" }), { kind: "akuma-answer", akumaId: selected.id, ...asked.outcome });
-  const input = (await selected.history()).events.find(row => row.text === "standalone");
-  assert.ok(input);
+  const input = (await selected.history()).events.find(row => row.kind !== "gap" && row.text === "standalone");
+  assert.ok(input && input.kind !== "gap");
   assert.equal((await selected.history({ id: String(input.id) })).kind, "akuma-activity");
   assert.equal((await selected.wait()).reason, "completed");
   assert.equal(await selected.kill(), "already-stopped");

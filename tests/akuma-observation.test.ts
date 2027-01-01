@@ -143,8 +143,8 @@ test("status retains current work outside its bounded signal tail and reports co
   assert.equal(row?.lastActivityAt, ACTIVE);
   assert.equal(row?.lifeAt, END);
   const page = await handle.history();
-  const matching = page.events.filter(row => row.text === "intent 7");
-  assert.equal(new Set(matching.map(row => row.id)).size, 2, "equal narration and answer retain separate identities");
+  const matching = page.events.flatMap(row => row.kind !== "gap" && row.text === "intent 7" ? [row.id] : []);
+  assert.equal(new Set(matching).size, 2, "equal text retains separate identities");
   const stream = handle.stream()[Symbol.asyncIterator]();
   try {
     const next = await stream.next();
@@ -177,7 +177,12 @@ test("compact pages collapse tools by Turn and running waits expose the same log
   assert.equal(page.retentionLost, undefined);
   assert.equal(page.omitted, 1);
   assert.deepEqual((await aku.history({ before: finish })).events, page.events, "older pages cannot revive the start");
-  assert.deepEqual((await aku.history({ since: thought })).events, [{ id: finish, at: finished, kind: "tool", text: "$ npm test" }]);
+  const toolsOnly = await aku.history({ since: thought });
+  assert.deepEqual(toolsOnly.events, [{ kind: "gap", count: 1 }]);
+  assert.equal(toolsOnly.omitted, undefined);
+  assert.deepEqual((await aku.history({ since: thought, full: true })).events, [
+    { id: finish, at: finished, kind: "tool", text: "$ npm test" },
+  ]);
   const exact = await aku.history({ id: String(start) });
   assert.ok(exact.kind === "akuma-activity" && exact.row.kind === "tool");
   assert.deepEqual(exact.row.call, tool.call);
@@ -214,6 +219,17 @@ test("compact pages collapse tools by Turn and running waits expose the same log
     { kind: "gap", count: 1 },
   ]);
   const invocation = Keiyaku.for({ cwd: world, environment: {}, home: join(directory, "home") });
+  const latest = await invocation.history({ selector: id, limit: 5 });
+  assert.ok(latest.kind === "akuma");
+  assert.deepEqual(latest.events, status.recent?.slice(1));
+  assert.equal(latest.omitted, 4, "counts older signals and tools beyond the page boundary");
+  const newer = await aku.history({ since: turn.sequence, limit: 2 });
+  assert.deepEqual(newer.events, status.recent?.slice(0, 3));
+  assert.equal(newer.omitted, 6, "counts the remaining logical events after the final selected signal");
+  const full = await invocation.history({ selector: id, since: turn.sequence, limit: 2, full: true });
+  assert.ok(full.kind === "akuma");
+  assert.deepEqual(full.events.map((event) => event.kind), ["tool", "said"]);
+  assert.deepEqual(await Akumas.of(world).history({ akuma: id, since: turn.sequence, limit: 2, full: true }), full);
   const [member] = (await invocation.wait({ selectors: [id], duration: "0ms" })).members;
   assert.ok(member?.state === "running");
   assert.deepEqual(member.events, status.recent);

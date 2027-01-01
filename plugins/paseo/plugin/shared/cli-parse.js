@@ -8,7 +8,7 @@ yaku debt <command> ...",help:"keiyaku debt --help"};function ne(e,n){return n.s
 `).map(t=>t.startsWith("keiyaku ")?t:t.startsWith(e)?`keiyaku ${t}`:t.trimStart()).join(`
 `)+`
 common options: ${n.includes("[--json]")?"":"[--json] "}[-C <path> | --cwd <path>]`}function y(e,n){return{scope:`keiyak\
-u ${e}`,accepts:ne(e,n),help:`keiyaku ${e} --help`}}function V(e,n){return{...e,...n.length>0?{given:n}:{},hideDiagnostic:!0}}var f=class extends A{constructor(t,r){super("invalid-input",t,{code:"usage"});this.diagnostic=t;this.guide=r;this.name=
+u ${e}`,accepts:ne(e,n),help:`keiyaku ${e} --help`}}function V(e,n){return{...e,...n.length>0?{given:n}:{},hideDiagnostic:!0}}var p=class extends A{constructor(t,r){super("invalid-input",t,{code:"usage"});this.diagnostic=t;this.guide=r;this.name=
 "CliUsageError"}diagnostic;guide};function R(e){return e.trim().length===0}function T(e){if(!e.startsWith("--")||e==="--")return;let n=e.indexOf("=");return n<0?{name:e.slice(2)}:{name:e.slice(2,
 n),inline:e.slice(n+1)}}function _(e,n,t){if(e===void 0)return;let r=P(n?.flags,e.name);return{...e,value:e.inline??(r!==
 void 0&&r!=="boolean"?t():void 0)}}function P(e,n){return e!==void 0&&Object.hasOwn(e,n)?e[n]:void 0}function te(e,n,t,r,i){
@@ -19,8 +19,8 @@ t,o),a]:a}function re(e,n,t,r){if(t!=="raw-value"&&(e==="-"||r.refused?.[e]!==vo
 let i=T(e);return e==="--"||i!==void 0&&P(r.flags,i.name)!==void 0}function k(e,n,t){let r={},i=[],o,s=a=>{a===void 0&&t(
 n.stdinRefusal),o!==void 0&&t("stdin marker '-' may appear only once"),o=a};for(let{token:a,literal:d,option:u}of e)if(!(!d&&
 a==="--"))if(!d&&n.refused?.[a]!==void 0&&t(n.refused[a]),!d&&a==="-")s(n.stdin);else if(u===void 0)R(a)&&t(`${n.subject}\
- requires a nonblank value`),i.push(a);else{let{name:l}=u,p=P(n.flags,l);p===void 0&&t(`option ${a} is not valid for ${n.
-subject}`),n.stdinValue===l&&u.value==="-"?(s(n.stdinValue),r[l]=""):te(u,p,r,n,t)}return{flags:r,positionals:i,...o===void 0?
+ requires a nonblank value`),i.push(a);else{let{name:l}=u,f=P(n.flags,l);f===void 0&&t(`option ${a} is not valid for ${n.
+subject}`),n.stdinValue===l&&u.value==="-"?(s(n.stdinValue),r[l]=""):te(u,f,r,n,t)}return{flags:r,positionals:i,...o===void 0?
 {}:{stdin:o}}}function w(e,n){let t=e[n];return typeof t=="string"?[t]:t===void 0||t===!0?[]:t}function q(e,n,t){let r=w(
 e,"old"),i=w(e,"new");return n&&(r.length>0||i.length>0)&&t("stdin '-' cannot be combined with --old or --new"),r.length!==
 i.length&&t("--old and --new must be paired"),r.some(o=>o.length===0)&&t("--old requires a nonempty value"),r.length===0?
@@ -36,72 +36,75 @@ let t=o=>typeof e[o]=="string"?e[o]:void 0,r=t("priority");r!==void 0&&!/^[0-3]$
 []:i.split(",").map(o=>o.trim())}}}}function ie(e,n,t){let{flags:r,positionals:i,stdin:o}=e,s=q(r,o==="edits",t);r.body!==
 void 0&&(s!==void 0||o==="edits")&&t("--body cannot be combined with --old/--new or stdin '-' edits"),o===void 0&&Object.
 keys(r).every(C=>C==="json")&&t("debt update requires at least one update option");let{value:a,fields:d}=K(r,t),u=a("tit\
-le"),l=a("body"),p=a("note"),x=a("state"),h={debt:i[0],...d,...u===void 0?{}:{title:u},...l===void 0||o==="body"?{}:{body:l},
-...s===void 0?{}:{edits:s},...p===void 0?{}:{note:p},...x===void 0?{}:{state:x}};return o==="body"?{name:"debt.update",input:h,
+le"),l=a("body"),f=a("note"),x=a("state"),h={debt:i[0],...d,...u===void 0?{}:{title:u},...l===void 0||o==="body"?{}:{body:l},
+...s===void 0?{}:{edits:s},...f===void 0?{}:{note:f},...x===void 0?{}:{state:x}};return o==="body"?{name:"debt.update",input:h,
 acquire:{body:!0},output:n}:o==="edits"?{name:"debt.update",input:h,acquire:{edits:!0},output:n}:{name:"debt.update",input:h,
-output:n}}function U(e,n){let t=`debt ${e}`,r=j[e],i=C=>{throw new f(C,y(t,r.usage))},o=k(n,{subject:t,flags:r.flags,...r.
+output:n}}function U(e,n){let t=`debt ${e}`,r=j[e],i=C=>{throw new p(C,y(t,r.usage))},o=k(n,{subject:t,flags:r.flags,...r.
 stdin===void 0?{}:{stdin:r.stdin,stdinValue:"body"},stdinRefusal:"stdin marker '-' is not valid here"},i),{flags:s,positionals:a,
 stdin:d}=o,u=s.json===!0?"json":"text";if(e==="doctor")return a.length>0&&i("debt doctor accepts no positional arguments"),
 {name:"debt.doctor",input:{},output:u};if(a.length>1&&i(`${t} accepts at most 1 positional argument`),e==="update")return a.
 length===0&&i("debt update requires a DebtId"),ie(o,u,i);if(d==="document"==(a.length===1)&&i("debt add requires either \
 TITLE or '-' input"),d==="document")return Object.keys(s).some(C=>C!=="json")&&i("debt add document input owns its creat\
-ion fields"),{name:"debt.addDocument",input:{},acquire:{markdown:!0},output:u};let{value:l,fields:p}=K(s,i),x=l("body"),
-h={title:a[0],...p};return d==="body"?{name:"debt.add",input:h,acquire:{body:!0},output:u}:{name:"debt.add",input:{...h,
+ion fields"),{name:"debt.addDocument",input:{},acquire:{markdown:!0},output:u};let{value:l,fields:f}=K(s,i),x=l("body"),
+h={title:a[0],...f};return d==="body"?{name:"debt.add",input:h,acquire:{body:!0},output:u}:{name:"debt.add",input:{...h,
 ...x===void 0?{}:{body:x}},output:u}}var oe='(<aku/...> | @name | <kei/...> | "aku/<name-pattern>/<hex-pattern>")...';function b(e,n={},t=!1){return{usage:e,
-flags:{...n,json:"boolean"},stdin:t}}var O={report:b("report (<text> | -) [--json]",{},!0),spawn:b("spawn <akuma-name> [\
+flags:{...n,json:"boolean"},stdin:t}}var I={report:b("report (<text> | -) [--json]",{},!0),spawn:b("spawn <akuma-name> [\
 --contract <kei/...>] [--repo <path>] [--workdir <path>] [--alias <name>] [--bare] [<prompt> | -]",{contract:"value",alias:"\
 value",workdir:"value",bare:"boolean"},!0),wait:b(`wait ${oe} [--any | --all] [--duration <duration>] [--repo <path>]`,{
 any:"boolean",all:"boolean",duration:"value"}),tell:b("tell <aku/...|@name> [--interrupt] [--wait <duration>] (<prompt> \
-| -)",{interrupt:"boolean",wait:"value"},!0),history:b(`history [<kei/...|aku/...|@name>] [--before <index> | --since <i\
-ndex>] [--limit <count>]
-history [<kei/...|aku/...|@name>] (<historyId> | --id <historyId>) [--full]
-history <aku/...|@name> --answer`,{id:"value",full:"boolean",before:"value",since:"value",limit:"value",answer:"boolean"}),
-fork:b("fork <aku/...|@name> [--at <historyId>] [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",{at:"value",alias:"\
-value",bare:"boolean"},!0),surveil:b("surveil <aku/...|@name> [--json]"),unsurveil:b("unsurveil <aku/...|@name> [--json]"),
-kill:b('kill (<aku/...> | @name | "aku/<name-pattern>/<hex-pattern>")')};function G(e){return e!==void 0&&Object.hasOwn(
-O,e)}function I(e,n,t){return typeof e!="string"&&t(n),e}function ae(e,n,t){(typeof e!="string"||!/^[1-9][0-9]*$/u.test(
-e))&&t(`${n} requires a positive integer`);let r=Number(e);return(!Number.isSafeInteger(r)||r<=0)&&t(`${n} exceeds the s\
-afe integer range`),r}function se(e,n,t,r){n.any===!0&&n.all===!0&&r("wait --any and --all are mutually exclusive");let i=n.
-any===!0?"any":n.all===!0?"all":void 0,o=n.duration===void 0?void 0:I(n.duration,"--duration requires a duration",r);return{
-name:"wait",input:{selectors:e,...i===void 0?{}:{completion:i},...o===void 0?{}:{duration:o}},output:t}}function ue(e,n){
-e.before!==void 0&&e.since!==void 0&&n("history --before and --since are mutually exclusive");let t={};for(let r of["bef\
-ore","since","limit"])e[r]!==void 0&&(t[r]=ae(e[r],`--${r}`,n));return t.limit!==void 0&&t.limit>5e3&&n("--limit must be\
- no greater than 5000"),t}function de(e,n,t){e.length>2&&t("history accepts at most one Contract or Akuma selector and o\
-ne historyId");let r=e.length===1&&/^[1-9][0-9]*$/u.test(e[0]),i=r?void 0:e[0],o=r?e[0]:e[1];o!==void 0&&/^(?:kei\/|aku\/|@)/u.
-test(o)&&t("history accepts at most one Contract or Akuma selector and one historyId");let s=n.id===void 0?void 0:I(n.id,
-"history --id requires a nonblank historyId",t);o!==void 0&&s!==void 0&&t("history accepts a historyId positionally or v\
-ia --id, not both");let a=o??s;return{...i===void 0?{}:{selector:i},...a===void 0?{}:{id:a}}}function le(e,n,t,r){let{selector:i,
-id:o}=de(e,n,r),s=["before","since","limit"].some(l=>n[l]!==void 0),a=n.answer===!0;o!==void 0&&(a||s)&&r("history --id \
-cannot be combined with --answer, --before, --since, or --limit"),a&&s&&r("history --answer cannot be combined with --be\
-fore, --since, or --limit"),n.full===!0&&(o===void 0||a||s)&&r("history --full requires an exact historyId"),(i===void 0||
-i.startsWith("kei/"))&&a&&r("history --answer requires an Akuma");let d=ue(n,r),u=o??(a?"answer":void 0);return{name:"hi\
-story",input:{...i===void 0?{}:{selector:i},...u===void 0?{}:{item:u},...n.full===!0?{full:!0}:{},...d},output:t}}function ce(e,n,t,r){
-n.length===0&&r(e==="spawn"?"spawn requires an Akuma name":`${e} requires an Akuma selector`),n.length>2&&r(`${e} accept\
-s at most ${e==="spawn"?"a name":"a selector"} and one prompt`);let i=n[1];return t&&i!==void 0&&r(`${e} accepts either \
-a prompt argument or stdin, not both`),e==="tell"&&!t&&i===void 0&&r(`${e} requires a prompt argument or stdin`),{subject:n[0],
-...t?{prompt:{kind:"stdin"}}:i===void 0?{}:{prompt:{kind:"argument",value:i}}}}function M(e,n){if(e===void 0)return;let t=I(
-e,"--alias requires a name",n);return t.startsWith("@")?t:`@${t}`}function fe(e,n,t,r,i){let o=e.at===void 0?void 0:I(e.
-at,"--at requires a historyId",i),s=M(e.alias,i),a={selector:n,...o===void 0?{}:{at:o},...s===void 0?{}:{alias:s},...e.bare===
-!0?{bare:!0}:{}};return t===void 0?{name:"fork",input:a,output:r}:{name:"fork",input:a,acquire:{prompt:t},output:r}}function pe(e,n,t,r){
-let i={selector:n,...e.interrupt===!0?{interrupt:!0}:{}},o=typeof e.wait=="string"?e.wait:void 0;return{name:"tell",input:{
-...i,...o===void 0?{}:{wait:o}},acquire:{prompt:t},output:r}}function me(e,n,t,r,i){let o=M(e.alias,i);return{name:"spaw\
-n",input:{akumaName:n,...typeof e.contract=="string"?{contract:e.contract}:{},...o===void 0?{}:{alias:o},...typeof e.workdir==
-"string"?{workdir:e.workdir}:{},...e.bare===!0?{bare:!0}:{}},acquire:{...t===void 0?{}:{prompt:t}},output:r}}function ge(e,n,t,r){
-(n?e.length!==0:e.length!==1)&&r("report requires one text argument or stdin, not both");let i=e[0];return i!==void 0&&i.
-trim()===""&&r("report requires nonblank text"),{name:"report",input:{},output:t,acquire:{prompt:n?{kind:"stdin"}:{kind:"\
-argument",value:i}}}}function Z(e,n){let t=O[e],r=u=>{throw new f(u,y(e,t.usage))},{flags:i,positionals:o,stdin:s}=k(n,{
-subject:e,flags:t.flags,...t.stdin?{stdin:"prompt"}:{},stdinRefusal:`stdin marker '-' is not valid for ${e}`,refused:{"-\
-d":`option -d is not valid for ${e}`}},r),a=i.json===!0?"json":"text";if(e==="report")return ge(o,s!==void 0,a,r);if(e===
-"spawn"||e==="tell"||e==="fork"){let u=ce(e,o,s!==void 0,r);return e==="spawn"?me(i,u.subject,u.prompt,a,r):e==="fork"?fe(
-i,u.subject,u.prompt,a,r):pe(i,u.subject,u.prompt,a)}if(e==="history")return le(o,i,a,r);if(o.length===0&&r(e==="wait"?"\
-wait requires at least one Contract or Akuma selector":`${e} requires an Akuma selector`),e==="wait")return se(o,i,a,r);
-o.length>1&&r(`${e} accepts one Akuma selector`);let d=o[0];return e==="kill"?{name:e,input:{selector:d},output:a}:{name:"\
-surveil",input:{selector:d,...e==="unsurveil"?{off:!0}:{}},output:a}}var L=["codex","claude","opencode","pi","antigravity"],H=`install <${L.join("|")}>
-install --all`;function ye(e){return e!==void 0&&L.includes(e)}var v=y("install",H);function z(e){let n=!1,t=!1,r=[];for(let o of e)
-if(o==="--all"){if(n)throw new f("duplicate option: --all",v);n=!0}else if(o==="--json"){if(t)throw new f("duplicate opt\
-ion: --json",v);t=!0}else{if(o.startsWith("--"))throw new f(`option ${o} is not valid for install`,v);r.push(o)}if(r.length>
-1)throw new f("install accepts at most one harness",v);let i=r[0];if(n&&i!==void 0)throw new f("install accepts either a\
- harness or --all",v);if(!n&&!ye(i))throw new f("install requires a supported harness or --all",v);return{command:"insta\
+| -)",{interrupt:"boolean",wait:"value"},!0),history:b(["history [<kei/...>] [--before <index> | --since <index>] [--lim\
+it <count>]","history <aku/...|@name> [--before <index> | --since <index>] [--limit <count>] [--full]","history [<kei/..\
+.>] (<historyId> | --id <historyId>) [--full]","history <aku/...|@name> (<historyId> | --id <historyId> | --answer)"].join(
+`
+`),{id:"value",full:"boolean",before:"value",since:"value",limit:"value",answer:"boolean"}),fork:b("fork <aku/...|@name>\
+ [--at <historyId>] [--alias <name>] [--bare] [--repo <path>] [<prompt> | -]",{at:"value",alias:"value",bare:"boolean"},
+!0),surveil:b("surveil <aku/...|@name> [--json]"),unsurveil:b("unsurveil <aku/...|@name> [--json]"),kill:b('kill (<aku/.\
+..> | @name | "aku/<name-pattern>/<hex-pattern>")')};function G(e){return e!==void 0&&Object.hasOwn(I,e)}function O(e,n,t){
+return typeof e!="string"&&t(n),e}function ae(e,n,t){(typeof e!="string"||!/^[1-9][0-9]*$/u.test(e))&&t(`${n} requires a\
+ positive integer`);let r=Number(e);return(!Number.isSafeInteger(r)||r<=0)&&t(`${n} exceeds the safe integer range`),r}function se(e,n,t,r){
+n.any===!0&&n.all===!0&&r("wait --any and --all are mutually exclusive");let i=n.any===!0?"any":n.all===!0?"all":void 0,
+o=n.duration===void 0?void 0:O(n.duration,"--duration requires a duration",r);return{name:"wait",input:{selectors:e,...i===
+void 0?{}:{completion:i},...o===void 0?{}:{duration:o}},output:t}}function ue(e,n){e.before!==void 0&&e.since!==void 0&&
+n("history --before and --since are mutually exclusive");let t={};for(let r of["before","since","limit"])e[r]!==void 0&&
+(t[r]=ae(e[r],`--${r}`,n));return t.limit!==void 0&&t.limit>5e3&&n("--limit must be no greater than 5000"),t}function de(e,n,t){
+e.length>2&&t("history accepts at most one Contract or Akuma selector and one historyId");let r=e.length===1&&/^[1-9][0-9]*$/u.
+test(e[0]),i=r?void 0:e[0],o=r?e[0]:e[1];o!==void 0&&/^(?:kei\/|aku\/|@)/u.test(o)&&t("history accepts at most one Contr\
+act or Akuma selector and one historyId");let s=n.id===void 0?void 0:O(n.id,"history --id requires a nonblank historyId",
+t);o!==void 0&&s!==void 0&&t("history accepts a historyId positionally or via --id, not both");let a=o??s;return{...i===
+void 0?{}:{selector:i},...a===void 0?{}:{id:a}}}function le(e,n,t){n==="answer"&&t("history --full cannot be combined wi\
+th --answer"),e&&n===void 0&&t("history --full requires an exact historyId for Contract history"),!e&&n!==void 0&&t("his\
+tory --full cannot be combined with an exact Akuma historyId")}function ce(e,n,t,r){let{selector:i,id:o}=de(e,n,r),s=["b\
+efore","since","limit"].some(f=>n[f]!==void 0),a=n.answer===!0;o!==void 0&&(a||s)&&r("history --id cannot be combined wi\
+th --answer, --before, --since, or --limit"),a&&s&&r("history --answer cannot be combined with --before, --since, or --l\
+imit");let d=i===void 0||i.startsWith("kei/");d&&a&&r("history --answer requires an Akuma");let u=o??(a?"answer":void 0);
+n.full===!0&&le(d,u,r);let l=ue(n,r);return{name:"history",input:{...i===void 0?{}:{selector:i},...u===void 0?{}:{item:u},
+...n.full===!0?{full:!0}:{},...l},output:t}}function fe(e,n,t,r){n.length===0&&r(e==="spawn"?"spawn requires an Akuma na\
+me":`${e} requires an Akuma selector`),n.length>2&&r(`${e} accepts at most ${e==="spawn"?"a name":"a selector"} and one \
+prompt`);let i=n[1];return t&&i!==void 0&&r(`${e} accepts either a prompt argument or stdin, not both`),e==="tell"&&!t&&
+i===void 0&&r(`${e} requires a prompt argument or stdin`),{subject:n[0],...t?{prompt:{kind:"stdin"}}:i===void 0?{}:{prompt:{
+kind:"argument",value:i}}}}function M(e,n){if(e===void 0)return;let t=O(e,"--alias requires a name",n);return t.startsWith(
+"@")?t:`@${t}`}function pe(e,n,t,r,i){let o=e.at===void 0?void 0:O(e.at,"--at requires a historyId",i),s=M(e.alias,i),a={
+selector:n,...o===void 0?{}:{at:o},...s===void 0?{}:{alias:s},...e.bare===!0?{bare:!0}:{}};return t===void 0?{name:"fork",
+input:a,output:r}:{name:"fork",input:a,acquire:{prompt:t},output:r}}function me(e,n,t,r){let i={selector:n,...e.interrupt===
+!0?{interrupt:!0}:{}},o=typeof e.wait=="string"?e.wait:void 0;return{name:"tell",input:{...i,...o===void 0?{}:{wait:o}},
+acquire:{prompt:t},output:r}}function ge(e,n,t,r,i){let o=M(e.alias,i);return{name:"spawn",input:{akumaName:n,...typeof e.
+contract=="string"?{contract:e.contract}:{},...o===void 0?{}:{alias:o},...typeof e.workdir=="string"?{workdir:e.workdir}:
+{},...e.bare===!0?{bare:!0}:{}},acquire:{...t===void 0?{}:{prompt:t}},output:r}}function ye(e,n,t,r){(n?e.length!==0:e.length!==
+1)&&r("report requires one text argument or stdin, not both");let i=e[0];return i!==void 0&&i.trim()===""&&r("report req\
+uires nonblank text"),{name:"report",input:{},output:t,acquire:{prompt:n?{kind:"stdin"}:{kind:"argument",value:i}}}}function H(e,n){
+let t=I[e],r=u=>{throw new p(u,y(e,t.usage))},{flags:i,positionals:o,stdin:s}=k(n,{subject:e,flags:t.flags,...t.stdin?{stdin:"\
+prompt"}:{},stdinRefusal:`stdin marker '-' is not valid for ${e}`,refused:{"-d":`option -d is not valid for ${e}`}},r),a=i.
+json===!0?"json":"text";if(e==="report")return ye(o,s!==void 0,a,r);if(e==="spawn"||e==="tell"||e==="fork"){let u=fe(e,o,
+s!==void 0,r);return e==="spawn"?ge(i,u.subject,u.prompt,a,r):e==="fork"?pe(i,u.subject,u.prompt,a,r):me(i,u.subject,u.prompt,
+a)}if(e==="history")return ce(o,i,a,r);if(o.length===0&&r(e==="wait"?"wait requires at least one Contract or Akuma selec\
+tor":`${e} requires an Akuma selector`),e==="wait")return se(o,i,a,r);o.length>1&&r(`${e} accepts one Akuma selector`);let d=o[0];
+return e==="kill"?{name:e,input:{selector:d},output:a}:{name:"surveil",input:{selector:d,...e==="unsurveil"?{off:!0}:{}},
+output:a}}var L=["codex","claude","opencode","pi","antigravity"],Z=`install <${L.join("|")}>
+install --all`;function be(e){return e!==void 0&&L.includes(e)}var v=y("install",Z);function z(e){let n=!1,t=!1,r=[];for(let o of e)
+if(o==="--all"){if(n)throw new p("duplicate option: --all",v);n=!0}else if(o==="--json"){if(t)throw new p("duplicate opt\
+ion: --json",v);t=!0}else{if(o.startsWith("--"))throw new p(`option ${o} is not valid for install`,v);r.push(o)}if(r.length>
+1)throw new p("install accepts at most one harness",v);let i=r[0];if(n&&i!==void 0)throw new p("install accepts either a\
+ harness or --all",v);if(!n&&!be(i))throw new p("install requires a supported harness or --all",v);return{command:"insta\
 ll",harnesses:n?L:[i],output:t?"json":"text"}}function B(e){return e==="kei"||e==="debt"||e==="aku"?e+"/":e==="names/"?"names":/^aku\/[^/*]+\/$/u.test(e)?e.slice(0,-1):
 e}function m(e,n={},{positional:t="optional",stdin:r="none"}={}){return{usage:e,flags:{...n,json:"boolean"},positional:t,stdin:r}}
 var W="[--debt <debt/...>] [--target <branch|kei/...> | --no-target] [--after <kei/...>]... [--gates <name,...>] [--repo\
@@ -129,65 +132,65 @@ directory>]",{confirm:"value"},{positional:"none"}),settings:m("settings",{},{po
 /...>] [--repo <path>]
 region --path <pattern> [--path <pattern>]... [--repo <path>]
 region --shared [--repo <path>]`,{path:"repeat",shared:"boolean"})};function g(e,n){let t=e[n];return typeof t=="string"?
-t:void 0}function c(e,n){throw new f(n,y(e,S[e].usage))}function J(e,n){let t=g(e.flags,"gates");if(t===void 0)return;if(t===
+t:void 0}function c(e,n){throw new p(n,y(e,S[e].usage))}function J(e,n){let t=g(e.flags,"gates");if(t===void 0)return;if(t===
 "")return[];let r=t.split(",").map(i=>i.trim());return r.some(i=>i.length===0)&&c(n,'--gates requires comma-separated na\
 mes or "" to clear gates'),r}function Q(e,n){let t=g(e.flags,"target"),r=e.flags["no-target"]===!0;return t!==void 0&&r&&
-c(n,"--target and --no-target are mutually exclusive"),r?null:t}function be(e){let n=g(e.flags,"fork-of"),t=g(e.flags,"d\
+c(n,"--target and --no-target are mutually exclusive"),r?null:t}function ke(e){let n=g(e.flags,"fork-of"),t=g(e.flags,"d\
 ebt"),r=Q(e,"bind"),i=w(e.flags,"after"),o=J(e,"bind"),s={...t===void 0?{}:{debt:t},...r===void 0?{}:{target:r},...e.flags.
 after===void 0?{}:{after:i},...o===void 0?{}:{gates:o}};return n!==void 0?(e.stdin&&c("bind","fork bind reads no stdin"),
 {name:"bind",input:{forkOf:n,...s},output:e.output}):(e.stdin||c("bind","bind requires stdin"),{name:"bind",input:s,acquire:{
-markdown:!0},output:e.output})}function ke(e){let n=g(e.flags,"reason");n===void 0&&c("amend","amend requires --reason <\
+markdown:!0},output:e.output})}function he(e){let n=g(e.flags,"reason");n===void 0&&c("amend","amend requires --reason <\
 text>");let t=q(e.flags,e.stdin,a=>c("amend",a)),r=w(e.flags,"after");e.flags["clear-after"]===!0&&r.length>0&&c("amend",
 "--clear-after and --after are mutually exclusive");let i=J(e,"amend"),o=Q(e,"amend");!e.stdin&&t===void 0&&o===void 0&&
 i===void 0&&r.length===0&&e.flags["clear-after"]!==!0&&c("amend","amend requires a document edit, target, gates, or prer\
 equisites");let s={...e.selected,reason:n,...e.flags["clear-after"]===!0?{after:[]}:e.flags.after===void 0?{}:{after:r},
 ...i===void 0?{}:{gates:i},...o===void 0?{}:{target:o}};return e.stdin?{name:"amend",input:s,acquire:{edits:!0},output:e.
-output}:{name:"amend",input:{...s,...t===void 0?{}:{edits:t}},output:e.output}}function he(e){let n=g(e.flags,"message"),
+output}:{name:"amend",input:{...s,...t===void 0?{}:{edits:t}},output:e.output}}function we(e){let n=g(e.flags,"message"),
 t=e.flags["dry-run"]===!0;if(t)for(let i of["materialize-conflict","overwrite","message"])e.flags[i]!==void 0&&c("delive\
 r",`--${i} is not valid with --dry-run`);let r={...e.selected,includeDirty:e.flags["include-dirty"]===!0};return{name:"d\
 eliver",input:t?{...r,dryRun:!0}:{...r,...n===void 0?{}:{message:n},materializeConflict:e.flags["materialize-conflict"]===
-!0,overwrite:e.flags.overwrite===!0},output:e.output}}function we(e){let n=g(e.flags,"index");return n!==void 0&&(!/^[1-9][0-9]*$/u.
+!0,overwrite:e.flags.overwrite===!0},output:e.output}}function ve(e){let n=g(e.flags,"index");return n!==void 0&&(!/^[1-9][0-9]*$/u.
 test(n)||!Number.isSafeInteger(Number(n)))&&c("verify","--index requires a positive safe integer"),{name:"verify",input:{
-...e.selected,...n===void 0?{}:{index:Number(n)},includeDirty:e.flags["include-dirty"]===!0},output:e.output}}function ve(e){
+...e.selected,...n===void 0?{}:{index:Number(n)},includeDirty:e.flags["include-dirty"]===!0},output:e.output}}function xe(e){
 +(e.flags.satisfied===!0)+ +(e.flags.unsatisfied===!0)!=1&&c("review","review requires exactly one verdict flag");let n=g(
 e.flags,"summary");e.stdin===(n!==void 0)&&c("review","review requires exactly one of --summary <text> or stdin '-'");let t={
 ...e.selected,verdict:e.flags.satisfied===!0?"satisfied":"unsatisfied"};return n===void 0?{name:"review",input:t,acquire:{
-summary:!0},output:e.output}:{name:"review",input:{...t,summary:n},output:e.output}}function xe(e){let n=e.selected.selector,
+summary:!0},output:e.output}:{name:"review",input:{...t,summary:n},output:e.output}}function Ce(e){let n=e.selected.selector,
 t=e.flags.path,r=t===void 0?void 0:Array.isArray(t)?t:[t],i=e.flags.shared===!0;return i&&n!==void 0&&c("region","--shar\
 ed cannot combine with a contract"),i&&r!==void 0&&c("region","--shared cannot combine with --path"),r!==void 0&&n!==void 0&&
 c("region","--path cannot combine with a contract"),{name:"region",input:i?{shared:!0}:r!==void 0?{paths:r}:e.selected,output:e.
-output}}function Ce(e){let n=g(e.flags,"limit");return n!==void 0&&(!/^[1-9][0-9]*$/u.test(n)||!Number.isSafeInteger(Number(
-n)))&&c("ls","--limit requires a positive safe integer"),n===void 0?void 0:Number(n)}function Re(e){let n=e.selected.selector;
-n===void 0&&c("ls","ls requires a selector (kei, debt, aku, aku/<name>, or names)");let t=B(n),r=Ce(e),i=e.flags.mine===
+output}}function Re(e){let n=g(e.flags,"limit");return n!==void 0&&(!/^[1-9][0-9]*$/u.test(n)||!Number.isSafeInteger(Number(
+n)))&&c("ls","--limit requires a positive safe integer"),n===void 0?void 0:Number(n)}function Se(e){let n=e.selected.selector;
+n===void 0&&c("ls","ls requires a selector (kei, debt, aku, aku/<name>, or names)");let t=B(n),r=Re(e),i=e.flags.mine===
 !0,o=["active","settled","all"].filter(a=>e.flags[a]===!0);o.length>1&&c("ls","--active, --settled, and --all are mutual\
 ly exclusive");let[s]=o;return t==="names"&&(s!==void 0&&c("ls",`--${s} is not valid with the Akuma-name catalogue`),i&&
 c("ls","--mine is not valid with the Akuma-name catalogue")),{name:"ls",input:{selector:t,...r===void 0?{}:{limit:r},...i?
 {mine:!0}:{},...s===void 0?{}:{lifecycle:s}},output:e.output}}function X(e,n){let t=S[e],{flags:r,positionals:i,stdin:o}=k(
-n,{subject:e,flags:t.flags,...t.stdin==="none"?{}:{stdin:"input"},stdinRefusal:`${e} reads no stdin`},p=>c(e,p)),s=o!==void 0;
+n,{subject:e,flags:t.flags,...t.stdin==="none"?{}:{stdin:"input"},stdinRefusal:`${e} reads no stdin`},f=>c(e,f)),s=o!==void 0;
 t.positional==="none"&&i.length>0&&c(e,`${e} accepts no contract`),t.positional==="optional"&&i.length>1&&e!=="status"&&
 e!=="show"&&c(e,`${e} accepts at most one ${e==="ls"?"selector":"contract"}`);let a=r.json===!0?"json":"text",d=i[0],u=d===
-void 0?{}:{selector:d},l={flags:r,selected:u,stdin:s,output:a};switch(e){case"bind":return be(l);case"amend":return ke(l);case"\
-deliver":return he(l);case"verify":return we(l);case"review":return ve(l);case"abandon":{let p=g(l.flags,"reason");return{
-name:"abandon",input:{...u,...p===void 0?{}:{reason:p}},output:a}}case"show":return i.length>1&&c("show","show accepts a\
+void 0?{}:{selector:d},l={flags:r,selected:u,stdin:s,output:a};switch(e){case"bind":return ke(l);case"amend":return he(l);case"\
+deliver":return we(l);case"verify":return ve(l);case"review":return xe(l);case"abandon":{let f=g(l.flags,"reason");return{
+name:"abandon",input:{...u,...f===void 0?{}:{reason:f}},output:a}}case"show":return i.length>1&&c("show","show accepts a\
 t most one selector"),{name:e,input:u,output:a};case"kanshi":return{name:"kanshi",input:{},output:a};case"status":return i.
 length>1&&c("status","status accepts at most one complete identity or Akuma @alias"),{name:e,input:u,output:a};case"ls":
-return Re(l);case"reconcile":return{name:"reconcile",input:l.flags["retry-hooks"]===!0?{...u,retryHooks:!0}:u,output:a};case"\
-nuke":{let p=g(l.flags,"confirm");return{name:"nuke",input:p===void 0?{}:{confirm:p},output:a}}case"settings":return{name:"\
-settings",input:{},output:a};case"region":return xe(l)}}var D={usage:"whoami [--repo <path>] [--json]",flags:{json:"boolean"}};function Se(e,n){return e==="debt"?F(n)?{kind:"de\
+return Se(l);case"reconcile":return{name:"reconcile",input:l.flags["retry-hooks"]===!0?{...u,retryHooks:!0}:u,output:a};case"\
+nuke":{let f=g(l.flags,"confirm");return{name:"nuke",input:f===void 0?{}:{confirm:f},output:a}}case"settings":return{name:"\
+settings",input:{},output:a};case"region":return Ce(l)}}var D={usage:"whoami [--repo <path>] [--json]",flags:{json:"boolean"}};function Ae(e,n){return e==="debt"?F(n)?{kind:"de\
 bt",action:n}:{kind:"debt"}:e==="install"||e==="whoami"?{kind:e}:G(e)?{kind:"akuma",action:e}:e!==void 0&&Object.hasOwn(
-S,e)?{kind:"contract",command:e}:{kind:"root"}}function Ae(e){switch(e.kind){case"contract":return S[e.command];case"aku\
-ma":return O[e.action];case"debt":return e.action===void 0?void 0:j[e.action];case"whoami":return D;default:return}}var qe=["--help","-h"];function je(e,n,t,r){if(e[n]!==void 0)return`${n==="cwd"?"-C/--cwd":"--repo"} may appear only onc\
+S,e)?{kind:"contract",command:e}:{kind:"root"}}function qe(e){switch(e.kind){case"contract":return S[e.command];case"aku\
+ma":return I[e.action];case"debt":return e.action===void 0?void 0:j[e.action];case"whoami":return D;default:return}}var je=["--help","-h"];function Ie(e,n,t,r){if(e[n]!==void 0)return`${n==="cwd"?"-C/--cwd":"--repo"} may appear only onc\
 e`;if(r===void 0||r.startsWith("-")||R(r)||n==="repo"&&r.includes("\0"))return`${t} requires a path`;e[n]=r}function Oe(e){
 let n={},t=[],r,i,o={kind:"root"},s=!1;for(let a=0;a<e.length;a++){let d=e[a];if(s){t.push({token:d,literal:!0});continue}
-d==="--"&&(s=!0);let u=T(d),l=d==="-C"?"cwd":u?.name;if(l==="cwd"||l==="repo"){let p=je(n,l,d==="-C"?d:`--${l}`,u?.inline??
-e[a+1]);p===void 0&&u?.inline===void 0&&a++,r??=p;continue}qe.includes(d)&&(i??=o),t.push({token:d,option:_(u,Ae(o),()=>e[++a])}),
-t.length<=2&&(o=Se(t[0].token,t[1]?.token))}return{paths:n,words:t,help:i,coordinate:o,pathError:r,json:t.some(({token:a,
-literal:d})=>a==="--json"&&!d)}}function Ie(e){let n=i=>{throw new f(i,y("whoami",D.usage))},{flags:t,positionals:r}=k(e,
+d==="--"&&(s=!0);let u=T(d),l=d==="-C"?"cwd":u?.name;if(l==="cwd"||l==="repo"){let f=Ie(n,l,d==="-C"?d:`--${l}`,u?.inline??
+e[a+1]);f===void 0&&u?.inline===void 0&&a++,r??=f;continue}je.includes(d)&&(i??=o),t.push({token:d,option:_(u,qe(o),()=>e[++a])}),
+t.length<=2&&(o=Ae(t[0].token,t[1]?.token))}return{paths:n,words:t,help:i,coordinate:o,pathError:r,json:t.some(({token:a,
+literal:d})=>a==="--json"&&!d)}}function $e(e){let n=i=>{throw new p(i,y("whoami",D.usage))},{flags:t,positionals:r}=k(e,
 {subject:"whoami",flags:D.flags,stdinRefusal:"whoami reads no stdin"},n);return r.length>0&&n("whoami accepts no argumen\
-ts"),{name:"whoami",input:{},output:t.json===!0?"json":"text"}}function ee(e,n=!1){throw new f(`unknown ${n?"debt ":""}c\
-ommand: ${e}`,V(n?N:E,e))}function $e(e){return Ee(Oe(e))}function Ee({words:[e,...n],help:t,coordinate:r,paths:i,pathError:o}){
-if(o!==void 0)throw new f(o,E);if(t!==void 0)return{help:t};if(e===void 0)return{help:{kind:"root"}};if(e.token==="--ver\
+ts"),{name:"whoami",input:{},output:t.json===!0?"json":"text"}}function ee(e,n=!1){throw new p(`unknown ${n?"debt ":""}c\
+ommand: ${e}`,V(n?N:E,e))}function Ee(e){return Te(Oe(e))}function Te({words:[e,...n],help:t,coordinate:r,paths:i,pathError:o}){
+if(o!==void 0)throw new p(o,E);if(t!==void 0)return{help:t};if(e===void 0)return{help:{kind:"root"}};if(e.token==="--ver\
 sion"&&n.length===0)return{version:!0};switch(r.kind){case"contract":return{...i,command:X(r.command,n)};case"akuma":return{
-...i,command:Z(r.action,n)};case"whoami":return{...i,command:Ie(n)};case"install":return{...i,command:z(n.map(({token:s})=>s))};case"\
+...i,command:H(r.action,n)};case"whoami":return{...i,command:$e(n)};case"install":return{...i,command:z(n.map(({token:s})=>s))};case"\
 debt":return n.length===0?{help:r}:r.action===void 0?ee(n[0].token,!0):{...i,command:U(r.action,n.slice(1))};case"root":
-return ee(e.token)}}export{$e as parseArgv};
+return ee(e.token)}}export{Ee as parseArgv};

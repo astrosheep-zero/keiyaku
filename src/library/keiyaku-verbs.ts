@@ -404,15 +404,20 @@ export const verbs = Object.freeze({
         full: z
           .boolean()
           .exactOptional()
-          .describe("Show full historical document for an exact Contract amend instead of a diff."),
+          .describe("Show all logical events on an Akuma page, or the full document for an exact Contract amend."),
       })
       .refine(
         ({ item, before, since, limit }) =>
           item === undefined || (before === undefined && since === undefined && limit === undefined),
         "item cannot be combined with before, since, or limit",
       )
-      .refine(({ full, item }) => full !== true || item !== undefined, "full requires an exact item")
       .refine(({ full, item }) => full !== true || item !== "answer", "full cannot be combined with answer")
+      .refine(
+        ({ full, item, selector }) =>
+          full !== true ||
+          (selector === undefined || selector.startsWith("kei/") ? item !== undefined : item === undefined),
+        "full requires an Akuma page or an exact Contract item",
+      )
       .refine(
         ({ before, since }) => before === undefined || since === undefined,
         "before and since are mutually exclusive",

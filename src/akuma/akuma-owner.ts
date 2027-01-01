@@ -53,9 +53,10 @@ import {
   heartCorruptionError,
   localClosure,
 } from "./heart/facts.js";
-import type { ExactActivityRow, ReportRow, SettledTurn, TimelineItem } from "./projection.js";
-import { projectFact, projectSettledTurn, selectHistory } from "./projection.js";
-import { collapseCompactTimeline, compactTimelineItem } from "./timeline-text.js";
+import type { ExactActivityRow, ReportRow, SettledTurn, TimelineEntry } from "./projection.js";
+import { projectFact, projectSettledTurn } from "./projection.js";
+import { projectHistoryPage } from "./status-projection.js";
+import { collapseCompactTimeline } from "./timeline-text.js";
 import type { AkumaWaitItem } from "./selection-observation.js";
 import { createDirectoryWake, heartWatchFiles } from "./watch-poll.js";
 import { z } from "zod";
@@ -72,20 +73,21 @@ export const historyInputSchemas = [
           "id must be a positive safe decimal integer, turn/<positive safe integer> or report/<positive safe integer>",
       }),
   }),
-  ...historyPageSchemas,
+  historyPageSchemas[0].extend({ full: z.boolean().exactOptional() }),
+  historyPageSchemas[1].extend({ full: z.boolean().exactOptional() }),
 ] as const;
 const historyInputSchema = z.union(historyInputSchemas);
 const answerHistoryInputSchema = z.strictObject({ id: z.literal("answer") });
 
 export type AkumaSurveillanceResult = Readonly<{ id: AkumaId; kind: "recorded" | "unchanged" }>;
 
-export type AkumaHistoryPageOptions = Readonly<{ before?: number; since?: number; limit?: number }>;
+export type AkumaHistoryPageOptions = Readonly<{ before?: number; since?: number; limit?: number; full?: boolean }>;
 export type AkumaHistoryOptions = AkumaHistoryPageOptions | Readonly<{ id: string }>;
 export type AkumaHistoryResult =
   | Readonly<{
       kind: "akuma";
       akumaId: AkumaId;
-      events: readonly TimelineItem[];
+      events: readonly TimelineEntry[];
       omitted?: number;
       retentionLost?: true;
       lowestRetainedSequence?: number;
@@ -258,15 +260,13 @@ export class AkumaOwner {
     const selected = validateAkumaInput(historyInputSchema, input);
     if ("id" in selected) return await this.historyAt(selected.id);
     const slice = await activitySlice(this.paths);
-    const history = selectHistory(
-      { ...slice, rows: collapseCompactTimeline(slice.rows.map(projectFact)) },
-      { ...selected, limit: selected.limit ?? 12 },
-    );
+    const timeline = { ...slice, rows: collapseCompactTimeline(slice.rows.map(projectFact)) };
+    const history = projectHistoryPage(timeline, { ...selected, limit: selected.limit ?? 12 });
     await observeOutcomeRows(this.id, history.rows, this.outcomeObserved);
     return {
       kind: "akuma",
       ...subject,
-      events: history.rows.map(compactTimelineItem),
+      events: history.entries,
       ...(history.omitted === 0 ? {} : { omitted: history.omitted }),
       ...(history.historyLost ? { retentionLost: true } : {}),
       ...(history.lowestRetained === null ? {} : { lowestRetainedSequence: history.lowestRetained }),

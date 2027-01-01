@@ -311,18 +311,23 @@ export function projectFact(fact: TimelineFact): ActivityRow {
   }
 }
 
-export function selectHistory<Row extends Readonly<{ sequence: number }>>(
-  timeline: Readonly<{ rows: readonly Row[]; lowestRetained: number | null; highest: number | null }>,
+export type RetainedTimeline<Row> = Readonly<{
+  rows: readonly Row[];
+  lowestRetained: number | null;
+  highest: number | null;
+}>;
+
+export function historyWindow(
+  timeline: RetainedTimeline<Readonly<{ sequence: number }>>,
   cursor: HistoryCursor,
-): Omit<ActivityHistory, "rows"> & Readonly<{ rows: readonly Row[] }> {
-  const { rows, omitted } = selectHistoryPage(timeline.rows, (row) => row.sequence, cursor);
+  omitted: number,
+): HistoryWindow {
   const firstRetained = timeline.lowestRetained ?? timeline.rows[0]?.sequence;
   const historyLost =
     cursor.since !== undefined
       ? firstRetained !== undefined && firstRetained > cursor.since + 1
       : timeline.lowestRetained !== null && timeline.lowestRetained > 1 && omitted === 0;
   return {
-    rows,
     omitted,
     hasEarlier: cursor.since === undefined && omitted > 0,
     hasLater: cursor.since !== undefined && omitted > 0,
@@ -330,4 +335,12 @@ export function selectHistory<Row extends Readonly<{ sequence: number }>>(
     lowestRetained: timeline.lowestRetained,
     highest: timeline.highest,
   };
+}
+
+export function selectHistory<Row extends Readonly<{ sequence: number }>>(
+  timeline: RetainedTimeline<Row>,
+  cursor: HistoryCursor,
+): HistoryWindow & Readonly<{ rows: readonly Row[] }> {
+  const { rows, omitted } = selectHistoryPage(timeline.rows, (row) => row.sequence, cursor);
+  return { rows, ...historyWindow(timeline, cursor, omitted) };
 }

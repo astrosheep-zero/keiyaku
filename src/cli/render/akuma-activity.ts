@@ -131,9 +131,9 @@ const glyphs: Record<TimelineItem["kind"], string> = {
 function timelineLines(item: TimelineItem, clock: string, indent: string): string[] {
   const { kind, text } = item;
   const label = kind === "thought" ? "  think" : kind === "note" ? "  note" : "";
-  const head = `${indent}${clock}  ${glyphs[kind]} ${item.address ?? `#${item.id}`}${label}`;
+  const head = `${indent}${clock}  ${glyphs[kind]} ${item.address ?? item.id}${label}`;
   const rail = `${indent}${RAIL}│`;
-  const prose = kind === "said" || kind === "thought";
+  const prose = kind === "said" || kind === "thought" || kind === "done";
   if (kind === "report" || (prose && (text.includes("\n") || !fitsColumns(text, PROSE_WRAP_COLUMNS)))) {
     return [head, ...wrapProse(text, PROSE_WRAP_COLUMNS).map((line) => (line ? `${rail} ${line}` : rail))];
   }
@@ -145,12 +145,14 @@ function renderTimeline(entries: readonly TimelineEntry[], indent = "", groupDay
   const lines: string[] = [];
   let lastDay: string | undefined;
   let lastMinute: string | undefined;
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     if (entry.kind === "gap") {
       lines.push(`${indent}${RAIL}${omissionText(entry.count, undefined, "⋮")}`);
       lastMinute = undefined;
       continue;
     }
+    const next = entries[index + 1];
+    if (entry.kind === "said" && next?.kind === "done" && next.text === entry.text) continue;
     const day = entry.at && localDay(entry.at);
     const minute = entry.at && localClock(entry.at);
     if (day !== lastDay) {
@@ -215,7 +217,7 @@ export function snapshotText(
     ...subordinateLines([...(meta.length === 0 ? [] : [meta.map(safeText).join(FACT_SEPARATOR)]), safeText(view.cwd)]),
   ];
   if (awaiting !== undefined)
-    lines.push(`! approval #${awaiting.id}`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped)));
+    lines.push(`! approval ${awaiting.id}`, ...subordinateLines(approvalLines(awaiting.requests, awaiting.clipped)));
 
   const recent = (view.recent ?? []).filter((entry) => entry.kind === "gap" || entry.id !== awaiting?.id);
   const timeline = statusTimeline(view, recent);

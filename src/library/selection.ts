@@ -59,6 +59,7 @@ export type AkumaHistoryInput = Omit<AkumaAddressInput, "repo"> &
     since?: number;
     limit?: number;
     last?: boolean;
+    full?: boolean;
   }>;
 const historySelectionSchemas = [
   ...historyInputSchemas.map((branch) => branch.extend({ last: z.literal(false).exactOptional() })),

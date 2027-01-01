@@ -330,7 +330,7 @@ const recentPrefix: Record<TimelineItem["kind"], string> = {
 function formatRecent(item: TimelineEntry): string {
   return item.kind === "gap"
     ? `\u22ee ${item.count} omitted`
-    : `${item.address ?? `#${item.id}`}: ${recentPrefix[item.kind]}${item.text}`;
+    : `${item.address ?? item.id}: ${recentPrefix[item.kind]}${item.text}`;
 }
 
 function recentLines(recent: readonly TimelineEntry[]) {
@@ -365,7 +365,7 @@ function formatAkumaStatus(input: AkumaStatus, owner?: string) {
     pending: pending?.length,
     awaiting: awaiting?.requests.map(
       (request) =>
-        `permission #${awaiting.id} [${request.id}]${request.tool === undefined ? "" : ` ${request.tool}`}: ${request.action}${request.resources.length ? ` (${request.resources.join(", ")})` : ""}${awaiting.clipped ? " - clipped" : ""}`,
+        `permission ${awaiting.id} [${request.id}]${request.tool === undefined ? "" : ` ${request.tool}`}: ${request.action}${request.resources.length ? ` (${request.resources.join(", ")})` : ""}${awaiting.clipped ? " - clipped" : ""}`,
     ),
     recent: recentLines(recent),
     answer: outcome !== undefined && "answer" in outcome ? outcome.answer : undefined,

@@ -388,7 +388,7 @@ export class Keiyaku {
         ...(duration === undefined ? {} : { timeoutMs: observationTimeout(duration) }),
       });
     },
-    history: async ({ selector, item, before, since, limit }) => {
+    history: async ({ selector, item, before, since, limit, full }) => {
       const page = {
         ...(before === undefined ? {} : { before }),
         ...(since === undefined ? {} : { since }),
@@ -409,7 +409,11 @@ export class Keiyaku {
         return enrichContractHistory(aliased, entryIds, at.repo.root, id);
       }
       const { world } = await this.#akumaCoordinates("none");
-      return historyAkuma(world, selector, item === undefined ? page : { id: item });
+      return historyAkuma(
+        world,
+        selector,
+        item === undefined ? { ...page, ...(full === true ? { full } : {}) } : { id: item },
+      );
     },
     report: async (input, controls) => {
       await this.#coordinates("none");

@@ -282,7 +282,7 @@ function semanticParts(
         payload: receiptPayload("summary", event.summary),
       };
     case "claimed":
-      return { facts: [`  delivery  #${event.deliveryId}`], payload: [] };
+      return { facts: [`  delivery  ${event.deliveryId}`], payload: [] };
     case "abandoned":
       return { facts: [], payload: receiptPayload("note", event.note) };
   }
@@ -300,7 +300,7 @@ function exactEventLines(
   const diff = showAmendDiff ? unifiedLineDiff(previousDocument, event.document) : [];
   const { facts, payload } = semanticParts(event, showAmendDiff);
   return [
-    `${localTimestamp(event.at)}  #${event.id}  ${event.kind}`,
+    `${localTimestamp(event.at)}  ${event.id}  ${event.kind}`,
     ...facts,
     ...attributionLines(event.attribution, history.world),
     ...payload,
@@ -340,8 +340,8 @@ export function renderContractHistory(
   if (history.omitted !== undefined) lines.push(omissionText(history.omitted), "");
 
   const idWidth = history.events.reduce(
-    (max, event) => (event.kind === "dispatch" ? max : Math.max(max, event.id.length + 1)),
-    2,
+    (max, event) => (event.kind === "dispatch" ? max : Math.max(max, event.id.length)),
+    1,
   );
   const blankId = " ".repeat(idWidth);
 
@@ -366,7 +366,7 @@ export function renderContractHistory(
       }
       lines.push(`  ${minute}  ${blankId}  ${dispatchGroupLine(batch)}`);
     } else {
-      const label = `#${event.id}`.padEnd(idWidth);
+      const label = event.id.padEnd(idWidth);
       const prefix = `  ${localClock(event.at)}  ${label}  `;
       const { headline, preview } = eventDisplay(event);
       lines.push(`${prefix}${headline}`);

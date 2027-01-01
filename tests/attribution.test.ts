@@ -201,7 +201,7 @@ test("Contract and Debt verbs attribute only committed writes and tolerate corru
   const text = await runCli(["history", selector, ...repoOption], runtime);
   assert.equal(text.exit, 0, text.stderr);
   assert.match(text.stdout, /· by pi:owner:session:o…/u);
-  assert.ok(text.stdout.includes(`× review · by ${FIRST}\n             Additional work remains`));
+  assert.match(text.stdout, new RegExp(`× review · by ${FIRST}\n +Additional work remains`, "u"));
   const json = await cliJson<ContractHistory>(["history", selector, ...repoOption], runtime);
   assert.deepEqual(json.value, page);
   for (const [index, row] of journalRows.entries()) {

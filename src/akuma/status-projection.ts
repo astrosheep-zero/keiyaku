@@ -2,10 +2,14 @@ import { z } from "zod";
 import type { TurnTiming } from "./heart/facts.js";
 import { reportHistoryIdSchema } from "./identity.js";
 import {
+  historyWindow,
   publicPermissionRequestSchema,
+  selectHistory,
   retainedTurnOutcome,
   settledTurnSchema,
   turnHistoryIdSchema,
+  type HistoryCursor,
+  type RetainedTimeline,
   type SettledTurn,
   type PermissionRow,
   type ReportRow,
@@ -103,8 +107,51 @@ export const STATUS_SIGNAL_LIMIT = 8;
 export const WAIT_SIGNAL_LIMIT = 30;
 
 type LogicalRow = ReturnType<typeof collapseCompactTimeline>[number];
-function isSignal(row: LogicalRow): boolean {
+export function isSignal(row: LogicalRow): boolean {
   return row.kind !== "tool" || row.phase === "started" || row.result?.status === "error";
+}
+
+function projectSignals(rows: readonly LogicalRow[], show = isSignal): readonly TimelineEntry[] {
+  const events: TimelineEntry[] = [];
+  let count = 0;
+  for (const row of rows) {
+    if (!show(row)) {
+      count++;
+      continue;
+    }
+    if (count > 0) events.push({ kind: "gap", count });
+    events.push(compactTimelineItem(row));
+    count = 0;
+  }
+  if (count > 0) events.push({ kind: "gap", count });
+  return events;
+}
+
+function selectSignalHistory(timeline: RetainedTimeline<LogicalRow>, cursor: HistoryCursor) {
+  const { before, since, limit } = cursor;
+  const eligible = timeline.rows.filter(({ sequence }) =>
+    before !== undefined ? sequence < before : since === undefined || sequence > since,
+  );
+  const signals = eligible.filter(isSignal);
+  const rows = since === undefined ? signals.slice(-limit) : signals.slice(0, limit);
+  let interval = eligible;
+  if (rows.length > 0) {
+    interval =
+      since === undefined
+        ? eligible.slice(eligible.indexOf(rows[0]!))
+        : eligible.slice(0, eligible.indexOf(rows.at(-1)!) + 1);
+  }
+  return {
+    rows,
+    entries: projectSignals(interval),
+    ...historyWindow(timeline, cursor, eligible.length - interval.length),
+  };
+}
+
+export function projectHistoryPage(timeline: RetainedTimeline<LogicalRow>, cursor: HistoryCursor & { full?: boolean }) {
+  if (cursor.full !== true) return selectSignalHistory(timeline, cursor);
+  const page = selectHistory(timeline, cursor);
+  return { ...page, entries: page.rows.map(compactTimelineItem) };
 }
 
 export function projectSignalWindow(
@@ -129,19 +176,7 @@ export function projectSignalWindow(
   const limit = afterSequence === undefined ? STATUS_SIGNAL_LIMIT : WAIT_SIGNAL_LIMIT;
   const pin = afterSequence === undefined ? scope.findLast((row) => row.kind === "report") : undefined;
   const start = scope.filter(isSignal).slice(-limit)[0]?.sequence ?? Infinity;
-  const events: TimelineEntry[] = [];
-  let count = 0;
-  for (const row of scope) {
-    if (row !== pin && (row.sequence < start || !isSignal(row))) {
-      count++;
-      continue;
-    }
-    if (count > 0) events.push({ kind: "gap", count });
-    events.push(compactTimelineItem(row));
-    count = 0;
-  }
-  if (count > 0) events.push({ kind: "gap", count });
-  return { events };
+  return { events: projectSignals(scope, (row) => row === pin || (row.sequence >= start && isSignal(row))) };
 }
 
 function latestUnmatchedTool(rows: readonly ActivityRow[], turnSequence: number): ToolRow | undefined {
