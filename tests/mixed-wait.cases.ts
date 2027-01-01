@@ -88,8 +88,8 @@ test("mixed any wakes from either native owner; all retains its original Contrac
   const paths = f.worker.allocated.paths;
   const sql = watchSql(t);
   try {
-    await withWaitDriver(t, f.world, 10_000, async ({ gitPath, reads, reset, within, expire }) => {
-      const facet = f.facet(gitPath);
+    await withWaitDriver(t, 10_000, async ({ rounds, within, expire }) => {
+      const facet = f.facet();
       const turn = await beginTurn(paths, { bodySequence: f.worker.body.sequence, startedAt: AT });
       const append = (event: Parameters<typeof appendActivity>[1]["event"]) =>
         appendActivity(paths, { turnSequence: turn.sequence, at: AT, event });
@@ -99,8 +99,7 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       const anchor = { kind: "running", id: active, at: AT, text: "$ npm test" };
 
       const first = within(() => facet.wait({ selectors, duration: "10s" }));
-      await barrier(first, Promise.all([reads(), sql.until(AFTER, sql.seen(AFTER) + 1)]),
-        "mixed wait stopped before both native observations");
+      await barrier(first, rounds(), "mixed wait stopped before both native observations");
       const dispatch = await publishDispatch({
         repository: await repositoryAt(f.world), akumaId: f.worker.allocated.id, contractId: f.bound.contractId,
       });
@@ -189,9 +188,8 @@ test("mixed any wakes from either native owner; all retains its original Contrac
       assert.equal(incomplete.members[1]?.state, "running");
       assert.equal(classifyVerb("wait", { kind: "returned", value: incomplete }), "incomplete");
 
-      reset();
       const second = within(() => facet.wait({ selectors, duration: "10s" }));
-      await reads();
+      await rounds();
       await endTurn(paths, {
         turnSequence: turn.sequence,
         completedAt: AT,
@@ -247,16 +245,15 @@ test("an unbounded mixed wait reports only activity since its first observation"
 test("mixed all waits for both members, freezing aliases/globs and first-seen order", async t => {
   const f = await fixture(t);
   await moveAlias({ world: f.world, alias: parseAkumaAlias("@worker"), akumaId: f.worker.allocated.id });
-  await withWaitDriver(t, f.world, 10_000, async ({ gitPath, reads, reset, within }) => {
-    const pending = within(() => f.facet(gitPath).wait({
+  await withWaitDriver(t, 10_000, async ({ rounds, within }) => {
+    const pending = within(() => f.facet().wait({
       selectors: ["@worker", f.bound.contractId, "aku/claude/*", f.bound.contractId], completion: "all", duration: "10s",
     }));
-    await reads();
+    await rounds();
     const peer = await bornLineageAkuma({ root: f.world, akumaName: "claude", draw: "abcd0002", createdAt: AT });
     await moveAlias({ world: f.world, alias: parseAkumaAlias("@worker"), akumaId: peer.id });
     await f.amend();
-    reset();
-    await reads(2);
+    await rounds(2);
     await f.finish();
     const result = await pending;
     assert.deepEqual(subjects(result), [f.worker.allocated.id, f.bound.contractId]);
@@ -269,23 +266,22 @@ test("mixed all waits for both members, freezing aliases/globs and first-seen or
 test("a failed peer observation remains identified failure, not group completion", async t => {
   const f = await fixture(t);
   // Drive the failed peer through real owner reads before expiring the deadline.
-  await withWaitDriver(t, f.world, 1400, async ({ gitPath, reads, reset, within, expire }) => {
+  await withWaitDriver(t, 1400, async ({ rounds, within, expire }) => {
     const teardown = new AbortController();
-    const pending = within(() => f.facet(gitPath).wait(
+    const pending = within(() => f.facet().wait(
       { selectors: [f.bound.contractId, f.worker.allocated.id], completion: "all", duration: "1400ms" },
       { signal: AbortSignal.any([AbortSignal.timeout(30_000), teardown.signal]) },
     ));
     let result: InvocationWaitResult;
     try {
-      await reads();
+      await rounds();
       const baseline = f.repository.run(["rev-parse", GIT_REF]).trim();
       renameSync(f.worker.allocated.paths.heart, `${f.worker.allocated.paths.heart}.retained`);
       writeFileSync(f.worker.allocated.paths.heart, "not a Heart database\n");
       accepted(await f.bound.kei.abandon());
       assert.notEqual(f.repository.run(["rev-parse", GIT_REF]).trim(), baseline,
         "the abandoned journal moved the epoch the wait reads");
-      reset();
-      await reads(2);
+      await rounds(2);
       expire();
       result = await pending;
     } finally {

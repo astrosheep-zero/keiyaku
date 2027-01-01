@@ -30,19 +30,19 @@ async function amend(handle: Kei, old: string, objective: string) {
 }
 
 test("Contract waits witness their own journal changes and preserve plural progress", async (t) => {
-  const { repository, repo, first, second } = await sharedFixture();
-  await withWaitDriver(t, repository.path, 10_000, async ({ gitPath, reads, reset, within, expire }) => {
-    const observing = Keis.of(await Repo.at(repository.path, { gitPath }));
-    reset();
+  const { repo, first, second } = await sharedFixture();
+  const observing = Keis.of(repo);
+  await withWaitDriver(t, 10_000, async ({ rounds, within, expire }) => {
     const pending = within(() => observing.wait({
       contracts: [first.id, second.id, first.id],
       completion: "all",
       timeoutMs: 10_000,
+      signal: t.signal,
     }));
-    await reads();
+    await rounds();
     await amend(first.handle, "Keep the CLI from owning a second lifecycle.", "First observed change.");
-    reset();
-    await reads(2);
+    // A poll already in flight at publication may still see the old journal.
+    await rounds(2);
     await amend(second.handle, "Keep the CLI from owning a second lifecycle.", "Second observed change.");
     const result = await pending;
     assert.equal(result.kind, "contract");
@@ -54,7 +54,6 @@ test("Contract waits witness their own journal changes and preserve plural progr
       ),
     );
 
-    reset();
     const controller = new AbortController();
     const waiting = within(() => observing.wait({
       contracts: [first.id, second.id],
@@ -64,10 +63,9 @@ test("Contract waits witness their own journal changes and preserve plural progr
     }));
     let deadline: ContractWaitResult;
     try {
-      await reads();
+      await rounds();
       await amend(first.handle, "First observed change.", "Another observed change.");
-      reset();
-      await reads(2);
+      await rounds(2);
       expire();
       deadline = await waiting;
     } finally {
@@ -91,8 +89,8 @@ test("Contract waits witness their own journal changes and preserve plural progr
   assert.equal(terminal.contracts[0]?.summary?.phase, "abandoned");
 });
 
-test("initial reads honor deadlines and cancellation", async (t) => {
-  const { repository, first, second } = await sharedFixture();
+test("Contract waits honor initial deadlines and caller cancellation", async (t) => {
+  const { repository, repo, first, second } = await sharedFixture();
   await withGitShim(
     'if [ "$1 $2" = "cat-file --batch" ]; then exec sleep 30; fi\nexec "$KEIYAKU_REAL_GIT" "$@"',
     {},
@@ -106,11 +104,14 @@ test("initial reads honor deadlines and cancellation", async (t) => {
       ]);
     },
   );
-  await withWaitDriver(t, repository.path, 0, async ({ gitPath, reads }) => {
+  await withWaitDriver(t, 0, async ({ rounds, within }) => {
     const controller = new AbortController();
-    const pending = Keis.of(await Repo.at(repository.path, { gitPath })).kei(first.id).wait({ signal: controller.signal });
-    await reads();
-    controller.abort();
-    await assert.rejects(pending);
+    const pending = within(() => Keis.of(repo).kei(first.id).wait({ signal: controller.signal }));
+    try {
+      await rounds();
+    } finally {
+      controller.abort();
+      await assert.rejects(pending);
+    }
   });
 });

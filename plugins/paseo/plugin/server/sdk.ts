@@ -1,7 +1,8 @@
-import { readFile, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
+import type { KanshiBoardInput } from "./kanshi-board.js";
 import { historySchema, tellSchema, type History } from "./keiyaku.js";
 import { stopAttempt } from "./stop.js";
 import { raceAbort, type AkumaTransport, type CallerReader } from "./transport.js";
@@ -39,77 +40,7 @@ export type KanshiCountsReport = Readonly<{
   debts: CountRead;
 }>;
 
-type BoardSection<Present> = Readonly<{ warnings?: readonly string[] }> & (
-  Present | Absent | Readonly<{ kind: "failed"; diagnostic: string; coordinate?: string }>
-);
-type BoardRows<Row> = BoardSection<Readonly<{
-  rows?: readonly Row[];
-  total?: number;
-  skipped?: number;
-  more?: true;
-}>>;
-type AkumaLife = "running" | "asleep" | "stranded" | "hung" | "untidy" | "killed" | "unborn" | "stillborn";
-type Verdict = "satisfied" | "unsatisfied";
-type UnmetRequirement = Readonly<
-  | { state: "missing" | "unsatisfied" }
-  | { state: "applicability-pending"; priorVerdict: Verdict }
-  | { state: "stale"; priorVerdict: Verdict; staleReason?: "candidate-content-changed" | "snapshot-changed" }
->;
-type BoardGate = Readonly<{ gate: string; requirementCount: number; unmet?: readonly UnmetRequirement[] }>;
-type ContractRow = Readonly<{
-  id: string;
-  title?: string;
-  delivered?: true;
-  deliveredAt?: string;
-  lastActivityAt?: string;
-  diffStat?: Readonly<{ insertions: number; deletions: number }>;
-  gates?: readonly BoardGate[];
-  akumas?: readonly Readonly<{ id: string; aliases?: readonly string[]; life?: AkumaLife }>[];
-  prerequisites?: readonly Readonly<{ contractId: string; state: "active" | "abandoned" | "missing" | "unknown" }>[];
-}>;
-type ApprovalRequest = Readonly<{ id: string; tool?: string; action: string; resources: readonly string[] }>;
-type CurrentWork = Readonly<{ kind: "unavailable"; diagnostic: string }> | Readonly<{
-  kind: "open" | "idle";
-  turn?: Readonly<{ sequence: number }>;
-  turnTiming?: Readonly<{ startedAt: string; lastActivityAt?: string | null }>;
-  pending?: readonly Readonly<{ id: number }>[];
-  awaiting?: Readonly<{ kind: "permission"; id: number; requests: readonly ApprovalRequest[]; clipped?: true }>;
-  outcome?: Readonly<{ verdict: "answered" | "failed" | "canceled"; historyId: string }>;
-  summary?: Readonly<{ text: string }>;
-}>;
-type AkumaRow = Readonly<{
-  id: string;
-  life: AkumaLife;
-  lifeAt?: string;
-  lastActivityAt?: string;
-  pending?: number;
-  aliases?: readonly string[];
-  parentAlias?: string;
-  parentAkumaId?: string;
-  contract?: string;
-  work?: CurrentWork;
-  warnings?: readonly string[];
-}>;
-type DebtRow = Readonly<{
-  id: string;
-  title: string;
-  priority: 0 | 1 | 2 | 3;
-  disposition: "ready" | "blocked";
-  contract?: Readonly<{ kind: "associated"; contractId: string } | { kind: "unavailable" }>;
-}>;
-export type KanshiReport = Readonly<{
-  kind: "world";
-  observedAt: string;
-  contracts: BoardSection<Readonly<{
-    rows?: readonly ContractRow[];
-    counts: Readonly<{ delivered: number; undelivered: number }>;
-    skipped?: number;
-    dispatchPartial?: number;
-    dispatchUnavailable?: true;
-  }>>;
-  akumas: BoardRows<AkumaRow>;
-  debts: BoardRows<DebtRow>;
-}>;
+export type KanshiReport = KanshiBoardInput;
 
 type Origin = Readonly<{ caller?: z.input<typeof callerSchema> }> | null;
 
@@ -135,8 +66,7 @@ export type KeiyakuSdk = {
     };
   };
 };
-type PackageManifest = Record<string, unknown> & { name?: unknown; version?: unknown };
-type PackageRoot = Readonly<{ root: string; manifest: PackageManifest }>;
+type PackageRoot = Readonly<{ root: string; manifest: Record<string, unknown> }>;
 type ResolvedEntry = Readonly<{ entry: string; version: string }>;
 type ActiveScope = Readonly<{
   signal: AbortSignal;
@@ -159,7 +89,10 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 async function realFile(candidate: string): Promise<string | undefined> {
-  try { return await realpath(candidate); } catch { return undefined; }
+  try {
+    const resolved = await realpath(candidate);
+    return (await lstat(resolved)).isFile() ? resolved : undefined;
+  } catch { return undefined; }
 }
 
 async function findOnPath(name: string): Promise<string | undefined> {
@@ -174,17 +107,25 @@ async function findOnPath(name: string): Promise<string | undefined> {
   return undefined;
 }
 
+async function readPackage(root: string): Promise<PackageRoot | undefined> {
+  try {
+    const manifest = record(JSON.parse(await readFile(path.join(root, "package.json"), "utf8")));
+    if (manifest?.name === PACKAGE_NAME) return { root, manifest };
+  } catch { /* keep looking for the owning package */ }
+  return undefined;
+}
+
 async function packageRoot(file: string): Promise<PackageRoot | undefined> {
-  let directory = path.dirname(file);
-  for (;;) {
-    try {
-      const manifest = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8")) as PackageManifest;
-      if (manifest.name === PACKAGE_NAME) return { root: directory, manifest };
-    } catch { /* keep walking toward the package root */ }
-    const parent = path.dirname(directory);
-    if (parent === directory) return undefined;
-    directory = parent;
+  const bin = path.dirname(file);
+  for (let directory = bin;; directory = path.dirname(directory)) {
+    const found = await readPackage(directory);
+    if (found !== undefined) return found;
+    if (path.dirname(directory) === directory) break;
   }
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(file)) {
+    return await readPackage(path.join(bin, "node_modules", PACKAGE_NAME));
+  }
+  return undefined;
 }
 
 function declaredEntry(pkg: PackageRoot): string | undefined {

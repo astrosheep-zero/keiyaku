@@ -50,14 +50,17 @@ async function bundle(path, source, exports, compact = false) {
 await Promise.all([
   bundle("shared/cli-parse.js", "src/cli/parse.ts", "parseArgv", true),
   bundle("server/kanshi-board.js", "src/cli/render/kanshi-board-data.ts", "projectKanshiBoardData"),
-  // Paseo does not allow relative imports out of its plugin directory, even for
-  // types. The transport test checks this local signature against the source.
   artifact("server/kanshi-board.d.ts", `${banner}
 import type { KanshiBoardData } from "../shared/kanshi-rpc.js";
-import type { KanshiReport } from "./sdk.js";
+
+// The host only inspects Akuma IDs. It forwards the entire native report unchanged.
+// The transport test checks the SDK report against both this slice and the source projector.
+export type KanshiBoardInput = Readonly<{
+  akumas: Readonly<{ kind: "absent" | "failed" }> | Readonly<{ rows?: readonly Readonly<{ id: string }>[] }>;
+}>;
 
 export function projectKanshiBoardData(
-  report: KanshiReport,
+  report: KanshiBoardInput,
   mirrorIds?: ReadonlyMap<string, string>,
 ): KanshiBoardData;
 `),

@@ -276,15 +276,19 @@ test("PATH discovery retries failed loads, names incompatible versions, and cach
   const transport = createSdkTransport();
   t.after(() => transport.close());
   usePath(t, "");
+  const windows = process.platform === "win32";
   const install = async (version: string, source: string): Promise<void> => {
     const bin = join(directory, version);
-    const root = join(bin, "package with spaces");
+    const root = windows ? join(bin, "node_modules", "@astrosheep", "keiyaku") : join(bin, "package with spaces");
     await mkdir(root, { recursive: true });
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "@astrosheep/keiyaku", version,
       exports: { ".": { import: "./sdk.mjs", default: "./not-the-entry.mjs" } }, main: "./not-the-main.mjs" }));
     await writeFile(join(root, "sdk.mjs"), source);
-    await writeFile(join(root, "cli.mjs"), "");
-    await symlink(join(root, "cli.mjs"), join(bin, "keiyaku"));
+    if (windows) await writeFile(join(bin, version === "1.0.0" ? "keiyaku.bat" : "keiyaku.cmd"), "");
+    else {
+      await writeFile(join(root, "cli.mjs"), "");
+      await symlink(join(root, "cli.mjs"), join(bin, "keiyaku"));
+    }
     process.env.PATH = bin;
   };
   await assert.rejects(transport.status("/world", "aku/test/1", t.signal), /executable is not on PATH/u);
@@ -293,6 +297,9 @@ test("PATH discovery retries failed loads, names incompatible versions, and cach
   await install("0.0.2", "export const Akumas = { of() {} }; export class Akuma {}");
   await assert.rejects(transport.status("/world", "aku/test/1", t.signal), /version 0\.0\.2.*Akuma\.prototype\.stream/u);
   await install("1.0.0", fakeSdk);
+  const impostor = join(directory, "not-a-bin");
+  await mkdir(join(impostor, windows ? "keiyaku.cmd" : "keiyaku"), { recursive: true });
+  process.env.PATH = `${impostor}${delimiter}${process.env.PATH}`;
   assert.deepEqual(await transport.status("/world", "aku/test/1", t.signal), {});
   process.env.PATH = "";
   assert.deepEqual(await transport.status("/world", "aku/test/1", t.signal), {}, "a successful load is retained for this plugin");
@@ -461,9 +468,14 @@ test("each SDK pull has its own custody and outlives the ordinary request timeou
   assert.equal((await other.next()).done, true);
 });
 
-// Check the native producer types in the SDK-to-bridge direction.
-function assertSdkTypes<_Counts extends PaseoCountsReport, _Board extends PaseoBoardReport, _Repo extends KeiyakuRepo,
-  _Tell extends zod.output<typeof tellSchema>, _Projector extends typeof bundledProjector>(): void {}
+// Check the host slice and the complete projector call with the native producer's report.
+function assertSdkTypes<
+  _Counts extends PaseoCountsReport,
+  _Board extends PaseoBoardReport,
+  _Repo extends KeiyakuRepo,
+  _Tell extends zod.output<typeof tellSchema>,
+  _Projector extends (report: _Board, mirrorIds?: Parameters<typeof bundledProjector>[1]) => ReturnType<typeof bundledProjector>,
+>(): void {}
 
 async function checkClientRegistration(contribute: PluginClientContribution) {
   const added: string[] = [], removed: string[] = [];
